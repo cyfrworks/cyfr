@@ -356,7 +356,8 @@ defmodule PrismWeb.AquaLive do
   # once a step moved it; a finished sign-in, which is this page's answer
   # of its account; its own terminal opened, or given up; the window
   # closed, its terminal given up with it and what waited on it asked.
-  def handle_info({:set_up, :create, name}, socket), do: {:noreply, create(socket, name)}
+  def handle_info({:set_up, :create, name}, socket),
+    do: {:noreply, socket |> SetUpComponent.create(name) |> created(name)}
 
   def handle_info({:set_up, :moved, name}, socket) do
     {:noreply,
@@ -947,49 +948,22 @@ defmodule PrismWeb.AquaLive do
 
   defp set_up_detached(socket), do: socket
 
-  # The program's row made from its definition, as the Programs page's
-  # form makes a brain's: the person confirms it in the page's system
-  # layer, the page makes it again once confirmed (`system_layer_repeat/4`),
-  # and Set up's install goes on once it stands.
-  defp create(socket, name) do
-    brain = Opus.Programs.Definition.brain(name)
-
-    config = %{
-      "transport" => "program",
-      "command" => brain.command,
-      "env" => %{},
-      "mark" => "driven",
-      "home" => "kept"
-    }
-
-    args = %{"name" => name, "config" => config}
-    created(SystemLayer.call(socket, {:set_up_create, name}, "mcp_servers/create", args), name)
-  end
-
+  # The program's row made, once the person confirms it
+  # (`SetUpComponent.create/2`), made again once confirmed.
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_repeat({:set_up_create, name} = tag, tool, args, socket),
-    do: {:noreply, created(SystemLayer.call(socket, tag, tool, args), name)}
+    do: {:noreply, socket |> SetUpComponent.create(tag, tool, args) |> created(name)}
 
   # The row Set up added is asked for its list once its install ends
   # (`{:set_up, :moved, name}`), never as it first stands: its program is
   # not there yet.
-  defp created({:ok, _row, socket}, name) do
-    send_update(SetUpComponent, id: "set-up", created: name)
-
+  defp created({:made, socket}, name) do
     socket
     |> update(:asked_on_load, &MapSet.put(&1, name))
     |> load_section(:setup)
   end
 
-  defp created({:error, reason, socket}, _name) do
-    send_update(SetUpComponent, id: "set-up", refused: {:install, error_message(reason)})
-    socket
-  end
-
-  defp created({:asked, socket}, name) do
-    send_update(SetUpComponent, id: "set-up", asked: name)
-    socket
-  end
+  defp created({:not_made, socket}, _name), do: socket
 
   # Why a list did not come, said as that (signed out is said by
   # `listed/3` itself): the program's sentence, no room, packs not made ready
@@ -1325,16 +1299,16 @@ defmodule PrismWeb.AquaLive do
         <div
           :for={program <- @rows}
           id={"aqua-program-" <> program.name}
-          data-state={program_state(program, @known)}
+          data-state={SetUpComponent.state(program, @known)}
           class="px-4 py-3"
         >
           <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
             <span class="text-sm font-medium text-gray-100">{program.title}</span>
-            <span class="hidden truncate text-xs text-gray-400 sm:block">{need(program)}</span>
+            <span class="hidden truncate text-xs text-gray-400 sm:block">{SetUpComponent.need(program)}</span>
             <span
               class={[
                 "order-last col-span-2 text-xs sm:order-none sm:col-span-1",
-                state_class(program, @known)
+                SetUpComponent.state_class(program, @known)
               ]}
               data-test="program-state"
             >
@@ -1403,59 +1377,24 @@ defmodule PrismWeb.AquaLive do
   attr :known, :map, required: true
   attr :athanor, :any, required: true
 
-  # A program row's one button: its next step. A program with no sign-in
-  # step has its check left, until a check answered.
+  # A program row's one button: its next step (`SetUpComponent.row_button/1`),
+  # or the way to the Programs page for a row turned off or unfit there.
   defp program_button(assigns) do
     ~H"""
-    <%= case program_state(@program, @known) do %>
-      <% "installed" when @program.sign_in == :optional -> %>
-        <button
-          :if={not match?(%{ready: true}, get_in(@known, [@program.name, :checked]))}
-          type="button"
-          phx-click="set_up"
-          phx-value-program={@program.name}
-          phx-value-start="check"
-          data-test="check"
-          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
-        >
-          Check
-        </button>
-      <% state when state in ["program_missing", "not_checked"] -> %>
-        <button
-          type="button"
-          phx-click="set_up"
-          phx-value-program={@program.name}
-          data-test="set-up"
-          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
-        >
-          Set up
-        </button>
-      <% state when state in ["signed_out", "installed"] -> %>
-        <button
-          type="button"
-          phx-click="set_up"
-          phx-value-program={@program.name}
-          phx-value-start="sign_in"
-          data-test="sign-in"
-          class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-xs font-medium text-white"
-        >
-          Sign in
-        </button>
-      <% state when state in ["program_disabled", "program_unfit"] -> %>
-        <.link
-          navigate={
-            PrismWeb.Focus.path(
-              @athanor,
-              "/programs?" <> URI.encode_query(%{"name" => @program.name})
-            )
-          }
-          data-test="open-program"
-          class="text-xs text-indigo-300 hover:underline"
-        >
-          Open in Programs
-        </.link>
-      <% _none -> %>
-    <% end %>
+    <.link
+      :if={SetUpComponent.state(@program, @known) in ["program_disabled", "program_unfit"]}
+      navigate={
+        PrismWeb.Focus.path(
+          @athanor,
+          "/programs?" <> URI.encode_query(%{"name" => @program.name})
+        )
+      }
+      data-test="open-program"
+      class="text-xs text-indigo-300 hover:underline"
+    >
+      Open in Programs
+    </.link>
+    <SetUpComponent.row_button program={@program} known={@known} />
     """
   end
 
@@ -1528,84 +1467,16 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  # A program row's state, by what this page's ask of it answered
-  # (`AgentsComponent.known/3`): the account as the program said, nil
-  # when it said neither, read "installed"; a row that does not stand by
-  # why.
-  defp program_state(%{state: :ready, name: name}, known) do
-    case get_in(known, [name, :account]) do
-      nil -> "installed"
-      account -> to_string(account)
-    end
-  end
-
-  defp program_state(%{state: state}, _known), do: to_string(state)
-
-  defp need(%{sign_in: :optional}), do: "free models, no sign-in needed"
-  defp need(_program), do: "your own plan"
-
-  # Ready only once the account answer said signed in, its plan a label;
-  # a program whose last check was not answered says that instead.
+  # A program row's state in the words every page gives it
+  # (`SetUpComponent.state_words/2`), and a row turned off, unfit or
+  # unread by why.
   defp state_words(program, known) do
-    case {program_state(program, known), check_failed?(program, known)} do
-      {state, true} when state in ["signed_in", "installed"] -> "Did not answer"
-      {state, _check} -> program_words(state, program, known)
-    end
-  end
-
-  defp program_words(state, program, known) do
-    case state do
-      "signed_in" ->
-        case get_in(known, [program.name, :listing, :plan]) do
-          plan when is_binary(plan) and plan != "" -> "Ready · " <> plan
-          _none -> "Ready"
-        end
-
-      "signed_out" ->
-        "Needs sign-in"
-
-      "installed" when program.sign_in == :optional ->
-        "No sign-in needed"
-
-      "installed" ->
-        "Installed"
-
-      "checking" ->
-        "Checking…"
-
-      "not_checked" ->
-        "Not checked"
-
-      "program_missing" ->
-        "Not installed"
-
+    case SetUpComponent.state(program, known) do
       state when state in ["program_disabled", "program_unfit"] ->
         plan_line(String.to_existing_atom(state))
 
-      _unread ->
-        unready_line(:model_unavailable)
-    end
-  end
-
-  defp check_failed?(program, known),
-    do: match?(%{ready: false}, get_in(known, [program.name, :checked]))
-
-  defp state_class(program, known) do
-    case {program_state(program, known), check_failed?(program, known)} do
-      {state, true} when state in ["signed_in", "installed"] ->
-        "text-amber-300"
-
-      {"signed_in", _check} ->
-        "text-emerald-400"
-
-      {state, _check} when state in ["signed_out", "program_disabled", "program_unfit"] ->
-        "text-amber-300"
-
-      {"model_unavailable", _check} ->
-        "text-amber-300"
-
-      _other ->
-        "text-gray-400"
+      _standing ->
+        SetUpComponent.state_words(program, known) || unready_line(:model_unavailable)
     end
   end
 
@@ -1847,28 +1718,11 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # What Set up reads of its program from this page: whether its row
-  # stands, whether it answered here (so it is installed: an account
-  # answer, a version it named or a check, whatever ask runs now), its
-  # account as this page's ask or a finished sign-in answered, the version
-  # and plan it last named, its last check, and why its terminal did not
-  # open.
+  # What Set up reads of its program from this page (`SetUpComponent.facts/3`):
+  # its row as the page read it, what this page's ask of it answered and
+  # why its terminal did not open.
   defp set_up_facts(assigns, name, known) do
     row = Enum.find_value(assigns.programs || [], &(&1.name == name && &1.state))
-    account = get_in(known, [name, :account])
-    version = get_in(known, [name, :version])
-    checked = get_in(known, [name, :checked])
-
-    %{
-      row: row,
-      installed:
-        row == :ready and
-          (account in [:signed_in, :signed_out, nil] or version != nil or checked != nil),
-      account: account,
-      version: version,
-      plan: get_in(known, [name, :listing, :plan]),
-      checked: checked,
-      terminal_refused: assigns.terminal_refused
-    }
+    SetUpComponent.facts(row, known[name], assigns.terminal_refused)
   end
 end

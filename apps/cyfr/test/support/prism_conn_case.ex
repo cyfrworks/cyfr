@@ -340,6 +340,14 @@ defmodule PrismWeb.ConnCase do
     end
   end
 
+  @doc "The Set up window's own assigns, as its component (`PrismWeb.SetUpComponent`) holds them."
+  def set_up_assigns(view) do
+    %{components: {components, _ids, _cids}} = :sys.get_state(view.pid)
+
+    for {_cid, {PrismWeb.SetUpComponent, "set-up", assigns, _private, _prints}} <- components,
+        do: assigns
+  end
+
   @doc """
   Render the settled page: data-heavy views paint a frame and load in a
   `:load` message, and the topbar child does the same — a render call is

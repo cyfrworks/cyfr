@@ -24,6 +24,9 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   alias Cyfr.Test.HTTPStub
 
+  import Cyfr.Test.ChatFixture, only: [held: 1]
+  import Cyfr.Test.ScriptedBackends, only: [drives!: 4, sent!: 1]
+
   setup %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
@@ -63,6 +66,17 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
+
+  # A row's Settings, pressed: its panel opens, or closes.
+  defp settings!(view, name),
+    do: view |> element(~s(tr[data-name="#{name}"] [data-test="settings"])) |> render_click()
+
+  # Add a program, then the form it offers under Something else: a program
+  # of the person's own (`own-program`) or an MCP server (`mcp-server`).
+  defp add_form!(view, form) do
+    view |> element(~s(button[data-test="add-a-program"])) |> render_click()
+    view |> element(~s(button[data-test="#{form}"])) |> render_click()
+  end
 
   # When a terminal opened, as its frame's heading and its line on the
   # page write it for the page's script: the instant, which the person's
@@ -143,7 +157,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     entry!(user, athanor, "gh", %{"hosts" => ["api.github.com"]}, true)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("button", "Add program") |> render_click()
+    add_form!(view, "own-program")
 
     view
     |> form("form[phx-submit=add_program]", %{
@@ -166,7 +180,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert flash(view, "warning") == warning
     assert_received {:control, "sync", _sync, _fields}
 
-    html = view |> element("tr[phx-value-name=github]") |> render_click()
+    html = settings!(view, "github")
     assert html =~ "The command expands GITHUB_TOKEN, a vault-bound env name"
   end
 
@@ -176,10 +190,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     entry!(user, athanor, "gh", %{"hosts" => ["api.github.com"]}, true)
 
     {view, html} = mount_athanor(conn, "/programs", athanor)
-    assert html =~ "Add program"
+    assert html =~ "Add a program"
     refute html =~ "stdio"
 
-    view |> element("button", "Add program") |> render_click()
+    add_form!(view, "own-program")
 
     html =
       view
@@ -215,7 +229,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     env = Enum.map_join(1..(max + 1), "\n", &"V#{&1}=vault:x")
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("button", "Add program") |> render_click()
+    add_form!(view, "own-program")
 
     view
     |> form("form[phx-submit=add_program]", %{"name" => "many", "command" => "cat", "env" => env})
@@ -229,7 +243,7 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     entry!(user, athanor, "openai-key", %{"hosts" => ["api.openai.com"]})
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("button", "Add server") |> render_click()
+    add_form!(view, "mcp-server")
 
     config =
       Jason.encode!(%{
@@ -279,7 +293,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("button", "Add server") |> render_click()
+    add_form!(view, "mcp-server")
 
     # Admitted, and then refused by the upstream itself: nothing listens there.
     config =
@@ -298,7 +312,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert flash(view, "error") =~ "'local' added — "
 
     # The edited row's Test says why, in the refusal's own words.
-    view |> element("tr[phx-value-name=edited]") |> render_click()
+    settings!(view, "edited")
     view |> element(~s(button[phx-click="test"][phx-value-name="edited"])) |> render_click()
     answered(view)
 
@@ -419,7 +433,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       end)
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      view |> element("button", "Add server") |> render_click()
+      add_form!(view, "mcp-server")
 
       config =
         Jason.encode!(%{
@@ -436,7 +450,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert flash(view, "error") == "'echo' added — rejected credential [REDACTED]"
       refute added =~ @echoed
 
-      view |> element("tr[phx-value-name=echo]") |> render_click()
+      settings!(view, "echo")
 
       view
       |> element(~s(button[phx-click="test"][phx-value-name="echo"]))
@@ -499,21 +513,21 @@ defmodule PrismWeb.ProgramsLiveTest do
         enabled: false
       })
 
-    {view, html} = mount_athanor(conn, "/programs", athanor)
-    assert html =~ "MCP (backends service)"
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    assert has_element?(view, ~s(tr[data-name="piped"] [data-test="transport"]), "mcp program")
 
-    html = view |> element("tr[phx-value-name=piped]") |> render_click()
+    html = settings!(view, "piped")
     assert html =~ ~s(phx-click="restart")
 
-    view |> element("tr[phx-value-name=piped]") |> render_click()
-    html = view |> element("tr[phx-value-name=webby]") |> render_click()
+    settings!(view, "piped")
+    html = settings!(view, "webby")
     refute html =~ ~s(phx-click="restart")
   end
 
   # A driven program has no MCP client: the table shows no connection
   # and no tools for it, a dash in each, while a tool server and an MCP
   # program keep their status and their count.
-  test "a driven row's status and tools are empty, and an MCP row keeps both",
+  test "a driven row's status is empty, and an MCP row keeps its own",
        %{conn: conn, athanor: athanor} do
     _driven = driven_row!(athanor)
 
@@ -534,35 +548,14 @@ defmodule PrismWeb.ProgramsLiveTest do
       view
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query(~s(tr[phx-value-name="#{name}"] td[data-test]))
+      |> LazyHTML.query(~s(tr[data-name="#{name}"] td[data-test]))
       |> Enum.map(
         &{List.first(LazyHTML.attribute(&1, "data-test")), String.trim(LazyHTML.text(&1))}
       )
     end
 
-    assert cells.("claude") == [
-             {"home", "kept"},
-             {"status", "—"},
-             {"version", "—"},
-             {"sign-in", "—"},
-             {"crew", "—"},
-             {"tools", "—"}
-           ]
-
-    assert has_element?(
-             view,
-             ~s(tr[phx-value-name="claude"]),
-             "driven by a person or a crew member"
-           )
-
-    assert [
-             {"home", "scratch"},
-             {"status", status},
-             {"version", "—"},
-             {"sign-in", "—"},
-             {"crew", "—"},
-             {"tools", "0"}
-           ] = cells.("piped")
+    assert cells.("claude") == [{"used-by", "—"}, {"status", "—"}, {"memory-used", "—"}]
+    assert [{"used-by", "—"}, {"status", status}, {"memory-used", "—"}] = cells.("piped")
 
     refute status in ["", "—"]
   end
@@ -683,7 +676,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   defp open!(view, name, args \\ "") do
-    view |> element("tr[phx-value-name=#{name}]") |> render_click()
+    settings!(view, "#{name}")
     view |> form("form#open-#{name}", %{"terminal_args" => args}) |> render_submit()
     answered(view)
     opened_session(view)
@@ -762,8 +755,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:ok, [%{kept: true}]} = Opus.Programs.running(person(user, athanor))
 
     # The row lists it while it runs; Close ends it and the frame says so.
-    view |> element("tr[phx-value-name=claude]") |> render_click()
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
+    settings!(view, "claude")
     assert has_element?(view, ~s([data-test="running-session"]))
 
     view |> element(~s([data-test="terminal-close"])) |> render_click()
@@ -816,7 +809,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              })
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
 
     assert has_element?(view, ~s([data-test="running-session"]), "started by Aqua")
     refute has_element?(view, ~s([data-test="running-session"] button[phx-click="show_terminal"]))
@@ -979,7 +972,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     row = driven_row!(athanor)
     instance = Arca.Test.SuiteBoot.instance()
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
 
     on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
     assert {:ok, out} = Cyfr.Instances.Gate.begin_close(instance)
@@ -1007,7 +1000,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     driven_row!(athanor)
     instance = Arca.Test.SuiteBoot.instance()
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
     base = Cyfr.Instances.Gate.tickets(instance)
 
     Scripted.hold(fake, "sync")
@@ -1235,7 +1228,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       |> LazyHTML.query(~s([data-test="back-to-aqua"]))
       |> LazyHTML.attribute("href")
 
-    assert back =~ ~r{/aqua#aqua-programs$}
+    assert back =~ ~r{/aqua#aqua-may-use$}
   end
 
   # What a program writes may be a credential: the page hands it to the
@@ -1286,7 +1279,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), driven_row!(athanor).id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
 
     answered(view)
@@ -1327,7 +1320,10 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     defp cell(view, name, test) do
       view
-      |> element(~s(tr[data-name="#{name}"] [data-test="#{test}"]))
+      |> element(
+        ~s(tr[data-name="#{name}"] [data-test="#{test}"], ) <>
+          ~s(tr[data-settings="#{name}"] [data-test="#{test}"])
+      )
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
@@ -1360,9 +1356,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     defp update!(view, name),
       do:
         view
-        |> element(~s(tr[data-name="#{name}"] [data-test="update-program"]))
+        |> element(~s(tr[data-settings="#{name}"] [data-test="update-program"]))
         |> render_click()
 
+    # Its state is the words the Aqua page gives it (`SetUpComponent.state_words/2`),
+    # and its one button its next step.
     test "opening Programs shows what is known of a brain's program and asks it nothing",
          %{conn: conn, athanor: athanor} do
       fake = controller!()
@@ -1374,21 +1372,30 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      assert cell(view, "claude-code", "version") == "2.1.337"
-      assert cell(view, "claude-code", "sign-in") == "Signed out"
+      assert cell(view, "claude-code", "state") == "Needs sign-in"
+      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="sign-in"]))
       # No start, from the page's process or one it started.
       refute_receive {:session, "open", _open, _fields}, 1_000
+
+      settings!(view, "claude-code")
+      assert cell(view, "claude-code", "version") == "2.1.337"
     end
 
-    test "a brain's row with nothing known shows a dash for its version, sign-in and crew",
+    # Nothing known of the program at all: the page asks it nothing, so it
+    # claims no install, and offers Set up.
+    test "a brain's row with nothing known is not checked, offers Set up, and shows a dash " <>
+           "for its version",
          %{conn: conn, athanor: athanor} do
       brain_row!(athanor)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
+      assert cell(view, "claude-code", "state") == "Not checked"
+      assert cell(view, "claude-code", "used-by") == "no crew member yet"
+      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="set-up"]))
+
+      settings!(view, "claude-code")
       assert cell(view, "claude-code", "version") == "—"
-      assert cell(view, "claude-code", "sign-in") == "—"
-      assert cell(view, "claude-code", "crew") == "—"
-      assert has_element?(view, ~s(tr[data-name="claude-code"] [data-test="update-program"]))
+      assert has_element?(view, ~s(tr[data-settings="claude-code"] [data-test="update-program"]))
     end
 
     # OpenCode answers on its own free models with nothing signed in, and
@@ -1397,15 +1404,18 @@ defmodule PrismWeb.ProgramsLiveTest do
     test "OpenCode's row says it needs no sign-in until a report says it is signed out",
          %{conn: conn, athanor: athanor} do
       row = brain_row!(athanor, "opencode")
+      known!(athanor, row, :version, "1.14.0")
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      assert cell(view, "opencode", "sign-in") == "No sign-in needed"
+      assert cell(view, "opencode", "state") == "No sign-in needed"
+      assert has_element?(view, ~s(tr[data-name="opencode"] [data-test="check"]))
 
       known!(athanor, row, :account, :signed_out)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      assert cell(view, "opencode", "sign-in") == "Signed out"
+      assert cell(view, "opencode", "state") == "Needs sign-in"
     end
 
-    test "Crew names the members that run on the row's program, and no other row's",
+    test "Used by names the members that run on the row's program, and no other row's, and " <>
+           "the one Aqua runs on",
          %{conn: conn, athanor: athanor, user: user} do
       brain_row!(athanor)
       brain_row!(athanor, "openai-codex")
@@ -1421,10 +1431,17 @@ defmodule PrismWeb.ProgramsLiveTest do
           })
       end
 
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => Prima.AgentRef.soul_name(),
+          "member" => "coder"
+        })
+
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      assert cell(view, "claude-code", "crew") == "coder, reviewer"
-      assert cell(view, "openai-codex", "crew") == "—"
+      assert cell(view, "claude-code", "used-by") == "coder, reviewer · Aqua runs on coder"
+      assert cell(view, "openai-codex", "used-by") == "no crew member yet"
     end
 
     test "Update sends the row's id and epoch, offers nothing else while it runs, and says " <>
@@ -1434,12 +1451,12 @@ defmodule PrismWeb.ProgramsLiveTest do
       row = brain_row!(athanor)
       known!(athanor, row, :account, :signed_in)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      button = ~s(tr[data-name="claude-code"] [data-test="update-program"])
+      settings!(view, "claude-code")
+      button = ~s(tr[data-settings="claude-code"] [data-test="update-program"])
       assert has_element?(view, button <> ~s([phx-value-id="#{row.id}"]))
       assert has_element?(view, button <> ~s([phx-value-epoch="#{row.epoch}"]))
 
       # While it runs, the row says so and offers nothing else.
-      view |> element(~s(tr[data-name="claude-code"])) |> render_click()
       assert has_element?(view, ~s([data-test="reset-folder"]))
       update!(view, "claude-code")
       assert cell(view, "claude-code", "updating") == "Updating…"
@@ -1491,7 +1508,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                  "The version shows again after the program's next start."
 
       assert cell(view, "claude-code", "version") == "2.1.340"
-      assert cell(view, "claude-code", "sign-in") == "Signed in"
+      assert cell(view, "claude-code", "state") == "Ready"
     end
 
     test "while one row's Update runs, another row's Update is drawn disabled and a press of " <>
@@ -1501,10 +1518,17 @@ defmodule PrismWeb.ProgramsLiveTest do
       row = brain_row!(athanor)
       other = brain_row!(athanor, "openai-codex")
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      button = ~s(tr[data-name="openai-codex"] [data-test="update-program"])
+      settings!(view, "openai-codex")
+      button = ~s(tr[data-settings="openai-codex"] [data-test="update-program"])
       refute has_element?(view, button <> "[disabled]")
 
-      update!(view, "claude-code")
+      # claude-code's Update, as its button sends it from its own Settings.
+      render_click(view, "upgrade", %{
+        "name" => row.name,
+        "id" => to_string(row.id),
+        "epoch" => to_string(row.epoch)
+      })
+
       assert has_element?(view, button <> "[disabled]")
 
       render_click(view, "upgrade", %{
@@ -1513,15 +1537,65 @@ defmodule PrismWeb.ProgramsLiveTest do
         "epoch" => to_string(other.epoch)
       })
 
-      refute has_element?(view, ~s(tr[data-name="openai-codex"] [data-test="updating"]))
-      assert cell(view, "claude-code", "updating") == "Updating…"
+      refute has_element?(view, ~s(tr[data-settings="openai-codex"] [data-test="updating"]))
+      assert has_element?(view, ~s([data-test="programs-working"]), "Updating claude-code…")
 
       id = updating!(fake, row)
       say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.337"})
       answered(view)
       assert has_element?(view, button)
       refute has_element?(view, button <> "[disabled]")
-      refute has_element?(view, ~s(tr[data-name="openai-codex"] [data-test="update-line"]))
+      refute has_element?(view, ~s(tr[data-settings="openai-codex"] [data-test="update-line"]))
+    end
+
+    # While the page works, a row's next step and Add a program's Set up
+    # are drawn disabled, as every other row button is, and stand again
+    # once the call answered.
+    test "a row's next step and Add a program's Set up are disabled while the page works",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(button[data-test="add-a-program"])) |> render_click()
+      step = ~s(tr[data-name="claude-code"] button[phx-click="set_up"])
+      add = ~s(#add-a-program [data-name="openai-codex"] button[data-test="set-up"])
+      assert has_element?(view, step <> ":not([disabled])")
+      assert has_element?(view, add <> ":not([disabled])")
+
+      render_click(view, "upgrade", %{
+        "name" => row.name,
+        "id" => to_string(row.id),
+        "epoch" => to_string(row.epoch)
+      })
+
+      assert has_element?(view, ~s([data-test="programs-working"]), "Updating claude-code…")
+      assert has_element?(view, step <> "[disabled]")
+      assert has_element?(view, add <> "[disabled]")
+
+      id = updating!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.337"})
+      answered(view)
+      assert has_element?(view, step <> ":not([disabled])")
+      assert has_element?(view, add <> ":not([disabled])")
+    end
+
+    # A program signed in whose last check was not answered offers Check,
+    # its way out on this page as on Aqua's.
+    test "a program signed in whose last check was not answered offers Check",
+         %{conn: conn, athanor: athanor} do
+      controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :account, :signed_in)
+      known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: false})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+      assert cell(view, "claude-code", "state") == "Did not answer"
+
+      assert has_element?(
+               view,
+               ~s(tr[data-name="claude-code"] button[data-test="check"][phx-value-start="check"]),
+               "Check"
+             )
     end
 
     test "an Update of a row changed since the page read it runs nothing and says so",
@@ -1529,6 +1603,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       controller!()
       row = brain_row!(athanor)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
+      settings!(view, "claude-code")
 
       {:ok, changed} = Arca.McpServerStorage.update(ctx(athanor), row.name, %{enabled: true})
       assert changed.epoch != row.epoch
@@ -1550,87 +1625,209 @@ defmodule PrismWeb.ProgramsLiveTest do
       known!(athanor, row, :version, "2.1.337")
       known!(athanor, row, :account, :signed_in)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
+      settings!(view, "claude-code")
       assert cell(view, "claude-code", "version") == "2.1.337"
-      assert cell(view, "claude-code", "sign-in") == "Signed in"
+      assert cell(view, "claude-code", "state") == "Ready"
 
       Scripted.hold(fake, "home")
-      view |> element(~s(tr[data-name="claude-code"])) |> render_click()
       view |> element(~s([data-test="reset-folder"])) |> render_click()
       assert_receive {:held, "home", held}, 5_000
       refute has_element?(view, ~s([data-test="reset-folder"]))
-      refute has_element?(view, ~s(tr[data-name="claude-code"] [data-test="update-program"]))
+      refute has_element?(view, ~s(tr[data-settings="claude-code"] [data-test="update-program"]))
       send(held, :go)
       answered(view)
 
       assert flash(view, "info") == "The folder is empty again."
       assert cell(view, "claude-code", "version") == "—"
-      assert cell(view, "claude-code", "sign-in") == "—"
+      assert cell(view, "claude-code", "state") == "Not checked"
     end
 
-    test "Program fills the form for a program CYFR drives, and a name a row has is left " <>
-           "for the person, so one program takes a second row",
-         %{conn: conn, athanor: athanor, user: user} do
-      controller!()
-      brain = Opus.Programs.Definition.brain("claude-code")
-      first = brain_row!(athanor)
+    # Add a program offers each program brain no row has yet: its Set up
+    # opens the one window the Aqua page opens (`PrismWeb.SetUpComponent`)
+    # on its steps. Something else opens the form for a program of the
+    # person's own, with no choice of program in it, and the server form.
+    test "Add a program offers each program brain no row has, its Set up opens the steps, " <>
+           "and Something else opens the program form and the server form",
+         %{conn: conn, athanor: athanor} do
+      brain_row!(athanor)
+      codex = Opus.Programs.Definition.brain("openai-codex")
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      view |> element("button", "Add program") |> render_click()
-      program = ~s(form#add-program select[name="program"])
-      assert has_element?(view, program <> ~s( option[value=""][selected]), "None")
+      refute has_element?(view, "#add-a-program")
 
-      for %{name: name, title: title} <- Opus.Programs.Definition.brains(),
-          do: assert(has_element?(view, program <> ~s( option[value="#{name}"]), title))
+      view |> element(~s(button[data-test="add-a-program"])) |> render_click()
 
-      view |> element(program) |> render_change(%{"program" => "claude-code"})
+      # Opened, its first control takes focus, which brings it into view
+      # below a long list.
+      assert has_element?(view, ~s(#add-a-program[phx-mounted*="focus_first"]))
 
-      assert has_element?(view, program <> ~s( option[value="claude-code"][selected]))
+      offered =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#add-a-program [data-test="known-program"]))
+        |> LazyHTML.attribute("data-name")
 
-      assert has_element?(
-               view,
-               ~s(form#add-program input[name="command"][value="#{brain.command}"])
-             )
+      assert offered ==
+               for(
+                 %{name: name} <- Opus.Programs.Definition.brains(),
+                 name != "claude-code",
+                 do: name
+               )
 
-      assert has_element?(
-               view,
-               ~s(form#add-program select[name="mark"] option[value="driven"][selected])
-             )
+      view
+      |> element(~s([data-test="known-program"][data-name="openai-codex"] [data-test="set-up"]))
+      |> render_click()
 
-      assert has_element?(view, ~s|form#add-program input[name="name"]:not([disabled])|)
-      refute has_element?(view, ~s|form#add-program input[name="name"][value]:not([value=""])|)
+      assert has_element?(view, ~s(#set-up-window [data-test="set-up"]), "Set up " <> codex.title)
+      assert has_element?(view, ~s(#set-up-install [data-test="set-up-install"]), "Install")
 
-      assert has_element?(
-               view,
-               ~s([data-test="name-taken"]),
-               "claude-code is taken: name this row."
-             )
+      assert [%{program: %{name: "openai-codex"}, facts: %{row: :program_missing}}] =
+               set_up_assigns(view)
 
-      view |> form("form#add-program", %{"name" => "claude-code-2"}) |> render_submit()
-      answered(view)
-      confirm!(view, user, athanor, "mcp_servers.create")
-      opened_session(view)
+      view |> element(~s([data-test="set-up-close"])) |> render_click()
+      refute has_element?(view, ~s(#set-up-window [data-test="set-up"]))
 
-      assert {:ok, %{mark: "driven", home: "kept"} = second} =
-               Arca.McpServerStorage.get(ctx(athanor), "claude-code-2")
+      view |> element(~s(button[data-test="own-program"])) |> render_click()
+      assert has_element?(view, "#add-a-program form#add-program")
+      refute has_element?(view, ~s(select[name="program"]))
 
-      assert Jason.decode!(second.config_json)["command"] == brain.command
-      assert {:ok, %{id: id}} = Arca.McpServerStorage.get(ctx(athanor), "claude-code")
-      assert id == first.id
-
-      # None empties the form again.
-      view |> element("button", "Add program") |> render_click()
-      view |> element(program) |> render_change(%{"program" => "claude-code"})
-      view |> element(program) |> render_change(%{"program" => ""})
-      refute has_element?(view, ~s([data-test="name-taken"]))
-      refute has_element?(view, ~s([data-test="install-from"]))
-      refute has_element?(view, ~s|form#add-program input[name="command"][value]:not([value=""])|)
+      view |> element(~s(button[data-test="mcp-server"])) |> render_click()
+      assert has_element?(view, "#add-a-program form#add-config")
+      refute has_element?(view, "form#add-program")
     end
+
+    # A row's Sign in opens the window on its sign-in, started. The
+    # sign-in's page and its code reach the person and the login, and
+    # nothing else: the page only as an escaped link the person opens,
+    # neither in the page's or the window's assigns, a log, a request
+    # record or the cache once the sign-in ended; the row then reads Ready.
+    test "a row's Sign in opens Set up on its sign-in, whose page and code are kept in no " <>
+           "assigns, log, request record or cache once it ends",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :account, :signed_out)
+      page = "https://claude.ai/oauth/authorize?state=page-canary-91c4"
+      pasted = "code-canary-2b7e#state-canary-6d10"
+      Prima.Test.Env.configure_logger(level: :debug)
+
+      {{waiting, held_waiting, ended, assigns, line}, log} =
+        ExUnit.CaptureLog.with_log([level: :debug], fn ->
+          {view, _html} = mount_athanor(conn, "/programs", athanor)
+          view |> element(~s(tr[data-name="claude-code"] [data-test="sign-in"])) |> render_click()
+
+          drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
+            "sign_in" =>
+              &%{"t" => "signing_in", "id" => &1["id"], "way" => "link_code", "link" => page}
+          })
+
+          assert has_element?(view, ~s(#set-up-code a[data-test="set-up-open"][href="#{page}"]))
+          waiting = render(view)
+          held_waiting = held(set_up_assigns(view))
+          view |> form("#set-up-code", %{"code" => pasted}) |> render_submit()
+          {session, line} = sent!("code")
+
+          Scripted.write_session(
+            fake,
+            session,
+            Jason.encode!(%{"t" => "accepted", "id" => line["id"]})
+          )
+
+          drives!(
+            fake,
+            row,
+            fn ->
+              has_element?(view, "#set-up-sign-in", "Signed in · Max") and
+                has_element?(view, ~s(#set-up-check[data-done="true"])) and
+                has_element?(view, ~s(tr[data-name="claude-code"] [data-test="state"]), "Ready")
+            end,
+            %{
+              "models" => &signed_in(&1["id"]),
+              "check" => &%{"t" => "ready", "id" => &1["id"]}
+            }
+          )
+
+          ended = render(view)
+          assigns = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
+          Cyfr.Test.Sandbox.end_views()
+          {waiting, held_waiting, ended, assigns, line}
+        end)
+
+      assert line["code"] == pasted
+      ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
+      {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "mcp_servers")
+
+      for canary <- [page, pasted] do
+        assert Cyfr.Test.ChatFixture.leaks(canary,
+                 page: ended,
+                 assigns: assigns,
+                 log: log,
+                 records: records,
+                 cache: Arca.Cache.match(:_)
+               ) == [],
+               canary
+      end
+
+      # The scan finds what is there: the page was drawn and held while
+      # the person used it, and the code reached the login.
+      assert Cyfr.Test.ChatFixture.leaks(page, page: waiting) == [{:term, :page}]
+      assert Cyfr.Test.ChatFixture.leaks(page, assigns: held_waiting) == [{:term, :assigns}]
+      assert Cyfr.Test.ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
+    end
+
+    # Set up's own terminal, pressed in the window once its sign-in was
+    # refused, opens the program in its kept folder and stands in the
+    # window, never in the page's own frame.
+    test "Set up's own terminal opens the program in its folder and stands in the window",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :account, :signed_out)
+      home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="claude-code"] [data-test="sign-in"])) |> render_click()
+      terminal = ~s{#set-up-window [data-test="set-up-terminal"]:not([disabled])}
+
+      drives!(fake, row, fn -> has_element?(view, terminal) end, %{
+        "sign_in" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not now."}
+      })
+
+      view |> element(terminal) |> render_click()
+
+      assert_receive {:session, "open", %{"mode" => "terminal", "home_id" => ^home, "argv" => []},
+                      _fields},
+                     5_000
+
+      assert eventually(fn ->
+               has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
+             end)
+
+      assert view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s([id$="-screen"][data-session]))
+             |> Enum.count() == 1
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A driver's listing, signed in on the plan Max.
+    defp signed_in(id),
+      do: %{
+        "t" => "models",
+        "id" => id,
+        "models" => [%{"id" => "default", "name" => "Default", "efforts" => []}],
+        "access" => [%{"id" => "default", "name" => "Default mode"}],
+        "account" => "signed_in",
+        "plan" => "Max"
+      }
   end
 
   test "the program form keeps what the person chose when the page reads its memory again",
        %{conn: conn, athanor: athanor} do
     controller!()
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("button", "Add program") |> render_click()
+    add_form!(view, "own-program")
 
     view
     |> form("form#add-program", %{"name" => "relay", "mark" => "driven", "home" => "kept"})
@@ -1649,7 +1846,7 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("button", "Add program") |> render_click()
+    add_form!(view, "own-program")
 
     # The programs Aqua runs on are the Program field's: the blank form
     # sends no one to Aqua's setup.
@@ -1709,7 +1906,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute has_element?(view, ~s([data-test="terminal"]))
 
     # Its details show the bounds a row sets, and no memory one.
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
     assert has_element?(view, ~s([data-test="program-settings"]), "Disk bound")
     refute has_element?(view, ~s([data-test="program-settings"]), "Memory")
   end
@@ -1779,137 +1976,6 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:error, :not_added} = Opus.Browser.row(Arca.Test.SuiteBoot.instance(), athanor.id)
   end
 
-  # A program brain the athanor has no row of: the install a card or the
-  # setup offers opens the form prefilled from the brain's definition, its
-  # name and its command. Installing it asks the person once, as any
-  # program's addition does, then opens its terminal; a row of that name
-  # that is there is opened, never offered again or replaced.
-  test "an install of a program brain asks once, opens its terminal and never replaces a row " <>
-         "of its name, leaving the name for the person to give",
-       %{conn: conn, athanor: athanor, user: user} do
-    controller!()
-    brain = Opus.Programs.Definition.brain("claude-code")
-    query = URI.encode_query(%{"add" => brain.name, "from" => "aqua"})
-    {view, _html} = mount_athanor(conn, "/programs?" <> query, athanor)
-    render(view)
-
-    assert has_element?(
-             view,
-             ~s([data-test="install-from"]),
-             "to run #{brain.title} as a brain. This is the program"
-           )
-
-    assert has_element?(view, ~s(form#add-program input[name="name"][value="#{brain.name}"]))
-
-    assert has_element?(
-             view,
-             ~s(form#add-program input[name="command"][value="#{brain.command}"])
-           )
-
-    assert has_element?(
-             view,
-             ~s(form#add-program select[name="mark"] option[value="driven"][selected]),
-             "driven: a person or a crew member runs it, such as a coding harness"
-           )
-
-    # Nothing is made before the person confirms it.
-    view |> form("form#add-program", %{}) |> render_submit()
-    answered(view)
-    command = brain.command
-    assert %{"details" => %{"command" => ^command}} = asked(user, athanor, "mcp_servers.create")
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), brain.name)
-
-    confirm!(view, user, athanor, "mcp_servers.create")
-
-    assert {:ok, %{id: home, mark: "driven", home: "kept", epoch: epoch} = row} =
-             Arca.McpServerStorage.get(ctx(athanor), brain.name)
-
-    kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), home)
-
-    assert_receive {:session, "open", %{"mode" => "terminal", "home_id" => ^kept}, _fields},
-                   2_000
-
-    opened_session(view)
-    assert open_confirmations(user, athanor) == []
-
-    # The row of that name is there: the form leaves the name empty for
-    # the person to give, says it is taken, and changes nothing of the row.
-    {view, _html} = mount_athanor(conn, "/programs?" <> query, athanor)
-    render(view)
-
-    assert has_element?(
-             view,
-             ~s(form#add-program select[name="program"] option[value="#{brain.name}"][selected])
-           )
-
-    refute has_element?(view, ~s|form#add-program input[name="name"][value]:not([value=""])|)
-
-    assert has_element?(
-             view,
-             ~s([data-test="name-taken"]),
-             "#{brain.name} is taken: name this row."
-           )
-
-    assert {:ok, %{id: ^home, epoch: ^epoch} = again} =
-             Arca.McpServerStorage.get(ctx(athanor), brain.name)
-
-    assert again.config_json == row.config_json
-  end
-
-  # Each program brain CYFR ships names its own row and its own command,
-  # the driver first: its install prefills the form from its definition
-  # alone, one path for every brain. A name CYFR ships no brain of opens
-  # the same form under that name, with no command to suggest.
-  test "each program brain's install prefills the form from its definition, and another name " <>
-         "from nothing but its name",
-       %{conn: conn, athanor: athanor} do
-    brains = Enum.map(Opus.Programs.Definition.brains(), &{&1.name, &1.title, &1.command})
-
-    for {name, title, command} <- brains ++ [{"notes-cli", "notes-cli", nil}] do
-      query = URI.encode_query(%{"add" => name, "from" => "aqua"})
-      {view, _html} = mount_athanor(conn, "/programs?" <> query, athanor)
-      render(view)
-
-      assert has_element?(
-               view,
-               ~s([data-test="install-from"]),
-               "to run #{title} as a brain. This is the program"
-             )
-
-      assert has_element?(view, ~s(form#add-program input[name="name"][value="#{name}"]))
-
-      if command do
-        assert has_element?(view, ~s(form#add-program input[name="command"][value="#{command}"]))
-      else
-        assert has_element?(view, ~s(form#add-program input[name="command"]))
-
-        refute has_element?(
-                 view,
-                 ~s|form#add-program input[name="command"][value]:not([value=""])|
-               )
-      end
-
-      assert has_element?(
-               view,
-               ~s(form#add-program select[name="mark"] option[value="driven"][selected])
-             )
-
-      assert has_element?(
-               view,
-               ~s(form#add-program select[name="home"] option[value="kept"][selected])
-             )
-
-      chosen = if command, do: name, else: ""
-
-      assert has_element?(
-               view,
-               ~s(form#add-program select[name="program"] option[value="#{chosen}"][selected])
-             )
-
-      assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), name)
-    end
-  end
-
   # A removal is asked through the confirmation, which says what goes with
   # the program before it is given; a tool server's is the browser's.
   test "Remove asks before a program goes, saying its folder goes with it",
@@ -1917,7 +1983,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     controller!()
     row = driven_row!(athanor)
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
     refute has_element?(view, ~s([data-test="remove-program"][data-confirm]))
     view |> element(~s([data-test="remove-program"])) |> render_click()
     answered(view)
@@ -1951,8 +2017,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:error, _unread} = Sanctum.ToolServerDigest.recorded(broken)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
     view |> element(~s(button[data-test="edit"])) |> render_click()
+
+    # The edit opens in the row's Settings, and Add a program stays shut.
+    assert has_element?(view, ~s(button[data-test="add-a-program"]), "Add a program")
 
     # The person types the hosts again and saves; it reaches more than a
     # list that does not read, so it is asked.
@@ -1988,7 +2057,7 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("button", "Add program") |> render_click()
+    add_form!(view, "own-program")
 
     # The form says what the list admits, a shared address among it.
     assert has_element?(view, ~s([data-test="hosts-help"]), "shares an address with another")
@@ -2008,7 +2077,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:ok, row} = Arca.McpServerStorage.get(ctx(athanor), "fetch")
     assert Jason.decode!(row.hosts) == ["api.example.com", "registry.npmjs.org"]
 
-    view |> element("tr[phx-value-name=fetch]") |> render_click()
+    settings!(view, "fetch")
 
     assert has_element?(
              view,
@@ -2047,7 +2116,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s([data-test="program-hosts"]), "every public host")
   end
 
-  test "the list says each row's transport and folder", %{conn: conn, athanor: athanor} do
+  test "the list says each row's transport, and its Settings its folder",
+       %{conn: conn, athanor: athanor} do
     driven_row!(athanor)
 
     {:ok, _} =
@@ -2066,12 +2136,20 @@ defmodule PrismWeb.ProgramsLiveTest do
              "driven program"
            )
 
-    assert has_element?(view, ~s(tr[data-name="claude"] [data-test="home"]), "kept")
     assert has_element?(view, ~s(tr[data-name="webby"] [data-test="transport"]), "http")
 
-    # The column a person reads names a folder, never a home.
-    assert has_element?(view, "thead th", "Folder")
-    refute has_element?(view, "thead th", "Home")
+    # Its Settings say its folder, and what a person reads names a folder,
+    # never a home.
+    settings!(view, "claude")
+
+    assert has_element?(
+             view,
+             ~s(tr[data-settings="claude"] [data-test="program-folder"]),
+             "kept between runs"
+           )
+
+    assert has_element?(view, ~s(tr[data-settings="claude"] dt), "Folder")
+    refute has_element?(view, ~s(tr[data-settings="claude"] dt), "Home")
   end
 
   test "Edit replaces a program's whole definition at the epoch it was read at and keeps its folder",
@@ -2080,7 +2158,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     row = driven_row!(athanor)
     {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
     # The form holds the definition as stored, the name fixed.
@@ -2157,7 +2235,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=gh]") |> render_click()
+    settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
     view |> form("form#add-program", %{"disk_mib" => "1024"}) |> render_submit()
@@ -2218,7 +2296,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=github]") |> render_click()
+    settings!(view, "github")
 
     assert has_element?(view, ~s([data-test="program-status"]))
     assert render(view) =~ "Discovered Tools (1)"
@@ -2283,7 +2361,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     {view, _html} = mount_athanor(conn, "/programs?terminal=#{session}", athanor)
     ready!(view, session)
-    view |> element("tr[phx-value-name=claude]") |> render_click()
+    settings!(view, "claude")
 
     assert has_element?(view, ~s([data-test="open-terminal"]))
     refute has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
@@ -2350,7 +2428,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     {:ok, before} = Arca.McpServerStorage.get(ctx(athanor), before.name)
     {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-    view |> element("tr[phx-value-name=gh]") |> render_click()
+    settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
     # The bound of no whole MiB is shown exactly.
@@ -2372,7 +2450,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     before = full_program!(user, athanor)
     {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-    view |> element("tr[phx-value-name=gh]") |> render_click()
+    settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
     view |> form("form#add-program", %{"command" => "gh mcp --read-only"}) |> render_submit()
     answered(view)
@@ -2483,7 +2561,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       )
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=relay]") |> render_click()
+    settings!(view, "relay")
 
     assert has_element?(
              view,
@@ -2502,7 +2580,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   defp edit_relay(view) do
-    view |> element("tr[phx-value-name=relay]") |> render_click()
+    settings!(view, "relay")
     view |> element(~s(button[data-test="edit"])) |> render_click()
   end
 
@@ -2612,7 +2690,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     end)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    view |> element("tr[phx-value-name=relay]") |> render_click()
+    settings!(view, "relay")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
     log =
@@ -2933,7 +3011,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       row = driven_row!(athanor)
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      view |> element("tr[phx-value-name=claude]") |> render_click()
+      settings!(view, "claude")
 
       # Nothing of it runs: no line in the panel, and the row's Disable asks nothing.
       refute has_element?(view, ~s([data-test="memory-disable"]))
@@ -3053,7 +3131,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert status.(view) == "running"
 
       # Its row's own line, opened, says the same word.
-      view |> element("tr[phx-value-name=claude]") |> render_click()
+      settings!(view, "claude")
       assert has_element?(view, ~s([data-test="program-status"]), "running")
 
       recorded!([held(2, athanor, "terminal", row.id, 0)], names)
@@ -3083,7 +3161,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       recorded!([held(1, athanor, "program", row.id, 247)], names)
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      view |> element("tr[phx-value-name=github]") |> render_click()
+      settings!(view, "github")
 
       assert list_status(view) == "running"
       assert line.(view) == "program running 0 crashes"
@@ -3099,8 +3177,8 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       # One crash is a crash.
       Scripted.set(fake, :restarts, 1)
-      view |> element("tr[phx-value-name=github]") |> render_click()
-      view |> element("tr[phx-value-name=github]") |> render_click()
+      settings!(view, "github")
+      settings!(view, "github")
       assert line.(view) == "program starts when used 1 crash"
     end
 
@@ -3114,7 +3192,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      view |> element("tr[phx-value-name=github]") |> render_click()
+      settings!(view, "github")
 
       asked = "Disable github? Everything running in it ends now."
       assert question(view, ~s([data-test="memory-disable"])) == asked
@@ -3133,7 +3211,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       {:ok, [_first, second]} = Opus.Programs.running(me)
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      view |> element("tr[phx-value-name=claude]") |> render_click()
+      settings!(view, "claude")
 
       view
       |> element(~s([data-test="running-show"][phx-value-session="#{second.session}"]))
@@ -3168,7 +3246,8 @@ defmodule PrismWeb.ProgramsLiveTest do
              |> Enum.join(" ") =~ "Terminal " <> opened
     end
 
-    test "below the medium width the list is a name, its kind and a status",
+    test "below the medium width a row is its name and kind, its state, its buttons, and who " <>
+           "uses it and its memory, each named",
          %{conn: conn, athanor: athanor} do
       _row = driven_row!(athanor)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -3182,26 +3261,34 @@ defmodule PrismWeb.ProgramsLiveTest do
       end
 
       assert shown.("thead th") == [
-               {"Name", false},
-               {"Runs", true},
-               {"Folder", true},
-               {"Status", false},
-               {"Version", true},
-               {"Sign-in", true},
-               {"Crew", true},
-               {"Tools", true}
+               {"Program", false},
+               {"Used by", true},
+               {"State", false},
+               {"Memory", true},
+               {"Actions", false}
              ]
 
       assert shown.(~s(tr[data-name="claude"] td)) == [
                {"claude driven program", false},
-               {"driven by a person or a crew member", true},
-               {"kept", true},
                {"—", false},
-               {"—", true},
-               {"—", true},
-               {"—", true},
-               {"—", true}
+               {"—", false},
+               {"—", false},
+               {"Open terminal Settings", false}
              ]
+
+      # With no header above them, who uses it and its memory are named,
+      # by the page's style alone, up to the medium width.
+      for {test, name} <- [{"used-by", "Used_by"}, {"memory-used", "Memory"}] do
+        class =
+          list
+          |> LazyHTML.query(~s(tr[data-name="claude"] td[data-test="#{test}"]))
+          |> LazyHTML.attribute("class")
+          |> hd()
+          |> String.split()
+
+        assert "before:content-['#{name}']" in class
+        assert "md:before:content-none" in class
+      end
 
       # What is hidden shows again from the medium width.
       for selector <- ["thead th", ~s(tr[data-name="claude"] td)],

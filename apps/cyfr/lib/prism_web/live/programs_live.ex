@@ -22,7 +22,13 @@ defmodule PrismWeb.ProgramsLive do
   expanded program row changes (`mcp_servers.update` with the row's config and the
   new list); none named, every public host.
 
-  **Memory in use now**, above the list, is what of the person's holds
+  A row says the program, who uses it, its state and its memory, with
+  its next step's button where it has one, **Open terminal** and
+  **Settings**, which opens its panel: what its details say, its fields
+  and the changes it offers. Each row's memory is what the read below
+  names of it, on every machine together.
+
+  **Memory in use now**, below the list, is what of the person's holds
   memory on each machine (`Opus.memory/2`, `:mine`), read at mount and
   again every poll (`Prima.LocusPool.poll_ms/0`): each program by its name with
   the Disable its row has and a line for each of its sessions, oldest
@@ -43,8 +49,14 @@ defmodule PrismWeb.ProgramsLive do
   the first read answers it says nothing of them; a read that fails says the memory cannot be
   read, never that nothing of theirs uses it.
 
-  Forms add an http server (its config as JSON) and a program, its mark
-  chosen. **Edit** on an expanded program replaces its whole definition
+  **Add a program** lists each program brain CYFR ships
+  (`Opus.Programs.Definition.brains/0`) that no row has the name of yet,
+  each with **Set up**: the window that installs it, signs it in and checks
+  that it answers (`PrismWeb.SetUpComponent`, as on the Aqua page), its
+  row made from its definition once the person confirms it. Under
+  Something else, a program of the person's own opens the program form,
+  its mark chosen, and an MCP server opens the server form (its config as
+  JSON). **Edit** in a program's Settings replaces its whole definition
   (`mcp_servers.update` at the epoch it was read at) in the program form;
   its folder is kept. **Edit** on a tool server elsewhere opens its
   address and its headers, one `Name: value` per line: a header whose
@@ -55,8 +67,9 @@ defmodule PrismWeb.ProgramsLive do
   (`mcp_servers.reset_home`). A program's folder is its own and is never
   shared.
 
-  Every program row offers **Open**: its command, followed by the words
-  the person types, runs on a terminal (`mcp_servers.open`), a session
+  Every program row offers **Open terminal**: its command runs on a
+  terminal (`mcp_servers.open`), followed in its Settings' **Open** by the
+  words the person types, a session
   the server owns for the person (`Opus.Programs.start/3`), and the page
   shows it at `?terminal=<session>` in a frame of CYFR's own
   (`PrismWeb.TerminalComponent`). The page attaches to the session when
@@ -69,8 +82,8 @@ defmodule PrismWeb.ProgramsLive do
   heading carries the second the session started in its line's own words
   (`PrismWeb.TerminalComponent.opened/1`). No address starts, closes or changes
   anything: `?terminal=` only attaches to one of the person's own running
-  sessions, and `&from=aqua` adds the way back to the Aqua page, which
-  sent the person here to install it.
+  sessions, and `&from=aqua` adds the way back to the Aqua page's "What
+  Aqua may use", which sent the person here to add a browser.
 
   Adding a program, every edit that changes its definition and removing
   one are each confirmed by the person (`program_definition`): the system
@@ -89,39 +102,34 @@ defmodule PrismWeb.ProgramsLive do
   A program a person drives has no other status: it says `running` by the
   same rule and a dash otherwise. An expanded row's own line says the
   list's word, never what its details said when they were read, with the
-  program's crashes as of that read. Below the medium width the list
-  shows each row's name, kind and status; what it runs, its folder and its
-  tools show from that width up.
+  program's crashes as of that read. Below the medium width a row shows
+  its name and kind, its state, its buttons, and on a third line who uses
+  it and its memory, each named.
 
   A brain's row (`mcp_servers.list`'s `brain`, `Opus.Brain.brain_row?/1`)
-  shows what is known of its program, as the list reads it without asking
-  it: its Version and Sign-in, each `—` while
-  nothing is known, and its Crew, the crew members whose `"program"` is
-  the row's name (the `aqua` tool's list). Opening the page asks no
-  program anything. **Update** on such a row runs the program's own
-  updater (`mcp_servers.upgrade` with the row's id and epoch as the page
-  read them, so a row replaced or changed since runs nothing): the row
-  says `Updating…` and offers nothing else until the answer, then one
-  line, `Already the newest: <version>`, `Updated from <before> to
-  <after>`, or the refusal's own words, the updater's among them. The
-  line stays on that row until the page is opened again or the row's
-  next Update answers; an answer that did not come
-  claims no outcome, and the version shown stays the one known. After
-  **Reset folder** nothing is known of the program, so Version and
-  Sign-in read `—`.
+  says its program's state in the words the Aqua page gives it
+  (`PrismWeb.SetUpComponent.state_words/2`) from what is known of it
+  (`Aqua.known_program/2`), never asking it: Ready only once its account
+  answer said signed in, and Not checked while nothing at all is known,
+  since the page claims no install it has not heard of. Its button is
+  its next step, which opens Set up on it. Used by names the crew members
+  whose `"program"` is the row's name (the `aqua` tool's list) and the one
+  Aqua runs on. Opening the page asks no program anything, and a step of
+  Set up, or its terminal's end, reads the list again. Its Settings show
+  its Version, `—` while nothing is known, and **Update**, which runs the
+  program's own updater (`mcp_servers.upgrade` with the row's id and
+  epoch as the page read them, so a row replaced or changed since runs
+  nothing): the row says `Updating…` and offers nothing else until the
+  answer, then one line, `Already the newest: <version>`, `Updated from
+  <before> to <after>`, or the refusal's own words, the updater's among
+  them. The line stays on that row until the page is opened again or the
+  row's next Update answers; an answer that did not come claims no
+  outcome, and the version shown stays the one known. After **Reset
+  folder** nothing is known of the program.
 
-  The program form's first field, **Program**, is None or one of the
-  program brains CYFR ships (`Opus.Programs.Definition.brains/0`):
-  choosing one fills the form, driven, with its command as the brain's
-  definition holds it, its home kept, every field editable, and
-  `?add=<name>` opens the form with it chosen (a name CYFR ships no brain
-  of keeps None, under that name, with no command). Installing it defines
-  the row, once confirmed, and opens its terminal in its folder, where the
-  person signs it in as the program asks. When a row already has the
-  name, the name field is left empty and says the name is taken, so a
-  second row of one program takes a name of its own and none is
-  replaced. `?add=browser` and `?add=browser-apart` are Aqua's two
-  browsers. `?name=` (the `ui.mcp_server.focus` intent) expands one row.
+  `?add=browser` and `?add=browser-apart` open the program form for Aqua's
+  two browsers. `?name=` (the `ui.mcp_server.focus` intent) opens one
+  row's Settings.
 
   A definition the catalog refuses says why in its form. A server saved
   whose connect is refused, and a Test whose connect is refused, say why
@@ -147,7 +155,7 @@ defmodule PrismWeb.ProgramsLive do
   @behaviour PrismWeb.TerminalComponent
   on_mount PrismWeb.TerminalComponent
 
-  alias PrismWeb.{MemoryWords, SystemLayer, TerminalComponent}
+  alias PrismWeb.{MemoryWords, SetUpComponent, SystemLayer, TerminalComponent}
 
   @mib 1_048_576
 
@@ -161,12 +169,12 @@ defmodule PrismWeb.ProgramsLive do
 
   @placeholder_env "GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
 
-  @forms ~w(config program)
+  @forms ~w(add config program)
 
   # The events that call off the page's process, one at a time. While one
   # runs, every control that sends one is drawn disabled, so a press is
   # never dropped unseen.
-  @calls ~w(add_server add_program save_server delete toggle_enabled test refresh restart reset_home upgrade set_hosts open)
+  @calls ~w(add_server add_program save_server delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
 
   # What a tool server's Edit shows for a header whose stored value is a
   # literal: `mcp_servers.get` never answers it, and saving the line as it
@@ -196,7 +204,6 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:detail, nil)
       |> assign(:form_error, nil)
       |> assign(:prefill, %{})
-      |> assign(:install, nil)
       # Which of Aqua's browsers the open form adds, prefilled with its
       # definition (`:person` or `:apart`); false for none.
       |> assign(:adding_browser, false)
@@ -219,9 +226,11 @@ defmodule PrismWeb.ProgramsLive do
       # Each row's last Update line, by the row's id, until the page is
       # opened again.
       |> assign(:lines, %{})
-      # The name the program form's chosen program would take, which a row
-      # already has; nil when it is free.
-      |> assign(:taken, nil)
+      # The program brain Set up shows (`PrismWeb.SetUpComponent`), the
+      # step it opens on, and why its own terminal did not open.
+      |> assign(:set_up, nil)
+      |> assign(:set_up_start, nil)
+      |> assign(:terminal_refused, nil)
 
     {:ok, socket}
   end
@@ -231,35 +240,42 @@ defmodule PrismWeb.ProgramsLive do
       when event in @calls and is_binary(working),
       do: {:noreply, socket}
 
+  # Add a program opens its list and closes with what it opened; a form
+  # under it opens there, and closes back to the list.
   def handle_event("toggle_add", %{"form" => form}, socket) when form in @forms do
-    show = if socket.assigns.show_add == form, do: nil, else: form
+    show =
+      cond do
+        form == "add" and socket.assigns.show_add in @forms and !socket.assigns.editing -> nil
+        socket.assigns.show_add == form -> "add"
+        true -> form
+      end
 
     {:noreply,
      socket
      |> assign(:show_add, show)
      |> assign(:form_error, nil)
      |> assign(:prefill, %{})
-     |> assign(:install, nil)
-     |> assign(:taken, nil)
      |> assign(:adding_browser, false)
      |> assign(:editing, nil)}
   end
 
-  # The program form's Program: a program brain CYFR ships fills the form
-  # as `?add=<name>` does; None empties it.
-  def handle_event("choose_program", %{"program" => ""}, socket) do
-    {:noreply,
-     socket
-     |> assign(:form_error, nil)
-     |> assign(:prefill, %{})
-     |> assign(:install, nil)
-     |> assign(:taken, nil)}
-  end
+  # A program brain's Set up: the window on its steps, or on its sign-in
+  # started, or its check.
+  def handle_event("set_up", %{"program" => name} = params, socket) when is_binary(name) do
+    case Opus.Programs.Definition.brain(name) do
+      nil ->
+        {:noreply, socket}
 
-  def handle_event("choose_program", %{"program" => name}, socket) do
-    if Opus.Programs.Definition.brain(name),
-      do: {:noreply, prefill_brain(socket, name)},
-      else: {:noreply, socket}
+      _brain ->
+        start =
+          case params["start"] do
+            "sign_in" -> :sign_in
+            "check" -> :check
+            _none -> nil
+          end
+
+        {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
+    end
   end
 
   # What the person has typed and chosen in the program form, kept so
@@ -285,8 +301,6 @@ defmodule PrismWeb.ProgramsLive do
          socket
          |> assign(:show_add, form)
          |> assign(:form_error, nil)
-         |> assign(:install, nil)
-         |> assign(:taken, nil)
          |> assign(:adding_browser, false)
          |> assign(:editing, %{name: name, epoch: epoch, config: read})
          |> assign(:prefill, Map.put(prefill, "name", name))}
@@ -348,11 +362,7 @@ defmodule PrismWeb.ProgramsLive do
         |> Map.merge(program)
         |> Map.merge(%{"transport" => "program", "command" => trimmed(params, "command")})
 
-      # A new driven program is installed: one from an entry's need
-      # opens its terminal once it is made.
-      if socket.assigns.editing == nil and config["mark"] == "driven",
-        do: install(socket, name, config),
-        else: save(socket, name, config)
+      save(socket, name, config)
     else
       {:filled, false} ->
         {:noreply, assign(socket, :form_error, "Name and command are required.")}
@@ -484,9 +494,6 @@ defmodule PrismWeb.ProgramsLive do
         %{"add" => "browser-apart"} ->
           send(self(), {:add_browser, :apart})
 
-        %{"add" => name} when name != "" ->
-          send(self(), {:add_brain, name})
-
         _ ->
           :ok
       end
@@ -517,9 +524,6 @@ defmodule PrismWeb.ProgramsLive do
       else: {:noreply, expand_server(socket, name)}
   end
 
-  def handle_info({:add_brain, name}, socket),
-    do: {:noreply, prefill_brain(socket, name)}
-
   def handle_info({:add_browser, chrome}, socket),
     do: {:noreply, prefill_browser(socket, chrome)}
 
@@ -549,6 +553,29 @@ defmodule PrismWeb.ProgramsLive do
       %{enabled: false} -> {:noreply, expand_server(socket, name)}
       _other -> {:noreply, socket}
     end
+  end
+
+  # What Set up asks of the page (`PrismWeb.SetUpComponent`): the
+  # program's row made, which the person confirms; the list read again
+  # once a step moved the program or its sign-in finished; its own
+  # terminal opened in the window, or given up; the window closed, its
+  # terminal given up with it.
+  def handle_info({:set_up, :create, name}, socket),
+    do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
+
+  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in],
+    do: {:noreply, refresh_servers(socket)}
+
+  def handle_info({:set_up, :terminal, name}, socket),
+    do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name)}
+
+  def handle_info({:set_up, :detach}, socket), do: {:noreply, set_up_detached(socket)}
+
+  def handle_info({:set_up, :close}, socket) do
+    {:noreply,
+     socket
+     |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
+     |> set_up_detached()}
   end
 
   def handle_info(msg, socket) do
@@ -600,12 +627,10 @@ defmodule PrismWeb.ProgramsLive do
 
   # The changes a program's definition may need confirmed.
   defp confirmed?({kind, _name}) when kind in [:create, :update, :set_hosts, :delete], do: true
-  defp confirmed?({:install, _name, _config}), do: true
   defp confirmed?(_answer), do: false
 
   # What the page says while a change's call runs.
   defp working({:create, name}), do: "Adding #{name}…"
-  defp working({:install, name, _brain?}), do: "Adding #{name}…"
   defp working({:open, name}), do: "Opening #{name}…"
   defp working({:update, name}), do: "Saving #{name}…"
   defp working({:set_hosts, name}), do: "Saving #{name}'s hosts…"
@@ -614,8 +639,15 @@ defmodule PrismWeb.ProgramsLive do
   # The person confirmed a change the page asked for: it is made again,
   # once, naming the confirmation.
   @impl PrismWeb.SystemLayer.Hook
+  def system_layer_repeat({:set_up_create, _name} = tag, tool, args, socket),
+    do: {:noreply, socket |> SetUpComponent.create(tag, tool, args) |> created()}
+
   def system_layer_repeat(answer, tool, args, socket),
     do: {:noreply, call(socket, working(answer), answer, tool, args)}
+
+  # The row Set up added stands: the list shows it.
+  defp created({:made, socket}), do: refresh_servers(socket)
+  defp created({:not_made, socket}), do: socket
 
   defp expanded_after({kind, name}) when kind in [:restart, :set_hosts, :toggle, :update],
     do: name
@@ -737,19 +769,10 @@ defmodule PrismWeb.ProgramsLive do
     |> warnings_flash(result)
   end
 
-  # A new driven program: the row, then, for one installed as a brain, its
-  # terminal, where the person signs it in.
-  defp answered(socket, {:install, name, brain?}, {:ok, result}) do
-    socket =
-      socket
-      |> assign(:install, nil)
-      |> answered({:create, name}, {:ok, result})
-
-    if brain?, do: open_program(socket, name, []), else: socket
-  end
-
   defp answered(socket, {:open, _name}, {:ok, %{session: session}}),
     do: push_patch(socket, to: terminal_path(socket, session))
+
+  defp answered(socket, {:set_up_terminal, name}, result), do: set_up_opened(socket, name, result)
 
   defp answered(socket, {:open, name}, {:error, reason}),
     do: put_flash(socket, :error, "Failed to open #{name}: #{error_message(reason)}")
@@ -864,13 +887,6 @@ defmodule PrismWeb.ProgramsLive do
   defp mib_text(bytes) when is_integer(bytes), do: "#{bytes} bytes"
   defp mib_text(_bytes), do: nil
 
-  defp install(socket, name, config) do
-    args = %{"name" => name, "config" => config}
-
-    answer = {:install, name, socket.assigns.install != nil}
-    {:noreply, call(socket, working(answer), answer, "mcp_servers/create", args)}
-  end
-
   # The program form's settings: the mark, the env, the home, a kept
   # home's disk bound in MiB and the hosts. Only what is set is sent.
   defp program_config(params) do
@@ -959,34 +975,7 @@ defmodule PrismWeb.ProgramsLive do
     end)
   end
 
-  # ————— installing a crew member's program —————
-
-  # The program form, driven and kept, for a program brain named `name`:
-  # the command its definition holds (`Opus.Programs.Definition.brains/0`),
-  # or none for a name CYFR ships no brain of, every field the person's to
-  # change. It only fills a form: the person confirms the program as any
-  # program's. A name a row already has is left for the person to give,
-  # so no suggestion replaces a row and a second row of one program takes
-  # a name of its own.
-  defp prefill_brain(socket, name) do
-    brain = Opus.Programs.Definition.brain(name)
-    taken? = Enum.any?(socket.assigns.servers, &(&1[:name] == name))
-
-    socket
-    |> assign(:show_add, "program")
-    |> assign(:form_error, nil)
-    |> assign(:editing, nil)
-    |> assign(:adding_browser, false)
-    |> assign(:install, %{for: (brain && brain.title) || name})
-    |> assign(:taken, if(taken?, do: name))
-    |> assign(:prefill, %{
-      "program" => brain && brain.name,
-      "mark" => "driven",
-      "home" => "kept",
-      "name" => if(taken?, do: "", else: name),
-      "command" => brain && brain.command
-    })
-  end
+  # ————— Aqua's browsers —————
 
   # The program form, prefilled with the definition of Aqua's browser
   # `chrome`, the person's or the second (`Opus.Programs.Definition.browser/0`):
@@ -1001,8 +990,6 @@ defmodule PrismWeb.ProgramsLive do
     |> assign(:show_add, "program")
     |> assign(:form_error, nil)
     |> assign(:editing, nil)
-    |> assign(:install, nil)
-    |> assign(:taken, nil)
     |> assign(:adding_browser, chrome)
     |> assign(:prefill, %{
       "mark" => browser["mark"],
@@ -1050,9 +1037,10 @@ defmodule PrismWeb.ProgramsLive do
   defp show_terminal(%{assigns: %{terminal: %{session: session}}} = socket, session), do: socket
 
   defp show_terminal(socket, session) do
+    # Only Aqua's "What Aqua may use" sends a person here, to add a browser.
     back =
       if socket.assigns.from_aqua,
-        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua#aqua-programs")
+        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua#aqua-may-use")
 
     {name, opened_at} =
       Enum.find_value(running(socket), {"program", nil}, fn
@@ -1068,9 +1056,44 @@ defmodule PrismWeb.ProgramsLive do
     })
   end
 
-  # An ending, the shown session's or another's, moves what runs.
+  # An ending, the shown session's or another's, moves what runs; the
+  # person may have signed in on Set up's terminal, so the list is read
+  # again once it ends.
   @impl PrismWeb.TerminalComponent
+  def terminal_ended(socket, %{panel: "set-up"}),
+    do: socket |> load_running() |> refresh_servers()
+
   def terminal_ended(socket, _ended), do: load_running(socket)
+
+  # Set up's own terminal of the program: the person's running one, so one
+  # kept folder never runs two of it from here, or one opened through the
+  # gate as Open opens it, a row's call of the page's.
+  defp set_up_terminal(socket, name) do
+    case Enum.find(socket.assigns.running, &match?(%{by: :person, name: ^name}, &1)) do
+      %{session: session} ->
+        set_up_opened(socket, name, {:ok, %{session: session}})
+
+      nil ->
+        args = %{"name" => name, "rows" => 24, "cols" => 80}
+        call(socket, working({:open, name}), {:set_up_terminal, name}, "mcp_servers/open", args)
+    end
+  end
+
+  # Shown in the window while it is open on that program; one that did not
+  # open says why there.
+  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, {:ok, %{session: session}}),
+    do:
+      TerminalComponent.show(socket, %{session: session, name: name, panel: "set-up", back: nil})
+
+  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, {:error, reason}),
+    do: assign(socket, :terminal_refused, error_message(reason))
+
+  defp set_up_opened(socket, _name, _result), do: socket
+
+  defp set_up_detached(%{assigns: %{terminal: %{panel: "set-up"}}} = socket),
+    do: TerminalComponent.detach(socket)
+
+  defp set_up_detached(socket), do: socket
 
   @impl PrismWeb.TerminalComponent
   def terminal_dismissed(socket),
@@ -1134,18 +1157,25 @@ defmodule PrismWeb.ProgramsLive do
 
   # Each brain's row in `list` (`mcp_servers.list`'s `brain`) with
   # `:brain`: its id and epoch as listed, which its Update carries, what is
-  # known of its program as listed, and its crew.
+  # known of its program (`Aqua.known_program/2`, which asks it nothing),
+  # its crew and which of them Aqua runs on. Nothing known of it at all is
+  # not checked: the page claims no install it has not heard of.
   defp with_brains(ctx, list) do
-    crew = if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: %{}
+    {crew, runs_on} =
+      if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: {%{}, nil}
 
     Enum.map(list, fn
       %{brain: true, id: id, epoch: epoch, name: name} = server ->
+        known = Aqua.known_program(ctx, %{"program" => name})
+        names = Map.get(crew, name, [])
+
         Map.put(server, :brain, %{
           id: id,
           epoch: epoch,
-          version: server[:version],
-          account: server[:account],
-          crew: Map.get(crew, name, [])
+          version: known.version,
+          known: %{known | account: account(known)},
+          crew: names,
+          runs_on: if(runs_on in names, do: runs_on)
         })
 
       server ->
@@ -1153,18 +1183,26 @@ defmodule PrismWeb.ProgramsLive do
     end)
   end
 
+  defp account(%{account: nil, version: nil, checked: nil}), do: :not_checked
+  defp account(%{account: account}), do: account
+
   # The enabled crew members' names by the program each names, as the
-  # `aqua` tool lists them; none when they cannot be read.
+  # `aqua` tool lists them, and the member Aqua runs on; none when they
+  # cannot be read.
   defp crew(ctx) do
     case call_tool(ctx, "aqua", %{"action" => "list", "detail" => true}) do
       {:ok, %{guides: guides}} when is_list(guides) ->
-        guides
-        |> Enum.filter(&is_binary(&1[:program]))
-        |> Enum.sort_by(& &1.name)
-        |> Enum.group_by(& &1[:program], & &1.name)
+        # Aqua itself runs on its member's program, said as that member's.
+        crew =
+          guides
+          |> Enum.filter(&(is_binary(&1[:program]) and &1.name != Prima.AgentRef.soul_name()))
+          |> Enum.sort_by(& &1.name)
+          |> Enum.group_by(& &1[:program], & &1.name)
+
+        {crew, Enum.find_value(guides, &(is_binary(&1[:member]) && &1[:member]))}
 
       _unread ->
-        %{}
+        {%{}, nil}
     end
   end
 
@@ -1183,17 +1221,17 @@ defmodule PrismWeb.ProgramsLive do
       assigns
       |> assign(:placeholder_config, @placeholder_config)
       |> assign(:placeholder_env, @placeholder_env)
-      |> assign(:brains, Opus.Programs.Definition.brains())
+      |> assign(:set_up_program, assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up))
+      |> assign(:set_up_facts, assigns.set_up && set_up_facts(assigns, assigns.set_up))
 
     ~H"""
     <div id="programs-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Programs">
         <:actions>
-          <.button variant="ghost" phx-click="toggle_add" phx-value-form="program">
-            {if @show_add == "program", do: "Cancel", else: "Add program"}
-          </.button>
-          <.button phx-click="toggle_add" phx-value-form="config">
-            {if @show_add == "config", do: "Cancel", else: "Add server"}
+          <.button phx-click="toggle_add" phx-value-form="add" data-test="add-a-program">
+            {if @show_add in ~w(add program config) and !@editing,
+              do: "Close",
+              else: "Add a program"}
           </.button>
         </:actions>
       </.page_header>
@@ -1205,190 +1243,268 @@ defmodule PrismWeb.ProgramsLive do
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
 
       <%!-- Show's address ends in this id, so the browser moves to the
-           terminal it shows. --%>
-      <div :if={@terminal} id="terminal" class="scroll-mt-4">
+           terminal it shows. Set up's own terminal is drawn in its window. --%>
+      <div :if={@terminal && @terminal[:panel] != "set-up"} id="terminal" class="scroll-mt-4">
         <TerminalComponent.frame terminal={@terminal} />
       </div>
 
-      <.card :if={@show_add == "program"}>
-        <form
-          id="add-program"
-          phx-change="fill_program"
-          phx-submit="add_program"
-          class="space-y-4"
+      <.card>
+        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
+        <div :if={!@loading && @servers == []} class="py-8">
+          <.empty_state message="No programs or external MCP servers yet" />
+        </div>
+        <div :if={!@loading && @servers != []} class="overflow-x-auto">
+          <table class="block w-full divide-y divide-gray-800 md:table md:min-w-full" id="programs">
+            <%!-- Below the medium width a row is a grid: its name over its
+                 state, its buttons beside them, who uses it and its memory
+                 under both. --%>
+            <thead class="hidden md:table-header-group">
+              <tr>
+                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">Program</th>
+                <th class="hidden px-4 py-3 text-left text-xs font-medium text-gray-500 md:table-cell">
+                  Used by
+                </th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">State</th>
+                <th class="hidden px-4 py-3 text-left text-xs font-medium text-gray-500 md:table-cell">
+                  Memory
+                </th>
+                <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody class="block divide-y divide-gray-800 md:table-row-group">
+              <%= for server <- @servers do %>
+                <tr
+                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 md:table-row md:py-0"
+                  data-test="program-row"
+                  data-name={server[:name]}
+                >
+                  <td class="col-start-1 row-start-1 px-4 py-1 text-sm md:py-3">
+                    <span class="font-medium text-gray-100 break-words" data-test="program-name">
+                      {title(server)}
+                    </span>
+                    <span
+                      :if={!server[:brain]}
+                      class="block text-xs text-gray-500"
+                      data-test="transport"
+                    >
+                      {kind(server)}
+                    </span>
+                  </td>
+                  <%!-- Stacked, who uses it and its memory are the row's third
+                        line, each named, since no header stands above them. --%>
+                  <td
+                    class="col-start-1 row-start-3 px-4 pb-2 text-xs text-gray-400 before:mr-1 before:text-gray-500 before:content-['Used_by'] md:py-3 md:text-sm md:before:content-none"
+                    data-test="used-by"
+                  >
+                    {used_by(server)}
+                  </td>
+                  <%!-- A brain's program by what is known of it, in the
+                        words every page gives it; any other row, and a
+                        brain's turned off, by the list's own word. A
+                        driven program has no MCP client, so it says only
+                        that it runs, while it does, or that it is
+                        disabled. --%>
+                  <td
+                    class="col-start-1 row-start-2 px-4 py-1 text-sm md:py-3 md:whitespace-nowrap"
+                    data-test="status"
+                  >
+                    <span
+                      :if={program = brain_program(server)}
+                      class={SetUpComponent.state_class(program, known(server))}
+                      data-test="state"
+                    >
+                      {SetUpComponent.state_words(program, known(server))}
+                    </span>
+                    <.badge :if={server[:enabled] == false} color="gray">disabled</.badge>
+                    <.badge
+                      :if={
+                        !brain_program(server) and server[:enabled] != false and
+                          status_word(server, @memory)
+                      }
+                      color={status_color(status_word(server, @memory))}
+                    >
+                      {status_word(server, @memory)}
+                    </.badge>
+                    <span
+                      :if={
+                        !brain_program(server) and server[:enabled] != false and
+                          !status_word(server, @memory)
+                      }
+                      class="text-xs text-gray-400"
+                    >
+                      —
+                    </span>
+                  </td>
+                  <td
+                    class="col-start-2 row-start-3 px-4 pb-2 text-right text-xs text-gray-400 whitespace-nowrap before:mr-1 before:text-gray-500 before:content-['Memory'] md:py-3 md:text-left md:text-sm md:before:content-none"
+                    data-test="memory-used"
+                  >
+                    {memory_of(@memory, server[:name])}
+                  </td>
+                  <td class="col-start-2 row-span-2 row-start-1 self-center px-4 py-1 md:py-3">
+                    <div class="flex flex-col items-end gap-1 whitespace-nowrap md:flex-row md:flex-wrap md:items-center md:justify-end md:gap-2">
+                      <SetUpComponent.row_button
+                        :if={program = brain_program(server)}
+                        program={program}
+                        known={known(server)}
+                        disabled={@working != nil}
+                      />
+                      <.button
+                        :if={server[:transport] == "program" and server[:enabled] != false}
+                        variant="ghost"
+                        size="sm"
+                        phx-click="open"
+                        phx-value-name={server[:name]}
+                        disabled={@working != nil}
+                        data-test="row-terminal"
+                      >
+                        Open terminal
+                      </.button>
+                      <.button
+                        variant="ghost"
+                        size="sm"
+                        phx-click="toggle_expand"
+                        phx-value-name={server[:name]}
+                        aria-expanded={to_string(@expanded_name == server[:name])}
+                        data-test="settings"
+                      >
+                        Settings
+                      </.button>
+                    </div>
+                  </td>
+                </tr>
+                <tr
+                  :if={@expanded_name == server[:name]}
+                  class="block bg-gray-900/60 md:table-row"
+                  data-settings={server[:name]}
+                >
+                  <td colspan="5" class="block px-4 py-4 md:table-cell">
+                    <.row_settings
+                      server={server}
+                      detail={@detail}
+                      memory={@memory}
+                      running={@running}
+                      terminal={@terminal}
+                      working={@working}
+                      acting={@acting}
+                      lines={@lines}
+                    />
+                    <.card :if={@editing && @editing.name == server[:name]} class="mt-4">
+                      <.program_form
+                        :if={@show_add == "program"}
+                        prefill={@prefill}
+                        editing={@editing}
+                        adding_browser={@adding_browser}
+                        form_error={@form_error}
+                        working={@working}
+                        placeholder_env={@placeholder_env}
+                      />
+                      <.edit_server_form
+                        :if={@show_add == "server"}
+                        prefill={@prefill}
+                        editing={@editing}
+                        form_error={@form_error}
+                        working={@working}
+                      />
+                    </.card>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </.card>
+
+      <.card :if={@show_add in ~w(add program config) and !@editing}>
+        <%!-- Opened, its first control takes focus, which scrolls it into
+             view below a long list, as Set up's "Use an API key instead"
+             brings #aqua-keys. --%>
+        <section
+          id="add-a-program"
+          class="space-y-3"
+          phx-mounted={Phoenix.LiveView.JS.focus_first()}
         >
-          <div :if={!@editing && !@adding_browser}>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Program</label>
-            <select
-              name="program"
-              phx-change="choose_program"
-              data-test="program"
-              class="w-full max-w-xs rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
+          <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h3 class="text-sm font-medium text-gray-100">Add a program</h3>
+            <p class="text-xs text-gray-400">
+              CYFR knows how these run. Set up installs, signs in and checks; it asks you to confirm once.
+            </p>
+          </div>
+          <div class="divide-y divide-gray-800 border-t border-gray-800">
+            <div
+              :for={brain <- unlisted(@servers)}
+              class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]"
+              data-test="known-program"
+              data-name={brain.name}
             >
-              <option value="" selected={@prefill["program"] == nil}>None</option>
-              <option
-                :for={brain <- @brains}
-                value={brain.name}
-                selected={@prefill["program"] == brain.name}
+              <span class="text-sm font-medium text-gray-100">{brain.title}</span>
+              <span class="order-last col-span-2 text-xs text-gray-400 sm:order-none sm:col-span-1">
+                {SetUpComponent.need(brain)}
+              </span>
+              <.button
+                variant="secondary"
+                size="sm"
+                phx-click="set_up"
+                phx-value-program={brain.name}
+                disabled={@working != nil}
+                data-test="set-up"
               >
-                {brain.title}
-              </option>
-            </select>
+                Set up
+              </.button>
+            </div>
+            <p class="pt-3 pb-1 text-xs text-gray-500">Something else</p>
+            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
+              <span class="text-sm font-medium text-gray-100">A program of your own</span>
+              <span class="order-last col-span-2 text-xs text-gray-400 sm:order-none sm:col-span-1">
+                you give its command, folder, hosts and environment
+              </span>
+              <.button
+                variant="secondary"
+                size="sm"
+                phx-click="toggle_add"
+                phx-value-form="program"
+                aria-expanded={to_string(@show_add == "program")}
+                data-test="own-program"
+              >
+                {if @show_add == "program", do: "Cancel", else: "Set up"}
+              </.button>
+            </div>
+            <div :if={@show_add == "program"} class="py-4">
+              <.program_form
+                prefill={@prefill}
+                editing={nil}
+                adding_browser={@adding_browser}
+                form_error={@form_error}
+                working={@working}
+                placeholder_env={@placeholder_env}
+              />
+            </div>
+            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
+              <span class="text-sm font-medium text-gray-100">An MCP server</span>
+              <span class="order-last col-span-2 text-xs text-gray-400 sm:order-none sm:col-span-1">
+                you give its address or command; Aqua gets its tools
+              </span>
+              <.button
+                variant="secondary"
+                size="sm"
+                phx-click="toggle_add"
+                phx-value-form="config"
+                aria-expanded={to_string(@show_add == "config")}
+                data-test="mcp-server"
+              >
+                {if @show_add == "config", do: "Cancel", else: "Add"}
+              </.button>
+            </div>
+            <div :if={@show_add == "config"} class="py-4">
+              <.server_form
+                prefill={@prefill}
+                form_error={@form_error}
+                working={@working}
+                placeholder_config={@placeholder_config}
+              />
+            </div>
           </div>
-          <p :if={@install} class="text-sm text-gray-300" data-test="install-from">
-            Install
-            <span :if={@prefill["name"] not in [nil, ""]} class="font-mono">
-              {@prefill["name"]}
-            </span>
-            <span :if={@prefill["name"] in [nil, ""]}>a row</span>
-            to run <span class="font-mono">{@install.for}</span>
-            as a brain. This is the program as it will run; change anything first.
-            Installing it asks you to confirm the program, then opens its terminal in the
-            program's own folder.
-          </p>
-          <p :if={@editing} class="text-sm text-gray-300" data-test="editing">
-            Replace the whole definition of <span class="font-mono">{@editing.name}</span>.
-            Its folder is kept.
-          </p>
-          <p
-            :if={@adding_browser == :person}
-            class="text-sm text-gray-300"
-            data-test="add-browser"
-          >
-            Add Aqua's browser: a Chrome that is yours alone, which Aqua uses with a
-            window for each thread while your browser setting on the Aqua page is on. It
-            keeps its profile, and the sites you sign in to, in its own folder. Adding it
-            asks you to confirm the program.
-          </p>
-          <p
-            :if={@adding_browser == :apart}
-            class="text-sm text-gray-300"
-            data-test="add-browser-apart"
-          >
-            Add Aqua's second browser: a Chrome with none of your sign-ins, which Aqua
-            uses for work you ask it to keep apart, while your browser setting on the Aqua
-            page is on. It keeps its own profile in its own folder, and shares no cookie
-            or storage with your Chrome. Adding it asks you to confirm the program.
-          </p>
-          <p :if={!@install && !@editing && !@adding_browser} class="text-xs text-gray-500">
-            A program the backends service runs under a user of its own, such as an
-            <code class="text-gray-400">npx</code>
-            package. Its command fetches or runs it; CYFR ships none.
-          </p>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-            <.input
-              name="name"
-              required
-              value={@prefill["name"]}
-              disabled={@editing != nil}
-              placeholder="github"
-              class="max-w-xs font-mono"
-            />
-            <p :if={@taken} class="text-xs text-yellow-300 mt-1" data-test="name-taken">
-              <code>{@taken}</code> is taken: name this row.
-            </p>
-          </div>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Command</label>
-            <.input
-              name="command"
-              required
-              value={@prefill["command"]}
-              placeholder="npx -y @modelcontextprotocol/server-github"
-              class="font-mono"
-            />
-          </div>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">How it is spoken to</label>
-            <select
-              name="mark"
-              data-test="mark"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
-            >
-              <option value="mcp" selected={@prefill["mark"] != "driven"}>
-                MCP: CYFR offers its tools, named &lt;name&gt;:&lt;tool&gt;
-              </option>
-              <option value="driven" selected={@prefill["mark"] == "driven"}>
-                driven: a person or a crew member runs it, such as a coding harness
-              </option>
-            </select>
-          </div>
-          <.program_fields prefill={@prefill} />
-          <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-          <.button type="submit" disabled={@working != nil}>
-            {cond do
-              @install -> "Install"
-              @editing -> "Save program"
-              true -> "Add program"
-            end}
-          </.button>
-        </form>
-      </.card>
-
-      <.card :if={@show_add == "server" and @editing}>
-        <form id="edit-server" phx-submit="save_server" class="space-y-4">
-          <p class="text-sm text-gray-300" data-test="editing">
-            Replace the whole definition of <span class="font-mono">{@editing.name}</span>, a
-            tool server elsewhere. A header shown as <code class="text-gray-400">[set]</code>
-            keeps its stored value unless you type a new one.
-          </p>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Address</label>
-            <.input name="url" required value={@prefill["url"]} class="font-mono" />
-          </div>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">
-              Headers (Name: value per line)
-            </label>
-            <textarea
-              name="headers"
-              rows="4"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
-            >{@prefill["headers"]}</textarea>
-            <p class="text-xs text-gray-600 mt-1">
-              A value may be <code class="text-gray-500">vault:ENTRY</code>
-              or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
-              whose destination covers this address.
-            </p>
-          </div>
-          <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-          <.button type="submit" disabled={@working != nil}>Save</.button>
-        </form>
-      </.card>
-
-      <.card :if={@show_add == "config"}>
-        <form id="add-config" phx-submit="add_server" class="space-y-4">
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-            <.input
-              name="name"
-              required
-              value={@prefill["name"]}
-              placeholder="notion"
-              class="max-w-xs font-mono"
-            />
-          </div>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">
-              Config (mcp.json format)
-            </label>
-            <textarea
-              name="config"
-              rows="6"
-              required
-              placeholder={@placeholder_config}
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
-            >{@prefill["config"]}</textarea>
-            <p class="text-xs text-gray-600 mt-1">
-              A header value may be <code class="text-gray-500">vault:ENTRY</code>
-              or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
-              whose destination covers this server's URL (create one on the Vault page). A program's config is <code class="text-gray-500">{"{\"transport\": \"program\", \"mark\": \"mcp\" | \"driven\", \"command\": ..., \"env\": {...}, \"home\": ..., ...}"}</code>: one command and one environment, so a bundle of servers is a row each.
-            </p>
-          </div>
-          <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-          <.button type="submit" disabled={@working != nil}>Add server</.button>
-        </form>
+        </section>
       </.card>
 
       <.memory_panel
@@ -1399,308 +1515,467 @@ defmodule PrismWeb.ProgramsLive do
         working={@working != nil}
       />
 
-      <.card>
-        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <div :if={!@loading && @servers == []} class="py-8">
-          <.empty_state message="No programs or external MCP servers yet" />
-        </div>
-        <div :if={!@loading && @servers != []} class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-800" id="programs">
-            <thead>
-              <tr>
-                <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Name
-                </th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
-                  Runs
-                </th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
-                  Folder
-                </th>
-                <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Status
-                </th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
-                  Version
-                </th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
-                  Sign-in
-                </th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
-                  Crew
-                </th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 md:table-cell">
-                  Tools
-                </th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-800">
-              <%= for server <- @servers do %>
-                <tr
-                  class="cursor-pointer hover:bg-gray-800/50 transition-colors"
-                  phx-click="toggle_expand"
-                  phx-value-name={server[:name]}
-                  data-test="program-row"
-                  data-name={server[:name]}
-                >
-                  <td class="px-4 py-3 text-sm">
-                    <span class="font-mono text-blue-400 break-all">{server[:name]}</span>
-                    <span class="block text-xs text-gray-500" data-test="transport">
-                      {kind(server)}
-                    </span>
-                    <.update_control
-                      :if={server[:brain]}
-                      name={server[:name]}
-                      brain={server[:brain]}
-                      acting={@acting}
-                      working={@working != nil}
-                      line={@lines[server[:brain].id]}
-                    />
-                  </td>
-                  <td class="hidden px-4 py-3 text-sm text-gray-300 md:table-cell">
-                    <span class="text-gray-400 text-xs font-mono break-all">
-                      {endpoint(server)}
-                    </span>
-                  </td>
-                  <td
-                    class="hidden px-4 py-3 text-xs text-gray-400 whitespace-nowrap md:table-cell"
-                    data-test="home"
-                  >
-                    {home_line(server)}
-                  </td>
-                  <%!-- A driven program has no MCP client, so it has no
-                        connection to show and no tools: its status says
-                        only that it runs, while it does, or that it is
-                        disabled, and its tools are empty. --%>
-                  <td class="px-4 py-3 text-sm text-gray-300 whitespace-nowrap" data-test="status">
-                    <.badge :if={server[:enabled] == false} color="gray">disabled</.badge>
-                    <.badge
-                      :if={server[:enabled] != false and status_word(server, @memory)}
-                      color={status_color(status_word(server, @memory))}
-                    >
-                      {status_word(server, @memory)}
-                    </.badge>
-                    <span
-                      :if={server[:enabled] != false and !status_word(server, @memory)}
-                      class="text-xs text-gray-400"
-                    >
-                      —
-                    </span>
-                  </td>
-                  <td
-                    class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell"
-                    data-test="version"
-                  >
-                    {(server[:brain] && server[:brain].version) || "—"}
-                  </td>
-                  <td
-                    class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell"
-                    data-test="sign-in"
-                  >
-                    {account_words(server[:brain], server.name)}
-                  </td>
-                  <td class="hidden px-4 py-3 text-sm text-gray-300 md:table-cell" data-test="crew">
-                    {crew_words(server[:brain] && server[:brain].crew)}
-                  </td>
-                  <td
-                    class="hidden px-4 py-3 text-sm text-gray-300 whitespace-nowrap md:table-cell"
-                    data-test="tools"
-                  >
-                    {if driven?(server), do: "—", else: server[:tool_count] || 0}
-                  </td>
-                </tr>
-                <tr :if={@expanded_name == server[:name]} class="bg-gray-900/60">
-                  <td colspan="8" class="px-4 py-4">
-                    <div class="space-y-4">
-                      <div
-                        :for={warning <- (@detail && @detail[:warnings]) || []}
-                        class="text-sm text-yellow-300"
-                      >
-                        {warning}
-                      </div>
-                      <dl
-                        :if={server[:transport] == "program"}
-                        class="grid grid-cols-2 gap-x-6 gap-y-1 text-xs md:grid-cols-4"
-                        data-test="program-settings"
-                      >
-                        <dt class="text-gray-500">Disk bound</dt>
-                        <dd class="text-gray-300">
-                          {if server[:home] == "kept",
-                            do: bytes(config(@detail)["home_max_bytes"], "the folders' volume"),
-                            else: "scratch folder"}
-                        </dd>
-                        <dt class="text-gray-500">Folder</dt>
-                        <dd class="text-gray-300" data-test="program-folder">
-                          {if server[:home] == "kept",
-                            do:
-                              "its own, kept between runs and removed with the program; no other program shares it",
-                            else: "a fresh one each run"}
-                        </dd>
-                        <dt class="text-gray-500">Hosts</dt>
-                        <dd class="font-mono text-gray-300" data-test="program-hosts">
-                          {hosts_shown(config(@detail)["hosts"])}
-                        </dd>
-                      </dl>
-                      <form
-                        :if={@detail && server[:transport] == "program" && !acting?(@acting, server)}
-                        id={"hosts-" <> server[:name]}
-                        phx-submit="set_hosts"
-                        class="flex flex-wrap items-end gap-2"
-                      >
-                        <input type="hidden" name="name" value={server[:name]} />
-                        <div class="grow">
-                          <label class="block text-xs text-gray-500 uppercase mb-1">Hosts</label>
-                          <.input
-                            name="hosts"
-                            value={hosts_typed(config(@detail)["hosts"])}
-                            placeholder="every public host"
-                            class="font-mono"
-                          />
-                        </div>
-                        <.button type="submit" variant="secondary" disabled={@working != nil}>Save hosts</.button>
-                      </form>
-                      <div :if={@detail && programs(@detail) != []} class="space-y-2">
-                        <h4 class="text-sm font-medium text-gray-400 mb-2">Programs</h4>
-                        <div
-                          :for={program <- programs(@detail)}
-                          class="flex flex-wrap items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
-                          data-test="program-status"
-                        >
-                          <span class="font-mono text-blue-400">{program["name"]}</span>
-                          <%!-- The list's own word, from the list's read: what
-                               the row's details said of it when they were
-                               read may no longer hold. --%>
-                          <.badge
-                            :if={server[:enabled] != false and status_word(server, @memory)}
-                            color={status_color(status_word(server, @memory))}
-                          >
-                            {status_word(server, @memory)}
-                          </.badge>
-                          <span class="text-gray-500 text-xs">
-                            {crashes(program["restarts"] || 0)}
-                          </span>
-                          <span :if={program["home_bytes"]} class="text-gray-500 text-xs">
-                            · folder {bytes(program["home_bytes"], "")}
-                          </span>
-                          <span :if={program["over_cap"]} class="text-xs text-red-400">
-                            over its disk bound: reset its folder to run it again
-                          </span>
-                          <span :if={program["error"]} class="text-xs text-red-400 truncate">
-                            {program["error"]}
-                          </span>
-                        </div>
-                      </div>
-                      <div :if={@detail && (@detail[:tools] || []) != []} class="space-y-2">
-                        <h4 class="text-sm font-medium text-gray-400 mb-2">
-                          Discovered Tools ({length(@detail[:tools] || [])})
-                        </h4>
-                        <div class="space-y-1">
-                          <div
-                            :for={tool <- @detail[:tools] || []}
-                            class="flex items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
-                          >
-                            <span class="font-mono text-blue-400">{tool["name"]}</span>
-                            <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <.terminal_actions
-                        :if={server[:transport] == "program" && !acting?(@acting, server)}
-                        server={server}
-                        running={sessions(@running, server[:name])}
-                        shown={shown_session(@terminal)}
-                        working={@working != nil}
-                      />
-                      <.home_actions
-                        :if={!acting?(@acting, server)}
-                        server={server}
-                        working={@working != nil}
-                      />
-                      <div
-                        :if={!acting?(@acting, server)}
-                        class="flex flex-wrap gap-2 pt-2 border-t border-gray-800"
-                      >
-                        <.button
-                          variant="ghost"
-                          phx-click="toggle_enabled"
-                          phx-value-name={server[:name]}
-                          disabled={@working != nil}
-                          phx-value-enabled={to_string(server[:enabled])}
-                          data-confirm={
-                            server[:enabled] == true &&
-                              disable_question(@memory, @running, server[:name])
-                          }
-                          data-test="toggle-enabled"
-                        >
-                          {if server[:enabled] == true, do: "Disable", else: "Enable"}
-                        </.button>
-                        <.button
-                          :if={@detail}
-                          variant="ghost"
-                          phx-click="edit"
-                          phx-value-name={server[:name]}
-                          data-test="edit"
-                        >
-                          Edit
-                        </.button>
-                        <.button
-                          :if={server[:mark] != "driven"}
-                          variant="ghost"
-                          phx-click="test"
-                          disabled={@working != nil}
-                          phx-value-name={server[:name]}
-                        >
-                          Test
-                        </.button>
-                        <.button
-                          :if={server[:mark] != "driven"}
-                          variant="ghost"
-                          phx-click="refresh"
-                          disabled={@working != nil}
-                          phx-value-name={server[:name]}
-                        >
-                          Refresh
-                        </.button>
-                        <.button
-                          :if={server[:mark] == "mcp"}
-                          variant="ghost"
-                          phx-click="restart"
-                          disabled={@working != nil}
-                          phx-value-name={server[:name]}
-                        >
-                          Restart
-                        </.button>
-                        <.button
-                          :if={server[:transport] == "program"}
-                          variant="ghost"
-                          phx-click="delete"
-                          phx-value-name={server[:name]}
-                          disabled={@working != nil}
-                          data-test="remove-program"
-                        >
-                          Remove
-                        </.button>
-                        <.button
-                          :if={server[:transport] != "program"}
-                          variant="ghost"
-                          phx-click="delete"
-                          phx-value-name={server[:name]}
-                          disabled={@working != nil}
-                          data-confirm={delete_question(@detail)}
-                          data-test="delete-server"
-                        >
-                          Delete
-                        </.button>
-                      </div>
-                    </div>
-                  </td>
-                </tr>
-              <% end %>
-            </tbody>
-          </table>
-        </div>
-      </.card>
+      <.live_component
+        module={SetUpComponent}
+        id="set-up"
+        context={@context}
+        program={@set_up_program}
+        start={@set_up_start}
+        facts={@set_up_facts}
+        terminal={@terminal}
+        keys={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-keys")}
+      />
     </div>
+    """
+  end
+
+  # What Set up reads of its program from this page (`SetUpComponent.facts/3`):
+  # its row as the list read it, a brain's that stands, none, or one that
+  # stands otherwise; what is known of its program; why its terminal did
+  # not open.
+  defp set_up_facts(assigns, name) do
+    server = Enum.find(assigns.servers, &(&1[:name] == name))
+
+    row =
+      cond do
+        server == nil -> :program_missing
+        server[:enabled] == false -> :program_disabled
+        server[:brain] == nil -> :program_unfit
+        true -> :ready
+      end
+
+    SetUpComponent.facts(
+      row,
+      server && server[:brain] && server[:brain].known,
+      assigns.terminal_refused
+    )
+  end
+
+  # The program brains CYFR ships that no row has the name of yet.
+  defp unlisted(servers) do
+    names = MapSet.new(servers, & &1[:name])
+    Enum.reject(Opus.Programs.Definition.brains(), &MapSet.member?(names, &1.name))
+  end
+
+  # A brain's row that is on, as the program `SetUpComponent` words, or nil.
+  defp brain_program(%{brain: %{}, enabled: enabled, name: name}) when enabled != false do
+    case Opus.Programs.Definition.brain(name) do
+      nil -> nil
+      brain -> Map.put(brain, :state, :ready)
+    end
+  end
+
+  defp brain_program(_server), do: nil
+
+  defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
+
+  defp title(server) do
+    case server[:brain] && Opus.Programs.Definition.brain(server[:name]) do
+      %{title: title} -> title
+      _none -> server[:name]
+    end
+  end
+
+  # A brain's crew members and the one Aqua runs on; any other row is used
+  # by no crew member.
+  defp used_by(%{brain: %{crew: []}}), do: "no crew member yet"
+
+  defp used_by(%{brain: %{crew: crew, runs_on: runs_on}}),
+    do: Enum.join(crew, ", ") <> if(runs_on, do: " · Aqua runs on " <> runs_on, else: "")
+
+  defp used_by(_server), do: "—"
+
+  # What the memory read names of the row, on every machine together.
+  defp memory_of(%{machines: machines}, name) do
+    case for(machine <- machines, %{name: ^name, bytes: bytes} <- machine.holders, do: bytes) do
+      [] -> "—"
+      sizes -> MemoryWords.size(Enum.sum(sizes))
+    end
+  end
+
+  defp memory_of(_unread_or_unreadable, _name), do: "—"
+
+  attr :server, :map, required: true
+  attr :detail, :any, required: true
+  attr :memory, :any, required: true
+  attr :running, :list, required: true
+  attr :terminal, :any, required: true
+  attr :working, :any, required: true
+  attr :acting, :any, required: true
+  attr :lines, :map, required: true
+
+  # A row's Settings: what the row's details say, its fields and the
+  # changes it offers.
+  defp row_settings(assigns) do
+    ~H"""
+    <div class="space-y-4">
+      <div
+        :if={@server[:brain]}
+        class="flex flex-wrap items-center gap-3 text-xs"
+        data-test="program-version"
+      >
+        <span class="text-gray-500">Version</span>
+        <span class="text-gray-300" data-test="version">{@server[:brain].version || "—"}</span>
+        <.update_control
+          name={@server[:name]}
+          brain={@server[:brain]}
+          acting={@acting}
+          working={@working != nil}
+          line={@lines[@server[:brain].id]}
+        />
+      </div>
+      <div
+        :for={warning <- (@detail && @detail[:warnings]) || []}
+        class="text-sm text-yellow-300"
+      >
+        {warning}
+      </div>
+      <dl
+        :if={@server[:transport] == "program"}
+        class="grid grid-cols-2 gap-x-6 gap-y-1 text-xs md:grid-cols-4"
+        data-test="program-settings"
+      >
+        <dt class="text-gray-500">Disk bound</dt>
+        <dd class="text-gray-300">
+          {if @server[:home] == "kept",
+            do: bytes(config(@detail)["home_max_bytes"], "the folders' volume"),
+            else: "scratch folder"}
+        </dd>
+        <dt class="text-gray-500">Folder</dt>
+        <dd class="text-gray-300" data-test="program-folder">
+          {if @server[:home] == "kept",
+            do: "its own, kept between runs and removed with the program; no other program shares it",
+            else: "a fresh one each run"}
+        </dd>
+        <dt class="text-gray-500">Hosts</dt>
+        <dd class="font-mono text-gray-300" data-test="program-hosts">
+          {hosts_shown(config(@detail)["hosts"])}
+        </dd>
+      </dl>
+      <form
+        :if={@detail && @server[:transport] == "program" && !acting?(@acting, @server)}
+        id={"hosts-" <> @server[:name]}
+        phx-submit="set_hosts"
+        class="flex flex-wrap items-end gap-2"
+      >
+        <input type="hidden" name="name" value={@server[:name]} />
+        <div class="grow">
+          <label class="block text-xs text-gray-500 uppercase mb-1">Hosts</label>
+          <.input
+            name="hosts"
+            value={hosts_typed(config(@detail)["hosts"])}
+            placeholder="every public host"
+            class="font-mono"
+          />
+        </div>
+        <.button type="submit" variant="secondary" disabled={@working != nil}>Save hosts</.button>
+      </form>
+      <div :if={@detail && programs(@detail) != []} class="space-y-2">
+        <h4 class="text-sm font-medium text-gray-400 mb-2">Programs</h4>
+        <div
+          :for={program <- programs(@detail)}
+          class="flex flex-wrap items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
+          data-test="program-status"
+        >
+          <span class="font-mono text-blue-400">{program["name"]}</span>
+          <%!-- The list's own word, from the list's read: what
+                 the row's details said of it when they were
+                 read may no longer hold. --%>
+          <.badge
+            :if={@server[:enabled] != false and status_word(@server, @memory)}
+            color={status_color(status_word(@server, @memory))}
+          >
+            {status_word(@server, @memory)}
+          </.badge>
+          <span class="text-gray-500 text-xs">
+            {crashes(program["restarts"] || 0)}
+          </span>
+          <span :if={program["home_bytes"]} class="text-gray-500 text-xs">
+            · folder {bytes(program["home_bytes"], "")}
+          </span>
+          <span :if={program["over_cap"]} class="text-xs text-red-400">
+            over its disk bound: reset its folder to run it again
+          </span>
+          <span :if={program["error"]} class="text-xs text-red-400 truncate">
+            {program["error"]}
+          </span>
+        </div>
+      </div>
+      <div :if={@detail && (@detail[:tools] || []) != []} class="space-y-2">
+        <h4 class="text-sm font-medium text-gray-400 mb-2">
+          Discovered Tools ({length(@detail[:tools] || [])})
+        </h4>
+        <div class="space-y-1">
+          <div
+            :for={tool <- @detail[:tools] || []}
+            class="flex items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
+          >
+            <span class="font-mono text-blue-400">{tool["name"]}</span>
+            <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
+          </div>
+        </div>
+      </div>
+      <.terminal_actions
+        :if={@server[:transport] == "program" && !acting?(@acting, @server)}
+        server={@server}
+        running={sessions(@running, @server[:name])}
+        shown={shown_session(@terminal)}
+        working={@working != nil}
+      />
+      <.home_actions
+        :if={!acting?(@acting, @server)}
+        server={@server}
+        working={@working != nil}
+      />
+      <div
+        :if={!acting?(@acting, @server)}
+        class="flex flex-wrap gap-2 pt-2 border-t border-gray-800"
+      >
+        <.button
+          variant="ghost"
+          phx-click="toggle_enabled"
+          phx-value-name={@server[:name]}
+          disabled={@working != nil}
+          phx-value-enabled={to_string(@server[:enabled])}
+          data-confirm={
+            @server[:enabled] == true &&
+              disable_question(@memory, @running, @server[:name])
+          }
+          data-test="toggle-enabled"
+        >
+          {if @server[:enabled] == true, do: "Disable", else: "Enable"}
+        </.button>
+        <.button
+          :if={@detail}
+          variant="ghost"
+          phx-click="edit"
+          phx-value-name={@server[:name]}
+          data-test="edit"
+        >
+          Edit
+        </.button>
+        <.button
+          :if={@server[:mark] != "driven"}
+          variant="ghost"
+          phx-click="test"
+          disabled={@working != nil}
+          phx-value-name={@server[:name]}
+        >
+          Test
+        </.button>
+        <.button
+          :if={@server[:mark] != "driven"}
+          variant="ghost"
+          phx-click="refresh"
+          disabled={@working != nil}
+          phx-value-name={@server[:name]}
+        >
+          Refresh
+        </.button>
+        <.button
+          :if={@server[:mark] == "mcp"}
+          variant="ghost"
+          phx-click="restart"
+          disabled={@working != nil}
+          phx-value-name={@server[:name]}
+        >
+          Restart
+        </.button>
+        <.button
+          :if={@server[:transport] == "program"}
+          variant="ghost"
+          phx-click="delete"
+          phx-value-name={@server[:name]}
+          disabled={@working != nil}
+          data-test="remove-program"
+        >
+          Remove
+        </.button>
+        <.button
+          :if={@server[:transport] != "program"}
+          variant="ghost"
+          phx-click="delete"
+          phx-value-name={@server[:name]}
+          disabled={@working != nil}
+          data-confirm={delete_question(@detail)}
+          data-test="delete-server"
+        >
+          Delete
+        </.button>
+      </div>
+    </div>
+    """
+  end
+
+  attr :prefill, :map, required: true
+  attr :editing, :any, required: true
+  attr :adding_browser, :any, required: true
+  attr :form_error, :any, required: true
+  attr :working, :any, required: true
+  attr :placeholder_env, :string, required: true
+
+  # The program form: a program of the person's own, Aqua's browser, or a
+  # row's whole definition replaced.
+  defp program_form(assigns) do
+    ~H"""
+    <form
+      id="add-program"
+      phx-change="fill_program"
+      phx-submit="add_program"
+      class="space-y-4"
+    >
+      <p :if={@editing} class="text-sm text-gray-300" data-test="editing">
+        Replace the whole definition of <span class="font-mono">{@editing.name}</span>.
+        Its folder is kept.
+      </p>
+      <p
+        :if={@adding_browser == :person}
+        class="text-sm text-gray-300"
+        data-test="add-browser"
+      >
+        Add Aqua's browser: a Chrome that is yours alone, which Aqua uses with a
+        window for each thread while your browser setting on the Aqua page is on. It
+        keeps its profile, and the sites you sign in to, in its own folder. Adding it
+        asks you to confirm the program.
+      </p>
+      <p
+        :if={@adding_browser == :apart}
+        class="text-sm text-gray-300"
+        data-test="add-browser-apart"
+      >
+        Add Aqua's second browser: a Chrome with none of your sign-ins, which Aqua
+        uses for work you ask it to keep apart, while your browser setting on the Aqua
+        page is on. It keeps its own profile in its own folder, and shares no cookie
+        or storage with your Chrome. Adding it asks you to confirm the program.
+      </p>
+      <p :if={!@editing && !@adding_browser} class="text-xs text-gray-500">
+        A program the backends service runs under a user of its own, such as an
+        <code class="text-gray-400">npx</code>
+        package. Its command fetches or runs it; CYFR ships none.
+      </p>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
+        <.input
+          name="name"
+          required
+          value={@prefill["name"]}
+          disabled={@editing != nil}
+          placeholder="github"
+          class="max-w-xs font-mono"
+        />
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">Command</label>
+        <.input
+          name="command"
+          required
+          value={@prefill["command"]}
+          placeholder="npx -y @modelcontextprotocol/server-github"
+          class="font-mono"
+        />
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">How it is spoken to</label>
+        <select
+          name="mark"
+          data-test="mark"
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
+        >
+          <option value="mcp" selected={@prefill["mark"] != "driven"}>
+            MCP: CYFR offers its tools, named &lt;name&gt;:&lt;tool&gt;
+          </option>
+          <option value="driven" selected={@prefill["mark"] == "driven"}>
+            driven: a person or a crew member runs it, such as a coding harness
+          </option>
+        </select>
+      </div>
+      <.program_fields prefill={@prefill} />
+      <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
+      <.button type="submit" disabled={@working != nil}>
+        {if @editing, do: "Save program", else: "Add program"}
+      </.button>
+    </form>
+    """
+  end
+
+  attr :prefill, :map, required: true
+  attr :editing, :map, required: true
+  attr :form_error, :any, required: true
+  attr :working, :any, required: true
+
+  # A tool server's whole definition, replaced.
+  defp edit_server_form(assigns) do
+    ~H"""
+    <form id="edit-server" phx-submit="save_server" class="space-y-4">
+      <p class="text-sm text-gray-300" data-test="editing">
+        Replace the whole definition of <span class="font-mono">{@editing.name}</span>, a
+        tool server elsewhere. A header shown as <code class="text-gray-400">[set]</code>
+        keeps its stored value unless you type a new one.
+      </p>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">Address</label>
+        <.input name="url" required value={@prefill["url"]} class="font-mono" />
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">
+          Headers (Name: value per line)
+        </label>
+        <textarea
+          name="headers"
+          rows="4"
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+        >{@prefill["headers"]}</textarea>
+        <p class="text-xs text-gray-600 mt-1">
+          A value may be <code class="text-gray-500">vault:ENTRY</code>
+          or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
+          whose destination covers this address.
+        </p>
+      </div>
+      <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
+      <.button type="submit" disabled={@working != nil}>Save</.button>
+    </form>
+    """
+  end
+
+  attr :prefill, :map, required: true
+  attr :form_error, :any, required: true
+  attr :working, :any, required: true
+  attr :placeholder_config, :string, required: true
+
+  # An MCP server, by its config.
+  defp server_form(assigns) do
+    ~H"""
+    <form id="add-config" phx-submit="add_server" class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
+        <.input
+          name="name"
+          required
+          value={@prefill["name"]}
+          placeholder="notion"
+          class="max-w-xs font-mono"
+        />
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">
+          Config (mcp.json format)
+        </label>
+        <textarea
+          name="config"
+          rows="6"
+          required
+          placeholder={@placeholder_config}
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+        >{@prefill["config"]}</textarea>
+        <p class="text-xs text-gray-600 mt-1">
+          A header value may be <code class="text-gray-500">vault:ENTRY</code>
+          or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
+          whose destination covers this server's URL (create one on the Vault page). A program's config is <code class="text-gray-500">{"{\"transport\": \"program\", \"mark\": \"mcp\" | \"driven\", \"command\": ..., \"env\": {...}, \"home\": ..., ...}"}</code>: one command and one environment, so a bundle of servers is a row each.
+        </p>
+      </div>
+      <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
+      <.button type="submit" disabled={@working != nil}>Add server</.button>
+    </form>
     """
   end
 
@@ -2101,24 +2376,6 @@ defmodule PrismWeb.ProgramsLive do
   defp acting?({_action, name}, %{name: name}), do: true
   defp acting?(_acting, _server), do: false
 
-  # A brain's sign-in as its driver last reported it; a program whose own
-  # free models answer with nothing signed in
-  # (`Opus.Programs.Definition.brains/0`'s `sign_in`) needs none while no
-  # report says it is signed out.
-  defp account_words(%{account: :signed_in}, _name), do: "Signed in"
-  defp account_words(%{account: :signed_out}, _name), do: "Signed out"
-  defp account_words(nil, _name), do: "—"
-
-  defp account_words(_unknown, name) do
-    case Opus.Programs.Definition.brain(name) do
-      %{sign_in: :optional} -> "No sign-in needed"
-      _required_or_none -> "—"
-    end
-  end
-
-  defp crew_words([_ | _] = names), do: Enum.join(names, ", ")
-  defp crew_words(_none), do: "—"
-
   attr :server, :map, required: true
   attr :working, :boolean, default: false
 
@@ -2153,21 +2410,10 @@ defmodule PrismWeb.ProgramsLive do
   defp config(%{config: %{} = config}), do: config
   defp config(_detail), do: %{}
 
-  defp home_line(%{transport: "program"} = server), do: server[:home] || "scratch"
-
-  defp home_line(_server), do: "—"
-
   defp bytes(nil, fallback), do: fallback
   defp bytes(n, _fallback) when is_integer(n) and n >= @mib, do: "#{div(n, @mib)} MiB"
   defp bytes(n, _fallback) when is_integer(n), do: "#{n} bytes"
   defp bytes(_n, fallback), do: fallback
-
-  defp endpoint(%{mark: "mcp"}), do: "MCP (backends service)"
-  defp endpoint(%{mark: "driven"}), do: "driven by a person or a crew member"
-  defp endpoint(server), do: server[:url]
-
-  defp driven?(%{transport: "program", mark: "driven"}), do: true
-  defp driven?(_server), do: false
 
   defp kind(%{transport: "program", mark: mark}), do: "#{mark} program"
   defp kind(_server), do: "http"

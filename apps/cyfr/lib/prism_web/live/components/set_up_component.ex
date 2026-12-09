@@ -19,17 +19,20 @@ defmodule PrismWeb.SetUpComponent do
   which ends when the window closes or the page goes.
 
   The page that shows it holds which program is open and what it knows
-  of it (`facts`: whether its row stands, its account as the page's own
-  ask or a finished sign-in answered, the version and plan its program
+  of it (`facts/3`: whether its row stands, its account as the page last
+  read it or a finished sign-in answered, the version and plan its program
   last named, its last check) and does what is the page's own, each on a
   message from the window: making the program's row, which the person
-  confirms in the page's system layer (`{:set_up, :create, name}`,
-  answered by `send_update/3` with `created` or `refused`); opening the
+  confirms in the page's system layer (`{:set_up, :create, name}`, which
+  the page answers with `create/2`); opening the
   program's own terminal (`{:set_up, :terminal, name}`), drawn here from
   the page's `terminal`; asking the program again once a step moved it
   (`{:set_up, :moved, name}`); a finished sign-in (`{:set_up, :signed_in,
   name}`); and closing (`{:set_up, :close}`). Closing early decides
-  nothing: the page's row shows the next step as its button.
+  nothing: the page's row shows the next step as its button
+  (`row_button/1`), and its state in the words every page gives it
+  (`state_words/2`). "Use an API key instead" goes to the page's `keys`
+  address, or to the key rows on the page itself when it names none.
 
   The sign-in's page and code are the person's alone: the page is drawn
   only as the escaped address of a link the person opens, its host shown
@@ -60,6 +63,7 @@ defmodule PrismWeb.SetUpComponent do
      |> assign(:program, nil)
      |> assign(:facts, %{})
      |> assign(:terminal, nil)
+     |> assign(:keys, nil)
      |> fresh()}
   end
 
@@ -394,6 +398,203 @@ defmodule PrismWeb.SetUpComponent do
 
   defp checked(_unchecked), do: nil
 
+  # ————— a known program, on each page that lists it —————
+
+  @doc """
+  What the window reads of a program (`facts`), from how its row stands
+  (`row`: `:ready`, `:program_missing`, or why it does not stand), what the
+  page knows of it (`known`: its `account`, `nil` when an answer said
+  neither, `:checking` or `:not_checked` when none did; its last
+  `listing`, `version` and `checked`) and why its terminal did not open.
+  It is installed once it answered: an account answer, a version it
+  named or a check.
+  """
+  @spec facts(atom() | nil, map() | nil, String.t() | nil) :: map()
+  def facts(row, known, terminal_refused) do
+    known = known || %{}
+    account = known[:account]
+
+    %{
+      row: row,
+      installed:
+        row == :ready and
+          (account in [:signed_in, :signed_out, nil] or known[:version] != nil or
+             known[:checked] != nil),
+      account: account,
+      version: known[:version],
+      plan: get_in(known, [:listing, :plan]),
+      checked: known[:checked],
+      terminal_refused: terminal_refused
+    }
+  end
+
+  @doc """
+  How the row of `program` (a brain of `Opus.Programs.Definition.brains/0`
+  with its row's `state`) stands, by what the page knows of each program
+  (`known`, by name, each as `facts/3` takes it): a row that stands as its
+  account, "installed" when the answer said neither; one that does not
+  stands as why.
+  """
+  @spec state(map(), map()) :: String.t()
+  def state(%{state: :ready, name: name}, known) do
+    case get_in(known, [name, :account]) do
+      nil -> "installed"
+      account -> to_string(account)
+    end
+  end
+
+  def state(%{state: state}, _known), do: to_string(state)
+
+  @doc """
+  A program row's state in the words every page gives it, nil for a row
+  that stands as none of these (turned off, unfit, unread): Ready only
+  once the account answer said signed in, its plan a label; a program
+  whose last check was not answered says that instead.
+  """
+  @spec state_words(map(), map()) :: String.t() | nil
+  def state_words(program, known) do
+    case {state(program, known), check_failed?(program, known)} do
+      {state, true} when state in ["signed_in", "installed"] -> "Did not answer"
+      {"signed_in", _check} -> ready(get_in(known, [program.name, :listing, :plan]))
+      {"signed_out", _check} -> "Needs sign-in"
+      {"installed", _check} when program.sign_in == :optional -> "No sign-in needed"
+      {"installed", _check} -> "Installed"
+      {"checking", _check} -> "Checking…"
+      {"not_checked", _check} -> "Not checked"
+      {"program_missing", _check} -> "Not installed"
+      _other -> nil
+    end
+  end
+
+  defp ready(plan) when is_binary(plan) and plan != "", do: "Ready · " <> plan
+  defp ready(_none), do: "Ready"
+
+  @doc "The colour of a program row's state (`state_words/2`)."
+  @spec state_class(map(), map()) :: String.t()
+  def state_class(program, known) do
+    case {state(program, known), check_failed?(program, known)} do
+      {state, true} when state in ["signed_in", "installed"] ->
+        "text-amber-300"
+
+      {"signed_in", _check} ->
+        "text-emerald-400"
+
+      {state, _check} when state in ["signed_out", "program_disabled", "program_unfit"] ->
+        "text-amber-300"
+
+      {"model_unavailable", _check} ->
+        "text-amber-300"
+
+      _other ->
+        "text-gray-400"
+    end
+  end
+
+  defp check_failed?(program, known),
+    do: match?(%{ready: false}, get_in(known, [program.name, :checked]))
+
+  @doc "What a program asks of a person before it answers, on its row."
+  @spec need(map()) :: String.t()
+  def need(%{sign_in: :optional}), do: "free models, no sign-in needed"
+  def need(_program), do: "your own plan"
+
+  attr :program, :map, required: true
+  attr :known, :map, required: true
+  attr :disabled, :boolean, default: false
+
+  @doc """
+  A program row's one button, its next step, which opens the window
+  through the page's `set_up` event: Set up on its steps, Sign in on its
+  sign-in started, Check on its check. A row whose last check was not
+  answered offers Check; a program with no sign-in step has its check
+  left until a check answered; a row that stands as none of these has
+  none. `disabled` while the page works.
+  """
+  def row_button(assigns) do
+    assigns = assign(assigns, :next, next_step(assigns.program, assigns.known))
+
+    ~H"""
+    <button
+      :if={@next}
+      type="button"
+      phx-click="set_up"
+      phx-value-program={@program.name}
+      phx-value-start={if @next != :set_up, do: @next}
+      disabled={@disabled}
+      data-test={@next |> to_string() |> String.replace("_", "-")}
+      class={[
+        "rounded px-3 py-1 text-xs font-medium disabled:opacity-50",
+        if(@next == :sign_in,
+          do: "bg-indigo-600 text-white hover:bg-indigo-500",
+          else: "border border-gray-700 text-gray-100 hover:bg-gray-800"
+        )
+      ]}
+    >
+      {next_words(@next)}
+    </button>
+    """
+  end
+
+  defp next_step(program, known) do
+    case {state(program, known), get_in(known, [program.name, :checked])} do
+      {state, %{ready: false}} when state in ["signed_in", "installed"] -> :check
+      {"installed", %{ready: true}} when program.sign_in == :optional -> nil
+      {"installed", _checked} when program.sign_in == :optional -> :check
+      {state, _checked} when state in ["program_missing", "not_checked"] -> :set_up
+      {state, _checked} when state in ["signed_out", "installed"] -> :sign_in
+      _none -> nil
+    end
+  end
+
+  defp next_words(:check), do: "Check"
+  defp next_words(:set_up), do: "Set up"
+  defp next_words(:sign_in), do: "Sign in"
+
+  @doc """
+  The page's half of the install: the row of the program brain `name`
+  made from its definition, driven, in a kept folder, which the person
+  confirms in the page's system layer (`PrismWeb.SystemLayer.call/4`
+  under `{:set_up_create, name}`, made again by `create/4` from the
+  page's `system_layer_repeat/4`). The window is told the row was
+  `created`, and its install goes on, or that it was `asked` or
+  `refused`. `{:made, socket}` once the row stands, else `{:not_made,
+  socket}`.
+  """
+  @spec create(Phoenix.LiveView.Socket.t(), String.t()) ::
+          {:made | :not_made, Phoenix.LiveView.Socket.t()}
+  def create(socket, name) do
+    brain = Opus.Programs.Definition.brain(name)
+
+    config = %{
+      "transport" => "program",
+      "command" => brain.command,
+      "env" => %{},
+      "mark" => "driven",
+      "home" => "kept"
+    }
+
+    args = %{"name" => name, "config" => config}
+    create(socket, {:set_up_create, name}, "mcp_servers/create", args)
+  end
+
+  @spec create(Phoenix.LiveView.Socket.t(), {:set_up_create, String.t()}, String.t(), map()) ::
+          {:made | :not_made, Phoenix.LiveView.Socket.t()}
+  def create(socket, {:set_up_create, name} = tag, tool, args) do
+    case PrismWeb.SystemLayer.call(socket, tag, tool, args) do
+      {:ok, _row, socket} ->
+        send_update(__MODULE__, id: "set-up", created: name)
+        {:made, socket}
+
+      {:error, reason, socket} ->
+        send_update(__MODULE__, id: "set-up", refused: {:install, error_message(reason)})
+        {:not_made, socket}
+
+      {:asked, socket} ->
+        send_update(__MODULE__, id: "set-up", asked: name)
+        {:not_made, socket}
+    end
+  end
+
   # ————— render —————
 
   @impl true
@@ -580,7 +781,16 @@ defmodule PrismWeb.SetUpComponent do
                 Use its own terminal
               </button>
               ·
+              <.link
+                :if={@keys}
+                navigate={@keys}
+                data-test="set-up-key"
+                class="text-indigo-300 hover:underline"
+              >
+                Use an API key instead
+              </.link>
               <button
+                :if={!@keys}
                 type="button"
                 phx-click={JS.push("close", target: @myself) |> JS.focus_first(to: "#aqua-keys")}
                 data-test="set-up-key"
