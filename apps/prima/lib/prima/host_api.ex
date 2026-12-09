@@ -798,8 +798,7 @@ defmodule Prima.HostAPI do
   guarded call: the pin carries its `ask_no`, and the call may be refused
   by its number. CYFR resolves the URL's host itself, refuses a metadata
   address before any policy, applies the private-address policy of the
-  authority
-  it holds for the caller's attempt, and answers the validated address
+  authority it holds for the caller's attempt, and answers the validated address
   with the URL's scheme, port and host and an expiry (`Prima.PinnedTarget`).
   The engine connects to exactly that address (`Prima.Network.pin/3`) and
   resolves nothing itself. A pin is only an address: the request it
