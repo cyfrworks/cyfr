@@ -295,23 +295,24 @@ func (o *oneOff) close() { o.p.Stop() }
 
 // listOnce is Codex's model listing, every page of it up to listingPages,
 // read once Codex's account read says it has a sign-in (`signedOut`),
-// from an app-server of its own.
-func (d *driver) listOnce() ([]json.RawMessage, string, error) {
+// from an app-server of its own, with the plan that read names
+// (`planOf`).
+func (d *driver) listOnce() ([]json.RawMessage, string, string, error) {
 	o, err := d.openOneOff()
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	defer o.close()
 	read, err := o.call(func(id string) []byte { return request(id, "account/read", map[string]any{}) })
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if read.Error != nil {
-		return nil, "", errors.New("its account could not be read")
+		return nil, "", "", errors.New("its account could not be read")
 	}
 	account := accountOf(read)
 	if account == brainwire.SignedOut {
-		return nil, account, nil
+		return nil, account, "", nil
 	}
 	var listing []json.RawMessage
 	cursor := ""
@@ -322,14 +323,14 @@ func (d *driver) listOnce() ([]json.RawMessage, string, error) {
 		}
 		answer, err := o.call(func(id string) []byte { return request(id, "model/list", params) })
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		var page struct {
 			Data       []json.RawMessage `json:"data"`
 			NextCursor *string           `json:"nextCursor"`
 		}
 		if answer.Error != nil || json.Unmarshal(answer.Result, &page) != nil {
-			return nil, "", errors.New("it refused to list them")
+			return nil, "", "", errors.New("it refused to list them")
 		}
 		listing = append(listing, page.Data...)
 		if page.NextCursor == nil || *page.NextCursor == "" {
@@ -337,5 +338,5 @@ func (d *driver) listOnce() ([]json.RawMessage, string, error) {
 		}
 		cursor = *page.NextCursor
 	}
-	return listing, account, nil
+	return listing, account, planOf(read), nil
 }

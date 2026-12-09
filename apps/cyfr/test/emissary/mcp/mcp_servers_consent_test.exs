@@ -9,8 +9,9 @@ defmodule Emissary.MCP.McpServersConsentTest do
   gate and is not shown them in `tools/list`, a running chain reaches no
   `mcp_servers` action, and a signed-in person defines and changes servers.
   Opening a program on a terminal (`open`, a process made with the row's
-  folder and environment) and resetting a kept folder (`reset_home`, the
-  person's files gone) are a person's acts too. The actions that operate a
+  folder and environment), resetting a kept folder (`reset_home`, the
+  person's files gone), and installing, updating and signing in a program
+  (`upgrade`, `sign_in`, `sign_in_code`) are a person's acts too. The actions that operate a
   saved server keep their admin posture.
   """
   use ExUnit.Case, async: false
@@ -18,7 +19,7 @@ defmodule Emissary.MCP.McpServersConsentTest do
   alias Sanctum.Visibility
   alias Emissary.External.Provider
 
-  @defining ~w(create update open reset_home upgrade)
+  @defining ~w(create update open reset_home upgrade sign_in sign_in_code)
   @operating ~w(delete list get test refresh enable disable restart)
 
   setup tags do

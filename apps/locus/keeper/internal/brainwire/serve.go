@@ -108,8 +108,10 @@ type Conn struct {
 	// Boot is this driver process's, fresh for each.
 	Boot string
 	// UpdateWait bounds the program's updater, UpdateWait when zero, and
-	// VersionWait its naming of its version, VersionWait when zero.
-	UpdateWait, VersionWait time.Duration
+	// VersionWait its naming of its version, VersionWait when zero; so do
+	// LinkWait, SignInWait, CodeWait and CheckWait theirs (signin.go).
+	UpdateWait, VersionWait                   time.Duration
+	LinkWait, SignInWait, CodeWait, CheckWait time.Duration
 
 	// The program the row's command runs (Runs), and what the driver read
 	// of it: none for a driver bound to no program, which reads nothing.
@@ -121,6 +123,7 @@ type Conn struct {
 	version     string
 	refusal     *checked
 	aside       *aside
+	login       *login
 }
 
 // NewConn writes the wire's events to out, for the driver `name`.
@@ -291,7 +294,8 @@ func Unserved(c *Conn, end Fatal) int {
 }
 
 // command reads one command and hands it to the driver, but for what
-// brainwire answers for every driver: `update`, and, before the driver
+// brainwire answers for every driver: `update`, `sign_in`, `code` and
+// `check`, and, before the driver
 // first runs its program, the program's version held to its floor, which
 // ends a start (`outdated` or `unsupported`) and refuses a listing or a
 // forget.
@@ -306,9 +310,17 @@ func (c *Conn) command(d Driver, line []byte) error {
 	if c.aside != nil {
 		return Fail(2, WhyBroken, "a command before the last was answered")
 	}
-	if t == "update" {
+	switch t {
+	case "update":
 		c.startUpdate(Str(members, "id"))
 		return nil
+	case "sign_in":
+		return c.startSignIn(Str(members, "id"))
+	case "code":
+		_, given := members["code"]
+		return c.startCode(Str(members, "id"), Str(members, "code"), given)
+	case "check":
+		return c.startCheck(Str(members, "id"))
 	}
 	if c.program != nil && !c.checkedOnce {
 		c.checkedOnce = true

@@ -172,6 +172,8 @@ const (
 	McpServersRemoveDisk    = "remove_disk"
 	McpServersResetHome     = "reset_home"
 	McpServersRestart       = "restart"
+	McpServersSignIn        = "sign_in"
+	McpServersSignInCode    = "sign_in_code"
 	McpServersTest          = "test"
 	McpServersUpdate        = "update"
 	McpServersUpgrade       = "upgrade"
@@ -333,7 +335,7 @@ var Actions = map[string][]string{
 	"key":                 {"create", "get", "list", "reenable", "revoke", "rotate"},
 	"layout":              {"arrange", "edit", "get"},
 	"mcp_log":             {"correlate", "get", "list", "stats"},
-	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "test", "update", "upgrade"},
+	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "test", "update", "upgrade"},
 	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":               {"delete_client", "list", "set_client"},
 	"pairing":             {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
@@ -2458,6 +2460,46 @@ func (args McpServersRestartArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: McpServersRestart, fields: fields(args)})
+}
+
+// McpServersSignInArgs carries arguments for mcp_servers.sign_in.
+type McpServersSignInArgs struct {
+	// The program's server name; a program CYFR drives
+	Name string `json:"name"`
+	// The row's id as the caller read it; another row of the name is refused
+	Id string `json:"id"`
+	// The row's epoch as the caller read it; a row changed since is refused
+	Epoch int `json:"epoch"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args McpServersSignInArgs) MarshalJSON() ([]byte, error) {
+	type fields McpServersSignInArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: McpServersSignIn, fields: fields(args)})
+}
+
+// McpServersSignInCodeArgs carries arguments for mcp_servers.sign_in_code.
+type McpServersSignInCodeArgs struct {
+	// The program's server name, whose sign-in this caller started
+	Name string `json:"name"`
+	// The row's id as the caller read it; another row of the name is refused
+	Id string `json:"id"`
+	// The row's epoch as the caller read it; a row changed since is refused
+	Epoch int `json:"epoch"`
+	// The code the sign-in page showed, for a sign-in that takes one; none for the others
+	Code Field[string] `json:"code,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args McpServersSignInCodeArgs) MarshalJSON() ([]byte, error) {
+	type fields McpServersSignInCodeArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: McpServersSignInCode, fields: fields(args)})
 }
 
 // McpServersTestArgs carries arguments for mcp_servers.test.

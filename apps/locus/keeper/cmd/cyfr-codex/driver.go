@@ -289,14 +289,14 @@ func (d *driver) models(id string) error {
 		return d.c.Refuse(id, "The harness is starting: its models are listed once it has started.")
 	}
 	if d.h == nil {
-		listing, account, err := d.listOnce()
+		listing, account, plan, err := d.listOnce()
 		if err != nil {
 			return d.c.Refuse(id, "OpenAI Codex did not list its models: "+err.Error()+".")
 		}
 		if account == brainwire.SignedOut {
 			return d.c.RefuseSignedOut(id, signedOutSentence)
 		}
-		return d.listed(id, listing, account)
+		return d.listed(id, listing, account, plan)
 	}
 	d.waiting = &waiting{id: id, kind: "models", request: d.nextID("models")}
 	return d.h.Write(request(d.waiting.request, "model/list", map[string]any{}))
@@ -304,8 +304,8 @@ func (d *driver) models(id string) error {
 
 // listed answers a listing: each model as Codex names it, with the efforts
 // that model takes, in the listing's order, the one Codex marks its
-// default, and what was read of the account for it.
-func (d *driver) listed(id string, listing []json.RawMessage, account string) error {
+// default, and what was read of the account and its plan for it.
+func (d *driver) listed(id string, listing []json.RawMessage, account, plan string) error {
 	models := []brainwire.Model{}
 	var byDefault string
 	for _, raw := range listing {
@@ -330,7 +330,7 @@ func (d *driver) listed(id string, listing []json.RawMessage, account string) er
 		}
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices).
-		SetOptional("account", account).SetOptional("default", byDefault))
+		SetOptional("account", account).SetOptional("plan", plan).SetOptional("default", byDefault))
 }
 
 // ---------------------------------------------------------------------------
@@ -437,7 +437,7 @@ func (d *driver) response(id string, m rpc) error {
 			return d.h.Write(request(w.request, "model/list", map[string]any{"cursor": *page.NextCursor}))
 		}
 		d.waiting = nil
-		return d.listed(w.id, w.listing, "")
+		return d.listed(w.id, w.listing, "", "")
 	}
 	return nil
 }
@@ -492,6 +492,24 @@ func accountOf(m rpc) string {
 		}
 	}
 	return brainwire.SignedIn
+}
+
+// planOf is the plan an `account/read` answer read signed in names, a
+// ChatGPT account's `planType`, when it is a word the wire takes as a
+// plan; "" otherwise. Nothing else of the account is read.
+func planOf(m rpc) string {
+	if accountOf(m) != brainwire.SignedIn {
+		return ""
+	}
+	var answer struct {
+		Account struct {
+			PlanType string `json:"planType"`
+		} `json:"account"`
+	}
+	if json.Unmarshal(m.Result, &answer) != nil || !brainwire.IsPlan(answer.Account.PlanType) {
+		return ""
+	}
+	return answer.Account.PlanType
 }
 
 // thread starts the start's thread, or resumes it.

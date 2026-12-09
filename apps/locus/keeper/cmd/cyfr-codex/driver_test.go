@@ -719,6 +719,30 @@ func TestTheAccountIsSaidOnlyWhereCodexSaysIt(t *testing.T) {
 	}
 }
 
+// A listing names the plan Codex's account read names beside a sign-in,
+// and only a plan word, never the account's email.
+func TestAListingNamesThePlanCodexsAccountNames(t *testing.T) {
+	for account, says := range map[string]any{
+		`{"account":{"type":"chatgpt","email":"FAKE-ACCOUNT-CANARY@example.invalid","planType":"plus"},"requiresOpenaiAuth":true}`: "plus",
+		`{"account":{"type":"chatgpt","email":null,"planType":"FAKE-ACCOUNT-CANARY@example.invalid"},"requiresOpenaiAuth":true}`:   nil,
+		`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`:                                                                  nil,
+		`{"account":null,"requiresOpenaiAuth":false}`:                                                                              nil,
+	} {
+		t.Run(account, func(t *testing.T) {
+			t.Setenv("FAKE_ACCOUNT", account)
+			s := startDriver(t)
+			s.expect("hello")
+			s.send(map[string]any{"t": "models", "id": "m1"})
+			if got := s.expect("models"); got["plan"] != says {
+				t.Fatalf("a listing names the plan %v: %v", says, got)
+			}
+			if strings.Contains(s.output(), "FAKE-ACCOUNT-CANARY") {
+				t.Fatal("nothing of the account's email reaches the wire")
+			}
+		})
+	}
+}
+
 // A listing whose account read failed is refused as that, so the editor
 // says it: no list, no sign-out, and nothing said of the account.
 func TestAListingWhoseAccountCouldNotBeReadSaysSo(t *testing.T) {

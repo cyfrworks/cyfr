@@ -32,11 +32,20 @@ defmodule Emissary.External.Provider do
   standing; `reset_home` empties a kept program's home under the same
   uid, and is refused `conflict` while the program starts in it or an
   earlier change of it has not finished; `upgrade` runs the program's
-  own updater in a brain's row's folder (`Opus.Brain.update/3`), for the
-  row the caller's page showed, by its id and epoch, and answers the
-  versions before and after, or the driver's words, the updater's own
-  among them, to that caller alone. Each is a person's act: interactive,
-  admin.
+  own updater in a brain's row's folder, or its vendor's installer when
+  the program is missing there (`Opus.Brain.update/3`), for the row the
+  caller's page showed, by its id and epoch, and answers the versions
+  before and after, `before` nil for an install, or the driver's words,
+  the updater's own among them, to that caller alone. `sign_in` starts
+  the program's own login there (`Opus.Brain.sign_in/3`) and answers its
+  page, `auth_link`, its way and, for a device code, the `code` to enter
+  on it; `sign_in_code` hands the login the code the page showed, or
+  none, and answers once the program's own account answer, read after
+  the login's end, says it signed in (`Opus.Brain.code/4`). The page and the code pass
+  through to the caller and the login under names every log redacts
+  (`Prima.Sanitizer`), and nothing keeps them. Each is a person's act:
+  interactive, admin. `test` of a brain's row sends the program one short
+  message (`Opus.Brain.check/3`) and answers `ready` or `refused`.
 
   `remove_disk` is a platform administrator's (`scope: :platform`):
   the removal of an archived person's disk, every kept folder of theirs
@@ -332,7 +341,7 @@ defmodule Emissary.External.Provider do
         Operation.new(
           "mcp_servers",
           "test",
-          "Test mcp servers",
+          "Test a tool server or a program",
           [
             Arg.new("name", :string,
               required: true,
@@ -429,7 +438,7 @@ defmodule Emissary.External.Provider do
         Operation.new(
           "mcp_servers",
           "upgrade",
-          "Update a program with its own updater",
+          "Update a program with its own updater, or install it",
           [
             Arg.new("name", :string,
               required: true,
@@ -443,6 +452,58 @@ defmodule Emissary.External.Provider do
             Arg.new("epoch", :integer,
               required: true,
               description: "The row's epoch as the caller read it; a row changed since is refused"
+            )
+          ],
+          kind: :execute,
+          planes: [:external],
+          consent: :interactive,
+          permission: :admin
+        ),
+        Operation.new(
+          "mcp_servers",
+          "sign_in",
+          "Start a program's sign-in",
+          [
+            Arg.new("name", :string,
+              required: true,
+              description: "The program's server name; a program CYFR drives"
+            ),
+            Arg.new("id", :string,
+              required: true,
+              description:
+                "The row's id as the caller read it; another row of the name is refused"
+            ),
+            Arg.new("epoch", :integer,
+              required: true,
+              description: "The row's epoch as the caller read it; a row changed since is refused"
+            )
+          ],
+          kind: :execute,
+          planes: [:external],
+          consent: :interactive,
+          permission: :admin
+        ),
+        Operation.new(
+          "mcp_servers",
+          "sign_in_code",
+          "Finish a program's sign-in",
+          [
+            Arg.new("name", :string,
+              required: true,
+              description: "The program's server name, whose sign-in this caller started"
+            ),
+            Arg.new("id", :string,
+              required: true,
+              description:
+                "The row's id as the caller read it; another row of the name is refused"
+            ),
+            Arg.new("epoch", :integer,
+              required: true,
+              description: "The row's epoch as the caller read it; a row changed since is refused"
+            ),
+            Arg.new("code", :string,
+              description:
+                "The code the sign-in page showed, for a sign-in that takes one; none for the others"
             )
           ],
           kind: :execute,
@@ -493,7 +554,7 @@ defmodule Emissary.External.Provider do
         )
       ],
       description:
-        "Manage programs and tool servers: tool servers elsewhere over HTTP (Notion, GitHub, custom servers) and programs CYFR runs on the backends service (npx packages), each marked mcp (CYFR offers its tools) or driven (a person or a brain runs it). Create, update, delete, enable/disable, restart and test them; open a program on a terminal and reset its home; and, as a platform administrator, remove an archived person's disk. A tool server's and an mcp program's tools appear in tools/list as server_name:tool_name.",
+        "Manage programs and tool servers: tool servers elsewhere over HTTP (Notion, GitHub, custom servers) and programs CYFR runs on the backends service (npx packages), each marked mcp (CYFR offers its tools) or driven (a person or a brain runs it). Create, update, delete, enable/disable, restart and test them; open a program on a terminal, reset its home, install or update it and sign it in; and, as a platform administrator, remove an archived person's disk. A tool server's and an mcp program's tools appear in tools/list as server_name:tool_name.",
       title: "Programs"
     )
   end
@@ -511,6 +572,8 @@ defmodule Emissary.External.Provider do
   defp dispatch("open", ctx, args), do: handle_open(ctx, args)
   defp dispatch("reset_home", ctx, args), do: handle_reset_home(ctx, args)
   defp dispatch("upgrade", ctx, args), do: handle_upgrade(ctx, args)
+  defp dispatch("sign_in", ctx, args), do: handle_sign_in(ctx, args)
+  defp dispatch("sign_in_code", ctx, args), do: handle_sign_in_code(ctx, args)
   defp dispatch("remove_disk", ctx, args), do: handle_remove_disk(ctx, args)
 
   # ============================================================================
@@ -1344,18 +1407,56 @@ defmodule Emissary.External.Provider do
   # row was replaced or changed runs nothing. Its answer is the versions
   # before and after, or the driver's own words.
   defp handle_upgrade(ctx, args) do
-    with {:ok, name} <- name_arg(args),
-         {:ok, id, epoch} <- shown_row(args),
-         {:ok, server} <- program_row(ctx, name),
-         :ok <- shown(server, id, epoch) do
-      case Opus.Brain.update(ctx, server.id, epoch) do
+    with {:ok, name, server} <- shown_program(ctx, args) do
+      case Opus.Brain.update(ctx, server.id, server.epoch) do
         {:ok, %{before: before, after: later}} ->
           {:ok, %{name: name, before: before, after: later}}
 
         {:error, reason} ->
-          {:error, upgrade_refusal(reason, name)}
+          {:error, brain_refusal(reason, name, :update)}
       end
     end
+  end
+
+  # A sign-in's page and code go to the caller alone, under keys every log
+  # and the request's record redact (`auth_link` and `code`,
+  # `Prima.Sanitizer`), so neither is kept.
+  defp handle_sign_in(ctx, args) do
+    with {:ok, name, server} <- shown_program(ctx, args) do
+      case Opus.Brain.sign_in(ctx, server.id, server.epoch) do
+        {:ok, %{way: way, link: link, code: code}} ->
+          {:ok, %{name: name, way: way, auth_link: link, code: code}}
+
+        {:error, reason} ->
+          {:error, brain_refusal(reason, name, :sign_in)}
+      end
+    end
+  end
+
+  defp handle_sign_in_code(ctx, args) do
+    with {:ok, name, server} <- shown_program(ctx, args),
+         {:ok, code} <- code_arg(args) do
+      case Opus.Brain.code(ctx, server.id, server.epoch, code) do
+        {:ok, %{account: account, plan: plan}} ->
+          {:ok, %{name: name, account: account, plan: plan}}
+
+        {:error, reason} ->
+          {:error, brain_refusal(reason, name, :sign_in)}
+      end
+    end
+  end
+
+  defp code_arg(%{"code" => code}) when is_binary(code) and code != "", do: {:ok, code}
+  defp code_arg(%{"code" => code}) when code in [nil, ""], do: {:ok, nil}
+  defp code_arg(%{"code" => _code}), do: {:error, {:invalid_argument, "code must be a string"}}
+  defp code_arg(_args), do: {:ok, nil}
+
+  defp shown_program(ctx, args) do
+    with {:ok, name} <- name_arg(args),
+         {:ok, id, epoch} <- shown_row(args),
+         {:ok, server} <- program_row(ctx, name),
+         :ok <- shown(server, id, epoch),
+         do: {:ok, name, server}
   end
 
   defp shown_row(%{"id" => id, "epoch" => epoch})
@@ -1371,23 +1472,55 @@ defmodule Emissary.External.Provider do
   defp changed_since_shown(name),
     do: {:conflict, "#{name} changed since the page showed it; open Programs again."}
 
-  defp upgrade_refusal({:refused, reason}, _name), do: {:conflict, reason}
-  defp upgrade_refusal(:row_changed, name), do: changed_since_shown(name)
-  defp upgrade_refusal(:row_not_found, name), do: changed_since_shown(name)
+  # A brain's act refused, in the act's own words.
+  defp brain_refusal({:refused, reason}, _name, _act), do: {:conflict, reason}
+  defp brain_refusal(:row_changed, name, _act), do: changed_since_shown(name)
+  defp brain_refusal(:row_not_found, name, _act), do: changed_since_shown(name)
 
-  defp upgrade_refusal(reason, name) when reason in [:not_a_brain_row, :no_driver],
-    do: {:invalid_argument, "'#{name}' is not a program CYFR drives, so CYFR does not update it."}
+  defp brain_refusal(reason, name, act) when reason in [:not_a_brain_row, :no_driver],
+    do:
+      {:invalid_argument,
+       "'#{name}' is not a program CYFR drives, so CYFR does not #{act_words(act)}."}
 
-  defp upgrade_refusal(:disabled, name),
-    do: {:invalid_argument, "'#{name}' is turned off: turn it on to update it."}
+  defp brain_refusal(:disabled, name, act),
+    do: {:invalid_argument, "'#{name}' is turned off: turn it on to #{act_words(act)}."}
 
-  defp upgrade_refusal(:lost, _name),
+  defp brain_refusal(:lost, _name, :update),
     do:
       {:timeout,
        "The update's answer did not come, so whether it finished is not known. " <>
          "The version shows again after the program's next start."}
 
-  defp upgrade_refusal(reason, name), do: programs_refusal(reason, "Updating #{name}")
+  defp brain_refusal(:lost, name, :sign_in),
+    do: {:timeout, "#{name}'s sign-in did not answer in time; sign in again."}
+
+  defp brain_refusal(:lost, name, :check),
+    do: {:timeout, "#{name} did not answer CYFR's check in time."}
+
+  defp brain_refusal(:not_signed_in, name, _act),
+    do: {:conflict, "#{name}'s own account answer does not say it signed in; sign in again."}
+
+  defp brain_refusal(:busy, name, :check),
+    do: {:conflict, "A check of #{name} is under way; wait for its answer."}
+
+  defp brain_refusal(:no_sign_in, name, _act),
+    do: {:conflict, "No sign-in of #{name} is under way here; sign in again."}
+
+  defp brain_refusal(:invalid_code, _name, _act),
+    do:
+      {:invalid_argument,
+       "That is not a code CYFR can pass on: paste the page's code on one line."}
+
+  defp brain_refusal(reason, name, act),
+    do: programs_refusal(reason, "#{act_doing(act)} #{name}")
+
+  defp act_words(:update), do: "update it"
+  defp act_words(:sign_in), do: "sign it in"
+  defp act_words(:check), do: "check it"
+
+  defp act_doing(:update), do: "Updating"
+  defp act_doing(:sign_in), do: "Signing in"
+  defp act_doing(:check), do: "Checking"
 
   # An administrator's removal of an archived person's disk. Every answer
   # is said here, once: done, still finishing, refused with nothing
@@ -1596,8 +1729,8 @@ defmodule Emissary.External.Provider do
   defp handle_test(ctx, args) do
     with {:ok, name} <- name_arg(args) do
       case Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), name) do
-        {:ok, %{mark: "driven"}} ->
-          {:error, driven(name)}
+        {:ok, %{mark: "driven"} = server} ->
+          if Opus.Brain.brain_row?(server), do: check(ctx, server), else: {:error, driven(name)}
 
         {:ok, %{enabled: false}} ->
           {:error, disabled(name)}
@@ -1635,6 +1768,16 @@ defmodule Emissary.External.Provider do
           Logger.warning("[Emissary.External.Provider] failed to get server: #{inspect(reason)}")
           {:error, {:unavailable, "The server store"}}
       end
+    end
+  end
+
+  # A brain's program is tested by one short message of its own: ready, or
+  # refused with the driver's words.
+  defp check(ctx, %{name: name} = server) do
+    case Opus.Brain.check(ctx, server.id, server.epoch) do
+      :ok -> {:ok, %{name: name, status: "ready"}}
+      {:error, {:refused, reason}} -> {:ok, %{name: name, status: "refused", error: reason}}
+      {:error, reason} -> {:error, brain_refusal(reason, name, :check)}
     end
   end
 
@@ -1742,8 +1885,9 @@ defmodule Emissary.External.Provider do
   end
 
   # A driven program is run by a person or a crew member and has no MCP
-  # server, enabled or not: a test or a refresh of it by name is refused
-  # with this, before any word on its being disabled.
+  # server, enabled or not: a test of one no brain runs in, or a refresh of
+  # any, by name is refused with this, before any word on its being
+  # disabled.
   defp driven(name),
     do:
       {:invalid_argument,

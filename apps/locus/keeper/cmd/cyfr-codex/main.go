@@ -20,8 +20,11 @@
 // driver), and it speaks Codex's own app-server protocol to the harness it
 // starts, the command followed by `app-server` (codex.go). It writes
 // nothing to its output but the wire's lines, and nothing of the harness's
-// standard error, its folder, its sign-in or its account reaches them: the
-// harness's errors are said in the driver's own words.
+// standard error or its folder reaches them, nor of its account but the
+// plan word, nor of its sign-in but the page and code its own login names
+// when CYFR signs it in (brainwire's signin.go): the harness's errors are
+// said in the driver's own words, but for the last words a refused update
+// or install carries (brainwire's program.go).
 //
 // It says `hello` first, naming the wire's version and its boot, fresh for
 // each process. A `start` starts the app-server and in it a new thread,
@@ -86,4 +89,8 @@ var program = brainwire.Program{
 	Update:       codexInstaller,
 	VersionWords: []string{"--version"},
 	Floor:        [3]int{0, 167, 0},
+	// Seen in Codex 0.174.0 with no terminal: OpenAI's device page and a
+	// code to enter there, the login waiting for the sign-in.
+	SignIn: brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayDeviceCode, Hosts: []string{"auth.openai.com"}},
+	Check:  []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
 }

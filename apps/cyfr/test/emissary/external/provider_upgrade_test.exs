@@ -173,6 +173,18 @@ defmodule Emissary.External.ProviderUpgradeTest do
     assert Task.await(task, 10_000) == {:error, {:conflict, words}}
   end
 
+  test "a program missing from the row's folder is installed: the answer names no version " <>
+         "before",
+       %{fake: fake, ctx: ctx} do
+    row = row!(ctx, "claude-code")
+    task = Task.async(fn -> upgrade(ctx, row.name, row.id, row.epoch) end)
+    assert %{"t" => "update", "id" => id} = driver!(fake, row)
+    say(fake, row, %{"t" => "updated", "id" => id, "after" => "2.1.339"})
+
+    assert Task.await(task, 10_000) ==
+             {:ok, %{name: "claude-code", before: nil, after: "2.1.339"}}
+  end
+
   test "of a same-named pair, the press runs in the caller's own row alone, and one naming " <>
          "the other row's id runs nothing",
        %{fake: fake, ctx: ctx} do

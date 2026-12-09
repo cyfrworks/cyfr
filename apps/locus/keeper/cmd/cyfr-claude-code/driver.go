@@ -276,13 +276,13 @@ func (d *driver) answer(id, ask, content string, isError bool) error {
 // setting the brain up reads that it is still to sign in.
 func (d *driver) models(id string) error {
 	listing := d.listing
-	var account string
+	var account, plan string
 	if d.h != nil && !d.running() {
 		return d.c.Refuse(id, "The harness is starting: its models are listed once it has started.")
 	}
 	if d.h == nil {
 		var err error
-		if listing, account, err = d.listOnce(); err != nil {
+		if listing, account, plan, err = d.listOnce(); err != nil {
 			return d.c.Refuse(id, "Claude Code did not list its models: "+err.Error()+".")
 		}
 		if account == brainwire.SignedOut {
@@ -300,7 +300,7 @@ func (d *driver) models(id string) error {
 		models = brainwire.AppendModel(models, entry.Value, entry.DisplayName, entry.Efforts)
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices).
-		SetOptional("account", account))
+		SetOptional("account", account).SetOptional("plan", plan))
 }
 
 // unlistedAccess ends the driver on a start naming an access it does not
@@ -364,19 +364,38 @@ func account(response json.RawMessage) string {
 	return ""
 }
 
+// plan is the plan an `initialize` answer's account names, its
+// `subscriptionType`, for an account read signed in (`account`), when it
+// is a word the wire takes as a plan; "" otherwise. Nothing else of the
+// account is read.
+func plan(response json.RawMessage) string {
+	if account(response) != brainwire.SignedIn {
+		return ""
+	}
+	var answer struct {
+		Account struct {
+			SubscriptionType string `json:"subscriptionType"`
+		} `json:"account"`
+	}
+	if json.Unmarshal(response, &answer) != nil || !brainwire.IsPlan(answer.Account.SubscriptionType) {
+		return ""
+	}
+	return answer.Account.SubscriptionType
+}
+
 // listOnce starts a harness only to ask its `initialize` answer, and
 // closes it: the models it lists, and what it says of its account
-// (`account`). Its errors are the driver's own sentences, never the
-// harness's or the system's words, since a refusal carries them to the
-// wire.
-func (d *driver) listOnce() (json.RawMessage, string, error) {
+// (`account`) and its plan (`plan`). Its errors are the driver's own
+// sentences, never the harness's or the system's words, since a refusal
+// carries them to the wire.
+func (d *driver) listOnce() (json.RawMessage, string, string, error) {
 	h, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), baseArgv...))
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	defer h.Stop()
 	if err := h.Write(initializeLine("")); err != nil {
-		return nil, "", errors.New("it ended before it was asked")
+		return nil, "", "", errors.New("it ended before it was asked")
 	}
 	deadline := time.After(listingWait)
 	for {
@@ -391,17 +410,17 @@ func (d *driver) listOnce() (json.RawMessage, string, error) {
 				continue
 			}
 			if answer.Subtype != "success" {
-				return nil, "", errors.New("it refused to start")
+				return nil, "", "", errors.New("it refused to start")
 			}
 			var response struct {
 				Models json.RawMessage `json:"models"`
 			}
 			_ = json.Unmarshal(answer.Response, &response)
-			return response.Models, account(answer.Response), nil
+			return response.Models, account(answer.Response), plan(answer.Response), nil
 		case <-h.Done:
-			return nil, "", errors.New("it ended before it answered")
+			return nil, "", "", errors.New("it ended before it answered")
 		case <-deadline:
-			return nil, "", errors.New("it did not answer in time")
+			return nil, "", "", errors.New("it did not answer in time")
 		}
 	}
 }

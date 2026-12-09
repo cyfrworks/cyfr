@@ -19,8 +19,11 @@
 // driver), and it speaks Claude Code's own stream-json protocol, with
 // control requests, to the harness it starts (harness.go). It writes
 // nothing to its output but the wire's lines, and nothing of the
-// harness's standard error, its folder or its sign-in reaches them: the
-// harness's errors are said in the driver's own words.
+// harness's standard error or its folder reaches them, nor of its account
+// but the plan word, nor of its sign-in but the page its own login names
+// when CYFR signs it in (brainwire's signin.go): the harness's errors are
+// said in the driver's own words, but for the last words a refused update
+// or install carries (brainwire's program.go).
 //
 // It says `hello` first, naming the wire's version and its boot, fresh
 // for each process. A `start` starts the harness for a new session under
@@ -78,4 +81,8 @@ var program = brainwire.Program{
 	Update:       "claude update",
 	VersionWords: []string{"--version"},
 	Floor:        [3]int{2, 1, 318},
+	// Seen in Claude Code 2.1.339 with no terminal: a claude.ai page, and
+	// the code it shows read on its input.
+	SignIn: brainwire.SignIn{Words: []string{"auth", "login"}, Way: brainwire.WayLinkCode, Hosts: []string{"claude.ai"}},
+	Check:  []string{"-p", "--no-session-persistence", brainwire.CheckMessage},
 }

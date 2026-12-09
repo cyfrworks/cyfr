@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 10, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 11, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 10
+  @version 11
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -31,6 +31,14 @@ defmodule Opus.Brain.Wire do
   # (the vector's `version_wait_ms` and `update_wait_ms`).
   @version_wait_ms 60_000
   @update_wait_ms 600_000
+  # A driver's bounds on a program's login naming its page, on the
+  # login's whole life, on its end after a pasted code, and on a check's
+  # one message (the vector's `link_wait_ms`, `sign_in_wait_ms`,
+  # `code_wait_ms` and `check_wait_ms`).
+  @link_wait_ms 60_000
+  @sign_in_wait_ms 900_000
+  @code_wait_ms 60_000
+  @check_wait_ms 120_000
   @tool_name_bytes 1..128
   # What every harness carries of a tool whole (`carried?/1`): Claude Code
   # keeps a description's first 16,384 characters, counted as JavaScript
@@ -60,6 +68,8 @@ defmodule Opus.Brain.Wire do
   # tool: `other` for one it does not know.
   @kinds ~w(read edit run search fetch other)
   @accounts ~w(signed_in signed_out)
+  # How a program's login goes on once it has named its page.
+  @ways ~w(link_code device_code link)
   @error_types ~w(invalid_request authentication rate_limited overloaded provider_error unknown_model)
   @media_types %{
     "image" => ~w(image/jpeg image/png image/gif image/webp),
@@ -91,7 +101,10 @@ defmodule Opus.Brain.Wire do
        %{"id" => :id, "ask" => :id, "content" => :string, "is_error" => :boolean}},
     "models" => {~w(t id), [], %{"id" => :id}},
     "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
-    "update" => {~w(t id), [], %{"id" => :id}}
+    "update" => {~w(t id), [], %{"id" => :id}},
+    "sign_in" => {~w(t id), [], %{"id" => :id}},
+    "code" => {~w(t id), ~w(code), %{"id" => :id, "code" => :code}},
+    "check" => {~w(t id), [], %{"id" => :id}}
   }
 
   @events %{
@@ -148,16 +161,20 @@ defmodule Opus.Brain.Wire do
       {~w(t gen type message), ~w(work),
        %{"gen" => :count, "work" => :id, "type" => :error_type, "message" => :string}},
     "models" =>
-      {~w(t id models access), ~w(account default),
+      {~w(t id models access), ~w(account plan default),
        %{
          "id" => :id,
          "models" => :models,
          "access" => :choices,
          "account" => :signed_in,
+         "plan" => :plan,
          "default" => :id
        }},
     "forgot" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
-    "updated" => {~w(t id before after), [], %{"id" => :id, "before" => :id, "after" => :id}},
+    "updated" => {~w(t id after), ~w(before), %{"id" => :id, "before" => :id, "after" => :id}},
+    "signing_in" =>
+      {~w(t id way link), ~w(code), %{"id" => :id, "way" => :way, "link" => :link, "code" => :id}},
+    "ready" => {~w(t id), [], %{"id" => :id}},
     "ending" => {~w(t why), [], %{"why" => :why}}
   }
 
@@ -194,6 +211,31 @@ defmodule Opus.Brain.Wire do
   @doc "How long a driver gives its program's updater to end, in milliseconds."
   @spec update_wait_ms() :: pos_integer()
   def update_wait_ms, do: @update_wait_ms
+
+  @doc "How long a driver gives a program's login to name its page, in milliseconds."
+  @spec link_wait_ms() :: pos_integer()
+  def link_wait_ms, do: @link_wait_ms
+
+  @doc "How long a driver keeps a program's login, from its start, in milliseconds."
+  @spec sign_in_wait_ms() :: pos_integer()
+  def sign_in_wait_ms, do: @sign_in_wait_ms
+
+  @doc "How long a driver gives a login to end after a pasted code, in milliseconds."
+  @spec code_wait_ms() :: pos_integer()
+  def code_wait_ms, do: @code_wait_ms
+
+  @doc "How long a driver gives its program to answer a check's message, in milliseconds."
+  @spec check_wait_ms() :: pos_integer()
+  def check_wait_ms, do: @check_wait_ms
+
+  @doc """
+  How a program's login goes on once it has named its page, as a
+  `signing_in` names it: `link_code`, the person pastes back the code the
+  page shows; `device_code`, the person enters there the code the answer
+  names; `link`, the person signs in there.
+  """
+  @spec ways() :: [String.t()]
+  def ways, do: @ways
 
   @doc """
   The messages of one direction, `:commands` or `:events`, each as its
@@ -470,6 +512,10 @@ defmodule Opus.Brain.Wire do
       Map.has_key?(usage, "result") != Map.has_key?(usage, "total") and
         Map.has_key?(usage, "models") != (usage["accounting"] == "unavailable")
 
+  # A plan is named only beside the account it is the plan of.
+  defp one_measure?(%{"t" => "models"} = models),
+    do: not Map.has_key?(models, "plan") or Map.has_key?(models, "account")
+
   defp one_measure?(_message), do: true
 
   defp of_type?(:id, value), do: id?(value)
@@ -496,6 +542,24 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:signed_in, value), do: value == "signed_in"
   defp of_type?(:signed_out, value), do: value == "signed_out"
   defp of_type?(:why, value), do: value in @endings
+  defp of_type?(:way, value), do: value in @ways
+
+  # A pasted code: one line, written to the login as it is.
+  defp of_type?(:code, value),
+    do:
+      is_binary(value) and value != "" and byte_size(value) <= @max_detail_bytes and
+        not String.contains?(value, ["\r", "\n", <<0>>])
+
+  # A sign-in page: an https address with no white space or control
+  # character in it.
+  defp of_type?(:link, "https://" <> rest = value),
+    do:
+      rest != "" and byte_size(value) <= @max_detail_bytes and
+        not String.match?(value, ~r/[\x00-\x20\x7f]/)
+
+  # A plan word, which an email or an address never is.
+  defp of_type?(:plan, value),
+    do: is_binary(value) and String.match?(value, ~r/\A[A-Za-z0-9 _-]{1,32}\z/)
 
   defp of_type?(:config, value) when is_map(value),
     do:
