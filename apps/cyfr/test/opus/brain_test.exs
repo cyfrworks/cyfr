@@ -1519,7 +1519,9 @@ defmodule Opus.BrainTest do
     # controller's and no live claim.
     defp given_back!(fake, ctx, row) do
       wait_until(fn -> running_sessions(fake, row) == [] end, 2_000, "the session closed")
-      key = {ctx.athanor_id, row.id}
+      # The controller keys its owners and claims by the athanor as the
+      # service is sent it.
+      key = {Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id), row.id}
       controller = Opus.Programs.via("local")
 
       wait_until(
