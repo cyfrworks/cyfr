@@ -381,17 +381,20 @@ defmodule Cyfr.Boundaries do
       from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
       into: "Sanctum",
       allow: ~w(
-        Sanctum.Annotations Sanctum.Catalog Sanctum.Consent Sanctum.Context
-        Sanctum.ExecutionStanding Sanctum.Gate Sanctum.Provisioning Sanctum.Proxy
-        Sanctum.Refusals Sanctum.RunningTasks Sanctum.SharedThreads Sanctum.Tenancy
-        Sanctum.VirtualTools
+        Sanctum Sanctum.Annotations Sanctum.Catalog Sanctum.Consent Sanctum.Context
+        Sanctum.Decisions Sanctum.ExecutionStanding Sanctum.Gate Sanctum.Provisioning
+        Sanctum.Proxy Sanctum.Refusals Sanctum.RunningTasks Sanctum.SharedThreads
+        Sanctum.Tenancy Sanctum.VirtualTools
       ),
       reason:
         "`Sanctum.Provisioning` is `Aqua.AgentConfig`'s in-process agent read " <>
           "alone — the first-need hook: a turn reads its athanor's tree in-process " <>
           "rather than through the `aqua` tool, and the bundle an unfilled athanor " <>
           "is filled with on first read has to be there before the turn roots an " <>
-          "authority in it. `Sanctum.ExecutionStanding` is `Aqua.Tape`'s check over " <>
+          "authority in it — and the athanor's claim Aqua's own seed holds " <>
+          "(`Aqua.Files.Seed`). `Sanctum`'s root is the system context the shipped " <>
+          "soul is read under (`Aqua.Files.Template`). `Sanctum.Decisions` records the " <>
+          "decision of a schedule's fire Aqua runs. `Sanctum.ExecutionStanding` is `Aqua.Tape`'s check over " <>
           "the grant a turn's root attempt stores, handed to the turn's writes. " <>
           "`Sanctum.Consent` is the assistant's two reads of consent: what a source " <>
           "declares, through consent's own derivation (`Aqua.ConsentStatus`), and which " <>
@@ -442,8 +445,8 @@ defmodule Cyfr.Boundaries do
       allow: ~w(
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
-        Sanctum.RegistryCredentials Sanctum.RunningTasks Sanctum.SignIn Sanctum.Streams
-        Sanctum.TinctureAuth Sanctum.VaultReader Sanctum.VirtualTools Sanctum.Webhook
+        Sanctum.RegistryCredentials Sanctum.SignIn Sanctum.Streams Sanctum.TinctureAuth
+        Sanctum.VaultReader Sanctum.Webhook
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
@@ -467,14 +470,11 @@ defmodule Cyfr.Boundaries do
           "mints them. A frame's grant revision is read through `Sanctum.Consent`'s own " <>
           "entries (`profiles/2`, `head_consent/2`). `Compendium` never names " <>
           "`Sanctum.Tenancy`. " <>
-          "`Sanctum.RunningTasks` is where `aqua.wait`'s handler says it waits, past " <>
-          "its own checks, so the gate answers the wait early only then (`waiting/0`). " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
-          "checks read and the kinds and actions an agent's tools read, and " <>
+          "checks read, and " <>
           "`Sanctum.Streams` the subject an opening admits, which a canvas's acts on " <>
           "cards read their thread's cards for (`admitted_subject/3`), and " <>
-          "`Sanctum.Refusals` renders a refusal's one sentence. `Sanctum.VirtualTools` " <>
-          "declares the virtual tools an agent's source and the assistant's agent read. " <>
+          "`Sanctum.Refusals` renders a refusal's one sentence. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },

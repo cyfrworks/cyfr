@@ -96,14 +96,15 @@ defmodule Aqua.Files.Index do
   end
 
   @doc """
-  The athanor's rows, the soul first, then the crew by name — once the
-  athanor's Aqua is seeded (`Aqua.Files.Seed.ensure/1`) and the index
-  reflects every change of the tree, else why not.
+  The athanor's rows, the soul first, then the crew by name, its Aqua
+  seeded first (`Aqua.Files.Seed.ensure/1`) — once the index reflects
+  every change of the tree, else `{:error, :projection_unavailable}`.
   """
   @spec list(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def list(%Context{} = ctx) do
-    with :ok <- Aqua.Files.Seed.ensure(ctx),
-         :ok <- ProjectionReconciler.await(ctx, __MODULE__),
+    _seeded = Aqua.Files.Seed.ensure(ctx)
+
+    with :ok <- ProjectionReconciler.await(ctx, __MODULE__),
          {:ok, rows} <- Arca.AgentStorage.list(Context.actor(ctx)) do
       {:ok, Enum.sort_by(rows, &{&1.kind != AquaAgent.soul_type(), &1.name})}
     end

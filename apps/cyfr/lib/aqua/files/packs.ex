@@ -409,8 +409,9 @@ defmodule Aqua.Files.Packs do
   def list(%Context{} = ctx) do
     actor = Context.actor(ctx)
 
-    with :ok <- Aqua.Files.Seed.ensure(ctx),
-         {:ok, names} <- pack_names(actor) do
+    _seeded = Aqua.Files.Seed.ensure(ctx)
+
+    with {:ok, names} <- pack_names(actor) do
       cards = Enum.flat_map(names, &List.wrap(read_pack(actor, &1, :card)))
       verdicts = standing(Enum.map(cards, &card_measured/1))
 
@@ -981,8 +982,9 @@ defmodule Aqua.Files.Packs do
   @spec index(Context.t(), pos_integer() | :all) ::
           {:ok, %{entries: [entry()], more: non_neg_integer()}} | {:error, term()}
   def index(%Context{} = ctx, limit) do
-    with :ok <- Aqua.Files.Seed.ensure(ctx),
-         {:ok, entries} <- on_entries(Context.actor(ctx)) do
+    _seeded = Aqua.Files.Seed.ensure(ctx)
+
+    with {:ok, entries} <- on_entries(Context.actor(ctx)) do
       case limit do
         :all ->
           {:ok, %{entries: Enum.reject(entries, & &1.shadowed), more: 0}}

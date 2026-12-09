@@ -41,7 +41,7 @@ defmodule Cyfr.VocabularyDriftTest do
   # Lines that spell an agent type as a bare value, by file and exact count.
   @type_literal_allowed %{
     # The attribute the vocabulary is read from.
-    "apps/cyfr/lib/compendium/aqua_agent.ex" => 1
+    "apps/cyfr/lib/aqua/files/agent.ex" => 1
   }
 
   defp type_value_line?(line) do

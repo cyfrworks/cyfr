@@ -246,8 +246,7 @@ defmodule Aqua.Files.ProviderTest do
       {theirs_guest, theirs} = running_turn!(ctx, "running", "someone-else")
 
       for {who, caller, args} <- [
-            {"a reagent the turn started", guest,
-             Map.put(lineage, "parent_execution_id", "exe_reagent")},
+            {"a reagent the turn started", guest, reagent_lineage(lineage)},
             {"a page through the turn", guest, Map.put(lineage, "called_by_page", true)},
             {"a call naming no turn", guest, %{}},
             {"a paused turn", paused_guest, paused},
@@ -287,21 +286,31 @@ defmodule Aqua.Files.ProviderTest do
         turn: %{agent: "aqua", requested_by: by, origin: :interactive}
       })
 
-    root = "exe_root_#{System.unique_integer([:positive])}"
-
     {1, _} =
       Arca.Repo.update_all(
         from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root, status: status]
+        set: [status: status]
       )
 
     lineage = %{
-      "thread_id" => thread.id,
-      "root_execution_id" => root,
-      "parent_execution_id" => root
+      "turn_id" => turn.id,
+      "fence" => turn.fence,
+      "step_id" => "step_host",
+      "thread_id" => thread.id
     }
 
     {Sanctum.Context.enter_guest(ctx), lineage}
+  end
+
+  # The lineage the gate stamps on a call of a reagent's run in the turn's
+  # thread: its attempt, never the turn.
+  defp reagent_lineage(%{"thread_id" => thread_id}) do
+    %{
+      "thread_id" => thread_id,
+      "root_execution_id" => "exe_root",
+      "parent_execution_id" => "exe_reagent",
+      "attempt" => "att_reagent"
+    }
   end
 end
 
@@ -456,7 +465,7 @@ defmodule Aqua.Files.ProviderToolTest do
       assert result.name == "reagent-guide"
       assert result.format == "markdown"
       assert is_binary(result.content)
-      assert result.content == File.read!(Path.expand("../../../../reagent-guide.md", __DIR__))
+      assert result.content == File.read!(Path.expand("../../../../../reagent-guide.md", __DIR__))
     end
 
     test "get tincture-guide returns markdown content", %{ctx: ctx} do

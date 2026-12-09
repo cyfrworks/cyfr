@@ -1704,7 +1704,7 @@ defmodule Cyfr.BoundariesTest do
           &(&1.into == "Compendium" and "apps/cyfr/lib/aqua/**/*.ex" in &1.from)
         ) || flunk("no surface row fences the assistant into the Compendium domain's root")
 
-      assert row.allow == ["Compendium"]
+      assert row.allow == ["Compendium", "Compendium.ProjectionReconciler"]
       assert "apps/cyfr/lib/aqua.ex" in row.from
 
       planted = [

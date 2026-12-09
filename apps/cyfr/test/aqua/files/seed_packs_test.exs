@@ -14,7 +14,7 @@ defmodule Aqua.Files.SeedPacksTest do
 
   alias Aqua.Files.Packs
 
-  @seed Path.expand("../../../../seed/aqua", __DIR__)
+  @seed Path.expand("../../../../../seed/aqua", __DIR__)
 
   # The words that name a scroll: `aqua.skill_get(name: "x")`, a job's
   # `scrolls: ["x"]`, and "the `x` scroll".

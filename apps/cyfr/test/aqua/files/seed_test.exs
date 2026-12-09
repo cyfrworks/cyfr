@@ -12,6 +12,8 @@ defmodule Aqua.Files.SeedTest do
 
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog, only: [with_log: 1]
+
   alias Arca.ProvisioningClaims, as: Claims
   alias Aqua.Files.Path, as: AquaPath
 
@@ -22,14 +24,9 @@ defmodule Aqua.Files.SeedTest do
     seed = Path.join(base, "seed")
     template = Path.join(seed, "aqua")
 
-    prev_seed = Application.fetch_env!(:arca, :seed_path)
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
-    Application.put_env(:arca, :seed_path, seed)
-
-    on_exit(fn ->
-      Application.put_env(:arca, :seed_path, prev_seed)
-      File.rm_rf!(base)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
+    on_exit(fn -> File.rm_rf!(base) end)
 
     File.mkdir_p!(Path.join(template, "crew"))
 
@@ -86,7 +83,12 @@ defmodule Aqua.Files.SeedTest do
   } do
     File.rm!(Path.join(template, "aqua.md"))
 
-    assert {:error, {:aqua_template, :template_missing}} = Aqua.Files.Index.list(ctx)
+    {answer, log} = with_log(fn -> Aqua.Files.Seed.ensure(ctx) end)
+    assert answer == {:error, {:aqua_template, :template_missing}}
+    assert log =~ "not seeded"
+
+    # A read reads what the athanor holds: nothing.
+    assert {:ok, []} = Aqua.Files.Index.list(ctx)
     assert {:ok, []} = Arca.AgentStorage.list(actor)
     assert {:error, :not_found} = Arca.get(actor, AquaPath.crew_file("scribe"))
   end

@@ -10,7 +10,9 @@ defmodule Aqua.Files.Seed do
   and the agents indexed (`Aqua.Files.Index.sync/2`).
 
   `ensure/1` makes it at an athanor's first read of its agents or packs,
-  and a turn's admission asks it; a seed already made answers at once.
+  which reads what the athanor holds whatever it answers, and a turn's
+  admission asks it and refuses on its answer; a seed already made
+  answers at once. A seed that cannot be made is logged.
   `sync/1` is the boot's re-sync: for every filled athanor it copies the
   shipped units only when the athanor holds none, so a person's edits are
   kept, and settles the packs against the release.
@@ -48,7 +50,9 @@ defmodule Aqua.Files.Seed do
         :ok
 
       {:ok, []} ->
-        Athanor.under_claim(instance, athanor_id, @kind, &seed(instance, athanor_id, &1))
+        instance
+        |> Athanor.under_claim(athanor_id, @kind, &seed(instance, athanor_id, &1))
+        |> said(athanor_id)
 
       {:error, _} = error ->
         error
@@ -83,6 +87,14 @@ defmodule Aqua.Files.Seed do
 
     :ok
   end
+
+  # A seed another attempt's claim holds back is made by a later read.
+  defp said({:error, reason} = refused, athanor_id) when reason != :provisioning_busy do
+    Logger.warning("[Aqua.Files.Seed] #{athanor_id}: not seeded — #{inspect(reason)}")
+    refused
+  end
+
+  defp said(answer, _athanor_id), do: answer
 
   # The shipped Aqua tree, checked well-formed first (a mount with no soul,
   # or a soul or crew member that does not parse, fails loud here instead

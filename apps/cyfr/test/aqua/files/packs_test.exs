@@ -982,7 +982,7 @@ defmodule Aqua.Files.PacksTest do
     test "the bounds and the stream's first entry are the keeper's, as the shared vectors pin them",
          %{ctx: ctx} do
       shared =
-        Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+        Path.expand("../../../../../tests/fixtures/keeper_protocol.json", __DIR__)
         |> File.read!()
         |> Jason.decode!()
         |> Map.fetch!("pack_bounds")
@@ -999,7 +999,7 @@ defmodule Aqua.Files.PacksTest do
     test "the archive of a pack at the longest name and path is the shared vectors' pack_archive, which the keeper extracts",
          %{ctx: ctx, actor: actor} do
       %{"pack" => pack, "path" => path, "data" => data, "archive" => archive} =
-        Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+        Path.expand("../../../../../tests/fixtures/keeper_protocol.json", __DIR__)
         |> File.read!()
         |> Jason.decode!()
         |> Map.fetch!("pack_archive")
@@ -1023,7 +1023,7 @@ defmodule Aqua.Files.PacksTest do
 
     test "a path's bound is on the path inside its pack, the keeper's too, at the shared vectors' edge" do
       %{"held" => held, "refused" => refused} =
-        Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+        Path.expand("../../../../../tests/fixtures/keeper_protocol.json", __DIR__)
         |> File.read!()
         |> Jason.decode!()
         |> Map.fetch!("pack_paths")

@@ -77,7 +77,7 @@ defmodule Aqua.Files.PacksSettleTest do
   # release's own copy is not one: a scroll edited since packs never
   # shipped in that layout.
   defp shipped_planner,
-    do: File.read!(Path.expand("../support/fixtures/planner_before_packs.md", __DIR__))
+    do: File.read!(Path.expand("../../support/fixtures/planner_before_packs.md", __DIR__))
 
   test "the program view withholds a pack retained past the pack size bound", %{
     actor: actor,

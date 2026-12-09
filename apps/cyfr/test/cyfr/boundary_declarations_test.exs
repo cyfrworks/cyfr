@@ -197,11 +197,15 @@ defmodule Cyfr.BoundaryDeclarationsTest do
          "rostered for their callers in `Cyfr.Boundaries`' surface rows"}
     ],
     Compendium => [
-      {~w(AquaPath EntryPath ConsentFacts),
-       "the port implementations the composition root installs"},
+      {~w(EntryPath ConsentFacts), "the port implementations the composition root installs"},
+      {~w(ProjectionReconciler),
+       "the reconciler another domain's projection is handed to: Aqua's agent index " <>
+         "implements its behaviour and starts a process of it, rostered in " <>
+         "`Cyfr.Boundaries`' surface rows"},
       {~w(Supervisor), "the tree the composition root starts"}
     ],
     Opus => [
+      {~w(Packs), "the port the composition root installs, which Aqua's packs implement"},
       {~w(Keys Schedules.Scheduler Supervisor),
        "the worker root the composition root mints and the trees it starts"},
       {~w(Host.Children), "an admission entry `Cyfr.Boundaries` rosters"},
@@ -219,7 +223,12 @@ defmodule Cyfr.BoundaryDeclarationsTest do
          "workspace's browser view shows the person's windows through, rostered for both in " <>
          "`Cyfr.Boundaries`' surface rows"}
     ],
-    Aqua => [{~w(Supervisor), "the tree the composition root starts"}]
+    Aqua => [
+      {~w(Supervisor), "the tree the composition root starts"},
+      {~w(Files.Index Files.Packs Files.Path Files.Seed),
+       "the modules the composition root names: the agent index's process, the packs " <>
+         "port's implementation, the unit locator and the seed offer's re-sync"}
+    ]
   }
 
   @manifest_rows ~w(Arca Sanctum Compendium Opus Aqua)

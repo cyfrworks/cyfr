@@ -186,7 +186,8 @@ defmodule Sanctum.ProvisioningTest do
     {:ok, row} = Athanors.get(instance(), athanor.id)
     refute Athanors.provisioning_failure(row)
 
-    assert {:error, {:aqua_template, :template_missing}} = Aqua.Files.Seed.ensure(in_athanor)
+    {seeded, _log} = with_log(fn -> Aqua.Files.Seed.ensure(in_athanor) end)
+    assert seeded == {:error, {:aqua_template, :template_missing}}
     assert {:ok, []} = Arca.AgentStorage.list(actor)
   end
 

@@ -226,12 +226,14 @@ defmodule Aqua.Files.ProviderWritesTest do
   end
 
   # Every proposal is a running turn's own call
-  # (`Arca.TurnStorage.own_turn/3`): a reagent a turn started, a page's
-  # call through the turn, a call naming no open turn of the person's, and
-  # a call of a turn paused or not yet started propose nothing, a scroll or
-  # a file alike; the running turn's own call proposes each.
+  # (`Arca.TurnStorage.own_turn/3`): a reagent a turn started and a call
+  # naming no turn, each under its run's own grant, and a page's call
+  # through the turn propose nothing, a scroll or a file alike; a call of a
+  # turn paused or not yet started is refused at the gate, its turn not
+  # standing; the running turn's own call proposes each.
   test "only a turn's own call proposes a scroll or a file" do
-    auth = turn_authority(["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"])
+    tools = ["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"]
+    auth = turn_authority(tools)
     ctx = Sanctum.TestContext.local(:prism)
     lineage = turn!(ctx)
 
@@ -242,10 +244,16 @@ defmodule Aqua.Files.ProviderWritesTest do
         "---\nname: fern\ndescription: d\n---\n\nWater it.\n"
       )
 
+    reagent = granting(tools)
+
     callers = [
-      {"a reagent the turn started", Map.put(caller!(ctx), :thread_id, lineage.thread_id)},
-      {"a page through the turn", Map.put(lineage, :called_by_page, true)},
-      {"a call naming no turn", caller!(ctx)},
+      {"a reagent the turn started", reagent,
+       Map.put(caller!(ctx, reagent), :thread_id, lineage.thread_id)},
+      {"a page through the turn", auth, Map.put(lineage, :called_by_page, true)},
+      {"a call naming no turn", reagent, caller!(ctx, reagent)}
+    ]
+
+    not_standing = [
       {"a paused turn", turn!(ctx, "paused")},
       {"a turn not yet started", turn!(ctx, "accepted")}
     ]
@@ -266,14 +274,19 @@ defmodule Aqua.Files.ProviderWritesTest do
       }
     ]
 
-    call = fn args, lineage ->
+    call = fn args, auth, lineage ->
       Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
         lineage: lineage
       )
     end
 
-    for {who, other} <- callers, args <- proposals do
-      assert {:error, :propose_not_a_turn} = call.(args, other), "#{who}: #{args["action"]}"
+    for {who, by, other} <- callers, args <- proposals do
+      assert {:error, :propose_not_a_turn} = call.(args, by, other), "#{who}: #{args["action"]}"
+    end
+
+    for {who, other} <- not_standing, args <- proposals do
+      assert {:error, %Prima.Refusal{reason: :archived}} = call.(args, auth, other),
+             "#{who}: #{args["action"]}"
     end
 
     assert Prima.Refusal.message(:propose_not_a_turn) ==
@@ -281,7 +294,7 @@ defmodule Aqua.Files.ProviderWritesTest do
                "turn of its own; a reagent or a page cannot"
 
     for args <- proposals do
-      assert {:ok, %{proposed: _}} = call.(args, lineage), args["action"]
+      assert {:ok, %{proposed: _}} = call.(args, auth, lineage), args["action"]
     end
   end
 
@@ -686,12 +699,53 @@ defmodule Aqua.Files.ProviderWritesTest do
   # what the soul's tool list names, with no consent behind it.
   defp turn_authority(tools), do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [])
 
+  # A reagent's run's own grant reaching exactly `tools`, the shape the
+  # consent blob mints from a manifest's `caps.tools`.
+  defp granting(tools) do
+    node = "r:local.assistant"
+
+    {:ok, blob} =
+      Prima.Authority.Blob.parse(%{
+        "canonical" => "jcs-1",
+        "nodes" => %{
+          node => %{
+            "limits" => %{
+              "timeout" => "1m",
+              "max_memory_bytes" => 67_108_864,
+              "max_request_size" => 1_048_576,
+              "max_response_size" => 5_242_880,
+              "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
+              "max_concurrent_tasks" => 10
+            },
+            "edges" => %{"@ingress" => %{"tools" => tools}}
+          }
+        }
+      })
+
+    {:ok, auth} =
+      Prima.Authority.root(
+        %{
+          profile_id: "prof-scrolls",
+          consent_id: "consent-scrolls",
+          source_ref: node,
+          kind: :owner,
+          invoke_mode: :open_inert,
+          activation: %{node => "sha256:scrolls"}
+        },
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
+
+    auth
+  end
+
   # A call of a reagent's run, which the host names by its attempt in its
-  # lineage.
-  defp caller!(ctx),
+  # lineage. `auth`, the grant it runs under, holds its reservation at this
+  # run unless an earlier run of the test holds it.
+  defp caller!(ctx, auth),
     do:
       ctx
-      |> Cyfr.Test.AttemptFixtures.lineage!()
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: auth})
       |> Map.take([:parent_execution_id, :root_execution_id, :attempt])
 
   # The lineage of a call a turn of the person's makes itself: the turn, at
@@ -707,12 +761,16 @@ defmodule Aqua.Files.ProviderWritesTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
       })
 
+    # It runs under the athanor's current generation, as its admission
+    # stamped it.
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+
     {1, _} =
       Arca.Repo.update_all(
         from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [status: status, fence: 1]
+        set: [status: status, athanor_generation: grant.generation]
       )
 
-    %{turn_id: turn.id, fence: 1, step_id: Prima.UUID7.generate_id("stp"), thread_id: thread.id}
+    %{turn_id: turn.id, fence: turn.fence, step_id: "step_host", thread_id: thread.id}
   end
 end
