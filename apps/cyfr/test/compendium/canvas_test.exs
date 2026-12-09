@@ -98,6 +98,27 @@ defmodule Compendium.CanvasTest do
       assert Jason.decode!(manifest)["tincture"]["canvas"] == block
     end
 
+    test "writes the playground's window into the canvas block as given; one out of its " <>
+           "bounds is refused",
+         %{ctx: ctx} do
+      rect = %{"x" => 6000, "y" => 500, "w" => 3500, "h" => 6000}
+
+      assert {:ok, %{version: "0.1.0"}} =
+               Canvas.write(ctx, write_args(data: ["runs.changes"], playground: rect))
+
+      {manifest, _files} = Map.pop!(version_files!(ctx, "0.1.0"), "cyfr-manifest.json")
+
+      assert Jason.decode!(manifest)["tincture"]["canvas"] == %{
+               "data" => ["runs.changes"],
+               "playground" => rect
+             }
+
+      assert {:error, {:invalid_argument, sentence}} =
+               Canvas.write(ctx, write_args(playground: %{rect | "w" => 10_001}))
+
+      assert sentence =~ "tincture.canvas.playground"
+    end
+
     test "writes a vanilla version whole in one commit and registers it, and activates nothing",
          %{ctx: ctx} do
       data = ["runs.changes"]

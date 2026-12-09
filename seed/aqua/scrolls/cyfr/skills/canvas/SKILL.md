@@ -29,8 +29,8 @@ streams.
   `dangerouslySetInnerHTML`.
 - Every key of the block is optional. Pass only the ones the page uses:
   `data` for the streams it opens, `feeds` for the feeds it reads, and
-  `prefs`, `chrome`, `params` or `acts` only when the person asked for
-  them.
+  `prefs`, `chrome`, `params`, `acts` or `playground` only when the
+  person asked for them.
 - Declare each feed by name in `feeds`: the page reads a feed's results
   from the stream `feed.results`, with the feed's name as its subject.
 - Beyond its streams and feeds, the page acts on its thread's cards,
@@ -40,6 +40,11 @@ streams.
   as a schedule paused, they ask of you, and your tools do it.
 - Write with `canvas.write` what the person asked for, and declare only
   the streams the page opens.
+- A canvas that declares `playground` shows a window with the thread's
+  playground page: write it with `files` at `data/playground/index.html`,
+  and it lands in the thread you work in (the daily thread keeps one page
+  across days). It is that one file, its scripts and styles inline; it
+  loads nothing else and reaches nothing.
 - Each thread is shown on a canvas: the daily thread on the one the
   layout's `daily` names, and each workspace thread on its own, or else
   on the layout's `workspace`, the default. Name a canvas for either key
@@ -70,12 +75,12 @@ streams.
    `feed.results`. `feed(action: "list")` — the feeds the
    person bound, with their result shapes and actions.
 2. Write the page's files, as the page and the SDK below say.
-3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], prefs: {...}, chrome: "...", params: {...}, acts: [...])` —
+3. `canvas(action: "write", name: "...", template: "vanilla", files: {...}, data: [...], feeds: [...], prefs: {...}, chrome: "...", params: {...}, acts: [...], playground: {...})` —
    `template` is `vanilla` or `react`; `files` maps each file's relative
    path to its text; `data` lists every stream the page opens but a
    feed's, by name, and `feeds` the name of every feed it reads;
    `prefs`, `chrome` (the path of its `chrome.css` among `files`),
-   `params` and `acts` are as the Tincture Guide gives them.
+   `params`, `acts` and `playground` are as the Tincture Guide gives them.
    Leave out every one the page does not use. Each write is the next
    version, whole; nothing is ever edited in place.
 4. When the person asks for a canvas on their daily thread, or as the
