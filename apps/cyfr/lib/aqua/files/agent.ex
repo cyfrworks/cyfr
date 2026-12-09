@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.AquaAgent do
+defmodule Aqua.Files.Agent do
   @moduledoc """
   The Aqua agent file format and the tree's roster: the soul at
   `aqua/aqua.md` and one frontmatter-markdown file per crew member under
@@ -16,7 +16,7 @@ defmodule Compendium.AquaAgent do
   job it is handed says what to do, and how a kind of job is done is a
   scroll, so a crew file is its frontmatter and nothing else. Which file
   is the soul and which is a crew member is the tree's to say
-  (`Compendium.AquaPath`), never the frontmatter's; the wire `type` is
+  (`Aqua.Files.Path`), never the frontmatter's; the wire `type` is
   `"soul"` or `"crew"` accordingly.
 
       ---
@@ -82,7 +82,7 @@ defmodule Compendium.AquaAgent do
   `description` frontmatter, instructions as the body).
   """
 
-  alias Compendium.AquaPath
+  alias Aqua.Files.Path, as: AquaPath
   alias Sanctum.Context
 
   @type option_value :: String.t() | integer() | boolean()
@@ -481,7 +481,7 @@ defmodule Compendium.AquaAgent do
 
   @doc """
   An agent's wire `type`, decided by the tree: the reserved name is the
-  soul (`Compendium.AquaPath.soul?/1`), every other name a crew member.
+  soul (`Aqua.Files.Path.soul?/1`), every other name a crew member.
   """
   @spec type_of(t()) :: String.t()
   def type_of(%{name: name}), do: type_of_name(name)

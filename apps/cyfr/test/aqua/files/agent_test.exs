@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.AquaAgentTest do
+defmodule Aqua.Files.AgentTest do
   @moduledoc """
   The agent file format: frontmatter round-trips byte-stably, a disabled
   crew member leaves the crew without leaving the tree, and a crew file
@@ -14,7 +14,7 @@ defmodule Compendium.AquaAgentTest do
 
   use ExUnit.Case, async: true
 
-  alias Compendium.AquaAgent
+  alias Aqua.Files.Agent, as: AquaAgent
 
   defp member(overrides \\ %{}) do
     Map.merge(
@@ -418,10 +418,10 @@ defmodule Compendium.AquaAgentTest do
 
   test "a null entry in the tools list is refused as grammar" do
     assert {:error, {:tools_invalid_entry, nil}} =
-             Compendium.AquaAgent.parse("aqua", "---\ntools:\n  - null\n---\nHello\n")
+             Aqua.Files.Agent.parse("aqua", "---\ntools:\n  - null\n---\nHello\n")
 
     assert {:error, {:tools_invalid_entry, nil}} =
-             Compendium.AquaAgent.check_tools(["files.read", nil])
+             Aqua.Files.Agent.check_tools(["files.read", nil])
   end
 
   # One action an entry: the list a person reads is the set a turn is
@@ -429,11 +429,11 @@ defmodule Compendium.AquaAgentTest do
   test "a wildcard in the tools list is refused as grammar, by the parser and the door's check" do
     for entry <- ["storage.*", "*", "github:*", "*.read"] do
       assert {:error, {:tools_invalid_entry, ^entry}} =
-               Compendium.AquaAgent.parse("aqua", "---\ntools:\n  - \"#{entry}\"\n---\nHi\n"),
+               Aqua.Files.Agent.parse("aqua", "---\ntools:\n  - \"#{entry}\"\n---\nHi\n"),
              entry
 
       assert {:error, {:tools_invalid_entry, ^entry}} =
-               Compendium.AquaAgent.check_tools(["files.read", entry])
+               Aqua.Files.Agent.check_tools(["files.read", entry])
     end
   end
 end

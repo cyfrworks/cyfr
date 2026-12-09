@@ -21,8 +21,7 @@ defmodule Compendium.Entry do
 
   Returns `{:ok, entry}`, the row string-keyed, where the map includes:
   - `"entry_ref"` — the canonical reference, its kind's letter first
-  - `"kind"` — the kind's letter (`Prima.EntryRef.kinds/0`), or
-    `agent` for a grant source
+  - `"kind"` — the kind's letter (`Prima.EntryRef.kinds/0`)
   - `"resolved_from"` — the reference asked for, when it was resolved
     (e.g., versionless)
   - `"functions"` — a reagent's functions document (`Prima.JsonForm`),
@@ -60,9 +59,7 @@ defmodule Compendium.Entry do
             result
           end
 
-        if ref.kind == Prima.AgentRef.type(),
-          do: {:ok, result},
-          else: maybe_enrich_with_dependencies(ctx, entry, result)
+        maybe_enrich_with_dependencies(ctx, entry, result)
 
       {:error, reason} ->
         {:error, reason}
@@ -204,14 +201,12 @@ defmodule Compendium.Entry do
 
   defp parse_reference(_), do: {:error, "Reference must be a string"}
 
-  # An agent's one version is its file as it stands, which its row records
-  # as "": its canonical ref is the versionless form.
   defp canonical_ref(ref) do
     Prima.EntryRef.to_string(%Prima.EntryRef{
       kind: ref.kind,
       namespace: ref.namespace,
       name: ref.name,
-      version: if(ref.version == "", do: nil, else: ref.version)
+      version: ref.version
     })
   end
 

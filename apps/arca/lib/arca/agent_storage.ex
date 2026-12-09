@@ -4,7 +4,7 @@
 defmodule Arca.AgentStorage do
   @moduledoc """
   The `agents` rows — the derived index of an athanor's `aqua/` tree
-  (`Compendium.AgentIndex` derives them; this module is the only place
+  (`Aqua.Files.Index` derives them; this module is the only place
   they are read and written).
 
   Both functions take the `Prima.Actor` first and match it in the head, so

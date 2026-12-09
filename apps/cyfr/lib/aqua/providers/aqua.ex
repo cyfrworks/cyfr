@@ -1,26 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.Providers.Aqua do
+defmodule Aqua.Providers.Aqua do
   @moduledoc """
-  Aqua tool handlers for the Compendium MCP provider — the soul and its
-  crew, the scrolls, and the documentation guides.
+  The `aqua` tool's provider — the soul and its crew, the scrolls, and the
+  documentation guides. A read of a projection the tree has moved past
+  answers unavailable, "Agent index" (`Aqua.Files.Index`'s barrier).
 
   The soul and its crew are the athanor's own: one frontmatter-markdown
   file each — `aqua/aqua.md` and `aqua/crew/<name>.md`, the soul's
   carrying its prompt and a crew member's its frontmatter alone
-  (`Compendium.AquaAgent` is the format, `Compendium.AquaPath` the
+  (`Aqua.Files.Agent` is the format, `Aqua.Files.Path` the
   layout) — served through the seed overlay: shipped files read through
   until edited, edited ones shadow only themselves, and deleting an
   edited copy reverts it to shipped. Scrolls are Agent Skills kept in
-  packs under `aqua/scrolls/<pack>/` (`Compendium.Packs`), each named
+  packs under `aqua/scrolls/<pack>/` (`Aqua.Files.Packs`), each named
   `<pack>:<scroll>`.
   """
 
+  @behaviour Prima.Provider
+
   require Logger
 
-  alias Compendium.AquaAgent
-  alias Compendium.AquaPath
+  alias Aqua.Files.Agent, as: AquaAgent
+  alias Aqua.Files.Path, as: AquaPath
   alias Sanctum.Context
 
   # What a save of a proposed new scroll names it made against.
@@ -44,7 +47,7 @@ defmodule Compendium.Providers.Aqua do
                      dir
 
                    _walked_off ->
-                     raise "Compendium.Providers.Aqua: no repo root with " <>
+                     raise "Aqua.Providers.Aqua: no repo root with " <>
                              "reagent-guide.md found above #{Path.expand(__DIR__)} — " <>
                              "are the guide files present in the build context?"
                  end)
@@ -60,11 +63,25 @@ defmodule Compendium.Providers.Aqua do
 
   # Agent and skill names become path segments — refused at this boundary
   # with a typed error, where the adapter would raise. The grammar itself
-  # is the path's: `Compendium.AquaPath.valid_name?/1`.
+  # is the path's: `Aqua.Files.Path.valid_name?/1`.
+
+  @impl true
+  def service, do: "aqua"
+
+  @impl true
+  def tools, do: [definition()]
+
+  @impl true
+  def handle("aqua", ctx, args), do: ctx |> handle(args) |> unavailable()
+
+  # A projection the tree has moved past, answered by a read the tool
+  # reached without saying so itself: unavailable, in the surface's words.
+  defp unavailable({:error, :projection_unavailable}), do: {:error, {:unavailable, "Agent index"}}
+  defp unavailable(answer), do: answer
 
   @doc false
   # The tool's wire definition — schema and access annotations beside the
-  # handler they gate; Compendium.Provider assembles its roster from these.
+  # handler they gate.
   def definition do
     alias Prima.{Arg, Operation}
     # The soul and the crew are the athanor's own. Reading them is
@@ -701,9 +718,7 @@ defmodule Compendium.Providers.Aqua do
           refused
 
         {:error, reason} ->
-          Logger.error(
-            "[Compendium.Providers.Aqua] aqua.delete #{name} failed: #{inspect(reason)}"
-          )
+          Logger.error("[Aqua.Providers.Aqua] aqua.delete #{name} failed: #{inspect(reason)}")
 
           {:error, {:unavailable, "Storage"}}
       end
@@ -721,10 +736,10 @@ defmodule Compendium.Providers.Aqua do
   end
 
   def handle(%Context{} = ctx, %{"action" => "reset"} = args) do
-    case Compendium.AquaTemplate.reset(ctx, all: args["all"] == true) do
+    case Aqua.Files.Template.reset(ctx, all: args["all"] == true) do
       {:ok, %{reverted: reverted, kept: kept}} ->
         resync_index(ctx)
-        files = Enum.map(Compendium.AquaTemplate.files(ctx.instance), &Enum.join(&1, "/"))
+        files = Enum.map(Aqua.Files.Template.files(ctx.instance), &Enum.join(&1, "/"))
         {:ok, %{reset: true, reverted: reverted, kept: kept, files: files}}
 
       # A removal or a restore refused for this member's slot: the reset
@@ -733,7 +748,7 @@ defmodule Compendium.Providers.Aqua do
         refused
 
       {:error, reason} ->
-        Logger.error("[Compendium.Providers.Aqua] aqua.reset failed: #{inspect(reason)}")
+        Logger.error("[Aqua.Providers.Aqua] aqua.reset failed: #{inspect(reason)}")
         {:error, {:unavailable, "Storage"}}
     end
   end
@@ -741,29 +756,29 @@ defmodule Compendium.Providers.Aqua do
   # --- status ---
 
   def handle(%Context{} = ctx, %{"action" => "status"}) do
-    case Compendium.AquaTemplate.status(ctx) do
+    case Aqua.Files.Template.status(ctx) do
       {:ok, entries} ->
         files =
           for %{path: path, state: state} <- entries do
-            %{path: path, state: Compendium.Provenance.label(state)}
+            %{path: path, state: Atom.to_string(state)}
           end
 
         {:ok, %{files: files, count: length(files)}}
 
       {:error, reason} ->
-        Logger.error("[Compendium.Providers.Aqua] aqua.status failed: #{inspect(reason)}")
+        Logger.error("[Aqua.Providers.Aqua] aqua.status failed: #{inspect(reason)}")
         {:error, {:unavailable, "Storage"}}
     end
   end
 
   # --- skills ---
 
-  # The index is `Compendium.Packs`' — the same read the turn's prompt
+  # The index is `Aqua.Files.Packs`' — the same read the turn's prompt
   # makes in-process, so the tool and the prompt cannot list two
   # different sets of scrolls. It lists the scrolls of the packs
   # switched on, by their full names.
   def handle(%Context{} = ctx, %{"action" => "skill_list"}) do
-    case Compendium.Packs.index(ctx) do
+    case Aqua.Files.Packs.index(ctx) do
       {:ok, []} ->
         {:ok,
          %{
@@ -779,7 +794,7 @@ defmodule Compendium.Providers.Aqua do
         {:ok, %{skills: Enum.map(skills, &listed_entry/1), count: length(skills)}}
 
       {:error, reason} ->
-        Logger.error("[Compendium.Providers.Aqua] aqua.skill_list failed: #{inspect(reason)}")
+        Logger.error("[Aqua.Providers.Aqua] aqua.skill_list failed: #{inspect(reason)}")
         {:error, {:unavailable, "Storage"}}
     end
   end
@@ -788,7 +803,7 @@ defmodule Compendium.Providers.Aqua do
   # whole or cut at the bound with a note, a binary by its type and size.
   def handle(%Context{} = ctx, %{"action" => "skill_get", "name" => name, "path" => path})
       when is_binary(path) do
-    case Compendium.Packs.file(ctx, name, path) do
+    case Aqua.Files.Packs.file(ctx, name, path) do
       {:ok, %{format: "text"} = file} ->
         {:ok,
          %{
@@ -819,11 +834,11 @@ defmodule Compendium.Providers.Aqua do
     end
   end
 
-  # The one read of a scroll by name (`Compendium.skill/2`). A chain is
-  # never handed a scroll past the bound (`Compendium.Packs`); the
+  # The one read of a scroll by name (`Aqua.Files.Packs.skill/2`). A chain is
+  # never handed a scroll past the bound (`Aqua.Files.Packs`); the
   # Scrolls editor reads it from outside, to show it and say why.
   def handle(%Context{} = ctx, %{"action" => "skill_get", "name" => name}) do
-    with {:ok, scroll} <- Compendium.skill(ctx, name),
+    with {:ok, scroll} <- Aqua.Files.Packs.skill(ctx, name),
          :ok <- carried(ctx, scroll) do
       {:ok,
        %{
@@ -870,7 +885,7 @@ defmodule Compendium.Providers.Aqua do
 
   # A scroll is a folder of its pack, `skills/<scroll>/SKILL.md`. Creating
   # one is a write into the pack as every write into it is
-  # (`Compendium.Packs.put_scroll/4`, under `Compendium.Packs.admit_edit/4`):
+  # (`Aqua.Files.Packs.put_scroll/4`, under `Aqua.Files.Packs.admit_edit/4`):
   # into a pack of the person's own, which the write makes when there is
   # none of that name, and never into a brought pack or `cyfr`. The write
   # asks whether the name is taken while it holds the pack's draft, so two
@@ -882,7 +897,7 @@ defmodule Compendium.Providers.Aqua do
          {:ok, manifest} <- skill_manifest_bytes(scroll, args["description"], args["content"]) do
       mode = if args["new_pack"] == true, do: :new_pack, else: :create
 
-      case Compendium.Packs.put_scroll(ctx, name, manifest, mode) do
+      case Aqua.Files.Packs.put_scroll(ctx, name, manifest, mode) do
         :ok ->
           {:ok, %{created: name}}
 
@@ -904,7 +919,7 @@ defmodule Compendium.Providers.Aqua do
   def handle(%Context{plane: :guest} = ctx, %{"action" => "skill_update", "name" => name} = args) do
     with :ok <- proposing_turn(ctx, args),
          {:ok, pack, scroll} <- scroll_name(ctx, name),
-         {:ok, %{bytes: current, origin: origin}} <- Compendium.Packs.manifest(ctx, name),
+         {:ok, %{bytes: current, origin: origin}} <- Aqua.Files.Packs.manifest(ctx, name),
          :ok <- own_origin(pack, origin),
          {:ok, meta, body} <- AquaAgent.parse_frontmatter(current),
          description = Map.get(args, "description", meta["description"]),
@@ -945,7 +960,7 @@ defmodule Compendium.Providers.Aqua do
         end
       end
 
-      case Compendium.Packs.put_scroll(ctx, name, nil, {:update, rewrite}) do
+      case Aqua.Files.Packs.put_scroll(ctx, name, nil, {:update, rewrite}) do
         :ok ->
           {:ok, %{updated: name}}
 
@@ -974,12 +989,12 @@ defmodule Compendium.Providers.Aqua do
   # the card says of the file Save would write, its path, size and digest,
   # what it was made against and whether it runs, and never its bytes,
   # which stay in the call's arguments and the loop keeps on the
-  # proposal's row (`Aqua.Loop`). `Compendium.Packs.file_proposal/4` holds
+  # proposal's row (`Aqua.Loop`). `Aqua.Files.Packs.file_proposal/4` holds
   # what may be proposed.
   def handle(%Context{plane: :guest} = ctx, %{"action" => "skill_file"} = args) do
     with :ok <- proposing_turn(ctx, args),
          {:ok, name, path, bytes} <- proposed_file(args),
-         {:ok, seen} <- Compendium.Packs.file_proposal(ctx, name, path, bytes) do
+         {:ok, seen} <- Aqua.Files.Packs.file_proposal(ctx, name, path, bytes) do
       {:ok,
        %{
          proposed: name,
@@ -1002,7 +1017,7 @@ defmodule Compendium.Providers.Aqua do
   # proposal on this row as its card showed it. The row is read under the
   # person's own actor; it must hold a proposal of a file whose bytes are
   # the digest the card showed, and those bytes are written, only over the
-  # file as the proposal read it (`Compendium.Packs.put_file/5`). A file's
+  # file as the proposal read it (`Aqua.Files.Packs.put_file/5`). A file's
   # bytes from the caller are no Save: any other file of a pack is written
   # through Files.
   def handle(%Context{} = ctx, %{"action" => "skill_file"} = args) do
@@ -1010,7 +1025,7 @@ defmodule Compendium.Providers.Aqua do
          {:ok, proposal} <- saved_proposal(ctx, id, sha256) do
       %{"name" => name, "path" => path, "content" => bytes, "against" => against} = proposal
 
-      case Compendium.Packs.put_file(ctx, name, path, bytes, against) do
+      case Aqua.Files.Packs.put_file(ctx, name, path, bytes, against) do
         :ok -> {:ok, %{written: name, path: path}}
         {:error, reason} -> passthrough_or_unavailable(reason, "aqua.skill_file #{inspect(name)}")
       end
@@ -1021,7 +1036,7 @@ defmodule Compendium.Providers.Aqua do
   # write into its pack, which a brought pack and `cyfr` refuse.
   def handle(%Context{} = ctx, %{"action" => "skill_delete", "name" => name}) do
     with {:ok, pack, _scroll} <- scroll_name(ctx, name),
-         {:ok, %{folder: folder}} <- Compendium.Packs.manifest(ctx, name) do
+         {:ok, %{folder: folder}} <- Aqua.Files.Packs.manifest(ctx, name) do
       case Arca.delete_tree(Sanctum.Context.actor(ctx), AquaPath.scroll_dir(pack, folder)) do
         :ok ->
           {:ok, %{deleted: name}}
@@ -1037,7 +1052,7 @@ defmodule Compendium.Providers.Aqua do
 
         {:error, reason} ->
           Logger.error(
-            "[Compendium.Providers.Aqua] aqua.skill_delete #{name} failed: #{inspect(reason)}"
+            "[Aqua.Providers.Aqua] aqua.skill_delete #{name} failed: #{inspect(reason)}"
           )
 
           {:error, {:unavailable, "Storage"}}
@@ -1199,7 +1214,7 @@ defmodule Compendium.Providers.Aqua do
     if Prima.Refusal.reason?(reason) do
       {:error, reason}
     else
-      Logger.error("[Compendium.Providers.Aqua] #{where} failed: #{inspect(reason)}")
+      Logger.error("[Aqua.Providers.Aqua] #{where} failed: #{inspect(reason)}")
       {:error, {:unavailable, "Storage"}}
     end
   end
@@ -1223,7 +1238,7 @@ defmodule Compendium.Providers.Aqua do
 
   # One unit back to what ships; the athanor's own work refuses in words.
   defp restore_unit(ctx, unit, noun, name) do
-    case Compendium.AquaTemplate.restore(ctx, unit) do
+    case Aqua.Files.Template.restore(ctx, unit) do
       :ok ->
         resync_index(ctx)
         {:ok, %{restored: name}}
@@ -1240,9 +1255,7 @@ defmodule Compendium.Providers.Aqua do
         refused
 
       {:error, reason} ->
-        Logger.error(
-          "[Compendium.Providers.Aqua] aqua restore #{name} failed: #{inspect(reason)}"
-        )
+        Logger.error("[Aqua.Providers.Aqua] aqua restore #{name} failed: #{inspect(reason)}")
 
         {:error, {:unavailable, "Storage"}}
     end
@@ -1251,14 +1264,14 @@ defmodule Compendium.Providers.Aqua do
   # The tree changed; the derived index follows it now, and the athanor's
   # consent caches with it. Never the write's failure: the write stamped
   # its unit, so an index that could not follow here is brought up to the
-  # tree by its next read (`Compendium.ProjectionReconciler`).
+  # tree by its next read (`Aqua.Files.Index.list/1`).
   defp resync_index(ctx) do
-    case Compendium.AgentIndex.sync(ctx) do
+    case Aqua.Files.Index.sync(ctx) do
       {:ok, _} ->
         :ok
 
       {:error, reason} ->
-        Logger.warning("[Compendium.Providers.Aqua] agent index not synced: #{inspect(reason)}")
+        Logger.warning("[Aqua.Providers.Aqua] agent index not synced: #{inspect(reason)}")
     end
   end
 
@@ -1343,7 +1356,7 @@ defmodule Compendium.Providers.Aqua do
   defp one_tools_argument(_args), do: :ok
 
   # The soul's list with the edit applied to it as it is when the write
-  # lands; `Compendium.AquaAgent.serialize/1` writes it in its one form.
+  # lands; `Aqua.Files.Agent.serialize/1` writes it in its one form.
   defp patched_tools(tools, add, remove),
     do: ((tools || []) ++ (add || [])) -- (remove || [])
 
@@ -1385,7 +1398,7 @@ defmodule Compendium.Providers.Aqua do
   # one-line `description` (what the index shows), then the body. Both
   # are required — a scroll nobody can find by its line is not a scroll —
   # and the whole is within the bound every harness carries
-  # (`Compendium.Packs`). Values are JSON-encoded, the one YAML
+  # (`Aqua.Files.Packs`). Values are JSON-encoded, the one YAML
   # scalar spelling that survives any description.
   defp skill_manifest_bytes(name, description, content) do
     description = if is_binary(description), do: String.trim(description), else: ""
@@ -1416,7 +1429,7 @@ defmodule Compendium.Providers.Aqua do
             "\n"
           ])
 
-        if Compendium.Packs.fits?(byte_size(manifest), description),
+        if Aqua.Files.Packs.fits?(byte_size(manifest), description),
           do: {:ok, manifest},
           else: {:error, {:invalid_argument, too_large(name)}}
     end
@@ -1425,8 +1438,8 @@ defmodule Compendium.Providers.Aqua do
   defp too_large(name),
     do:
       "The scroll '#{name}' is too large for Aqua to use: a scroll, its files' names " <>
-        "with it, holds at most #{Compendium.Packs.max_bytes()} bytes and its " <>
-        "description at most #{Compendium.Packs.max_description()} characters"
+        "with it, holds at most #{Aqua.Files.Packs.max_bytes()} bytes and its " <>
+        "description at most #{Aqua.Files.Packs.max_description()} characters"
 
   defp taken(name), do: "Scroll '#{name}' already exists"
 
@@ -1444,7 +1457,7 @@ defmodule Compendium.Providers.Aqua do
   # A chain's proposal of a create names a scroll the athanor has none of
   # yet, as the save's write will ask under the pack's draft.
   defp untaken(ctx, name) do
-    case Compendium.Packs.manifest(ctx, name) do
+    case Aqua.Files.Packs.manifest(ctx, name) do
       {:ok, _manifest} -> {:error, {:invalid_argument, taken(name)}}
       {:error, :not_found} -> :ok
       {:error, reason} -> passthrough_or_unavailable(reason, "aqua.skill_create #{name}")
@@ -1453,14 +1466,14 @@ defmodule Compendium.Providers.Aqua do
 
   # A scroll's name at this door: its pack and its name. A bare name is
   # refused with the sentence naming the full names it matches
-  # (`Compendium.Packs.bare_refusal/2`).
+  # (`Aqua.Files.Packs.bare_refusal/2`).
   defp scroll_name(ctx, name) do
-    case Compendium.Packs.split_name(name) do
+    case Aqua.Files.Packs.split_name(name) do
       {:ok, pack, scroll} ->
         {:ok, pack, scroll}
 
       {:bare, bare} ->
-        Compendium.Packs.bare_refusal(Sanctum.Context.actor(ctx), bare)
+        Aqua.Files.Packs.bare_refusal(Sanctum.Context.actor(ctx), bare)
 
       :error ->
         {:error,
@@ -1473,17 +1486,17 @@ defmodule Compendium.Providers.Aqua do
   # A turn proposes only into a pack of the person's own, or one its save
   # would make.
   defp own_pack(ctx, pack) do
-    case Compendium.Packs.pack(ctx, pack) do
+    case Aqua.Files.Packs.pack(ctx, pack) do
       {:ok, %{origin: origin}} ->
         own_origin(pack, origin)
 
       {:error, :not_found} ->
-        if pack == Compendium.Packs.cyfr(), do: own_origin(pack, "cyfr"), else: :ok
+        if pack == Aqua.Files.Packs.cyfr(), do: own_origin(pack, "cyfr"), else: :ok
     end
   end
 
   defp own_origin(_pack, "own"), do: :ok
-  defp own_origin(pack, origin), do: {:error, Compendium.Packs.sealed(pack, origin || "brought")}
+  defp own_origin(pack, origin), do: {:error, Aqua.Files.Packs.sealed(pack, origin || "brought")}
 
   defp listed_entry(entry),
     do: Map.take(entry, [:name, :title, :description, :carried, :kept])
@@ -1576,7 +1589,7 @@ defmodule Compendium.Providers.Aqua do
          {:invalid_argument, "Invalid name #{inspect(name)} — use letters, digits, '_' and '-'"}}
   end
 
-  # One rule at this door, `Compendium.AquaAgent.check_tools/1`: the
+  # One rule at this door, `Aqua.Files.Agent.check_tools/1`: the
   # grammar the file parser applies, so nothing this door admits can fail
   # to parse back. An absent argument leaves the list alone
   # (`apply_updates/2`).
@@ -1610,7 +1623,7 @@ defmodule Compendium.Providers.Aqua do
        else: :ok
   end
 
-  # A crew member has no prompt (`Compendium.AquaAgent`): a write that
+  # A crew member has no prompt (`Aqua.Files.Agent`): a write that
   # gives one is refused, never dropped, with where its words belong.
   defp no_crew_prompt(name, args) do
     if not AquaPath.soul?(name) and
@@ -1624,7 +1637,7 @@ defmodule Compendium.Providers.Aqua do
   end
 
   # The soul runs on the crew member it names and has no brain of its
-  # own (`Compendium.AquaAgent`): a write that gives it one is refused,
+  # own (`Aqua.Files.Agent`): a write that gives it one is refused,
   # never dropped, with where the brain is set instead. A crew member
   # names no member.
   @seat_brain_args ~w(brain_ref program model options options_patch)
@@ -1656,7 +1669,7 @@ defmodule Compendium.Providers.Aqua do
 
   defp validate_member(_name, _args), do: :ok
 
-  # An agent names its brain once (`Compendium.AquaAgent.check_brain/1`):
+  # An agent names its brain once (`Aqua.Files.Agent.check_brain/1`):
   # a write that would name both a reagent and a program is refused here,
   # never landed as a file that would not parse back. On update it is the
   # agent the write makes that is judged, the fields the call leaves out

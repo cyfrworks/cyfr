@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.Providers.AquaConsentTest do
+defmodule Aqua.Files.ProviderWritesTest do
   # The `aqua` tool's write door: every write is a person's own act, so a
   # standing credential is refused at the registry's dispatch gate and is
   # not shown the writes in `tools/list`; the reads stay open to every
@@ -10,7 +10,7 @@ defmodule Compendium.Providers.AquaConsentTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Compendium.Providers.Aqua, as: Tool
+  alias Aqua.Providers.Aqua, as: Tool
   alias Sanctum.Visibility
 
   @writes ~w(create update delete reset skill_create skill_update skill_file skill_delete)
@@ -81,11 +81,11 @@ defmodule Compendium.Providers.AquaConsentTest do
   # refused before the tool, whatever its member is offered, and proposes
   # nothing.
   test "a turn a schedule or a key started cannot write a scroll from its chain" do
-    auth = granting(["aqua.skill_create"])
+    auth = turn_authority(["aqua.skill_create"])
     # The turn's root, as the person's session admitted it; the surface a
     # call is refused on is the one its context names.
     ctx = Sanctum.TestContext.local(:prism)
-    lineage = turn!(ctx, "running", auth)
+    lineage = turn!(ctx)
 
     create = fn ctx, name ->
       Sanctum.Gate.call_in_chain(
@@ -121,9 +121,9 @@ defmodule Compendium.Providers.AquaConsentTest do
   # own session, and is refused, with nothing written, once the scroll
   # changed since the proposal.
   test "a chain proposes a scroll and writes nothing; Save writes exactly what it showed" do
-    auth = granting(["aqua.skill_create", "aqua.skill_update"])
+    auth = turn_authority(["aqua.skill_create", "aqua.skill_update"])
     ctx = Sanctum.TestContext.local(:prism)
-    lineage = turn!(ctx, "running", auth)
+    lineage = turn!(ctx)
 
     in_chain = fn args ->
       Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
@@ -161,7 +161,7 @@ defmodule Compendium.Providers.AquaConsentTest do
     assert {:error, {:not_found, "Scroll", "mine:kept-way"}} =
              Tool.handle(ctx, %{"action" => "skill_get", "name" => "mine:kept-way"})
 
-    {:ok, index} = Compendium.Packs.index(ctx)
+    {:ok, index} = Aqua.Files.Packs.index(ctx)
     refute "mine:kept-way" in Enum.map(index, & &1.name)
 
     assert {:error,
@@ -184,7 +184,7 @@ defmodule Compendium.Providers.AquaConsentTest do
     {:ok, stored} =
       Arca.get(
         Sanctum.Context.actor(ctx),
-        Compendium.AquaPath.scroll_manifest("mine", "kept-way")
+        Aqua.Files.Path.scroll_manifest("mine", "kept-way")
       )
 
     assert against == Prima.Digest.sha256(stored)
@@ -226,14 +226,16 @@ defmodule Compendium.Providers.AquaConsentTest do
   end
 
   # Every proposal is a running turn's own call
-  # (`Arca.TurnStorage.own_turn/3`): a reagent a turn started, a page's
-  # call through the turn, a call naming no open turn of the person's, and
-  # a call of a turn paused or not yet started propose nothing, a scroll or
-  # a file alike; the running turn's own call proposes each.
+  # (`Arca.TurnStorage.own_turn/3`): a reagent a turn started and a call
+  # naming no turn, each under its run's own grant, and a page's call
+  # through the turn propose nothing, a scroll or a file alike; a call of a
+  # turn paused or not yet started is refused at the gate, its turn not
+  # standing; the running turn's own call proposes each.
   test "only a turn's own call proposes a scroll or a file" do
-    auth = granting(["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"])
+    tools = ["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"]
+    auth = turn_authority(tools)
     ctx = Sanctum.TestContext.local(:prism)
-    lineage = turn!(ctx, "running", auth)
+    lineage = turn!(ctx)
 
     {:ok, _} =
       Arca.Files.write(
@@ -242,13 +244,16 @@ defmodule Compendium.Providers.AquaConsentTest do
         "---\nname: fern\ndescription: d\n---\n\nWater it.\n"
       )
 
-    reagent = Cyfr.Test.AttemptFixtures.lineage!(ctx)
+    reagent = granting(tools)
 
     callers = [
-      {"a reagent the turn started",
-       %{lineage | parent_execution_id: reagent.parent_execution_id, attempt: reagent.attempt}},
-      {"a page through the turn", Map.put(lineage, :called_by_page, true)},
-      {"a call naming no turn", caller!(ctx)},
+      {"a reagent the turn started", reagent,
+       Map.put(caller!(ctx, reagent), :thread_id, lineage.thread_id)},
+      {"a page through the turn", auth, Map.put(lineage, :called_by_page, true)},
+      {"a call naming no turn", reagent, caller!(ctx, reagent)}
+    ]
+
+    not_standing = [
       {"a paused turn", turn!(ctx, "paused")},
       {"a turn not yet started", turn!(ctx, "accepted")}
     ]
@@ -269,14 +274,19 @@ defmodule Compendium.Providers.AquaConsentTest do
       }
     ]
 
-    call = fn args, lineage ->
+    call = fn args, auth, lineage ->
       Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
         lineage: lineage
       )
     end
 
-    for {who, other} <- callers, args <- proposals do
-      assert {:error, :propose_not_a_turn} = call.(args, other), "#{who}: #{args["action"]}"
+    for {who, by, other} <- callers, args <- proposals do
+      assert {:error, :propose_not_a_turn} = call.(args, by, other), "#{who}: #{args["action"]}"
+    end
+
+    for {who, other} <- not_standing, args <- proposals do
+      assert {:error, %Prima.Refusal{reason: :archived}} = call.(args, auth, other),
+             "#{who}: #{args["action"]}"
     end
 
     assert Prima.Refusal.message(:propose_not_a_turn) ==
@@ -284,7 +294,7 @@ defmodule Compendium.Providers.AquaConsentTest do
                "turn of its own; a reagent or a page cannot"
 
     for args <- proposals do
-      assert {:ok, %{proposed: _}} = call.(args, lineage), args["action"]
+      assert {:ok, %{proposed: _}} = call.(args, auth, lineage), args["action"]
     end
   end
 
@@ -296,10 +306,10 @@ defmodule Compendium.Providers.AquaConsentTest do
   # proposal read it, and a row of no proposal, of another athanor, or a
   # file's bytes from the caller save nothing.
   test "a chain proposes a file and writes nothing; Save keeps the proposal its card showed" do
-    auth = granting(["aqua.skill_file"])
+    auth = turn_authority(["aqua.skill_file"])
     ctx = Sanctum.TestContext.local(:prism)
     actor = Sanctum.Context.actor(ctx)
-    lineage = turn!(ctx, "running", auth)
+    lineage = turn!(ctx)
 
     {:ok, _} =
       Arca.Files.write(
@@ -508,7 +518,7 @@ defmodule Compendium.Providers.AquaConsentTest do
     {:ok, stored} =
       Arca.get(
         Sanctum.Context.actor(ctx),
-        Compendium.AquaPath.scroll_manifest("mine", "at-bound")
+        Aqua.Files.Path.scroll_manifest("mine", "at-bound")
       )
 
     assert byte_size(stored) == 131_072
@@ -530,9 +540,9 @@ defmodule Compendium.Providers.AquaConsentTest do
   # change it. Files keeps no check of its own for it.
   test "a scroll replaced through Files past the bound is carried by no harness and read from outside",
        %{ctx: ctx} do
-    auth = granting(["aqua.skill_get", "aqua.skill_list"])
+    auth = turn_authority(["aqua.skill_get", "aqua.skill_list"])
     session = Sanctum.TestContext.local(:prism)
-    lineage = caller!(session, auth)
+    lineage = turn!(session)
     body = String.duplicate("a", 131_072)
 
     {:ok, _} =
@@ -546,7 +556,7 @@ defmodule Compendium.Providers.AquaConsentTest do
     assert {:ok, _written} =
              Arca.Files.write(
                Sanctum.Context.actor(ctx),
-               Enum.join(Compendium.AquaPath.scroll_manifest("mine", "too-big"), "/"),
+               Enum.join(Aqua.Files.Path.scroll_manifest("mine", "too-big"), "/"),
                ~s(---\nname: "too-big"\ndescription: "d"\n---\n\n) <> body <> "\n"
              )
 
@@ -596,7 +606,7 @@ defmodule Compendium.Providers.AquaConsentTest do
     :ok =
       Arca.Overlay.edit_unit(
         Sanctum.Context.actor(ctx),
-        Compendium.AquaPath.pack_dir("mine"),
+        Aqua.Files.Path.pack_dir("mine"),
         fn pairs ->
           {:ok,
            pairs ++
@@ -608,7 +618,7 @@ defmodule Compendium.Providers.AquaConsentTest do
       )
 
     assert {:ok, %{carried: false, delivered: delivered}} =
-             Compendium.skill(ctx, "mine:many-files")
+             Aqua.Files.Packs.skill(ctx, "mine:many-files")
 
     assert delivered > 131_072
 
@@ -631,7 +641,7 @@ defmodule Compendium.Providers.AquaConsentTest do
       :ok =
         Arca.put(
           Sanctum.Context.actor(ctx),
-          Compendium.AquaPath.scroll_manifest("mine", name),
+          Aqua.Files.Path.scroll_manifest("mine", name),
           ~s(---\nname: "#{name}"\ndescription: "d"\n---\n\n#{body}\n)
         )
     end
@@ -664,7 +674,7 @@ defmodule Compendium.Providers.AquaConsentTest do
       :ok =
         Arca.put(
           Sanctum.Context.actor(ctx),
-          Compendium.AquaPath.scroll_manifest("mine", name),
+          Aqua.Files.Path.scroll_manifest("mine", name),
           ~s(---\nname: "#{name}"\ndescription: "#{long}"\n---\n\nbody\n)
         )
     end
@@ -677,7 +687,7 @@ defmodule Compendium.Providers.AquaConsentTest do
         "content" => "body"
       })
 
-    {:ok, %{entries: entries}} = Compendium.skills_index(ctx, Compendium.skills_index_limit())
+    {:ok, %{entries: entries}} = Aqua.Files.Packs.index(ctx, Aqua.Files.Packs.index_limit())
     assert "mine:zz-usable" in Enum.map(entries, & &1.name)
     refute Enum.any?(entries, &String.starts_with?(&1.name, "mine:aa"))
 
@@ -685,8 +695,12 @@ defmodule Compendium.Providers.AquaConsentTest do
     assert prompt.text =~ "- mine:zz-usable — the one that works"
   end
 
-  # A chain authority granting exactly `tools`, the shape the consent blob
-  # mints from a manifest's `caps.tools`.
+  # A turn's authority reaching exactly `tools` (`Prima.Authority.turn/3`),
+  # what the soul's tool list names, with no consent behind it.
+  defp turn_authority(tools), do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [])
+
+  # A reagent's run's own grant reaching exactly `tools`, the shape the
+  # consent blob mints from a manifest's `caps.tools`.
   defp granting(tools) do
     node = "r:local.assistant"
 
@@ -725,22 +739,20 @@ defmodule Compendium.Providers.AquaConsentTest do
     auth
   end
 
-  # An in-chain call comes from a real execution's attempt, which the host
-  # names in its lineage.
-  # `auth`, the authority it calls under, holds its reservation at this
-  # root unless an earlier root of the test holds it.
-  defp caller!(ctx, auth \\ nil),
+  # A call of a reagent's run, which the host names by its attempt in its
+  # lineage. `auth`, the grant it runs under, holds its reservation at this
+  # run unless an earlier run of the test holds it.
+  defp caller!(ctx, auth),
     do:
       ctx
       |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: auth})
-      |> Map.take([:parent_execution_id, :attempt])
+      |> Map.take([:parent_execution_id, :root_execution_id, :attempt])
 
-  # The lineage of a call a running turn of the person's makes itself: its
-  # thread, and the turn's root as the call's parent and root, as the loop
-  # stamps it (`Aqua.Loop.Binding`).
-  defp turn!(ctx, status \\ "running", auth \\ nil) do
+  # The lineage of a call a turn of the person's makes itself: the turn, at
+  # its fence, the step that made the call and the turn's thread, as the
+  # loop stamps it (`Aqua.Loop.Binding`).
+  defp turn!(ctx, status \\ "running") do
     actor = Sanctum.Context.actor(ctx)
-    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
     {:ok, thread} = Arca.Test.Days.thread(actor)
 
     {:ok, %{turn: turn}} =
@@ -749,12 +761,16 @@ defmodule Compendium.Providers.AquaConsentTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
       })
 
+    # It runs under the athanor's current generation, as its admission
+    # stamped it.
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+
     {1, _} =
       Arca.Repo.update_all(
         from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: lineage.root_execution_id, status: status]
+        set: [status: status, athanor_generation: grant.generation]
       )
 
-    Map.put(lineage, :thread_id, thread.id)
+    %{turn_id: turn.id, fence: turn.fence, step_id: "step_host", thread_id: thread.id}
   end
 end

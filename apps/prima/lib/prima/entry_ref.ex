@@ -64,7 +64,7 @@ defmodule Prima.EntryRef do
 
   @kinds ~w(r t)
   # Consent source kinds that name no entry: an agent ref
-  # (`agent:local.<name>`, `Compendium.AgentSource`) parses like an entry
+  # (`agent:local.<name>`, `Prima.AgentRef`) parses like an entry
   # reference and is a node in the same graphs, but it names no registry
   # row and never runs.
   @source_kinds ~w(agent)

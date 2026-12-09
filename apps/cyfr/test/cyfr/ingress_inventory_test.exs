@@ -37,9 +37,6 @@ defmodule Cyfr.IngressInventoryTest do
     # A reagent's children run under the authority CYFR holds for the parent's
     # attempt, never their own, admitted for the parent's runner.
     "apps/cyfr/lib/opus/host/children.ex" => :in_chain,
-    # The agent loop: the turn's root is claimed without a guest, and every
-    # call it dispatches is a child of that root.
-    "apps/cyfr/lib/aqua/loop.ex" => :in_chain,
     # The model's harness: each model call is a child of the turn's root.
     "apps/cyfr/lib/aqua/harness/api.ex" => :in_chain,
     "apps/cyfr/lib/aqua/loop/binding.ex" => :in_chain,
@@ -49,7 +46,6 @@ defmodule Cyfr.IngressInventoryTest do
   @patterns [
     "Opus.run_root(",
     "Opus.run_root_edge(",
-    "Opus.claim_turn_root(",
     "Opus.run_child(",
     "&Opus.run_child/",
     "Opus.admit_child(",

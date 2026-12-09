@@ -2076,8 +2076,8 @@ defmodule Cyfr.StackShapeTest do
     assert entrypoint =~ "cp -r /app/aqua-defaults/. /app/seed/aqua/"
 
     # Seed only when the shipped soul file is absent; later boots must preserve operator edits.
-    soul = Compendium.AquaPath.soul_file() |> Enum.drop(1) |> Enum.join("/")
-    crew = Compendium.AquaPath.crew_dirname()
+    soul = Aqua.Files.Path.soul_file() |> Enum.drop(1) |> Enum.join("/")
+    crew = Aqua.Files.Path.crew_dirname()
 
     code =
       entrypoint

@@ -14,7 +14,7 @@ defmodule Cyfr.Test.AthanorFixtureTest do
 
   setup_all do
     fixture = AthanorFixture.prepare!()
-    soul_path = Compendium.AquaPath.soul_file()
+    soul_path = Aqua.Files.Path.soul_file()
     {:ok, fixture: fixture, soul_path: soul_path}
   end
 
@@ -64,12 +64,12 @@ defmodule Cyfr.Test.AthanorFixtureTest do
       :ok =
         Arca.put(
           actor,
-          Compendium.AquaPath.crew_file("leaked-member"),
+          Aqua.Files.Path.crew_file("leaked-member"),
           "---\ntitle: Leaked\ndescription: Temporary.\nbrain_ref: r:local.openai\n" <>
             "model: claude-sonnet-5-5\n---\n"
         )
 
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
       {:ok, _} = Arca.Test.Days.thread(actor)
 
       epoch = Arca.Cache.Epoch.current(Arca.Cache.Keys.external_tools_epoch(actor))

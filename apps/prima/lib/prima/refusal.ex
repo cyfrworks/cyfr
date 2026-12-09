@@ -788,7 +788,7 @@ defmodule Prima.Refusal do
 
   # A wait (`aqua.wait`) is a turn's own call, as a program's wait is: a
   # reagent's, a page's or a call of no running turn of the person's
-  # waits for nothing (`Compendium.Providers.Aqua`).
+  # waits for nothing (`Aqua.Providers.Aqua`).
   defp row(:wait_not_a_turn),
     do:
       {:forbidden,
@@ -796,7 +796,7 @@ defmodule Prima.Refusal do
 
   # A scroll or a file a chain proposes for the person's packs is a
   # turn's own call: a reagent's, a page's or a call of no open turn of
-  # the person's proposes nothing (`Compendium.Providers.Aqua`).
+  # the person's proposes nothing (`Aqua.Providers.Aqua`).
   defp row(:propose_not_a_turn),
     do:
       {:forbidden,
@@ -847,7 +847,7 @@ defmodule Prima.Refusal do
       {:conflict,
        "This schedule changed since it was read; read it again and make the change there"}
 
-  # Aqua runs on the crew member its file names (`Compendium.AquaAgent`),
+  # Aqua runs on the crew member its file names (`Aqua.Files.Agent`),
   # which supplies its brain: a turn of Aqua whose member does not stand is
   # refused with the sentence its card on the Aqua page says too.
   defp row({:aqua_runs_on, :none, _member}),

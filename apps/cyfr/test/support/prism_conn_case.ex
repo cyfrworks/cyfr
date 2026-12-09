@@ -59,13 +59,11 @@ defmodule PrismWeb.ConnCase do
     # suite's own seed, whose Aqua runs on no crew member; the athanor
     # takes the bundle's, which runs on one (`Cyfr.Test.SeedBundle.seat!/2`).
     :ok =
-      Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+      Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
 
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
-    # The soul roots: the consent a turn pins exists, whoever minted it.
-    {:ok, _} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
 
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, "r:local.openai", %{
       "OPENAI_API_KEY" => "sk-test"

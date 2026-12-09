@@ -759,7 +759,7 @@ defmodule Arca.FilesTest do
     assert {:ok, _} =
              Files.write(actor, "aqua/crew/courier.md", "---\ntitle: Courier\n---\n")
 
-    assert {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    assert {:ok, rows} = Aqua.Files.Index.list(ctx)
     courier = Enum.find(rows, &(&1.name == "courier"))
     assert courier
 
@@ -770,7 +770,7 @@ defmodule Arca.FilesTest do
                "---\ntitle: Courier\ndisabled: true\n---\n"
              )
 
-    assert {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    assert {:ok, rows} = Aqua.Files.Index.list(ctx)
     assert %{disabled: true} = Enum.find(rows, &(&1.name == "courier"))
   end
 

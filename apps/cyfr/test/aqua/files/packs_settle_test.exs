@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.PacksSettleTest do
+defmodule Aqua.Files.PacksSettleTest do
   @moduledoc """
-  The one data migration and `cyfr`'s refresh (`Compendium.Packs.settle/2`,
+  The one data migration and `cyfr`'s refresh (`Aqua.Files.Packs.settle/2`,
   which the fill and the boot's seed sync run), on whichever database
   adapter the suite runs on: the scrolls of the layout before packs,
   committed as that layout's grammar committed them, move into `mine`
@@ -14,8 +14,8 @@ defmodule Compendium.PacksSettleTest do
 
   use ExUnit.Case, async: false
 
-  alias Compendium.AquaPath
-  alias Compendium.Packs
+  alias Aqua.Files.Path, as: AquaPath
+  alias Aqua.Files.Packs
 
   # The grammar of the layout before packs: a scroll a directory unit of
   # `aqua/skills/<name>/` sentinel'd by `SKILL.md`, the rest as now.
@@ -77,7 +77,7 @@ defmodule Compendium.PacksSettleTest do
   # release's own copy is not one: a scroll edited since packs never
   # shipped in that layout.
   defp shipped_planner,
-    do: File.read!(Path.expand("../support/fixtures/planner_before_packs.md", __DIR__))
+    do: File.read!(Path.expand("../../support/fixtures/planner_before_packs.md", __DIR__))
 
   test "the program view withholds a pack retained past the pack size bound", %{
     actor: actor,
@@ -94,8 +94,8 @@ defmodule Compendium.PacksSettleTest do
     assert :ok = Packs.settle(ctx)
     {:ok, index} = Packs.index(ctx)
     assert %{carried: false} = Enum.find(index, &(&1.name == "mine:large"))
-    {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-    {:ok, view} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+    {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+    {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
     mine = Enum.find(view.packs, &(&1.name == "mine"))
     assert Enum.map(mine.files, & &1.path) == []
     assert is_binary(mine.withheld)
