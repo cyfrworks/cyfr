@@ -335,7 +335,7 @@ defmodule Opus.Brain.CleanupTest do
     assert_receive {:DOWN, ^ended, :process, ^holder, :normal}, 1_000
     assert Enum.all?(Scripted.sessions(fake, row.id), fn {_id, s} -> not s.running end)
 
-    key = {actor.athanor_id, row.id}
+    key = {Prima.Instance.Wire.encode(actor.instance, actor.athanor_id), row.id}
     controller = Opus.Programs.via("local")
 
     wait_until(

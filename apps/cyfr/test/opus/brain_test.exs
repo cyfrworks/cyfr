@@ -1505,9 +1505,13 @@ defmodule Opus.BrainTest do
     end
 
     defp ends_giving_back!(holder, reason, fake, ctx, row) do
+      ends!(holder, reason)
+      given_back!(fake, ctx, row)
+    end
+
+    defp ends!(holder, reason) do
       monitor = Process.monitor(holder)
       assert_receive {:DOWN, ^monitor, :process, ^holder, ^reason}, 1_000
-      given_back!(fake, ctx, row)
     end
 
     # Nothing of the row's is left once the controller's job out has
@@ -1515,7 +1519,7 @@ defmodule Opus.BrainTest do
     # controller's and no live claim.
     defp given_back!(fake, ctx, row) do
       wait_until(fn -> running_sessions(fake, row) == [] end, 2_000, "the session closed")
-      key = {ctx.athanor_id, row.id}
+      key = controller_key(ctx, row)
       controller = Opus.Programs.via("local")
 
       wait_until(
@@ -1535,6 +1539,11 @@ defmodule Opus.BrainTest do
 
       refute Arca.JobClaims.live?(ctx.instance, claim)
     end
+
+    # The row's key in the controller's owners and claims: the athanor as
+    # the service is sent it.
+    defp controller_key(ctx, row),
+      do: {Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id), row.id}
 
     # A one command brought to each of its ends, the caller telling the
     # test what it was answered.
@@ -2578,7 +2587,7 @@ defmodule Opus.BrainTest do
       end
 
       assert_receive {:asked, {:error, :backends_unavailable}}, 1_000
-      refute is_map_key(:sys.get_state(controller).owners, {ctx.athanor_id, row.id})
+      refute is_map_key(:sys.get_state(controller).owners, controller_key(ctx, row))
       send(syncing, :go)
       given_back!(fake, ctx, row)
     end
@@ -2739,7 +2748,7 @@ defmodule Opus.BrainTest do
       assert System.monotonic_time(:millisecond) - began < 64_000
       assert running_sessions(fake, row) == []
       state = :sys.get_state(Opus.Programs.via("local"))
-      refute is_map_key(state.owners, {ctx.athanor_id, row.id})
+      refute is_map_key(state.owners, controller_key(ctx, row))
       send(writing, :go)
     end
 
@@ -2919,7 +2928,10 @@ defmodule Opus.BrainTest do
                sent()
 
       say(fake, row, %{"t" => "accepted", "id" => id})
-      ends_giving_back!(holder, :normal, fake, ctx, row)
+      # The code's answer is read from a listing it starts as the login
+      # ends, which takes the row's claim again; what is given back is
+      # read once that listing has answered.
+      ends!(holder, :normal)
 
       # Whether it signed in is read from the program's own account answer.
       assert %{"t" => "models", "id" => listing} = once_driver!(fake, row)
@@ -2934,6 +2946,7 @@ defmodule Opus.BrainTest do
       })
 
       assert Task.await(task, 10_000) == {:ok, %{account: :signed_in, plan: "Max"}}
+      given_back!(fake, ctx, row)
       assert %{account: :signed_in, listing: %{plan: "Max"}} = Brain.known(ctx, row.id, row.epoch)
       assert signing(ctx, row) == nil
     end
@@ -2944,7 +2957,7 @@ defmodule Opus.BrainTest do
       task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
       %{"t" => "code", "id" => id} = sent()
       say(fake, row, %{"t" => "accepted", "id" => id})
-      ends_giving_back!(holder, :normal, fake, ctx, row)
+      ends!(holder, :normal)
       %{"t" => "models", "id" => listing} = once_driver!(fake, row)
       words = "Claude Code is not signed in."
 
@@ -2956,6 +2969,7 @@ defmodule Opus.BrainTest do
       })
 
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
+      given_back!(fake, ctx, row)
       assert Brain.known(ctx, row.id, row.epoch).account == :signed_out
     end
 
@@ -2965,10 +2979,11 @@ defmodule Opus.BrainTest do
       task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
       %{"t" => "code", "id" => id} = sent()
       say(fake, row, %{"t" => "accepted", "id" => id})
-      ends_giving_back!(holder, :normal, fake, ctx, row)
+      ends!(holder, :normal)
       %{"t" => "models", "id" => listing} = once_driver!(fake, row)
       say(fake, row, %{"t" => "models", "id" => listing, "models" => [], "access" => []})
       assert Task.await(task, 10_000) == {:error, :not_signed_in}
+      given_back!(fake, ctx, row)
       assert Brain.known(ctx, row.id, row.epoch).account == nil
     end
 

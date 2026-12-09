@@ -1202,7 +1202,8 @@ defmodule PrismWeb.AquaLiveTest do
       sign_in = ~s(#aqua-program-claude-code [data-test="sign-in"])
       window = "#set-up-window"
       signed_out = {:signed_out, @signed_out}
-      ended? = fn view -> has_element?(view, window <> ~s( [data-test="terminal-ended"])) end
+      ended = window <> ~s( [data-test="terminal-ended"])
+      ended? = fn view -> has_element?(view, ended) end
 
       # The row's Sign in opens the window on its sign-in; its own terminal
       # comes, and nothing is asked beside it.
@@ -1235,7 +1236,19 @@ defmodule PrismWeb.AquaLiveTest do
       assert opened(home) == []
 
       ScriptedBackends.end_sessions(fake, home)
-      lists!(fake, row, fn -> has_element?(view, sign_in) and ended?.(view) end, signed_out)
+
+      # Both read from one render: the end and the ask it starts land in
+      # one, and two reads could pair the Sign in from before the end with
+      # the end itself, leaving that ask unanswered.
+      lists!(
+        fake,
+        row,
+        fn ->
+          page = view |> render() |> LazyHTML.from_fragment()
+          Enum.all?([sign_in, ended], &(page |> LazyHTML.query(&1) |> Enum.any?()))
+        end,
+        signed_out
+      )
 
       Prima.Test.Wait.wait_until(
         fn -> Registry.lookup(Opus.Programs.Registry, {:terminal, first}) == [] end,
