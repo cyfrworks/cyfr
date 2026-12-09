@@ -282,7 +282,7 @@ describe("/account/sign", () => {
 
   test("says what is signed, naming no account", () => {
     assert.equal(describeRequest(signIn.requests.sign_in.request), "Sign in to https://alice.example")
-    assert.equal(describeRequest(signIn.requests.confirm.request), "Confirm a change at https://alice.example")
+    assert.equal(describeRequest(signIn.requests.confirm.request), "Confirm a change to your CYFR")
   })
 })
 
@@ -1003,9 +1003,13 @@ function documentFor(page) {
     }
   }
   const html = readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8")
-  // An element starts hidden as its tag says, as a browser draws it.
+  // An element starts hidden as its tag says, as a browser draws it, and
+  // one holding text alone starts with that text.
   const elements = new Map(
-    [...html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, id]) => [id, Object.assign(new Element(id), {hidden: /\shidden[\s>]/.test(tag)})])
+    [...html.matchAll(/(<[^>]*\bid="([^"]+)"[^>]*>)(?:([^<]*)<\/)?/g)].map(([, tag, id, text = ""]) => [
+      id,
+      Object.assign(new Element(id), {hidden: /\shidden[\s>]/.test(tag), textContent: text})
+    ])
   )
   const sections = [...html.matchAll(/<section id="([^"]+)"/g)].map(([, id]) => elements.get(id))
   return {
@@ -1323,7 +1327,7 @@ describe("ways on", () => {
     await doc.getElementById("add-passkey").click()
     assert.equal(doc.getElementById("account-error").textContent, "")
     assert.equal(doc.getElementById("return").hidden, false)
-    assert.equal(doc.getElementById("return-link").textContent, `Continue to ${signIn.requests.sign_in.request.audience}`)
+    assert.equal(doc.getElementById("return-link").textContent, "Open your CYFR")
     assert.equal(doc.getElementById("return-link").href, `sign#${text}`)
   })
 
@@ -1406,6 +1410,19 @@ describe("ways on", () => {
     const refusing = {get: async () => { throw refused() }}
     const cancelled = await passkeys(refusing, RP_ID, {limit: 5, timers}).assert({challenge: new Uint8Array(32)}).catch((e) => e)
     assert.equal(cancelled.name, "NotAllowedError")
+  })
+
+  test("an account made for a CYFR's request goes on to it by Open your CYFR, naming no address", async () => {
+    const doc = documentFor("new")
+    const passkey = await authenticator(identity.keys.passkey_1, null)
+    await createdRun(doc, {...environment(passkey, world({policy: null})), location: {hash: `#request=${signIn.fragments.requests.sign_in}`}})
+    doc.getElementById("name").value = "alice"
+    doc.getElementById("name").handlers.input()
+    await doc.getElementById("create").click()
+    await doc.getElementById("saved").click()
+    await settled()
+    assert.equal(doc.getElementById("done-return").hidden, false)
+    assert.equal(doc.getElementById("continue").textContent, "Open your CYFR")
   })
 
   test("the finished and recovery-code pages link on, and promise no code that cannot be had", () => {

@@ -298,6 +298,32 @@ func TestTheAccountMainNamesIsKeptInTheCYFRsEntry(t *testing.T) {
 	}
 }
 
+// The rail's list carries, beside each CYFR's address and folder, the
+// account the person last confirmed with there (shell.ClientRecord.Name),
+// which the page calls a CYFR elsewhere by (rail.js); a CYFR with none
+// carries no name.
+func TestTheRailsListCarriesTheAccountKeptForEachCYFR(t *testing.T) {
+	a := newApp(t, t.TempDir(), offline())
+	seed(t, a.Homes, "https://work.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory", Name: "ada"})
+	seed(t, a.Homes, "https://other.example.com", shell.ClientRecord{Directory: "https://cyfr.run/directory"})
+	seed(t, a.Homes, localAddress, shell.ClientRecord{Project: localFolder, Name: "ana"})
+	w := a.readRail(context.Background(), a.ReadToken, 0)
+	var got struct {
+		CYFRs []map[string]any `json:"cyfrs"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("the rail's read answered %d %s", w.Code, w.Body)
+	}
+	want := []map[string]any{
+		{"cyfr": localAddress, "folder": localFolder, "name": "ana"},
+		{"cyfr": "https://other.example.com"},
+		{"cyfr": "https://work.example.com", "name": "ada"},
+	}
+	if !reflect.DeepEqual(got.CYFRs, want) {
+		t.Fatalf("the rail's list is %v", got.CYFRs)
+	}
+}
+
 // A Forget the app did not finish, ended before every erase was answered,
 // is resumed when cyfr next runs, before any message of main's is read:
 // the CYFR stays unopenable meanwhile and goes once its erases succeed.

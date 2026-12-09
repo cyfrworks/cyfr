@@ -107,7 +107,6 @@ export async function run(doc, env) {
   if (text) {
     try {
       sent = {text, request: readSigned(text, env.now())}
-      $(doc, "return-link").textContent = `Continue to ${sent.request.audience}`
       $(doc, "return-link").setAttribute("href", `sign#${sent.text}`)
     } catch (_error) {
       sent = null

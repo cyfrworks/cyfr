@@ -116,7 +116,7 @@ async function main(browser) {
   };
   if (!row("invited",
     !opened.refused && !record.invited.opened.shows_code && made.section === "done-return" &&
-      returned.label === `Continue to ${H.origin}` && personLanded.landed && joined?.admission === "invitation" &&
+      returned.label === "Open your CYFR" && personLanded.landed && joined?.admission === "invitation" &&
       joined.sessions.length === 1 && personLog?.kinds.join() === "genesis,add_key",
     "an invitation link, opened by a newcomer, sends them to the account pages with H's request: they create their account there, " +
       "the page signs H's request with the new passkey, and H admits the account under the invitation and signs them in",
@@ -142,8 +142,8 @@ async function main(browser) {
     { timeout: 30_000 }).then(() => true).catch(() => false);
   record.confirm = { confirmed, key_shown: shown };
   if (!row("confirm",
-    confirmed.what === `Confirm a change at ${H.origin}` && confirmed.confirmed && confirmed.by === "closed" && shown,
-    "an API key the person asks for at H waits on a fresh confirmation; the sign page asks to confirm a change at H, the passkey " +
+    confirmed.what === "Confirm a change to your CYFR" && confirmed.confirmed && confirmed.by === "closed" && shown,
+    "an API key the person asks for at H waits on a fresh confirmation; the sign page asks to confirm a change to their CYFR, the passkey " +
       "signs it, the confirmation's tab closes itself, and the waiting page makes the key",
     record.confirm)) return;
 }

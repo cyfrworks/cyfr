@@ -55,7 +55,8 @@ var boxRailPage = strings.NewReplacer(`<li><a class="way" id="setup"`, `<li hidd
 func (s *Service) RailURL() string { return shell.Origin + "/rail/#read=" + s.ReadToken }
 
 // RailCYFR is one CYFR of the list as the rail shows it: its address, the
-// folder it is set up in when it is one on this computer, whether it is
+// folder it is set up in when it is one on this computer, the account the
+// person last confirmed with there (shell.ClientRecord.Name), whether it is
 // the one open, and whether it is being forgotten and whether its last
 // erase failed (Retry forgets again).
 //
@@ -65,6 +66,7 @@ type RailCYFR struct {
 	Home       string `json:"cyfr"`
 	Box        bool   `json:"box,omitempty"`
 	Folder     string `json:"folder,omitempty"`
+	Name       string `json:"name,omitempty"`
 	Open       bool   `json:"open,omitempty"`
 	Forgetting bool   `json:"forgetting,omitempty"`
 	Failed     bool   `json:"failed,omitempty"`
@@ -176,7 +178,7 @@ func (s *Service) railNow() railList {
 			if box != "" && home == box {
 				continue
 			}
-			out.CYFRs = append(out.CYFRs, RailCYFR{Home: home, Folder: rec.Project, Open: s.pages != nil && s.committed.Home == home,
+			out.CYFRs = append(out.CYFRs, RailCYFR{Home: home, Folder: rec.Project, Name: rec.Name, Open: s.pages != nil && s.committed.Home == home,
 				Forgetting: rec.Forgetting, Failed: s.unerased[home]})
 		}
 		slices.SortFunc(out.CYFRs, func(a, b RailCYFR) int { return strings.Compare(a.Home, b.Home) })

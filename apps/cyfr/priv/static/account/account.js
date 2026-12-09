@@ -1373,7 +1373,7 @@
   };
   function describe(request) {
     if (request.purpose === "sign_in") return `Sign in to ${request.audience}`;
-    if (request.purpose === "confirm") return `Confirm a change at ${request.audience}`;
+    if (request.purpose === "confirm") return "Confirm a change to your CYFR";
     const { operation, body, registry: registry2 } = request.registry_request;
     return OPERATIONS[operation](body, registry2);
   }
@@ -1721,11 +1721,7 @@
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
-    const finish = () => {
-      if (!request) return only(doc, "done");
-      $(doc, "continue").textContent = `Continue to ${request.audience}`;
-      only(doc, "done-return");
-    };
+    const finish = () => only(doc, request ? "done-return" : "done");
     const proceed = async () => {
       only(doc, "working");
       say(doc, "working-error", "");
@@ -1904,7 +1900,6 @@
     if (text2) {
       try {
         sent2 = { text: text2, request: readSigned(text2, env2.now()) };
-        $(doc, "return-link").textContent = `Continue to ${sent2.request.audience}`;
         $(doc, "return-link").setAttribute("href", `sign#${sent2.text}`);
       } catch (_error) {
         sent2 = null;

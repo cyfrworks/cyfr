@@ -143,7 +143,7 @@ Prism's screen and the pages that ask for these changes (API keys, webhooks, the
 
 A proof covers that one request, is used once and expires with it. Only a key of your account gives one, checked against your account's keys at that moment:
 
-- **A passkey**: **Confirm with a passkey** opens the account page in a new tab, which says "Confirm a change at" that CYFR's address, and your passkey signs that one request, with your face, fingerprint or screen lock.
+- **A passkey**: **Confirm with a passkey** opens the account page in a new tab, which says "Confirm a change to your CYFR", and your passkey signs that one request, with your face, fingerprint or screen lock.
 - **A device of yours**: the box's own screen, or the CYFR app on a computer you unlocked with its PIN or passphrase, signs the request's stored digest with its key, after you unlock it again on its own page (above).
 
 A sign-in, however recent, proves nothing by itself. A client with no person behind it, an app frame or an API key, shows no confirm control; where one asks, it offers to request confirmation, and you confirm on a device of yours.

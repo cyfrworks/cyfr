@@ -176,7 +176,7 @@ export async function finishAccount(page, keys, begun, { timeoutMs = STEP_MS } =
   return { ...ended, code: begun.code };
 }
 
-// "Continue to <CYFR>" on the new page's last section: the passkey asked
+// "Open your CYFR" on the new page's last section: the passkey asked
 // once more, and the browser sent to the request's return.
 export async function continueToCyfr(page, keys, home, { timeoutMs = STEP_MS } = {}) {
   await keys.attach(page);
@@ -192,7 +192,7 @@ export async function continueToCyfr(page, keys, home, { timeoutMs = STEP_MS } =
 }
 
 // The sign page the browser is on, its request signed with the passkey:
-// what the page asks ("Sign in to …", "Confirm a change at …", a registry
+// what the page asks ("Sign in to …", "Confirm a change to your CYFR", a registry
 // operation in words) and whether it returned, or the error it says.
 export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
   await page.waitForURL((url) => url.pathname === "/account/sign", { timeout: timeoutMs });
