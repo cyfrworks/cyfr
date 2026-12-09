@@ -435,13 +435,30 @@ defmodule Emissary.Web.TinctureDataController do
           {:halt, conn} -> conn
         end
 
-      message
-      when is_struct(message, Session) or is_struct(message, CallerInvalidated) or
-             is_struct(message, AthanorArchived) or is_struct(message, FrameCredential) ->
-        case standing(message, stream) do
-          {:ok, stream} -> pending(conn, stream)
-          {:refused, refusal} -> ended(conn, refusal)
-        end
+      %FrameCredential{} = news ->
+        listened(conn, stream, news)
+
+      news
+      when is_struct(news, Session) or is_struct(news, CallerInvalidated) or
+             is_struct(news, AthanorArchived) ->
+        listened(conn, stream, news)
+    end
+  end
+
+  defp listened(conn, stream, news) do
+    case on_news(conn, stream, news) do
+      {:ok, stream} -> pending(conn, stream)
+      {:halt, conn} -> conn
+    end
+  end
+
+  # News of the frame's standing: news about it establishes the frame
+  # again, and a refusal ends the stream on `conn`, after every line
+  # already written to it.
+  defp on_news(conn, stream, news) do
+    case standing(news, stream) do
+      {:ok, stream} -> {:ok, stream}
+      {:refused, refusal} -> {:halt, ended(conn, refusal)}
     end
   end
 
@@ -453,9 +470,10 @@ defmodule Emissary.Web.TinctureDataController do
   # its row and its first event, is answered so too: the page reads the
   # same refusal either way, and no storage read of the row is made here,
   # which would be a surface's read of the store. Anything else is answered
-  # `200`: the news of the frame's standing already heard first, then
-  # every event already heard, since the replay keeps only the last of a
-  # run's deltas while each was broadcast to this stream before it, then
+  # `200`: every event and every news of the frame's standing already
+  # heard, in the order they came, since the replay keeps only the last of
+  # a run's deltas while each was broadcast to this stream before it, and
+  # a refusal ends the stream after the events that came before it; then
   # every event after the cursor the store holds, to the run's terminal
   # one, and the answer last.
   defp answered(conn, stream, {:exit, _reason}),
@@ -474,13 +492,11 @@ defmodule Emissary.Web.TinctureDataController do
   defp answered(conn, stream, {:ok, outcome}), do: finish(opened(conn), stream, outcome)
 
   defp finish(conn, stream, outcome) do
-    with {:ok, stream} <- heard_standing(stream),
-         {:ok, conn, stream} <- heard_events(conn, stream),
+    with {:ok, conn, stream} <- heard(conn, stream),
          {:ok, conn, stream} <- forward(conn, stream, :replay),
-         {:ok, _stream} <- fresh(stream) do
+         {:ok, conn, _stream} <- standing_now(conn, stream) do
       written(conn, answer_line(outcome))
     else
-      {:refused, refusal} -> ended(conn, refusal)
       {:halt, conn} -> conn
     end
   end
@@ -488,24 +504,30 @@ defmodule Emissary.Web.TinctureDataController do
   defp answer_line({:ok, result}), do: TinctureWire.result(result)
   defp answer_line({:error, reason}), do: TinctureWire.refusal(Sanctum.Refusals.classify(reason))
 
-  defp heard_standing(stream) do
-    receive do
-      message
-      when is_struct(message, Session) or is_struct(message, CallerInvalidated) or
-             is_struct(message, AthanorArchived) or is_struct(message, FrameCredential) ->
-        with {:ok, stream} <- standing(message, stream), do: heard_standing(stream)
-    after
-      0 -> {:ok, stream}
-    end
-  end
-
-  defp heard_events(conn, %{id: id} = stream) do
+  # What came before the gate's answer or with it, in the order it came.
+  defp heard(conn, %{id: id} = stream) do
     receive do
       %ExecutionEvent{execution_id: ^id} = live ->
         with {:ok, conn, stream} <- forward(conn, stream, ExecutionEvent.event(live)),
-             do: heard_events(conn, stream)
+             do: heard(conn, stream)
+
+      %FrameCredential{} = news ->
+        with {:ok, stream} <- on_news(conn, stream, news), do: heard(conn, stream)
+
+      news
+      when is_struct(news, Session) or is_struct(news, CallerInvalidated) or
+             is_struct(news, AthanorArchived) ->
+        with {:ok, stream} <- on_news(conn, stream, news), do: heard(conn, stream)
     after
       0 -> {:ok, conn, stream}
+    end
+  end
+
+  # The answer goes out under a frame that still stands.
+  defp standing_now(conn, stream) do
+    case fresh(stream) do
+      {:ok, stream} -> {:ok, conn, stream}
+      {:refused, refusal} -> {:halt, ended(conn, refusal)}
     end
   end
 

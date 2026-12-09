@@ -371,18 +371,26 @@ defmodule Emissary.Web.FrameSocket do
   def handle_info({__MODULE__, :closing}, state),
     do: {:stop, :normal, {TinctureWire.close_code(:closing), "closing"}, state}
 
-  def handle_info(message, %{caller: %{ctx: ctx}} = state)
-      when is_struct(message, Session) or is_struct(message, CallerInvalidated) or
-             is_struct(message, AthanorArchived) or is_struct(message, FrameCredential) do
-    if state.subs != %{} and FrameAdmission.about?(message, ctx) do
+  # Its own frame credential suspended or revoked, and its person's
+  # standing: news about this frame establishes it again.
+  def handle_info(%FrameCredential{} = news, %{caller: %{ctx: _}} = state),
+    do: heard(news, state)
+
+  def handle_info(news, %{caller: %{ctx: _}} = state)
+      when is_struct(news, Session) or is_struct(news, CallerInvalidated) or
+             is_struct(news, AthanorArchived),
+      do: heard(news, state)
+
+  def handle_info(_message, state), do: {:ok, state}
+
+  defp heard(news, %{caller: %{ctx: ctx}} = state) do
+    if state.subs != %{} and FrameAdmission.about?(news, ctx) do
       {frames, state} = revalidate(state)
       push(frames, idle_if_empty(state))
     else
       {:ok, state}
     end
   end
-
-  def handle_info(_message, state), do: {:ok, state}
 
   # Every forwarder monitors the connection and ends with it, and its
   # registration under the frame goes with the process.

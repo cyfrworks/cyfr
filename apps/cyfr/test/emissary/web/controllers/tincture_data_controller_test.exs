@@ -812,33 +812,9 @@ defmodule Emissary.Web.TinctureDataControllerTest do
           {:output, %{"done" => true}}
         ])
 
-      # The run waits at its start for the endpoint to be held; the endpoint
-      # is let go once the gate's answer is in its mailbox, behind every
-      # event of the run, so it takes the answer before any event.
-      handler = {__MODULE__, make_ref()}
-      tincture_ref = Prima.EntryRef.build("t", "local", "stream-many")
-
-      :ok =
-        :telemetry.attach(
-          handler,
-          [:cyfr, :opus, :tincture, :invoke, :start],
-          &__MODULE__.held_invoke/4,
-          %{ref: tincture_ref, test: self(), handler: handler}
-        )
-
-      on_exit(fn -> :telemetry.detach(handler) end)
-
-      endpoint = Task.async(fn -> invoke!(frame, reference) end)
-      assert_receive {:invoke_starting, run}, @answer_ms
-      true = :erlang.suspend_process(endpoint.pid)
-      send(run, :admit)
-
-      Prima.Test.Wait.wait_until(
-        fn -> answer_waiting?(endpoint.pid) end,
-        @answer_ms,
-        "the gate's answer in the endpoint's mailbox"
-      )
-
+      # Let go once the gate's answer is in its mailbox, behind every event
+      # of the run, the endpoint takes the answer before any event.
+      endpoint = held!(frame, reference, "stream-many")
       true = :erlang.resume_process(endpoint.pid)
       assert {events, {:ok, %{"done" => true}}} = streamed(Task.await(endpoint, @answer_ms))
 
@@ -850,6 +826,80 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       # The replay alone holds fewer of them.
       replayed = Opus.events_since(Arca.Test.SuiteBoot.instance(), id, {0, 0}, source.athanor_id)
       assert Enum.count(replayed, &(&1.type == "emit")) < length(texts)
+    end
+
+    test "a frame whose standing ends while its run's events wait in the endpoint reads those " <>
+           "events, then the refusal",
+         %{source: source} do
+      # Its context stays fresh throughout, so the news alone ends it.
+      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
+
+      {reference, frame} =
+        streaming!(source, "stream-drain", [
+          {:emit, [delta("a"), delta("b")]},
+          {:output, %{"done" => true}}
+        ])
+
+      # The news comes behind the run's events and the gate's answer.
+      endpoint = held!(frame, reference, "stream-drain")
+      {:ok, _} = TinctureAuth.suspend_frame(source, frame.id)
+
+      Prima.Test.Wait.wait_until(
+        fn -> waiting?(endpoint.pid, &match?(%Cyfr.Bus.FrameCredential{}, &1)) end,
+        @answer_ms,
+        "the frame credential's news in the endpoint's mailbox"
+      )
+
+      true = :erlang.resume_process(endpoint.pid)
+
+      assert {events, {:refused, %{class: "forbidden"}}} =
+               streamed(Task.await(endpoint, @answer_ms))
+
+      assert [%{"type" => "execution.started"} | _] = events
+      assert %{"type" => "execution.completed"} = List.last(events)
+
+      assert for(%{"type" => "emit", "data" => %{"text" => text}} <- events, do: text) == [
+               "a",
+               "b"
+             ]
+    end
+
+    test "two frames' runs at once: each frame's stream carries its own run's events and none " <>
+           "of the other's",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+      digest = tincture!(source, "two-dash", %{}, [%{"ref" => dep, "reason" => "chat"}])
+      owner_profile!(source, "t:local.two-dash", dep)
+      [first, second] = for _ <- 1..2, do: frame!(source, "two-dash", digest, 1)
+
+      # The first run holds while the second runs its whole course.
+      :ok =
+        Cyfr.Test.ScriptedWorker.script([
+          {:hold, self()},
+          {:emit, [delta("second")]},
+          {:output, %{"run" => "second"}},
+          {:emit, [delta("first")]},
+          {:output, %{"run" => "first"}}
+        ])
+
+      held = Task.async(fn -> invoke!(first, reference) end)
+      assert_receive {:scripted_probe, player, first_id}, @answer_ms
+      assert {second_events, {:ok, %{"run" => "second"}}} = streamed(invoke!(second, reference))
+      send(player, :continue)
+      assert {first_events, {:ok, %{"run" => "first"}}} = streamed(Task.await(held, @answer_ms))
+
+      assert [%{"execution_id" => second_id} | _] = second_events
+      assert second_id != first_id
+
+      for {events, id, text} <- [
+            {first_events, first_id, "first"},
+            {second_events, second_id, "second"}
+          ] do
+        assert Enum.all?(events, &(&1["execution_id"] == id)), text
+        assert %{"type" => "execution.completed"} = List.last(events)
+        assert for(%{"type" => "emit", "data" => %{"text" => t}} <- events, do: t) == [text]
+      end
     end
 
     test "a frame credential suspended mid-run ends the stream, and the run goes on to its end",
@@ -965,10 +1015,41 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
   def held_invoke(_event, _measurements, _meta, _config), do: :ok
 
-  # Whether the gate's answer is in `pid`'s mailbox: its task's reply.
-  defp answer_waiting?(pid) do
+  # The endpoint of a frame's invoke of `name`'s tincture, held from its
+  # run's start until the gate's answer is in its mailbox, behind every
+  # event of the run: the run waits at its start for the endpoint to be
+  # held. The test lets it go.
+  defp held!(frame, reference, name) do
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:cyfr, :opus, :tincture, :invoke, :start],
+        &__MODULE__.held_invoke/4,
+        %{ref: Prima.EntryRef.build("t", "local", name), test: self(), handler: handler}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    endpoint = Task.async(fn -> invoke!(frame, reference) end)
+    assert_receive {:invoke_starting, run}, @answer_ms
+    true = :erlang.suspend_process(endpoint.pid)
+    send(run, :admit)
+
+    Prima.Test.Wait.wait_until(
+      fn -> waiting?(endpoint.pid, &match?({ref, {:ok, _result}} when is_reference(ref), &1)) end,
+      @answer_ms,
+      "the gate's answer in the endpoint's mailbox"
+    )
+
+    endpoint
+  end
+
+  # Whether a message `pid` has not yet read matches.
+  defp waiting?(pid, matches?) do
     {:messages, messages} = Process.info(pid, :messages)
-    Enum.any?(messages, &match?({ref, {:ok, _result}} when is_reference(ref), &1))
+    Enum.any?(messages, matches?)
   end
 
   describe "a public tincture's page" do
