@@ -63,6 +63,9 @@ defmodule Aqua.WorkspaceStopTest do
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
+    # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
+    :ok = Aqua.Files.Seed.ensure(ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
     member!(ctx, "planner")

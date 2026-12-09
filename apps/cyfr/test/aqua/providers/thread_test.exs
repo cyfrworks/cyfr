@@ -526,8 +526,9 @@ defmodule Aqua.Providers.ThreadTest do
       {:ok, ctx: ctx, thread: thread}
     end
 
-    # This athanor's tree holds no assistant: the send is Aqua's turn all
-    # the same, and the turn says why it cannot answer.
+    # This athanor's Aqua, seeded as the send is admitted, runs on no crew
+    # member yet: the send is Aqua's turn all the same, and the turn says
+    # why it cannot answer.
     test "a send in an athanor with no assistant opens Aqua's turn, which says why", %{
       ctx: ctx,
       thread: thread
@@ -553,9 +554,8 @@ defmodule Aqua.Providers.ThreadTest do
       # Here neither the tree nor Aqua's grant was made: the start meets
       # the grant first.
       assert said ==
-               "You have not granted yet what Aqua and its crew members may use. Your message " <>
-                 "was not answered: grant it here when it is asked, or on your Aqua page, then " <>
-                 "send your message again."
+               "Aqua isn't set up yet — on your Aqua page, connect a brain, make a crew member " <>
+                 "and choose the one Aqua runs on"
     end
 
     test "a send naming no thread joins today's daily thread and answers its id", %{

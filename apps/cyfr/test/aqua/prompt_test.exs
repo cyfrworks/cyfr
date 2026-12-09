@@ -978,6 +978,18 @@ defmodule Aqua.PromptTest do
 
     test "an athanor with no rules file is told nothing of one" do
       {_ath_a, bare} = Sanctum.TestContext.two_contexts()
+
+      # Not seeded, another attempt holding its claim (`Aqua.Files.Seed`):
+      # the athanor holds no rules file.
+      {:ok, _held} =
+        Arca.ProvisioningClaims.claim(
+          Sanctum.Context.actor(bare),
+          "boot_elsewhere/seed_held",
+          "first_need",
+          60_000,
+          :none
+        )
+
       assert {:error, _} = Arca.Files.read(Sanctum.Context.actor(bare), "aqua/rules.md")
       refute instructions(bare) =~ "## Rules"
     end

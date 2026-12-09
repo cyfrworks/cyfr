@@ -74,10 +74,10 @@ defmodule Aqua.ConsentStatusTest do
   test "an outage fails the whole list; it is never an empty one", %{ctx: ctx} do
     assert {:ok, []} = Aqua.stale_consent_refs(ctx)
 
-    # The agent index is behind its tree: which agents there are cannot
+    # The entry index is behind its tree: which entries there are cannot
     # be said, so neither can whether any of them drifted.
     {:ok, _pending} =
-      Arca.StorageProjectionChanges.begin_edit(Context.actor(ctx), "aqua", "roles/scout.md")
+      Arca.StorageProjectionChanges.begin_edit(Context.actor(ctx), "entries", "local/r/x/1.0.0")
 
     assert {:error, :unavailable} = Aqua.stale_consent_refs(ctx)
   end

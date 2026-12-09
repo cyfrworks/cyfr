@@ -61,6 +61,9 @@ defmodule Aqua.Loop.FlushTest do
   # shipped tree indexed, its reagents' grants minted and the model's key
   # bound. Answers a thread there.
   defp ready!(ctx) do
+    # A turn's model call is a root of its own, admitted only in a filled
+    # athanor.
+    _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)

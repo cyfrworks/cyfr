@@ -52,6 +52,9 @@ defmodule Aqua.NudgeTest do
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
+    # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
+    :ok = Aqua.Files.Seed.ensure(ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
@@ -785,6 +788,16 @@ defmodule Aqua.NudgeTest do
         fence: turn.fence,
         summary: "Asked which account."
       })
+
+    # Under its athanor's standing, as a start stamps a turn: its end
+    # writes under the stamp.
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [athanor_generation: grant.generation]
+      )
 
     {:ok, current} = Tape.turn(ctx, turn.id)
     {:ok, _} = Tape.finish(ctx, current, "completed")

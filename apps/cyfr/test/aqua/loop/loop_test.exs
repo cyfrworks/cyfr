@@ -90,7 +90,7 @@ defmodule Aqua.LoopTest do
         reagents: ~w(openai files http),
         mode: :ready,
         person: :loop,
-        mark_provisioned: false
+        mark_provisioned: true
       )
 
     {:ok, athanor_fixture: fixture}

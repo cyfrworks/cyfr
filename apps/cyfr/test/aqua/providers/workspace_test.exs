@@ -204,7 +204,21 @@ defmodule Aqua.Providers.WorkspaceTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
       })
 
-    turn
+    stamped!(ctx, turn)
+  end
+
+  # Under its athanor's standing, as a start stamps a turn: its end writes
+  # under the stamp.
+  defp stamped!(ctx, turn) do
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [athanor_generation: grant.generation]
+      )
+
+    %{turn | athanor_generation: grant.generation}
   end
 
   # The threads a turn has read, as its row records them.

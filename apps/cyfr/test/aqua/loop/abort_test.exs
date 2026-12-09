@@ -61,7 +61,7 @@ defmodule Aqua.Loop.AbortTest do
     call = proposed!(ctx, turn, model, "c1", "notes.keep")
 
     {:ok, call} =
-      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, %{fence: turn.fence})
+      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, stood(ctx, turn))
 
     handler = spawn(fn -> Process.sleep(:infinity) end)
     ref = Process.monitor(handler)
@@ -100,7 +100,7 @@ defmodule Aqua.Loop.AbortTest do
     call = proposed!(ctx, turn, model, "c1", "notes.keep")
 
     {:ok, call} =
-      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, %{fence: turn.fence})
+      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, stood(ctx, turn))
 
     handle = {turn.id, call.id, call.generation}
     test = self()
@@ -158,7 +158,7 @@ defmodule Aqua.Loop.AbortTest do
     note = proposed!(ctx, turn, flush, "n1", "notes")
 
     {:ok, _} =
-      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), note.id, %{fence: turn.fence})
+      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), note.id, stood(ctx, turn))
 
     {:ok, model} =
       TurnStorage.put_step(Sanctum.Context.actor(ctx), turn.id, %{
@@ -245,6 +245,10 @@ defmodule Aqua.Loop.AbortTest do
   # A runner records steps on a running turn only: these turns are
   # started under their athanor's standing, with no loop, which is all an
   # abort needs.
+  # A step's writes under the turn's standing, as the loop makes them.
+  defp stood(ctx, turn),
+    do: Map.new([fence: turn.fence] ++ Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id))
+
   defp started!(ctx, turn) do
     {:ok, started} =
       TurnStorage.start(

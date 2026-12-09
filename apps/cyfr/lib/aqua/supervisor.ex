@@ -53,7 +53,9 @@ defmodule Aqua.Supervisor do
         # loops, so a loop stops before the harness it is told by. A
         # harness's end ends the session it attends (`Opus.Brain`).
         {DynamicSupervisor, name: Aqua.Harness.Sessions, strategy: :one_for_one},
-        Aqua.Slots,
+        # The turns' slots, held in no row: 5 s, its terminate reporting
+        # the holdings it drops.
+        Supervisor.child_spec(Aqua.Slots, shutdown: 5_000),
         # The loop worker's 5 s is its stop, which holds no work in flight;
         # the task supervisor's 30 s the longest loop step it lets finish.
         group(Aqua.WorkerTree, [

@@ -56,6 +56,9 @@ defmodule Aqua.Loop.ModelWaitTest do
     # The loop's work stops before its tree is removed and the seed restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
+    # A turn's model call is a root of its own, admitted only in a filled
+    # athanor.
+    _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)

@@ -68,6 +68,7 @@ defmodule Aqua.FacadeTest do
     stream_texts: 1,
     strip_attachment_name: 1,
     switch_pack: 3,
+    sync_seeds: 1,
     thread_canvas: 2,
     thread_state: 3,
     threads: 2,

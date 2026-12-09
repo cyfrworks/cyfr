@@ -336,11 +336,20 @@ defmodule Aqua.RunnerTest do
     stranger = %{ctx | user_id: "usr_nobody"}
     assert {:error, :not_member} = Runner.send_message(stranger, thread.id, "@aqua hi")
 
-    # An athanor not yet filled refuses an addressed send before any row.
+    # An athanor whose Aqua cannot be seeded yet, another attempt holding
+    # its claim (`Aqua.Files.Seed`), refuses an addressed send before any row.
     fresh_ctx = another_person!("fresh")
-    # The refused send starts the athanor's fill, which writes its tree.
     remove_on_exit(own_tree!(fresh_ctx))
     {:ok, fresh_thread} = Arca.Test.Days.thread(Sanctum.Context.actor(fresh_ctx))
+
+    {:ok, _held} =
+      Arca.ProvisioningClaims.claim(
+        Sanctum.Context.actor(fresh_ctx),
+        "boot_elsewhere/seed_held",
+        "first_need",
+        60_000,
+        :none
+      )
 
     assert {:error, :not_provisioned} =
              Runner.send_message(fresh_ctx, fresh_thread.id, "@aqua hi")
@@ -1046,10 +1055,11 @@ defmodule Aqua.RunnerTest do
     assert %{authority: authority} =
              Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
-    # Its model call runs under the brain's own grant, pinned on the turn.
+    # Its model call is a root of its own under the brain's own grant,
+    # pinned on the turn.
     {:ok, brain} = Opus.authority_for(ctx, :default, @model)
     assert {turn.brain_profile_id, turn.brain_consent_id} == {brain.profile_id, brain.consent_id}
-    assert authority.chain == [@model, @model]
+    assert authority.chain == [@model]
     assert authority.profile_id == brain.profile_id
     assert authority.resources.vault.entry_id == entry.id
   end
@@ -2888,7 +2898,7 @@ defmodule Aqua.RunnerTest do
   # No worker service answers any more (`Opus.Dispatch.worker/1`); the
   # setup restores the ones configured.
   defp worker_down! do
-    Application.put_env(:cyfr, :locus_runtime_workers, [])
+    Prima.Test.Env.put_app_env(:cyfr, :locus_runtime_workers, [])
     assert {:error, :execution_unavailable} = Opus.Dispatch.worker()
   end
 
