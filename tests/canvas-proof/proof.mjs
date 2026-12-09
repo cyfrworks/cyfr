@@ -2797,7 +2797,10 @@ async function stepActivation(page, name) {
 // canvas-full opened full over the daily thread by a person's click on the
 // shipped canvas's launcher tile, as app_over_canvas opens it, once its
 // page is drawn: its frame id, element and Playwright frame, and its
-// request button's centre.
+// request button's centre. The open places it as the daily thread's
+// arrangement says, full in the hand and on the desk full or a window as
+// earlier steps left it, so a window is made full by its own Full, as a
+// person makes it: the same frame, standing full.
 async function openFull(page) {
   const start = await showCanvas(page, "start");
   await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
@@ -2805,11 +2808,18 @@ async function openFull(page) {
   if (!tile) throw new Error("the canvas-full launcher could not be measured");
   await personClick(page, start.id, tile.x, tile.y);
   const full = await lib.waitFor(async () => {
-    const el = await page.$('[data-canvas-place="full"][data-canvas-shown="true"] iframe');
-    const frame = el && (await el.contentFrame());
-    const drawn = frame ? await frame.evaluate(() => document.body && document.body.dataset.drawn === "yes" && !!window.__app).catch(() => false) : false;
-    return drawn ? { id: await el.getAttribute("data-frame-id"), el, frame } : null;
-  }, { timeoutMs: 20_000, what: "canvas-full opened full" });
+    for (const el of await page.$$('[data-canvas-shown="true"] iframe')) {
+      const frame = await el.contentFrame();
+      const drawn = frame ? await frame.evaluate(() => document.body && document.body.dataset.drawn === "yes" && !!window.__app).catch(() => false) : false;
+      if (drawn) return { id: await el.getAttribute("data-frame-id"), el, frame };
+    }
+    return null;
+  }, { timeoutMs: 20_000, what: "canvas-full opened" });
+  const wrapper = `[data-canvas-frame="${full.id}"]`;
+  const placeOf = () => page.$eval(wrapper, (e) => e.getAttribute("data-canvas-place")).catch(() => null);
+  if ((await placeOf()) !== "full") await page.click(`${wrapper} [data-canvas-action="full"]`);
+  await lib.waitFor(async () => ((await placeOf()) === "full" ? true : null),
+    { timeoutMs: 15_000, what: "canvas-full opened full" });
   const request = await centerOf(full.frame.locator("#request"));
   if (!request) throw new Error("canvas-full's request button could not be measured");
   return { ...full, request };

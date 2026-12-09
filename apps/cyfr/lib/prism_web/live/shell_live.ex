@@ -226,7 +226,8 @@ defmodule PrismWeb.ShellLive do
   thread of their own), and a Dashboard page ignores a `ref` but
   Executions, which opens at the run it names in either UI mode. A
   canvas runs no operation and asks the person for none: its `request`
-  is dropped. An open, a write and a send of acts on cards are answered over the frame's port
+  is dropped, told `cancelled` from a hidden canvas as its other acts
+  are. An open, a write and a send of acts on cards are answered over the frame's port
   (`canvas_answer`) with their typed outcome, `cancelled` when this view
   did not act on them (an app's open too, `opened`, and a `card` from any
   frame but the canvas shown live). Its bridge (`iframe_bridge.js`)
@@ -1322,8 +1323,9 @@ defmodule PrismWeb.ShellLive do
   # From the canvas the glass shows, live, `ready`, a failure at either
   # stage, `open`, `card`, `prefs`, `ask`, `settings` and `show` act; a
   # canvas runs no operation and asks the person for none, so its
-  # `request`, or any other verb, is dropped. A hidden canvas, frozen or not the one
-  # shown, acts on nothing, but its `ready` makes it ready and its failure
+  # `request`, or any other verb, is dropped unanswered. A hidden canvas,
+  # frozen or not the one shown, acts on nothing, its open, write, send or
+  # request told `cancelled`, but its `ready` makes it ready and its failure
   # marks it died, which falls it back once it is shown (`put_frames/2`).
   defp canvas_verb(socket, %{key: {:canvas, subject}, state: state} = frame, decoded) do
     shown = state == :live and subject == Frames.visible_canvas(socket.assigns.frames)
@@ -1368,9 +1370,9 @@ defmodule PrismWeb.ShellLive do
 
   defp live_canvas_verb(socket, _frame, _another_verb), do: drop_message(socket)
 
-  # An open, a write of the preferences, an app's request or a send of
-  # acts on cards the shell did not act on is answered so, never left
-  # waiting: it did not run.
+  # An open, a write of the preferences, a request or a send of acts on
+  # cards the shell did not act on is answered so, never left waiting: it
+  # did not run.
   defp not_run(socket, frame, %{verb: :open, args: %{"call" => call}}),
     do: opened(socket, frame, call, "cancelled")
 

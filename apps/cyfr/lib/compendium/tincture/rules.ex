@@ -753,7 +753,7 @@ defmodule Compendium.Tincture.Rules do
     cond do
       declared.consent == :staging or String.starts_with?(operation, @consent_tool) ->
         refuse(
-          "#{where}, a step of a grant's consent walk: an app asks for a grant as grant, " <>
+          "#{where}, a step of a grant's consent walk: an app requests the grant itself, " <>
             "and the person grants in CYFR's grant prompt"
         )
 

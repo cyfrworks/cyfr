@@ -328,7 +328,7 @@ defmodule Prima.TinctureWire do
                  )
   # CYFR's own ceiling on a canonical name, not WIT's.
   @max_function_name_bytes 512
-  # A control's or a widget's id, as the canvas block spells them.
+  # A widget's id, as the canvas block spells it.
   @desktop_id ~r/\A[a-z][a-z0-9_-]{0,62}\z/
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
   @subject_id ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@\/-]{0,255}\z/
