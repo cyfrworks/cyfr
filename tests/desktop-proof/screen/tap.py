@@ -8,9 +8,8 @@ right corner, where no page draws anything that lights: the cursor stays
 where this pointer leaves it after the pointer goes, and Chromium keeps
 what is under it lit as hovered, a rail's tile just pressed among them.
 
-With --move it only moves the pointer to X Y: a window that maps after the
-pointer last moved knows it only where it was before, until a motion
-reaches that window."""
+With --move it only moves the pointer to X Y: a page that keeps lit what it
+last saw hovered clears it only on a pointer event in that page."""
 
 import os
 import socket

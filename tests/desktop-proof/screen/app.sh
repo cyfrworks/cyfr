@@ -292,12 +292,13 @@ PY
   # newer one shows the chooser, the CYFR elsewhere not answering; This
   # box pressed opens its page again, painted, with no departure (nothing
   # was open), so the next row starts from it; neither ends the app.
-  # The window This box opens can map after the press's pointer has left
-  # the rail, and knows the pointer only on This box's tile, lit as hovered,
-  # until a motion reaches it: once its page is up (the rail's corner and
-  # the page's top right painted), the pointer moves once more, to a place
-  # other than where it rests (labwc sends no motion for the same place),
-  # inside the page where nothing lights, and only then is it read.
+  # On a slow machine the rail's page can keep This box's tile lit as
+  # hovered after the press's pointer has left the rail, and only a pointer
+  # event in the rail's own page clears it (a motion over the page beside
+  # it reaches that page alone): once This box's page is up (the rail's
+  # corner and the page's top right painted), the pointer moves into the
+  # rail where no tile is, between the CYFRs listed and Connect, and only
+  # then is the picture read.
   switched() {
     local was before ended opened
     was=$(shown | head -n 1) before=$(departures) ended=$(ends)
@@ -308,7 +309,7 @@ PY
     press $BOX_AT
     within 30 sh -c "[ \$(grep -c '^CYFR: home: http://h-xeypbemm44chehc5\.localhost:4321\$' $OUT/app.log) -gt $opened ]" || { echo "This box was not proposed" >"$OUT/why"; return 1; }
     within 30 up || { echo "This box's page did not show again; the paint check last saw $(cat "$OUT/saw")" >"$OUT/why"; return 1; }
-    python3 -I /fixture/tap.py --move 1200 100 2>>"$OUT/tap.log"
+    python3 -I /fixture/tap.py --move 28 320 2>>"$OUT/tap.log"
     within 30 painted || { echo "This box's page showed again, and once the pointer had moved the paint check last saw $(cat "$OUT/saw")" >"$OUT/why"; return 1; }
     [ "$(ends)" = "$ended" ] || { echo "the app ended" >"$OUT/why"; return 1; }
   }
