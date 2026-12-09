@@ -5,8 +5,8 @@ package desktop
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -624,8 +624,8 @@ func TestTheChooserPageRunsOnlyItsOwnScript(t *testing.T) {
 
 // The app's own pages draw in the console's look: each one's style starts
 // with the token file and is allowed by its hash alone, and the chooser
-// shows CYFR's logo, the one image any of them may load, from its own
-// address.
+// shows CYFR's logo, the one image any of them may draw, from the page
+// itself: none of them asks cyfr for an image.
 func TestTheAppsPagesDrawInTheConsolesLook(t *testing.T) {
 	a := newApp(t, t.TempDir(), offline())
 	for _, path := range []string{"/bootstrap/", "/rail/", "/update/"} {
@@ -641,15 +641,15 @@ func TestTheAppsPagesDrawInTheConsolesLook(t *testing.T) {
 			t.Errorf("%s's style does not start with the token file, or is not allowed by its hash: %q", path, policy)
 		}
 		images := strings.Count(policy, "img-src")
-		if path == "/bootstrap/" && (images != 1 || !strings.Contains(policy, "; img-src "+shell.Origin+"/bootstrap/logo.png;")) ||
+		if path == "/bootstrap/" && (images != 1 || !strings.Contains(policy, "; img-src data:;")) ||
 			path != "/bootstrap/" && images != 0 {
 			t.Errorf("%s's policy allows images other than the chooser's logo alone: %q", path, policy)
 		}
-	}
-	logo := a.get("/bootstrap/logo.png")
-	if logo.Code != http.StatusOK || logo.Header().Get("Content-Type") != "image/png" || !bytes.Equal(logo.Body.Bytes(), setup.Logo) ||
-		len(setup.Logo) == 0 || !strings.Contains(a.get("/bootstrap/").Body.String(), `<img class="mark" src="/bootstrap/logo.png"`) {
-		t.Fatalf("the chooser's logo answered %d %q, %d bytes", logo.Code, logo.Header().Get("Content-Type"), logo.Body.Len())
+		mark := `<img class="mark" src="data:image/png;base64,` + base64.StdEncoding.EncodeToString(setup.Logo) + `"`
+		if sources := strings.Count(body, "src="); path == "/bootstrap/" && (len(setup.Logo) == 0 || sources != 1 || !strings.Contains(body, mark)) ||
+			path != "/bootstrap/" && sources != 0 {
+			t.Errorf("%s draws other than the chooser's logo from the page itself: %d sources", path, sources)
+		}
 	}
 }
 
