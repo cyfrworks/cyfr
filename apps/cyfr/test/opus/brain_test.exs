@@ -1519,9 +1519,7 @@ defmodule Opus.BrainTest do
     # controller's and no live claim.
     defp given_back!(fake, ctx, row) do
       wait_until(fn -> running_sessions(fake, row) == [] end, 2_000, "the session closed")
-      # The controller keys its owners and claims by the athanor as the
-      # service is sent it.
-      key = {Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id), row.id}
+      key = controller_key(ctx, row)
       controller = Opus.Programs.via("local")
 
       wait_until(
@@ -1541,6 +1539,11 @@ defmodule Opus.BrainTest do
 
       refute Arca.JobClaims.live?(ctx.instance, claim)
     end
+
+    # The row's key in the controller's owners and claims: the athanor as
+    # the service is sent it.
+    defp controller_key(ctx, row),
+      do: {Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id), row.id}
 
     # A one command brought to each of its ends, the caller telling the
     # test what it was answered.
@@ -2584,7 +2587,7 @@ defmodule Opus.BrainTest do
       end
 
       assert_receive {:asked, {:error, :backends_unavailable}}, 1_000
-      refute is_map_key(:sys.get_state(controller).owners, {ctx.athanor_id, row.id})
+      refute is_map_key(:sys.get_state(controller).owners, controller_key(ctx, row))
       send(syncing, :go)
       given_back!(fake, ctx, row)
     end
@@ -2745,7 +2748,7 @@ defmodule Opus.BrainTest do
       assert System.monotonic_time(:millisecond) - began < 64_000
       assert running_sessions(fake, row) == []
       state = :sys.get_state(Opus.Programs.via("local"))
-      refute is_map_key(state.owners, {ctx.athanor_id, row.id})
+      refute is_map_key(state.owners, controller_key(ctx, row))
       send(writing, :go)
     end
 
