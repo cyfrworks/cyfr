@@ -99,7 +99,6 @@ ZERO_AUTHORITY = {
     "chain": [],
     "cursor": "unbound",
     "depth": 0,
-    "invoke_mode": "open_inert",
 }
 ACTOR = {"authenticated": True, "user_id": "usr_worker_image_test"}
 FRAMES_CONTENT_TYPE = "application/vnd.cyfr.frames"
@@ -424,11 +423,12 @@ class ControlPlane:
     def pin(self, args, caller):
         """The `egress_pin` answer for `args` from the calling attempt, as CYFR
         decides it: a redirect follows a pin this attempt was answered, to
-        the same scheme and host; then the table's answer for the host."""
+        the same scheme and host; then the table's answer for the host, a
+        pin naming the request's number."""
         request = auth.read_pin_request(args)
         if request is None:
             return {"error": "malformed"}
-        url, purpose, from_ = request
+        url, purpose, from_, ask_no, _recheck = request
         scheme, host, port = auth.parse_url(url)
         now = auth.now_ms()
         with self.lock:
@@ -440,6 +440,7 @@ class ControlPlane:
             if answer in auth.PIN_REFUSALS:
                 return {"error": answer}
             pin = {
+                "ask_no": ask_no,
                 "expires_at": now + auth.WINDOW_MS,
                 "family": auth.ipaddress.ip_address(answer).version,
                 "host": host,

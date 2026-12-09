@@ -10,6 +10,7 @@ package pinned
 import (
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -22,12 +23,16 @@ import (
 func Purposes() []string { return []string{"fetch", "stream", "redirect"} }
 
 // Refusals are the refusals an egress_pin answer names, a fresh list each
-// call.
+// call: a pin's own, then a guarded call's by its number (asked,
+// line_denied, spent, call_mismatch), which name the request's ask_no
+// beside them.
 func Refusals() []string {
-	return []string{"domain", "denied", "metadata", "resolution", "redirect_credentials", "malformed"}
+	return []string{"domain", "denied", "metadata", "resolution", "redirect_credentials", "malformed",
+		"asked", "line_denied", "spent", "call_mismatch"}
 }
 
-// Pin is a pin as its answer spells it.
+// Pin is a pin as its answer spells it. AskNo is the number of the
+// request it was granted for, which the keeper's recheck names.
 type Pin struct {
 	ID        string
 	IP        string
@@ -36,14 +41,22 @@ type Pin struct {
 	Port      int
 	Host      string
 	ExpiresAt uint64
+	AskNo     uint64
 }
 
 var (
 	idPattern = regexp.MustCompile(`\A[A-Za-z0-9_-]{1,128}\z`)
 	label     = `[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?`
 	hostname  = regexp.MustCompile(`\A` + label + `(?:\.` + label + `)*\.?\z`)
-	members   = []string{"id", "ip", "family", "scheme", "port", "host", "expires_at"}
+	members   = []string{"id", "ip", "family", "scheme", "port", "host", "expires_at", "ask_no"}
 )
+
+// askNo is v as a guarded call's number (Prima.HostAPI.valid_ask_no?/1):
+// an integer from 1 to 2^53 − 1, and ok false for any other value.
+func askNo(v any) (n uint64, ok bool) {
+	n, ok = wirejson.Uint(v, wirejson.MaxSafeInteger)
+	return n, ok && n >= 1
+}
 
 // ValidID is whether id is a pin id: 1 to 128 characters of unpadded
 // base64url text.
@@ -109,10 +122,11 @@ func validHost(host string) bool {
 	return len(host) >= 1 && len(host) <= 253 && !strings.Contains(host, "\n") && hostname.MatchString(host)
 }
 
-// Read reads a pin as Prima.PinnedTarget.read/1 does: exactly its seven
+// Read reads a pin as Prima.PinnedTarget.read/1 does: exactly its eight
 // members; an id; an IP literal and the family, an integer, that is its;
 // an http or https scheme; an integer port of 1 to 65535; a hostname or
-// bracketed IPv6 literal; and an expiry of 0 to 2^53 − 1.
+// bracketed IPv6 literal; an expiry of 0 to 2^53 − 1; and a request's
+// number.
 func Read(v any) (Pin, bool) {
 	o, ok := v.(map[string]any)
 	if !ok || len(o) != len(members) {
@@ -132,11 +146,12 @@ func Read(v any) (Pin, bool) {
 	family, okFamily := wirejson.Uint(o["family"], 6)
 	port, okPort := wirejson.Uint(o["port"], 65535)
 	expires, okExpires := wirejson.Uint(o["expires_at"], wirejson.MaxSafeInteger)
+	number, okNumber := askNo(o["ask_no"])
 	// Uint bounds both; the bound is said again where each is converted.
-	if !(okID && okIP && okScheme && okHost && okFamily && okPort && okExpires) || family > 6 || port > 65535 {
+	if !(okID && okIP && okScheme && okHost && okFamily && okPort && okExpires && okNumber) || family > 6 || port > 65535 {
 		return Pin{}, false
 	}
-	p.Family, p.Port, p.ExpiresAt = int(family), int(port), expires
+	p.Family, p.Port, p.ExpiresAt, p.AskNo = int(family), int(port), expires, number
 	// A pin is read only when its address parsed: an ip that is no IP
 	// literal has no family, whatever family the pin declares.
 	parsed, isAddress := Family(p.IP)
@@ -151,14 +166,18 @@ func Read(v any) (Pin, bool) {
 // its expiry.
 func (p Pin) Expired(now int64) bool { return now >= 0 && uint64(now) > p.ExpiresAt }
 
-// RequestArgs are the args of an egress_pin request for url with purpose,
-// naming the pin from (empty for none) for a redirect and for nothing
-// else, or false for a request Prima.PinnedTarget.read_request/1 would
-// refuse.
-func RequestArgs(url, purpose, from string) (map[string]any, bool) {
-	args := map[string]any{"url": url, "purpose": purpose}
+// RequestArgs are the args of an egress_pin request for url with purpose
+// under the number askNo, naming the pin from (empty for none) for a
+// redirect and for nothing else, and carrying recheck, the keeper's
+// recheck of a request whose pin it holds, when recheck is true; or false
+// for a request Prima.PinnedTarget.read_request/1 would refuse.
+func RequestArgs(url, purpose, from string, askNo uint64, recheck bool) (map[string]any, bool) {
+	args := map[string]any{"url": url, "purpose": purpose, "ask_no": wirejson.Number(strconv.FormatUint(askNo, 10))}
 	if from != "" {
 		args["from"] = from
+	}
+	if recheck {
+		args["recheck"] = true
 	}
 	if !ReadRequest(args) {
 		return nil, false
@@ -166,15 +185,25 @@ func RequestArgs(url, purpose, from string) (map[string]any, bool) {
 	return args, true
 }
 
-// ReadRequest is whether args are an egress_pin request's: exactly url
-// and purpose, and from for a redirect alone; a purpose a runner asks; a
+// ReadRequest is whether args are an egress_pin request's: exactly url,
+// purpose and ask_no, from for a redirect alone, and recheck, true, where
+// it is present; a purpose a runner asks; a number of 1 to 2^53 − 1; a
 // from that is a pin id; and an http or https URL with a host and no user
 // information.
 func ReadRequest(args map[string]any) bool {
 	url, okURL := args["url"].(string)
 	purpose, okPurpose := args["purpose"].(string)
-	if !okURL || !okPurpose {
+	_, okNumber := askNo(args["ask_no"])
+	if !okURL || !okPurpose || !okNumber {
 		return false
+	}
+	// The members besides url, purpose and ask_no: from and recheck.
+	rest := len(args) - 3
+	if recheck, given := args["recheck"]; given {
+		if recheck != true {
+			return false
+		}
+		rest--
 	}
 	known := false
 	for _, p := range Purposes() {
@@ -185,10 +214,10 @@ func ReadRequest(args map[string]any) bool {
 	}
 	if purpose == "redirect" {
 		from, isText := args["from"].(string)
-		if len(args) != 3 || !isText || !ValidID(from) {
+		if rest != 1 || !isText || !ValidID(from) {
 			return false
 		}
-	} else if len(args) != 2 {
+	} else if rest != 0 {
 		return false
 	}
 	_, ok := network.ParseURL(url)

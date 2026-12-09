@@ -53,11 +53,19 @@ func fetchRigOn(t *testing.T, host *runtimetest.Host, answering *count.Count, op
 	return relayOn(t, host, answering, all...)
 }
 
+// ask is the number the rig's next guarded call takes.
+func (r *relayRig) ask() uint64 {
+	r.asks++
+	return r.asks
+}
+
 // pin is the pin CYFR grants the runner's own egress_pin of url, through
-// the relay, for purpose (from naming the pin a redirect came from).
+// the relay, for purpose (from naming the pin a redirect came from), under
+// a number of its own.
 func (r *relayRig) pin(url, purpose, from string) string {
 	r.t.Helper()
-	args := map[string]any{"url": url, "purpose": purpose}
+	args := map[string]any{"url": url, "purpose": purpose,
+		"ask_no": wirejson.Number(strconv.FormatUint(r.ask(), 10))}
 	if from != "" {
 		args["from"] = from
 	}
@@ -89,14 +97,15 @@ func (r *relayRig) fetch(pin, method, path string, headers [][2]string, body []b
 		Pin: pin, Method: method, Path: path, Headers: headers, Body: body})
 }
 
-// attached sends the runner's attached fetch, and answers its seq.
+// attached sends the runner's attached fetch under a number of its own,
+// and answers its seq.
 func (r *relayRig) attached(callID, method, url string, headers [][2]string, body []byte) uint64 {
 	r.t.Helper()
 	if headers == nil {
 		headers = [][2]string{}
 	}
 	return r.frame(runnerwire.Frame{Kind: runnerwire.KindFetch, Attempt: r.attempt.Assignment.Attempt,
-		CallID: callIDOf(callID), Connection: "api_key", Purpose: "fetch", Method: method, URL: url,
+		CallID: callIDOf(callID), AskNo: r.ask(), Connection: "api_key", Purpose: "fetch", Method: method, URL: url,
 		Headers: headers, Body: body})
 }
 

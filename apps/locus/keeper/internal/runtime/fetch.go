@@ -174,6 +174,8 @@ func pinnedAdmitted(b *bound, held heldPin, f runnerwire.Frame) (pinnedRequest, 
 // attachedAdmitted makes the runner's checks of an attached request again,
 // outside it, before the attempt's deadline: the method, the URL's scheme
 // and host and the request's size within the attempt's edge and limits.
+// The request it answers carries the frame's call_id and ask_no as they
+// came: the post's own id and the guarded call's number.
 func attachedAdmitted(b *bound, f runnerwire.Frame) (network.AttachedRequest, string) {
 	now := time.Now().UnixMilli()
 	u := network.ParseURI(f.URL)
@@ -181,8 +183,8 @@ func attachedAdmitted(b *bound, f runnerwire.Frame) (network.AttachedRequest, st
 	if u.Host != nil {
 		host = unbracket(*u.Host)
 	}
-	r := network.AttachedRequest{CallID: f.CallID, Connection: f.Connection, Method: f.Method, URL: f.URL,
-		Headers: f.Headers, Body: f.Body, Purpose: f.Purpose}
+	r := network.AttachedRequest{CallID: f.CallID, AskNo: f.AskNo, Connection: f.Connection, Method: f.Method,
+		URL: f.URL, Headers: f.Headers, Body: f.Body, Purpose: f.Purpose}
 	switch {
 	case uint64(now) >= b.deadline:
 		return r, "timeout"
@@ -572,11 +574,15 @@ func (s *relayState) rate(ctx context.Context, b *bound) bool {
 	return false
 }
 
-// decided asks CYFR for the request's pin again, as the runner asked it:
-// only a pin naming the request's own scheme, host and port is connected
-// to, and anything else ends the fetch naming why.
+// decided asks CYFR for the request's pin again, as the runner asked it,
+// under the number of the pin it holds and as its recheck, the decision
+// that spends that number: only a pin naming the request's own scheme,
+// host and port is connected to, and anything else ends the fetch naming
+// why. A recheck whose answer was lost is asked once more, as egress_pin's
+// class says; its number spent by then, it is answered spent and the
+// fetch ends pin_spent.
 func (s *relayState) decided(ctx context.Context, b *bound, req pinnedRequest) (pinned.Pin, string) {
-	args, ok := pinned.RequestArgs(req.url, req.purpose, req.from)
+	args, ok := pinned.RequestArgs(req.url, req.purpose, req.from, req.pin.AskNo, true)
 	if !ok {
 		return pinned.Pin{}, runnerwire.PinCode("malformed")
 	}

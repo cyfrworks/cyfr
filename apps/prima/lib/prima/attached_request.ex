@@ -15,7 +15,11 @@ defmodule Prima.AttachedRequest do
     * `call_id` — the runner's name for this fetch: 16 bytes as unpadded
       base64url, 22 characters, in that canonical spelling
       (`valid_call_id?/1`). Every answer frame is sealed for it, and the
-      runner opens only frames bound to the call id it chose.
+      runner opens only frames bound to the call id it chose. It is fresh
+      on every post, a repeat after a question included.
+    * `ask_no` — the request's number, a guarded call's
+      (`Prima.HostAPI.valid_ask_no?/1`): the same on its repeat after a
+      question, where `call_id` is fresh.
     * `connection` — the name of the need the request is made on, in the
       need-name grammar of `Prima.Manifest.Needs`. Whether the node
       declares it is CYFR's check, against the attempt's authority.
@@ -42,14 +46,15 @@ defmodule Prima.AttachedRequest do
   `read/1` holds `args` to that; `to_args/1` writes them back.
   """
 
-  @enforce_keys [:call_id, :connection, :method, :url, :headers, :purpose]
-  defstruct [:call_id, :connection, :method, :url, :headers, :purpose, body: ""]
+  @enforce_keys [:call_id, :ask_no, :connection, :method, :url, :headers, :purpose]
+  defstruct [:call_id, :ask_no, :connection, :method, :url, :headers, :purpose, body: ""]
 
   @type header :: {String.t(), String.t()}
   @type purpose :: :fetch | :stream
 
   @type t :: %__MODULE__{
           call_id: String.t(),
+          ask_no: pos_integer(),
           connection: String.t(),
           method: String.t(),
           url: String.t(),
@@ -75,7 +80,7 @@ defmodule Prima.AttachedRequest do
           | {:missing_field, String.t()}
           | {:invalid_field, String.t()}
 
-  @required ~w(call_id connection method url headers purpose)
+  @required ~w(call_id ask_no connection method url headers purpose)
   @optional ~w(body body_encoding)
   @purposes %{"fetch" => :fetch, "stream" => :stream}
   @connection ~r/\A[a-z][a-z0-9_-]{0,31}\z/
@@ -142,6 +147,7 @@ defmodule Prima.AttachedRequest do
   def read(args) when is_map(args) and not is_struct(args) do
     with :ok <- members(args),
          {:ok, call_id} <- member(args, "call_id", &valid_call_id?/1),
+         {:ok, ask_no} <- member(args, "ask_no", &Prima.HostAPI.valid_ask_no?/1),
          {:ok, connection} <- member(args, "connection", &connection?/1),
          {:ok, method} <- member(args, "method", &(&1 in Prima.Destination.methods())),
          {:ok, url} <- member(args, "url", &url?/1),
@@ -151,6 +157,7 @@ defmodule Prima.AttachedRequest do
       {:ok,
        %__MODULE__{
          call_id: call_id,
+         ask_no: ask_no,
          connection: connection,
          method: method,
          url: url,
@@ -168,6 +175,7 @@ defmodule Prima.AttachedRequest do
   def to_args(%__MODULE__{} = request) do
     args = %{
       "call_id" => request.call_id,
+      "ask_no" => request.ask_no,
       "connection" => request.connection,
       "method" => request.method,
       "url" => request.url,

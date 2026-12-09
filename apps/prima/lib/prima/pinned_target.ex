@@ -11,8 +11,9 @@ defmodule Prima.PinnedTarget do
 
   ## The request
 
-  `egress_pin`'s `args` are `url`, `purpose` and, for a redirect only,
-  `from` (`request_args/3`, `read_request/1`):
+  `egress_pin`'s `args` are `url`, `purpose`, `ask_no`, for a redirect
+  only `from`, and for the keeper's recheck `recheck`
+  (`request_args/4`, `read_request/1`):
 
     * `url` — an `http` or `https` URL with a host (`Prima.Network.parse_url/1`);
     * `purpose` — `fetch` for a request answered whole, `stream` for one
@@ -22,7 +23,15 @@ defmodule Prima.PinnedTarget do
       so its egress decision is recorded as its own kind, is CYFR's alone,
       and an `egress_pin` naming it is refused `malformed`;
     * `from` — the `id` of the pin the redirecting answer came from, and
-      only for a `redirect`.
+      only for a `redirect`;
+    * `ask_no` — the request's number, a guarded call's
+      (`Prima.HostAPI.valid_ask_no?/1`): the same on every decision of the
+      request, its retries, its repeat after a question and the keeper's
+      recheck;
+    * `recheck` — `true`, and only on the keeper's recheck of a request
+      whose pin it holds, made under that pin's `ask_no` before it
+      connects: the decision that spends the number. Absent on every other
+      ask.
 
   ## The answer
 
@@ -38,7 +47,9 @@ defmodule Prima.PinnedTarget do
     * `host` — the URL's host, kept for SNI, the certificate and the Host
       header: a hostname, or an IPv6 literal in brackets;
     * `expires_at` — Unix milliseconds after which the engine pins again
-      rather than reuse the address.
+      rather than reuse the address;
+    * `ask_no` — the number of the request the pin was granted for, which
+      the keeper's recheck names.
 
   ## Refusals
 
@@ -49,12 +60,14 @@ defmodule Prima.PinnedTarget do
   before any policy),
   `resolution` (the name resolves to no address), `redirect_credentials`
   (a redirect hop that would carry the request's credentials to another
-  origin than the pin it came from) and `malformed` (the args do not
-  read).
+  origin than the pin it came from), `malformed` (the args do not
+  read), and the guarded call's refusals by its number, each answered
+  with the request's `ask_no` beside it (`t:Prima.HostAPI.line_refusal/0`):
+  `asked`, `line_denied`, `spent` and `call_mismatch`.
   """
 
   @enforce_keys [:id, :ip, :family, :scheme, :port, :host, :expires_at]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [:ask_no]
 
   @typedoc """
   Why the next request is made: whole, streamed, a redirect's next hop, or
@@ -64,10 +77,22 @@ defmodule Prima.PinnedTarget do
 
   @typedoc "A pin `egress_pin` refuses, as its error answer names it."
   @type refusal ::
-          :domain | :denied | :metadata | :resolution | :redirect_credentials | :malformed
+          :domain
+          | :denied
+          | :metadata
+          | :resolution
+          | :redirect_credentials
+          | :malformed
+          | Prima.HostAPI.line_refusal()
 
   @typedoc "An `egress_pin` request's args, read."
-  @type request :: %{url: String.t(), purpose: purpose(), from: String.t() | nil}
+  @type request :: %{
+          url: String.t(),
+          purpose: purpose(),
+          from: String.t() | nil,
+          ask_no: pos_integer(),
+          recheck: boolean()
+        }
 
   @type t :: %__MODULE__{
           id: String.t(),
@@ -76,12 +101,24 @@ defmodule Prima.PinnedTarget do
           scheme: String.t(),
           port: 1..65_535,
           host: String.t(),
-          expires_at: non_neg_integer()
+          expires_at: non_neg_integer(),
+          ask_no: pos_integer()
         }
 
   @purposes [:fetch, :stream, :redirect]
-  @refusals [:domain, :denied, :metadata, :resolution, :redirect_credentials, :malformed]
-  @members ~w(id ip family scheme port host expires_at)
+  @refusals [
+    :domain,
+    :denied,
+    :metadata,
+    :resolution,
+    :redirect_credentials,
+    :malformed,
+    :asked,
+    :line_denied,
+    :spent,
+    :call_mismatch
+  ]
+  @members ~w(id ip family scheme port host expires_at ask_no)
 
   @id ~r/\A[A-Za-z0-9_-]{1,128}\z/
   @label "[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
@@ -103,15 +140,18 @@ defmodule Prima.PinnedTarget do
   def valid_id?(_id), do: false
 
   @doc """
-  The args of an `egress_pin` request for `url` with `purpose`, naming the
-  pin `from` for a redirect and for nothing else, or `:error` for a
-  request `read_request/1` would refuse.
+  The args of an `egress_pin` request for `url` with `purpose` under the
+  number `ask_no`, naming the pin `opts[:from]` for a redirect and for
+  nothing else, and carrying `recheck` when `opts[:recheck]` is true; or
+  `:error` for a request `read_request/1` would refuse.
   """
-  @spec request_args(String.t(), purpose(), String.t() | nil) ::
-          {:ok, %{String.t() => String.t()}} | :error
-  def request_args(url, purpose, from \\ nil) do
-    args = %{"url" => url, "purpose" => to_string(purpose)}
-    args = if from == nil, do: args, else: Map.put(args, "from", from)
+  @spec request_args(String.t(), purpose(), pos_integer(), [
+          {:from, String.t()} | {:recheck, boolean()}
+        ]) :: {:ok, %{String.t() => String.t() | pos_integer() | true}} | :error
+  def request_args(url, purpose, ask_no, opts \\ []) do
+    args = %{"url" => url, "purpose" => to_string(purpose), "ask_no" => ask_no}
+    args = if opts[:from] == nil, do: args, else: Map.put(args, "from", opts[:from])
+    args = if opts[:recheck] == true, do: Map.put(args, "recheck", true), else: args
 
     case read_request(args) do
       {:ok, _request} -> {:ok, args}
@@ -120,17 +160,20 @@ defmodule Prima.PinnedTarget do
   end
 
   @doc """
-  The request an `egress_pin` call's `args` spell: exactly `url` and
-  `purpose`, and `from` for a `redirect`, each as the module doc says.
-  Anything else is `{:error, :malformed}`.
+  The request an `egress_pin` call's `args` spell: exactly `url`,
+  `purpose` and `ask_no`, `from` for a `redirect`, and `recheck` as `true`
+  where it is present, each as the module doc says. Anything else is
+  `{:error, :malformed}`.
   """
   @spec read_request(term()) :: {:ok, request()} | {:error, :malformed}
-  def read_request(%{"url" => url, "purpose" => purpose} = args)
+  def read_request(%{"url" => url, "purpose" => purpose, "ask_no" => ask_no} = args)
       when is_binary(url) and is_binary(purpose) and not is_struct(args) do
-    with {:ok, purpose} <- read_purpose(purpose),
-         {:ok, from} <- read_from(purpose, args),
+    with {:ok, recheck} <- read_recheck(args),
+         true <- Prima.HostAPI.valid_ask_no?(ask_no),
+         {:ok, purpose} <- read_purpose(purpose),
+         {:ok, from} <- read_from(purpose, Map.drop(args, ["ask_no", "recheck"])),
          {:ok, _uri} <- Prima.Network.parse_url(url) do
-      {:ok, %{url: url, purpose: purpose, from: from}}
+      {:ok, %{url: url, purpose: purpose, from: from, ask_no: ask_no, recheck: recheck}}
     else
       _ -> {:error, :malformed}
     end
@@ -145,6 +188,10 @@ defmodule Prima.PinnedTarget do
     end
   end
 
+  # `recheck` is present only as `true`, on the keeper's recheck.
+  defp read_recheck(%{"recheck" => true}), do: {:ok, true}
+  defp read_recheck(args), do: if(Map.has_key?(args, "recheck"), do: :error, else: {:ok, false})
+
   defp read_from(:redirect, %{"from" => from} = args) when map_size(args) == 3,
     do: if(valid_id?(from), do: {:ok, from}, else: :error)
 
@@ -158,14 +205,14 @@ defmodule Prima.PinnedTarget do
   an id, an IP literal that parses with no sign in it and a family, an
   integer, that matches it, an
   `http` or `https` scheme, a port of 1 to 65535, a hostname or bracketed
-  IPv6 literal, and an expiry of 0 to 2^53 − 1.
+  IPv6 literal, an expiry of 0 to 2^53 − 1 and a request's number.
   """
   @spec valid?(term()) :: boolean()
   def valid?(%__MODULE__{} = pin) do
     valid_id?(pin.id) and is_integer(pin.family) and family_of(pin.ip) == {:ok, pin.family} and
       pin.scheme in ["http", "https"] and is_integer(pin.port) and pin.port in 1..65_535 and
       valid_host?(pin.host) and is_integer(pin.expires_at) and
-      pin.expires_at in 0..@max_integer
+      pin.expires_at in 0..@max_integer and Prima.HostAPI.valid_ask_no?(pin.ask_no)
   end
 
   def valid?(_pin), do: false

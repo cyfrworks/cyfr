@@ -26,10 +26,11 @@ defmodule Prima.PinnedTargetTest do
     scheme: "https",
     port: 443,
     host: "api.example.test",
-    expires_at: 1_789_305_279_602
+    expires_at: 1_789_305_279_602,
+    ask_no: 3
   }
 
-  test "a valid pin writes to its seven members and reads back to itself" do
+  test "a valid pin writes to its eight members and reads back to itself" do
     for pin <- [
           @pin,
           %{
@@ -43,11 +44,12 @@ defmodule Prima.PinnedTargetTest do
           %{@pin | ip: "::ffff:203.0.113.10", family: 6},
           %{@pin | host: "API.Example.test.", port: 1},
           %{@pin | host: "203.0.113.10", port: 65_535, expires_at: 0},
-          %{@pin | host: "svc_internal", id: String.duplicate("A", 128)}
+          %{@pin | host: "svc_internal", id: String.duplicate("A", 128)},
+          %{@pin | ask_no: 9_007_199_254_740_991}
         ] do
       assert PinnedTarget.valid?(pin), Prima.LoggerContext.shape(pin)
       wire = PinnedTarget.to_wire(pin)
-      assert Enum.sort(Map.keys(wire)) == ~w(expires_at family host id ip port scheme)
+      assert Enum.sort(Map.keys(wire)) == ~w(ask_no expires_at family host id ip port scheme)
       assert {:ok, ^pin} = PinnedTarget.read(wire |> Jason.encode!() |> Jason.decode!())
     end
   end
@@ -86,7 +88,13 @@ defmodule Prima.PinnedTargetTest do
           %{@pin | host: "["},
           %{@pin | expires_at: -1},
           %{@pin | expires_at: 9_007_199_254_740_992},
-          %{@pin | expires_at: 1.0}
+          %{@pin | expires_at: 1.0},
+          %{@pin | ask_no: nil},
+          %{@pin | ask_no: 0},
+          %{@pin | ask_no: -3},
+          %{@pin | ask_no: 9_007_199_254_740_992},
+          %{@pin | ask_no: "3"},
+          %{@pin | ask_no: 3.0}
         ] do
       refute PinnedTarget.valid?(bad), Prima.LoggerContext.shape(bad)
       assert_raise ArgumentError, fn -> PinnedTarget.to_wire(bad) end
@@ -96,6 +104,7 @@ defmodule Prima.PinnedTargetTest do
     end
 
     assert :error = PinnedTarget.read(Map.delete(wire, "expires_at"))
+    assert :error = PinnedTarget.read(Map.delete(wire, "ask_no"))
     assert :error = PinnedTarget.read(Map.put(wire, "resolved_from", "dns"))
 
     assert :error =
@@ -126,50 +135,106 @@ defmodule Prima.PinnedTargetTest do
     end
   end
 
-  test "a request is a URL with a host and a purpose, and a redirect names its pin" do
-    assert {:ok, args} = PinnedTarget.request_args("https://api.example.test/x?y=1", :fetch)
-    assert args == %{"url" => "https://api.example.test/x?y=1", "purpose" => "fetch"}
+  test "a request is a URL with a host, a purpose and its number, and a redirect names its pin" do
+    assert {:ok, args} = PinnedTarget.request_args("https://api.example.test/x?y=1", :fetch, 3)
 
-    assert {:ok, %{url: "https://api.example.test/x?y=1", purpose: :fetch, from: nil}} =
+    assert args == %{
+             "url" => "https://api.example.test/x?y=1",
+             "purpose" => "fetch",
+             "ask_no" => 3
+           }
+
+    assert {:ok,
+            %{
+              url: "https://api.example.test/x?y=1",
+              purpose: :fetch,
+              from: nil,
+              ask_no: 3,
+              recheck: false
+            }} =
              PinnedTarget.read_request(args)
 
-    assert {:ok, %{purpose: :stream, from: nil}} =
+    assert {:ok, %{purpose: :stream, from: nil, ask_no: 4}} =
              PinnedTarget.read_request(%{
                "url" => "http://[2001:db8::20]:8080/",
-               "purpose" => "stream"
+               "purpose" => "stream",
+               "ask_no" => 4
              })
 
     assert {:ok, redirect} =
-             PinnedTarget.request_args("https://api.example.test/2", :redirect, "pin_Vx1")
+             PinnedTarget.request_args("https://api.example.test/2", :redirect, 5,
+               from: "pin_Vx1"
+             )
 
-    assert {:ok, %{purpose: :redirect, from: "pin_Vx1"}} = PinnedTarget.read_request(redirect)
+    assert {:ok, %{purpose: :redirect, from: "pin_Vx1", ask_no: 5}} =
+             PinnedTarget.read_request(redirect)
+
+    url = "https://api.example.test/"
 
     for bad <- [
-          %{"url" => "ftp://api.example.test/", "purpose" => "fetch"},
-          %{"url" => "https:///x", "purpose" => "fetch"},
-          %{"url" => "//api.example.test/", "purpose" => "fetch"},
-          %{"url" => "https://api.example.test/", "purpose" => "resolve"},
-          %{"url" => "https://api.example.test/", "purpose" => :fetch},
-          %{"url" => "https://api.example.test/", "purpose" => "redirect"},
-          %{"url" => "https://api.example.test/", "purpose" => "redirect", "from" => "not a pin"},
-          %{"url" => "https://api.example.test/", "purpose" => "fetch", "from" => "pin_Vx1"},
-          %{"url" => "https://api.example.test/", "purpose" => "fetch", "extra" => 1},
-          %{"url" => "https://api.example.test/"},
-          %{"purpose" => "fetch"},
+          %{"url" => "ftp://api.example.test/", "purpose" => "fetch", "ask_no" => 3},
+          %{"url" => "https:///x", "purpose" => "fetch", "ask_no" => 3},
+          %{"url" => "//api.example.test/", "purpose" => "fetch", "ask_no" => 3},
+          %{"url" => url, "purpose" => "resolve", "ask_no" => 3},
+          %{"url" => url, "purpose" => :fetch, "ask_no" => 3},
+          %{"url" => url, "purpose" => "redirect", "ask_no" => 3},
+          %{"url" => url, "purpose" => "redirect", "from" => "not a pin", "ask_no" => 3},
+          %{"url" => url, "purpose" => "fetch", "from" => "pin_Vx1", "ask_no" => 3},
+          %{"url" => url, "purpose" => "fetch", "extra" => 1, "ask_no" => 3},
+          %{"url" => url, "purpose" => "fetch"},
+          %{"url" => url, "purpose" => "fetch", "ask_no" => 0},
+          %{"url" => url, "purpose" => "fetch", "ask_no" => 9_007_199_254_740_992},
+          %{"url" => url, "purpose" => "fetch", "ask_no" => "3"},
+          %{"url" => url, "purpose" => "fetch", "ask_no" => 3, "recheck" => false},
+          %{"url" => url, "purpose" => "fetch", "ask_no" => 3, "recheck" => "true"},
+          %{"url" => url, "ask_no" => 3},
+          %{"purpose" => "fetch", "ask_no" => 3},
           ["https://api.example.test/", "fetch"],
           nil
         ] do
       assert {:error, :malformed} = PinnedTarget.read_request(bad), Prima.LoggerContext.shape(bad)
     end
 
-    assert :error = PinnedTarget.request_args("https://api.example.test/", :fetch, "pin_Vx1")
-    assert :error = PinnedTarget.request_args("https://api.example.test/", :redirect)
-    assert :error = PinnedTarget.request_args("file:///etc/passwd", :fetch)
+    assert :error = PinnedTarget.request_args(url, :fetch, 3, from: "pin_Vx1")
+    assert :error = PinnedTarget.request_args(url, :redirect, 3)
+    assert :error = PinnedTarget.request_args("file:///etc/passwd", :fetch, 3)
+    assert :error = PinnedTarget.request_args(url, :fetch, 0)
+  end
+
+  test "the keeper's recheck names the number of the pin it holds, with recheck true" do
+    assert {:ok, args} =
+             PinnedTarget.request_args("https://wttr.in/Paris?format=j1", :fetch, 3,
+               recheck: true
+             )
+
+    assert args == %{
+             "url" => "https://wttr.in/Paris?format=j1",
+             "purpose" => "fetch",
+             "ask_no" => 3,
+             "recheck" => true
+           }
+
+    assert {:ok, %{ask_no: 3, recheck: true}} = PinnedTarget.read_request(args)
+
+    assert {:ok, %{from: "pin_Vx1", recheck: true}} =
+             PinnedTarget.read_request(%{
+               "url" => "https://wttr.in/",
+               "purpose" => "redirect",
+               "from" => "pin_Vx1",
+               "ask_no" => 4,
+               "recheck" => true
+             })
+
+    assert {:ok, %{"ask_no" => 3} = plain} =
+             PinnedTarget.request_args("https://wttr.in/", :fetch, 3, recheck: false)
+
+    refute Map.has_key?(plain, "recheck")
   end
 
   test "the refusals and purposes are the wire's names, and a pin expires after its instant" do
     assert PinnedTarget.refusals() ==
-             [:domain, :denied, :metadata, :resolution, :redirect_credentials, :malformed]
+             [:domain, :denied, :metadata, :resolution, :redirect_credentials, :malformed] ++
+               [:asked, :line_denied, :spent, :call_mismatch]
 
     assert PinnedTarget.purposes() == [:fetch, :stream, :redirect]
     refute PinnedTarget.expired?(@pin, @pin.expires_at)

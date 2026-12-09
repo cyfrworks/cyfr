@@ -227,6 +227,7 @@ func TestEveryAttachedRequestIsWrittenAsPrimaWritesIt(t *testing.T) {
 		wiretest.Decode(t, raw, &c, []string{"why", "request", "args"})
 		var r struct {
 			CallID     string      `json:"call_id"`
+			AskNo      uint64      `json:"ask_no"`
 			Connection string      `json:"connection"`
 			Method     string      `json:"method"`
 			URL        string      `json:"url"`
@@ -234,9 +235,9 @@ func TestEveryAttachedRequestIsWrittenAsPrimaWritesIt(t *testing.T) {
 			Body       string      `json:"body_b64"`
 			Purpose    string      `json:"purpose"`
 		}
-		wiretest.Decode(t, c.Request, &r, []string{"call_id", "connection", "method", "url", "headers", "body_b64", "purpose"})
+		wiretest.Decode(t, c.Request, &r, []string{"call_id", "ask_no", "connection", "method", "url", "headers", "body_b64", "purpose"})
 		body, _ := base64.StdEncoding.DecodeString(r.Body)
-		req := AttachedRequest{CallID: r.CallID, Connection: r.Connection, Method: r.Method, URL: r.URL,
+		req := AttachedRequest{CallID: r.CallID, AskNo: r.AskNo, Connection: r.Connection, Method: r.Method, URL: r.URL,
 			Headers: r.Headers, Body: body, Purpose: r.Purpose}
 		if got, err := wirejson.Write(req.Args()); err != nil || string(got) != c.Args {
 			t.Errorf("%s: %s, %v; want %s", c.Why, got, err, c.Args)
