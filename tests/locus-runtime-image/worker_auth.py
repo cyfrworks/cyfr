@@ -418,8 +418,12 @@ def first_member(text):
 # ---------------------------------------------------------------------------
 
 PIN_PURPOSES = ("fetch", "stream", "redirect")
-PIN_REFUSALS = ("domain", "denied", "metadata", "resolution", "redirect_credentials", "malformed")
-PIN_MEMBERS = {"id", "ip", "family", "scheme", "port", "host", "expires_at"}
+# The refusals a guarded call's number names (its `ask_no` beside the
+# name): its line open, its line denied, its number spent, its number bound
+# to another request.
+GUARDED_REFUSALS = ("asked", "line_denied", "spent", "call_mismatch")
+PIN_REFUSALS = ("domain", "denied", "metadata", "resolution", "redirect_credentials", "malformed", *GUARDED_REFUSALS)
+PIN_MEMBERS = {"id", "ip", "family", "scheme", "port", "host", "expires_at", "ask_no"}
 PIN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
 HOSTNAME = re.compile(r"(?=.{1,253}\Z)" + _LABEL + r"(?:\." + _LABEL + r")*\.?")
@@ -453,23 +457,39 @@ def parse_url(url):
     return scheme, host, port
 
 
+def ask_number(value):
+    """Whether `value` is a guarded call's number: an integer of 1 to
+    2^53 - 1."""
+    return _count(value) and 1 <= value <= MAX_INTEGER
+
+
 def read_pin_request(args):
-    """An `egress_pin` call's args, read: `(url, purpose, from)` for exactly
-    `url` and `purpose`, and `from` (a pin id) for a `redirect` alone; None
-    for anything else, which is `malformed`."""
+    """An `egress_pin` call's args, read: `(url, purpose, from, ask_no,
+    recheck)` for exactly `url`, `purpose` and `ask_no`, `from` (a pin id)
+    for a `redirect` alone, and `recheck`, `true`, where it is present (the
+    keeper's recheck of a request whose pin it holds), the URL carrying no
+    user information (an `@` alone is none); None for anything else, which
+    is `malformed`."""
     if not isinstance(args, dict):
         return None
-    url, purpose = args.get("url"), args.get("purpose")
-    if purpose not in PIN_PURPOSES or parse_url(url) is None:
+    url, purpose, ask_no = args.get("url"), args.get("purpose"), args.get("ask_no")
+    if purpose not in PIN_PURPOSES or parse_url(url) is None or not ask_number(ask_no):
         return None
+    parts = urllib.parse.urlsplit(url)
+    if parts.username or parts.password is not None:
+        return None
+    recheck = "recheck" in args
+    if recheck and args["recheck"] is not True:
+        return None
+    members = {"url", "purpose", "ask_no"} | ({"recheck"} if recheck else set())
     if purpose == "redirect":
         from_ = args.get("from")
-        if set(args) != {"url", "purpose", "from"} or not isinstance(from_, str) or not PIN_ID.fullmatch(from_):
+        if set(args) != members | {"from"} or not isinstance(from_, str) or not PIN_ID.fullmatch(from_):
             return None
-        return url, purpose, from_
-    if set(args) != {"url", "purpose"}:
+        return url, purpose, from_, ask_no, recheck
+    if set(args) != members:
         return None
-    return url, purpose, None
+    return url, purpose, None, ask_no, recheck
 
 
 def _pin_host(host):
@@ -484,10 +504,11 @@ def _pin_host(host):
 
 
 def read_pin(wire):
-    """The pin a JSON answer's `ok` spells, or None: exactly its seven
+    """The pin a JSON answer's `ok` spells, or None: exactly its eight
     members, an id, an IP literal whose family is `family`, an `http` or
     `https` scheme, a port of 1 to 65535, a hostname or bracketed IPv6
-    literal and an expiry of 0 to 2^53 - 1."""
+    literal, an expiry of 0 to 2^53 - 1 and the number of the request it
+    was granted for."""
     if not isinstance(wire, dict) or set(wire) != PIN_MEMBERS:
         return None
     try:
@@ -507,6 +528,7 @@ def read_pin(wire):
         or not _pin_host(wire["host"])
         or not _count(expires_at)
         or expires_at > MAX_INTEGER
+        or not ask_number(wire["ask_no"])
     ):
         return None
     return wire
@@ -1132,12 +1154,35 @@ def check_host_api(path, primitives):
             assert pin is not None, f"{what}: the answer is a pinned target"
             scheme, host, port = parse_url(args["url"])
             assert (pin["scheme"], pin["host"], pin["port"]) == (scheme, host, port), f"{what}: the pin names the URL's origin"
+            assert pin["ask_no"] == args["ask_no"], f"{what}: the pin names the request's number"
         else:
             assert answer[1] in PIN_REFUSALS and answer[1] == case["name"], f"{what}: refused by its name"
     # The pin cases run under an edge allowing every host, so a host
-    # outside the domains is an egress policy case's (`domain`, below).
+    # outside the domains is an egress policy case's (`domain`, below); a
+    # number's refusals are the guarded cases' (below).
     names = {case["name"] for case in v["egress_pin_cases"]}
-    assert {"fetch", "stream", "redirect"} | set(PIN_REFUSALS) - {"malformed", "domain"} <= names, "host_api: every pin case"
+    assert {"fetch", "stream", "redirect"} | set(PIN_REFUSALS) - {"malformed", "domain", *GUARDED_REFUSALS} <= names, \
+        "host_api: every pin case"
+    assert v["pin_refusal_names"] == list(PIN_REFUSALS), "host_api: the pin refusals"
+
+    for case in v["pin_requests"]:
+        read = read_pin_request(case["args"]) is not None
+        assert read == case["read"], f"host_api pin request {case['why']}: read {read}"
+    # A pin is read with its number, and refused without one: the refusals
+    # that differ from the read pin in their ask_no alone, compared as JSON
+    # text, where 4.0 is not 4.
+    def without_number(p):
+        return json.dumps({k: x for k, x in p.items() if k != "ask_no"}, sort_keys=True)
+
+    pin = v["pin_answer_refusals"]["pin"]
+    assert read_pin(pin) is not None, "host_api pin answer: the pin reads"
+    numbers = [case for case in v["pin_answer_refusals"]["refusals"]
+               if without_number(case["pin"]) == without_number(pin)]
+    assert numbers, "host_api pin answer: refusals of a number"
+    for case in numbers:
+        assert read_pin(case["pin"]) is None, f"host_api pin answer {case['why']}: refused"
+
+    check_guarded_pins(v["guarded_cases"]["pin"], reproduce)
 
     # The egress policy's cases, in the order one attempt makes them: each
     # call reproduced as a pin case is, and each answer derived from its
@@ -1239,11 +1284,13 @@ def check_host_api(path, primitives):
     assert first["body"] == second["body"] and first["fields"]["nonce"] != second["fields"]["nonce"], "host_api retry: one body, fresh nonces"
 
     # A child's connection crosses as an optional member of its args: absent
-    # for the edge's default, else the account's name. A key names one child
-    # and the connection it was admitted with, so a repeat naming another is
-    # refused invalid_request.
+    # for the edge's default, else the name of one of the person's vault
+    # entries; a name that is none of theirs is refused. A key names one
+    # child and the connection it was admitted with, so a repeat naming
+    # another is refused invalid_request.
     cases = {case["name"]: case for case in v["connection_cases"]}
-    assert [case["name"] for case in v["connection_cases"]] == ["omitted", "named", "reused"], "host_api connection: the cases, in order"
+    assert [case["name"] for case in v["connection_cases"]] == ["omitted", "named", "entry", "reused"], \
+        "host_api connection: the cases, in order"
     args = {}
     for name, case in cases.items():
         what = f"host_api connection {name}"
@@ -1256,6 +1303,9 @@ def check_host_api(path, primitives):
     assert read_answer(cases["omitted"]["answer"])[0] == "ok", "host_api connection omitted: admitted"
     assert args["named"]["connection"] == args["reused"]["connection"] == "Work", "host_api connection: the account"
     assert args["named"]["child_key"] != args["omitted"]["child_key"], "host_api connection named: a key of its own"
+    assert args["entry"]["child_key"] not in (args["omitted"]["child_key"], args["named"]["child_key"]), \
+        "host_api connection entry: a key of its own"
+    assert read_answer(cases["entry"]["answer"])[0] == "ok", "host_api connection entry: admitted"
     assert {k: x for k, x in args["reused"].items() if k != "connection"} == args["omitted"], "host_api connection reused: omitted's call naming an account"
     named = read_answer(cases["named"]["answer"])
     assert named[:2] == ("error", "guest_error") and named[2]["type"] == "connection_not_granted", "host_api connection named: refused connection_not_granted"
@@ -1267,10 +1317,10 @@ def check_host_api(path, primitives):
     return True
 
 
-QUESTION_CASES = ["opened", "keyed_replay", "changed", "paced", "paced_admitted", "unattended",
+QUESTION_CASES = ["opened", "keyed_replay", "changed", "paced", "paced_admitted", "unwatched",
                   "invalid", "wait_timed_out", "allowed", "denied", "unavailable"]
 QUESTION_ANSWERS = {"allowed", "denied"}
-QUESTION_UNANSWERED = {"unattended", "invalid", "unavailable"}
+QUESTION_UNANSWERED = {"invalid", "unavailable"}
 
 
 def request_digest(action, summary, operation):
@@ -1292,8 +1342,10 @@ def question_answer(wire):
 
 def check_question_cases(v, reproduce):
     """host_api.json's question_cases: an ask's calls in the order one
-    attempt makes them, each answered a success of its shape, and the
-    request digests the host keys a retry by."""
+    attempt makes them, each answered a success of its shape but an
+    unwatched run's ask no standing answer covers, which is answered
+    `asked` naming its number as any guarded call is, and the request
+    digests the host keys a retry by."""
     qc = v["question_cases"]
     for vec in qc["request_digests"]:
         assert request_digest(vec["action"], vec["summary"], vec["operation"]) == vec["digest"], "host_api question digest"
@@ -1303,9 +1355,13 @@ def check_question_cases(v, reproduce):
     for name, case in cases.items():
         what = f"host_api question {name}"
         args = reproduce(case, what, case["callback"])
+        assert isinstance(args["ask_no"], int) and args["ask_no"] > 0, f"{what}: an ask number"
+        if name == "unwatched":
+            assert case["callback"] == "question_ask", f"{what}: an ask"
+            assert read_answer(case["answer"]) == ("error", "asked", {"ask_no": args["ask_no"]}), f"{what}: asked"
+            continue
         kind, value = read_answer(case["answer"])[:2]
         assert kind == "ok" and isinstance(value, dict) and len(value) == 1, f"{what}: one success"
-        assert isinstance(args["ask_no"], int) and args["ask_no"] > 0, f"{what}: an ask number"
         if case["callback"] == "question_ask":
             assert sorted(args) == ["action", "ask_no", "operation", "summary"], f"{what}: the ask's args"
             assert set(value) <= {"answer", "pending", "retry_after_ms"}, f"{what}: an ask's answer"
@@ -1326,17 +1382,50 @@ def check_question_cases(v, reproduce):
     assert played["changed"][2] == {"answer": {"none": "invalid"}}, "host_api question changed: invalid"
     assert played["paced_admitted"][0]["body"] == played["paced"][0]["body"], "host_api question: a paced ask is sent again as it was"
     finals = {json.dumps(value["answer"], sort_keys=True) for _case, _args, value in played.values() if "answer" in value}
-    assert finals == {json.dumps(a, sort_keys=True) for a in ["allowed", "denied", {"none": "unattended"}, {"none": "invalid"}, {"none": "unavailable"}]}, "host_api question: every final answer"
+    assert finals == {json.dumps(a, sort_keys=True) for a in ["allowed", "denied", {"none": "invalid"}, {"none": "unavailable"}]}, "host_api question: every final answer"
     assert v["retries"]["question_ask"] == "keyed" and v["retries"]["question_wait"] == "idempotent", "host_api question: retry classes"
+
+
+def check_guarded_pins(rows, reproduce):
+    """The guarded `egress_pin` rows, a request's life under its number:
+    each reproduces as a call; each `egress_pin` reads as a request, and is
+    answered the pin, naming the request's number, or a refusal naming that
+    number; each recheck (`recheck`, `true`) is an answered request again,
+    its stable members and number the pin's, and a recheck once more, its
+    number spent, is answered `spent`."""
+    granted, rechecks = {}, []
+    for row in rows:
+        what = f"host_api guarded pin {row['name']}"
+        args = reproduce(row, what, row["callback"])
+        assert ask_number(args.get("ask_no")), f"{what}: a number"
+        if row["callback"] != "egress_pin":
+            continue
+        request = read_pin_request(args)
+        assert request is not None, f"{what}: the args read"
+        stable = {k: x for k, x in args.items() if k != "recheck"}
+        answer = read_answer(row["answer"])
+        if answer[0] == "ok":
+            pin = read_pin(answer[1])
+            assert pin is not None and pin["ask_no"] == args["ask_no"], f"{what}: the pin names the request's number"
+        else:
+            assert answer[1] in GUARDED_REFUSALS and answer[2] == {"ask_no": args["ask_no"]}, \
+                f"{what}: a refusal naming the request's number"
+        if request[4]:
+            assert granted.get(args["ask_no"]) == stable, f"{what}: the recheck of a request answered its pin"
+            rechecks.append(answer[0] if answer[0] == "ok" else answer[1])
+        elif answer[0] == "ok":
+            granted[args["ask_no"]] = stable
+    assert rechecks == ["ok", "spent"], f"host_api guarded pin: a recheck pinned, then spent ({rechecks})"
 
 
 def check_attached_call(call, args, root, reserved):
     """An attached request carries no single answer: admitted, it is
-    answered with frames. Its refusals are sealed guest errors naming its
-    call id."""
+    answered with frames. Its refusals are sealed: guest errors naming its
+    call id, or its line asked or denied, naming its number and call id."""
     what = "host_api attached_fetch"
     assert "answer" not in call, f"{what}: no single answer"
     assert valid_call_id(args.get("call_id")), f"{what}: its call id"
+    assert ask_number(args.get("ask_no")), f"{what}: its number"
     assert all(attached_header_refusal(name, reserved) is None for name, _value in args["headers"]), f"{what}: no refused header"
     assert attached_header_refusal("Proxy-Authorization", reserved) == "credential_header_refused", f"{what}: the roster"
     assert attached_header_refusal("HOST", reserved) == "invalid_request", f"{what}: a framing header"
@@ -1352,8 +1441,12 @@ def check_attached_call(call, args, root, reserved):
         assert sealed == refusal["answer_sealed"], f"{what}: the sealed refusal"
         assert open_call(skey, "answer", fields, sealed) == answer, f"{what}: the sealed refusal opens"
         name, fields_ = read_answer(refusal["answer"])[1:]
-        assert name == "guest_error" and fields_["call_id"] == args["call_id"] == refusal["call_id"], f"{what}: a guest error naming its call id"
-        assert set(fields_) == {"type", "message", "call_id"}, f"{what}: type, message and call id"
+        assert fields_["call_id"] == args["call_id"] == refusal["call_id"], f"{what}: a refusal naming its call id"
+        if name in ("asked", "line_denied"):
+            assert fields_ == {"ask_no": args["ask_no"], "call_id": args["call_id"]}, f"{what}: {name} naming its number"
+        else:
+            assert name == "guest_error" and set(fields_) == {"type", "message", "call_id"}, \
+                f"{what}: a guest error of type, message and call id"
 
 
 def check_frame_cases(cases, root, fields):
