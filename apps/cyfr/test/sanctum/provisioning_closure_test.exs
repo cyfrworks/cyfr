@@ -82,15 +82,6 @@ defmodule Sanctum.ProvisioningClosureTest do
              "#{brain} is not registered"
     end
 
-    # The soul is consented and loads: its whole closure is the local seed.
-    assert {:ok, [_profile]} =
-             Arca.ConsentStorage.profiles(Sanctum.Context.actor(in_athanor), "agent:local.aqua")
-
-    assert {:ok, %Prima.Authority{} = auth} =
-             Opus.authority_for(in_athanor, :default, "agent:local.aqua")
-
-    assert auth.cursor == {:bound, "agent:local.aqua"}
-
     # A second provisioning is a no-op.
     assert {:ok, %{provisioned_at: at}} =
              Provisioning.provision(ctx.instance, athanor, in_athanor)

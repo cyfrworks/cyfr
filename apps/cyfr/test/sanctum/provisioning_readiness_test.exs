@@ -68,9 +68,10 @@ defmodule Sanctum.ProvisioningReadinessTest do
     assert :ok = Provisioning.ready(ctx)
   end
 
-  test "an addressed send to an unready athanor refuses before acceptance" do
+  test "an addressed send to an athanor whose Aqua cannot be seeded refuses before acceptance" do
     # A turn is a person's, sent in their own athanor, unfilled as their
-    # admission's mint leaves it.
+    # admission's mint leaves it, whose Aqua is seeded at its first turn
+    # (`Aqua.Files.Seed`): here another attempt holds the athanor's claim.
     n = System.unique_integer([:positive])
 
     {:ok, user} =
@@ -80,8 +81,16 @@ defmodule Sanctum.ProvisioningReadinessTest do
       })
 
     own = Sanctum.Test.People.athanor!(user)
-    ctx = %{Sanctum.TestContext.local() | user_id: user.id, athanor_id: own.id}
+
+    ctx = %{
+      Sanctum.TestContext.local()
+      | user_id: user.id,
+        athanor_id: own.id,
+        origin: :interactive
+    }
+
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+    _held = held_elsewhere!(own.id)
 
     assert {:error, :not_provisioned} = Aqua.Runner.send_message(ctx, thread.id, "@aqua hello")
 

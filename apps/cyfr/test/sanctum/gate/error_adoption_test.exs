@@ -77,7 +77,8 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # What is wrong with the values offered (an empty field, a cron
     # expression, a reference that does not resolve) and the cap reached.
     "apps/cyfr/lib/opus/schedules/provider.ex" => 3,
-    "apps/cyfr/lib/opus/provider.ex" => 9,
+    # Among them a call from no chain asking for the chain's runs.
+    "apps/cyfr/lib/opus/provider.ex" => 10,
     # An upstream registry's own diagnostics, which are its words and not
     # this vocabulary's, among them a pulled reagent's WIT layer that names
     # an unsafe path and a layer that is not a gzip or tar archive: what the
@@ -157,6 +158,8 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # The resolver module the composition root installs, a literal of
     # `Cyfr.Application`.
     "apps/cyfr/lib/cyfr/instances/resolver.ex" => 1,
+    # The installed port module.
+    "apps/cyfr/lib/opus/packs.ex" => 1,
     # The installed port module.
     "apps/prima/lib/prima/caps.ex" => 1,
     # The provider module whose declaration is malformed.
