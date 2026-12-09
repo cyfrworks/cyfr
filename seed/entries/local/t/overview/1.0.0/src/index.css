@@ -1,0 +1,683 @@
+/* The console's own tokens (apps/cyfr/assets/css/app.css), copied: a
+   canvas page loads nothing from the console. */
+:root {
+  --base: #0f0f1a;
+  --raised: #1a1a2e;
+  --overlay: #252540;
+  --accent: #6366f1;
+  --accent-2: #818cf8;
+  --t1: #e2e8f0;
+  --t2: #94a3b8;
+  --t3: #64748b;
+  --line: #2d2d4a;
+  --rule: #1b1b30;
+  --ok: #22c55e;
+  --bad: #ef4444;
+  --warn: #f59e0b;
+  --info: #3b82f6;
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--t1);
+  background:
+    radial-gradient(900px 600px at 15% 10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%),
+    radial-gradient(700px 500px at 90% 95%, color-mix(in srgb, var(--info) 7%, transparent), transparent 60%),
+    var(--base);
+  background-attachment: fixed;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* The page takes the whole width the canvas has. */
+main {
+  padding: 22px 26px 36px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.heading h1 {
+  margin: 0;
+  min-width: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  font-size: 12px;
+  color: #c7d2fe;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: 6px;
+  padding: 1px 8px;
+}
+
+.sub {
+  color: var(--t2);
+  font-size: 13px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.empty,
+.refusal,
+.note,
+.more {
+  margin: 0;
+  color: var(--t3);
+}
+
+.refusal {
+  color: var(--warn);
+}
+
+.note {
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.more {
+  padding: 6px 14px 4px;
+  font-size: 12px;
+}
+
+.none {
+  margin: 0;
+  padding: 8px 14px 6px;
+  color: var(--t3);
+}
+
+/* The six figures in one row on a wide page, three on a middling one, two
+   on a narrow one. */
+.figs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fig {
+  min-width: 0;
+  padding: 10px 14px 12px;
+  border: 1px solid #20203a;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+}
+
+.fig .l {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--t3);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fig .n {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fig .n small {
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t2);
+}
+
+.fig .d {
+  font-size: 11.5px;
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fig.zero .n {
+  color: var(--t3);
+}
+
+/* The first figure lights while a card waits on the person. */
+.fig.lit {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--raised));
+}
+
+.fig.lit .l {
+  color: #c7d2fe;
+}
+
+/* The cards and the crew side by side on a wide page, one over the other
+   below it. */
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.sec {
+  min-width: 0;
+  padding: 12px 0 6px;
+  border: 1px solid #20203a;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+}
+
+.sh {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 14px 8px;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--t3);
+  text-transform: uppercase;
+}
+
+.sh b {
+  color: var(--t2);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* A row of a table of cards: every track may shrink below its content, so
+   a long title ends in an ellipsis inside its row and nothing widens the
+   page. */
+.r {
+  display: grid;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 7px 14px;
+  border-top: 1px solid var(--rule);
+  font-size: 12.5px;
+}
+
+.r.open {
+  grid-template-columns: 38px minmax(0, 1fr) minmax(0, 64px) minmax(0, 130px) minmax(0, 150px) minmax(0, 64px);
+}
+
+.r.done {
+  grid-template-columns: 38px minmax(0, 1fr) minmax(0, 64px) minmax(0, 130px) minmax(0, 96px) minmax(0, 110px);
+}
+
+.r.hd {
+  padding-top: 0;
+  padding-bottom: 5px;
+  border-top: 0;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.k {
+  font-size: 11.5px;
+  color: var(--t3);
+}
+
+.r .t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.r .t .title {
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.r .t.ins {
+  padding-left: 16px;
+}
+
+.r .t.ins .title {
+  font-weight: 500;
+}
+
+.r .m {
+  min-width: 0;
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.r .num {
+  min-width: 0;
+  color: var(--t2);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.r .work {
+  color: #c7d2fe;
+}
+
+.r .reason {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.mark {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--t2);
+  background: var(--overlay);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+
+.reason {
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.reason.bad {
+  color: color-mix(in srgb, var(--bad) 75%, var(--t1));
+}
+
+/* A press: what the person can do here. */
+.btn {
+  flex-shrink: 0;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t1);
+  background: var(--overlay);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.btn:hover {
+  border-color: var(--accent-2);
+}
+
+.btn:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 1px;
+}
+
+.btn.small {
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.btn.picked {
+  background: color-mix(in srgb, var(--accent) 30%, var(--overlay));
+  border-color: var(--accent-2);
+}
+
+/* The cards that wait on the person: each question, then its answer. */
+.sec.waiting {
+  border-color: var(--accent);
+}
+
+.sec.waiting .sh {
+  color: #c7d2fe;
+}
+
+/* The question beside its answer while both fit, the answer under it
+   once its choices are too wide to stand beside it. */
+.waitrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.waitrow .q {
+  display: grid;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.waitrow .q .title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.waitrow .q .meta {
+  font-size: 12px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.waitrow .a {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.waitrow input {
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--t1);
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.waitrow .reason {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* The finished cards folded into one line: its heading, the titles and
+   Show. */
+.finished {
+  min-width: 0;
+}
+
+.finished + .finished,
+.sec > .sh + .none + .finished {
+  margin-top: 6px;
+}
+
+.fold {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 14px 8px 0;
+}
+
+.fold .sh {
+  flex-shrink: 0;
+  padding-bottom: 0;
+}
+
+.fold .titles {
+  flex: 1;
+  min-width: 0;
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A crew member seen in the thread's jobs. */
+.crew {
+  display: grid;
+  grid-template-columns: minmax(0, 96px) minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--rule);
+  font-size: 12.5px;
+}
+
+.crew .n {
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crew .w {
+  min-width: 0;
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crew.at_work .w {
+  color: var(--t1);
+}
+
+.crew .st {
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+.crew.at_work .st {
+  color: var(--warn);
+}
+
+/* Today's lanes: a lane per member, a bar per job on one time line. */
+.lanes {
+  padding: 4px 14px 10px;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: minmax(0, 72px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  font-size: 11.5px;
+  color: var(--t2);
+}
+
+.lane .who {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track {
+  position: relative;
+  height: 12px;
+  background: #0d0d18;
+  border-radius: 2px;
+}
+
+.track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+}
+
+/* A job still at work runs to now. */
+.track i.live {
+  outline: 1px solid #fcd34d;
+  outline-offset: 1px;
+}
+
+.axis {
+  display: grid;
+  grid-template-columns: minmax(0, 72px) minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--t3);
+}
+
+.axis div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* The member colours, the same name the same colour everywhere. */
+.pip {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: 1px;
+}
+
+.pip.you {
+  background: var(--ok);
+}
+
+.hue-0 {
+  background: #818cf8;
+}
+.hue-1 {
+  background: #f59e0b;
+}
+.hue-2 {
+  background: #2dd4bf;
+}
+.hue-3 {
+  background: #f472b6;
+}
+.hue-4 {
+  background: #38bdf8;
+}
+.hue-5 {
+  background: #a3e635;
+}
+.hue-6 {
+  background: #c084fc;
+}
+.hue-7 {
+  background: #cbd5e1;
+}
+
+@media (max-width: 1099px) {
+  .figs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+}
+
+/* A narrow page draws each card as two lines, its title over what is said
+   of it, with no table's heading. */
+@media (max-width: 759px) {
+  .r.open,
+  .r.done {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+  }
+
+  .r.hd {
+    display: none;
+  }
+
+  .r .k {
+    flex: 0 0 34px;
+  }
+
+  .r .t {
+    flex: 1 1 calc(100% - 40px);
+  }
+
+  .r .t .title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .r .m,
+  .r .num {
+    flex: 0 1 auto;
+    font-size: 12px;
+    color: var(--t3);
+    text-align: left;
+  }
+
+  .r .t + .m {
+    margin-left: 40px;
+  }
+
+  .r .m + .m::before,
+  .r .m + .num::before {
+    content: "· ";
+  }
+
+  .r .reason {
+    flex-basis: 100%;
+  }
+
+  .crew {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  }
+
+  .crew .w {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 639px) {
+  main {
+    padding: 16px 12px 28px;
+  }
+
+  .figs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

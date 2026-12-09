@@ -78,6 +78,8 @@ const STEPS = [
   ["finished_fold", ["chromium"]],
   ["kanban_layout", ["chromium"]],
   ["kanban_move", ["chromium"]],
+  ["overview_layout", ["chromium"]],
+  ["overview_answer", ["chromium"]],
   ["switch", ["chromium"]],
   ["written_canvas", ["chromium"]],
   ["feed_chart", ["chromium"]],
@@ -107,8 +109,9 @@ const STEPS = [
 // one of which ends in the fallback, the socket cut and the scheduler's
 // fire, and the reload under a page come last.
 const ORDER = [
-  "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "switch", "written_canvas", "feed_chart",
-  "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
+  "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
+  "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
+  "hidden_canvas",
   "activation", "grant_control", "request", "rebound_control", "connection_allowlist", "policy",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
@@ -1657,12 +1660,14 @@ async function stepFinishedFold(shell, name, viewport) {
 
 // ---- the kanban ----------------------------------------------------------------
 
-// The shipped kanban (seed/entries/local/t/kanban/) on a workspace thread
-// whose row names it, its cards stream answered, on a page of its own as
-// finished_fold answers the shipped canvas's, with `cards`. The step runs
-// `body` on the kanban's shown frame, then closes the page and archives
-// the thread.
-async function onKanban(shell, cards, body) {
+// A shipped canvas `name` (seed/entries/local/t/<name>/, the kanban or the
+// overview) on a workspace thread of that name whose row names it, its
+// cards stream answered, on a page of its own as finished_fold answers the
+// shipped canvas's, with `cards`. Once every open card is drawn (`drawn`,
+// the selector of an open card as the canvas draws it), the step runs
+// `body` on the canvas's shown frame, then closes the page and archives the
+// thread.
+async function onShipped(shell, name, cards, drawn, body) {
   const page = await shell.context().newPage();
   await page.routeWebSocket(canvasSocket, (ws) => {
     const server = ws.connectToServer();
@@ -1676,20 +1681,22 @@ async function onKanban(shell, cards, body) {
       ws.send(JSON.stringify({ v: 1, type: "snapshot", sub: sent.sub, at: new Date().toISOString() }));
     });
   });
-  await makeThread("kanban", "t:local.kanban");
+  await makeThread(name, `t:local.${name}`);
   try {
     await openShell(page);
-    const shown = await showCanvas(page, "kanban");
+    const shown = await showCanvas(page, name);
     const items = cards.filter((c) => c.kind === "card" && c.stands === "open").length;
-    await until(shown.frame, (f) => f.evaluate(() => document.querySelectorAll(".column .item").length).catch(() => 0), (n) => n >= items, "every open card in its column");
+    await until(shown.frame, (f) => f.evaluate((sel) => document.querySelectorAll(sel).length, drawn).catch(() => 0), (n) => n >= items, `every open card of the ${name}`);
     return await body(page, shown);
   } finally {
     await page.close().catch(() => null);
     await openShell(shell);
     await showCanvas(shell, "start");
-    await archiveThread(shell, "kanban");
+    await archiveThread(shell, name);
   }
 }
+
+const onKanban = (shell, cards, body) => onShipped(shell, "kanban", cards, ".column .item", body);
 
 const KANBAN_LONG = "Checkthateverypicturepageandfeedoftheoldblogstillloadsatitsnewaddressbeforethemove";
 const kanbanCard = (id, order, fields) => ({ kind: "card", id, order, card_kind: "task", stands: "open", ...fields });
@@ -1886,6 +1893,135 @@ async function stepKanbanMove(shell, name, viewport) {
     // A finished card offers no Move.
     observed.done_moves = await frame.locator(".column.done button.move").count();
     note("kanban_move", name, pointerHeld && sidewaysHeld && doneHeld && keyboardHeld && touchHeld && observed.done_moves === 0, observed);
+  });
+}
+
+// ---- the overview --------------------------------------------------------------
+
+// The shipped overview (seed/entries/local/t/overview/) on a workspace
+// thread of its own, as the kanban's steps open it.
+const onOverview = (shell, cards, body) => onShipped(shell, "overview", cards, ".waitrow, .r.open:not(.hd)", body);
+
+const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString();
+const overviewCard = (id, order, fields) => ({ kind: "card", id, card_key: `C${order}`, order, card_kind: "task", stands: "open", made_at: minutesAgo(40), ...fields });
+const overviewJob = (id, card, member, from, to, status) =>
+  ({ kind: "job", id, card, member, title: null, status, asked_at: minutesAgo(from + 1), delivered_at: minutesAgo(from), ended_at: to === null ? null : minutesAgo(to) });
+
+// overview_layout: a waiting question with a long choice, one asking for
+// words with a long unbroken title, many open cards, a group holding some,
+// a note, a long unbroken title, several members at work and free, a day of
+// many jobs, and finished cards today, a finished group holding two, and on
+// an earlier day.
+const OVERVIEW_LAYOUT = [
+  overviewCard("ov_ask", 1, { title: "Which of these should the report cover?", card_kind: "question", waits: true, question: "q1", asks: "many", choices: ["Revenue", "Data centre", "A very long choice that names every segment the company reports on"] }),
+  overviewCard("ov_words", 2, { title: KANBAN_LONG, card_kind: "question", waits: true, question: "q2", asks: "words" }),
+  overviewCard("ov_group", 3, { title: "Move the blog to its new home address and keep every old link", card_kind: "group", done: 1, of: 4 }),
+  overviewCard("ov_long", 4, { title: KANBAN_LONG + KANBAN_LONG, inside: "ov_group" }),
+  overviewCard("ov_note", 5, { title: "Old addresses keep working", card_kind: "note" }),
+  ...Array.from({ length: 12 }, (_, i) => overviewCard(`ov_open_${i}`, 10 + i, { title: `Open task ${i + 1} about the move`, inside: i % 3 === 0 ? "ov_group" : null, made_at: minutesAgo(60 + i * 30) })),
+  overviewCard("ov_done", 30, { title: "Pick the theme and the fonts", card_kind: "group", stands: "done", closed_at: minutesAgo(5) }),
+  overviewCard("ov_done_a", 31, { title: KANBAN_LONG, stands: "done", inside: "ov_done", closed_at: minutesAgo(6) }),
+  overviewCard("ov_done_b", 32, { title: "Pick the fonts", stands: "dropped", inside: "ov_done", closed_at: minutesAgo(7) }),
+  overviewCard("ov_old", 33, { title: "Count the old pages", stands: "done", closed_at: minutesAgo(60 * 30) }),
+  overviewJob("ov_j1", "ov_long", "Sol", 4, null, "at work"),
+  overviewJob("ov_j2", "ov_open_1", "Astra with a long name of her own", 3, null, "at work"),
+  overviewJob("ov_j3", "ov_done_a", "Lin", 30, 6, "done"),
+  ...Array.from({ length: 8 }, (_, i) => overviewJob(`ov_jk${i}`, "ov_open_2", "Kai", 200 - i * 20, 195 - i * 20, "done")),
+];
+
+// Each section, figure and control the overview draws, against its box and
+// the page: every one stands inside both, and the page scrolls no way but
+// down.
+const overviewLayout = (frame) =>
+  frame.evaluate(() => {
+    const page = document.documentElement.clientWidth;
+    const edges = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, width: b.width }; };
+    const faults = [];
+    const boxes = [...document.querySelectorAll(".heading, .fig, .sec")].map((box) => {
+      const c = edges(box);
+      const label = box.getAttribute("aria-label") || box.getAttribute("data-figure") || box.className;
+      if (c.left < -0.5 || c.right > page + 0.5) faults.push(`${label} past the page`);
+      for (const el of box.querySelectorAll("*")) {
+        const b = edges(el);
+        if (b.width === 0) continue;
+        if (b.left < c.left - 0.5 || b.right > c.right + 0.5) faults.push(`${el.tagName.toLowerCase()}.${[...el.classList].join(".")} past ${label}`);
+      }
+      return label;
+    });
+    const controls = [...document.querySelectorAll("main button, main input")].map(edges).filter((b) => b.width > 0);
+    const reachable = controls.every((b) => b.left >= 0 && b.right <= page);
+    const folds = [...document.querySelectorAll(".finished")].map((f) => f.getAttribute("aria-label"));
+    const rows = document.querySelectorAll(".r.done:not(.hd)").length;
+    return { page, scroll: document.documentElement.scrollWidth, boxes, folds, rows, figures: document.querySelectorAll(".fig").length, controls: controls.length, reachable, faults: faults.slice(0, 8) };
+  }).catch(() => null);
+
+async function stepOverviewLayout(shell, name, viewport) {
+  await onOverview(shell, OVERVIEW_LAYOUT, async (_page, shown) => {
+    // Every fold opened, so the finished cards are measured too.
+    for (const show of await shown.frame.locator(".fold button").all()) await show.click();
+    // Today's group, the two inside it and the earlier day's card.
+    const drawn = await until(shown.frame, overviewLayout, (d) => d.figures === 6 && d.rows === 4, "the overview's figures and its finished cards shown");
+    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.reachable && drawn.controls > 0 &&
+      ["Waits for you", "Open", "Finished", "Crew", "Today"].every((label) => drawn.boxes.includes(label)) &&
+      drawn.folds.join() === "Finished today,Earlier days";
+    note("overview_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
+  });
+}
+
+// overview_answer: two questions and two notes a person answers and clears
+// in place.
+const OVERVIEW_ANSWER = [
+  overviewCard("ov_q1", 1, { title: "Where should it run?", card_kind: "question", waits: true, question: "q1", asks: "one", choices: ["Netlify", "Fly"] }),
+  overviewCard("ov_q2", 2, { title: "When should it move?", card_kind: "question", waits: true, question: "q2", asks: "words" }),
+  overviewCard("ov_n1", 3, { title: "Old addresses keep working", card_kind: "note" }),
+  overviewCard("ov_n2", 4, { title: "The theme is picked", card_kind: "note" }),
+  overviewCard("ov_t1", 5, { title: "Ship the site" }),
+];
+
+// An overview's waiting question or open card by its title.
+const waitingRow = (frame, title) => frame.locator(".waitrow", { has: frame.locator(".title", { hasText: title }) }).first();
+const openRow = (frame, title) => frame.locator(".r.open", { has: frame.locator(".title", { hasText: title }) }).first();
+
+async function stepOverviewAnswer(shell, name, viewport) {
+  await onOverview(shell, OVERVIEW_ANSWER, async (page, shown) => {
+    const frame = shown.frame;
+    await frame.evaluate(installRecorder);
+    const hand = viewport.posture === "hand";
+    const press = (locator) => (hand ? locator.tap() : locator.click());
+    const observed = { viewport: `${viewport.width}x${viewport.height}` };
+
+    // A choice and Answer, pressed in place: one answer. The cards are the
+    // stream's answer, not the server's, so the shell refuses it, and the
+    // refusal is said on the question's row.
+    let from = (await posts(frame)).length;
+    const q1 = waitingRow(frame, "Where should it run?");
+    await press(q1.getByRole("button", { name: "Fly" }));
+    await press(q1.getByRole("button", { name: "Answer" }));
+    observed.choice = { sent: await sentSince(frame, from, 1) };
+    observed.choice.said = await lib.waitFor(async () => (await q1.locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
+      { timeoutMs: 10_000, what: "the words on the question" }).catch(() => null);
+    const choiceHeld = JSON.stringify(observed.choice.sent) === JSON.stringify([[{ card: "ov_q1", act: "answer", question: "q1", picked: [1] }]]) &&
+      typeof observed.choice.said === "string" && observed.choice.said.length > 0;
+
+    // The keyboard: words typed into the other question and Enter answer it.
+    from = (await posts(frame)).length;
+    await frame.locator("header.heading h1").click();
+    await waitingRow(frame, "When should it move?").locator("input").focus();
+    await page.keyboard.type("Next week");
+    await page.keyboard.press("Enter");
+    observed.words = { sent: await sentSince(frame, from, 1) };
+    const wordsHeld = JSON.stringify(observed.words.sent) === JSON.stringify([[{ card: "ov_q2", act: "answer", question: "q2", words: "Next week" }]]);
+
+    // Two notes cleared one after the other: both are sent, each its own
+    // dismissal; a task offers no Clear.
+    from = (await posts(frame)).length;
+    await press(openRow(frame, "Old addresses keep working").getByRole("button", { name: "Clear" }));
+    await press(openRow(frame, "The theme is picked").getByRole("button", { name: "Clear" }));
+    observed.clear = { sent: await sentSince(frame, from, 2), task_clears: await openRow(frame, "Ship the site").getByRole("button", { name: "Clear" }).count() };
+    const clearHeld = JSON.stringify(observed.clear.sent) === JSON.stringify([[{ card: "ov_n1", act: "dismiss" }], [{ card: "ov_n2", act: "dismiss" }]]) &&
+      observed.clear.task_clears === 0;
+
+    note("overview_answer", name, choiceHeld && wordsHeld && clearHeld, observed);
   });
 }
 
@@ -3494,6 +3630,8 @@ const STEP_FNS = {
   finished_fold: (page, name, { viewport }) => stepFinishedFold(page, name, viewport),
   kanban_layout: (page, name, { viewport }) => stepKanbanLayout(page, name, viewport),
   kanban_move: (page, name, { viewport }) => stepKanbanMove(page, name, viewport),
+  overview_layout: (page, name, { viewport }) => stepOverviewLayout(page, name, viewport),
+  overview_answer: (page, name, { viewport }) => stepOverviewAnswer(page, name, viewport),
   switch: async () => {},
   written_canvas: (page, name) => stepWrittenCanvas(page, name),
   feed_chart: (page, name) => stepFeedChart(page, name),
