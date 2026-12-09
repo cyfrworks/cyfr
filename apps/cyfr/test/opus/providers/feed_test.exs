@@ -898,24 +898,25 @@ defmodule Opus.Providers.FeedTest do
       assert {:error, :no_athanor} = Feed.recent_runs(%{ctx | athanor_id: nil}, nil)
     end
 
-    test "the runs' leaves every turn's root out, so newer turns crowd no run out; a plain list keeps them",
+    test "the runs' lists a turn's run as any run: a turn is no run, and roots none",
          %{ctx: ctx} do
       script!([%{"ok" => true}])
       {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
       {:ok, %{execution_id: ran}} = press(ctx, id, "buy")
 
-      turns =
-        for i <- 1..20 do
-          turn = Opus.Record.new(ctx, "agent:local.aqua", %{}, kind: "turn", turn_id: "turn_#{i}")
-          :ok = Opus.Record.write_started(ctx, turn)
-          turn.id
-        end
+      # A run a turn started: a root of its own, naming its turn.
+      run =
+        Opus.Record.new(ctx, @pinned, %{"function" => "api#run", "args" => %{}},
+          function: "api#run",
+          turn_id: "turn_feed"
+        )
+
+      :ok = Opus.Record.write_started(ctx, run)
 
       assert {:ok, items} = Feed.recent_runs(ctx, nil)
-      assert Enum.map(items, & &1.execution_id) == [ran]
-
+      assert Enum.map(items, & &1.execution_id) == [ran, run.id]
       assert {:ok, listed} = Opus.Record.list(ctx)
-      assert Enum.sort(for(%{kind: "turn", id: id} <- listed, do: id)) == Enum.sort(turns)
+      assert Enum.all?(listed, &(&1.kind == "reagent"))
     end
 
     test "the runs' carries a failed run's error as the live failure carried it: a class and its cause",

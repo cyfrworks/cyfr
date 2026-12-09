@@ -100,20 +100,20 @@ defmodule Opus.Programs.TurnSessionTest do
         }
       })
 
-    root = "exe_turn_root_#{System.unique_integer([:positive])}"
-
     {1, _} =
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root, status: "running"]
+        set: [status: "running"]
       )
 
+    # The turn's lineage, as the gate stamps it on the turn's own call.
     lineage = %{
-      "thread_id" => thread.id,
-      "root_execution_id" => root,
-      "parent_execution_id" => root
+      "turn_id" => turn.id,
+      "fence" => turn.fence,
+      "step_id" => "stp_program_#{System.unique_integer([:positive])}",
+      "thread_id" => thread.id
     }
 
-    {%{turn | root_execution_id: root, status: "running"}, lineage}
+    {%{turn | status: "running"}, lineage}
   end
 
   defp set_status(turn, status) do
@@ -121,46 +121,6 @@ defmodule Opus.Programs.TurnSessionTest do
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
         set: [status: status]
       )
-  end
-
-  # A root authority whose ingress edge grants exactly `program.<action>`.
-  defp granting(action) do
-    node = "r:local.program-gate"
-
-    graph = %{
-      "canonical" => "jcs-1",
-      "nodes" => %{
-        node => %{
-          "limits" => %{
-            "timeout" => "1m",
-            "max_memory_bytes" => 67_108_864,
-            "max_request_size" => 1_048_576,
-            "max_response_size" => 5_242_880,
-            "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
-            "max_concurrent_tasks" => 10
-          },
-          "edges" => %{"@ingress" => %{"tools" => ["program.#{action}"]}}
-        }
-      }
-    }
-
-    {:ok, blob} = Prima.Authority.Blob.parse(graph)
-
-    {:ok, authority} =
-      Prima.Authority.root(
-        %{
-          profile_id: "prof-program-gate",
-          consent_id: "consent-program-gate",
-          source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{node => "sha256:program-gate"}
-        },
-        blob,
-        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
-      )
-
-    authority
   end
 
   defp guest(ctx), do: Sanctum.Context.enter_guest(ctx)
@@ -273,11 +233,17 @@ defmodule Opus.Programs.TurnSessionTest do
         )
 
       refused = [
-        # A reagent the turn started calls with its own execution as parent.
-        Map.put(lineage, "parent_execution_id", "exe_a_hand"),
-        # No such root in that thread.
-        Map.put(lineage, "root_execution_id", "exe_nobody"),
-        # Another thread's id with this turn's root.
+        # A reagent the turn started calls with its run's lineage.
+        %{
+          "thread_id" => lineage["thread_id"],
+          "parent_execution_id" => "exe_a_hand",
+          "root_execution_id" => "exe_a_hand"
+        },
+        # No such turn in that thread.
+        Map.put(lineage, "turn_id", "turn_nobody"),
+        # This turn at a fence a takeover moved past.
+        Map.put(lineage, "fence", lineage["fence"] - 1),
+        # Another thread's id with this turn.
         Map.put(lineage, "thread_id", thread.id),
         # Another person's turn, named in this person's call.
         theirs,
@@ -346,48 +312,14 @@ defmodule Opus.Programs.TurnSessionTest do
 
   describe "a turn that is not running" do
     test "keeps its sessions, printing, and neither reads nor types on them until it runs again",
-         %{ctx: ctx, row: row, turn: turn, fake: fake} do
-      ctx = %{ctx | origin: :interactive}
-      # The turn's root holds the reservation its chain's calls are
-      # charged to, whichever program action each grants.
-      budget = Prima.Authority.Budget.new(10)
+         %{ctx: ctx, row: row, turn: turn, lineage: lineage, fake: fake} do
+      {id, _open, _answer} = start!(ctx, lineage, row)
 
-      lineage =
-        Cyfr.Test.AttemptFixtures.lineage!(ctx, %{
-          thread_id: turn.thread_id,
-          authority: %{granting("stop") | budget: budget}
-        })
-
-      {1, _} =
-        Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-          set: [root_execution_id: lineage.root_execution_id, attempt: lineage.attempt]
-        )
-
-      stamped = Map.new(lineage, fn {key, value} -> {Atom.to_string(key), value} end)
-      {id, _open, _answer} = start!(ctx, stamped, row)
-
-      {:ok, launch} =
-        TurnStorage.put_step(Sanctum.Context.actor(ctx), turn.id, %{
-          kind: "launch",
-          idempotency_key: "launch:1",
-          fence: turn.fence
-        })
-
-      {:ok, _paused} =
-        TurnStorage.pause(Sanctum.Context.actor(ctx), turn.id, %{
-          fence: turn.fence,
-          reason: "launch",
-          launch_step_id: launch.id
-        })
+      # Paused on a call whose outcome is unknown, waiting on its person.
+      set_status(turn, "paused")
 
       gate = fn action, args ->
-        Sanctum.Gate.call_in_chain(
-          "program",
-          guest(ctx),
-          Map.merge(%{"action" => action, "session" => id}, args),
-          %{granting(action) | budget: budget},
-          lineage: lineage
-        )
+        call(ctx, lineage, action, Map.put(args, "session", id))
       end
 
       assert {:error, _} = gate.("read", %{})

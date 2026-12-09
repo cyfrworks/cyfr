@@ -21,8 +21,8 @@ defmodule Opus.Programs.Session do
   An open of a program that loads the person's packs (`loads_packs: true`,
   which the box gives from its owner's sync) first makes the service hold
   their copy for the lifetime, spending nothing of it: it reads the set's
-  digest (`Compendium.pack_digest/2`) and sends `packs_hold`; a `missing`
-  copy is read by that digest (`Compendium.pack_view/3`) and put in
+  digest through the packs port (`Opus.Packs`'s `digest/2`) and sends `packs_hold`; a `missing`
+  copy is read by that digest (its `view/3`) and put in
   `packs_put`s, each part awaited before the next. A selection that moved
   on since the digest was read is begun again from the new one, three
   times at most; a fourth move ends the start `:packs_moved`, and a hold
@@ -155,7 +155,7 @@ defmodule Opus.Programs.Session do
       built: nil
     }
 
-    case Compendium.pack_digest(ctx, grant.athanor_id) do
+    case Opus.Packs.impl!().digest(ctx, grant.athanor_id) do
       {:ok, digest} -> held(start, digest, 0)
       {:error, _unread} -> {:error, :packs_unready}
     end
@@ -203,7 +203,7 @@ defmodule Opus.Programs.Session do
   defp built(%{built: {digest, archive}}, digest), do: {:ok, archive}
 
   defp built(start, digest) do
-    case Compendium.pack_view(start.ctx, start.grant.athanor_id, digest) do
+    case Opus.Packs.impl!().view(start.ctx, start.grant.athanor_id, digest) do
       {:ok, %{archive: archive}} -> {:ok, archive}
       moved_or_unread -> moved_or_unread
     end

@@ -12,7 +12,8 @@ defmodule Cyfr.ParentEndTest do
   charge (`Opus.Dispatch.settled/1`).
 
   Each path is checked with the real runner: a run's cancel and
-  completion, a root's lapse and a turn's end; a grandchild whose
+  completion, a root's lapse and a turn's end, which ends the runs the
+  turn started, each a root naming it; a grandchild whose
   admission reaches CYFR after its grandparent ended; the closer gone
   between its commit and its stop; the parent ended while a child's stop
   is under way; and the late release of a settled child, its attempt's
@@ -232,27 +233,27 @@ defmodule Cyfr.ParentEndTest do
     assert_budget(ctx, authority, [], children)
   end
 
-  test "a turn's end ends the child its root runs, stops its runner and holds nothing", %{
-    ctx: ctx,
-    children: children
-  } do
-    {:ok, authority} = Opus.authority_for(ctx, :default, Probe.probe_ref())
-    turn = turn!(ctx, authority)
-    root = %{id: turn.root_execution_id, attempt: turn.attempt}
-    {child_id, task} = held_child!(ctx, authority, root)
-    runner = runner_of(ctx, child_id)
-    assert_budget(ctx, authority, [child_id], children)
+  test "a turn's end ends the run it started, stops its runner and holds nothing", %{ctx: ctx} do
+    turn = turn!(ctx)
+    roots = Prima.Slots.status(@slots).root_active
+    {run_id, waiter} = held_turn_run!(ctx, turn)
+    runner = runner_of(ctx, run_id)
 
     # The Aqua call site that ends a turn: its one terminal write, then
     # what follows its commit.
-    assert {:ok, %{status: "cancelled", settled: [%{id: ^child_id}]}} =
+    assert {:ok, %{status: "cancelled", settled: [%{id: ^run_id}]}} =
              Aqua.Tape.finish(ctx, turn, "cancelled", %{error: "stopped"})
 
-    assert %{status: "cancelled", attempt: {"cancelled", "cancelled"}} = ended(ctx, root.id)
-    assert ended(ctx, child_id) == @settled
-    assert {{:error, _ended}, ^child_id} = Task.await(task, 30_000)
-    assert_stopped(runner, [child_id])
-    assert_budget(ctx, authority, [], children)
+    assert %{status: status, terminal: [_ended]} = ended(ctx, run_id)
+    assert status in ["cancelled", "failed"]
+    assert {:root, {:error, _ended}} = await_root(waiter)
+    assert_stopped(runner, [run_id])
+
+    # The run was a root of its own: its reservation and its slot are back.
+    assert %{released_at: %DateTime{}} =
+             Arca.Repo.get_by!(Arca.Schemas.BudgetReservation, root_execution_id: run_id)
+
+    wait_until(fn -> Prima.Slots.status(@slots).root_active == roots end, 15_000)
   end
 
   # ---------------------------------------------------------------------------
@@ -632,9 +633,32 @@ defmodule Cyfr.ParentEndTest do
     {child_id, task}
   end
 
-  # A running turn whose root is admitted under `authority`'s budget, its
-  # attempt and reservation, as a turn root's claim writes them.
-  defp turn!(ctx, authority) do
+  # A run the turn started: a root of the probe naming its turn, held at a
+  # host call on the suite's wire.
+  defp held_turn_run!(ctx, turn) do
+    run_id = Prima.UUID7.execution_id()
+    TwoServices.hold!(:tool_call, run_id, once: true)
+    test_pid = self()
+
+    pid =
+      spawn(fn ->
+        send(
+          test_pid,
+          {:root,
+           Opus.run_root(ctx, :default, Probe.probe_ref(), held(),
+             execution_id: run_id,
+             turn_id: turn.id
+           )}
+        )
+      end)
+
+    assert_receive {:held, ^run_id, conn}, 30_000
+    Process.put({__MODULE__, :held}, [conn])
+    {run_id, {pid, run_id}}
+  end
+
+  # A running turn, admitted at its athanor's standing as Aqua starts one.
+  defp turn!(ctx) do
     actor = Sanctum.Context.actor(ctx)
     {:ok, thread} = Arca.Test.Days.thread(actor)
 
@@ -644,33 +668,14 @@ defmodule Cyfr.ParentEndTest do
         turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
       })
 
-    root_id = Prima.UUID7.execution_id()
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
-
-    {:ok, %{attempt: attempt}} =
-      Arca.Execution.admit(
-        ctx.instance,
-        %{
-          id: root_id,
-          reference: "agent:local.aqua",
-          user_id: actor.user_id,
-          athanor_id: actor.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: authority.budget.id, cap: authority.budget.cap},
-        grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
-      )
 
     {:ok, started} =
       Arca.TurnStorage.start(actor, turn.id, %{
-        root_execution_id: root_id,
-        attempt: attempt.attempt,
-        budget_id: authority.budget.id,
+        fence: turn.fence,
         recovery_limit: 3,
-        fence: turn.fence
+        grant: grant,
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       })
 
     started

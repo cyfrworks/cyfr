@@ -54,7 +54,7 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     Prima.Test.Env.put_app_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @stub in minted
 

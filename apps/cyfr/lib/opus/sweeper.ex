@@ -9,7 +9,8 @@ defmodule Opus.Sweeper do
 
   Runs every 60 seconds. A running row's attempt carries a lease
   (`execution_attempts.lease_until`) that its runner renews while the work
-  runs, or that a turn root's keeper renews; a lapsed lease means nothing
+  runs, or, for an outbound call, the keeper its caller starts
+  (`Opus.start_lease_watch/4`); a lapsed lease means nothing
   renewed it — the runner or its worker service is gone, a partition
   outlasted the lease, or a boot restarted. Each such execution is lapsed
   (`Opus.Lapse`), wherever it was dispatched, and the attempt
@@ -44,10 +45,10 @@ defmodule Opus.Sweeper do
   an accelerator: each sweep also pages through every open attempt whose
   stored grant no longer stands (`Sanctum.ExecutionStanding.retired_attempts/3`,
   a page at a time by attempt id, `bounds/0`) and asks for its normal
-  cancellation — a turn's root ends the turn (`Arca.TurnStorage.finish/4`,
-  which closes its attempt, its root row and its reservation together),
-  any other run is cancelled as a caller's cancel is
-  (`Opus.Dispatch.cancel/2`). Each write is a retirement under
+  cancellation, as a caller's cancel is (`Opus.Dispatch.cancel/2`); a
+  turn's run is retired as any run is. A turn holds no attempt: its
+  runner cancels it on the archive, and the turn's standing refuses its
+  next effect (`Arca.TurnStorage`). Each write is a retirement under
   the attempt's stored stamp (`Cyfr.Boundaries.system_responsibilities/0`):
   it never needs the grant to stand, never reports success, and matches
   only the attempt that carries the stamp. The cursor advances only past a
@@ -77,8 +78,6 @@ defmodule Opus.Sweeper do
 
   # One page of the retired scan.
   @retired_page 50
-
-  @retired_message "the execution's athanor was archived"
 
   def start_link(opts \\ []) do
     # Timer-driven DB queries from a permanent process poison the test
@@ -230,10 +229,9 @@ defmodule Opus.Sweeper do
 
   # The normal cancellation of one retired attempt, answering whether the
   # scan may go on: false once the opening it runs for no longer acts.
-  defp retire(instance, activation, {execution_id, _attempt, athanor_id, generation}) do
+  defp retire(instance, activation, {execution_id, _attempt, athanor_id, _generation}) do
     if Arca.ControlPlane.owner?(instance, activation) do
-      {:ok, grant} = Prima.ExecutionGrant.new(athanor_id, generation)
-      cancel(instance, execution_id, athanor_id, grant)
+      cancel(instance, execution_id, athanor_id)
       true
     else
       false
@@ -248,13 +246,10 @@ defmodule Opus.Sweeper do
       true
   end
 
-  defp cancel(instance, execution_id, athanor_id, grant) do
+  defp cancel(instance, execution_id, athanor_id) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     case Arca.Execution.get_tenant(actor, execution_id) do
-      %{kind: "turn", turn_id: turn_id} when is_binary(turn_id) ->
-        end_turn(actor, execution_id, turn_id, grant)
-
       %{status: "running"} ->
         ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
         _ = Dispatch.cancel(ctx, execution_id)
@@ -263,30 +258,5 @@ defmodule Opus.Sweeper do
       _other ->
         :ok
     end
-  end
-
-  # A turn's root ends with its turn, in the turn's one terminal
-  # transaction, which settles its descendants; whatever still holds the
-  # root or a descendant on this member is stopped once the rows have
-  # ended, and so is every program session the turn started.
-  defp end_turn(actor, execution_id, turn_id, grant) do
-    with {:ok, turn} <- Arca.TurnStorage.get(actor, turn_id),
-         {:ok, ended} <-
-           Arca.TurnStorage.finish(actor, turn_id, "cancelled", %{
-             fence: turn.fence,
-             error: @retired_message,
-             grant: grant,
-             verify: &Sanctum.ExecutionStanding.stamp_only/1
-           }) do
-      Logger.info("[Opus.Sweeper] retired turn #{ended.id} ended cancelled")
-      Opus.Programs.end_turn(actor.instance, actor.athanor_id, ended.id)
-      Dispatch.settled(actor.instance, ended.settled)
-      Dispatch.stop(actor.instance, execution_id)
-    else
-      {:error, reason} ->
-        Logger.warning("[Opus.Sweeper] retired turn #{turn_id} was not ended: #{inspect(reason)}")
-    end
-
-    :ok
   end
 end

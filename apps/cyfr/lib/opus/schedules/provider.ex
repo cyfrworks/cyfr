@@ -70,14 +70,14 @@ defmodule Opus.Schedules.Provider do
 
   `create`, `update`, `pause`, `resume` and `delete` take the in-chain
   plane as well; `re_resolve` stays external. A chain's call is a turn's
-  own or nothing: the open turn the gate's lineage names, in the caller's
-  athanor, asked for by its person, whose root made the call. A call a
-  page in Aqua's browser made through the turn (the gate's `called_by_page` mark,
-  stamped from the step's purpose, `Aqua.Loop`) is the page's, not the
-  turn's, and is refused `:schedule_by_page`; a reagent's call, one
-  whose parent is not its root or that names no turn,
-  `:schedule_by_reagent`; and one naming a turn no longer open
-  `:schedule_turn_ended`.
+  own or nothing: the open turn the gate's turn lineage names, in the
+  caller's athanor, at the lineage's fence, asked for by its person
+  (`Arca.TurnStorage.own_turn/3`). A call a page in Aqua's browser made
+  through the turn (the gate's `called_by_page` mark, stamped from the
+  step's purpose, `Aqua.Loop`) is the page's, not the turn's, and is
+  refused `:schedule_by_page`; a reagent's call, one carrying a run's
+  lineage or none, `:schedule_by_reagent`; and one naming a turn no
+  longer open `:schedule_turn_ended`.
 
   A turn's own call writes only when the turn is the person's: it runs
   under a sign-in with no key and no frame, and belongs to work the person

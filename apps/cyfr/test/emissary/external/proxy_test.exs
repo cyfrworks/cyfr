@@ -509,6 +509,77 @@ defmodule Emissary.External.ProxyTest do
       )
     end
 
+    # A turn's call carries the turn lineage the gate stamps and names no
+    # parent execution, so it has no run to inherit a grant from: the gate
+    # admitted it while the turn stood at its fence, and its step is its
+    # record. It reaches the server and writes no row, where a reagent's
+    # call writes one.
+    test "a turn's in-chain call reaches its server and writes no row; a reagent's writes one",
+         %{ctx: ctx} do
+      stub = HTTPStub.open()
+
+      {:ok, _} =
+        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "turn-rowless",
+          url: "http://127.0.0.1:#{stub.port}/mcp"
+        })
+
+      test = self()
+
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        {:ok, raw, conn} = Plug.Conn.read_body(conn)
+        body = Jason.decode!(raw)
+
+        result =
+          case body["method"] do
+            "server/discover" ->
+              %{"capabilities" => %{"tools" => %{}}}
+
+            "tools/list" ->
+              %{"tools" => [%{"name" => "probe", "inputSchema" => %{"type" => "object"}}]}
+
+            "tools/call" ->
+              send(test, :tools_call)
+              %{"content" => [%{"type" => "text", "text" => "ok"}]}
+          end
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.resp(
+          200,
+          Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
+        )
+      end)
+
+      turn = %{
+        "turn_id" => "turn_proxy",
+        "fence" => 1,
+        "step_id" => "stp_proxy",
+        "thread_id" => "thread_proxy"
+      }
+
+      assert {:ok, %{"content" => [_]}} =
+               call("turn-rowless:probe", ctx, Map.put(turn, "x", 1), :in_chain,
+                 execution_id: Prima.UUID7.execution_id()
+               )
+
+      assert_received :tools_call
+      assert [] = tool_calls()
+
+      assert {:ok, %{"content" => [_]}} =
+               call("turn-rowless:probe", ctx, chained(ctx, %{"x" => 1}), :in_chain)
+
+      assert_received :tools_call
+      assert [%{reference: "turn-rowless:probe", status: "completed"}] = tool_calls()
+
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "turn-rowless",
+        ctx.athanor_id
+      )
+    end
+
     test "a console call writes no row", %{ctx: ctx} do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,

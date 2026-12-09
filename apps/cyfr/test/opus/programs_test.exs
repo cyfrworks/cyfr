@@ -2853,16 +2853,16 @@ defmodule Opus.ProgramsTest do
       on_exit(fn -> File.rm_rf!(root) end)
       Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, root})
       actor = Sanctum.Context.actor(ctx)
-      :ok = Arca.put(actor, Compendium.AquaPath.soul_file(), "---\n---\n\nsoul\n")
+      :ok = Arca.put(actor, Aqua.Files.Path.soul_file(), "---\n---\n\nsoul\n")
 
       :ok =
         Arca.put(
           actor,
-          Compendium.AquaPath.crew_file("coder"),
+          Aqua.Files.Path.crew_file("coder"),
           "---\nprogram: #{row.name}\nmodel: opus\n---\n"
         )
 
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
       {:ok, room} = Arca.Test.Days.thread(actor)
       {:ok, later} = Arca.Test.Days.thread(actor)
       {:ok, coder} = Arca.ThreadStorage.crew_thread(actor, room.id, "coder")
