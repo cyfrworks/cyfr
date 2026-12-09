@@ -43,21 +43,18 @@ defmodule Opus.Feeds do
   A press names a binding id and one of its actions, and runs under the
   binding's own profile (`Opus.run_root/5`) within the call that asked
   for it, in the caller's context as it arrives: its origin is the one the
-  caller's admission path set, never forced, and Prism's context carries
-  `interactive` itself. An id that is no longer a live binding of the
-  caller's athanor is `not_found`, so a control drawn for a binding
-  removed or rebound since never presses the new one. A `refresh`
+  caller's admission path set, never forced. An id that is no longer a
+  live binding of the caller's athanor is `not_found`, so a press naming
+  a binding removed or rebound since never presses the new one. A `refresh`
   claims a fresh seq and accepts the run's result as a fire does, and
   publishes it; a `run` calls its own function of the binding's
   reagent, with the arguments the action fixed, and publishes
   nothing. A press carries a picked value exactly when its action names a
   pick, which a refresh never does, and the value fills the argument the
   pick names (`Prima.Feed.input/2`); any other press is `invalid_argument`
-  before anything runs. The value is not checked against any stream here:
-  the shell checks it against the stream's current state before it calls
-  the tool. Only a person's press of a control Prism draws reaches it: the
-  operation is external only, and a canvas's code has no verb that binds,
-  changes or refreshes a feed.
+  before anything runs. The value is not checked against any stream. The
+  operation is external only, pressed from the command line or the API,
+  and a canvas's code has no verb that binds, changes or refreshes a feed.
 
   ## The result
 
@@ -167,7 +164,7 @@ defmodule Opus.Feeds do
 
   @doc """
   Press action `action` of the caller's athanor's live feed `binding_id`,
-  with `pick` the value a desktop's control picked or nil (the
+  with `pick` the value the press picked or nil (the
   moduledoc's "A press"). A `refresh` answers the binding, the action and
   the accepted revision; a `run` the binding, the action, the execution it
   ran as and its status, never its output. A refused result is named by

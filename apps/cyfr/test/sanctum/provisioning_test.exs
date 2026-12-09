@@ -362,6 +362,102 @@ defmodule Sanctum.ProvisioningTest do
     assert profile.kind == "owner"
   end
 
+  test "a boot's seed sync passes over a stored canvas that names controls, which no longer " <>
+         "reads, and provisions the rest",
+       %{bundle_dir: bundle_dir} do
+    canvas = shipped_canvas!(bundle_dir)
+    write_bundle!(bundle_dir)
+    n = System.unique_integer([:positive])
+    ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|controls-#{n}"}
+
+    athanor = unfilled!(ctx.user_id, "Controls #{n}")
+    in_athanor = %{ctx | athanor_id: athanor.id}
+    actor = Sanctum.Context.actor(in_athanor)
+    {:ok, _filled} = Provisioning.provision(instance(), athanor, in_athanor)
+
+    # The athanor's copy of the canvas declares controls, as every version
+    # before 0.10.0 did (0.9.6's own).
+    "t:local.canvas:" <> version = canvas
+    manifest_path = ["entries", "local", "t", "canvas", version, "cyfr-manifest.json"]
+    {:ok, stored} = Arca.get(actor, manifest_path)
+
+    controls = [
+      %{
+        "id" => "pause-schedule",
+        "label" => "Pause",
+        "operation" => "schedule.pause",
+        "pick" => %{
+          "stream" => "schedules.changes",
+          "field" => "/schedule_id",
+          "arg" => "schedule_id"
+        }
+      }
+    ]
+
+    old =
+      stored
+      |> Jason.decode!()
+      |> put_in(["tincture", "canvas", "controls"], controls)
+      |> Jason.encode!()
+
+    :ok = Arca.put(actor, manifest_path, old)
+
+    # Its row as the release that registered it left it.
+    import Ecto.Query, only: [from: 2]
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(e in Arca.Schemas.Entry,
+          where: e.athanor_id == ^athanor.id and e.kind == "t" and e.name == "canvas"
+        ),
+        set: [manifest: old]
+      )
+
+    assert Compendium.tincture_declaration(Jason.decode!(old)) ==
+             {:error, {:invalid_tincture, "tincture.canvas declares unknown key(s): controls"}}
+
+    # The next release ships a reagent, and a root has gone missing.
+    src = Path.join([bundle_dir, "local", "r", "fresh", "1.0.0"])
+    Cyfr.Test.Guests.lay!(src, :reagent)
+
+    File.write!(
+      Path.join(src, "cyfr-manifest.json"),
+      Jason.encode!(%{
+        "name" => "fresh",
+        "version" => "1.0.0",
+        "caps" => %{"egress" => %{"domains" => []}}
+      })
+    )
+
+    :ok = Arca.delete_tree(actor, ["notes"])
+
+    for _boot <- 1..2 do
+      {synced, log} = with_log(fn -> Filler.sync_seeds(instance()) end)
+      assert synced == :ok
+      assert log =~ "tincture.canvas declares unknown key(s): controls"
+    end
+
+    assert {:ok, healed} = Arca.list_typed(actor, [])
+    assert {"notes", :dir} in healed
+
+    assert Arca.Overlay.unit_status(actor, ["entries", "local", "r", "fresh", "1.0.0"]) ==
+             {:ok, :available}
+
+    assert {:ok, [%{kind: "owner"}]} =
+             Arca.ProfileStorage.list_for_source(
+               Arca.Test.Actor.in_athanor(athanor.id),
+               "r:local.foo"
+             )
+
+    # Nothing reads the old key, and nothing rewrites the person's copy,
+    # its row or its grant.
+    assert {:ok, ^old} = Arca.get(actor, manifest_path)
+    {:ok, rows} = Arca.EntryStorage.list_entries(actor, limit: :none)
+    assert [%{manifest: ^old}] = Enum.filter(rows, &(&1.kind == "t"))
+
+    assert {:ok, _grant} = Sanctum.Consent.TinctureGrant.fetch(in_athanor, canvas)
+  end
+
   test "installing a shipped entry twice succeeds: its consent is already minted",
        %{bundle_dir: bundle_dir} do
     write_bundle!(bundle_dir)

@@ -3,34 +3,10 @@
 
 defmodule Compendium.Desktop do
   @moduledoc """
-  What a canvas (a tincture with the `tincture.canvas` block) asks of
-  the Compendium while the shell runs it: the call a declared
-  control makes when the person presses it, what a frame's request asks
-  the person for, and the person's preferences document for one of their
-  canvases.
-
-  ## Controls
-
-  `control/4` reads a press of control `id`, with the value it picked, as
-  the operation it runs and the arguments it runs with, run directly or
-  once the person approves it, or refuses it. The control must be one
-  the served version's declaration carries, held to the rule publish
-  holds every control to (`Compendium.Tincture.Rules.check_desktop/2`,
-  read again here against today's operation table, so a declaration
-  that somehow carries another is refused at the press too), which also
-  says how it runs (`Compendium.Tincture.Rules.control_runs/1`), and,
-  when it has a pick, pressed with a
-  value the picked stream publishes now: the stream's current state is
-  read at the press, under the caller's context and only once the gate
-  admits the caller to open that stream (`Sanctum.Catalog.authorize_stream/2`),
-  as the frame's binding sees it: a stream bound to the frame's thread
-  (`bind: :thread`) is read for the context's `frame_thread`, and refused
-  for a call whose frame is bound to none. The value must be one of the
-  strings at the pick's field in it. A
-  value is never substituted, and a control without a pick takes none.
-  Which resource the operation reaches, and whether the caller owns it,
-  is the gate's to decide when the caller runs the call; nothing is run
-  here.
+  What a frame asks of the Compendium while the shell runs it: a
+  canvas's (a tincture with the `tincture.canvas` block) acts on cards,
+  what an app's request asks the person for, and the person's
+  preferences document for one of their canvases.
 
   ## A canvas's acts on cards
 
@@ -42,8 +18,11 @@ defmodule Compendium.Desktop do
   lists (`acts`: an answer wants `answer.words`, a `set` of `title` or
   `text` wants `change.words`, one of `params` wants `change.params`);
   the card is one the stream of its thread's cards
-  (`Prima.Manifest.Tincture.cards_stream/0`) publishes now, read as a
-  pick is read, as the frame's binding sees it; and a change's `set` is the person's fields within their bounds
+  (`Prima.Manifest.Tincture.cards_stream/0`) publishes now, its current
+  state read under the caller's context only once the gate admits the
+  caller to open that stream (`Sanctum.Catalog.authorize_stream/2`), as
+  the frame's binding sees it: for the context's `frame_thread`; and a
+  change's `set` is the person's fields within their bounds
   (`Prima.Card.check_set/2`). The first entry refused refuses the whole
   send, naming its index. The same holds for every canvas, whoever
   published it; each card's state and question are the operation's to
@@ -51,12 +30,12 @@ defmodule Compendium.Desktop do
 
   ## Requests
 
-  `request/3` reads a frame's request (`Prima.TinctureWire`'s `request`):
+  `request/3` reads an app's request (`Prima.TinctureWire`'s `request`):
   a grant of an entry the athanor has installed, or one of the
   person's own acts the request rule admits
   (`Compendium.Tincture.Rules.request_operation/1`) with arguments its
-  declaration takes. An act the person approves, a request's or an
-  asking control's, comes with the preview the system layer shows them
+  declaration takes. An act the person approves comes with the preview
+  the system layer shows them
   (`Sanctum.Consent.request_preview/4`), built from exactly the call that
   runs. Nothing is run here either: the shell runs the call as the person
   once they approve it, through the gate, which holds it to the
@@ -79,9 +58,6 @@ defmodule Compendium.Desktop do
   alias Prima.Manifest.Tincture
   alias Sanctum.Context
 
-  @typedoc "A control's call: the operation as a tool path (`tool/action`) and its arguments."
-  @type call :: {String.t(), map()}
-
   @typedoc """
   A call the person approves first: the operation's name, its tool path,
   its arguments and the preview the person approves it on.
@@ -95,85 +71,6 @@ defmodule Compendium.Desktop do
 
   @typedoc "A preferences document and the revision it is stored at."
   @type stored_prefs :: %{document: map(), revision: non_neg_integer()}
-
-  # ---- controls --------------------------------------------------------------
-
-  @doc """
-  The call control `id` of `desktop` makes when pressed with `value`
-  (nil for none): `{:direct, call}`, run on the press, or `{:asks, ask}`,
-  run once the person approves it on `ask`'s preview; or the refusal:
-  `{:invalid_argument, sentence}` for a control the desktop does not
-  declare or that the control rule refuses, a value a control without a
-  pick was handed, a picked control pressed with none, a value the
-  stream does not publish now, or an asking call its preview cannot
-  show in full; a refusal of the stream's open as the gate answers it;
-  and `{:unavailable, what}` when its current state cannot be read.
-  """
-  @spec control(Context.t(), Tincture.Desktop.t() | nil, String.t(), String.t() | nil) ::
-          {:ok, {:direct, call()} | {:asks, ask()}} | {:error, term()}
-  def control(%Context{} = ctx, %Tincture.Desktop{} = desktop, id, value) do
-    with {:ok, control} <- declared(desktop, id),
-         :ok <- held(desktop, control),
-         {:ok, args} <- arguments(ctx, control, value) do
-      case Compendium.tincture_control_runs(control.operation) do
-        {:ok, :direct} -> {:ok, {:direct, {tool_path(control.operation), args}}}
-        {:ok, :asks} -> asking(ctx, control.operation, args)
-        {:error, {:invalid_tincture, sentence}} -> {:error, {:invalid_argument, sentence}}
-      end
-    end
-  end
-
-  def control(%Context{}, _not_a_desktop, _id, _value),
-    do: {:error, {:invalid_argument, "This page declares no controls."}}
-
-  defp declared(desktop, id) do
-    case Enum.find(desktop.controls, &(&1.id == id)) do
-      %Tincture.Control{} = control -> {:ok, control}
-      nil -> {:error, {:invalid_argument, "This canvas declares no control #{id}."}}
-    end
-  end
-
-  # The rule publish holds the control to, read against today's table.
-  defp held(desktop, control) do
-    declaration = %Tincture{desktop: %{desktop | controls: [control]}}
-
-    case Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) do
-      :ok -> :ok
-      {:error, {:invalid_tincture, sentence}} -> {:error, {:invalid_argument, sentence}}
-    end
-  end
-
-  defp arguments(_ctx, %Tincture.Control{pick: nil, args: args}, nil), do: {:ok, args}
-
-  defp arguments(_ctx, %Tincture.Control{pick: nil, id: id}, _value),
-    do: {:error, {:invalid_argument, "Control #{id} takes no value."}}
-
-  defp arguments(_ctx, %Tincture.Control{id: id}, nil),
-    do: {:error, {:invalid_argument, "Control #{id} is pressed with a value it picks."}}
-
-  defp arguments(ctx, %Tincture.Control{pick: pick, args: args, id: id}, value) do
-    with {:ok, published} <- published(ctx, pick) do
-      if value in published,
-        do: {:ok, Map.put(args, pick.arg, value)},
-        else:
-          {:error,
-           {:invalid_argument,
-            "Control #{id} was pressed with a value #{pick.stream} does not publish now."}}
-    end
-  end
-
-  # The strings the pick's field holds across the stream's current state.
-  defp published(ctx, %Tincture.Pick{stream: name, subject: subject, field: field}) do
-    with {:ok, items} <- state(ctx, name, subject) do
-      case Tincture.pointer_segments(field) do
-        {:ok, segments} ->
-          {:ok, items |> Enum.flat_map(&strings_at(&1, segments)) |> Enum.uniq()}
-
-        :error ->
-          {:error, {:unavailable, "The stream's current state"}}
-      end
-    end
-  end
 
   # A stream's current state, read as its refresh reads it for a
   # subscriber, under the caller's context and only once the gate admits
@@ -237,11 +134,6 @@ defmodule Compendium.Desktop do
 
   defp selected?(%Prima.Provider.Stream{filter: filter}, subject, item),
     do: item[filter] == subject
-
-  defp strings_at(value, []) when is_binary(value), do: [value]
-  defp strings_at(values, []) when is_list(values), do: Enum.filter(values, &is_binary/1)
-  defp strings_at(%{} = value, [segment | rest]), do: strings_at(Map.get(value, segment), rest)
-  defp strings_at(_value, _segments), do: []
 
   # ---- acts on cards ----------------------------------------------------------
 
@@ -334,7 +226,7 @@ defmodule Compendium.Desktop do
   # ---- requests --------------------------------------------------------------
 
   @doc """
-  What a frame's request of `operation` with `args` asks the person for:
+  What an app's request of `operation` with `args` asks the person for:
   `{:grant, ref}`, a grant of the installed entry `args`' `ref`
   names, versionless as a grant names it; or `{:asks, ask}`, one of the
   person's own acts, run once they approve it on `ask`'s preview. Refused

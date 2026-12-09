@@ -11,9 +11,9 @@
 // Beside it, the messages the shell sends the frame over the port: its port
 // and its credential, a tincture's subject, and to a canvas its open
 // (`canvas`), what the shell tells it (`posture`, `covered`, `installed`,
-// `state`) and its answers (`pressed`, `prefs`, `card`), and to any frame the
-// answers to its open (`opened`) and its request (`requested`, `decided`).
-// They pass only between
+// `state`) and its answers (`prefs`, `card`), to any frame the answer to its
+// open (`opened`), and to an app's frame the answers to its request
+// (`requested`, `decided`). They pass only between
 // the shell's bridge and the SDK, so they are defined here, once; the
 // frame's are pinned by the fixture's `canvas` section, whose `handshake`
 // rows are the server's reply the bridge reads them from.
@@ -33,9 +33,7 @@ export const VERBS = Object.freeze([
   "title",
   "ready",
   "credential",
-  "press",
   "failed",
-  "grant",
   "prefs",
   "ask",
   "settings",
@@ -47,13 +45,12 @@ export const VERBS = Object.freeze([
 
 // The verbs only a canvas sends: from any other frame the SDK sends none
 // of them, and the shell drops them.
-export const CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings", "show", "card"])
+export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "ask", "settings", "show", "card"])
 
-// The verbs a frame sends for the person, which the shell honours only
-// within moments of the person's own input, one per input: a canvas's, and
-// `request` and `key`, which any frame sends. A canvas's `card` is none of
-// them: it needs no input of the person's.
-export const PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request", "show", "key"])
+// The verbs a canvas sends for the person, which the shell honours only
+// within moments of the person's own input, one per input. Its `card` is
+// none of them: it needs no input of the person's.
+export const PERSON_VERBS = Object.freeze(["open", "prefs", "ask", "settings", "show", "key"])
 
 // Where a `key` moves: to the previous thread or the next.
 export const KEY_DIRECTIONS = Object.freeze(["previous", "next"])
@@ -63,8 +60,7 @@ export const SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry"
 
 // What an open comes to: opened, refused (a refusal's class) or cancelled.
 export const OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"])
-// What a control's press, and a write of the preferences, come to.
-export const PRESS_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"])
+// What a write of the preferences comes to.
 export const PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cancelled"])
 // What a canvas's send of acts on cards comes to: every act written, refused
 // with the index of the entry refused (`at`), or not run.
@@ -73,7 +69,7 @@ export const CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"])
 export const CARD_SET_FIELDS = Object.freeze(["title", "text", "params"])
 // The kinds of thread a canvas frame is bound to.
 export const THREAD_KINDS = Object.freeze(["daily", "workspace"])
-// Why an open, a press or a write was cancelled, when the answer says: `too_soon`,
+// Why an open or a write was cancelled, when the answer says: `too_soon`,
 // sent while the activation its input gave was spent already.
 export const CANCEL_REASONS = Object.freeze(["too_soon"])
 // What a request comes to, as `decided` says: approved and run, refused
@@ -118,7 +114,7 @@ const FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/
 // tincture. The rest is the server's to read (`Prima.EntryRef`).
 const ENTRY_REF = /^(r|t):\S+$/
 const MAX_TITLE = 120
-// A desktop control's or widget's id (`Prima.TinctureWire.control?/1`).
+// A desktop widget's id (`Prima.TinctureWire.widget?/1`).
 const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
 // A page's key, as Prism names its pages (`Prima.TinctureWire.page?/1`).
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
@@ -130,7 +126,6 @@ const OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/
 const GRANT_OPERATION = "grant"
 // `Prima.TinctureWire.request_id?/1`.
 const REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/
-const MAX_PRESS_VALUE = 256
 const MAX_CALL = 2147483647
 const ACCENT = /^#[0-9a-f]{6}$/
 const LOCALE = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,7}$/
@@ -140,10 +135,6 @@ const MAX_SAFE_AREA = 512
 const MAX_PERSON_NAME = 128
 // A refusal's class, as the server names its classes (`Prima.Refusal`).
 const REFUSAL_CLASS = /^[a-z][a-z_]{0,63}$/
-// `Prima.Feed.binding_id?/1`.
-const BINDING_ID = /^feed_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-// `Prima.Feed.name?/1`: a feed's name, and an action's.
-const ACTION_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/
 // `Prima.Manifest.Tincture.stream_name?/1`.
 const STREAM_NAME = /^[a-z][a-z0-9_]{0,62}(\.[a-z][a-z0-9_]{0,62})+$/
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
@@ -204,12 +195,10 @@ const isControl = (character) => {
 const isBoundedText = (value, max) =>
   isText(value) && value !== "" && codePointCount(value) <= max && !Array.from(value).some(isControl)
 
-export const isDesktopId = (id) => typeof id === "string" && DESKTOP_ID.test(id)
+const isDesktopId = (id) => typeof id === "string" && DESKTOP_ID.test(id)
 
-export const isPressValue = (value) => isBoundedText(value, MAX_PRESS_VALUE)
-
-// The number a frame gives a press or a write, which its answer carries
-// back (`Prima.TinctureWire.call?/1`).
+// The number a frame gives an open, a write, a send or a request, which its
+// answer carries back (`Prima.TinctureWire.call?/1`).
 export const isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL
 
 const isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null
@@ -527,24 +516,6 @@ function argsError(verb, args) {
       return keys.length === 1 && typeof args.name === "string" && args.name !== ""
         ? null
         : "credential names a vault entry"
-    case "press":
-      if (sameKeys(args, ["binding", "action"])) {
-        return typeof args.binding === "string" &&
-          BINDING_ID.test(args.binding) &&
-          typeof args.action === "string" &&
-          ACTION_NAME.test(args.action)
-          ? null
-          : "press names a binding id and an action"
-      }
-      if (sameKeys(args, ["control", "call"])) {
-        return isDesktopId(args.control) && isCall(args.call) ? null : "press names a control and its call"
-      }
-      if (sameKeys(args, ["control", "value", "call"])) {
-        return isDesktopId(args.control) && isCall(args.call) && isPressValue(args.value)
-          ? null
-          : `a press names a control, its call and a value of 1 to ${MAX_PRESS_VALUE} code points`
-      }
-      return "press names a binding id and an action, or a control and its call"
     case "prefs":
       return sameKeys(args, ["document", "call"]) && isObject(args.document) && isCall(args.call)
         ? null
@@ -567,8 +538,6 @@ function argsError(verb, args) {
       return sameKeys(args, ["direction"]) && KEY_DIRECTIONS.includes(args.direction)
         ? null
         : "key names a direction, previous or next"
-    case "grant":
-      return isGrantArgs(args) ? null : "grant names an entry's reference"
     case "show":
       return sameKeys(args, ["file"]) && isFileId(args.file) ? null : "show names exactly a file by its id"
     case "card":
@@ -604,8 +573,8 @@ export function socketPath(frame) {
 export const MODES = Object.freeze(["live", "validation"])
 
 // Shell to a frame, over its port: a canvas's open, what the shell tells
-// it, its answers, the answers to any frame's request, and a tincture's
-// subject.
+// it, its answers, the answers to any frame's open and to an app's request,
+// and a tincture's subject.
 export const TO_FRAME_VERBS = Object.freeze([
   "canvas",
   "posture",
@@ -613,7 +582,6 @@ export const TO_FRAME_VERBS = Object.freeze([
   "installed",
   "state",
   "opened",
-  "pressed",
   "prefs",
   "requested",
   "decided",
@@ -626,14 +594,12 @@ export const TO_FRAME_VERBS = Object.freeze([
 export const TOLD_VERBS = Object.freeze(["posture", "covered", "installed", "state"])
 
 // The shell's answers, each posted once under the call it answers, by the
-// verb each answers: any frame's open `opened`; a request is answered
+// verb each answers: any frame's open `opened`; an app's request is answered
 // `requested` once the person is asked, then `decided`, or `decided` alone
-// when it ended before; a canvas's write `prefs`; its send of acts `card`;
-// and its press of a control `pressed`, or as a request is when the person
-// approves the control's operation first.
+// when it ended before; a canvas's write `prefs`; and its send of acts
+// `card`.
 export const ANSWER_OF = Object.freeze({
   open: Object.freeze(["opened"]),
-  press: Object.freeze(["pressed", "requested", "decided"]),
   prefs: Object.freeze(["prefs"]),
   request: Object.freeze(["requested", "decided"]),
   card: Object.freeze(["card"])
@@ -772,13 +738,6 @@ const isOutcome = (args, outcomes, cancelReasons = CANCEL_REASONS) => {
 
 const withReason = (args, keys) => ("reason" in args ? [...keys, "reason"] : keys)
 
-function pressedError(args) {
-  const keys = withReason(args, ["control", "call", "outcome"])
-  return sameKeys(args, keys) && isDesktopId(args.control) && isCall(args.call) && isOutcome(args, PRESS_OUTCOMES)
-    ? null
-    : "pressed is exactly a control, its call and its outcome, with a reason when refused or cancelled too soon"
-}
-
 function prefsAnswerError(args) {
   const keys = withReason(args, ["call", "outcome", "document", "revision"])
   return sameKeys(args, keys) &&
@@ -834,8 +793,6 @@ function toFrameArgsError(verb, args, frame) {
         isOutcome(args, OPEN_OUTCOMES)
         ? null
         : "opened is exactly a call and its outcome, with a reason when refused or cancelled too soon"
-    case "pressed":
-      return pressedError(args)
     case "prefs":
       return prefsAnswerError(args)
     case "requested":

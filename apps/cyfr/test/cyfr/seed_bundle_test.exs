@@ -87,14 +87,6 @@ defmodule Cyfr.Test.SeedBundleTest do
            ]
 
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
-    assert Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) == :ok
-
-    # It declares no control, so no tap on it runs an operation: a schedule
-    # is paused on the Schedules page and a run retried by Aqua. It keeps
-    # each section's on and off in its preferences, and declares the current
-    # look in its chrome, read as publish reads it.
-    refute Map.has_key?(canvas.manifest["tincture"]["canvas"], "controls")
-    assert declaration.desktop.controls == []
 
     # It draws the cards of the thread it is bound to by their standard
     # fields, so it lays out no params; it answers, dismisses and edits a
@@ -102,6 +94,8 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert declaration.desktop.acts == ~w(answer.words dismiss change.words)
     assert declaration.desktop.params == nil
 
+    # It keeps each section's on and off in its preferences, and declares
+    # the current look in its chrome, read as publish reads it.
     assert declaration.desktop.prefs == %{
              widgets: Map.new(~w(attention runs tinctures schedules), &{&1, %{}}),
              desktop: %{
@@ -196,12 +190,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert Compendium.tincture_lockfile_required?(kanban.manifest)
 
     # The cards of the thread it is bound to, and nothing else: no action,
-    # no control, no feed, no preference and no chrome of its own.
+    # no feed, no preference and no chrome of its own.
     assert declaration.actions == []
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [{"cards.changes", nil}]
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
-    assert Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) == :ok
-    assert declaration.desktop.controls == []
     assert declaration.desktop.feeds == []
     assert declaration.desktop.prefs == %{widgets: %{}, desktop: %{}}
     assert declaration.desktop.chrome == nil
@@ -276,15 +268,13 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert Compendium.tincture_lockfile_required?(overview.manifest)
 
     # The cards of the thread it is bound to and the status, whose crew size
-    # it reads: no action, control, feed, preference, params or chrome.
+    # it reads: no action, feed, preference, params or chrome.
     assert declaration.actions == []
 
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) ==
              [{"cards.changes", nil}, {"system.changes", nil}]
 
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
-    assert Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) == :ok
-    assert declaration.desktop.controls == []
     assert declaration.desktop.feeds == []
     assert declaration.desktop.prefs == %{widgets: %{}, desktop: %{}}
     assert declaration.desktop.chrome == nil

@@ -17,7 +17,8 @@
 // and the proof drives the steps the README names, each recorded by name
 // with the browsers it runs on, its observation and its result (STEPS).
 // Chromium runs every step; Firefox and WebKit run the browser-behaviour
-// steps (`activation`, `rebound_control`, `connection_allowlist`, `policy`).
+// steps (`activation`, `request`, `connection_allowlist`, `policy`,
+// `card_double_click`, `question_double_click`).
 // A browser that cannot launch fails its steps and is recorded absent, never
 // as a pass.
 //
@@ -92,9 +93,7 @@ const STEPS = [
   ["validation_failures", ["chromium"]],
   ["crash_fallback", ["chromium"]],
   ["activation", ALL],
-  ["grant_control", ALL],
   ["request", ALL],
-  ["rebound_control", ALL],
   ["connection_allowlist", ALL],
   ["policy", ALL],
   ["card_double_click", ALL],
@@ -112,7 +111,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
   "hidden_canvas",
-  "activation", "grant_control", "request", "rebound_control", "connection_allowlist", "policy",
+  "activation", "request", "connection_allowlist", "policy",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
 ];
@@ -548,8 +547,8 @@ async function centerOf(locator) {
 // ---- the frame recorder (a canvas page's document) ------------------------------
 //
 // Wraps MessagePort.prototype.postMessage in one canvas frame, so every
-// shell verb the page's SDK posts the shell is recorded with its binding
-// and action, and a `card` verb with its acts. The page dispatches a press synchronously in its click
+// shell verb the page's SDK posts the shell is recorded, and a `card` verb
+// with its acts. The page dispatches a verb synchronously in its click
 // handler, so once a click returns, what it posted is here.
 function installRecorder() {
   if (window.__posts) return true;
@@ -560,8 +559,6 @@ function installRecorder() {
     if (message && typeof message === "object" && typeof message.verb === "string") {
       posts.push({
         verb: message.verb,
-        binding: (message.args && message.args.binding) || null,
-        action: (message.args && message.args.action) || null,
         acts: (message.args && message.args.acts) || null,
         at: Date.now(),
       });
@@ -1376,10 +1373,12 @@ async function heldClose(page, frameId) {
   return { place: at.place, event: at.event, redrawn, button_connected_at_release: connected, pushed, closed };
 }
 
+// The shipped canvas's launcher tile of canvas-full in `frame`.
+const launcher = (frame) => frame.locator('.launcher .tile', { has: frame.locator('.label', { hasText: "canvas-full" }) }).first();
+
 async function stepAppOverCanvas(page, name) {
   const start = await showCanvas(page, "start");
   await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
-  const launcher = (frame) => frame.locator('.launcher .tile', { has: frame.locator('.label', { hasText: "canvas-full" }) }).first();
   const tile = await centerOf(launcher(start.frame));
   if (!tile) throw new Error("the canvas-full launcher could not be measured");
   const from = (await instrument(page)).receipts.length;
@@ -2245,8 +2244,8 @@ async function stepFrameKept(page, name, viewport) {
 // hidden_canvas: a hidden canvas reads and acts on nothing. The probe is
 // shown and reading its stream, and tags each feed event with the state the
 // shell last told it; switched away, once it has heard `frozen` no stream
-// open of it is sent over its stream connection, a new feed result reaches it not, and a
-// press it sends is dropped (counted in the frame's data-dropped, never
+// open of it is sent over its stream connection, a new feed result reaches it not, and an
+// `open` it sends is dropped (counted in the frame's data-dropped, never
 // received by the shell), a count that outlives the next switch, which
 // draws every frame again, the hidden one's iframe included; switched
 // back, its stream refreshes to the new result, and no feed event it ever
@@ -2270,12 +2269,12 @@ async function stepHiddenCanvas(page, name) {
   await sleep(1500);
   const whileHidden = await probeState(frozen.frame);
 
-  // A press the hidden probe sends is dropped by the bridge, never received.
-  await frozen.frame.evaluate(() => window.__probe && window.__probe.press());
+  // An open the hidden probe sends is dropped by the bridge, never received.
+  await frozen.frame.evaluate(() => window.__probe && window.__probe.open());
   await sleep(500);
-  const droppedAfterPress = Number((await canvasFrame(page, probe.id)).dropped);
-  const pressReceipts = receiptsOf(await instrument(page), from, probe.id, "press");
-  const pressForwarded = pressReceipts.filter((r) => r.dropped === false).length;
+  const droppedAfterOpen = Number((await canvasFrame(page, probe.id)).dropped);
+  const openReceipts = receiptsOf(await instrument(page), from, probe.id, "open");
+  const openForwarded = openReceipts.filter((r) => r.dropped === false).length;
 
   // Another switch while the probe stays hidden draws every frame again,
   // which patches the probe's iframe to the view's attributes: its count
@@ -2310,7 +2309,7 @@ async function stepHiddenCanvas(page, name) {
     back.id === probe.id && frozen.state === "frozen" &&
       whileHidden.stream.events === before.stream.events && whileHidden.revision === before.revision &&
       opensWhileHidden === 0 &&
-      droppedAfterPress === droppedBefore + 1 && pressForwarded === 0 && droppedAfterSwitch === droppedAfterPress &&
+      droppedAfterOpen === droppedBefore + 1 && openForwarded === 0 && droppedAfterSwitch === droppedAfterOpen &&
       after.stream.events > whileHidden.stream.events && after.revision === accepted.revision &&
       after.tagged.frozen === 0 && after.tagged.none === 0 && after.tagged.live === after.stream.events,
     {
@@ -2324,10 +2323,10 @@ async function stepHiddenCanvas(page, name) {
         stream_event_reached_it: whileHidden.stream.events !== before.stream.events,
         ...(whileHidden.stream.events !== before.stream.events && { events_met: whileHidden.heard.slice(before.stream.events) }),
         stream_subscriptions_sent: opensWhileHidden,
-        press_received: pressReceipts.length,
-        press_dropped: droppedAfterPress - droppedBefore,
-        press_forwarded: pressForwarded,
-        after_another_switch: { patched: patch.patched, attributes: patch.attributes, dropped_kept: droppedAfterSwitch === droppedAfterPress },
+        open_received: openReceipts.length,
+        open_dropped: droppedAfterOpen - droppedBefore,
+        open_forwarded: openForwarded,
+        after_another_switch: { patched: patch.patched, attributes: patch.attributes, dropped_kept: droppedAfterSwitch === droppedAfterOpen },
         tagged: whileHidden.tagged,
       },
       shown_again: { same_frame: back.id === probe.id, told: after.told, events: after.stream.events, refresh: after.stream.refresh, revision: after.revision, tagged: after.tagged },
@@ -2491,15 +2490,15 @@ async function stepCrashFallback(page, name, viewport) {
 
 // ---- activation ----------------------------------------------------------------
 
-// The markets canvas shown, its press button bound to the feed, with the
-// frame recorder installed and the buttons' coordinates measured.
+// The markets canvas shown and reading its feed, with the frame recorder
+// installed and the buttons' coordinates measured.
 async function marketsBound(page) {
   const shown = await showCanvas(page, "markets");
-  await until(shown.frame, (f) => f.evaluate(() => window.__canvas ? window.__canvas.bound() : false), (b) => b === true, "the markets press bound to the feed");
+  await until(shown.frame, (f) => f.evaluate(() => window.__canvas ? window.__canvas.bound() : false), (b) => b === true, "markets reading its feed");
   await shown.frame.evaluate(installRecorder);
   const box = async (sel) => shown.frame.locator(sel).boundingBox();
   const centers = {};
-  for (const [key, sel] of [["press", "#press"], ["press3", "#press3"], ["later", "#later"], ["grant", "#grant"], ["request", "#request"]]) {
+  for (const [key, sel] of [["write", "#write"], ["write3", "#write3"], ["later", "#later"]]) {
     const b = await box(sel);
     centers[key] = b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
   }
@@ -2531,46 +2530,47 @@ async function scriptedTiming(frame, verb, at, receipts) {
   };
 }
 
-// activation: a press the shell forwards to the view only within moments of
-// the person's own input, on the shown canvas whose frame it focuses
-// (`iframe_bridge.js`). A press dispatched by the page with no input, or
-// held past the window, is dropped; one inside a click is forwarded, and
-// of several inside one click one is: the first goes and spends the
-// activation, and the second and third, inside its lifespan, are dropped
-// at once, too soon. The residual cases — a click
-// elsewhere in the shell or in a sibling frame with the canvas focusing
-// itself — are recorded per browser with no drop asserted.
+// activation: a write of the canvas's preferences (`prefs`) the shell
+// forwards to the view only within moments of the person's own input, on
+// the shown canvas whose frame it focuses (`iframe_bridge.js`). A write
+// dispatched by the page with no input, or held past the window, is
+// dropped; one inside a click is forwarded, and of several inside one
+// click one is: the first goes and spends the activation, and the second
+// and third, inside its lifespan, are dropped at once, too soon. The
+// residual cases — a click elsewhere in the shell or in a sibling frame
+// with the canvas focusing itself — are recorded per browser with no drop
+// asserted.
 async function stepActivation(page, name) {
   const { shown, centers } = await marketsBound(page);
   const frame = shown.frame;
-  if (!centers.press || !centers.press3 || !centers.later) throw new Error("the markets buttons could not be measured");
+  if (!centers.write || !centers.write3 || !centers.later) throw new Error("the markets buttons could not be measured");
 
-  // Reads the instrument (on the shell page) and classifies the press
+  // Reads the instrument (on the shell page) and classifies the write
   // receipts of the markets frame since `from`. This evaluates on the shell,
   // never on a frame, so it leaves no user gesture on the canvas.
   const readMarks = () => instrument(page);
-  const classify = (press) =>
-    ({ forwarded: press.filter((r) => r.dropped === false).length, dropped: press.filter((r) => r.dropped === true).length, total: press.length, receipts: press });
-  const since = async (from) => classify(receiptsOf(await readMarks(), from, shown.id, "press"));
+  const classify = (writes) =>
+    ({ forwarded: writes.filter((r) => r.dropped === false).length, dropped: writes.filter((r) => r.dropped === true).length, total: writes.length, receipts: writes });
+  const since = async (from) => classify(receiptsOf(await readMarks(), from, shown.id, "prefs"));
 
   // One inside a click: a person's click on the button (personClick)
-  // dispatches one press, inside the click, forwarded.
+  // dispatches one write, inside the click, forwarded.
   let mark = (await readMarks()).receipts.length;
-  await personClick(page, shown.id, centers.press.x, centers.press.y);
-  const inside = classify(await handled(page, mark, shown.id, "press", 1));
+  await personClick(page, shown.id, centers.write.x, centers.write.y);
+  const inside = classify(await handled(page, mark, shown.id, "prefs", 1));
 
-  // Several inside one click: three presses, one forwarded and two dropped
+  // Several inside one click: three writes, one forwarded and two dropped
   // as they arrive.
   mark = (await readMarks()).receipts.length;
   const severalDropped0 = Number((await canvasFrame(page, shown.id)).dropped);
-  await personClick(page, shown.id, centers.press3.x, centers.press3.y);
-  const severalReceived = (await handled(page, mark, shown.id, "press", 3)).length;
+  await personClick(page, shown.id, centers.write3.x, centers.write3.y);
+  const severalReceived = (await handled(page, mark, shown.id, "prefs", 3)).length;
   const severalDropped = Number((await canvasFrame(page, shown.id)).dropped) - severalDropped0;
   const several = { received: severalReceived, dropped: severalDropped, forwarded: severalReceived - severalDropped };
 
   // The residual cases, recorded per browser, no drop asserted. A click
   // elsewhere (the shelf's own stretch, in the shell; the sibling window
-  // frame), then the canvas focuses itself and presses from a timer.
+  // frame), then the canvas focuses itself and writes from a timer.
   const siblingBox = await page.$('[data-canvas-place="window"][data-canvas-shown="true"] iframe')
     .then((el) => el && el.boundingBox()).catch(() => null);
   const stretch = await shelfStretch(page);
@@ -2583,11 +2583,11 @@ async function stepActivation(page, name) {
         recorded[`${target}_${focus}`] = { not_recorded: target === "sibling" ? "no sibling frame beside the canvas in this posture" : "no shell control to click" };
         continue;
       }
-      await frame.evaluate((m) => window.__canvas && window.__canvas.scheduleFocusPress(m, 500), focus);
+      await frame.evaluate((m) => window.__canvas && window.__canvas.scheduleFocusWrite(m, 500), focus);
       await sleep(350);
       const m0 = (await readMarks()).receipts.length;
       await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-      // Past the instrument's HELD_MS, so a press held for the focus is read settled.
+      // Past the instrument's HELD_MS, so a write held for the focus is read settled.
       await sleep(1400);
       const r = await since(m0);
       const one = r.receipts[r.receipts.length - 1] || null;
@@ -2601,28 +2601,28 @@ async function stepActivation(page, name) {
     }
   }
 
-  // Held 8 s: a click schedules the press 8 s on, past the activation
+  // Held 8 s: a click schedules the write 8 s on, past the activation
   // window, so it is dropped. Nothing is evaluated until the shell has
   // handled it.
   mark = (await readMarks()).receipts.length;
   const heldDropped0 = Number((await canvasFrame(page, shown.id)).dropped);
-  const heldHandled = handledSignal(page, "press", shown.id);
+  const heldHandled = handledSignal(page, "prefs", shown.id);
   await page.mouse.click(centers.later.x, centers.later.y);
   await heldHandled;
   const held8 = await since(mark);
   const heldDropped1 = Number((await canvasFrame(page, shown.id)).dropped);
 
-  // Scripted, no input: the page presses from a timer 9 s on, with no click,
+  // Scripted, no input: the page writes from a timer 9 s on, with no click,
   // well past the activation the evaluation that sets the timer gives, and
   // nothing evaluated until the shell has handled it, so it is dropped.
   const noInputDropped0 = Number((await canvasFrame(page, shown.id)).dropped);
   mark = (await readMarks()).receipts.length;
-  const noInputHandled = handledSignal(page, "press", shown.id);
-  const noInputAt = await frame.evaluate(() => (window.__canvas && window.__canvas.pressAfter(9000), Date.now()));
+  const noInputHandled = handledSignal(page, "prefs", shown.id);
+  const noInputAt = await frame.evaluate(() => (window.__canvas && window.__canvas.writeAfter(9000), Date.now()));
   await noInputHandled;
   const noInput = await since(mark);
   const noInputDropped1 = Number((await canvasFrame(page, shown.id)).dropped);
-  const noInputTiming = await scriptedTiming(frame, "press", noInputAt, noInput.receipts);
+  const noInputTiming = await scriptedTiming(frame, "prefs", noInputAt, noInput.receipts);
 
   note("activation", name,
     inside.forwarded === 1 && inside.total === 1 && inside.receipts[0] && inside.receipts[0].active === true && inside.receipts[0].activeElementIsFrame === true &&
@@ -2639,90 +2639,61 @@ async function stepActivation(page, name) {
   await showCanvas(page, "start");
 }
 
-// grant_control: a canvas's request for a reagent's grant leaves it as
-// a press does: the grant control clicked by the person sends one `grant`,
-// which the shell receives inside the click with its activation and the
-// canvas its active element, and forwards; the same request sent from a
-// timer with no input near it is dropped (the frame's `data-dropped`
-// moves). The forwarded request raises the shell's grant offer for
-// r:local.grant-target, installed, not granted and with no frame
-// (`fixture.exs` `ungranted`), in the system layer of
-// the shell's own page and nowhere in the canvas's document; it is
-// dismissed, and the timer's request raises no offer.
-const offerInCanvas = (frame) =>
-  frame.evaluate(() => document.querySelector('[data-kind="grant"], .consent-sheet, #system-layer-desktop-dialog') !== null).catch(() => null);
+// canvas-full opened full over the daily thread by a person's click on the
+// shipped canvas's launcher tile, as app_over_canvas opens it, once its
+// page is drawn: its frame id, element and Playwright frame, and its
+// request button's centre.
+async function openFull(page) {
+  const start = await showCanvas(page, "start");
+  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
+  const tile = await centerOf(launcher(start.frame));
+  if (!tile) throw new Error("the canvas-full launcher could not be measured");
+  await personClick(page, start.id, tile.x, tile.y);
+  const full = await lib.waitFor(async () => {
+    const el = await page.$('[data-canvas-place="full"][data-canvas-shown="true"] iframe');
+    const frame = el && (await el.contentFrame());
+    const drawn = frame ? await frame.evaluate(() => document.body && document.body.dataset.drawn === "yes" && !!window.__app).catch(() => false) : false;
+    return drawn ? { id: await el.getAttribute("data-frame-id"), el, frame } : null;
+  }, { timeoutMs: 20_000, what: "canvas-full opened full" });
+  const request = await centerOf(full.frame.locator("#request"));
+  if (!request) throw new Error("canvas-full's request button could not be measured");
+  return { ...full, request };
+}
 
-async function stepGrantControl(page, name) {
-  const { shown, centers } = await marketsBound(page);
-  if (!centers.grant) throw new Error("the markets grant control could not be measured");
-  const classify = (receipts) =>
-    ({ forwarded: receipts.filter((r) => r.dropped === false).length, dropped: receipts.filter((r) => r.dropped === true).length, total: receipts.length, receipts });
-
-  let mark = (await instrument(page)).receipts.length;
-  await personClick(page, shown.id, centers.grant.x, centers.grant.y);
-  const inside = classify(await handled(page, mark, shown.id, "grant", 1));
-
-  // The offer: the shell's system layer, for the reagent the canvas
-  // named, and nothing of it in the canvas's document.
-  const offered = await lib.waitFor(async () => {
-    const p = await prompt(page);
-    return p && p.kind === "grant" ? p : null;
-  }, { timeoutMs: 20_000, what: "the grant offer in the system layer" }).catch(() => null);
-  const names = offered !== null && /r:local\.grant-target/.test(`${offered.title} ${offered.description} ${await page.$eval("#system-layer-desktop-dialog", (d) => d.textContent).catch(() => "")}`);
-  const inCanvas = await offerInCanvas(shown.frame);
-  if (offered) {
-    await page.click('#system-layer-desktop-dialog button[phx-click="dismiss"]');
-    await lib.waitFor(async () => ((await prompt(page)) === null ? true : null), { timeoutMs: 15_000, what: "the grant offer dismissed" });
-  }
-
-  const dropped0 = Number((await canvasFrame(page, shown.id)).dropped);
-  mark = (await instrument(page)).receipts.length;
-  const noInputHandled = handledSignal(page, "grant", shown.id);
-  const noInputAt = await shown.frame.evaluate(() => (window.__canvas && window.__canvas.grantAfter(9000), Date.now()));
-  await noInputHandled;
-  const noInput = classify(receiptsOf(await instrument(page), mark, shown.id, "grant"));
-  const dropped1 = Number((await canvasFrame(page, shown.id)).dropped);
-  const offeredAfterTimer = await prompt(page);
-  const noInputTiming = await scriptedTiming(shown.frame, "grant", noInputAt, noInput.receipts);
-
-  note("grant_control", name,
-    inside.forwarded === 1 && inside.total === 1 && inside.receipts[0].active === true && inside.receipts[0].activeElementIsFrame === true &&
-      noInput.total === 1 && noInput.forwarded === 0 && dropped1 > dropped0 &&
-      offered !== null && names && inCanvas === false && offeredAfterTimer === null,
-    {
-      inside_click: { forwarded: inside.forwarded, total: inside.total, active: inside.receipts[0] && inside.receipts[0].active, active_element_is_frame: inside.receipts[0] && inside.receipts[0].activeElementIsFrame },
-      scripted_no_input: { received: noInput.total, forwarded: noInput.forwarded, dropped_delta: dropped1 - dropped0, ...noInputTiming },
-      offer: { in_system_layer: offered !== null, names_the_reagent: names, in_canvas: inCanvas, after_the_timer: offeredAfterTimer },
-    });
+// The full app closed by its capsule's Close, and the daily thread's
+// canvas shown live again.
+async function closeFull(page, full) {
+  await page.locator('button[phx-click="close_active_tincture"]:visible').click();
+  await lib.waitFor(async () => ((await page.$(`iframe[data-frame-id="${full.id}"]`)) ? null : true), { timeoutMs: 15_000, what: "canvas-full closed" });
   await showCanvas(page, "start");
 }
 
-// request: a canvas asks the person for one of their own acts, the rename
+// request: an app asks the person for one of their own acts, the rename
 // of a schedule of theirs (`fixture.exs` `schedule`), from a button the
-// person clicks. Each ask raises the system layer's request prompt in the
-// shell's own page, naming the operation and the canvas that asked, and
-// nothing of it in the canvas's document; the page performs nothing. Asked
-// three times: approved, the schedule is renamed and the canvas hears
-// `approved`; refused, it keeps its name and the canvas hears `refused`
+// person clicks in canvas-full, opened full over the daily thread
+// (openFull). Each ask raises the system layer's request prompt in the
+// shell's own page, naming the operation and the app that asked, and
+// nothing of it in the app's document; the page performs nothing. Asked
+// three times: approved, the schedule is renamed and the app hears
+// `approved`; refused, it keeps its name and the app hears `refused`
 // `declined`; left undecided, its expiry fires (`fixture.exs` `expire`, the
 // shell's own timer's message sent early), the prompt is withdrawn, the
-// name stays and the canvas hears `cancelled` `expired`. Each decision
-// follows the request's id, which the canvas heard first.
+// name stays and the app hears `cancelled` `expired`. Each decision
+// follows the request's id, which the app heard first.
 async function stepRequest(page, name) {
-  const { shown, centers } = await marketsBound(page);
-  if (!centers.request) throw new Error("the markets request button could not be measured");
+  const full = await openFull(page);
   const made = await ask({ op: "schedule", name: `proof-request-${name}` });
   if (!made || !made.id) throw new Error(`the request step's schedule was not made: ${JSON.stringify(made)}`);
   const renamed = `proof-renamed-${name}`;
-  await shown.frame.evaluate(([id, to]) => window.__canvas.target(id, to), [made.id, renamed]);
+  await full.frame.evaluate(([id, to]) => window.__app.target(id, to), [made.id, renamed]);
 
-  const decisions = () => shown.frame.evaluate(() => window.__canvas.decisions());
+  const decisions = () => full.frame.evaluate(() => window.__app.decisions());
   const nameNow = async () => ((await ask({ op: "schedule_name", id: made.id })) || {}).name;
 
   // One ask from the person's click: the prompt it raised, what it says,
-  // and whether the canvas's document holds any of it.
+  // and whether the app's document holds any of it.
   const askOnce = async (n) => {
-    await personClick(page, shown.id, centers.request.x, centers.request.y);
+    await personClick(page, full.id, full.request.x, full.request.y);
     const raised = await lib.waitFor(async () => {
       const p = await prompt(page);
       return p && p.kind === "request" ? p : null;
@@ -2731,19 +2702,19 @@ async function stepRequest(page, name) {
     const requested = await lib.waitFor(async () => {
       const all = await decisions();
       return all.length >= n && all[n - 1].requested ? all[n - 1].requested : null;
-    }, { timeoutMs: 15_000, what: `request ${n}'s id heard by the canvas` }).catch(() => null);
-    const inCanvas = await shown.frame.evaluate(() => document.querySelector('[data-kind="request"], #system-layer-desktop-dialog') !== null).catch(() => null);
+    }, { timeoutMs: 15_000, what: `request ${n}'s id heard by the app` }).catch(() => null);
+    const inApp = await full.frame.evaluate(() => document.querySelector('[data-kind="request"], #system-layer-desktop-dialog') !== null).catch(() => null);
     return {
       raised: raised !== null,
-      names: /schedule\.update/.test(text) && /markets/.test(text) && text.includes(renamed),
+      names: /schedule\.update/.test(text) && /canvas-full/.test(text) && text.includes(renamed),
       requested,
-      in_canvas: inCanvas,
+      in_app: inApp,
     };
   };
   const decided = (n) => lib.waitFor(async () => {
     const all = await decisions();
     return all.length >= n && all[n - 1].decision ? all[n - 1].decision : null;
-  }, { timeoutMs: 20_000, what: `request ${n}'s decision heard by the canvas` }).catch(() => null);
+  }, { timeoutMs: 20_000, what: `request ${n}'s decision heard by the app` }).catch(() => null);
   const gone = () => lib.waitFor(async () => ((await prompt(page)) === null ? true : null), { timeoutMs: 15_000, what: "the request prompt gone" }).then(() => true, () => false);
 
   const refusedAsk = await askOnce(1);
@@ -2764,7 +2735,7 @@ async function stepRequest(page, name) {
   const approvedGone = await gone();
   const afterApproved = await nameNow();
 
-  const asked = (a) => a.raised && a.names && a.in_canvas === false && typeof a.requested === "string";
+  const asked = (a) => a.raised && a.names && a.in_app === false && typeof a.requested === "string";
   note("request", name,
     asked(refusedAsk) && refused && refused.outcome === "refused" && refused.reason === "declined" && refusedGone && afterRefused === `proof-request-${name}` &&
       asked(expiredAsk) && fired && Array.isArray(fired.expired) && fired.expired.includes(expiredAsk.requested) &&
@@ -2775,7 +2746,7 @@ async function stepRequest(page, name) {
       expired: { ...expiredAsk, fired: fired && fired.expired, decision: expired, prompt_gone: expiredGone, name_after: afterExpired },
       approved: { ...approvedAsk, decision: approved, prompt_gone: approvedGone, name_after: afterApproved },
     });
-  await showCanvas(page, "start");
+  await closeFull(page, full);
 }
 
 // ---- the system card's hold (F5) ---------------------------------------------
@@ -2821,39 +2792,29 @@ async function doubleClick(page, x, y, gapMs) {
   return at;
 }
 
-// card_double_click (F5): the markets canvas asks the person to rename a
-// schedule from a button that asks on its pointerdown, placed over the
-// point where the request card's Approve is drawn; on the desk markets is
-// arranged with no window for the step, since its window covers that
-// point. The person double-clicks there, the second click `gap` after the
-// first. At every gap the card opens after the first press and the second
-// click lands on its Approve while the buttons hold: nothing is decided,
-// the card still asks and the schedule keeps its name. Each card is then
+// card_double_click (F5): canvas-full, opened full over the daily thread
+// (openFull), asks the person to rename a schedule from a button that asks
+// on its pointerdown, placed over the point where the request card's
+// Approve is drawn, which the full app covers and no window does. The
+// person double-clicks there, the second click `gap` after the first. At
+// every gap the card opens after the first press and the second click
+// lands on its Approve while the buttons hold: nothing is decided, the
+// card still asks and the schedule keeps its name. Each card is then
 // refused by a click once its buttons take presses.
 const DOUBLE_GAPS_MS = [80, 150, 250, 400];
-async function stepCardDoubleClick(page, name, viewport) {
-  const base = BASE_THREADS.find((t) => t.name === "markets").postures;
-  if (viewport.posture === "desk") await arrange("markets", { ...base, desk: { tinctures: [] } });
-  try {
-    await showCanvas(page, "markets");
-    await lib.waitFor(async () => ((await page.$$('[data-canvas-shown="true"][data-canvas-place="window"]')).length === 0 ? true : null),
-      { timeoutMs: 20_000, what: "markets drawn with no window" });
-    await cardDoubleClick(page, name);
-  } finally {
-    if (viewport.posture === "desk") await arrange("markets", base);
-  }
-  await showCanvas(page, "start");
+async function stepCardDoubleClick(page, name) {
+  const full = await openFull(page);
+  await cardDoubleClick(page, name, full);
+  await closeFull(page, full);
 }
 
-async function cardDoubleClick(page, name) {
-  const { shown, centers } = await marketsBound(page);
-  if (!centers.request) throw new Error("the markets request button could not be measured");
+async function cardDoubleClick(page, name, full) {
   const kept = `proof-double-${name}`;
   const made = await ask({ op: "schedule", name: kept });
   if (!made || !made.id) throw new Error(`the double-click step's schedule was not made: ${JSON.stringify(made)}`);
-  await shown.frame.evaluate(([id, to]) => window.__canvas.target(id, to), [made.id, `proof-double-renamed-${name}`]);
+  await full.frame.evaluate(([id, to]) => window.__app.target(id, to), [made.id, `proof-double-renamed-${name}`]);
   await page.evaluate(cardRecorder("system-layer-desktop"));
-  const decisions = () => shown.frame.evaluate(() => window.__canvas.decisions());
+  const decisions = () => full.frame.evaluate(() => window.__app.decisions());
   const raisedCard = () => lib.waitFor(async () => {
     const p = await prompt(page);
     return p && p.kind === "request" ? p : null;
@@ -2862,24 +2823,24 @@ async function cardDoubleClick(page, name) {
   const refuse = '#system-layer-desktop-dialog button[data-test="request-refuse"]';
 
   // Where Approve is drawn: one ordinary ask, measured, refused.
-  await personClick(page, shown.id, centers.request.x, centers.request.y);
+  await personClick(page, full.id, full.request.x, full.request.y);
   await raisedCard();
   const approve = await page.$('#system-layer-desktop-dialog button[data-test="request-approve"]').then((el) => el && el.boundingBox());
   await page.click(refuse);
   await gone();
   if (!approve) throw new Error("the request card's Approve could not be measured");
   const point = { x: approve.x + approve.width / 2, y: approve.y + approve.height / 2 };
-  // The canvas's frame, and no window or other element, is under the point.
+  // The app's frame, and no window or other element, is under the point.
   const under = await page.evaluate(([x, y]) => {
     const el = document.elementFromPoint(x, y);
     return el ? (el.tagName === "IFRAME" ? `frame ${el.getAttribute("data-frame-id")}` : el.tagName) : null;
   }, [point.x, point.y]);
-  const frameBox = await shown.el.boundingBox();
-  if (under !== `frame ${shown.id}` || !frameBox) {
-    note("card_double_click", name, false, { approve: point, frame: frameBox, under, expected: `frame ${shown.id}` });
+  const frameBox = await full.el.boundingBox();
+  if (under !== `frame ${full.id}` || !frameBox) {
+    note("card_double_click", name, false, { approve: point, frame: frameBox, under, expected: `frame ${full.id}` });
     return;
   }
-  await shown.frame.evaluate(([x, y]) => window.__canvas.placeRequestDown(x, y), [point.x - frameBox.x, point.y - frameBox.y]);
+  await full.frame.evaluate(([x, y]) => window.__app.placeRequestDown(x, y), [point.x - frameBox.x, point.y - frameBox.y]);
 
   const trials = {};
   for (const gap of DOUBLE_GAPS_MS) {
@@ -2908,7 +2869,7 @@ async function cardDoubleClick(page, name) {
     trial.decision_after_refuse = mine.length === 0 ? null : await lib.waitFor(async () => {
       const all = await decisions();
       return all.length > before && all[before].decision ? all[before].decision : null;
-    }, { timeoutMs: 20_000, what: "the refused request's decision heard by the canvas" }).catch(() => null);
+    }, { timeoutMs: 20_000, what: "the refused request's decision heard by the app" }).catch(() => null);
     trials[`gap_${gap}ms`] = trial;
   }
   const held = Object.values(trials).every((t) =>
@@ -2984,87 +2945,6 @@ async function stepQuestionDoubleClick(page, name) {
   } finally {
     await tab.close().catch(() => null);
   }
-  await showCanvas(page, "start");
-}
-
-// rebound_control: the feed is removed and bound again with other
-// arguments. feed.press naming the old binding is refused not_found, the
-// canvas's stale press still names the old binding, and once a new result
-// of the new binding reaches the canvas on a reopened stream its press
-// names the new binding and the shell forwards it. The stream is reopened
-// because an open feed stream was seen to keep its old binding after a
-// rebind, an open finding the record and the README name; this step does
-// not show what an open stream does across a rebind. Each press is the
-// page's own, sent from its click handler inside a person's click
-// (personClick) on the press button where it was measured on the frame
-// shown at that moment, and each records what the shell did with it.
-async function stepReboundControl(page, name) {
-  const { shown, centers } = await marketsBound(page);
-  const old = await feedState("candles");
-  if (!centers.press) throw new Error("the markets press button could not be measured");
-
-  // One click on the press button at `at` in the shown frame `on`: the
-  // presses it posted, read from the page once the shell has received them,
-  // and what the shell did with them.
-  const pressAt = async (on, at) => {
-    const from = (await instrument(page)).receipts.length;
-    const n = (await posts(on.frame)).length;
-    await personClick(page, on.id, at.x, at.y);
-    const shell = receiptFacts(await handled(page, from, on.id, "press", 1));
-    return { sent: (await posts(on.frame)).slice(n).filter((p) => p.verb === "press"), shell };
-  };
-
-  // While the binding is live, a press names it.
-  const live = await pressAt(shown, centers.press);
-
-  const symbol = `ETH-${name}`;
-  const rebound = await ask({ op: "rebind", feed: "candles", args: { symbol } });
-  if (!rebound || !rebound.bound || !OK(rebound.bound)) throw new Error(`the feed was not bound again: ${JSON.stringify(rebound)}`);
-  const fresh = rebound.bound.ok.binding;
-
-  // The canvas still holds the old binding, so a press before a new result
-  // names it; the view drops it, since the old binding is no longer live.
-  const stale = await pressAt(shown, centers.press);
-
-  // feed.press naming the old binding is refused not_found.
-  const refused = await ask({ op: "press", binding: old.binding, action: "refresh" });
-  const refusal = typeof refused.error === "string" ? refused.error : null;
-
-  // A result of the new binding reaches the canvas, whose press then names
-  // the new binding and the shell forwards it.
-  const accepted = await ask({ op: "accept", feed: "candles", data: { symbol, price: 2, change: null, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), candles: candles(symbol) } });
-  // Switched away and back, markets' feed stream closes with its suspended
-  // credential and opens again from its refresh, which carries the new
-  // binding; then wait for it, and measure the press button on the frame
-  // shown again before the click.
-  await showCanvas(page, "start");
-  const again = await showCanvas(page, "markets");
-  await until(again.frame, (f) => f.evaluate(() => (window.__canvas ? window.__canvas.current() : null)), (b) => b === fresh, "the new binding reaching the canvas on reopen");
-  await again.frame.evaluate(installRecorder);
-  const at = await centerOf(again.frame.locator("#press"));
-  if (!at) throw new Error("the markets press button could not be measured on the canvas shown again");
-  const renewed = await pressAt(again, at);
-  const forwarded = renewed.shell.forwarded;
-
-  note("rebound_control", name,
-    live.sent.length === 1 && live.sent[0].binding === old.binding &&
-      fresh !== old.binding && rebound.old === old.binding &&
-      stale.sent.length === 1 && stale.sent[0].binding === old.binding &&
-      refusal === `{:not_found, "Feed", "${old.binding}"}` &&
-      renewed.sent.length === 1 && renewed.sent[0].binding === fresh && forwarded === 1,
-    {
-      while_live: { press_names_current: live.sent.length === 1 && live.sent[0].binding === old.binding, shell: live.shell },
-      rebound: { new_binding: fresh !== old.binding, args: { symbol } },
-      stale_press: { dispatches: stale.sent.length, names_old_binding: stale.sent.length === 1 && stale.sent[0].binding === old.binding, shell: stale.shell },
-      feed_press_naming_old: { refused: refusal !== null, not_found_naming_old: refusal === `{:not_found, "Feed", "${old.binding}"}`, refusal: refusal && refusal.slice(0, 160) },
-      after_new_result: { accepted_revision: accepted.revision, new_press_names_new_binding: renewed.sent.length === 1 && renewed.sent[0].binding === fresh, forwarded, shell: renewed.shell },
-      stream_reopened: {
-        how: "moved away from markets and back: its feed stream closes with the suspended credential and opens again from its refresh",
-        why: "an open feed stream was once seen to keep its old binding after a rebind (one debug run, not proven)",
-        open_finding: "on the follow-up list; its unit check: after a rebind, an open feed stream delivers the new binding's results or closes",
-        shown_here: "not what an open stream does across a rebind",
-      },
-    });
   await showCanvas(page, "start");
 }
 
@@ -3642,12 +3522,10 @@ const STEP_FNS = {
   frame_kept: (page, name, { viewport }) => stepFrameKept(page, name, viewport),
   hidden_canvas: (page, name) => stepHiddenCanvas(page, name),
   activation: (page, name) => stepActivation(page, name),
-  grant_control: (page, name) => stepGrantControl(page, name),
   request: (page, name) => stepRequest(page, name),
-  rebound_control: (page, name) => stepReboundControl(page, name),
   connection_allowlist: (page, name) => stepConnectionAllowlist(page, name),
   policy: (page, name, { proxy, receiver, udp }) => stepPolicy(page, name, proxy, receiver, udp),
-  card_double_click: (page, name, { viewport }) => stepCardDoubleClick(page, name, viewport),
+  card_double_click: (page, name) => stepCardDoubleClick(page, name),
   question_double_click: (page, name) => stepQuestionDoubleClick(page, name),
   validation_failures: (page, name) => stepValidationFailures(page, name),
   crash_fallback: (page, name, { viewport }) => stepCrashFallback(page, name, viewport),

@@ -2237,9 +2237,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   # ---------------------------------------------------------------------------
 
   # The rows a grant previews for a canvas `ref` that declares `declared`:
-  # its `streams` (names, `{name, subject}` for a feed's results), its
-  # `controls` and its `acts`; with `canvas: false` the frame row of a
-  # tincture that is no canvas.
+  # its `streams` (names, `{name, subject}` for a feed's results) and its
+  # `acts`; with `canvas: false` the frame row of a tincture that is no
+  # canvas.
   defp declared_rows(ref, declared) do
     frame_values =
       if Keyword.get(declared, :canvas, true), do: %{"placement" => "canvas"}, else: %{}
@@ -2250,22 +2250,6 @@ defmodule PrismWeb.ConsentSheetComponentTest do
           {name, subject} -> stream_row(ref, %{"name" => name, "subject" => subject})
           name -> stream_row(ref, %{"name" => name})
         end
-      end
-
-    controls =
-      case Keyword.get(declared, :controls, []) do
-        [] ->
-          []
-
-        controls ->
-          [
-            %{
-              "kind" => "controls",
-              "node" => ref,
-              "narrowed" => false,
-              "values" => %{"controls" => controls}
-            }
-          ]
       end
 
     acts =
@@ -2291,7 +2275,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         "narrowed" => false,
         "values" => Map.merge(%{"capabilities" => [], "background" => false}, frame_values)
       }
-    ] ++ streams ++ controls ++ acts
+    ] ++ streams ++ acts
   end
 
   # The words of the sheet's rows for `ref` declaring `declared`, with the
@@ -2310,7 +2294,6 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     |> squish()
   end
 
-  @control %{"label" => "Go", "operation" => "feed.press", "fixed_args" => false}
   @opens_file "It can open a file of this thread when you tap, in CYFR's own view or as a download."
   @unseen "While it is on screen it can do so without a tap of yours. What it sends is the " <>
             "canvas's own and is not shown to you first, and Aqua is sent a message from the " <>
@@ -2319,7 +2302,6 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   test "two canvases with one declaration draw the same sentences, whoever published them" do
     declared = [
       streams: ["cards.changes", {"feed.results", "vpn"}],
-      controls: [@control],
       acts: ["answer.words", "dismiss"]
     ]
 
@@ -2362,44 +2344,12 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     assert length(String.split(every, @unseen)) == 2
   end
 
-  test "a canvas that reads a feed is said to run its actions on a tap" do
-    sentence =
-      "A tap on it can run an action of a feed it reads, with no button of its own listed here."
+  test "a canvas that reads a feed is said nothing of a feed's actions, of a tap or of a " <>
+         "control" do
+    text = said("t:alice.sheet-feed", streams: [{"feed.results", "vpn"}])
 
-    assert said("t:alice.sheet-feed", streams: [{"feed.results", "vpn"}]) =~ sentence
-    refute said("t:alice.sheet-runs", streams: ["runs.changes"]) =~ sentence
-  end
-
-  test "a canvas that declares a control is told its buttons' words are its own" do
-    text = said("t:alice.sheet-controls", controls: [@control])
-
-    assert text =~
-             "The words on its buttons are the canvas's own. A tap on one runs one of the " <>
-               "operations listed, some of them only once you approve."
-  end
-
-  test "a control with arguments of its own is said to run with arguments the sheet does not " <>
-         "show, beside it alone" do
-    ref = "t:alice.sheet-args"
-    fixed = %{"label" => "Pause", "operation" => "schedule.pause", "fixed_args" => true}
-    rows = declared_rows(ref, controls: [@control, fixed])
-
-    html =
-      sheet(
-        %{source_ref: ref, candidates: [], needs: [], dependency_needs: [], rows: rows},
-        preview: keyed_preview(rows)
-      )
-      |> LazyHTML.from_fragment()
-
-    beside = fn label ->
-      html
-      |> LazyHTML.query(~s([data-control="#{label}"] [data-test="control-fixed-args"]))
-      |> LazyHTML.text()
-      |> squish()
-    end
-
-    assert beside.("Pause") == "That control runs with arguments this sheet does not show."
-    assert beside.("Go") == ""
+    assert text =~ reads_of("feed.results")
+    refute text =~ ~r/action of a feed|button|control/i
   end
 
   test "the grant of a tincture that is no canvas draws none of a canvas's sentences" do

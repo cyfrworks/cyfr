@@ -255,7 +255,7 @@ describe("a canvas's send of acts on cards", () => {
   const LIVE = fixture.canvas.handshake.valid.find(({reply}) => reply.canvas.mode === "live")
   const VALIDATION = fixture.canvas.handshake.valid.find(({reply}) => reply.canvas.mode === "validation")
   const CANVAS = LIVE.frame
-  const shellArgs = (verb) => fixture.shell.find((vector) => vector.verb === verb && !("binding" in vector.message.args)).message.args
+  const shellArgs = (verb) => fixture.shell.find((vector) => vector.verb === verb).message.args
   const ACTS = shellArgs("card").acts
 
   let previous
@@ -352,27 +352,27 @@ describe("a canvas's send of acts on cards", () => {
   test("a card passes inside the interval a press has just spent, and spends nothing: the person's next press is forwarded as today", async () => {
     const frame = await frameOf()
     frame.hook.lifespan = 100
-    const press = (call) => ({control: "pause-digest", call})
+    const open = (call) => ({ref: "t:local.vault", call})
 
     input(frame.el)
-    await send(frame, "press", press(1))
+    await send(frame, "open", open(1))
     await send(frame, "card", card(2))
-    // The positive control: the interval holds, so a press now is too soon.
-    await send(frame, "press", press(3))
+    // The positive control: the interval holds, so an open now is too soon.
+    await send(frame, "open", open(3))
     await eventually(() => frame.heard.length === 1)
-    assert.deepEqual(frame.heard, [{v: 1, verb: "pressed", frame: CANVAS, args: {control: "pause-digest", call: 3, outcome: "cancelled", reason: "too_soon"}}])
+    assert.deepEqual(frame.heard, [{v: 1, verb: "opened", frame: CANVAS, args: {call: 3, outcome: "cancelled", reason: "too_soon"}}])
 
     await new Promise((resolve) => setTimeout(resolve, 120)) // sleep-ok: the interval of 100 ms passes
     await send(frame, "card", card(4))
-    await send(frame, "press", press(5))
+    await send(frame, "open", open(5))
 
     assert.deepEqual(
       forwarded(frame).map(({message, input}) => [message.verb, message.args.call, input]),
       [
-        ["press", 1, 1],
+        ["open", 1, 1],
         ["card", 2, undefined],
         ["card", 4, undefined],
-        ["press", 5, 2]
+        ["open", 5, 2]
       ]
     )
   })
@@ -383,7 +383,7 @@ describe("a canvas's send of acts on cards", () => {
     const told = () => frame.events.filter(({event}) => event === "frame_too_soon").map(({payload}) => payload)
 
     input(frame.el)
-    await send(frame, "press", {control: "pause-digest", call: 1})
+    await send(frame, "open", {ref: "t:local.vault", call: 1})
     assert.deepEqual(told(), [])
 
     await send(frame, "show", shellArgs("show"))
@@ -391,7 +391,7 @@ describe("a canvas's send of acts on cards", () => {
     assert.deepEqual(told(), [{frame: CANVAS}])
 
     await new Promise((resolve) => setTimeout(resolve, 120)) // sleep-ok: the interval of 100 ms passes
-    await send(frame, "press", {control: "pause-digest", call: 2})
+    await send(frame, "open", {ref: "t:local.vault", call: 2})
     await send(frame, "show", shellArgs("show"))
     assert.deepEqual(told(), [{frame: CANVAS}, {frame: CANVAS}])
   })
@@ -401,9 +401,9 @@ describe("a canvas's send of acts on cards", () => {
     await send(frame, "card", card(5))
     await send(frame, "card", card(5))
     await send(frame, "card", card(3))
-    // One count for every call: a press under a send's number is dropped too.
+    // One count for every call: an open under a send's number is dropped too.
     input(frame.el)
-    await send(frame, "press", {control: "pause-digest", call: 4})
+    await send(frame, "open", {ref: "t:local.vault", call: 4})
     await settle()
 
     assert.equal(forwarded(frame).length, 1)
@@ -511,11 +511,8 @@ describe("a canvas's send of acts on cards", () => {
     // when dropped: `reason` is too_soon inside the interval.
     const guarded = [
       ["open", (call) => ({ref: "t:local.vault", call}), (call, why) => ["opened", {call, outcome: "cancelled", ...why}]],
-      ["request", (call) => ({...shellArgs("request"), call}), (call, why) => ["decided", {call, outcome: "cancelled", ...why}]],
-      ["press", (call) => ({control: "pause-digest", call}), (call, why) => ["pressed", {control: "pause-digest", call, outcome: "cancelled", ...why}]],
       ["prefs", (call) => ({...shellArgs("prefs"), call}), (call, why) => ["prefs", {call, outcome: "cancelled", ...why, ...prefs}]],
       ["show", () => shellArgs("show"), null],
-      ["grant", () => shellArgs("grant"), null],
       ["ask", () => shellArgs("ask"), null],
       ["settings", () => shellArgs("settings"), null],
       ["key", () => shellArgs("key"), null]

@@ -58,14 +58,6 @@ defmodule Prima.ConsentPreview do
       row per stream and subject, so one stream declared under two
       subjects is two rows.
     * `system_actions` — `actions`, the `tool.action` names.
-    * `controls` — a desktop's `controls`, in the order of their ids, each
-      its `label`, the `operation` (`tool.action`) the shell runs on the
-      person's tap, `fixed_args`, whether it declares arguments of its own,
-      which the preview never carries, and, for a control with a pick, its
-      `pick`: the `stream` the choice is read from, with the feed's name as
-      its `subject` for a feed's results, and the RFC 6901 pointer `field`
-      into that stream's shape (`Prima.Manifest.Tincture`). One row per
-      desktop that offers any control.
     * `card_acts` — `acts`, the acts on a card a canvas declares it sends,
       each one of `Prima.Manifest.Tincture.card_acts/0`, sorted and each
       once. One row per canvas that declares any.
@@ -74,7 +66,7 @@ defmodule Prima.ConsentPreview do
   (`narrowable_kinds/0`); a row of another kind is granted whole or not at
   all and is never marked narrowed, and neither is a wildcard tools row,
   which is the whole ask. Lists of names are sets: no name twice, and at
-  most 256. A kind outside these eleven is refused, and so is a field a
+  most 256. A kind outside these ten is refused, and so is a field a
   kind does not carry.
 
   ## Removed bindings
@@ -108,7 +100,6 @@ defmodule Prima.ConsentPreview do
     :frame,
     :streams,
     :system_actions,
-    :controls,
     :card_acts
   ]
   @narrowable [:egress, :storage, :tools, :limits]
@@ -123,7 +114,6 @@ defmodule Prima.ConsentPreview do
           | :frame
           | :streams
           | :system_actions
-          | :controls
           | :card_acts
 
   @typedoc "A removed binding in its JSON form (`check_removed/1`)."
@@ -149,7 +139,7 @@ defmodule Prima.ConsentPreview do
   @spec version() :: pos_integer()
   def version, do: @version
 
-  @doc "The eleven row kinds."
+  @doc "The ten row kinds."
   @spec kinds() :: [kind()]
   def kinds, do: @kinds
 
@@ -288,7 +278,6 @@ defmodule Prima.ConsentPreview.Row do
     :limits,
     :frame,
     :system_actions,
-    :controls,
     :card_acts
   ]
   @max_text 1024
@@ -450,7 +439,6 @@ defmodule Prima.ConsentPreview.Row do
     do: {~w(name), ~w(subject), %{"name" => &Tincture.stream_name?/1, "subject" => &subject?/1}}
 
   defp spec(:system_actions), do: {~w(actions), [], %{"actions" => &operations?/1}}
-  defp spec(:controls), do: {~w(controls), [], %{"controls" => &controls?/1}}
   defp spec(:card_acts), do: {~w(acts), [], %{"acts" => &card_acts?/1}}
 
   defp each(values, checks) do
@@ -527,37 +515,6 @@ defmodule Prima.ConsentPreview.Row do
   end
 
   defp operations?(values), do: set?(values) and Enum.all?(values, &Tincture.operation_name?/1)
-
-  # A desktop's controls as its declaration holds them: one to the
-  # block's bound, each a label within its bound, an operation name,
-  # whether it declares fixed arguments, and an optional pick of a stream,
-  # a feed as its subject, and a pointer.
-  defp controls?(controls) when is_list(controls) do
-    %{controls: max} = Tincture.desktop_bounds()
-    length(controls) in 1..max and Enum.all?(controls, &control?/1)
-  end
-
-  defp controls?(_controls), do: false
-
-  defp control?(%{"label" => label, "operation" => operation, "fixed_args" => fixed} = control)
-       when is_boolean(fixed) do
-    %{label_points: points} = Tincture.desktop_bounds()
-
-    Enum.all?(Map.keys(control), &(&1 in ~w(label operation fixed_args pick))) and
-      text?(label) and length(String.codepoints(label)) <= points and
-      Tincture.operation_name?(operation) and
-      (not Map.has_key?(control, "pick") or pick?(control["pick"]))
-  end
-
-  defp control?(_control), do: false
-
-  defp pick?(%{"stream" => stream, "field" => field} = pick) do
-    Enum.all?(Map.keys(pick), &(&1 in ~w(stream subject field))) and
-      Tincture.stream_name?(stream) and Tincture.pointer_segments(field) != :error and
-      (not Map.has_key?(pick, "subject") or Prima.Feed.name?(pick["subject"]))
-  end
-
-  defp pick?(_pick), do: false
 
   # A page's connect addresses as `Tincture.connect/1` gives them: at
   # least one, each a domain the connect grammar reads, in ascending

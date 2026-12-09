@@ -1196,8 +1196,7 @@ defmodule Sanctum.Consent.BlobBuilder do
   # none for a manifest that declares neither. Never narrowed. A
   # desktop's frame row says `placement` `canvas`, the preview's word for
   # a frame that is the person's page, its streams rows are its data and
-  # feeds, its controls are one row, and the acts on a card it sends are
-  # one more.
+  # feeds, and the acts on a card it sends are one row.
   defp tincture_rows(node_key, manifest) do
     connect = Tincture.connect(manifest)
 
@@ -1231,27 +1230,8 @@ defmodule Sanctum.Consent.BlobBuilder do
     [row("frame", node_key, frame, false)] ++
       Enum.map(canonical["streams"], &row("streams", node_key, &1, false)) ++
       actions ++
-      controls_rows(node_key, canonical["canvas"]) ++
       card_acts_rows(node_key, canonical["canvas"])
   end
-
-  # A desktop's controls, in the order of their ids, each as the person
-  # reads it: its label, the operation it runs, whether it declares fixed
-  # arguments, never the arguments themselves, and the pick's stream and
-  # field; none for a desktop that offers none, or an app.
-  defp controls_rows(node_key, %{"controls" => [_ | _] = controls}) do
-    shown =
-      Enum.map(controls, fn control ->
-        control
-        |> Map.take(~w(label operation))
-        |> Map.put("fixed_args", map_size(control["args"]) > 0)
-        |> put_pick(control["pick"])
-      end)
-
-    [row("controls", node_key, %{"controls" => shown}, false)]
-  end
-
-  defp controls_rows(_node_key, _desktop), do: []
 
   # The acts on a card a canvas sends, as the canonical declaration holds
   # them, sorted; none for a canvas that declares none, whose canonical
@@ -1260,9 +1240,6 @@ defmodule Sanctum.Consent.BlobBuilder do
     do: [row("card_acts", node_key, %{"acts" => acts}, false)]
 
   defp card_acts_rows(_node_key, _desktop), do: []
-
-  defp put_pick(shown, nil), do: shown
-  defp put_pick(shown, pick), do: Map.put(shown, "pick", Map.take(pick, ~w(stream subject field)))
 
   defp limits_map_from_caps(caps) do
     Prima.Limits.defaults()

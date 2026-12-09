@@ -12,8 +12,8 @@
 #
 # What the person does goes through the console's own path and the gate
 # (the release fixture's `console`): the layout, a workspace thread's
-# arrangement and its archive, `canvas.write`, `feed.bind`, `feed.remove`
-# and `feed.press`. The feed's source, its profile, each fixed result the
+# arrangement and its archive, `canvas.write`, `feed.bind` and
+# `feed.remove`. The feed's source, its profile, each fixed result the
 # feeds show and each workspace thread Aqua would open and name a canvas
 # for are the proof's own fixture (fixture.exs): no run executes, and no
 # model or execution worker is started.
@@ -194,11 +194,6 @@ source_answer="$(canvas_fixture source "$TOKEN" candles)"
 SOURCE="$(field "$source_answer" reference)"
 PROFILE="$(field "$source_answer" profile_id)"
 
-# A reagent installed and not granted, which the markets canvas's grant
-# control asks the person's grant for (grant_control).
-[ -n "$(canvas_fixture ungranted "$TOKEN" grant-target)" ] ||
-  fail "the reagent the grant control asks for was not published"
-
 # The person's feeds, by name: name -> binding id. Binding ids name no
 # credential; the proof names a feed by its name, or a binding the fixture
 # answered it.
@@ -294,7 +289,7 @@ binding_of() { python3 -c 'import json, sys; print(json.load(sys.stdin)["ok"]["b
 # Answering an ask never fails the run: errexit is off for the body, so a
 # refused console call or a parse error leaves an error answer, not an exit.
 answer_ask() {
-  local ask="$1" op arg binding old removed rebound fired restore
+  local ask="$1" op arg binding removed rebound fired restore
   case $- in *e*) restore=1 ;; *) restore=0 ;; esac
   set +e
   op="$(asked "$ask" op)"
@@ -341,9 +336,6 @@ answer_ask() {
     state_of)
       ANSWER="$(canvas_fixture state "$TOKEN" "$(asked "$ask" binding)")"
       ;;
-    press)
-      ANSWER="$(console feed/press "{\"binding\":\"$(asked "$ask" binding)\",\"action_name\":\"$(asked "$ask" action)\"}")"
-      ;;
     bearer)
       ANSWER="$(canvas_fixture bearer "$TOKEN" "$(asked "$ask" reference)")"
       ;;
@@ -364,14 +356,6 @@ answer_ask() {
       ;;
     questions_end)
       ANSWER="$(canvas_fixture questions_end "$TOKEN" "$(asked "$ask" runs)")"
-      ;;
-    rebind)
-      arg="$(asked "$ask" feed)"
-      old="${FEEDS[$arg]}"
-      removed="$(console feed/remove "{\"binding\":\"$old\"}")"
-      rebound="$(bind_feed "$arg" 60 "$(asked "$ask" args)" "$CANDLE_ACTIONS" Candles)"
-      if printf '%s' "$rebound" | grep -q '"ok"'; then FEEDS[$arg]="$(printf '%s' "$rebound" | binding_of)"; fi
-      ANSWER="{\"old\":\"$old\",\"removed\":${removed:-null},\"bound\":${rebound:-null}}"
       ;;
     failed_fire)
       rebound="$(bind_feed fire-check 1 '{"symbol":"FIRE"}' '[]' 'Fire check')"

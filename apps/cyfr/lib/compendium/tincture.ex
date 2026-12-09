@@ -128,10 +128,8 @@ defmodule Compendium.Tincture do
   the version's files as `{relative_path, byte_count}`, the excluded ones
   already out.
 
-  A canvas (a declaration with the `tincture.canvas` block) is also
-  held to what its controls run (`Compendium.tincture_check_desktop/2`)
-  and holds its page, its entry
-  (`Compendium.tincture_check_canvas_files/2`); its chrome declaration,
+  A canvas (a declaration with the `tincture.canvas` block) also holds
+  its page, its entry (`Compendium.tincture_check_canvas_files/2`); its chrome declaration,
   which needs the files' bytes, is `check_chrome/2`'s.
 
   The files a version serves are all of them but the reserved files,
@@ -169,22 +167,18 @@ defmodule Compendium.Tincture do
 
     with {:ok, declaration} <- Compendium.tincture_declaration(manifest),
          :ok <- Compendium.tincture_check_streams(declaration, streams),
-         :ok <- check_canvas(declaration, manifest, streams, files) do
+         :ok <- check_canvas(declaration, manifest, files) do
       :ok
     else
       {:error, {:invalid_tincture, sentence}} -> {:error, sentence}
     end
   end
 
-  # A desktop's controls run only what it may offer, and its version holds
-  # its page.
-  defp check_canvas(%{desktop: %{}} = declaration, manifest, streams, files) do
-    with :ok <- Compendium.tincture_check_desktop(declaration, streams) do
-      Compendium.tincture_check_canvas_files(manifest, Enum.map(files, &elem(&1, 0)))
-    end
-  end
+  # A desktop's version holds its page.
+  defp check_canvas(%{desktop: %{}}, manifest, files),
+    do: Compendium.tincture_check_canvas_files(manifest, Enum.map(files, &elem(&1, 0)))
 
-  defp check_canvas(_declaration, _manifest, _streams, _files), do: :ok
+  defp check_canvas(_declaration, _manifest, _files), do: :ok
 
   @doc """
   The publish check of a desktop's chrome declaration, which reads the

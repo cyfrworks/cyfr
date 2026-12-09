@@ -16,11 +16,10 @@ defmodule Opus.Providers.Feed do
       or a result's value.
     * `remove` removes a feed by its binding id (`Opus.Feeds.remove/2`).
     * `press` presses one of a feed's actions by its binding id, with
-      the value a desktop's control picked when the action names a pick
-      (`Opus.Feeds.press/4`). It is external only: Prism calls it for the
-      visible canvas's press, only within moments of the person's own
-      input, never from a script on its own, and a canvas's code has no
-      verb that binds, changes or refreshes a feed.
+      the picked value when the action names a pick
+      (`Opus.Feeds.press/4`). It is external only: the person runs it
+      from the command line or the API, and a canvas's code has no verb
+      that binds, changes, refreshes or presses a feed.
 
   `bind`, `list` and `remove` answer the athanor's own binding records,
   never a feed's arguments or a result's value.
@@ -115,8 +114,8 @@ defmodule Opus.Providers.Feed do
             Arg.new("actions", :json,
               required: true,
               description:
-                "bind: up to #{Prima.Feed.Binding.max_actions()} labelled actions a canvas may " <>
-                  "show as controls, [{name, label, kind}]: a refresh reruns the feed; a run " <>
+                "bind: up to #{Prima.Feed.Binding.max_actions()} labelled actions the person " <>
+                  "may press, [{name, label, kind}]: a refresh reruns the feed; a run " <>
                   "calls its own function with its own args and publishes nothing, and may name " <>
                   "in pick the one argument of its function, absent from its args, that a " <>
                   "press's picked value fills"
@@ -155,8 +154,8 @@ defmodule Opus.Providers.Feed do
             ),
             Arg.new("pick", :string,
               description:
-                "press: the value a canvas's control picked, which fills the argument the " <>
-                  "action's pick names; given exactly when the action names a pick"
+                "press: the value picked, which fills the argument the action's pick names; " <>
+                  "given exactly when the action names a pick"
             )
           ],
           kind: :execute,

@@ -14,9 +14,8 @@ defmodule PrismWeb.ConsentSheetComponent do
   carries the one line of what it reads that the stream's declaration
   holds (`Prima.Provider.Stream`), read from the catalogue by its name,
   the same whoever published the tincture. Above the rows, a canvas's
-  grant says what every canvas can do, and what a canvas that declares a
-  feed can do on a tap; on its controls' row and on its acts' row it says
-  what those rows permit. Each sentence follows from the canvas's own
+  grant says what every canvas can do; on its acts' row it says what
+  that row permits. Each sentence follows from the canvas's own
   declaration and is the same for every publisher. Nothing runs under a
   canvas's grant, so the sheet draws no limits row for a canvas's node;
   every other node keeps its limits, an app tincture's among them, since
@@ -1479,10 +1478,6 @@ defmodule PrismWeb.ConsentSheetComponent do
               It can open a file of this thread when you tap, in CYFR's own view
               or as a download.
             </p>
-            <p :if={canvas.feeds?} data-test="canvas-feed">
-              A tap on it can run an action of a feed it reads, with no button of
-              its own listed here.
-            </p>
           </div>
           <p :if={entry_writes?(@shown)} class="consent-sheet__warning" role="note">
             Can rewrite this athanor's own (local) entries — a rewritten entry
@@ -2417,32 +2412,6 @@ defmodule PrismWeb.ConsentSheetComponent do
     """
   end
 
-  # A desktop's controls, each its label, the operation the shell runs on
-  # the person's tap, where its one choice is picked from, and, for one
-  # that declares arguments of its own, that they are not shown.
-  defp row(%{row: %{"kind" => "controls"}} = assigns) do
-    ~H"""
-    <div class="consent-sheet__row" data-row="controls" data-node={@row["node"]}>
-      <.node_line row={@row} />
-      <div :for={control <- @row["values"]["controls"]} data-control={control["label"]}>
-        “{control["label"]}” runs <span class="font-mono">{control["operation"]}</span>
-        <span :if={control["pick"]}>
-          choosing from <span class="font-mono">{control["pick"]["stream"]}</span>
-          <span :if={control["pick"]["subject"]}>for {control["pick"]["subject"]}</span>
-          at <span class="font-mono">{control["pick"]["field"]}</span>
-        </span>
-        <span :if={control["fixed_args"]} data-test="control-fixed-args">
-          That control runs with arguments this sheet does not show.
-        </span>
-      </div>
-      <p class="consent-sheet__warning" role="note" data-test="controls-words">
-        The words on its buttons are the canvas's own. A tap on one runs one of
-        the operations listed, some of them only once you approve.
-      </p>
-    </div>
-    """
-  end
-
   # The acts on a card a canvas sends, one sentence an act, in the
   # sheet's own words and the same for every canvas.
   defp row(%{row: %{"kind" => "card_acts"}} = assigns) do
@@ -2849,7 +2818,6 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp kind_heading("frame"), do: "Its frame"
   defp kind_heading("streams"), do: "Streams it listens to"
   defp kind_heading("system_actions"), do: "System actions it may call"
-  defp kind_heading("controls"), do: "Controls you can tap"
   defp kind_heading("card_acts"), do: "What it can do to a card"
   defp kind_heading(kind), do: kind
 
@@ -3044,22 +3012,11 @@ defmodule PrismWeb.ConsentSheetComponent do
     |> Enum.reject(fn {_kind, rows} -> rows == [] end)
   end
 
-  # Each canvas among the rows, by the node its frame row names, and
-  # whether it reads a feed's results, which a tap on it can act on.
+  # Each canvas among the rows, by the node its frame row names.
   defp canvases(shown) do
-    rows = Enum.flat_map(shown, fn {_kind, rows} -> rows end)
-    feeds = Prima.Manifest.Tincture.feed_results()
-
-    for %{"kind" => "frame", "node" => node, "values" => %{"placement" => "canvas"}} <- rows do
-      %{
-        node: node,
-        feeds?:
-          Enum.any?(
-            rows,
-            &match?(%{"kind" => "streams", "node" => ^node, "values" => %{"name" => ^feeds}}, &1)
-          )
-      }
-    end
+    for {_kind, rows} <- shown,
+        %{"kind" => "frame", "node" => node, "values" => %{"placement" => "canvas"}} <- rows,
+        do: %{node: node}
   end
 
   # A canvas is read by what it reads: its streams are the rows below.

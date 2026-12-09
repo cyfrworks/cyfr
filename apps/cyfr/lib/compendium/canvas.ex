@@ -137,7 +137,7 @@ defmodule Compendium.Canvas do
   `"template"` (one of `templates/0`), `"files"` (an object from each
   file's relative path to its UTF-8 text) and the canvas block's parts,
   each optional: `"data"` (the canvas-readable streams it reads),
-  `"feeds"` (the feeds it reads, by name), `"controls"`, `"prefs"` and
+  `"feeds"` (the feeds it reads, by name), `"prefs"` and
   `"chrome"` (the path of its chrome declaration among `files`), as
   `Prima.Manifest.Tincture.Desktop` reads them.
 
@@ -151,8 +151,8 @@ defmodule Compendium.Canvas do
   them (`Compendium.Scaffold.template_files/2`), nor a path beneath one.
 
   The manifest (the canvas block of the parts given, the template's
-  entry and build) is held to the manifest's grammar, the tincture rules,
-  the streams a canvas may read and the operations its controls run, a
+  entry and build) is held to the manifest's grammar, the tincture rules
+  and the streams a canvas may read, a
   name some installed version of which is not a canvas is a `conflict`,
   and a React canvas is built (`Compendium.Builds.build_staged/3`), its
   build's refusal answered as it stands; then the whole version, its
@@ -613,15 +613,14 @@ defmodule Compendium.Canvas do
   end
 
   # What publish holds a canvas version to, before anything is allocated:
-  # the manifest's grammar, the rules, the streams a canvas reads and what
-  # its controls run. The version is the one thing it does not read.
+  # the manifest's grammar, the rules and the streams a canvas reads. The
+  # version is the one thing it does not read.
   defp declaration(manifest) do
     table = Sanctum.Catalog.streams()
 
     with :ok <- grammar(manifest),
          {:ok, declaration} <- Compendium.tincture_declaration(manifest),
-         :ok <- Compendium.tincture_check_streams(declaration, table),
-         :ok <- Compendium.tincture_check_desktop(declaration, table) do
+         :ok <- Compendium.tincture_check_streams(declaration, table) do
       :ok
     else
       {:error, {:invalid_tincture, sentence}} -> {:error, {:invalid_argument, sentence}}

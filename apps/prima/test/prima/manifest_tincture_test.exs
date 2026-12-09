@@ -242,7 +242,20 @@ defmodule Prima.ManifestTinctureTest do
   describe "the blocks" do
     test "the blocks are frame, streams, actions and canvas" do
       assert Tincture.blocks() == ~w(frame streams actions canvas)
-      assert Tincture.desktop_keys() == ~w(data feeds controls prefs chrome params acts)
+      assert Tincture.desktop_keys() == ~w(data feeds prefs chrome params acts)
+    end
+
+    # A canvas runs no operation: a block that names controls, an
+    # installed version's among them, is refused as any unknown key is,
+    # and no path reads it.
+    test "a canvas block that names controls is refused" do
+      control = %{"id" => "pause", "label" => "Pause", "operation" => "schedule.pause"}
+
+      assert refused(%{"canvas" => %{"controls" => [control]}}) ==
+               "tincture.canvas declares unknown key(s): controls"
+
+      assert refused(%{"canvas" => %{"controls" => []}}) ==
+               "tincture.canvas declares unknown key(s): controls"
     end
 
     # An app's canonical form is exactly its frame, streams and actions, as
@@ -272,31 +285,9 @@ defmodule Prima.ManifestTinctureTest do
   end
 
   describe "the canvas block" do
-    # The plan's example, its pick's field spelled as the RFC 6901 pointer
-    # the grammar reads.
     @desktop %{
       "data" => ["runs.changes", "schedules.changes", "attention.changes"],
       "feeds" => ["weather", "vpn"],
-      "controls" => [
-        %{
-          "id" => "pause-digest",
-          "label" => "Pause",
-          "operation" => "schedule.pause",
-          "args" => %{"schedule_id" => "sch_1"}
-        },
-        %{
-          "id" => "vpn-connect",
-          "label" => "Connect",
-          "operation" => "feed.press",
-          "args" => %{"binding" => "fb_1", "action" => "connect"},
-          "pick" => %{
-            "stream" => "feed.results",
-            "subject" => "vpn",
-            "field" => "/result/servers",
-            "arg" => "server"
-          }
-        }
-      ],
       "prefs" => %{
         "widgets" => %{
           "weather" => %{"fields" => %{"units" => %{"type" => "enum", "values" => ["c", "f"]}}}
@@ -334,21 +325,6 @@ defmodule Prima.ManifestTinctureTest do
                %Tincture.Stream{name: "feed.results", subject: "vpn"}
              ]
 
-      assert [
-               %Tincture.Control{id: "pause-digest", operation: "schedule.pause", pick: nil},
-               %Tincture.Control{
-                 id: "vpn-connect",
-                 label: "Connect",
-                 args: %{"binding" => "fb_1", "action" => "connect"},
-                 pick: %Tincture.Pick{
-                   stream: "feed.results",
-                   subject: "vpn",
-                   field: "/result/servers",
-                   arg: "server"
-                 }
-               }
-             ] = decl.desktop.controls
-
       assert decl.desktop.prefs == %{
                widgets: %{"weather" => %{"units" => %{"type" => "enum", "values" => ["c", "f"]}}},
                desktop: %{"compact" => %{"type" => "boolean"}}
@@ -382,7 +358,7 @@ defmodule Prima.ManifestTinctureTest do
       assert decl.streams == []
       assert decl.desktop == %Tincture.Desktop{}
       assert Tincture.declared?(manifest(desktop(%{})))
-      assert Tincture.canonical(decl)["canvas"] == %{"controls" => []}
+      assert Tincture.canonical(decl)["canvas"] == %{}
 
       # Each key alone.
       for key <- Tincture.desktop_keys() do
@@ -398,26 +374,14 @@ defmodule Prima.ManifestTinctureTest do
       end
     end
 
-    test "the digest covers data, feeds and controls, and not prefs or chrome" do
+    test "the digest covers data and feeds, and not prefs or chrome" do
       base = desktop_digest(@desktop)
-      [pause, press] = @desktop["controls"]
 
       for wider <- [
             Map.update!(@desktop, "data", &(["runs.changes" | tl(&1)] ++ ["threads.changes"])),
             Map.put(@desktop, "data", ["runs.changes"]),
             Map.update!(@desktop, "feeds", &["markets" | &1]),
-            Map.put(@desktop, "feeds", ["weather"]),
-            Map.put(@desktop, "controls", [pause]),
-            Map.put(@desktop, "controls", [%{pause | "label" => "Hold"}, press]),
-            Map.put(@desktop, "controls", [%{pause | "operation" => "schedule.resume"}, press]),
-            Map.put(@desktop, "controls", [
-              %{pause | "args" => %{"schedule_id" => "sch_2"}},
-              press
-            ]),
-            Map.put(@desktop, "controls", [
-              pause,
-              put_in(press, ["pick", "field"], "/result/zones")
-            ])
+            Map.put(@desktop, "feeds", ["weather"])
           ] do
         refute desktop_digest(wider) == base, inspect(wider)
       end
@@ -426,8 +390,7 @@ defmodule Prima.ManifestTinctureTest do
             Map.delete(@desktop, "prefs"),
             put_in(@desktop, ["prefs", "canvas", "fields", "dense"], %{"type" => "boolean"}),
             Map.delete(@desktop, "chrome"),
-            Map.put(@desktop, "chrome", "themes/night.css"),
-            Map.put(@desktop, "controls", Enum.reverse(@desktop["controls"]))
+            Map.put(@desktop, "chrome", "themes/night.css")
           ] do
         assert desktop_digest(same) == base, inspect(same)
       end
@@ -538,13 +501,12 @@ defmodule Prima.ManifestTinctureTest do
       end
     end
 
-    # The digest a grant to this block is bound to, as the declaration's
-    # module took it before a block could declare acts: a canvas that
-    # declares none keeps every grant it holds.
+    # The digest a grant to this block is bound to: a canvas that declares
+    # no act keeps every grant it holds.
     test "acts are in the digest: a block without them keeps its digest, and each set of acts " <>
            "declared moves it" do
       base = desktop_digest(@desktop)
-      assert base == "sha256:ccc28b1099de7f5d52558926a354b4c195ca6a167c77c2f00edb131db993d2fd"
+      assert base == "sha256:fdadb3bf8ac470386780efe36ada23a9ba13d89d152f8c924921340ccddb6f15"
       assert desktop_digest(Map.put(@desktop, "acts", [])) == base
 
       {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
@@ -593,12 +555,8 @@ defmodule Prima.ManifestTinctureTest do
     end
 
     # Review of A1, finding 5: a combining mark is a code point of its own.
-    test "label and enum bounds count Unicode code points" do
+    test "enum bounds count Unicode code points" do
       composed = fn count -> String.duplicate("e\u0301", count) end
-
-      control = fn label ->
-        %{"controls" => [%{"id" => "c1", "label" => label, "operation" => "schedule.pause"}]}
-      end
 
       enum = fn value ->
         %{
@@ -607,10 +565,6 @@ defmodule Prima.ManifestTinctureTest do
           }
         }
       end
-
-      assert {:ok, _} = Tincture.from_manifest(manifest(desktop(control.(composed.(16)))))
-      assert refused(desktop(control.(composed.(16) <> "e"))) =~ "1 to 32 code points"
-      assert refused(desktop(control.(composed.(32)))) =~ "1 to 32 code points"
 
       assert {:ok, _} = Tincture.from_manifest(manifest(desktop(enum.(composed.(128)))))
       assert refused(desktop(enum.(composed.(128) <> "e"))) =~ "1 to 256 code points"
@@ -634,78 +588,6 @@ defmodule Prima.ManifestTinctureTest do
       assert refused(desktop(%{"data" => ["runs.changes", "runs.changes"]})) =~ "names each once"
       assert refused(desktop(%{"feeds" => ["vpn", "vpn"]})) =~ "names each once"
       assert refused(desktop(%{"data" => "runs.changes"})) =~ "must be a list of names"
-    end
-
-    test "controls are at most 32, each with an id once, a short label, an operation and object args" do
-      control = fn id -> %{"id" => id, "label" => "Go", "operation" => "schedule.pause"} end
-      controls = for i <- 1..32, do: control.("c#{i}")
-      assert {:ok, _} = Tincture.from_manifest(manifest(desktop(%{"controls" => controls})))
-
-      assert refused(desktop(%{"controls" => [control.("c0") | controls]})) =~
-               "at most 32 controls"
-
-      assert refused(desktop(%{"controls" => [control.("c1"), control.("c1")]})) =~ "each id once"
-      assert refused(desktop(%{"controls" => [control.("Pause")]})) =~ "id must be an identifier"
-
-      assert refused(desktop(%{"controls" => [Map.delete(control.("c1"), "id")]})) =~
-               "got nothing"
-
-      assert refused(desktop(%{"controls" => [Map.put(control.("c1"), "icon", "x")]})) =~
-               "unknown key(s): icon"
-
-      label = fn text -> %{control.("c1") | "label" => text} end
-
-      assert {:ok, _} =
-               Tincture.from_manifest(
-                 manifest(desktop(%{"controls" => [label.(String.duplicate("é", 32))]}))
-               )
-
-      assert refused(desktop(%{"controls" => [label.(String.duplicate("é", 33))]})) =~
-               "1 to 32 code points"
-
-      assert refused(desktop(%{"controls" => [label.("")]})) =~ "1 to 32 code points"
-      assert refused(desktop(%{"controls" => [label.("Go\nnow")]})) =~ "no control character"
-
-      assert refused(desktop(%{"controls" => [%{control.("c1") | "operation" => "pause"}]})) =~
-               "operation name (tool.action)"
-
-      assert refused(desktop(%{"controls" => [Map.put(control.("c1"), "args", ["x"])]})) =~
-               "args must be an object"
-    end
-
-    test "a pick names a stream, a feed as its subject, an RFC 6901 pointer and an argument" do
-      pick = fn fields ->
-        %{"id" => "c1", "label" => "Go", "operation" => "feed.press", "pick" => fields}
-      end
-
-      ok = %{
-        "stream" => "feed.results",
-        "subject" => "vpn",
-        "field" => "/result/a~1b~0c",
-        "arg" => "server"
-      }
-
-      assert {:ok, _} = Tincture.from_manifest(manifest(desktop(%{"controls" => [pick.(ok)]})))
-
-      assert refused(desktop(%{"controls" => [pick.(Map.put(ok, "values", []))]})) =~
-               "unknown key(s): values"
-
-      assert refused(desktop(%{"controls" => [pick.(%{ok | "stream" => "feed"})]})) =~
-               "dotted stream name"
-
-      assert refused(desktop(%{"controls" => [pick.(%{ok | "subject" => "*"})]})) =~
-               "a feed's name"
-
-      for field <- ["result.servers", "", "result/servers", "/result/~2", "/a~"] do
-        assert refused(desktop(%{"controls" => [pick.(%{ok | "field" => field})]})) =~
-                 "RFC 6901 pointer",
-               field
-      end
-
-      assert refused(desktop(%{"controls" => [pick.(%{ok | "arg" => "Server"})]})) =~
-               "must name an argument"
-
-      assert refused(desktop(%{"controls" => [pick.("server")]})) =~ "the pick must be an object"
     end
 
     test "prefs are at most 32 widgets of at most 16 typed fields, and a canvas section" do
@@ -846,14 +728,6 @@ defmodule Prima.ManifestTinctureTest do
       assert refused(%{"subjects" => %{"run" => true}}) ==
                "tincture.subjects must be a list of kinds"
     end
-  end
-
-  test "a pointer's segments are unescaped as RFC 6901 says" do
-    assert Tincture.pointer_segments("/result/servers") == {:ok, ["result", "servers"]}
-    assert Tincture.pointer_segments("/a~1b/c~0d") == {:ok, ["a/b", "c~d"]}
-    assert Tincture.pointer_segments("") == :error
-    assert Tincture.pointer_segments("result") == :error
-    assert Tincture.pointer_segments(nil) == :error
   end
 
   test "the name grammars the wire and the provider declarations share" do

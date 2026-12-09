@@ -90,7 +90,7 @@ describe("the built SDK in a canvas's page", () => {
   test("sets window.cyfr as it runs, with the canvas's surface", () => {
     const {win} = page()
     assert.ok(Object.isFrozen(win.cyfr))
-    for (const name of ["stream", "open", "press", "on", "ready"]) {
+    for (const name of ["stream", "open", "card", "on", "ready"]) {
       assert.equal(typeof win.cyfr[name], "function", name)
     }
   })

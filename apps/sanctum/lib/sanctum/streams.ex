@@ -204,7 +204,7 @@ defmodule Sanctum.Streams do
   subject resolved from the caller (its holder, or its frame's thread),
   any other as named, each held to the stream's grammar. The one rule
   `open/3` admits a subject by, for a reader of a stream's state outside
-  an opening, such as a control's pick, which reads no subject an
+  an opening, such as a canvas's acts on cards, which read no subject an
   opening would refuse.
   """
   @spec admitted_subject(Prima.Provider.Stream.t(), Context.t(), String.t() | nil) ::

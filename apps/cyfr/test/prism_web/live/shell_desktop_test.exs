@@ -5,21 +5,18 @@ defmodule PrismWeb.ShellDesktopTest do
   @moduledoc """
   What the shell does for a desktop beyond showing it: its handshake hands
   it the person's preferences, the screen's appearance and the person's
-  name; one input of the person's carries one verb; a declared control
-  runs through the gate as the person, its pick checked against the
-  stream's current state, and its outcome is told to the desktop, or asks
-  the person first; a frame's request asks the person above every frame
-  on CYFR's preview and runs only once they approve it; a write
-  of its preferences goes over the revision the frame holds, a stale one
-  answered with the current document; the visible desktop's chrome is
-  worn and taken off; `ask` opens Aqua's panel with Prism's sentence;
-  `settings` opens one of Prism's pages; and `open` carries a subject the
-  app declares.
+  name; one input of the person's carries one verb; a canvas runs no
+  operation and asks the person for none; an app's request asks the
+  person above every frame on CYFR's preview and runs only once they
+  approve it; a write of its preferences goes over the revision the
+  frame holds, a stale one answered with the current document; the
+  visible desktop's chrome is worn and taken off; `ask` opens Aqua's
+  panel with Prism's sentence; `settings` opens one of Prism's pages;
+  and `open` carries a subject the app declares.
   """
 
   use PrismWeb.ConnCase, async: false
 
-  import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
   alias Prism.Frames
@@ -45,7 +42,9 @@ defmodule PrismWeb.ShellDesktopTest do
 
   # ---- what the athanor holds -----------------------------------------------
 
-  defp lay!(ctx, name, version, tincture, files) do
+  # A tincture version laid in the athanor with its entry row, granted
+  # unless `granted: false`. Answers its release digest.
+  defp lay!(ctx, name, version, tincture, files, opts \\ []) do
     manifest = %{
       "name" => name,
       "version" => version,
@@ -89,7 +88,9 @@ defmodule PrismWeb.ShellDesktopTest do
     {:ok, :acknowledged} =
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
+    if Keyword.get(opts, :granted, true),
+      do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
+
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
@@ -106,10 +107,15 @@ defmodule PrismWeb.ShellDesktopTest do
     versions!(ctx, name, %{working: "1.0.0"})
   end
 
-  defp app!(ctx, name, tincture \\ %{}) do
-    lay!(ctx, name, "1.0.0", Map.merge(%{"entry" => "index.html"}, tincture), [
-      {"index.html", "<html><head></head><body>#{name}</body></html>"}
-    ])
+  defp app!(ctx, name, tincture \\ %{}, opts \\ []) do
+    lay!(
+      ctx,
+      name,
+      "1.0.0",
+      Map.merge(%{"entry" => "index.html"}, tincture),
+      [{"index.html", "<html><head></head><body>#{name}</body></html>"}],
+      opts
+    )
   end
 
   defp versions!(ctx, name, fields) do
@@ -230,11 +236,6 @@ defmodule PrismWeb.ShellDesktopTest do
     schedule
   end
 
-  defp status(ctx, id) do
-    {:ok, row} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
-    row.status
-  end
-
   # ---- the shell ------------------------------------------------------------
 
   defp shell!(conn) do
@@ -280,10 +281,9 @@ defmodule PrismWeb.ShellDesktopTest do
     )
   end
 
-  # A press of a control and a write carry the call number their answer
+  # An open, a write and a request carry the call number their answer
   # carries back, as the SDK sends them.
   defp with_call(:open, args), do: Map.put_new(args, "call", next_call())
-  defp with_call(:press, %{"control" => _} = args), do: Map.put_new(args, "call", next_call())
   defp with_call(:prefs, args), do: Map.put_new(args, "call", next_call())
   defp with_call(:request, args), do: Map.put_new(args, "call", next_call())
   defp with_call(_verb, args), do: args
@@ -502,123 +502,12 @@ defmodule PrismWeb.ShellDesktopTest do
     end
   end
 
-  # ---- controls ----------------------------------------------------------------
+  # ---- an app's request ----------------------------------------------------------
 
-  describe "a declared control" do
-    setup %{ctx: ctx, user: user, athanor: athanor} do
-      pick = %{"stream" => "schedules.changes", "field" => "/schedule_id", "arg" => "schedule_id"}
-
-      desktop!(ctx, "markets", %{
-        "data" => ["schedules.changes"],
-        "controls" => [
-          %{
-            "id" => "pause-schedule",
-            "label" => "Pause",
-            "operation" => "schedule.pause",
-            "pick" => pick
-          },
-          %{
-            "id" => "pause-missing",
-            "label" => "Pause",
-            "operation" => "schedule.pause",
-            "args" => %{"schedule_id" => "sch_nowhere"}
-          },
-          # An act the person approves first, whose call the schedule
-          # tool's declaration does not take: refused before anyone is
-          # asked.
-          %{
-            "id" => "make-schedule",
-            "label" => "Make",
-            "operation" => "schedule.create",
-            "args" => %{"name" => "x"}
-          }
-        ]
-      })
-
-      layout!(user, athanor, "t:local.markets")
-      {:ok, digest: schedule!(ctx, user, "digest"), other: schedule!(ctx, user, "other")}
-    end
-
-    test "runs through the gate as the person with a value the stream publishes now",
-         %{conn: conn, ctx: ctx, digest: digest, other: other} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      verb!(view, main, :press, %{
-        "control" => "pause-schedule",
-        "value" => digest.id,
-        "call" => 7
-      })
-
-      assert answer!(view, main, "pressed") == %{
-               "control" => "pause-schedule",
-               "call" => 7,
-               "outcome" => "accepted"
-             }
-
-      assert status(ctx, digest.id) == "paused"
-      assert status(ctx, other.id) == "active"
-    end
-
-    test "refuses a value the stream does not publish, a pick without one, an undeclared or indirect control, and says why",
-         %{conn: conn, ctx: ctx, digest: digest} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      for args <- [
-            %{"control" => "pause-schedule", "value" => "sch_not_this_athanors"},
-            %{"control" => "pause-schedule"},
-            %{"control" => "unknown-control"},
-            %{"control" => "make-schedule"},
-            %{"control" => "pause-missing", "value" => digest.id}
-          ] do
-        verb!(view, main, :press, args)
-
-        assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
-                 answer!(view, main, "pressed"),
-               inspect(args)
-      end
-
-      assert status(ctx, digest.id) == "active"
-      # Nothing was made either.
-      assert {:ok, [_, _]} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
-    end
-
-    test "the gate decides what it reaches: a fixed argument naming nothing of the athanor's is refused by the gate",
-         %{conn: conn} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      verb!(view, main, :press, %{"control" => "pause-missing"})
-
-      # The schedule tool's own refusal, classified as the gate classifies it.
-      {:error, refused} =
-        PrismWeb.Ops.call_tool(assigns(view).context, "schedule/pause", %{
-          "schedule_id" => "sch_nowhere"
-        })
-
-      reason = Atom.to_string(Prima.Refusal.classify(refused).class)
-      assert %{"outcome" => "refused", "reason" => ^reason} = answer!(view, main, "pressed")
-    end
-
-    test "pressed with no input of the person's it does not run, and is told so",
-         %{conn: conn, ctx: ctx, digest: digest} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      verb!(view, main, :press, %{"control" => "pause-schedule", "value" => digest.id}, nil)
-      assert %{"outcome" => "cancelled"} = answer!(view, main, "pressed")
-      assert status(ctx, digest.id) == "active"
-    end
-  end
-
-  # ---- the frame a control's call comes from -------------------------------------
-
-  # A write a canvas's control runs directly, which tells the case the
-  # thread and the tincture its call's context carries and the caller a
-  # run started under that context records (`Opus.Record`), and a stream
-  # bound to the frame's thread whose picture names the thread it was read
-  # for.
+  # One of the person's own acts, which an app may request: approved, it
+  # tells the case the thread and the tincture its call's context carries
+  # and the caller a run started under that context records
+  # (`Opus.Record`).
   defmodule Framed do
     @moduledoc false
     @behaviour Prima.Provider
@@ -632,27 +521,6 @@ defmodule PrismWeb.ShellDesktopTest do
     def tools do
       [
         Operation.tool([
-          Operation.new(
-            "frame_probe",
-            "touch",
-            "Tell the case the call's frame",
-            [
-              Arg.new("note", :string)
-            ],
-            kind: :write,
-            planes: [:external]
-          ),
-          Operation.new(
-            "frame_probe",
-            "ask",
-            "Tell the case the approved call's frame",
-            [
-              Arg.new("note", :string)
-            ],
-            kind: :execute,
-            planes: [:external]
-          ),
-          # One of the person's own acts, which a frame may request.
           Operation.new(
             "frame_probe",
             "approve",
@@ -669,248 +537,31 @@ defmodule PrismWeb.ShellDesktopTest do
     end
 
     @impl true
-    def handle("frame_probe", ctx, %{"action" => action} = args)
-        when action in ["touch", "ask", "approve"] do
+    def handle("frame_probe", ctx, %{"action" => "approve"} = args) do
       send(:shell_frame_probe, {:framed, ctx.frame_thread, ctx.frame_ref, args["note"]})
       run = Opus.Record.new(ctx, "r:local.probe:1.0.0", %{})
       send(:shell_frame_probe, {:run_caller, args["note"], run.admitted.caller})
       {:ok, %{}}
     end
-
-    @impl true
-    def streams do
-      {:ok, shape} =
-        Prima.Canvas.Shape.validate(%{
-          "type" => "object",
-          "fields" => %{"item" => %{"type" => "string"}},
-          "required" => ["item"]
-        })
-
-      [
-        %Prima.Provider.Stream{
-          name: "framed.items",
-          topic: :thread,
-          projection: ["item", "revision", "at"],
-          subject: ~S"\A[A-Za-z0-9_-]{1,64}\z",
-          bind: :thread,
-          deadline_bound: 600,
-          shape: Prima.Provider.Stream.delivered(shape),
-          reads: "reads the items of the thread its frame draws",
-          refresh: {__MODULE__, :refresh},
-          key: "item",
-          stale_after: 60
-        },
-        %Prima.Provider.Stream{
-          name: "framed.spaces",
-          topic: :thread,
-          projection: ["item", "revision", "at"],
-          subject: ~S"\Aws_[0-9a-f]{8,64}\z",
-          bind: :thread,
-          deadline_bound: 600,
-          shape: Prima.Provider.Stream.delivered(shape),
-          reads: "reads the items of the workspace thread its frame draws",
-          refresh: {__MODULE__, :refresh_space},
-          key: "item",
-          stale_after: 60
-        }
-      ]
-    end
-
-    def refresh_space(ctx, thread) do
-      send(:shell_frame_probe, {:refreshed, thread})
-      refresh(ctx, thread)
-    end
-
-    def refresh(_ctx, thread) do
-      at = DateTime.utc_now()
-      {:ok, [%{item: "seen-" <> thread, revision: DateTime.to_unix(at, :microsecond), at: at}]}
-    end
   end
-
-  describe "a control's call" do
-    setup %{ctx: ctx, user: user, athanor: athanor} do
-      Process.register(self(), :shell_frame_probe)
-
-      desktop!(ctx, "framed", %{
-        "data" => ["framed.items", "framed.spaces"],
-        "controls" => [
-          %{
-            "id" => "touch",
-            "label" => "Touch",
-            "operation" => "frame_probe.touch",
-            "args" => %{"note" => "fixed"}
-          },
-          %{
-            "id" => "ask",
-            "label" => "Ask",
-            "operation" => "frame_probe.ask",
-            "args" => %{"note" => "approved"}
-          },
-          %{
-            "id" => "pick",
-            "label" => "Pick",
-            "operation" => "frame_probe.touch",
-            "pick" => %{"stream" => "framed.items", "field" => "/item", "arg" => "note"}
-          },
-          %{
-            "id" => "pick_space",
-            "label" => "Pick a space",
-            "operation" => "frame_probe.touch",
-            "pick" => %{"stream" => "framed.spaces", "field" => "/item", "arg" => "note"}
-          }
-        ]
-      })
-
-      layout!(user, athanor, "t:local.framed")
-      :ok
-    end
-
-    # The thread the shell's canvas frame is bound to, written on its
-    # credential's row as a mint for that thread writes it.
-    defp bind_thread!(view, thread), do: set_row!(view, thread: thread)
-
-    defp set_row!(view, fields) do
-      {1, _} =
-        Arca.Repo.update_all(
-          from(f in Arca.Schemas.FrameCredential, where: f.id == ^canvas(view).credential_id),
-          set: fields
-        )
-    end
-
-    defp pressed!(view, args) do
-      main = canvas(view).id
-      verb!(view, main, :press, args)
-      answer!(view, main, "pressed")
-    end
-
-    test "from a frame bound to a thread carries that thread and the frame's tincture, whatever its fixed arguments say; from the daily thread's canvas, daily; from no frame, neither",
-         %{conn: conn} do
-      Sanctum.Catalog.with_providers([Framed], fn ->
-        view = shell!(conn)
-        handshake!(view, canvas(view).id)
-        reference = %{publisher: "local", name: "framed", version: "1.0.0"}
-
-        # The daily thread's canvas is bound to it from its open.
-        assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
-        assert_receive {:framed, "daily", ^reference, "fixed"}
-
-        bind_thread!(view, "thread_x")
-        assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
-        assert_receive {:framed, "thread_x", ^reference, "fixed"}
-
-        # The person's own call, from no frame, carries neither.
-        assert {:ok, _} =
-                 PrismWeb.Ops.call_tool(assigns(view).context, "frame_probe/touch", %{
-                   "note" => "own"
-                 })
-
-        assert_receive {:framed, nil, nil, "own"}
-
-        # A row that no longer opens anything makes no call.
-        set_row!(view, state: "revoked")
-        assert %{"outcome" => "refused"} = pressed!(view, %{"control" => "touch"})
-        refute_received {:framed, _thread, _reference, _note}
-      end)
-    end
-
-    test "starts a run that is the frame's, while the person's own call starts the person's",
-         %{conn: conn} do
-      Sanctum.Catalog.with_providers([Framed], fn ->
-        view = shell!(conn)
-        handshake!(view, canvas(view).id)
-
-        assert %{"outcome" => "accepted"} = pressed!(view, %{"control" => "touch"})
-        assert_receive {:run_caller, "fixed", {:tincture, "local.framed"}}
-
-        assert {:ok, _} =
-                 PrismWeb.Ops.call_tool(assigns(view).context, "frame_probe/touch", %{
-                   "note" => "own"
-                 })
-
-        assert_receive {:run_caller, "own", :person}
-      end)
-    end
-
-    test "that asks first, once the person approves it, carries the thread and the tincture read at the press",
-         %{conn: conn} do
-      Sanctum.Catalog.with_providers([Framed], fn ->
-        view = shell!(conn)
-        handshake!(view, canvas(view).id)
-        main = canvas(view).id
-        reference = %{publisher: "local", name: "framed", version: "1.0.0"}
-        bind_thread!(view, "thread_x")
-
-        verb!(view, main, :press, %{"control" => "ask", "call" => 31})
-        assert %{"call" => 31, "request" => _} = answer!(view, main, "requested")
-        refute_received {:framed, _thread, _reference, _note}
-
-        click!(view, "request-approve")
-        assert answer!(view, main, "decided") == %{"call" => 31, "outcome" => "approved"}
-        assert_receive {:framed, "thread_x", ^reference, "approved"}
-      end)
-    end
-
-    test "with a pick reads the stream as the frame's binding sees it: another thread's value is refused",
-         %{conn: conn} do
-      Sanctum.Catalog.with_providers([Framed], fn ->
-        view = shell!(conn)
-        handshake!(view, canvas(view).id)
-
-        # Bound to the daily thread, the stream publishes the daily thread's.
-        assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
-                 pressed!(view, %{"control" => "pick", "value" => "seen-thread_x"})
-
-        bind_thread!(view, "thread_x")
-
-        assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
-                 pressed!(view, %{"control" => "pick", "value" => "seen-thread_y"})
-
-        assert %{"outcome" => "accepted"} =
-                 pressed!(view, %{"control" => "pick", "value" => "seen-thread_x"})
-
-        assert_receive {:framed, "thread_x", _reference, "seen-thread_x"}
-        refute_received {:framed, _thread, _reference, _note}
-      end)
-    end
-
-    test "with a pick on a stream whose subjects the frame's thread is not among is refused before the stream is read",
-         %{conn: conn} do
-      Sanctum.Catalog.with_providers([Framed], fn ->
-        view = shell!(conn)
-        handshake!(view, canvas(view).id)
-        bind_thread!(view, "daily")
-
-        assert %{"outcome" => "refused", "reason" => "invalid_argument"} =
-                 pressed!(view, %{"control" => "pick_space", "value" => "seen-daily"})
-
-        refute_received {:refreshed, _subject}
-        refute_received {:framed, _thread, _reference, _note}
-      end)
-    end
-  end
-
-  # ---- a frame's request --------------------------------------------------------
 
   describe "a request" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
-      pick = %{"stream" => "schedules.changes", "field" => "/schedule_id", "arg" => "schedule_id"}
-
-      desktop!(ctx, "markets", %{
-        "data" => ["schedules.changes"],
-        "controls" => [
-          %{
-            "id" => "rename",
-            "label" => "Rename",
-            "operation" => "schedule.update",
-            "args" => %{"name" => "renamed-by-control"},
-            "pick" => pick
-          }
-        ]
-      })
-
+      desktop!(ctx, "markets", %{"data" => ["schedules.changes"]})
       app!(ctx, "planner")
       layout!(user, athanor, "t:local.markets")
       {:ok, digest: schedule!(ctx, user, "digest")}
+    end
+
+    # The app the person opens from the canvas, over it: a frame they see.
+    # Answers its frame's id.
+    defp planner!(view) do
+      verb!(view, canvas(view).id, :open, %{"ref" => "t:local.planner"})
+
+      assert %{id: id, visible: true} =
+               Frames.get(frames(view), {:app, "daily", "t:local.planner"})
+
+      id
     end
 
     defp rename(schedule, name, call),
@@ -939,23 +590,23 @@ defmodule PrismWeb.ShellDesktopTest do
     test "asks the person above every frame on CYFR's preview, naming the frame, and runs only once approved",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
-      verb!(view, main, :request, rename(digest, "renamed", 11))
-      assert %{"call" => 11, "request" => id} = answer!(view, main, "requested")
+      verb!(view, app, :request, rename(digest, "renamed", 11))
+      assert %{"call" => 11, "request" => id} = answer!(view, app, "requested")
       assert Prima.TinctureWire.request_id?(id)
 
       assert has_element?(view, prompt())
       assert has_element?(view, ~s([data-test="request-preview"]), "schedule.update")
       assert has_element?(view, ~s([data-test="request-preview"]), "renamed")
-      assert has_element?(view, ~s([data-test="request-asker"]), "markets")
+      assert has_element?(view, ~s([data-test="request-asker"]), "planner")
       assert name_of(ctx, digest.id) == "digest"
 
       # The person's attention holds it while it waits.
       assert [%{kind: :grant_request, id: ^id, label: "schedule.update"}] = waiting(ctx, user)
 
       click!(view, "request-approve")
-      assert answer!(view, main, "decided") == %{"call" => 11, "outcome" => "approved"}
+      assert answer!(view, app, "decided") == %{"call" => 11, "outcome" => "approved"}
       assert name_of(ctx, digest.id) == "renamed"
       refute has_element?(view, prompt())
       assert waiting(ctx, user) == []
@@ -965,17 +616,17 @@ defmodule PrismWeb.ShellDesktopTest do
            "nothing and still waits",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
-      verb!(view, main, :request, rename(digest, "refused", 12))
-      assert %{"call" => 12} = answer!(view, main, "requested")
+      verb!(view, app, :request, rename(digest, "refused", 12))
+      assert %{"call" => 12} = answer!(view, app, "requested")
       click!(view, "request-refuse")
 
-      assert answer!(view, main, "decided") ==
+      assert answer!(view, app, "decided") ==
                %{"call" => 12, "outcome" => "refused", "reason" => "declined"}
 
-      verb!(view, main, :request, rename(digest, "put-away", 13))
-      assert %{"call" => 13, "request" => id} = answer!(view, main, "requested")
+      verb!(view, app, :request, rename(digest, "put-away", 13))
+      assert %{"call" => 13, "request" => id} = answer!(view, app, "requested")
       click!(view, "prompt-close")
 
       _ = render(view)
@@ -988,14 +639,14 @@ defmodule PrismWeb.ShellDesktopTest do
     test "a second request of the frame while one waits is cancelled busy and asks nothing",
          %{conn: conn, digest: digest} do
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
-      verb!(view, main, :request, rename(digest, "first", 14))
-      assert %{"call" => 14} = answer!(view, main, "requested")
+      verb!(view, app, :request, rename(digest, "first", 14))
+      assert %{"call" => 14} = answer!(view, app, "requested")
 
-      verb!(view, main, :request, rename(digest, "second", 15))
+      verb!(view, app, :request, rename(digest, "second", 15))
 
-      assert answer!(view, main, "decided") ==
+      assert answer!(view, app, "decided") ==
                %{"call" => 15, "outcome" => "cancelled", "reason" => "busy"}
 
       assert map_size(assigns(view).requests) == 1
@@ -1004,14 +655,14 @@ defmodule PrismWeb.ShellDesktopTest do
     test "left undecided, it expires cancelled and its prompt is withdrawn",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
-      verb!(view, main, :request, rename(digest, "late", 16))
-      assert %{"request" => id} = answer!(view, main, "requested")
+      verb!(view, app, :request, rename(digest, "late", 16))
+      assert %{"request" => id} = answer!(view, app, "requested")
 
       send(view.pid, {:request_expired, id})
 
-      assert answer!(view, main, "decided") ==
+      assert answer!(view, app, "decided") ==
                %{"call" => 16, "outcome" => "cancelled", "reason" => "expired"}
 
       _ = render(view)
@@ -1023,15 +674,15 @@ defmodule PrismWeb.ShellDesktopTest do
     test "one the request rule refuses is refused with its class, the person never asked",
          %{conn: conn, digest: digest} do
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
-      verb!(view, main, :request, %{
+      verb!(view, app, :request, %{
         "operation" => "schedule.pause",
         "args" => %{"schedule_id" => digest.id},
         "call" => 17
       })
 
-      assert answer!(view, main, "decided") ==
+      assert answer!(view, app, "decided") ==
                %{"call" => 17, "outcome" => "refused", "reason" => "invalid_argument"}
 
       refute has_element?(view, prompt())
@@ -1041,10 +692,10 @@ defmodule PrismWeb.ShellDesktopTest do
     test "sent with no input of the person's it asks nothing, and is told so",
          %{conn: conn, digest: digest} do
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
-      verb!(view, main, :request, rename(digest, "scripted", 18), nil)
-      assert answer!(view, main, "decided") == %{"call" => 18, "outcome" => "cancelled"}
+      verb!(view, app, :request, rename(digest, "scripted", 18), nil)
+      assert answer!(view, app, "decided") == %{"call" => 18, "outcome" => "cancelled"}
       refute has_element?(view, prompt())
     end
 
@@ -1052,17 +703,17 @@ defmodule PrismWeb.ShellDesktopTest do
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       taken = schedule!(ctx, user, "taken")
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
       # A name another schedule holds: the schedule tool refuses the call.
-      verb!(view, main, :request, rename(digest, "taken", 19))
-      assert %{"call" => 19} = answer!(view, main, "requested")
+      verb!(view, app, :request, rename(digest, "taken", 19))
+      assert %{"call" => 19} = answer!(view, app, "requested")
       [%{prompt: prompt_id}] = Map.values(assigns(view).requests)
 
       click!(view, "request-approve")
 
       assert %{"call" => 19, "outcome" => "refused", "reason" => reason} =
-               answer!(view, main, "decided")
+               answer!(view, app, "decided")
 
       assert reason in Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
       assert name_of(ctx, digest.id) == "digest"
@@ -1118,14 +769,14 @@ defmodule PrismWeb.ShellDesktopTest do
       digest: digest
     } do
       view = shell!(conn)
-      main = canvas(view).id
-      verb!(view, main, :request, rename(digest, "must-not-run-after-expiry", 66))
-      assert %{"request" => id} = answer!(view, main, "requested")
+      app = planner!(view)
+      verb!(view, app, :request, rename(digest, "must-not-run-after-expiry", 66))
+      assert %{"request" => id} = answer!(view, app, "requested")
       [%{prompt: prompt_id}] = Map.values(assigns(view).requests)
 
       queued!(view, [{:request_expired, id}, layer_event(view, "request_approve", prompt_id)])
 
-      assert answer!(view, main, "decided") ==
+      assert answer!(view, app, "decided") ==
                %{"call" => 66, "outcome" => "cancelled", "reason" => "expired"}
 
       _ = render(view)
@@ -1140,9 +791,9 @@ defmodule PrismWeb.ShellDesktopTest do
       digest: digest
     } do
       view = shell!(conn)
-      main = canvas(view).id
-      verb!(view, main, :request, rename(digest, "must-not-run-after-refusal", 67))
-      assert %{"call" => 67} = answer!(view, main, "requested")
+      app = planner!(view)
+      verb!(view, app, :request, rename(digest, "must-not-run-after-refusal", 67))
+      assert %{"call" => 67} = answer!(view, app, "requested")
       [%{prompt: prompt_id}] = Map.values(assigns(view).requests)
 
       queued!(view, [
@@ -1150,7 +801,7 @@ defmodule PrismWeb.ShellDesktopTest do
         layer_event(view, "request_approve", prompt_id)
       ])
 
-      assert answer!(view, main, "decided") ==
+      assert answer!(view, app, "decided") ==
                %{"call" => 67, "outcome" => "refused", "reason" => "declined"}
 
       _ = render(view)
@@ -1164,9 +815,9 @@ defmodule PrismWeb.ShellDesktopTest do
       digest: digest
     } do
       view = shell!(conn)
-      main = canvas(view).id
-      verb!(view, main, :request, rename(digest, "approved-once", 68))
-      assert %{"request" => id} = answer!(view, main, "requested")
+      app = planner!(view)
+      verb!(view, app, :request, rename(digest, "approved-once", 68))
+      assert %{"request" => id} = answer!(view, app, "requested")
       [%{prompt: prompt_id}] = Map.values(assigns(view).requests)
 
       queued!(view, [
@@ -1175,7 +826,7 @@ defmodule PrismWeb.ShellDesktopTest do
         {:request_expired, id}
       ])
 
-      assert answer!(view, main, "decided") == %{"call" => 68, "outcome" => "approved"}
+      assert answer!(view, app, "decided") == %{"call" => 68, "outcome" => "approved"}
       _ = render(view)
       assert name_of(ctx, digest.id) == "approved-once"
       refute_push_event(view, "canvas_answer", %{verb: "decided"})
@@ -1205,7 +856,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       {:ok, entry} = Sanctum.Vault.create(entering, params)
       view = shell!(conn)
-      main = canvas(view).id
+      app = planner!(view)
 
       rebind = %{
         "operation" => "vault.rebind",
@@ -1213,8 +864,8 @@ defmodule PrismWeb.ShellDesktopTest do
         "call" => call
       }
 
-      verb!(view, main, :request, rebind)
-      assert %{"call" => ^call, "request" => id} = answer!(view, main, "requested")
+      verb!(view, app, :request, rebind)
+      assert %{"call" => ^call, "request" => id} = answer!(view, app, "requested")
       click!(view, "request-approve")
 
       assert {:ok, [%{ref: ref}]} =
@@ -1223,7 +874,7 @@ defmodule PrismWeb.ShellDesktopTest do
       wait_until(fn -> render(view) =~ ~s(data-ref="#{ref}") end, 2_000, "the waiting record")
       refute_push_event(view, "canvas_answer", %{verb: "decided"})
       assert [%{id: ^id}] = waiting(ctx, user)
-      %{view: view, main: main, id: id, ref: ref, person: person, entry: entry}
+      %{view: view, app: app, id: id, ref: ref, person: person, entry: entry}
     end
 
     defp attach_only?(person, entry_id) do
@@ -1244,7 +895,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "a cancelled fresh confirmation also ends the frame request",
          %{conn: conn, ctx: ctx, user: user} do
-      %{view: view, main: main, id: id, ref: ref, person: person, entry: entry} =
+      %{view: view, app: app, id: id, ref: ref, person: person, entry: entry} =
         confirming!(conn, ctx, user, 69)
 
       assert {:ok, _cancelled} =
@@ -1253,7 +904,7 @@ defmodule PrismWeb.ShellDesktopTest do
                })
 
       request_ended!(view)
-      assert answer!(view, main, "decided") == %{"call" => 69, "outcome" => "cancelled"}
+      assert answer!(view, app, "decided") == %{"call" => 69, "outcome" => "cancelled"}
       assert waiting(ctx, user) == []
 
       send(view.pid, {:request_expired, id})
@@ -1264,7 +915,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "approved, put away while its proof waits, then proven elsewhere: it runs",
          %{conn: conn, ctx: ctx, user: user} do
-      %{view: view, main: main, ref: ref, person: person, entry: entry} =
+      %{view: view, app: app, ref: ref, person: person, entry: entry} =
         confirming!(conn, ctx, user, 77)
 
       click!(view, "prompt-close")
@@ -1275,14 +926,14 @@ defmodule PrismWeb.ShellDesktopTest do
 
       Sanctum.TestContext.prove!(person, ref)
       request_ended!(view)
-      assert answer!(view, main, "decided") == %{"call" => 77, "outcome" => "approved"}
+      assert answer!(view, app, "decided") == %{"call" => 77, "outcome" => "approved"}
       assert waiting(ctx, user) == []
       refute attach_only?(person, entry.id)
     end
 
     test "a fresh confirmation proven after the request's own expiry runs it, approved once",
          %{conn: conn, ctx: ctx, user: user} do
-      %{view: view, main: main, id: id, ref: ref, person: person, entry: entry} =
+      %{view: view, app: app, id: id, ref: ref, person: person, entry: entry} =
         confirming!(conn, ctx, user, 70)
 
       send(view.pid, {:request_expired, id})
@@ -1292,7 +943,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       Sanctum.TestContext.prove!(person, ref)
       request_ended!(view)
-      assert answer!(view, main, "decided") == %{"call" => 70, "outcome" => "approved"}
+      assert answer!(view, app, "decided") == %{"call" => 70, "outcome" => "approved"}
       refute_push_event(view, "canvas_answer", %{verb: "decided"})
       assert waiting(ctx, user) == []
       refute attach_only?(person, entry.id)
@@ -1300,7 +951,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "a fresh confirmation that expires cancels the request expired",
          %{conn: conn, ctx: ctx, user: user} do
-      %{view: view, main: main, ref: ref, person: person, entry: entry} =
+      %{view: view, app: app, ref: ref, person: person, entry: entry} =
         confirming!(conn, ctx, user, 71)
 
       Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
@@ -1310,7 +961,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       request_ended!(view)
 
-      assert answer!(view, main, "decided") ==
+      assert answer!(view, app, "decided") ==
                %{"call" => 71, "outcome" => "cancelled", "reason" => "expired"}
 
       assert waiting(ctx, user) == []
@@ -1345,89 +996,97 @@ defmodule PrismWeb.ShellDesktopTest do
       assert attach_only?(person, entry.id)
     end
 
-    test "a control that asks is a request under its press's call", %{
-      conn: conn,
-      ctx: ctx,
-      digest: digest
-    } do
+    # A message from the frame naming `verb`, a verb of the wire's or not,
+    # as its bridge forwards it with a fresh input of the person's.
+    defp message!(view, frame_id, verb, args) do
+      message = %{Prima.TinctureWire.shell_message(:ready, frame_id) | "verb" => verb}
+
+      render_hook(view, "frame_verb", %{
+        "frame" => frame_id,
+        "message" => Map.put(message, "args", args),
+        "input" => System.unique_integer([:positive, :monotonic])
+      })
+    end
+
+    test "a canvas's request, for an operation or a grant, runs nothing, raises no card and is " <>
+           "answered nothing, and its press and grant are no verbs; an app's is asked",
+         %{conn: conn, ctx: ctx, user: user, digest: digest} do
+      app!(ctx, "atlas", %{}, granted: false)
+      grant = &%{"operation" => "grant", "args" => %{"ref" => "t:local.atlas"}, "call" => &1}
       view = shell!(conn)
       main = canvas(view).id
+      handshake!(view, main)
 
-      verb!(view, main, :press, %{"control" => "rename", "value" => digest.id, "call" => 20})
-      assert %{"call" => 20, "request" => _} = answer!(view, main, "requested")
-      assert has_element?(view, ~s([data-test="request-preview"]), "renamed-by-control")
+      # From the canvas shown live, each on a fresh input of the person's.
+      verb!(view, main, :request, rename(digest, "from-the-canvas", 26))
+      verb!(view, main, :request, grant.(27))
+      message!(view, main, "press", %{"control" => "rename", "call" => 28})
+
+      message!(view, main, "press", %{
+        "binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d",
+        "action" => "refresh"
+      })
+
+      message!(view, main, "grant", %{"ref" => "t:local.atlas"})
+
+      _ = render(view)
+      assert dropped(view) == 5
+      refute_push_event(view, "canvas_answer", %{frame: ^main})
+      refute has_element?(view, prompt())
+      refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
+      assert assigns(view).requests == %{}
+      assert assigns(view).grant_prompts == %{}
+      assert waiting(ctx, user) == []
       assert name_of(ctx, digest.id) == "digest"
+      assert %{state: :live} = canvas(view)
 
-      click!(view, "request-approve")
-      assert answer!(view, main, "decided") == %{"call" => 20, "outcome" => "approved"}
-      assert name_of(ctx, digest.id) == "renamed-by-control"
-    end
-
-    test "an app's request is the person's too, from a frame they see",
-         %{conn: conn, ctx: ctx, digest: digest} do
-      view = shell!(conn)
-      main = canvas(view).id
-      verb!(view, main, :open, %{"ref" => "t:local.planner"})
-      app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
-
-      verb!(view, app.id, :request, rename(digest, "from-the-app", 21))
-      assert %{"call" => 21} = answer!(view, app.id, "requested")
+      # The same two from an app the person sees are asked.
+      app = planner!(view)
+      verb!(view, app, :request, rename(digest, "from-the-app", 29))
+      assert %{"call" => 29} = answer!(view, app, "requested")
       assert has_element?(view, ~s([data-test="request-asker"]), "planner")
+      click!(view, "request-refuse")
+      assert %{"call" => 29, "outcome" => "refused"} = answer!(view, app, "decided")
 
-      click!(view, "request-approve")
-      assert answer!(view, app.id, "decided") == %{"call" => 21, "outcome" => "approved"}
-      assert name_of(ctx, digest.id) == "from-the-app"
-
-      # Without an input of the person's, it asks nothing.
-      verb!(view, app.id, :request, rename(digest, "scripted", 22), nil)
-      assert answer!(view, app.id, "decided") == %{"call" => 22, "outcome" => "cancelled"}
+      verb!(view, app, :request, grant.(30))
+      assert %{"call" => 30} = answer!(view, app, "requested")
+      assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
+      assert [%{kind: :grant_request}] = waiting(ctx, user)
     end
 
-    test "approved, runs under the asking frame's thread and tincture, so the run it starts is that frame's, a canvas's and an app's alike",
+    test "approved, runs under the asking app's thread and tincture, so the run it starts is the app's",
          %{conn: conn} do
       Process.register(self(), :shell_frame_probe)
 
       Sanctum.Catalog.with_providers([Framed], fn ->
         view = shell!(conn)
-        main = canvas(view).id
-        verb!(view, main, :open, %{"ref" => "t:local.planner"})
-        app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
+        app = planner!(view)
 
-        threads =
-          for {frame, name, call} <- [{main, "markets", 24}, {app.id, "planner", 25}] do
-            verb!(view, frame, :request, %{
-              "operation" => "frame_probe.approve",
-              "args" => %{"note" => name},
-              "call" => call
-            })
+        verb!(view, app, :request, %{
+          "operation" => "frame_probe.approve",
+          "args" => %{"note" => "planner"},
+          "call" => 25
+        })
 
-            assert %{"call" => ^call} = answer!(view, frame, "requested")
-            click!(view, "request-approve")
-            assert answer!(view, frame, "decided") == %{"call" => call, "outcome" => "approved"}
+        assert %{"call" => 25} = answer!(view, app, "requested")
+        click!(view, "request-approve")
+        assert answer!(view, app, "decided") == %{"call" => 25, "outcome" => "approved"}
 
-            assert_receive {:framed, thread, %{publisher: "local", name: ^name}, ^name}
-            caller = {:tincture, "local." <> name}
-            assert_receive {:run_caller, ^name, ^caller}
-            thread
-          end
-
-        # The canvas's row is bound to the daily thread it draws; an app's
-        # to none.
-        assert threads == ["daily", :unbound]
+        # An app's row is bound to no thread.
+        assert_receive {:framed, :unbound, %{publisher: "local", name: "planner"}, "planner"}
+        assert_receive {:run_caller, "planner", {:tincture, "local.planner"}}
       end)
     end
 
     test "a request whose frame leaves is withdrawn, told nowhere",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       view = shell!(conn)
-      main = canvas(view).id
-      verb!(view, main, :open, %{"ref" => "t:local.planner"})
-      app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
+      app = planner!(view)
 
-      verb!(view, app.id, :request, rename(digest, "orphan", 23))
-      assert %{"call" => 23} = answer!(view, app.id, "requested")
+      verb!(view, app, :request, rename(digest, "orphan", 23))
+      assert %{"call" => 23} = answer!(view, app, "requested")
 
-      render_hook(view, "frame_close", %{"frame" => app.id})
+      render_hook(view, "frame_close", %{"frame" => app})
       _ = render(view)
 
       refute has_element?(view, prompt())

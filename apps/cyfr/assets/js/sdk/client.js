@@ -20,9 +20,7 @@ import {
   decodeCredentialClosed,
   decodeToFrame,
   isActs,
-  isDesktopId,
   isFrameId,
-  isPressValue,
   isFunctionName,
   isReagentRef,
   isRequest,
@@ -43,19 +41,14 @@ const MAX_QUEUED_VERBS = 32
 // second, doubling with each try that brings no picture, to half a minute.
 const REOPEN_FIRST_MS = 1000
 const REOPEN_MOST_MS = 30000
-// How long a press of a control, a write of the preferences, a send of
-// acts on cards or a request waits for the shell's answer before it
-// settles as uncertain: the shell
-// answers at once, so only a socket that went away leaves one unanswered.
+// How long an open, a write of the preferences, a send of acts on cards
+// or a request waits for the shell's answer before it settles as
+// uncertain: the shell answers at once, so only a socket that went away
+// leaves one unanswered.
 // Once the shell says the person is asked (`requested`), it waits for
 // their decision as long as a person may take.
 const ANSWER_TIMEOUT_MS = 30000
 const DECISION_TIMEOUT_MS = 10 * 60 * 1000
-
-// `Prima.Feed.binding_id?/1` and `Prima.Feed.name?/1`: a press whose first
-// argument is a binding id presses a feed's action.
-const BINDING_ID = /^feed_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const ACTION_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/
 
 // No failure: the two messages, whole, that browsers report when a
 // ResizeObserver callback resizes what it observes (Chromium, Firefox and
@@ -141,15 +134,14 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 // frame's first message is its credential, or the subject it was opened
 // on before it (`subject`).
 //
-// A canvas presses a control it declares (`press`), writes its
-// preferences (`prefs`) and sends acts on cards (`card`), and any frame
-// asks the person for an act (`request`), each sent with a call number of
-// its own and answered by the
-// shell, or its bridge, with its outcome and that number: the promise each
-// answers settles with the answer carrying its number, whatever order
-// answers arrive in, and one never answered settles as refused `uncertain`
-// after a while, never tried again; a request, or a press the person
-// approves first, waits longer once the shell says the person is asked. A
+// A canvas writes its preferences (`prefs`) and sends acts on cards
+// (`card`), and an app's frame asks the person for an act (`request`),
+// each sent with a call number of its own and answered by the shell, or
+// its bridge, with its outcome and that number: the promise each answers
+// settles with the answer carrying its number, whatever order answers
+// arrive in, and one never answered settles as refused `uncertain` after
+// a while, never tried again; a request waits longer once the shell says
+// the person is asked. A
 // write's answer carries the document and the revision the shell now
 // holds, which `canvas` and its event follow, so a stale write is
 // answered with the document to write over. Until the first of the two, shell verbs wait, since what
@@ -161,8 +153,7 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 // unhandled rejection before `ready()` as `failed` at stage `load`, and a
 // canvas that failed to load sends no `ready`. One after `ready()` is no
 // failure, since a page error after the canvas started never costs the
-// person their canvas; nothing is reported. Any other page reports none,
-// and sends no `press`.
+// person their canvas; nothing is reported. Any other page reports none.
 export function createClient({
   win,
   fetchFn,
@@ -205,9 +196,9 @@ export function createClient({
   let subject = null
   // The thread a canvas's frame is bound to, from its open, or null.
   let thread = null
-  // The presses, writes and requests waiting for their answer, by the call
-  // number each was sent with and its answers carry back, with the answer
-  // verbs it hears.
+  // The opens, writes, sends and requests waiting for their answer, by the
+  // call number each was sent with and its answers carry back, with the
+  // answer verbs it hears.
   let nextCall = 1
   const calls = new Map()
 
@@ -277,7 +268,7 @@ export function createClient({
     if (told === "requested") return asked(args.call, args.request)
     if (told === "decided" || told === "opened") return answered(told, args.call, answerOf(args))
     if (kind !== "canvas") return
-    if (told === "pressed" || told === "card") return answered(told, args.call, answerOf(args))
+    if (told === "card") return answered(told, args.call, answerOf(args))
     if (told === "prefs") {
       // Only the answer to a write still waiting moves the preferences: one
       // to a call answered already or never made would roll them back.
@@ -342,8 +333,8 @@ export function createClient({
     waiting.requested(request)
   }
 
-  // A press, a write or a request is sent with a call number of its own and
-  // waits, a bounded while, for the answer that carries it back;
+  // An open, a write, a send or a request is sent with a call number of its
+  // own and waits, a bounded while, for the answer that carries it back;
   // `onRequested` hears the request's id once the person is asked, or null
   // once it settles without.
   function awaitAnswer(name, args, onRequested = () => {}) {
@@ -409,12 +400,17 @@ export function createClient({
     port.postMessage(shellMessage(name, frame, args))
   }
 
-  // What reaches the shell: a canvas that failed to load sends no `ready`,
-  // and a page that is no canvas sends none of a canvas's verbs, so a
-  // press of a control, a write or a send it asked for did not run.
+  // What reaches the shell: a canvas sends no `request`, nor its `ready`
+  // once it failed to load, and a page that is no canvas sends none of a
+  // canvas's verbs, so a request, a write or a send it asked for did not
+  // run.
   function send(name, args) {
-    if (kind === "canvas" ? name === "ready" && failure === "load" : CANVAS_VERBS.includes(name)) {
-      if (name === "press" && "control" in args) answered("pressed", args.call, CANCELLED)
+    if (
+      kind === "canvas"
+        ? name === "request" || (name === "ready" && failure === "load")
+        : CANVAS_VERBS.includes(name)
+    ) {
+      if (name === "request") answered("decided", args.call, CANCELLED)
       if (name === "prefs") answered("prefs", args.call, CANCELLED)
       if (name === "card") answered("card", args.call, CANCELLED)
       return
@@ -957,37 +953,6 @@ export function createClient({
     },
 
     /**
-     * On a canvas, press a control it declares: the control's id, and for
-     * a control with a pick the value picked, one the picked stream
-     * publishes. The shell runs it as the person, only for an input of the
-     * person's, and answers its outcome: `{outcome: "accepted"}`,
-     * `{outcome: "refused", reason}` with the refusal's class, or
-     * `{outcome: "cancelled"}` when no input of the person's carried it or
-     * the canvas was not shown, with `reason: "too_soon"` when it came
-     * within a few seconds of the last spend of the activation. A control
-     * whose operation the person approves first settles once they decide,
-     * as `cyfr.request` does: `{outcome: "approved"}`, `{outcome:
-     * "refused", reason}` (`declined` when the person refused it, or a
-     * refusal's class) or `{outcome: "cancelled"}`, perhaps with its
-     * `reason`. Nothing is tried again.
-     *
-     * Its first argument a binding id (as a `feed.results` event carries
-     * one) and its second an action's name, it presses that feed's action
-     * instead, answering nothing.
-     * @returns {Promise<{outcome: string, reason?: string}> | undefined}
-     */
-    press(control, value = null) {
-      if (typeof control === "string" && BINDING_ID.test(control) && typeof value === "string" && ACTION_NAME.test(value)) {
-        verb("press", {binding: control, action: value})
-        return undefined
-      }
-      if (!isDesktopId(control)) return invalid("a control is named by its id")
-      if (value !== null && !isPressValue(value)) return invalid("a pressed value is text of 1 to 256 code points")
-      if (!framed) return Promise.resolve(CANCELLED)
-      return awaitAnswer("press", value === null ? {control} : {control, value})
-    },
-
-    /**
      * On a canvas, write the person's preferences for it: `document`,
      * `{widgets: {<id>: {on, rect, <field>…}}, canvas: {<field>…}}`, each
      * widget it names replacing that widget's whole entry, over the
@@ -1032,7 +997,8 @@ export function createClient({
      * CYFR's own prompt, never in the frame, and the frame performs
      * nothing: CYFR runs what they approve. Which operations a frame may
      * ask for, and what the person is shown, are CYFR's. Only for an input
-     * of the person's, from any frame.
+     * of the person's, from an app's frame: a canvas asks for nothing, and
+     * its request settles `{outcome: "cancelled"}` at once.
      * @param {string} operation - "tool.action", or "grant"
      * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
      * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
@@ -1093,17 +1059,6 @@ export function createClient({
       }
       if (!framed) return Promise.resolve(CANCELLED)
       return awaitAnswer("card", {acts})
-    },
-
-    /**
-     * On a canvas, ask the person to grant an entry: its reference, e.g.
-     * "r:local.openai". The person confirms in CYFR's own prompt, never in
-     * the canvas. The shell acts on it only within moments of the person's
-     * own input, never from a script on its own, and only for an entry the
-     * athanor has installed.
-     */
-    grant(ref) {
-      verb("grant", {ref})
     },
 
     /**

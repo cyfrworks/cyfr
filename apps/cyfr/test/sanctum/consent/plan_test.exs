@@ -2812,33 +2812,12 @@ defmodule Sanctum.Consent.PlanTest do
                Enum.sort([{:frame, ref}, {:streams, ref}, {:system_actions, ref}, {:limits, ref}])
     end
 
-    test "a desktop's are its frame, its data and feeds as streams, and its controls as one row",
-         %{ctx: ctx} do
+    test "a canvas's are its frame and its data and feeds as streams", %{ctx: ctx} do
       ref =
         tincture!(ctx, "plan-desk", "1.0.0", %{
           "canvas" => %{
             "data" => ["runs.changes"],
             "feeds" => ["vpn"],
-            "controls" => [
-              %{
-                "id" => "pause",
-                "label" => "Pause",
-                "operation" => "schedule.pause",
-                "args" => %{"schedule_id" => "sch_1"}
-              },
-              %{
-                "id" => "connect",
-                "label" => "Connect",
-                "operation" => "feed.press",
-                "args" => %{"binding" => "fb_1"},
-                "pick" => %{
-                  "stream" => "feed.results",
-                  "subject" => "vpn",
-                  "field" => "/result/actions",
-                  "arg" => "action_name"
-                }
-              }
-            ],
             "prefs" => %{"canvas" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
           }
         })
@@ -2855,37 +2834,15 @@ defmodule Sanctum.Consent.PlanTest do
                %{"name" => "runs.changes"}
              ]
 
-      # The controls in the order of their ids, each its label, its
-      # operation, whether it declares args, and its pick's stream and
-      # field: never its id, its args or the argument the pick fills, and
-      # nothing of the prefs.
-      assert grouped[{:controls, ref}] == [
-               %{
-                 "controls" => [
-                   %{
-                     "label" => "Connect",
-                     "operation" => "feed.press",
-                     "fixed_args" => true,
-                     "pick" => %{
-                       "stream" => "feed.results",
-                       "subject" => "vpn",
-                       "field" => "/result/actions"
-                     }
-                   },
-                   %{"label" => "Pause", "operation" => "schedule.pause", "fixed_args" => true}
-                 ]
-               }
-             ]
-
-      # A desktop that offers no control has no controls row.
-      bare = tincture!(ctx, "plan-bare-desk", "1.0.0", %{"canvas" => %{}})
-      {:ok, plan} = Plan.plan(ctx, %{ref: bare})
-      refute Map.has_key?(by_kind(decode!(plan.rows)), {:controls, bare})
+      # Its rows are its limits, its frame and its streams, and nothing of
+      # the prefs.
+      assert grouped |> Map.keys() |> Enum.filter(&(elem(&1, 1) == ref)) |> Enum.sort() ==
+               Enum.sort([{:frame, ref}, {:streams, ref}, {:limits, ref}])
     end
 
     # The SHA-256 of the canonical rows of a canvas reading runs.changes
-    # with one control of no arguments and no act.
-    @no_acts_rows "b6d5ed0c28dde65a397e9acbe287c2bc7ab283a64ff46c35863699766bbfc004"
+    # with no act.
+    @no_acts_rows "b1271c071494c2ac7f1d02965e4bf4d09cb23520e3c30bebbd3a6984e61cae9e"
 
     test "a canvas's acts on a card are one row, exactly the acts it declares, sorted; one that " <>
            "declares none has the rows it had",
@@ -2893,16 +2850,7 @@ defmodule Sanctum.Consent.PlanTest do
       canvas = fn name, block ->
         ref =
           tincture!(ctx, name, "1.0.0", %{
-            "canvas" =>
-              Map.merge(
-                %{
-                  "data" => ["runs.changes"],
-                  "controls" => [
-                    %{"id" => "pause", "label" => "Pause", "operation" => "schedule.pause"}
-                  ]
-                },
-                block
-              )
+            "canvas" => Map.merge(%{"data" => ["runs.changes"]}, block)
           })
 
         {:ok, plan} = Plan.plan(ctx, %{ref: ref})
@@ -2934,12 +2882,10 @@ defmodule Sanctum.Consent.PlanTest do
           do: assert(digest.(rows) == @no_acts_rows)
     end
 
-    test "the shipped canvas's grant keeps its reach: placement canvas and no controls row",
-         %{ctx: ctx} do
+    test "the shipped canvas's grant keeps its reach: placement canvas", %{ctx: ctx} do
       shipped = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
       ref = entry!(ctx, shipped.manifest)
       assert ref == shipped.ref
-      refute Map.has_key?(shipped.manifest["tincture"]["canvas"], "controls")
 
       {:ok, plan} = Plan.plan(ctx, %{ref: ref})
       grouped = by_kind(decode!(plan.rows))
@@ -2947,8 +2893,6 @@ defmodule Sanctum.Consent.PlanTest do
       assert grouped[{:frame, ref}] == [
                %{"capabilities" => [], "background" => false, "placement" => "canvas"}
              ]
-
-      assert grouped[{:controls, ref}] == nil
     end
 
     test "a version adding background permission and widening a stream's subject changes " <>
