@@ -1777,6 +1777,40 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert map_size(assigns(view).grant_prompts) == 1
     end
 
+    test "an app's grant request put away decides nothing: the frame is told nothing and the " <>
+           "sheet still waits",
+         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
+      app!(ctx, "notes")
+      canvas!(ctx, "board")
+      canvas!(ctx, "garden", publisher: "alice", granted: false, working: nil)
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      [thread] = workspaces!(athanor.id, ["Garden"], 1)
+      arranged!(person, thread.id, ["notes"])
+
+      view = shell!(conn)
+      show!(view, thread.id)
+      notes = app(view, thread.id, "notes")
+
+      canvas_verb!(view, notes.id, :request, %{
+        "operation" => "grant",
+        "args" => %{"ref" => "t:alice.garden"},
+        "call" => 43
+      })
+
+      settle!(view, fn -> map_size(assigns(view).grant_prompts) == 1 end)
+      assert has_element?(view, "#system-layer-desktop-dialog [data-kind=grant]")
+
+      view
+      |> element(~s(#system-layer-desktop-dialog [data-test="prompt-close"]))
+      |> render_click()
+
+      _ = render(view)
+      refute has_element?(view, "#system-layer-desktop-dialog [data-kind=grant]")
+      refute_push_event(view, "canvas_answer", %{verb: "decided"})
+      assert map_size(assigns(view).grant_prompts) == 1
+      assert map_size(assigns(view).requests) == 1
+    end
+
     for answer <- [:confirm, :dismiss] do
       @tag answer: answer
       test "an app's sheet that asked first is the one sheet for a canvas then named waiting on the same grant: #{answer}",

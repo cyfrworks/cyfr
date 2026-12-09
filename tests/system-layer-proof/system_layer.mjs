@@ -113,8 +113,8 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.pushed.length > 0, null, { timeout: 5_000 }).catch(() => {});
   const pushed = await page.evaluate(() => window.pushed);
-  check("Escape dismisses the moved prompt",
-    pushed.length === 1 && pushed[0].event === "dismiss" && pushed[0].payload.id === "p1", { pushed });
+  check("Escape puts the moved prompt away",
+    pushed.length === 1 && pushed[0].event === "put_away" && pushed[0].payload.id === "p1", { pushed });
 
   check("no console error", errors.length === 0, { errors });
 } finally {

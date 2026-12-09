@@ -561,16 +561,12 @@ async function promptOverFullscreen(page, frame, browserName, expected, outDir) 
     !after.fullscreen && !after.pointer_lock &&
     !!after.frame && !after.frame.pointer_lock;
 
-  // Ended, so the next step starts from no prompt: a grant prompt is
-  // dismissed; another client's request is cancelled, so no later page
-  // finds it waiting. A pointer the frame still holds would take the
-  // click, so it is let go first, as a person's Escape lets it go.
+  // Ended, so the next step starts from no prompt: the footer's left
+  // button closes a grant prompt and cancels another client's request, so
+  // no later page finds it waiting. A pointer the frame still holds would
+  // take the click, so it is let go first, as a person's Escape lets it go.
   await frame.evaluate(() => document.exitPointerLock()).catch(() => null);
-  if (expected.kind === "confirmation") {
-    await page.locator(`#${expected.dialog} [data-test="confirm-cancel"]`).click();
-  } else {
-    await page.locator(`#${expected.dialog} button[phx-click="dismiss"]`).click();
-  }
+  await page.locator(`#${expected.dialog} [data-test="prompt-dismiss"]`).click();
   await page.waitForFunction((dialogId) => {
     const dialog = document.getElementById(dialogId);
     return !(dialog && dialog.open);

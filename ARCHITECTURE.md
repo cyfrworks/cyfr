@@ -205,7 +205,7 @@ The screen, the command line, the wire and the assistant share one operation dec
 
 ### 5.4 Consent
 
-A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, nor does what a turn is offered or a harness's access setting: the gate admits every call under the authority standing when it is made. The one consent no person gives is provisioning's, for the shipped seed entries, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their protected device after its unlock, signing at either address the home's request that names the stored record.
+A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, nor does what a turn is offered or a harness's access setting, and a card put away decides nothing: the gate admits every call under the authority standing when it is made. The one consent no person gives is provisioning's, for shipped seed entries, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their unlocked protected device, signing the home's request naming the stored record.
 
 ### 5.5 Credentials
 

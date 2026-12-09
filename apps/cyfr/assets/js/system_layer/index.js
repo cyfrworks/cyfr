@@ -17,11 +17,20 @@ import {shownTime} from "../local_time.js"
  * it shows, a frame that takes fullscreen or pointer lock again is made to
  * leave them and the prompt is shown above it again. Focus moves into the
  * prompt and returns to where it was when the prompt closes; Tab and
- * Shift+Tab wrap inside it. Escape dismisses every prompt; only the server
- * closes a prompt.
+ * Shift+Tab wrap inside it. Escape puts every prompt away, as its × does;
+ * only the server closes a prompt. The top bar's count of what waits
+ * brings back what was put away: its press dispatches `cyfr:bring-back`,
+ * which every layer's hook on the page hears on the window and hands to
+ * its layer (`bring_back`). No frame hears it. What a layer put away is
+ * kept for the tab: its root lists the records those cards ask about while
+ * they wait (`data-away`), which the hook keeps in session storage
+ * (`readAway`, `writeAway`) and hands to the layer each mount or reconnect
+ * starts (`hold_away`), which puts them away again before anything shows;
+ * a lost connection first closes what shows.
  *
- * A prompt's buttons and choices (`HELD`) hold as it is drawn, and as the
- * next prompt in the queue takes its place, until `HOLD_MS` have passed
+ * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
+ * prompt in the queue takes its place, and as what it offers to press
+ * changes (the root's `data-acts`), until `HOLD_MS` have passed
  * with no press on it (`state.js`): each is marked `aria-disabled` and drawn
  * dimmed meanwhile, marked again after every patch of the page, and a click
  * on one is dropped before LiveView hears it. A pointer, a key or a click
@@ -230,6 +239,8 @@ export default {
       // A key typed into a prompt is the prompt's alone.
       if (event.stopPropagation) event.stopPropagation()
     }
+    // The top bar's press: what this layer put away comes back.
+    this.onBringBack = () => this.pushEventTo(this.el, "bring_back", {})
     this.onEscalated = () => {
       const doc = globalThis.document
       if (doc.fullscreenElement || doc.pointerLockElement) this.dispatch({type: "escalated"})
@@ -251,12 +262,24 @@ export default {
     for (const type of PRESSES) this.dialog.addEventListener(type, this.onPress, true)
     globalThis.document.addEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.addEventListener("pointerlockchange", this.onEscalated)
+    globalThis.addEventListener("cyfr:bring-back", this.onBringBack)
 
     localTimes(this.dialog)
     this.ticker = null
     this.holdTimer = null
     this.countdown()
-    this.sync()
+    this.handAway()
+  },
+
+  // A lost connection ends the layer's process, and the new one draws
+  // again what waits: what shows closes at once, and nothing is shown, nor
+  // the tab's set rewritten, until the new layer has been handed what this
+  // tab put away. A card drawn into a dialog left open would take presses
+  // unheld, and the one shown after the hand-over opens afresh, held.
+  disconnected() {
+    if (this.el.dataset.account) return
+    this.handing = true
+    this.dispatch({type: "sync", open: false, promptId: null, acts: null})
   },
 
   updated() {
@@ -290,6 +313,7 @@ export default {
     for (const type of PRESSES) this.dialog.removeEventListener(type, this.onPress, true)
     globalThis.document.removeEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.removeEventListener("pointerlockchange", this.onEscalated)
+    globalThis.removeEventListener("cyfr:bring-back", this.onBringBack)
   },
 
   // A question's time left moves each second, in the browser, from the
@@ -405,7 +429,8 @@ export default {
   },
 
   // A reconnect is a new page process: every request this page was waiting
-  // on ended with the old one, so every form it typed for is emptied.
+  // on ended with the old one, so every form it typed for is emptied, and
+  // the new layer is handed what this tab put away.
   reconnected() {
     // A setup or invitation page's new process holds no token: hand it
     // over again. A return's answer was taken once and is not.
@@ -414,13 +439,34 @@ export default {
       return
     }
     clearAllMarked(globalThis.document, this.marks)
+    this.handAway()
+  },
+
+  // What this tab put away, handed to a layer that has just started
+  // (`hold_away`): the layer draws nothing until it has answered, so a
+  // card put away is never shown first.
+  handAway() {
+    const refs = readAway(globalThis, this.el.id)
+    if (refs.length === 0) {
+      this.handing = false
+      return this.sync()
+    }
+    this.handing = true
+    Promise.resolve(this.pushEventTo(this.el, "hold_away", {refs})).then(() => {
+      if (this.gone) return
+      this.handing = false
+      this.sync()
+    })
   },
 
   sync() {
+    if (this.handing) return
+    writeAway(globalThis, this.el.id, (this.el.dataset.away || "").split(" ").filter(Boolean))
     this.dispatch({
       type: "sync",
       open: this.el.dataset.open === "true",
-      promptId: this.el.dataset.promptId || null
+      promptId: this.el.dataset.promptId || null,
+      acts: this.el.dataset.acts || null
     })
   },
 
@@ -501,8 +547,8 @@ export default {
         break
       }
 
-      case "push-dismiss":
-        this.pushEventTo(this.el, "dismiss", {id: this.layer.promptId})
+      case "push-put-away":
+        this.pushEventTo(this.el, "put_away", {id: this.layer.promptId})
         break
 
       case "hold":
@@ -532,6 +578,33 @@ export default {
     const next = nextStop(stops.length, current, event.shiftKey)
     event.preventDefault()
     if (next >= 0) stops[next].focus()
+  }
+}
+
+// The tab's set of what each layer put away, by the refs of the records
+// its cards ask about (the root's `data-away`), kept in session storage
+// under the layer's id. Storage may be absent or refuse, as in a private
+// window or with site data blocked: every read and write is guarded, and
+// without it a card put away comes back with its page.
+export const awayKey = (layer) => `cyfr:system-layer:away:${layer}`
+
+/** The refs `layer` put away in this tab; none when storage cannot say. */
+export function readAway(win, layer) {
+  try {
+    const refs = JSON.parse(win.sessionStorage.getItem(awayKey(layer)) || "[]")
+    return Array.isArray(refs) ? refs.filter((ref) => typeof ref === "string" && ref !== "") : []
+  } catch {
+    return []
+  }
+}
+
+/** Keeps `refs` as what `layer` put away in this tab; an empty set leaves no key. */
+export function writeAway(win, layer, refs) {
+  try {
+    if (refs.length > 0) win.sessionStorage.setItem(awayKey(layer), JSON.stringify(refs))
+    else win.sessionStorage.removeItem(awayKey(layer))
+  } catch {
+    // Storage refused: the tab keeps nothing.
   }
 }
 

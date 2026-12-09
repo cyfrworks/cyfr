@@ -536,10 +536,11 @@ async function signUp(page) {
 
 // The page's own request, waiting on its record, proven with the passkey at
 // the account pages in the tab the system layer opens: what the sign page
-// asked and whether home.test's return page confirmed it.
+// asked and whether home.test's return page confirmed it. The passkey is the
+// card's right button, in the footer after the record's panel.
 async function proveHere(page, panel) {
   const tab = await confirmInTab(page, keys, CELL_HOME,
-    () => page.locator(`${panel} [data-test="confirm-passkey"]`).click({ timeout: 30_000 }));
+    () => page.locator(`${panel} ~ div [data-test="confirm-passkey"]`).click({ timeout: 30_000 }));
   return { what: tab.what, confirmed: tab.confirmed, by: tab.by, error: tab.error || null };
 }
 

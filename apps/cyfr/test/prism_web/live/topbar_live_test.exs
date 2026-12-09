@@ -574,6 +574,118 @@ defmodule PrismWeb.TopbarLiveTest do
     refute has_element?(bar, "#file-offers", "2 offers")
   end
 
+  test "a count shows while a confirmation, a reagent's question or a frame's request waits for " <>
+         "the person, hides at none, and its press brings back what the page's layers put away",
+       %{conn: conn} do
+    Cyfr.Test.QuestionFixtures.isolate!()
+    rita = test_user(name: "Rita")
+    conn = log_in_user(conn, rita)
+    home = seated_athanor()
+    ctx = session(rita.user_id, home.id)
+
+    {view, _html} = mount_athanor(conn, "/settings", home)
+    bar = topbar(view)
+    waiting = fn count -> render(bar) =~ ~r/#{count} waiting\s*</ end
+
+    :sys.get_state(bar.pid)
+    refute has_element?(bar, "#answers-waiting")
+
+    # A credential another browser of Rita's asks for: a confirmation.
+    {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
+
+    {:ok, other} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: home.id,
+        refresh: false,
+        entry: :loopback
+      )
+
+    assert {:error, {:confirmation_required, %{id: id}}} =
+             PrismWeb.Ops.call_tool(other, "vault/create", %{
+               "name" => "counted-#{System.unique_integer([:positive])}",
+               "kind" => "api_key",
+               "fields" => %{"KEY" => "x"},
+               "destination" => %{"hosts" => ["api.example.com"]}
+             })
+
+    wait_until(fn -> waiting.(1) end, 5_000, "the confirmation counted")
+
+    # A reagent's question to Rita.
+    reagent = Cyfr.Test.QuestionFixtures.reagent!(ctx)
+    {run, _ref} = Cyfr.Test.QuestionFixtures.open!(ctx, reagent)
+    wait_until(fn -> waiting.(2) end, 5_000, "the question counted")
+
+    # A frame's request of Rita, held by this process as a shell holds it.
+    request = "req-#{System.unique_integer([:positive])}"
+    :ok = Cyfr.Requests.open(ctx, request, "vault.list")
+    wait_until(fn -> waiting.(3) end, 5_000, "the request counted")
+
+    # Its press is the page's own: every system layer on it hears it.
+    assert bar |> element("#answers-waiting") |> render() =~ "cyfr:bring-back"
+
+    :ok = Cyfr.Requests.decide(ctx.instance, request, :resolved)
+    wait_until(fn -> waiting.(2) end, 5_000, "the request decided")
+
+    _closed = Cyfr.Test.QuestionFixtures.end!(ctx, run, :withdrawn)
+    wait_until(fn -> waiting.(1) end, 5_000, "the question withdrawn")
+
+    {:ok, _cancelled} =
+      PrismWeb.Ops.call_tool(other, "confirmation/cancel", %{
+        "ref" => Prima.Confirmation.ref(id)
+      })
+
+    wait_until(
+      fn -> not has_element?(bar, "#answers-waiting") end,
+      5_000,
+      "the count hidden at none"
+    )
+  end
+
+  test "the count's press reads it again: a confirmation that expired untold leaves it",
+       %{conn: conn} do
+    rita = test_user(name: "Rita")
+    conn = log_in_user(conn, rita)
+    home = seated_athanor()
+    ctx = session(rita.user_id, home.id)
+
+    {view, _html} = mount_athanor(conn, "/settings", home)
+    bar = topbar(view)
+
+    {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
+
+    {:ok, other} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: home.id,
+        refresh: false,
+        entry: :loopback
+      )
+
+    assert {:error, {:confirmation_required, %{id: id}}} =
+             PrismWeb.Ops.call_tool(other, "vault/create", %{
+               "name" => "expiring-#{System.unique_integer([:positive])}",
+               "kind" => "api_key",
+               "fields" => %{"KEY" => "x"},
+               "destination" => %{"hosts" => ["api.example.com"]}
+             })
+
+    wait_until(fn -> has_element?(bar, "#answers-waiting", "1 waiting") end, 5_000, "counted")
+
+    # It expires, and nothing tells the bar: its asker never repeats.
+    ref = Prima.Confirmation.ref(id)
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^ref),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), -60, :second)]
+      )
+
+    :sys.get_state(bar.pid)
+    assert has_element?(bar, "#answers-waiting", "1 waiting")
+
+    bar |> element("#answers-waiting") |> render_click()
+    refute has_element?(bar, "#answers-waiting")
+  end
+
   # A shared thread seating `from` and `to`, where an offer between them
   # may be made.
   defp together!(from, to) do

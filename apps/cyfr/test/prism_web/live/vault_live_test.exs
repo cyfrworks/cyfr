@@ -1298,6 +1298,46 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a share put away while its confirmation waits is made by a proof given elsewhere, " <>
+           "its card drawn again to finish" do
+      %{terry: terry, traders: traders} = traders!()
+      market = key!(terry, "market key", @market)
+      {view, _html} = vault!(terry)
+
+      view |> element(share_button(market)) |> render_click()
+
+      view
+      |> form("#system-layer-share", %{
+        "audience" => "shared_thread:#{traders.id}",
+        "person_daily" => "",
+        "total_daily" => ""
+      })
+      |> render_submit()
+
+      assert {:ok, [%{ref: ref}]} =
+               Arca.PendingConfirmations.list_open(
+                 Sanctum.Context.actor(terry.ctx),
+                 terry.user.user_id
+               )
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-test="confirmation"][data-ref="#{ref}"])) end,
+        2_000,
+        "the share's record waiting"
+      )
+
+      view |> element(~s(#system-layer-dialog [data-test="prompt-close"])) |> render_click()
+      refute has_element?(view, "#system-layer-dialog [data-kind=share]")
+      assert shares_of(terry) == []
+
+      Sanctum.TestContext.prove!(terry.ctx, ref)
+
+      wait_until(fn -> shares_of(terry) != [] end, 2_000, "the share made once confirmed")
+      [share] = shares_of(terry)
+      assert share.thread_id == traders.id
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a sheet's audience other than everyone or the person's own threads, or a cap that " <>
            "is no count, dispatches nothing" do
       %{terry: terry} = traders!()
