@@ -301,7 +301,7 @@ defmodule Aqua.SeedContractTest do
     assert Enum.find(write.args, &(&1.name == "template")).enum == ~w(vanilla react)
     for template <- ~w(vanilla react), do: assert(body =~ "`#{template}`")
 
-    for call <- ~w(cyfr.stream cyfr.on cyfr.open cyfr.press cyfr.ready),
+    for call <- ~w(cyfr.stream cyfr.on cyfr.open cyfr.ready),
         do: assert(body =~ "`#{call}(", call)
 
     # Every stream a canvas may read (one that declares a shape) is named.

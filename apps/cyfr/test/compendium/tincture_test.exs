@@ -476,23 +476,13 @@ defmodule Compendium.TinctureTest do
                "tincture.canvas.data names mcp_servers.changes, " <>
                  "which a canvas cannot read: the stream declares no shape"
 
-      # A control the person approves first is admitted at publish; one
-      # publish refuses still is, naming why.
-      control = fn operation ->
-        canvas(%{
-          "canvas" => %{
-            "controls" => [%{"id" => "go", "label" => "Go", "operation" => operation}]
-          }
-        })
-      end
+      # A canvas runs no operation: one that declares controls is refused
+      # at publish, as any unknown key of its block is.
+      controls = [%{"id" => "go", "label" => "Go", "operation" => "schedule.create"}]
 
-      assert {:ok, 1} = Tincture.check_version(control.("schedule.create"), [{"index.html", 1}])
-
-      assert {:error, message} =
-               Tincture.check_version(control.("profile.commit"), [{"index.html", 1}])
-
-      assert message =~
-               "tincture.canvas.controls go runs profile.commit, a step of a grant's consent walk"
+      assert Tincture.check_version(canvas(%{"canvas" => %{"controls" => controls}}), [
+               {"index.html", 1}
+             ]) == {:error, "tincture.canvas declares unknown key(s): controls"}
 
       # The same stream on a tincture that is no canvas is admitted.
       assert {:ok, 1} =

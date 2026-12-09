@@ -35,10 +35,10 @@ defmodule Prima.ConsentPreviewTest do
     assert v["narrowable_kinds"] == Enum.map(ConsentPreview.narrowable_kinds(), &Atom.to_string/1)
   end
 
-  test "the kinds are these eleven, in this order, and four of them narrow" do
+  test "the kinds are these ten, in this order, and four of them narrow" do
     assert vectors()["kinds"] ==
              ~w(credential egress storage tools tool_servers limits frame streams system_actions
-                controls card_acts)
+                card_acts)
 
     assert vectors()["narrowable_kinds"] == ~w(egress storage tools limits)
   end
@@ -59,8 +59,10 @@ defmodule Prima.ConsentPreviewTest do
       assert Atom.to_string(kind) == name
     end
 
-    assert Row.decode(%{hd(rows) | "kind" => "sentence"}) ==
-             {:error, {:unknown_kind, "sentence"}}
+    # A canvas declares no controls, so a row of them is no kind.
+    for name <- ["sentence", "controls"] do
+      assert Row.decode(%{hd(rows) | "kind" => name}) == {:error, {:unknown_kind, name}}
+    end
   end
 
   test "the preview holds a row of every kind and writes back to itself" do

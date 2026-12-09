@@ -897,8 +897,6 @@ type CanvasWriteArgs struct {
 	Data Field[any] `json:"data,omitzero"`
 	// write: the canvas block's feeds, the names of the bound feeds the page reads; omit when it reads none
 	Feeds Field[any] `json:"feeds,omitzero"`
-	// write: the canvas block's controls, [{id, label, operation, args, pick}], each run by the shell on the person's tap; omit when it offers none
-	Controls Field[any] `json:"controls,omitzero"`
 	// write: the canvas block's prefs, the schema of its preferences {widgets, canvas}; omit when it keeps none
 	Prefs Field[any] `json:"prefs,omitzero"`
 	// write: the canvas block's chrome, the path among files of its chrome.css; omit for the default chrome
@@ -1771,7 +1769,7 @@ type FeedBindArgs struct {
 	Args any `json:"args"`
 	// bind: how often the feed runs, in minutes: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60
 	IntervalMinutes int `json:"interval_minutes"`
-	// bind: up to 8 labelled actions a canvas may show as controls, [{name, label, kind}]: a refresh reruns the feed; a run calls its own function with its own args and publishes nothing, and may name in pick the one argument of its function, absent from its args, that a press's picked value fills
+	// bind: up to 8 labelled actions the person may press, [{name, label, kind}]: a refresh reruns the feed; a run calls its own function with its own args and publishes nothing, and may name in pick the one argument of its function, absent from its args, that a press's picked value fills
 	Actions any `json:"actions"`
 }
 
@@ -1803,7 +1801,7 @@ type FeedPressArgs struct {
 	Binding string `json:"binding"`
 	// press: the name of one of the feed's actions
 	ActionName string `json:"action_name"`
-	// press: the value a canvas's control picked, which fills the argument the action's pick names; given exactly when the action names a pick
+	// press: the value picked, which fills the argument the action's pick names; given exactly when the action names a pick
 	Pick Field[string] `json:"pick,omitzero"`
 }
 

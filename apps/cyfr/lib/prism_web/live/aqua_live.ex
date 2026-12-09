@@ -29,28 +29,26 @@ defmodule PrismWeb.AquaLive do
   LiveView's mount (the topbar, the panel) is answered between them
   rather than after them all.
 
-  This is also where a person sets Aqua up, at the top of the page
-  (`/a/<athanor>/aqua?setup=1` opens it, and it is open while Aqua's
-  brain is not connected), in three steps. The programs and keys: each
-  installed model reagent of Aqua's fixed brain list (`Aqua.providers/1`), a
-  key someone shared with the person first, then each program brain CYFR
-  ships (`Opus.Programs.Definition.brains/0`), with what each needs; one
-  step for each one ticked — its grant, asked in the page's system layer
-  (`PrismWeb.SystemLayer`), whose sheet takes the key in CYFR's own
-  credential prompt, the grant alone for a brain that needs nothing else
-  of the person, or, for a program brain, the Programs page's form,
-  prefilled from its definition, then its terminal, where the person
-  signs it in — reachable in `lite`, so a box that never opens `dev`
-  still gets its key in. A grant for a brain ends in one `models` call
-  (`Aqua.models/2`) whose answer the page shows, so a key the provider
-  refuses reads as the provider says. The crew: the form that makes a
-  crew member (`AgentsComponent.member_form/1`), under the name the
-  person gives it, on a program or key, with a model and the options
-  that one lists; Make asks nothing, and as many members run on one
-  program as the person makes. Aqua: which crew member it runs on, whose
-  brain, model and options Aqua takes, which asks nothing either. A
-  source whose consent moved is consented again in the page's system
-  layer.
+  This is also where a person sets Aqua up. Programs and keys, beside
+  the crew: a row for each program brain CYFR ships
+  (`Opus.Programs.Definition.brains/0`), then each installed model
+  reagent of Aqua's fixed brain list (`Aqua.providers/1`), a key someone
+  shared with the person first, each with its state and one button for
+  its next step. A program's button opens Set up
+  (`PrismWeb.SetUpComponent`), the window that installs it, signs it in
+  and checks that it answers, the program's row made first where none
+  stands, which the person confirms in the page's system layer
+  (`PrismWeb.SystemLayer`); a key's opens its grant there, whose sheet
+  takes the key in CYFR's own credential prompt, or asks only the grant
+  for a brain that needs nothing else of the person. A grant for a brain
+  ends in one `models` call (`Aqua.models/2`) whose answer the row shows,
+  so a key the provider refuses reads as the provider says. Check again
+  checks every installed program once (`mcp_servers.test`), and the
+  panel says when the last check was. Which crew member Aqua runs on is a
+  mark on that member's row, and each other member's row offers Run Aqua
+  on it (`AgentsComponent`), which asks nothing. A source whose consent
+  moved is consented again in the page's system layer. A notice is said
+  beside the button that caused it.
 
   ## What the page knows of a program
 
@@ -64,13 +62,14 @@ defmodule PrismWeb.AquaLive do
 
   A program is asked for its list once for each program whose row stands
   when the page loads, and by a press: an editor's opening, another
-  program chosen in one, its Try again, and a Sign in, asked when its
-  terminal ends. One thing is out at a time, one program to an ask. A
-  press goes ahead of every load ask not yet started, after the presses
-  before it, so a person waits for at most the one thing out; each Sign
-  in's terminal opens before any ask, in the order pressed, and the page
-  asks nothing while a terminal runs. An ask that failed, or whose task
-  was lost, says so and changes nothing it knows.
+  program chosen in one, its Try again, a step of Set up that moved it,
+  and its own terminal's end. One thing is out at a time, one program to
+  an ask. A press goes ahead of every load ask not yet started, after the
+  presses before it, so a person waits for at most the one thing out, and
+  an answer to the ask out serves a press of the same program that waits
+  for it; the page asks nothing while a program's terminal runs. An ask
+  that failed, or whose task was lost, says so and changes nothing it
+  knows.
   """
 
   use PrismWeb, :live_view
@@ -88,7 +87,7 @@ defmodule PrismWeb.AquaLive do
     ScrollsComponent
   }
 
-  alias PrismWeb.{SystemLayer, TerminalComponent}
+  alias PrismWeb.{SetUpComponent, SystemLayer, TerminalComponent}
 
   # Each section reloads on its own message, so a write refreshes what it
   # changed and nothing else: a note kept here does not re-read the
@@ -122,18 +121,15 @@ defmodule PrismWeb.AquaLive do
       # the entry it grants, and the count prompt ids are numbered by.
       |> assign(:grant_prompt, nil)
       |> assign(:prompt_seq, 0)
-      # Aqua's setup: whether the address asked for it and for whom, the
-      # brains it offers, the ones ticked, how the
-      # roster's brains stand, the program brains, each one's listing once a press asked for it, the programs
-      # waiting, in the order they run (`enqueue/2`), the one task out, why
-      # the last Sign in was refused, what the form that makes a
-      # crew member holds, and whether its last step leads to the
-      # administrator's own setup.
-      |> assign(:setup_asked, false)
+      # Programs and keys: the brains the page offers, how the roster's
+      # brains stand, the program brains, each one's listing once a press
+      # asked for it, the programs waiting, in the order they run
+      # (`enqueue/2`), the one task out, the program Set up is open on and
+      # how it was opened, what each row last said beside its button, the
+      # check of every program while it runs, and whether the page leads
+      # to the administrator's own setup.
       |> assign(:canvases_asked, false)
-      |> assign(:setup_toggled, nil)
       |> assign(:providers, nil)
-      |> assign(:ticked, MapSet.new())
       |> assign(:asking, %{})
       |> assign(:agents_read, nil)
       |> assign(:programs, nil)
@@ -145,8 +141,11 @@ defmodule PrismWeb.AquaLive do
       |> assign(:asked_on_load, MapSet.new())
       |> assign(:waiting, [])
       |> assign(:out, nil)
-      |> assign(:sign_in_refused, %{})
-      |> assign(:member_draft, AgentsComponent.empty_draft())
+      |> assign(:set_up, nil)
+      |> assign(:set_up_start, nil)
+      |> assign(:terminal_refused, nil)
+      |> assign(:said, %{})
+      |> assign(:checking_all, false)
       |> assign(:admin_next, admin_next?(socket.assigns[:context]))
 
     # Subscribe before the load asks whether the athanor is ready: a fill
@@ -168,18 +167,10 @@ defmodule PrismWeb.AquaLive do
     {:ok, socket}
   end
 
-  # `?setup=1` opens Aqua's setup, and `?canvases=1` the canvas settings.
+  # `?canvases=1` opens the canvas settings.
   @impl true
-  def handle_params(params, _uri, socket) do
-    asked? = params["setup"] == "1"
-
-    socket =
-      socket
-      |> assign(:setup_asked, asked?)
-      |> assign(:canvases_asked, params["canvases"] == "1")
-
-    {:noreply, if(asked?, do: assign(socket, :setup_toggled, nil), else: socket)}
-  end
+  def handle_params(params, _uri, socket),
+    do: {:noreply, assign(socket, :canvases_asked, params["canvases"] == "1")}
 
   @grant_gone "That grant is no longer there: reload the page to see your grants as they stand."
 
@@ -215,25 +206,50 @@ defmodule PrismWeb.AquaLive do
     {:noreply, ask_grant(socket, ref, source?(params))}
   end
 
-  def handle_event("setup_tick", %{"provider" => provider}, socket) when is_binary(provider) do
-    ticked = socket.assigns.ticked
+  # A program's row button: Set up opens the window on its steps, Sign in
+  # opens it on its sign-in, started.
+  def handle_event("set_up", %{"program" => name} = params, socket) when is_binary(name) do
+    case Opus.Programs.Definition.brain(name) do
+      nil ->
+        {:noreply, socket}
 
-    ticked =
-      if MapSet.member?(ticked, provider),
-        do: MapSet.delete(ticked, provider),
-        else: MapSet.put(ticked, provider)
+      _brain ->
+        start =
+          case params["start"] do
+            "sign_in" -> :sign_in
+            "check" -> :check
+            _none -> nil
+          end
 
-    {:noreply, assign(socket, :ticked, ticked)}
+        {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
+    end
   end
 
-  # The person opened or closed the setup: the page keeps it so, since a
-  # render would otherwise close what they opened to press in it.
-  def handle_event("setup_toggle", %{"open" => open}, socket) when open in ["true", "false"],
-    do: {:noreply, assign(socket, :setup_toggled, open != "true")}
+  # Check again: every installed program checked once, one after another,
+  # off the page's process; each check is known with its time
+  # (`Opus.Brain.check/3`), and a refusal is said on its row.
+  def handle_event("check_all", _params, %{assigns: %{checking_all: false}} = socket) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    names = for %{state: :ready, name: name} <- socket.assigns.programs || [], do: name
+
+    {:noreply,
+     socket
+     |> assign(:checking_all, true)
+     |> start_async(:check_all, fn ->
+       {tag,
+        for name <- names do
+          {name, PrismWeb.Ops.call_tool(ctx, "mcp_servers/test", %{"name" => name})}
+        end}
+     end)}
+  end
+
+  def handle_event("check_all", _params, socket), do: {:noreply, socket}
 
   # The grant for `ref`, asked in the page's system layer, whose sheet
-  # binds the key; a walk that cannot be read is said instead. The prompt
-  # keeps whether it consents a source or grants a brain.
+  # binds the key; a walk that cannot be read is said instead, on the
+  # key's row or, for a source, at the top. The prompt keeps whether it
+  # consents a source or grants a brain.
   defp ask_grant(socket, ref, source?, label \\ nil) do
     seq = socket.assigns.prompt_seq + 1
     id = "grant-#{seq}"
@@ -245,9 +261,40 @@ defmodule PrismWeb.AquaLive do
         assign(socket, :grant_prompt, {id, ref, source?})
 
       {:error, reason} ->
-        put_flash(socket, :error, "Cannot ask for this grant: #{error_message(reason)}")
+        sentence = "Cannot ask for this grant: #{error_message(reason)}"
+
+        if source?,
+          do: put_flash(socket, :error, sentence),
+          else: said(socket, provider_of(socket, ref), :error, sentence)
     end
   end
+
+  # What a row says beside its button, by the row's name; nil names none.
+  defp said(socket, nil, _kind, _sentence), do: socket
+
+  defp said(socket, row, kind, sentence),
+    do: update(socket, :said, &Map.put(&1, row, {kind, sentence}))
+
+  @impl true
+  def handle_async(:check_all, {:ok, {tag, results}}, socket) do
+    socket = assign(socket, :checking_all, false)
+
+    CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
+      {:noreply,
+       Enum.reduce(results, socket, fn
+         {name, {:ok, %{status: "ready"}}}, acc ->
+           update(acc, :said, &Map.delete(&1, name))
+
+         {name, {:ok, %{error: sentence}}}, acc when is_binary(sentence) ->
+           said(acc, name, :error, sentence)
+
+         {name, {:error, reason}}, acc ->
+           said(acc, name, :error, error_message(reason))
+       end)}
+    end)
+  end
+
+  def handle_async(:check_all, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # ============================================================================
   # Loads and refreshes
@@ -304,17 +351,37 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:ask_programs, names}, socket),
     do: {:noreply, ask(socket, Enum.map(names, &{:ask, &1, :press}))}
 
-  # A Sign in: the terminal first, shown in the panel where the person
-  # pressed (a card by its name, or the setup), and the program asked when
-  # that terminal ends.
-  def handle_info({:sign_in, program, panel}, socket) do
-    # A Sign in of no card's shows its terminal in the setup, which opens.
-    socket = if panel, do: socket, else: assign(socket, :setup_toggled, true)
+  # What Set up asks of the page (`PrismWeb.SetUpComponent`): the
+  # program's row made, which the person confirms; the program asked again
+  # once a step moved it; a finished sign-in, which is this page's answer
+  # of its account; its own terminal opened, or given up; the window
+  # closed, its terminal given up with it and what waited on it asked.
+  def handle_info({:set_up, :create, name}, socket), do: {:noreply, create(socket, name)}
 
+  def handle_info({:set_up, :moved, name}, socket) do
     {:noreply,
      socket
-     |> update(:sign_in_refused, &Map.delete(&1, program))
-     |> ask([{:sign_in, program, panel}, {:ask, program, :press}])}
+     |> update(:said, &Map.delete(&1, name))
+     |> load_section(:setup)
+     |> ask([{:ask, name, :press}])}
+  end
+
+  def handle_info({:set_up, :signed_in, name}, socket),
+    do: {:noreply, update(socket, :accounts, &Map.put(&1, name, :signed_in))}
+
+  def handle_info({:set_up, :terminal, name}, socket),
+    do: {:noreply, socket |> assign(:terminal_refused, nil) |> ask([{:terminal, name}])}
+
+  def handle_info({:set_up, :detach}, socket),
+    do: {:noreply, socket |> set_up_detached() |> next()}
+
+  def handle_info({:set_up, :close}, socket) do
+    {:noreply,
+     socket
+     |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
+     |> update(:waiting, &Enum.reject(&1, fn item -> match?({:terminal, _name}, item) end))
+     |> set_up_detached()
+     |> next()}
   end
 
   # What the one task out answered, taken only under the focus it was
@@ -322,7 +389,7 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:program_listing, tag, results}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, all_listed(&1, results)})
 
-  def handle_info({:sign_in_terminal, tag, result}, socket),
+  def handle_info({:set_up_terminal, tag, result}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, terminal_opened(&1, result)})
 
   # The task out ended with no answer taken (it was lost, or answered
@@ -334,11 +401,6 @@ defmodule PrismWeb.AquaLive do
       do: {:noreply, socket |> assign(:out, nil) |> lost(doing)}
 
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, socket}
-
-  # What the form that makes a crew member holds, as the roster keeps it:
-  # the setup shows the same form.
-  def handle_info({:member_draft, draft}, socket),
-    do: {:noreply, assign(socket, :member_draft, draft)}
 
   # A connected brain's answer to its one `models` call, for the focus it
   # was asked under.
@@ -413,7 +475,11 @@ defmodule PrismWeb.AquaLive do
     end)
 
     socket
-    |> put_flash(:info, "Saved. Asking #{brain_name(ref)} whether it takes the key…")
+    |> said(
+      provider_of(socket, ref),
+      :info,
+      "Saved. Asking #{brain_name(ref)} whether it takes the key…"
+    )
     |> asked()
     |> then(
       &update(&1, :asking, fn asking -> Map.put(asking, identity(ref), &1.assigns.asks) end)
@@ -436,10 +502,10 @@ defmodule PrismWeb.AquaLive do
     socket =
       case result do
         {:ok, ids} ->
-          put_flash(socket, :info, "#{brain_name(ref)} answered with #{count(ids)}.")
+          said(socket, provider, :info, "#{brain_name(ref)} answered with #{count(ids)}.")
 
         {_refused_or_error, sentence} ->
-          put_flash(socket, :error, "#{brain_name(ref)} answered: #{sentence}")
+          said(socket, provider, :error, "#{brain_name(ref)} answered: #{sentence}")
       end
 
     {:noreply, picked(socket, provider, result, ref, at)}
@@ -566,7 +632,7 @@ defmodule PrismWeb.AquaLive do
     do: {:noreply, assign(socket, :models_loaded, true)}
 
   defp installed(socket, ref, result) do
-    socket =
+    said =
       case result do
         {:ok, _} ->
           PrismWeb.ModelCatalog.forget(
@@ -574,15 +640,15 @@ defmodule PrismWeb.AquaLive do
             socket.assigns.context.athanor_id
           )
 
-          put_flash(socket, :info, "Installed #{ref}.")
+          {:info, "Installed #{ref}."}
 
         {:error, reason} ->
-          put_flash(socket, :error, "Could not install #{ref}: #{error_message(reason)}")
+          {:error, "Could not install #{ref}: #{error_message(reason)}"}
       end
 
     # The section that owns the button hears which install ended, so an
-    # unrelated reload cannot re-enable it mid-download.
-    send_update(AgentsComponent, id: "aqua-agents", installed: ref)
+    # unrelated reload cannot re-enable it mid-download, and says it there.
+    send_update(AgentsComponent, id: "aqua-agents", installed: ref, said: said)
     send(self(), {:refresh, :agents})
     send(self(), {:refresh, :setup})
     {:noreply, load_models(socket)}
@@ -645,10 +711,11 @@ defmodule PrismWeb.AquaLive do
   # One thing at a time
   # ============================================================================
 
-  # What waits is a Sign in (`{:sign_in, program, panel}`) or one
-  # program's ask, a press's (`{:ask, name, :press}`) or the load's
-  # (`{:ask, name, :load}`). An ask authorizes nothing until it answered,
-  # so asking takes the last answer away.
+  # What waits is a program's own terminal, opened for Set up
+  # (`{:terminal, name}`), or one program's ask, a press's
+  # (`{:ask, name, :press}`) or the load's (`{:ask, name, :load}`). An ask
+  # authorizes nothing until it answered, so asking takes the last answer
+  # away.
   defp ask(socket, items) do
     names = for {:ask, name, _by} <- items, do: name
 
@@ -676,15 +743,16 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp load_of({:ask, name, :press}), do: {:ask, name, :load}
-  defp load_of(_sign_in), do: nil
+  defp load_of(_terminal), do: nil
 
-  # What runs next once nothing is out: each Sign in's terminal, in the
-  # order pressed, before any ask, and no ask while a terminal runs; then
-  # the first ask, one program to a task.
+  # What runs next once nothing is out: a terminal Set up asked for before
+  # any ask, and no ask while a terminal runs, so one kept folder never
+  # runs two of its program at once from here; then the first ask, one
+  # program to a task.
   defp next(%{assigns: %{out: nil, waiting: waiting, terminal: terminal}} = socket) do
-    case Enum.find(waiting, &match?({:sign_in, _program, _panel}, &1)) do
-      {:sign_in, _program, _panel} = sign_in ->
-        socket |> update(:waiting, &List.delete(&1, sign_in)) |> open_terminal(sign_in)
+    case Enum.find(waiting, &match?({:terminal, _name}, &1)) do
+      {:terminal, _name} = item ->
+        socket |> update(:waiting, &List.delete(&1, item)) |> open_terminal(item)
 
       nil ->
         case waiting do
@@ -701,26 +769,6 @@ defmodule PrismWeb.AquaLive do
 
   defp next(socket), do: socket
 
-  # Whether the asks that wait are held behind a terminal: one to open,
-  # one opening, or one running.
-  defp held?(%{waiting: waiting, out: out, terminal: terminal}) do
-    Enum.any?(waiting, &match?({:sign_in, _program, _panel}, &1)) or
-      match?(%{doing: {:sign_in, _program, _panel}}, out) or match?(%{ended: nil}, terminal)
-  end
-
-  # An editor's line for an ask that waits on a terminal.
-  defp shown_listings(%{listings: listings, waiting: waiting} = assigns) do
-    if held?(assigns),
-      do: Map.merge(listings, Map.new(for({:ask, name, _by} <- waiting, do: {name, :held}))),
-      else: listings
-  end
-
-  # The programs whose Sign in waits for its terminal or is opening it.
-  defp setting_up(%{waiting: waiting, out: out}) do
-    opening = for %{doing: {:sign_in, program, _panel}} <- [out], do: program
-    opening ++ for({:sign_in, program, _panel} <- waiting, do: program)
-  end
-
   defp start_listing(socket, name) do
     socket
     |> update(:accounts, &Map.put(&1, name, :checking))
@@ -730,13 +778,13 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # The person's own running terminal of the row of that name, the one its
-  # install opened among them, so one kept folder never runs two of the
-  # program at once from here; only when none runs is one opened, through
-  # the gate like the Programs page's Open, at a default size the frame
-  # corrects when it attaches. That call runs to its end.
-  defp open_terminal(socket, {:sign_in, program, _panel} = sign_in) do
-    start(socket, sign_in, fn ctx, _page, tag ->
+  # The person's own running terminal of the row of that name, so one kept
+  # folder never runs two of the program at once from here; only when none
+  # runs is one opened, through the gate like the Programs page's Open, at
+  # a default size the frame corrects when it attaches. That call runs to
+  # its end.
+  defp open_terminal(socket, {:terminal, program} = item) do
+    start(socket, item, fn ctx, _page, tag ->
       opened =
         running_terminal(ctx, program) ||
           run_to_end(ctx.instance, fn ->
@@ -747,13 +795,13 @@ defmodule PrismWeb.AquaLive do
             })
           end)
 
-      {:sign_in_terminal, tag, opened}
+      {:set_up_terminal, tag, opened}
     end)
   end
 
   # The person's own running terminal of the row named `program`, the
   # oldest, as the open that started it answers; nil when none runs or
-  # the sessions cannot be read, and then Sign in opens one.
+  # the sessions cannot be read, and then one is opened.
   defp running_terminal(ctx, program) do
     case Opus.Programs.running(ctx) do
       {:ok, sessions} ->
@@ -791,8 +839,8 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  defp refused(socket, {:sign_in, program, panel}, reason),
-    do: no_terminal(socket, program, panel, error_message(reason))
+  defp refused(socket, {:terminal, _program}, reason),
+    do: socket |> assign(:terminal_refused, error_message(reason)) |> next()
 
   # `fun`, ended with a page that goes as a link would end it: a page that
   # stops normally lets it finish, so no query is cut short there. The
@@ -837,15 +885,17 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  # An answer to an ask since asked again authorizes nothing: the one that
-  # waits is the one to take.
+  # An answer is the program's as it is now, so it serves the ask of the
+  # same program that waits for it, a press's or the load's, which is not
+  # asked again: one listing where a choice made while it was out once
+  # waited for a second.
   defp listed(socket, name, result) do
     answer =
       case result do
         {:ok, %{models: _models} = listing} ->
           {:ok, listing}
 
-        # Its driver read it signed out: the line offers its Sign in.
+        # Its driver read it signed out: the row offers its Sign in.
         {:error, {:signed_out, sentence}} ->
           {:signed_out, sentence}
 
@@ -853,11 +903,10 @@ defmodule PrismWeb.AquaLive do
           {:error, unlisted_words(socket, reason, AgentsComponent.program_title(name))}
       end
 
-    socket = update(socket, :accounts, &Map.put(&1, name, account(answer)))
-
-    if Enum.any?(socket.assigns.waiting, &match?({:ask, ^name, _by}, &1)),
-      do: socket,
-      else: update(socket, :listings, &Map.put(&1, name, answer))
+    socket
+    |> update(:accounts, &Map.put(&1, name, account(answer)))
+    |> update(:waiting, &Enum.reject(&1, fn item -> match?({:ask, ^name, _by}, item) end))
+    |> update(:listings, &Map.put(&1, name, answer))
   end
 
   # What an answer says of the account: signed in or out as the program
@@ -872,38 +921,74 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  defp lost(socket, {:sign_in, program, panel}),
-    do: no_terminal(socket, program, panel, "Its terminal did not open. Try again.")
+  defp lost(socket, {:terminal, _program}),
+    do: socket |> assign(:terminal_refused, "Its terminal did not open. Try again.") |> next()
 
-  defp terminal_opened(%{assigns: %{out: %{doing: {:sign_in, program, panel}}}} = socket, result) do
+  # Set up's terminal, shown in its window; one that did not open says
+  # why there.
+  defp terminal_opened(%{assigns: %{out: %{doing: {:terminal, program}}}} = socket, result) do
     socket = answered(socket)
 
     case result do
       {:ok, %{session: session}} ->
-        shown = %{session: session, name: program, panel: panel, back: nil}
+        shown = %{session: session, name: program, panel: "set-up", back: nil}
         socket |> TerminalComponent.show(shown) |> next()
 
       {:error, reason} ->
-        no_terminal(socket, program, panel, error_message(reason))
+        socket |> assign(:terminal_refused, error_message(reason)) |> next()
     end
   end
 
   defp terminal_opened(socket, _result), do: socket
 
-  # A Sign in whose terminal did not open says why where it was pressed and
-  # asks nothing of that program.
-  defp no_terminal(socket, program, panel, why) do
-    socket =
-      socket
-      |> update(:waiting, &List.delete(&1, {:ask, program, :press}))
-      |> update(:listings, &Map.delete(&1, program))
+  # Set up's terminal given up: the page detaches, which ends nothing.
+  defp set_up_detached(%{assigns: %{terminal: %{panel: "set-up"}}} = socket),
+    do: TerminalComponent.detach(socket)
 
-    socket =
-      if panel,
-        do: update(socket, :sign_in_refused, &Map.put(&1, program, why)),
-        else: put_flash(socket, :error, why)
+  defp set_up_detached(socket), do: socket
 
-    next(socket)
+  # The program's row made from its definition, as the Programs page's
+  # form makes a brain's: the person confirms it in the page's system
+  # layer, the page makes it again once confirmed (`system_layer_repeat/4`),
+  # and Set up's install goes on once it stands.
+  defp create(socket, name) do
+    brain = Opus.Programs.Definition.brain(name)
+
+    config = %{
+      "transport" => "program",
+      "command" => brain.command,
+      "env" => %{},
+      "mark" => "driven",
+      "home" => "kept"
+    }
+
+    args = %{"name" => name, "config" => config}
+    created(SystemLayer.call(socket, {:set_up_create, name}, "mcp_servers/create", args), name)
+  end
+
+  @impl PrismWeb.SystemLayer.Hook
+  def system_layer_repeat({:set_up_create, name} = tag, tool, args, socket),
+    do: {:noreply, created(SystemLayer.call(socket, tag, tool, args), name)}
+
+  # The row Set up added is asked for its list once its install ends
+  # (`{:set_up, :moved, name}`), never as it first stands: its program is
+  # not there yet.
+  defp created({:ok, _row, socket}, name) do
+    send_update(SetUpComponent, id: "set-up", created: name)
+
+    socket
+    |> update(:asked_on_load, &MapSet.put(&1, name))
+    |> load_section(:setup)
+  end
+
+  defp created({:error, reason, socket}, _name) do
+    send_update(SetUpComponent, id: "set-up", refused: {:install, error_message(reason)})
+    socket
+  end
+
+  defp created({:asked, socket}, name) do
+    send_update(SetUpComponent, id: "set-up", asked: name)
+    socket
   end
 
   # Why a list did not come, said as that (signed out is said by
@@ -932,9 +1017,12 @@ defmodule PrismWeb.AquaLive do
     Prima.Refusal.message(Opus.Programs.full(actor, title, held))
   end
 
-  # The person may have signed in there: what waited on the terminal, its
-  # program first among it, is asked.
+  # The person may have signed in on Set up's terminal: its program is
+  # asked once it ends, and what waited on it then.
   @impl PrismWeb.TerminalComponent
+  def terminal_ended(socket, %{panel: "set-up", name: name}),
+    do: ask(socket, [{:ask, name, :press}])
+
   def terminal_ended(socket, %{}), do: next(socket)
   def terminal_ended(socket, nil), do: socket
 
@@ -1151,455 +1239,299 @@ defmodule PrismWeb.AquaLive do
   end
 
   @doc """
-  Aqua's setup, in three steps a person reads as three. The programs and
-  keys: every brain the athanor can connect, a key shared with them
-  first, then the program brains CYFR ships
-  (`Opus.Programs.Definition.brains/0`), each with what it needs; one
-  step for each one ticked; a brain whose key is saved as its provider
-  answered its `models` call (`brain_state/1`): connected once it listed
-  models, no models when it listed none, not connected with what it said
-  once it refused the key, no answer when it listed nothing for another
-  reason, and only "key saved" until it answered; and a program as what
-  is known of it says: signed in,
-  signed out, or installed while nothing is known, which completes the
-  step and still offers its sign-in once ticked. The crew: the form that
-  makes a crew member (`AgentsComponent.member_form/1`), and the members
-  made, each ready or what it waits on, a member whose program is known
-  signed out, or whose key's provider is not connected, not ready, the
-  second in the row's words. Aqua: which crew member it runs on, done once
-  Aqua reads ready, and until then the state of the crew's grant it waits
-  on, with its Grant (`AgentsComponent.grant_line/1`). Then the crew
-  members whose brain is not connected and, for an administrator who has
-  not seen it, their own setup next.
+  Programs and keys: what Aqua and its crew think with. A row for each
+  program brain CYFR ships (`Opus.Programs.Definition.brains/0`), its
+  state as this page's own ask of it answered (`AgentsComponent.known/3`)
+  and one button for its next step: Not installed, with Set up; Needs
+  sign-in, with Sign in, which opens Set up on its sign-in; Ready, with
+  the plan its account answer named, only once that answer said signed
+  in; Checking while it is asked. Then a row for each key: no key, with
+  Add key; its grant alone, with Grant; a saved key as its provider
+  answered its `models` call (`brain_state/1`), with Change key for the
+  person's own. What a row's button caused is said under that row. The
+  heading says when the programs were last checked, with Check again.
   """
-  attr :open, :boolean, required: true
-  attr :providers, :any, required: true
   attr :programs, :any, required: true
+  attr :providers, :any, required: true
   attr :known, :map, required: true
-  attr :runnable, :list, required: true
   attr :listings, :map, required: true
-  attr :terminal, :any, required: true
-  attr :ticked, :any, required: true
+  attr :said, :map, required: true
+  attr :checking_all, :boolean, required: true
+  attr :athanor, :any, required: true
   attr :asking, :any, required: true
   attr :model_errors, :map, required: true
   attr :model_refused, :map, required: true
   attr :models_loaded, :boolean, required: true
-  attr :agents_read, :any, required: true
   attr :models_by_provider, :map, required: true
-  attr :brain_refs, :map, required: true
-  attr :member_draft, :map, required: true
-  attr :athanor, :any, required: true
-  attr :admin_next, :boolean, required: true
 
-  def setup(assigns) do
-    providers =
+  def programs_panel(assigns) do
+    keys =
       case assigns.providers do
-        {:ok, providers} -> providers
+        {:ok, providers} -> Enum.map(providers, &Map.put(&1, :answer, answer(&1, assigns)))
         _unread -> []
       end
 
-    read = assigns.agents_read || %{}
     programs = assigns.programs || []
-    known = assigns.known
+    installed = for %{state: :ready, name: name} <- programs, do: name
 
-    providers = Enum.map(providers, &Map.put(&1, :answer, answer(&1, assigns)))
-
-    # A member on a key is as its brain's row reads: one whose provider is
-    # not connected is not ready, and says so in the row's words.
-    members =
-      for member <- read[:members] || [] do
-        out? = AgentsComponent.signed_out?(known, member.agent["program"])
-        down = down_line(member.agent, providers)
-
-        Map.merge(member, %{
-          ready: member.ready and not out? and is_nil(down),
-          signed_out: out?,
-          down: down
-        })
-      end
-
-    soul_ready? =
-      read[:soul_ready] == true and
-        not AgentsComponent.signed_out?(known, read[:soul_program]) and
-        not Enum.any?(members, &(&1.name == read[:member] and &1.down))
+    checked =
+      installed
+      |> Enum.map(&get_in(assigns.known, [&1, :checked, :at]))
+      |> Enum.filter(&match?(%DateTime{}, &1))
+      |> Enum.max(DateTime, fn -> nil end)
 
     assigns =
       assigns
-      |> assign(:brains, providers)
-      |> assign(:programs, programs)
-      |> assign(:steps, Enum.filter(providers, &step?(&1, assigns.ticked)))
-      |> assign(:program_steps, Enum.filter(programs, &program_step?(&1, assigns)))
-      |> assign(
-        :connected?,
-        Enum.any?(providers, &(&1.state == :ready and not down?(brain_state(&1)))) or
-          Enum.any?(
-            programs,
-            &(&1.state == :ready and program_state(&1, known) != "signed_out")
-          )
-      )
-      |> assign(
-        :crew_brains,
-        AgentsComponent.brains(
-          assigns.models_by_provider,
-          assigns.brain_refs,
-          assigns.runnable,
-          assigns.providers
-        )
-      )
-      |> assign(:unconnected, read[:unconnected] || [])
-      |> assign(:soul, read[:soul])
-      |> assign(:member, read[:member])
-      |> assign(:soul_ready, soul_ready?)
-      |> assign(:soul_state, read[:soul_state])
-      |> assign(:members, members)
-      |> assign(:member_title, Enum.find_value(members, &(&1.name == read[:member] && &1.title)))
+      |> assign(:keys, keys)
+      |> assign(:rows, programs)
+      |> assign(:installed, installed)
+      |> assign(:checked, checked)
 
     ~H"""
-    <details
-      id="aqua-setup"
-      open={@open}
-      class="rounded-lg border border-gray-800 bg-gray-900/60 p-4"
+    <section
+      id="aqua-programs"
+      class="rounded-lg border border-gray-800 bg-gray-900/60 lg:col-start-1 lg:row-start-2"
     >
-      <summary
-        phx-click="setup_toggle"
-        phx-value-open={to_string(@open)}
-        class="cursor-pointer text-sm font-medium text-gray-200"
-      >
-        {if @soul_ready, do: "Aqua's setup", else: "Set up Aqua"}
-      </summary>
-      <div class="mt-3 space-y-5 text-xs text-gray-300">
-        <p>
-          Aqua runs on a crew member: connect the programs and keys you have, make a crew
-          member on one, and choose the one Aqua runs on.
-        </p>
-
-        <section id="aqua-setup-step-brains" data-done={to_string(@connected?)} class="space-y-2">
-          <h4 class="text-[11px] uppercase tracking-wider text-gray-400">1. Programs and keys</h4>
-
-          <p
-            :if={match?({:error, _}, @providers)}
-            data-test="setup-unavailable"
-            class="text-amber-300"
-          >
-            The keys this CYFR can connect cannot be read right now — try again.
-          </p>
-
-          <p
-            :if={not @connected? and MapSet.size(@ticked) == 0}
-            data-test="setup-needs"
-            class="text-amber-300"
-          >
-            Tick what you have: a key from a model provider, or {program_titles(@programs, :required) ||
-              "a coding program"} on your own plan.{free_line(@programs)}
-          </p>
-
-          <ul id="aqua-setup-brains" class="space-y-1.5">
-            <li
-              :for={brain <- @brains}
-              id={"aqua-setup-brain-" <> brain.provider}
-              data-state={brain.state}
-              class="flex flex-wrap items-center gap-2"
-            >
-              <%= if brain.shared do %>
-                <span class="font-medium text-gray-100">{brain.provider}</span>
-                <span data-test="setup-shared">
-                  {shared_line(brain.shared)}
-                </span>
-              <% else %>
-                <label class="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={MapSet.member?(@ticked, brain.provider)}
-                    phx-click="setup_tick"
-                    phx-value-provider={brain.provider}
-                    class="rounded bg-gray-900 border-gray-600"
-                  />
-                  <span class="font-medium text-gray-100">{brain.provider}</span>
-                  <span class="text-gray-400">{row_line(brain)}</span>
-                </label>
-              <% end %>
-              <span
-                :if={brain.state == :ready and standing_line(brain)}
-                data-test="setup-standing"
-                class={standing_class(brain_state(brain))}
-              >
-                {standing_line(brain)}
-              </span>
-              <span
-                :if={brain.state == :consent_damaged}
-                data-test="setup-consent-damaged"
-                class="text-amber-300"
-              >
-                its consent is damaged: revoke it on
-                <.link navigate={PrismWeb.Focus.path(@athanor, "/compendium")} class="underline">the Compendium</.link>
-                and grant it again
-              </span>
-              <span
-                :if={brain.state in [:consent_unavailable, :model_unavailable]}
-                class="text-amber-300"
-              >
-                {unready_line(brain.state)}
-              </span>
-              <span
-                :if={brain.state == :ready and brain.answer}
-                data-test="setup-answer"
-                class={answer_class(brain_state(brain))}
-              >
-                {answer_line(brain.provider, brain.answer)}
-              </span>
-              <%!-- The listing's failure keeps a sentence and not its
-                    cause, so the row does not say the key is wrong; only
-                    the person's own key is theirs to replace. --%>
-              <span
-                :if={(brain_state(brain) == :not_connected and brain.need) && !brain.shared}
-                data-test="setup-replace-key"
-              >
-                If the key is wrong,
-                <.link
-                  navigate={PrismWeb.Focus.path(@athanor, "/vault")}
-                  class="text-blue-400 hover:underline"
-                >replace it in the Vault</.link>
-                with its Rotate button.
-              </span>
-            </li>
-            <%!-- A program brain runs in the program row of its name,
-                  signed in on its own terminal: its account as this page's
-                  ask was answered (`AgentsComponent.known/3`). --%>
-            <li
-              :for={program <- @programs}
-              id={"aqua-setup-brain-" <> program.name}
-              data-state={program_state(program, @known)}
-              class="flex flex-wrap items-center gap-2"
-            >
-              <label class="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={MapSet.member?(@ticked, program_tick(program))}
-                  phx-click="setup_tick"
-                  phx-value-provider={program_tick(program)}
-                  class="rounded bg-gray-900 border-gray-600"
-                />
-                <span class="font-medium text-gray-100">{program.title}</span>
-                <span class="text-gray-400">{program_need_line(program)}</span>
-              </label>
-              <%= case {program.state, program_state(program, @known)} do %>
-                <% {:ready, "signed_in"} -> %>
-                  <span class="text-emerald-400">signed in</span>
-                <% {:ready, "signed_out"} -> %>
-                  <span data-test="setup-signed-out" class="text-amber-300">signed out</span>
-                <% {:ready, "installed"} when program.sign_in == :optional -> %>
-                  <span data-test="setup-no-sign-in" class="text-gray-400">no sign-in needed</span>
-                <% {:ready, "checking"} -> %>
-                  <span data-test="setup-checking" class="text-gray-400">Checking…</span>
-                <% {:ready, "not_checked"} -> %>
-                  <span data-test="setup-not-checked" class="text-gray-400">Not checked</span>
-                  <button
-                    type="button"
-                    phx-click="list_again"
-                    phx-value-program={program.name}
-                    phx-target="#aqua-agents"
-                    data-test="setup-check-again"
-                    class="text-blue-400 hover:underline"
-                  >
-                    Try again
-                  </button>
-                <% {:ready, _installed} -> %>
-                  <span class="text-gray-400">installed</span>
-                <% {state, _shown} when state in [:program_disabled, :program_unfit, :model_unavailable] -> %>
-                  <span class="text-amber-300">{plan_line(state)}</span>
-                <% _missing -> %>
-              <% end %>
-            </li>
-          </ul>
-
-          <ol
-            :if={@steps != [] or @program_steps != []}
-            id="aqua-setup-steps"
-            class="space-y-1.5 list-decimal pl-5"
-          >
-            <li :for={brain <- @steps} id={"aqua-setup-step-" <> brain.provider}>
-              <%= cond do %>
-                <% brain.state == :needs_grant -> %>
-                  {brain.provider}: grant it to connect.
-                  <button
-                    type="button"
-                    phx-click="open_consent"
-                    phx-value-ref={brain.ref}
-                    class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white"
-                  >
-                    Grant
-                  </button>
-                <% true -> %>
-                  {brain.provider}: enter your key.
-                  <button
-                    type="button"
-                    phx-click="open_consent"
-                    phx-value-ref={brain.ref}
-                    class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white"
-                  >
-                    Enter the key
-                  </button>
-              <% end %>
-            </li>
-            <li :for={program <- @program_steps} id={"aqua-setup-step-program-" <> program.name}>
-              <%= if program.state == :program_missing do %>
-                {install_line(program)}
-                <.link
-                  navigate={install_path(@athanor, program)}
-                  data-test="install-program"
-                  class="text-blue-400 hover:underline"
-                >
-                  install {program.name}
-                </.link>
-              <% else %>
-                {program_step_line(program, @known)}
-                <button
-                  type="button"
-                  phx-click="sign_in"
-                  phx-value-program={program.name}
-                  phx-target="#aqua-agents"
-                  data-test="sign-in"
-                  class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white"
-                >
-                  Sign in
-                </button>
-              <% end %>
-            </li>
-          </ol>
-
-          <TerminalComponent.frame
-            :if={@terminal && is_nil(@terminal.panel)}
-            terminal={@terminal}
-          />
-        </section>
-
-        <section
-          id="aqua-setup-step-crew"
-          data-done={to_string(Enum.any?(@members, & &1.ready))}
-          class="space-y-2"
+      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
+        <h3 class="text-sm font-medium text-gray-100">Programs and keys</h3>
+        <p class="text-xs text-gray-400">What Aqua and its crew think with. One is enough.</p>
+        <p
+          :if={@installed != []}
+          class="ml-auto flex items-baseline gap-1 text-xs text-gray-500"
+          data-test="checked"
         >
-          <h4 class="text-[11px] uppercase tracking-wider text-gray-400">2. Crew</h4>
-
-          <%!-- A member is made only when the person presses Make crew
-                member, under the name they give it; connecting a brain
-                makes none. --%>
-          <AgentsComponent.member_form
-            id="aqua-setup-new-member"
-            brains={@crew_brains}
-            listings={@listings}
-            draft={@member_draft}
-          />
-
-          <ul :if={@members != []} id="aqua-setup-members" class="space-y-1">
-            <li :for={member <- @members} id={"aqua-setup-made-" <> member.name}>
-              <%= if member.ready do %>
-                {member.title}: <span class="text-emerald-400">ready.</span>
-              <% else %>
-                <%= if member.down do %>
-                  {member.title}:
-                  <span data-test="setup-member-down" class="text-amber-300">not ready — {member.down}</span>
-                <% else %>
-                  {member.title}: not ready yet — its card below says why.
-                <% end %>
-              <% end %>
-            </li>
-          </ul>
-        </section>
-
-        <section id="aqua-setup-step-aqua" data-done={to_string(@soul_ready)} class="space-y-2">
-          <h4 class="text-[11px] uppercase tracking-wider text-gray-400">3. Aqua</h4>
-
-          <p :if={@members == []} data-test="setup-aqua-waits" class="text-gray-400">
-            Make a crew member first.
-          </p>
-
-          <%!-- Aqua runs on a crew member, whose brain it takes: the setup
-                names which, and choosing asks nothing. --%>
-          <form
-            :if={@members != [] and is_binary(@soul)}
-            id="aqua-setup-member"
-            phx-change="editor_set_member"
-            phx-target="#aqua-agents"
-            phx-auto-recover="ignore"
+          <span :if={@checked}>Checked <.ago at={@checked} /> ·</span>
+          <button
+            type="button"
+            phx-click="check_all"
+            disabled={@checking_all}
+            data-test="check-all"
+            class="text-indigo-300 hover:underline disabled:text-gray-500 disabled:no-underline"
           >
-            <label class="block text-gray-400 mb-1">Which crew member does Aqua run on?</label>
-            <select
-              name="member"
-              aria-label="Runs on"
-              class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="" selected={is_nil(@member)}>Choose a crew member</option>
-              <option
-                :for={member <- @members}
-                value={member.name}
-                selected={member.name == @member}
-                disabled={member.signed_out or not is_nil(member.down)}
-                class={(member.signed_out or member.down) && "text-gray-500"}
-              >
-                {AgentsComponent.runs_on_label(member.agent, @known)}
-              </option>
-            </select>
-            <p class="mt-1 text-gray-500">
-              Aqua answers with that member's program or key, model and options.
-            </p>
-          </form>
-
-          <p :if={@soul_ready and @member_title} data-test="setup-aqua-done" class="text-emerald-400">
-            Aqua runs on {@member_title}.
-          </p>
-
-          <%!-- Choosing grants nothing: with a member chosen, the step is
-                done only once Aqua reads ready, and while the crew's grant
-                is what it waits on, the step says so with what to do. --%>
-          <p
-            :if={@member && AgentsComponent.grant_sentence(@soul_state)}
-            data-test="setup-aqua-grant"
-            class="flex flex-wrap items-center gap-2"
-          >
-            <AgentsComponent.grant_line state={@soul_state} />
-          </p>
-        </section>
-
-        <p :if={@unconnected != []} data-test="setup-unconnected" class="text-gray-400">
-          No connected program or key yet for {Enum.join(@unconnected, ", ")}. Pick one on its card below.
-        </p>
-
-        <p :if={@admin_next} data-test="setup-admin-next">
-          <.link
-            navigate={PrismWeb.Focus.path(@athanor, "/settings?setup=1")}
-            class="text-blue-400 hover:underline"
-          >
-            Next: set up this CYFR for the people you let in
-          </.link>
+            {if @checking_all, do: "Checking…", else: "Check again"}
+          </button>
         </p>
       </div>
-    </details>
+
+      <p
+        :if={match?({:error, _}, @providers)}
+        data-test="keys-unavailable"
+        class="px-4 py-2 text-xs text-amber-300"
+      >
+        The keys this CYFR can connect cannot be read right now — try again.
+      </p>
+
+      <div class="divide-y divide-gray-800/70">
+        <div
+          :for={program <- @rows}
+          id={"aqua-program-" <> program.name}
+          data-state={program_state(program, @known)}
+          class="px-4 py-3"
+        >
+          <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
+            <span class="text-sm font-medium text-gray-100">{program.title}</span>
+            <span class="hidden truncate text-xs text-gray-400 sm:block">{need(program)}</span>
+            <span
+              class={[
+                "order-last col-span-2 text-xs sm:order-none sm:col-span-1",
+                state_class(program, @known)
+              ]}
+              data-test="program-state"
+            >
+              {state_words(program, @known)}
+            </span>
+            <span class="justify-self-end">
+              <.program_button program={program} known={@known} athanor={@athanor} />
+            </span>
+          </div>
+          <.row_said
+            :if={said = row_said(program.name, @said, @listings, @known)}
+            said={said}
+          />
+        </div>
+
+        <div id="aqua-keys" class="divide-y divide-gray-800/70">
+          <p :if={@providers == {:ok, []}} data-test="no-keys" class="px-4 py-3 text-xs text-gray-400">
+            No key here yet ·
+            <.link
+              navigate={PrismWeb.Focus.path(@athanor, "/compendium")}
+              class="text-indigo-300 hover:underline"
+            >
+              Add a model from the Compendium
+            </.link>
+          </p>
+          <div
+            :for={key <- @keys}
+            id={"aqua-key-" <> key.provider}
+            data-state={key.state}
+            class="px-4 py-3"
+          >
+            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
+              <span class="text-sm font-medium text-gray-100">{key_title(key)}</span>
+              <span class="hidden truncate text-xs text-gray-400 sm:block">{row_line(key)}</span>
+              <span
+                class={["order-last col-span-2 text-xs sm:order-none sm:col-span-1", key_class(key)]}
+                data-test="key-state"
+              >
+                {key_words(key)}
+              </span>
+              <span class="justify-self-end">
+                <.key_button key={key} athanor={@athanor} />
+              </span>
+            </div>
+            <.row_said :if={said = @said[key.provider]} said={said} />
+            <p
+              :if={(brain_state(key) == :not_connected and key.need) && !key.shared}
+              data-test="replace-key"
+              class="mt-1 text-xs text-gray-400"
+            >
+              If the key is wrong,
+              <.link
+                navigate={PrismWeb.Focus.path(@athanor, "/vault")}
+                class="text-indigo-300 hover:underline"
+              >replace it in the Vault</.link>
+              with its Rotate button.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
     """
   end
 
-  # A brain ticked that is not yet connected is a step; a damaged or
-  # unreadable consent is no step the person can take here.
-  defp step?(%{state: state, provider: provider}, ticked),
-    do: state in [:needs_grant, :needs_key] and MapSet.member?(ticked, provider)
+  attr :program, :map, required: true
+  attr :known, :map, required: true
+  attr :athanor, :any, required: true
 
-  # A program brain ticked is a step while its program is to install, or
-  # stands and its answer did not say signed in. Its tick is kept apart from the
-  # model reagents', which may share a name.
-  defp program_step?(%{state: :program_missing} = program, assigns),
-    do: MapSet.member?(assigns.ticked, program_tick(program))
+  # A program row's one button: its next step. A program with no sign-in
+  # step has its check left, until a check answered.
+  defp program_button(assigns) do
+    ~H"""
+    <%= case program_state(@program, @known) do %>
+      <% "installed" when @program.sign_in == :optional -> %>
+        <button
+          :if={not match?(%{ready: true}, get_in(@known, [@program.name, :checked]))}
+          type="button"
+          phx-click="set_up"
+          phx-value-program={@program.name}
+          phx-value-start="check"
+          data-test="check"
+          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
+        >
+          Check
+        </button>
+      <% state when state in ["program_missing", "not_checked"] -> %>
+        <button
+          type="button"
+          phx-click="set_up"
+          phx-value-program={@program.name}
+          data-test="set-up"
+          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
+        >
+          Set up
+        </button>
+      <% state when state in ["signed_out", "installed"] -> %>
+        <button
+          type="button"
+          phx-click="set_up"
+          phx-value-program={@program.name}
+          phx-value-start="sign_in"
+          data-test="sign-in"
+          class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-xs font-medium text-white"
+        >
+          Sign in
+        </button>
+      <% state when state in ["program_disabled", "program_unfit"] -> %>
+        <.link
+          navigate={
+            PrismWeb.Focus.path(
+              @athanor,
+              "/programs?" <> URI.encode_query(%{"name" => @program.name})
+            )
+          }
+          data-test="open-program"
+          class="text-xs text-indigo-300 hover:underline"
+        >
+          Open in Programs
+        </.link>
+      <% _none -> %>
+    <% end %>
+    """
+  end
 
-  defp program_step?(%{state: :ready} = program, assigns),
-    do:
-      program_state(program, assigns.known) != "signed_in" and
-        MapSet.member?(assigns.ticked, program_tick(program))
+  attr :key, :map, required: true
+  attr :athanor, :any, required: true
 
-  defp program_step?(_program, _assigns), do: false
+  # A key row's one button: Add key, Grant, or Change key for the
+  # person's own saved key; a damaged consent links the Compendium.
+  defp key_button(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% @key.shared -> %>
+      <% @key.state in [:needs_key, :needs_grant] -> %>
+        <button
+          type="button"
+          phx-click="open_consent"
+          phx-value-ref={@key.ref}
+          data-test="add-key"
+          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
+        >
+          {if @key.state == :needs_grant, do: "Grant", else: "Add key"}
+        </button>
+      <% @key.state == :ready and @key.need != nil -> %>
+        <button
+          type="button"
+          phx-click="open_consent"
+          phx-value-ref={@key.ref}
+          data-test="change-key"
+          class="rounded px-3 py-1 text-xs text-gray-300 hover:bg-gray-800"
+        >
+          Change key
+        </button>
+      <% @key.state == :consent_damaged -> %>
+        <.link
+          navigate={PrismWeb.Focus.path(@athanor, "/compendium")}
+          data-test="consent-damaged"
+          class="text-xs text-indigo-300 hover:underline"
+        >
+          Revoke it on the Compendium
+        </.link>
+      <% true -> %>
+    <% end %>
+    """
+  end
 
-  defp program_tick(%{name: name}), do: "program:" <> name
+  attr :said, :any, required: true
 
-  # A program whose row stands is what this page's ask was answered of its
-  # account (`AgentsComponent.known/3`), and installed when it said
-  # neither.
+  # What a row's button caused, said under that row.
+  defp row_said(assigns) do
+    ~H"""
+    <p
+      role="status"
+      data-test="row-said"
+      class={[
+        "mt-1 text-xs",
+        if(elem(@said, 0) == :error, do: "text-amber-300", else: "text-gray-400")
+      ]}
+    >
+      {elem(@said, 1)}
+    </p>
+    """
+  end
+
+  # A row's own notice, else why its program's list did not come.
+  defp row_said(name, said, listings, known) do
+    case {said[name], listings[name], get_in(known, [name, :account])} do
+      {{_kind, _sentence} = notice, _listing, _account} -> notice
+      {nil, {:error, sentence}, :not_checked} -> {:error, sentence}
+      _none -> nil
+    end
+  end
+
+  # A program row's state, by what this page's ask of it answered
+  # (`AgentsComponent.known/3`): the account as the program said, nil
+  # when it said neither, read "installed"; a row that does not stand by
+  # why.
   defp program_state(%{state: :ready, name: name}, known) do
     case get_in(known, [name, :account]) do
       nil -> "installed"
@@ -1609,61 +1541,105 @@ defmodule PrismWeb.AquaLive do
 
   defp program_state(%{state: state}, _known), do: to_string(state)
 
-  # The programs of one kind (`Opus.Programs.Definition.brains/0`'s
-  # `sign_in`), by title: "A, B or C", or nil for none.
-  defp program_titles(programs, sign_in) do
-    case for(%{sign_in: ^sign_in, title: title} <- programs, do: title) do
-      [] -> nil
-      [one] -> one
-      titles -> Enum.join(Enum.drop(titles, -1), ", ") <> " or " <> List.last(titles)
+  defp need(%{sign_in: :optional}), do: "free models, no sign-in needed"
+  defp need(_program), do: "your own plan"
+
+  # Ready only once the account answer said signed in, its plan a label;
+  # a program whose last check was not answered says that instead.
+  defp state_words(program, known) do
+    case {program_state(program, known), check_failed?(program, known)} do
+      {state, true} when state in ["signed_in", "installed"] -> "Did not answer"
+      {state, _check} -> program_words(state, program, known)
     end
   end
 
-  # The route that needs no key and no sign-in, where a program offers one.
-  defp free_line(programs) do
-    case program_titles(programs, :optional) do
-      nil -> nil
-      titles -> " With neither, tick #{titles}: its own free models need no key and no sign-in."
+  defp program_words(state, program, known) do
+    case state do
+      "signed_in" ->
+        case get_in(known, [program.name, :listing, :plan]) do
+          plan when is_binary(plan) and plan != "" -> "Ready · " <> plan
+          _none -> "Ready"
+        end
+
+      "signed_out" ->
+        "Needs sign-in"
+
+      "installed" when program.sign_in == :optional ->
+        "No sign-in needed"
+
+      "installed" ->
+        "Installed"
+
+      "checking" ->
+        "Checking…"
+
+      "not_checked" ->
+        "Not checked"
+
+      "program_missing" ->
+        "Not installed"
+
+      state when state in ["program_disabled", "program_unfit"] ->
+        plan_line(String.to_existing_atom(state))
+
+      _unread ->
+        unready_line(:model_unavailable)
     end
   end
 
-  defp program_need_line(%{sign_in: :optional, title: title}),
-    do:
-      "runs in its own folder on #{title}'s free models, with no key or sign-in; " <>
-        "sign in only to use a provider of yours"
+  defp check_failed?(program, known),
+    do: match?(%{ready: false}, get_in(known, [program.name, :checked]))
 
-  defp program_need_line(_program), do: "runs in its own folder, signed in to your own plan"
+  defp state_class(program, known) do
+    case {program_state(program, known), check_failed?(program, known)} do
+      {state, true} when state in ["signed_in", "installed"] ->
+        "text-amber-300"
 
-  defp install_line(%{sign_in: :optional, title: title}), do: "#{title}: install its program."
-  defp install_line(%{title: title}), do: "#{title}: install its program, then sign it in."
+      {"signed_in", _check} ->
+        "text-emerald-400"
 
-  # A program that answers unsigned is no step to take until its answer
-  # says it is signed out: its sign-in is offered, not asked.
-  defp program_step_line(%{sign_in: :optional, title: title} = program, known) do
-    if program_state(program, known) != "signed_out",
-      do: "#{title}: ready on its free models. Sign in only to use a provider of yours.",
-      else: "#{title}: sign it in on its terminal."
+      {state, _check} when state in ["signed_out", "program_disabled", "program_unfit"] ->
+        "text-amber-300"
+
+      {"model_unavailable", _check} ->
+        "text-amber-300"
+
+      _other ->
+        "text-gray-400"
+    end
   end
 
-  defp program_step_line(%{title: title}, _known), do: "#{title}: sign it in on its terminal."
+  defp key_title(%{provider: provider}), do: provider <> " key"
 
-  defp plan_line(:program_disabled), do: "it is disabled — enable it on the Programs page"
+  defp key_words(%{state: :needs_key}), do: "No key"
+  defp key_words(%{state: :needs_grant}), do: "Needs only your grant"
+  defp key_words(%{state: :consent_damaged}), do: "Its consent is damaged"
+
+  defp key_words(%{state: state}) when state in [:consent_unavailable, :model_unavailable],
+    do: unready_line(state)
+
+  defp key_words(key) do
+    case brain_state(key) do
+      :connected -> "Connected · " <> count(elem(key.answer, 1))
+      :asking -> "Asking…"
+      _other -> standing_line(key) || "Key saved"
+    end
+  end
+
+  defp key_class(key) do
+    cond do
+      key.state != :ready -> "text-amber-300"
+      brain_state(key) == :connected -> "text-emerald-400"
+      down?(brain_state(key)) -> "text-amber-300"
+      true -> "text-gray-400"
+    end
+  end
+
+  defp plan_line(:program_disabled), do: "Turned off on the Programs page"
 
   defp plan_line(:program_unfit),
     do:
-      "it is not one Aqua can run on — on the Programs page, make it a driven program " <>
-        "with a kept folder whose command starts with its driver"
-
-  defp plan_line(:model_unavailable), do: unready_line(:model_unavailable)
-
-  # The Programs page's install form for a program brain, prefilled from
-  # its definition, as a card's install is.
-  defp install_path(athanor, %{name: name}),
-    do:
-      PrismWeb.Focus.path(
-        athanor,
-        "/programs?" <> URI.encode_query(%{"add" => name, "from" => "aqua"})
-      )
+      "Not one Aqua can run on: a driven program with a kept folder whose command starts with its driver"
 
   defp shared_line(%{owner: owner, person_daily: cap}) when is_integer(cap),
     do: "#{owner}'s key, shared with you, up to #{cap} requests a day"
@@ -1672,6 +1648,7 @@ defmodule PrismWeb.AquaLive do
 
   # A brain whose grant is all it asks says so; any other row says what
   # connecting it needs.
+  defp row_line(%{shared: shared}) when is_map(shared), do: shared_line(shared)
   defp row_line(%{state: :needs_grant}), do: "needs only your grant"
   defp row_line(%{need: need}), do: need_line(need)
 
@@ -1681,8 +1658,8 @@ defmodule PrismWeb.AquaLive do
   defp need_line(%{qualifier: provider}) when is_binary(provider), do: "a key from " <> provider
   defp need_line(_need), do: "a key"
 
-  defp unready_line(:consent_unavailable), do: "its consent cannot be read right now — try again"
-  defp unready_line(:model_unavailable), do: "it cannot be read right now — try again"
+  defp unready_line(:consent_unavailable), do: "Its consent cannot be read right now — try again"
+  defp unready_line(:model_unavailable), do: "It cannot be read right now — try again"
 
   # What the provider of a brain whose key is saved answered its `models`
   # call: its models, what it said instead (refusing the key, or for any
@@ -1702,9 +1679,8 @@ defmodule PrismWeb.AquaLive do
 
   defp answer(_brain, _assigns), do: nil
 
-  # How a brain whose key is saved stands, the one reading every step of
-  # the setup takes: a key bound is not a key the provider takes, and
-  # only models to choose from say connected.
+  # How a brain whose key is saved stands: a key bound is not a key the
+  # provider takes, and only models to choose from say connected.
   defp brain_state(%{answer: {:ok, [_ | _]}}), do: :connected
   defp brain_state(%{answer: {:ok, []}}), do: :no_models
   defp brain_state(%{answer: {:refused, _sentence}}), do: :not_connected
@@ -1715,41 +1691,37 @@ defmodule PrismWeb.AquaLive do
   # The states no crew member can work on.
   defp down?(state), do: state in [:no_models, :not_connected, :no_answer]
 
-  # One state at a time: while its provider is asked, only a key of the
-  # person's own says more than the asking.
   defp standing_line(brain) do
     case {brain_state(brain), brain} do
-      {:connected, _brain} -> "connected"
-      {:no_models, _brain} -> "no models"
-      {:not_connected, _brain} -> "not connected"
-      {:no_answer, _brain} -> "no answer"
-      {:asking, %{shared: nil, need: need}} when not is_nil(need) -> "key saved"
-      {:asking, _brain} -> nil
-      {:unasked, %{shared: shared}} when not is_nil(shared) -> "not asked yet"
-      {:unasked, %{need: nil}} -> "granted"
-      {:unasked, _brain} -> "key saved"
+      {:no_models, _brain} -> "No models"
+      {:not_connected, _brain} -> "Not connected"
+      {:no_answer, _brain} -> "No answer"
+      {:unasked, %{shared: shared}} when not is_nil(shared) -> "Not asked yet"
+      {:unasked, %{need: nil}} -> "Granted"
+      _saved -> nil
     end
   end
 
-  defp standing_class(:connected), do: "text-emerald-400"
-  defp standing_class(state), do: if(down?(state), do: "text-amber-300", else: "text-gray-400")
+  # Why each crew member on a key cannot work, in its key row's words, by
+  # the member's name: none for a member on a program, or whose key reads
+  # up.
+  defp crew_down(read, providers, assigns) do
+    keys =
+      case providers do
+        {:ok, keys} -> Enum.map(keys, &Map.put(&1, :answer, answer(&1, assigns)))
+        _unread -> []
+      end
 
-  defp answer_line(provider, :asking), do: "Asking #{provider}…"
-  defp answer_line(provider, {:ok, []}), do: "#{provider} answered with no models."
-  defp answer_line(provider, {:ok, [_one]}), do: "#{provider} answered with one model."
-  defp answer_line(provider, {:ok, ids}), do: "#{provider} answered with #{length(ids)} models."
-  defp answer_line(provider, {_said, sentence}), do: "#{provider} answered: #{sentence}"
+    for %{name: name, agent: agent} <- (read || %{})[:members] || [],
+        down = down_line(agent, keys),
+        into: %{},
+        do: {name, down}
+  end
 
-  defp answer_class(:not_connected), do: "text-red-300"
-  defp answer_class(_state), do: "text-gray-400"
-
-  # Why a member on a key cannot work, in its brain's row's words; nil
-  # for a member on a program, or whose brain's row reads none of them.
-  defp down_line(%{"brain_ref" => ref}, providers) when is_binary(ref) do
-    with %{provider: provider} = brain <-
-           Enum.find(providers, &(identity(&1.ref) == identity(ref))),
-         true <- brain.state == :ready do
-      case brain_state(brain) do
+  defp down_line(%{"brain_ref" => ref}, keys) when is_binary(ref) do
+    with %{provider: provider} = key <- Enum.find(keys, &(identity(&1.ref) == identity(ref))),
+         true <- key.state == :ready do
+      case brain_state(key) do
         :not_connected -> "#{provider} is not connected."
         :no_models -> "#{provider} answered with no models."
         :no_answer -> "#{provider} gave no answer."
@@ -1760,7 +1732,7 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  defp down_line(_agent, _providers), do: nil
+  defp down_line(_agent, _keys), do: nil
 
   defp source?(params), do: params["source"] == "true"
 
@@ -1772,14 +1744,6 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  # The soul is read and its brain is not connected: the setup is the
-  # page's first step.
-  defp soul_unconnected?(%{soul: soul, soul_ready: false}) when is_binary(soul), do: true
-  defp soul_unconnected?(_read), do: false
-
-  defp setup_open?(nil, asked?, read), do: asked? or soul_unconnected?(read)
-  defp setup_open?(toggled?, _asked?, _read), do: toggled?
-
   # ============================================================================
   # Render
   # ============================================================================
@@ -1787,8 +1751,8 @@ defmodule PrismWeb.AquaLive do
   @impl true
   def render(assigns) do
     standing = standing(assigns.programs, assigns.agents_read)
-    shown = shown_listings(assigns)
     known = AgentsComponent.known(assigns.context, standing, assigns.accounts)
+    program = assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up)
 
     # `rendered` has the roster render, and so read what is known, whenever
     # the page does.
@@ -1796,69 +1760,60 @@ defmodule PrismWeb.AquaLive do
       assigns
       |> assign(:standing, standing)
       |> assign(:known, known)
-      |> assign(:runnable, AgentsComponent.runnable(standing, known))
       |> assign(:rendered, make_ref())
-      |> assign(
-        :setup_open,
-        setup_open?(assigns.setup_toggled, assigns.setup_asked, assigns.agents_read)
-      )
-      |> assign(:shown, shown)
-      |> assign(:setting_up, setting_up(assigns))
+      |> assign(:down, crew_down(assigns.agents_read, assigns.providers, assigns))
+      |> assign(:set_up_program, program)
+      |> assign(:set_up_facts, program && set_up_facts(assigns, program.name, known))
 
     ~H"""
     <div class="space-y-6">
-      <div>
-        <h3 class="text-sm font-medium text-gray-200">Aqua</h3>
-        <p class="text-[11px] text-gray-500 mt-0.5">
-          One assistant, Aqua, and its crew: who it hands a job to, each on a program or key of its own. Aqua runs on the crew member you choose. How a job is done is a scroll any of them reads.
-        </p>
-      </div>
-
       <.live_loading :if={@loading} message="Loading Aqua…" />
 
       <.consent_status stale_consents={@stale_consents} />
 
-      <.setup
-        open={@setup_open}
-        providers={@providers}
-        programs={@programs}
-        known={@known}
-        runnable={@runnable}
-        listings={@shown}
-        terminal={@terminal}
-        ticked={@ticked}
-        asking={@asking}
-        model_errors={@model_errors}
-        model_refused={@model_refused}
-        models_loaded={@models_loaded}
-        agents_read={@agents_read}
-        models_by_provider={@models_by_provider}
-        brain_refs={@brain_refs}
-        member_draft={@member_draft}
-        athanor={@athanor}
-        admin_next={@admin_next}
-      />
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr] lg:items-start">
+        <.programs_panel
+          programs={@programs}
+          providers={@providers}
+          known={@known}
+          listings={@listings}
+          said={@said}
+          checking_all={@checking_all}
+          athanor={@athanor}
+          asking={@asking}
+          model_errors={@model_errors}
+          model_refused={@model_refused}
+          models_loaded={@models_loaded}
+          models_by_provider={@models_by_provider}
+        />
 
-      <.live_component
-        module={AgentsComponent}
-        id="aqua-agents"
-        context={@context}
-        canvases_asked={@canvases_asked}
-        left_out={soul_left_out(@stale_consents)}
-        athanor={@athanor}
-        provenance={@provenance}
-        models_by_provider={@models_by_provider}
-        brain_refs={@brain_refs}
-        standing={@standing}
-        rendered={@rendered}
-        program_listings={@shown}
-        program_accounts={@accounts}
-        setting_up={@setting_up}
-        set_up_refused={@sign_in_refused}
-        setup_open={@setup_open}
-        terminal={@terminal}
-        providers={@providers}
-      />
+        <.live_component
+          module={AgentsComponent}
+          id="aqua-agents"
+          context={@context}
+          canvases_asked={@canvases_asked}
+          left_out={soul_left_out(@stale_consents)}
+          athanor={@athanor}
+          provenance={@provenance}
+          models_by_provider={@models_by_provider}
+          brain_refs={@brain_refs}
+          standing={@standing}
+          rendered={@rendered}
+          program_listings={@listings}
+          program_accounts={@accounts}
+          providers={@providers}
+          down={@down}
+        />
+      </div>
+
+      <p :if={@admin_next} data-test="admin-next" class="text-xs">
+        <.link
+          navigate={PrismWeb.Focus.path(@athanor, "/settings?setup=1")}
+          class="text-indigo-300 hover:underline"
+        >
+          Next: set up this CYFR for the people you let in
+        </.link>
+      </p>
 
       <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
 
@@ -1867,6 +1822,16 @@ defmodule PrismWeb.AquaLive do
         id="aqua-restore-section"
         context={@context}
         loaded={not @loading}
+      />
+
+      <.live_component
+        module={SetUpComponent}
+        id="set-up"
+        context={@context}
+        program={@set_up_program}
+        start={@set_up_start}
+        facts={@set_up_facts}
+        terminal={@terminal}
       />
 
       <%!-- A grant is asked here, the one place a consent is shown: a
@@ -1880,5 +1845,30 @@ defmodule PrismWeb.AquaLive do
       />
     </div>
     """
+  end
+
+  # What Set up reads of its program from this page: whether its row
+  # stands, whether it answered here (so it is installed: an account
+  # answer, a version it named or a check, whatever ask runs now), its
+  # account as this page's ask or a finished sign-in answered, the version
+  # and plan it last named, its last check, and why its terminal did not
+  # open.
+  defp set_up_facts(assigns, name, known) do
+    row = Enum.find_value(assigns.programs || [], &(&1.name == name && &1.state))
+    account = get_in(known, [name, :account])
+    version = get_in(known, [name, :version])
+    checked = get_in(known, [name, :checked])
+
+    %{
+      row: row,
+      installed:
+        row == :ready and
+          (account in [:signed_in, :signed_out, nil] or version != nil or checked != nil),
+      account: account,
+      version: version,
+      plan: get_in(known, [name, :listing, :plan]),
+      checked: checked,
+      terminal_refused: assigns.terminal_refused
+    }
   end
 end

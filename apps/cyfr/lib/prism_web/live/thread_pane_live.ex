@@ -2133,7 +2133,7 @@ defmodule PrismWeb.ThreadPaneLive do
               <% match?({:unseated, _}, @model_ready) -> %>
                 <span data-test="model-unseated">{elem(@model_ready, 1)}</span>
                 <.link
-                  navigate={PrismWeb.Focus.path(@athanor, "/aqua?setup=1")}
+                  navigate={PrismWeb.Focus.path(@athanor, "/aqua")}
                   data-test="model-connect"
                   class="text-blue-400 hover:underline"
                 >
@@ -2142,7 +2142,7 @@ defmodule PrismWeb.ThreadPaneLive do
               <% @model_ready in [:no_model, :no_key] -> %>
                 <span>{athanor_label(@athanor, @context)} has no model yet.</span>
                 <.link
-                  navigate={PrismWeb.Focus.path(@athanor, "/aqua?setup=1")}
+                  navigate={PrismWeb.Focus.path(@athanor, "/aqua#aqua-programs")}
                   data-test="model-connect"
                   class="text-blue-400 hover:underline"
                 >
@@ -2157,12 +2157,13 @@ defmodule PrismWeb.ThreadPaneLive do
                 </span>
               <% @model_ready == :needs_grant -> %>
                 <%!-- A model with nothing left to set up waits on the
-                     person's grant alone, given in Aqua's setup. --%>
+                     person's grant alone, given on its key's row
+                     of the Aqua page. --%>
                 <span data-test="model-grant">
                   {athanor_label(@athanor, @context)}'s model needs only your grant.
                 </span>
                 <.link
-                  navigate={PrismWeb.Focus.path(@athanor, "/aqua?setup=1")}
+                  navigate={PrismWeb.Focus.path(@athanor, "/aqua#aqua-keys")}
                   class="text-blue-400 hover:underline"
                 >
                   {Prima.Refusal.grant_action(:ungranted)}

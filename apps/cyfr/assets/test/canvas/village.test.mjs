@@ -429,9 +429,9 @@ describe("the manifest", () => {
     assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss", "change.words"])
   })
 
-  test("declares no control, feed, preference or params, and the page asks the SDK for nothing but its stream and its card acts", () => {
+  test("declares no feed, preference or params, and the page asks the SDK for nothing but its stream and its card acts", () => {
     const block = manifest().tincture
-    for (const key of ["controls", "feeds", "prefs", "chrome", "widgets", "params"]) {
+    for (const key of ["feeds", "prefs", "chrome", "widgets", "params"]) {
       assert.equal(block[key], undefined, key)
       assert.equal(block.canvas[key], undefined, key)
     }

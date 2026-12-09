@@ -94,6 +94,20 @@ defmodule Compendium.Providers.CanvasTest do
       end
     end
 
+    # A canvas runs no operation: a write that declares controls is refused
+    # by the call's own arguments, naming the key, before it reaches the
+    # canvas.
+    test "write takes no controls: a call naming them is refused, naming the key" do
+      [tool] = Canvas.tools()
+      control = %{"id" => "pause", "label" => "Pause", "operation" => "schedule.pause"}
+      args = write_args(%{"action" => "write", "controls" => [control]})
+
+      assert Prima.Operation.cast(tool, args) ==
+               {:error, {:invalid_argument, "Unknown field: controls"}}
+
+      assert {:ok, _} = Prima.Operation.cast(tool, Map.delete(args, "controls"))
+    end
+
     test "each takes the arguments the table names, the canvas block's parts optional, and JSON as a JSON value" do
       args = fn action -> Map.new(operations()[action].args, &{&1.name, &1}) end
 
@@ -108,7 +122,7 @@ defmodule Compendium.Providers.CanvasTest do
         assert arg.required == name not in desktop, "#{action}.#{arg.name}"
       end
 
-      for key <- ~w(data feeds controls prefs params acts),
+      for key <- ~w(data feeds prefs params acts),
           do: assert(args.("write")[key].type == :json)
 
       assert args.("write")["chrome"].type == :string
@@ -227,10 +241,7 @@ defmodule Compendium.Providers.CanvasTest do
             write_args(%{"files" => %{"app.js" => "// no page"}}),
             write_args(%{"files" => Map.put(@files, "big.js", String.duplicate("a", 524_288))}),
             write_args(%{"data" => ["x"]}),
-            write_args(%{"data" => "runs.changes"}),
-            write_args(%{
-              "controls" => [%{"id" => "c", "label" => "Go", "operation" => "profile.grant"}]
-            })
+            write_args(%{"data" => "runs.changes"})
           ] do
         assert class.(call(ctx, "write", args)) == :invalid_argument
       end

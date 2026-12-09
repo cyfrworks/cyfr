@@ -362,6 +362,124 @@ defmodule Sanctum.ProvisioningTest do
     assert profile.kind == "owner"
   end
 
+  test "a boot's seed sync passes over a stored canvas that names controls, which no longer " <>
+         "reads, and provisions the rest",
+       %{bundle_dir: bundle_dir} do
+    import Ecto.Query, only: [from: 2]
+
+    canvas = shipped_canvas!(bundle_dir)
+    write_bundle!(bundle_dir)
+
+    ship! = fn name ->
+      src = Path.join([bundle_dir, "local", "r", name, "1.0.0"])
+      Cyfr.Test.Guests.lay!(src, :reagent)
+
+      manifest =
+        Jason.encode!(%{
+          "name" => name,
+          "version" => "1.0.0",
+          "caps" => %{"egress" => %{"domains" => []}}
+        })
+
+      File.write!(Path.join(src, "cyfr-manifest.json"), manifest)
+      manifest
+    end
+
+    ship!.("baz")
+
+    n = System.unique_integer([:positive])
+    ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|controls-#{n}"}
+
+    athanor = unfilled!(ctx.user_id, "Controls #{n}")
+    in_athanor = %{ctx | athanor_id: athanor.id}
+    actor = Sanctum.Context.actor(in_athanor)
+    {:ok, _filled} = Provisioning.provision(instance(), athanor, in_athanor)
+
+    # The athanor's copy of the canvas declares controls, as every version
+    # before 0.10.0 did (0.9.6's own), and so does its row, as the release
+    # that registered it left it.
+    "t:local.canvas:" <> version = canvas
+    manifest_path = ["entries", "local", "t", "canvas", version, "cyfr-manifest.json"]
+    {:ok, stored} = Arca.get(actor, manifest_path)
+
+    controls = [
+      %{
+        "id" => "pause-schedule",
+        "label" => "Pause",
+        "operation" => "schedule.pause",
+        "pick" => %{
+          "stream" => "schedules.changes",
+          "field" => "/schedule_id",
+          "arg" => "schedule_id"
+        }
+      }
+    ]
+
+    old =
+      stored
+      |> Jason.decode!()
+      |> put_in(["tincture", "canvas", "controls"], controls)
+      |> Jason.encode!()
+
+    :ok = Arca.put(actor, manifest_path, old)
+    entry = &from(e in Arca.Schemas.Entry, where: e.athanor_id == ^athanor.id and e.name == ^&1)
+    {1, _} = Arca.Repo.update_all(entry.("canvas"), set: [manifest: old])
+
+    assert Compendium.tincture_declaration(Jason.decode!(old)) ==
+             {:error, {:invalid_tincture, "tincture.canvas declares unknown key(s): controls"}}
+
+    # Work only the sync's later stages do: foo's baseline consent
+    # revoked by a removal, for the mint; a row naming bar, which the seed ships and the athanor
+    # does not hold, as a lost copy leaves it, for the heal; baz's row gone
+    # while its copy stays, for the scan.
+    profiles = fn ref ->
+      {:ok, profiles} =
+        Arca.ProfileStorage.list_for_source(Arca.Test.Actor.in_athanor(athanor.id), ref)
+
+      profiles
+    end
+
+    [%{kind: "owner"}] = profiles.("r:local.foo")
+    {:ok, [_revoked]} = Arca.ProfileStorage.revoke_for_source(actor, "r:local.foo")
+    assert profiles.("r:local.foo") == []
+
+    bar_manifest = ship!.("bar")
+    bar = ["entries", "local", "r", "bar", "1.0.0"]
+    assert Arca.Overlay.unit_status(actor, bar) == {:ok, :available}
+    {:ok, rows} = Arca.EntryStorage.list_entries(actor, limit: :none)
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(
+        actor,
+        rows
+        |> Enum.find(&(&1.name == "foo"))
+        |> Map.take(~w(version kind tags digest release_digest size exports publisher source
+                       inserted_at updated_at)a)
+        |> Map.merge(%{id: "ent_bar_#{n}", name: "bar", manifest: bar_manifest})
+      )
+
+    {1, _} = Arca.Repo.delete_all(entry.("baz"))
+
+    for _boot <- 1..2 do
+      {synced, log} = with_log(fn -> Filler.sync_seeds(instance()) end)
+      assert synced == :ok
+      assert log =~ "tincture.canvas declares unknown key(s): controls"
+    end
+
+    assert Enum.count(profiles.("r:local.foo"), &(&1.kind == "owner")) == 1
+    assert Arca.Overlay.unit_status(actor, bar) == {:ok, :shipped}
+    assert {:ok, _manifest} = Arca.get(actor, bar ++ ["cyfr-manifest.json"])
+    {:ok, rows} = Arca.EntryStorage.list_entries(actor, limit: :none)
+    assert Enum.any?(rows, &(&1.name == "baz"))
+    assert [%{kind: "owner"}] = profiles.("r:local.baz")
+
+    # Nothing reads the old key, and nothing rewrites the person's copy,
+    # its row or its grant.
+    assert {:ok, ^old} = Arca.get(actor, manifest_path)
+    assert [%{manifest: ^old}] = Enum.filter(rows, &(&1.kind == "t"))
+    assert {:ok, _grant} = Sanctum.Consent.TinctureGrant.fetch(in_athanor, canvas)
+  end
+
   test "installing a shipped entry twice succeeds: its consent is already minted",
        %{bundle_dir: bundle_dir} do
     write_bundle!(bundle_dir)

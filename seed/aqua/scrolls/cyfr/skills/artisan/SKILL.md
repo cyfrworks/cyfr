@@ -98,8 +98,6 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 <!-- tincture:canvas -->
 | Call | Carried by |
 |---|---|
-| `cyfr.press(control, value)` | the shell's port, `press` |
-| `cyfr.grant(ref)` | the shell's port, `grant` |
 | `cyfr.prefs(document)` | the shell's port, `prefs` |
 | `cyfr.ask(widget)` | the shell's port, `ask` |
 | `cyfr.settings(page, ref)` | the shell's port, `settings` |
@@ -113,7 +111,7 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 - `cyfr.stream(name, subject, onEvent)` opens a declared stream over the frame's one stream connection and resolves with a handle (`close()`, `closed`); the returned promise's own `close()` cancels an open still waiting; `onEvent` gets `{id, event, data}`.
 - A frame never asks for a secret: `cyfr.credential(name)` has the shell prompt the person and store the value in the vault as `name`, for a tincture that declares `vault.create`, and resolves with `{saved}` alone.
 - A frame never places, sizes or raises itself or another: the SDK's `key`, sent on the person's own `Ctrl+Alt` arrow inside the frame, asks the shell for that chord, which tiles the active tincture or moves threads.
-- A frame never performs the person's own acts (a grant, a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers.
+- A frame never performs the person's own acts (a grant, a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers. A canvas asks the person for nothing.
 - A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `consent_required`, `unauthenticated`, …), with its `message` and, when the server refused it, its `stage`.
 - A public tincture's page at its address calls the same SDK with no credential, under its public profile. No page in Prism, the CYFR app or the command line makes a tincture public yet.
 
@@ -140,10 +138,8 @@ outside it is refused.
 | `streams[]` | `name`, `subject` |
 | `actions[]` | an operation name, `tool.action` |
 | `subjects[]` | one of `run`, `thread`, `schedule`, `entry`, `file` |
-| `canvas` | `acts`, `chrome`, `controls`, `data`, `feeds`, `params`, `prefs`, each optional |
+| `canvas` | `acts`, `chrome`, `data`, `feeds`, `params`, `prefs`, each optional |
 | `canvas.data[]`, `canvas.feeds[]` | at most 32 each: a stream's name, a feed's name |
-| `canvas.controls[]` | `args`, `id`, `label`, `operation`, `pick`: at most 32; `label` 1 to 32 code points |
-| `canvas.controls[].pick` | `arg`, `field`, `stream`, `subject` |
 | `canvas.prefs` | `canvas`, `widgets`: at most 32 widgets, each section at most 16 `fields` of `boolean`, `integer`, `string`, `enum`; `string` `max` 1 to 256; `enum` 1 to 64 `values`; never a widget field `on`, `rect` |
 | `canvas.chrome` | a relative path to a `.css` file in the version |
 | `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of a card's `params` |
