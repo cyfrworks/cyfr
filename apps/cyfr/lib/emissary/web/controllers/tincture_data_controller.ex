@@ -47,8 +47,8 @@ defmodule Emissary.Web.TinctureDataController do
   before the gate dispatches it, in its execution stream's order
   (`Emissary.Web.ExecutionEventsController.deliver/6`), and calls the
   gate in a task the endpoint is not linked to, so the endpoint's end
-  never ends the run. A refusal before admission, when no run holds the
-  id, is answered as one refusal at its status; anything else is
+  never ends the run. A refusal before admission, when the run left no
+  event, is answered as one refusal at its status; anything else is
   answered `200`. The stream holds its frame as the frame's stream
   connection does (`Emissary.Web.FrameSocket`): it hears its person's
   standing and its own credential suspended or revoked, establishes the
@@ -446,20 +446,25 @@ defmodule Emissary.Web.TinctureDataController do
   end
 
   # The gate has answered. A refusal before any event went out, of a run
-  # never admitted (no execution row holds its id), is today's one refusal
-  # at its status. Anything else is answered `200`: the news of the frame's
-  # standing already heard first, then every event already heard, since
-  # the replay keeps only the last of a run's deltas while each was
-  # broadcast to this stream before it, then every event after the cursor
-  # the store holds, to the run's terminal one, and the answer last.
+  # the gate never admitted, is today's one refusal at its status: an
+  # admitted run has left an event in the store, a row or a buffered
+  # delta, by the time the gate answers for it. Anything else is answered
+  # `200`: the news of the frame's standing already heard first, then
+  # every event already heard, since the replay keeps only the last of a
+  # run's deltas while each was broadcast to this stream before it, then
+  # every event after the cursor the store holds, to the run's terminal
+  # one, and the answer last.
   defp answered(conn, stream, {:exit, _reason}),
     do: answered(conn, stream, {:ok, {:error, :internal_error}})
 
-  defp answered(%Plug.Conn{state: :unset} = conn, stream, {:ok, {:error, reason}}) do
-    case Arca.Execution.get_tenant(Context.actor(stream.caller.ctx), stream.id) do
-      nil -> refused_by_gate(conn, reason)
-      _admitted -> finish(opened(conn), stream, {:error, reason})
-    end
+  defp answered(
+         %Plug.Conn{state: :unset} = conn,
+         %{id: id, scope: scope} = stream,
+         {:ok, {:error, reason}}
+       ) do
+    if Opus.events_since(scope.instance, id, {0, 0}, scope.athanor_id) == [],
+      do: refused_by_gate(conn, reason),
+      else: finish(opened(conn), stream, {:error, reason})
   end
 
   defp answered(conn, stream, {:ok, outcome}), do: finish(opened(conn), stream, outcome)
