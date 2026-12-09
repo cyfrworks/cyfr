@@ -121,6 +121,9 @@ type relayRig struct {
 	end     *relayEnd
 	attempt runtimetest.Attempt
 	seen    []runnerwire.Frame
+	// asks is the last number a guarded call of the rig's took, as the
+	// runner's per-run ask counter gives one.
+	asks uint64
 }
 
 const relayRunner = "runner_relay_test"
