@@ -779,16 +779,19 @@ defmodule Cyfr.Application do
   # The seed offer's child spec, read by the shutdown census, which the
   # suite's boot (boot work off) does not start.
   def seed_offer_spec do
-    Supervisor.child_spec({Cyfr.SeedOffer, sync: &sync_seeds/1, follow: true},
+    Supervisor.child_spec({Cyfr.SeedOffer, sync: &__MODULE__.sync_seeds/1, follow: true},
       restart: :temporary
     )
   end
 
-  # The seed offer's work for a CYFR: the Compendium's seeded entries made
-  # whole against the release, then Aqua's files.
-  defp sync_seeds(instance) do
+  @doc false
+  # The seed offer's work for a CYFR, each domain's facade entry: the
+  # Compendium's seeded entries made whole against the release, then
+  # Aqua's files.
+  @spec sync_seeds(Prima.Instance.t()) :: :ok
+  def sync_seeds(instance) do
     :ok = Compendium.sync_seeds(instance)
-    Aqua.Files.Seed.sync(instance)
+    Aqua.sync_seeds(instance)
   end
 
   # The seed offer and the no-person notice are boot work, which a test

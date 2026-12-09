@@ -28,7 +28,7 @@ on:
       - '.github/actions/**'
       - '.trivyignore.yaml'
       - 'trivy-secret.yaml'
-      # Compile-embedded (@external_resource) into compendium/providers/aqua.ex.
+      # Compile-embedded (@external_resource) into aqua/providers/aqua.ex.
       - 'reagent-guide.md'
       - 'tincture-guide.md'
       - 'integration-guide.md'
@@ -88,7 +88,7 @@ on:
       - '.github/actions/**'
       - '.trivyignore.yaml'
       - 'trivy-secret.yaml'
-      # Compile-embedded (@external_resource) into compendium/providers/aqua.ex.
+      # Compile-embedded (@external_resource) into aqua/providers/aqua.ex.
       - 'reagent-guide.md'
       - 'tincture-guide.md'
       - 'integration-guide.md'

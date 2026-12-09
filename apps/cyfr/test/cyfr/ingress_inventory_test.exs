@@ -37,10 +37,11 @@ defmodule Cyfr.IngressInventoryTest do
     # A reagent's children run under the authority CYFR holds for the parent's
     # attempt, never their own, admitted for the parent's runner.
     "apps/cyfr/lib/opus/host/children.ex" => :in_chain,
-    # The model's harness: each model call is a child of the turn's root.
-    "apps/cyfr/lib/aqua/harness/api.ex" => :in_chain,
-    "apps/cyfr/lib/aqua/loop/binding.ex" => :in_chain,
-    "apps/cyfr/lib/aqua/loop/turn.ex" => :in_chain
+    # A turn's runs: a model's call, a step's reagent and a launch, each a
+    # root under its reagent's own grant that names the turn (`Opus.run_root/5`).
+    "apps/cyfr/lib/aqua/harness/api.ex" => :turn,
+    "apps/cyfr/lib/aqua/loop/binding.ex" => :turn,
+    "apps/cyfr/lib/aqua/loop/turn.ex" => :turn
   }
 
   @patterns [

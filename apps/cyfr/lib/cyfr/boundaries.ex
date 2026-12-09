@@ -3117,7 +3117,6 @@ defmodule Cyfr.Boundaries do
       responsibility: "retire execution work under its stored grant",
       modules: ~w(
         Sanctum.ExecutionStanding Opus.Record Opus.Lapse
-        Opus.Sweeper
         Emissary.External.Proxy Aqua.Tape
       ),
       check: "Sanctum.ExecutionStanding.stamp_only/1",

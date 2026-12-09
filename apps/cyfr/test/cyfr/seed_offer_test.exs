@@ -501,12 +501,13 @@ defmodule Cyfr.SeedOfferTest do
     end
   end
 
-  # The work the boot's offer runs is the Compendium domain's facade entry,
-  # and the composition root names it: the host names no domain. A capture
-  # is no call, so it is read off the compiled definitions of the offer
-  # (`seed_offer/0`) and of the spec it starts (`seed_offer_spec/0`, which
-  # the shutdown census reads too), and off the spec itself.
-  test "the composition root offers Compendium.sync_seeds/1" do
+  # The work the boot's offer runs is the Compendium's and Aqua's facade
+  # entries, and the composition root names them: the host names no domain.
+  # A capture is no call, so it is read off the compiled definitions of the
+  # offer (`seed_offer/0`) and of the spec it starts (`seed_offer_spec/0`,
+  # which the shutdown census reads too), off the work it captures
+  # (`sync_seeds/1`), and off the spec itself.
+  test "the composition root offers the Compendium's and Aqua's seed syncs" do
     {:ok, {_, [debug_info: {:debug_info_v1, backend, data}]}} =
       :beam_lib.chunks(:code.which(Cyfr.Application), [:debug_info])
 
@@ -523,13 +524,25 @@ defmodule Cyfr.SeedOfferTest do
           mfa <- found,
           do: mfa
 
-    assert captured == [{Compendium, :sync_seeds, 1}]
+    assert captured == [{Cyfr.Application, :sync_seeds, 1}]
+
+    {_work, _kind, _meta, [{_meta2, _args, _guards, work}]} =
+      Enum.find(definitions, &match?({{:sync_seeds, 1}, _, _, _}, &1))
+
+    {_ast, calls} = Macro.prewalk(work, [], &remote_call/2)
+    assert Enum.reverse(calls) == [{Compendium, :sync_seeds, 1}, {Aqua, :sync_seeds, 1}]
 
     assert %{id: SeedOffer, start: {SeedOffer, :start_link, [[sync: sync, follow: true]]}} =
              Cyfr.Application.seed_offer_spec()
 
-    assert sync == (&Compendium.sync_seeds/1)
+    assert sync == (&Cyfr.Application.sync_seeds/1)
   end
+
+  defp remote_call({{:., _, [module, fun]}, _, args} = node, acc)
+       when is_atom(module) and is_atom(fun) and is_list(args),
+       do: {node, [{module, fun, length(args)} | acc]}
+
+  defp remote_call(node, acc), do: {node, acc}
 
   defp capture({:&, _, [{:/, _, [{{:., _, [module, fun]}, _, []}, arity]}]} = node, acc),
     do: {node, [{module, fun, arity} | acc]}

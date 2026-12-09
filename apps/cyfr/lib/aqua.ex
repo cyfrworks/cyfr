@@ -65,7 +65,6 @@ defmodule Aqua do
       Files.Index,
       Files.Packs,
       Files.Path,
-      Files.Seed,
       Supervisor,
       Text
     ],
@@ -382,6 +381,13 @@ defmodule Aqua do
   # ---------------------------------------------------------------------------
   # Aqua's files, as the console reads them
   # ---------------------------------------------------------------------------
+
+  @doc """
+  The boot's re-sync of every filled athanor's Aqua against the release
+  (`Aqua.Files.Seed.sync/1`), which the seed offer runs.
+  """
+  @spec sync_seeds(Prima.Instance.t()) :: :ok
+  defdelegate sync_seeds(instance), to: Aqua.Files.Seed, as: :sync
 
   @doc "A pack as the archive it would be brought in by (`Aqua.Files.Packs.download/2`)."
   @spec download_pack(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}

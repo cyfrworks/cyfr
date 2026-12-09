@@ -225,9 +225,9 @@ defmodule Cyfr.BoundaryDeclarationsTest do
     ],
     Aqua => [
       {~w(Supervisor), "the tree the composition root starts"},
-      {~w(Files.Index Files.Packs Files.Path Files.Seed),
+      {~w(Files.Index Files.Packs Files.Path),
        "the modules the composition root names: the agent index's process, the packs " <>
-         "port's implementation, the unit locator and the seed offer's re-sync"}
+         "port's implementation and the unit locator"}
     ]
   }
 
