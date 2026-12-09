@@ -34,12 +34,12 @@ defmodule Aqua.SeatTest do
   @moved_on "The turn moved on — read the thread again and retry"
   # A turn whose brain's pinned grant was given again or taken back while
   # it worked, said as its member's.
-  @regranted " stopped because a grant it was working under, Aqua's or its model's key, " <>
+  @regranted " stopped because the grant of its model's key it was working under " <>
                "changed while it worked. Send a message to go on."
   @aqua_regranted "Aqua" <> @regranted
   # A member's job Aqua handed it is asked for again.
-  @member_regranted "claude stopped because a grant it was working under, Aqua's or its " <>
-                      "model's key, changed while it worked. Ask claude for it again."
+  @member_regranted "claude stopped because the grant of its model's key it was working " <>
+                      "under changed while it worked. Ask claude for it again."
 
   setup do
     # Deliberate crashes in other tests must not spend this test's restart budget.
@@ -76,6 +76,9 @@ defmodule Aqua.SeatTest do
 
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+
+    # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
+    :ok = Aqua.Files.Seed.ensure(ctx)
 
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
