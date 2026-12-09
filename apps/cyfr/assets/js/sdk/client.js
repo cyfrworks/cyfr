@@ -14,8 +14,8 @@ import {
   ROUTES,
   SOCKET_PATH,
   VERSION,
+  answerLines,
   bearer,
-  decodeAnswer,
   decodeConnectionMessage,
   decodeCredentialClosed,
   decodeToFrame,
@@ -469,7 +469,11 @@ export function createClient({
     })
   }
 
-  async function call(requestKind, fields) {
+  // The answer is read as the lines it is (`answerLines`): each event of
+  // the run goes to `onEvent` as its line arrives, and the answer settles
+  // the call. A frame's invoke answers its run's events before its answer;
+  // any other answer is the one line.
+  async function call(requestKind, fields, onEvent = null) {
     const who = await identity()
     const headers = {"content-type": "application/json"}
     if (who.credential) headers[BEARER_HEADER] = bearer(who.credential)
@@ -488,16 +492,40 @@ export function createClient({
       throw unreachable()
     }
 
-    let body
+    const lines = answerLines(requestKind)
+    let decoded = null
+    const hear = (items) => {
+      for (const item of items) {
+        if (decoded !== null) return
+        if (!item.event) decoded = item.answer
+        else if (onEvent) {
+          try {
+            onEvent(item.event)
+          } catch (_error) {
+            // The page's handler failing ends nothing: the next event still comes.
+          }
+        }
+      }
+    }
+
     try {
-      body = await response.json()
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      while (decoded === null) {
+        const {done, value} = await reader.read()
+        if (done) {
+          hear([...lines.read(decoder.decode()), ...lines.end()])
+          break
+        }
+        hear(lines.read(decoder.decode(value, {stream: true})))
+      }
+      if (decoded !== null) reader.cancel().catch(() => {})
     } catch (_error) {
       throw unreadable()
     }
 
-    const decoded = decodeAnswer(requestKind, body)
-    if (decoded.ok) return decoded.value
-    if (decoded.refusal) {
+    if (decoded?.ok) return decoded.value
+    if (decoded?.refusal) {
       const {message, class: code, stage} = decoded.refusal
       throw new CyfrError(message, code, stage)
     }
@@ -869,14 +897,23 @@ export function createClient({
      * @param {string} fn - the function's canonical name, e.g. "api#forecast",
      *   or "model:chat/chat@1.0.0#chat" for a qualified interface's
      * @param {object} [args] - its arguments by name, in their JSON form
+     * @param {object} [options]
+     * @param {function} [options.onEvent] - called with each event of the run
+     *   the call starts, in order, as it happens, before the promise settles:
+     *   `{type, execution_id, sequence, durable, delta, timestamp, data, origin}`,
+     *   and `node`, the reagent, on an event it emitted; `sequence` is
+     *   `<durable>` for a durable event and `<durable>.<n>` for a delta
      * @returns {Promise<any>} the reagent's result, whatever its type says,
      *   an `err` case included; CYFR's own refusal rejects with a CyfrError
      */
-    invoke(ref, fn, args = {}) {
+    invoke(ref, fn, args = {}, options = {}) {
       if (!isReagentRef(ref)) return invalid("ref must be a reagent's reference")
       if (!isFunctionName(fn)) return invalid("function must be a function's canonical name")
       if (!isPlainObject(args)) return invalid("args must be an object")
-      return call("invoke", {ref, function: fn, args})
+      if (!isPlainObject(options)) return invalid("options must be an object")
+      const {onEvent = null} = options
+      if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function")
+      return call("invoke", {ref, function: fn, args}, onEvent)
     },
 
     /**

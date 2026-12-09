@@ -225,8 +225,86 @@ describe("data goes to the endpoint under the handshake's credential", () => {
     }
     await assert.rejects(api.stream("executions.deltas", 7, () => {}), {code: "invalid_argument"})
     await assert.rejects(api.stream("executions.deltas", null), {code: "invalid_argument"})
+    for (const options of [null, [], () => {}, {onEvent: "f"}, {onEvent: {}}]) {
+      await assert.rejects(api.invoke("r:local.weather:1.0.0", "api#forecast", {}, options), {code: "invalid_argument"})
+    }
     assert.equal(server.requests.length, 0)
     assert.equal(sockets.length, 0)
+  })
+})
+
+describe("an invoke hears its run as it happens", () => {
+  const [invoke] = fixture.requests.map((vector) => vector.body)
+  const [resulting, refused] = fixture.streams
+
+  test("onEvent is called with each event of the stream in order, and the call resolves to its result", async () => {
+    const {api, handshake} = await frameClient({answer: () => ({body: resulting.body})})
+    handshake()
+
+    const heard = []
+    const result = await api.invoke(invoke.ref, invoke.function, invoke.args, {onEvent: (event) => heard.push(event)})
+    assert.deepEqual(result, resulting.answer.result)
+    assert.deepEqual(heard, resulting.events)
+  })
+
+  test("a stream that ends in a refusal rejects with it, its events heard first", async () => {
+    const {api, handshake} = await frameClient({answer: () => ({body: refused.body})})
+    handshake()
+
+    const heard = []
+    const {class: code, message, stage} = refused.answer.error
+    await assert.rejects(api.invoke(invoke.ref, invoke.function, invoke.args, {onEvent: (event) => heard.push(event)}), {
+      name: "CyfrError",
+      code,
+      message,
+      stage
+    })
+    assert.deepEqual(heard, refused.events)
+  })
+
+  test("each event is heard as its line arrives, before the answer", async () => {
+    const encoder = new TextEncoder()
+    let endpoint
+    const body = new ReadableStream({start: (controller) => (endpoint = controller)})
+    const {api, handshake} = await frameClient({fetchFn: async () => new Response(body)})
+    handshake()
+
+    const lines = resulting.body.split("\n").filter((line) => line !== "")
+    const heard = []
+    let settled = false
+    const call = api.invoke(invoke.ref, invoke.function, invoke.args, {onEvent: (event) => heard.push(event)})
+    call.then(() => (settled = true))
+
+    for (const line of lines.slice(0, -1)) endpoint.enqueue(encoder.encode(line + "\n"))
+    await eventually(() => heard.length === resulting.events.length)
+    assert.equal(settled, false)
+
+    endpoint.enqueue(encoder.encode(lines.at(-1) + "\n"))
+    endpoint.close()
+    assert.deepEqual(await call, resulting.answer.result)
+    assert.deepEqual(heard, resulting.events)
+  })
+
+  test("a handler that fails ends nothing", async () => {
+    const {api, handshake} = await frameClient({answer: () => ({body: resulting.body})})
+    handshake()
+
+    let calls = 0
+    const onEvent = () => {
+      calls += 1
+      throw new Error("the page's own")
+    }
+    assert.deepEqual(await api.invoke(invoke.ref, invoke.function, invoke.args, {onEvent}), resulting.answer.result)
+    assert.equal(calls, resulting.events.length)
+  })
+
+  test("a one-object answer resolves as before and calls onEvent never", async () => {
+    const {api, handshake} = await frameClient()
+    handshake()
+
+    const heard = []
+    assert.deepEqual(await api.invoke(invoke.ref, invoke.function, invoke.args, {onEvent: (event) => heard.push(event)}), {temperature: 21})
+    assert.deepEqual(heard, [])
   })
 })
 
