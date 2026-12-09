@@ -139,8 +139,21 @@ fn a_call_document_the_reagent_cannot_take_fails_its_attempt_clean_in_the_bounda
     }
 }
 
+/// CYFR's answers to a run's secret gets: `value` for `PROBE_KEY`, and a
+/// field no declared need holds refused as CYFR refuses one.
+fn disclosing(value: &'static str) -> support::Script {
+    Box::new(move |call, job| match call.op.as_str() {
+        "secret_get" if call.args["field"] == "PROBE_KEY" => Reply::Ok(json!(value)),
+        "secret_get" => Reply::Error(
+            "guest_error",
+            json!({"type": "secret_denied", "message": call.args["field"]}),
+        ),
+        _ => standard(call, job),
+    })
+}
+
 #[test]
-fn a_reagent_reads_its_secrets_and_reports_each_refusal_once() {
+fn a_reagent_asks_for_each_secret_and_names_the_contract_bounds_out_are_refused_unasked() {
     let mut service = Service::start();
     let long = "N".repeat(257);
     let job = probe(
@@ -148,13 +161,7 @@ fn a_reagent_reads_its_secrets_and_reports_each_refusal_once() {
         json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}, {"secret": long},
                        {"secret": "PROBE\nKEY"}]}),
     );
-    service.assign(
-        &job,
-        Box::new(|call, job| match call.op.as_str() {
-            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value"})),
-            _ => standard(call, job),
-        }),
-    );
+    service.assign(&job, disclosing("the-value"));
     let complete = service.frame(SOON);
     assert_eq!(complete["clean"], Value::Bool(true), "{complete}");
     let output = output(&service);
@@ -162,24 +169,27 @@ fn a_reagent_reads_its_secrets_and_reports_each_refusal_once() {
     assert_eq!(results[0], json!({"ok": {"text": "the-value"}}), "{output}");
     assert_eq!(
         refusal(&results[1]),
-        &json!({"kind": "secret_denied", "remediation": null,
-                "message": format!("access-denied: PROBE_HIDDEN not granted to {}", job.reference)}),
+        &json!({"kind": "secret_denied", "remediation": null, "message": "PROBE_HIDDEN"}),
         "{output}"
     );
     for result in &results[2..] {
-        assert_eq!(refusal(result)["kind"], "secret_denied", "{output}");
+        assert_eq!(refusal(result)["kind"], "invalid_request", "{output}");
     }
-    // The ungranted name is reported; the overlong and the control-byte
-    // names are refused unreported.
-    let denials: Vec<Value> = service
-        .calls_of("record_denial")
+    // Each field the contract takes is asked for; the overlong and the
+    // control-byte names are refused unasked, and the runner reports none.
+    let gets: Vec<Value> = service
+        .calls_of("secret_get")
         .into_iter()
         .map(|call| call.args)
         .collect();
     assert_eq!(
-        denials,
-        [json!({"message": "PROBE_HIDDEN", "type": "secret_denied"})]
+        gets,
+        [
+            json!({"ask_no": 1, "field": "PROBE_KEY"}),
+            json!({"ask_no": 2, "field": "PROBE_HIDDEN"}),
+        ]
     );
+    assert!(service.calls_of("record_denial").is_empty());
 }
 
 #[test]
@@ -198,13 +208,7 @@ fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runne
         json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}, {"secret": long},
                        {"secret": "PROBE\nKEY"}]}),
     );
-    service.assign(
-        &job,
-        Box::new(move |call, job| match call.op.as_str() {
-            "attach" => Reply::Ok(json!({"PROBE_KEY": value})),
-            _ => standard(call, job),
-        }),
-    );
+    service.assign(&job, disclosing(value));
     let mut lines = Vec::new();
     loop {
         let line = service.line(SOON);
@@ -225,7 +229,7 @@ fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runne
             .relay_ended
             .load(std::sync::atomic::Ordering::SeqCst)
     });
-    // The reagent was handed the value: it read the field it was granted.
+    // The reagent was handed the value: CYFR answered its get of the field.
     let output = output(&service);
     assert_eq!(
         output["results"][0],
@@ -255,7 +259,7 @@ fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runne
     );
     sent.extend(lines.iter().map(Value::to_string));
     sent.push(service.errors());
-    // The scan finds what was sent: the one name reported.
+    // The scan finds what was sent: a name the runner asked for.
     assert!(
         sent.iter().any(|text| text.contains("PROBE_HIDDEN")),
         "{sent:?}"
@@ -832,16 +836,19 @@ fn the_runner_sends_its_engine_event_and_its_storage_events_on_its_control_chann
 #[test]
 fn a_denial_report_whose_answer_is_lost_is_sent_once_and_the_run_goes_on() {
     // record_denial is never asked again: its lost answer leaves it
-    // uncertain, and the reagent is told it was refused all the same.
+    // uncertain, and the reagent is told it was refused all the same. The
+    // runner reports its own refusal of a request's scheme.
     let mut service = Service::start();
     let job = probe(
         "in-turn",
-        json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}]}),
+        json!({"ops": [{"secret": "PROBE_KEY"},
+                       {"fetch": {"method": "get", "url": "ftp://api.example.test/a",
+                                  "headers": [], "body": "", "fill": 0, "end": true}}]}),
     );
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
-            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value"})),
+            "secret_get" => Reply::Ok(json!("the-value")),
             "record_denial" => Reply::Dropped,
             _ => standard(call, job),
         }),
@@ -856,7 +863,7 @@ fn a_denial_report_whose_answer_is_lost_is_sent_once_and_the_run_goes_on() {
     let output = output(&service);
     let results = output["results"].as_array().expect("the results");
     assert_eq!(results[0], json!({"ok": {"text": "the-value"}}), "{output}");
-    assert_eq!(refusal(&results[1])["kind"], "secret_denied", "{output}");
+    assert_eq!(refusal(&results[1])["kind"], "scheme_blocked", "{output}");
     // Uncertain, never asked again: not lost after a second try.
     service.close_control();
     let _ = service.exit(SOON);

@@ -92,7 +92,7 @@ pub const MAX_GUEST_CALLS: usize = 48;
 /// The codes a service ends a fetch with, each with what it means
 /// (`Prima.RunnerRelay.fetch_end_codes/0`); a `fetch_end` naming any other
 /// code ends it for the transport's own failure, which that code names.
-pub const FETCH_END_CODES: [&str; 26] = [
+pub const FETCH_END_CODES: [&str; 30] = [
     "timeout",
     "connect_timeout",
     "rate_limited",
@@ -115,6 +115,10 @@ pub const FETCH_END_CODES: [&str; 26] = [
     "pin_resolution",
     "pin_redirect_credentials",
     "pin_malformed",
+    "pin_asked",
+    "pin_line_denied",
+    "pin_spent",
+    "pin_call_mismatch",
     "pin_unavailable",
     "pin_lost",
     "pin_elsewhere",
@@ -157,6 +161,9 @@ pub enum Outgoing {
     AttachedFetch {
         attempt: String,
         call_id: String,
+        /// The guarded call's number (`crate::host::LINE_REFUSALS`), the
+        /// same on each repeat under a fresh `call_id`.
+        ask_no: u64,
         connection: String,
         purpose: String,
         method: String,
@@ -825,6 +832,7 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
         }
         Outgoing::AttachedFetch {
             call_id,
+            ask_no,
             connection,
             purpose,
             method,
@@ -834,6 +842,7 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
             ..
         } => {
             check(is_call_id(call_id), "call_id")?;
+            check((1..=MAX_INTEGER).contains(ask_no), "ask_no")?;
             check(is_connection(connection), "connection")?;
             check(PURPOSES.contains(&purpose.as_str()), "purpose")?;
             check(METHODS.contains(&method.as_str()), "method")?;
@@ -846,6 +855,7 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
                 "fetch",
                 vec![
                     ("call_id", text(call_id).into()),
+                    ("ask_no", Zeroizing::new(ask_no.to_string()).into()),
                     ("connection", text(connection).into()),
                     ("purpose", text(purpose).into()),
                     ("method", text(method).into()),
@@ -1252,6 +1262,13 @@ pub enum Ended {
     /// CYFR refused the attached request before it made it: its refusal,
     /// verified (`read_refusal`).
     Refused { kind: String, message: String },
+    /// CYFR refused the attached request `asked`, verified: its question
+    /// waits for the person, and the request is made again under its
+    /// number once it is answered.
+    Asked,
+    /// CYFR refused the attached request `line_denied`, verified: the
+    /// person said no.
+    LineDenied,
     /// An attached answer's `error` frame: CYFR's failure of the request
     /// it made.
     Failed { kind: String, message: String },
@@ -2060,7 +2077,8 @@ impl Serving {
 /// CYFR's refusal of the attached fetch `opener` opens, as it arrives:
 /// taken only as the answer to the call this fetch's attempt posted, its
 /// header verified under the attempt's call key within its window and
-/// naming the attempt, its answer opened as that call's, and a guest error
+/// naming the attempt, its answer opened as that call's, and a guest error,
+/// or its refusal by the request's number `asked` or `line_denied`,
 /// naming the fetch's call id. CYFR's `lost` leaves what it did unknown;
 /// anything else does not read.
 pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
@@ -2080,26 +2098,34 @@ pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
     // An attached fetch's refusal reads as any small call's answer but a
     // pin's.
     let op = Op::named("release_child").expect("a callback");
-    match crate::host::answered(op, Zeroizing::new(plain.to_vec())) {
-        Ok(crate::host::Reading::GuestError { kind, message, .. }) => {
-            let named = crate::wire::parse(&plain).and_then(|answer| {
-                answer
-                    .value()
-                    .get("call_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
-            if named.as_deref() == Some(opener.frames.call_id()) {
-                Ended::Refused {
-                    kind: kind.to_string(),
-                    message: message.to_string(),
-                }
-            } else {
-                Ended::Unread
-            }
-        }
-        Ok(crate::host::Reading::Refused("lost")) => Ended::Lost,
-        _ => Ended::Unread,
+    let named = || {
+        crate::wire::parse(&plain).and_then(|answer| {
+            answer
+                .value()
+                .get("call_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+    };
+    let ended = match crate::host::answered(op, Zeroizing::new(plain.to_vec())) {
+        Ok(crate::host::Reading::GuestError { kind, message, .. }) => Ended::Refused {
+            kind: kind.to_string(),
+            message: message.to_string(),
+        },
+        Ok(crate::host::Reading::Line {
+            refusal: "asked", ..
+        }) => Ended::Asked,
+        Ok(crate::host::Reading::Line {
+            refusal: "line_denied",
+            ..
+        }) => Ended::LineDenied,
+        Ok(crate::host::Reading::Refused("lost")) => return Ended::Lost,
+        _ => return Ended::Unread,
+    };
+    if named().as_deref() == Some(opener.frames.call_id()) {
+        ended
+    } else {
+        Ended::Unread
     }
 }
 

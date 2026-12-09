@@ -5,10 +5,10 @@
 //!
 //! In order, an attempt:
 //!
-//! 1. attaches with its assignment's token, which CYFR verifies, and is
-//!    answered the run's vault fields. An attach CYFR answers with a
-//!    required setup or a failure closed the attempt there; any other
-//!    refusal, or no answer, leaves it open, to CYFR;
+//! 1. attaches with its assignment's token, which CYFR verifies. An
+//!    attach CYFR answers with a required setup or a failure closed the
+//!    attempt there; any other refusal, or no answer, leaves it open, to
+//!    CYFR;
 //! 2. reads the authority the assignment carries (`crate::authority`), and
 //!    sends `engine.authority_entered`;
 //! 3. runs its reagent's function, the one its input (the call document,
@@ -33,8 +33,7 @@
 //!
 //! A reagent's child is an attempt too (`crate::subtree::Tree`), started
 //! from what its admission answered: claimed for this runner as CYFR
-//! admitted it, it does not attach, and its vault fields are the
-//! admission's. A child is stopped as a budget stops a call, closing
+//! admitted it, it does not attach. A child is stopped as a budget stops a call, closing
 //! `abandoned` with its own sentence, when its waiter goes or its service
 //! cancels it, and answers its waiter what its close recorded (`Answer`).
 //!
@@ -71,13 +70,10 @@ pub struct Start {
     pub assignment: Assignment,
     pub input: Zeroizing<Vec<u8>>,
     pub keys: AttemptKeys,
-    /// A child's vault fields, as its admission answered them; none for a
-    /// root, which attaches.
-    pub admitted: Option<Fields>,
+    /// Whether the attempt is a child, which CYFR admitted under its
+    /// parent and which does not attach; a root attaches.
+    pub child: bool,
 }
-
-/// An attempt's vault fields by name, cleared when they are dropped.
-pub type Fields = std::collections::BTreeMap<String, Zeroizing<String>>;
 
 /// What an attempt's runner gives it.
 #[derive(Clone)]
@@ -569,13 +565,11 @@ async fn attempt(
     stop: &crate::subtree::Stop,
 ) -> (Ended, Answer) {
     let assignment = &start.assignment;
-    let fields = match &start.admitted {
-        Some(fields) => fields.clone(),
-        None => match attached(start, host).await {
-            Ok(fields) => fields,
-            Err(ended) => return ended,
-        },
-    };
+    if !start.child
+        && let Err(ended) = attached(start, host).await
+    {
+        return ended;
+    }
     let reference = &assignment.reagent.reference;
     let Ok(authority) = authority::read(&assignment.authority) else {
         crate::log_line!(
@@ -599,8 +593,6 @@ async fn attempt(
         entry_ref: reference.clone(),
         limits: authority.limits,
         libraries: assignment.reagent.libraries,
-        fields,
-        attached: authority.attached_fields,
         runner: runner.clone(),
         budget: crate::budget::Budget::new(),
         asks: std::sync::atomic::AtomicU64::new(0),
@@ -683,8 +675,9 @@ impl Drop for Work {
     }
 }
 
-// A root's attach: the run's vault fields, or how the attempt ended there.
-async fn attached(start: &Start, host: &Host) -> Result<Fields, (Ended, Answer)> {
+// A root's attach, or how the attempt ended there. Its answer discloses
+// nothing: each secret is asked for at its get (`crate::imports::secrets`).
+async fn attached(start: &Start, host: &Host) -> Result<(), (Ended, Answer)> {
     let assignment = &start.assignment;
     let attached = host
         .call(
@@ -693,17 +686,7 @@ async fn attached(start: &Start, host: &Host) -> Result<Fields, (Ended, Answer)>
         )
         .await;
     match attached {
-        Outcome::Answered(Reading::Ok(fields)) => match fields.value() {
-            Value::Object(fields) => Ok(fields
-                .iter()
-                .filter_map(|(name, value)| {
-                    value
-                        .as_str()
-                        .map(|value| (name.clone(), Zeroizing::new(value.to_owned())))
-                })
-                .collect()),
-            _ => Err(left_open(assignment, "its attach answered no fields")),
-        },
+        Outcome::Answered(Reading::Ok(_)) => Ok(()),
         // CYFR closed the attempt as it refused it.
         Outcome::Answered(Reading::SetupRequired(_) | Reading::Failed(_)) => Err((
             Ended {

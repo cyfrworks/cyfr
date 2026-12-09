@@ -328,6 +328,13 @@ fn a_childs_result_answers_its_parent_ok_whatever_its_case_and_a_broken_run_answ
             if call.op == "complete" && call.attempt == recorded {
                 return Reply::Ok(json!({"err": "declined"}));
             }
+            // CYFR refuses a field no declared need holds.
+            if call.op == "secret_get" {
+                return Reply::Error(
+                    "guest_error",
+                    json!({"type": "secret_denied", "message": "NONE"}),
+                );
+            }
             admitted(call, job)
         }),
     );
@@ -336,10 +343,7 @@ fn a_childs_result_answers_its_parent_ok_whatever_its_case_and_a_broken_run_answ
     let results = results(&service, &job);
     assert_eq!(
         answered(&results[0])["results"],
-        json!([refused(
-            "secret_denied",
-            "access-denied: NONE not granted to r:local.test:0.1.0"
-        )]),
+        json!([refused("secret_denied", "NONE")]),
         "{results:?}"
     );
     assert_eq!(answered(&results[1]), json!({"err": "declined"}));
@@ -579,8 +583,8 @@ fn an_admission_whose_input_is_not_its_digests_or_no_object_is_given_back() {
 }
 
 #[test]
-fn an_admission_without_its_keys_input_or_projection_is_given_back() {
-    for member in ["attempt_keys", "input", "secrets"] {
+fn an_admission_without_its_keys_or_input_is_given_back() {
+    for member in ["attempt_keys", "input"] {
         let mut service = Service::start();
         let job = probe(
             "in-turn",
@@ -2149,44 +2153,49 @@ fn a_childs_recorded_failure_is_printed_by_no_debug() {
 }
 
 #[test]
-fn a_child_reads_its_own_vault_fields_and_not_its_parents_and_no_value_reaches_the_log() {
+fn a_child_is_admitted_with_no_secrets_never_attaches_and_asks_for_each_one_itself() {
+    // A child's admission answers no secrets, and a child does not attach:
+    // each get of its own is a `secret_get` under its own attempt and
+    // number, answered what CYFR answers that call; an answer the parent's
+    // attempt was given is no child's, and no value reaches the log.
     let mut service = Service::start();
-    let reads = json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}]});
-    let job = probe(
-        "in-turn",
-        json!({"ops": [run("in-turn", &reads), run("in-turn", &reads)]}),
-    );
+    let reads = json!({"ops": [{"secret": "PROBE_KEY"}]});
+    let job = probe("in-turn", json!({"ops": [run("in-turn", &reads)]}));
     let value = "the-childs-value-7c1d0e";
-    let mut given = child(&job, "in-turn", reads.clone());
-    given.secrets = json!({"PROBE_KEY": value});
-    let bare = child(&job, "in-turn", reads);
-    let mut admitted = admitting(vec![given, bare]);
+    let given = child(&job, "in-turn", reads);
+    let of_child = given.attempt.clone();
+    let mut admitted = admitting(vec![given.clone()]);
     service.assign(
         &job,
         Box::new(move |call, job| match call.op.as_str() {
-            // The parent's own fields, which no child is handed.
-            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-parents", "PROBE_HIDDEN": "too"})),
+            "secret_get" if call.attempt == of_child => Reply::Ok(json!(value)),
+            "secret_get" => Reply::Ok(json!("the-parents")),
             _ => admitted(call, job),
         }),
     );
     let last = Seen::default().last(&service);
     assert_eq!(last["type"], "complete", "{last}");
-    let denied = |name: &str| {
-        refused(
-            "secret_denied",
-            &format!("access-denied: {name} not granted to r:local.test:0.1.0"),
-        )
-    };
     let results = results(&service, &job);
     assert_eq!(
         answered(&results[0])["results"],
-        json!([{"ok": {"text": value}}, denied("PROBE_HIDDEN")])
-    );
-    assert_eq!(
-        answered(&results[1])["results"],
-        json!([denied("PROBE_KEY"), denied("PROBE_HIDDEN")])
+        json!([{"ok": {"text": value}}])
     );
     assert_eq!(service.exit_after_close(SOON).code(), Some(0));
+    let calls = service.calls.lock().expect("the calls").clone();
+    let of = |attempt: &str, op: &str| -> Vec<Value> {
+        calls
+            .iter()
+            .filter(|call| call.attempt == attempt && call.op == op)
+            .map(|call| call.args.clone())
+            .collect()
+    };
+    assert_eq!(of(&job.attempt, "attach").len(), 1);
+    assert!(of(&given.attempt, "attach").is_empty());
+    assert!(of(&job.attempt, "secret_get").is_empty());
+    assert_eq!(
+        of(&given.attempt, "secret_get"),
+        [json!({"ask_no": 1, "field": "PROBE_KEY"})]
+    );
     let log = service.errors();
     assert!(
         !log.contains(value),

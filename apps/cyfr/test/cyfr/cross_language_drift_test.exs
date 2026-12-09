@@ -1253,13 +1253,18 @@ defmodule Cyfr.CrossLanguageDriftTest do
     String.split(out, <<0>>, trim: true)
   end
 
-  test "every copy of cyfr:host is wit/'s, byte for byte" do
+  test "every copy of cyfr:host outside the shipped reagents is wit/'s, byte for byte" do
     # A reagent's crate keeps CYFR's WIT under wit/deps/cyfr-host/ (the
-    # scaffold and the build sandbox write it from Prima.WIT, the shipped
-    # crates and the test guests carry it): a copy that drifts builds a
-    # reagent against interfaces the runner does not offer.
-    copies = tracked("**/deps/cyfr-host/*.wit")
-    assert length(copies) >= 3, "the shipped reagents' copies are missing: #{inspect(copies)}"
+    # scaffold and the build sandbox write it from Prima.WIT, the test
+    # guests carry it): a copy that drifts builds a reagent against
+    # interfaces the runner does not offer. A shipped version under
+    # seed/entries/ is immutable and keeps the WIT it was built with.
+    copies =
+      "**/deps/cyfr-host/*.wit"
+      |> tracked()
+      |> Enum.reject(&String.starts_with?(&1, "seed/entries/"))
+
+    assert length(copies) >= 3, "the test guests' copies are missing: #{inspect(copies)}"
 
     for copy <- copies do
       assert read!(copy) == read!(Path.join("wit", Path.basename(copy))),

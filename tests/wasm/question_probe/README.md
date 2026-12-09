@@ -30,7 +30,7 @@ separated by single spaces: `DROP TABLE <table>`, asked under
 letters, digits and underscores, and an id one to eighteen digits. Any
 other statement, two statements joined, a clause it does not read, is
 `declined` and nobody is asked. An answer is otherwise `allowed`,
-`denied`, `unattended`, `invalid` or `unavailable`, the cases of
+`denied`, `invalid` or `unavailable`, the cases of
 `outcome`.
 
 ## Rebuilding

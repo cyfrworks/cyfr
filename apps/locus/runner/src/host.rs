@@ -21,9 +21,10 @@
 //! An answer reads as one (`Reading`) only when it is whole: a value; a
 //! guest error with its type and message, both text, and a remediation
 //! when it carries an object; a setup that is required, with its payload
-//! object; a failure with its message; or a refusal by a name the host API
-//! gives, a pin's refusals for `egress_pin` alone. Anything else is no
-//! answer. What is read, the disclosed fields of an answer among it, is
+//! object; a failure with its message; a refusal by a name the host API
+//! gives, a pin's refusals for `egress_pin` alone; or a guarded call's
+//! refusal by its number, naming that number (`LINE_REFUSALS`). Anything
+//! else is no answer. What is read, the disclosed fields of an answer among it, is
 //! cleared when it is dropped and printed by no `Debug`.
 
 use std::future::Future;
@@ -53,7 +54,7 @@ pub enum Retry {
 
 /// Each callback a runner makes, its retry class and the time an answer
 /// is waited for: the one list of the callbacks a `host_call` names.
-const CALLBACKS: [(&str, Retry, u64); 16] = [
+const CALLBACKS: [(&str, Retry, u64); 17] = [
     ("attach", Retry::Idempotent, 30_000),
     ("renew", Retry::Idempotent, 30_000),
     ("complete", Retry::Outcome, 30_000),
@@ -70,6 +71,7 @@ const CALLBACKS: [(&str, Retry, u64); 16] = [
     ("egress_pin", Retry::Idempotent, 30_000),
     ("question_ask", Retry::Keyed, 30_000),
     ("question_wait", Retry::Idempotent, 30_000),
+    ("secret_get", Retry::Never, 30_000),
 ];
 
 /// The callbacks whose answer may be large: a storage operation's (a
@@ -85,7 +87,7 @@ const CALLBACKS: [(&str, Retry, u64); 16] = [
 const LARGE_ANSWERS: [&str; 2] = ["storage", "tool_call"];
 
 /// The callbacks a guest's import makes on its behalf.
-const GUEST_CALLS: [&str; 9] = [
+const GUEST_CALLS: [&str; 10] = [
     "push_deltas",
     "oauth_token",
     "take_rate",
@@ -95,6 +97,7 @@ const GUEST_CALLS: [&str; 9] = [
     "egress_pin",
     "question_ask",
     "question_wait",
+    "secret_get",
 ];
 
 /// The refusals by name any callback's answer may be. `ended` is CYFR's
@@ -113,15 +116,26 @@ pub const REFUSALS: [&str; 8] = [
 ];
 
 /// The refusals by name only an `egress_pin` answer may be
-/// (`Prima.PinnedTarget.refusals/0`).
-pub const PIN_REFUSALS: [&str; 6] = [
+/// (`Prima.PinnedTarget.refusals/0`): its own, and a guarded call's
+/// refusals by its number (`LINE_REFUSALS`).
+pub const PIN_REFUSALS: [&str; 10] = [
     "domain",
     "denied",
     "metadata",
     "resolution",
     "redirect_credentials",
     "malformed",
+    "asked",
+    "line_denied",
+    "spent",
+    "call_mismatch",
 ];
+
+/// A guarded call's refusals by its number, each naming the call's
+/// `ask_no` beside it (`Prima.HostAPI.line_refusal/0`): its question waits
+/// for the person, the person said no, the number already admitted its
+/// effect, or the number is bound to another request.
+pub const LINE_REFUSALS: [&str; 4] = ["asked", "line_denied", "spent", "call_mismatch"];
 
 /// A callback a runner makes: one of every name a `host_call` may name,
 /// the relay's too.
@@ -289,6 +303,9 @@ pub enum Reading {
     },
     /// A refusal by its name.
     Refused(&'static str),
+    /// A guarded call's refusal by its number (`LINE_REFUSALS`), and the
+    /// number it names.
+    Line { refusal: &'static str, ask_no: u64 },
     /// A guest error: its type and message, and its remediation when it
     /// carries one.
     GuestError {
@@ -309,6 +326,9 @@ impl std::fmt::Debug for Reading {
             Reading::Ok(_) => f.write_str("Ok(..)"),
             Reading::Raw { .. } => f.write_str("Raw(..)"),
             Reading::Refused(name) => f.debug_tuple("Refused").field(name).finish(),
+            Reading::Line { refusal, ask_no } => {
+                f.debug_tuple("Line").field(refusal).field(ask_no).finish()
+            }
             Reading::GuestError { .. } => f.write_str("GuestError(..)"),
             Reading::SetupRequired(_) => f.write_str("SetupRequired(..)"),
             Reading::Failed(_) => f.write_str("Failed(..)"),
@@ -505,6 +525,18 @@ pub fn answered(op: Op, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered
             .map(Reading::Failed)
             .ok_or(Unanswered::Lost),
         "unknown_version" => Err(Unanswered::OtherVersion),
+        line if LINE_REFUSALS.contains(&line) => {
+            let refusal = LINE_REFUSALS
+                .iter()
+                .find(|refusal| **refusal == line)
+                .expect("a line refusal");
+            fields
+                .value()
+                .get("ask_no")
+                .and_then(|ask_no| wire::bounded(ask_no, 1..=wire::MAX_INTEGER).ok())
+                .map(|ask_no| Reading::Line { refusal, ask_no })
+                .ok_or(Unanswered::Lost)
+        }
         _ => REFUSALS
             .iter()
             .chain(if op.name() == "egress_pin" {

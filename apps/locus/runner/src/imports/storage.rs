@@ -13,12 +13,16 @@
 //! `request_too_large`, before anything is posted. A read names only a
 //! path, so its size is checked by the storage owner against the lesser of
 //! `max_response_size` and a host answer's room. Then it takes its permit
-//! and room, waits in the run's line for its answer's room, and asks CYFR.
+//! and room, waits in the run's line for its answer's room, and asks CYFR,
+//! a guarded call under the number it took in its first poll
+//! (`super::guarded`): each act is its own number, so CYFR asks the person
+//! for each one no standing answer covers.
 //!
-//! CYFR's own refusal is answered as it is (`refused`); the attempt no
-//! longer holding its row, or CYFR's store unable to answer, is
-//! `storage_error`; a call whose answer was lost is `uncertain`, since a
-//! write may be at the path. Each call is a `storage.call` event.
+//! CYFR's own refusal is answered as it is (`refused`), and the person's
+//! no as `line_denied`; the attempt no longer holding its row, or CYFR's
+//! store unable to answer, is `storage_error`; a call whose answer was
+//! lost is `uncertain`, since a write may be at the path. Each call is a
+//! `storage.call` event.
 
 use std::time::Instant;
 
@@ -26,7 +30,7 @@ use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 
 use super::bindings::cyfr::host::storage;
-use super::{Error, Guest, Opening, Run, Ticket, args, ended, refused, run_of};
+use super::{Error, Guest, Opening, Run, Ticket, args, guarded, refused, run_of};
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
@@ -179,9 +183,10 @@ async fn operate<T>(
     typed: impl FnOnce(&Stored) -> Result<T, Error>,
 ) -> wasmtime::Result<Result<T, Error>> {
     let started = Instant::now();
-    let answer = match first_poll(run, action, path, contents) {
+    let ask_no = run.ask_no();
+    let answer = match first_poll(run, action, ask_no, path, contents) {
         Err(refusal) => Ok(Err(refusal)),
-        Ok((call, ticket)) => asked(run, action, call, ticket).await,
+        Ok((call, ticket)) => asked(run, action, call, ask_no, ticket).await,
     };
     // The event's status is the guest's answer's, its typed value made.
     let answer = answer.map(|stored| stored.and_then(|stored| typed(&stored)));
@@ -209,6 +214,7 @@ async fn operate<T>(
 fn first_poll(
     run: &Run,
     action: &'static str,
+    ask_no: u64,
     path: String,
     contents: Option<Vec<u8>>,
 ) -> Result<(serde_json::Map<String, Value>, Ticket), Error> {
@@ -223,6 +229,7 @@ fn first_poll(
     }
     let mut members = vec![
         ("action", Value::String(action.to_owned())),
+        ("ask_no", Value::from(ask_no)),
         ("path", Value::String(path)),
     ];
     if let Some(contents) = contents {
@@ -244,13 +251,13 @@ async fn asked(
     run: &Run,
     action: &'static str,
     call: serde_json::Map<String, Value>,
+    ask_no: u64,
     ticket: Ticket,
 ) -> wasmtime::Result<Result<Stored, Error>> {
     if let Err(refusal) = ticket.admit(answer_room(action)).await {
         return Ok(Err(refusal));
     }
-    let (outcome, opening) = run.host.post("storage", call, &ticket).await;
-    ended("storage", &outcome)?;
+    let (outcome, opening) = guarded(&run.host, "storage", &call, ask_no, &ticket).await?;
     Ok(match outcome {
         Outcome::Answered(Reading::Raw { text, at }) => {
             match crate::wire::members(&text[at.clone()]) {
@@ -270,6 +277,10 @@ async fn asked(
             message,
             remediation,
         }) => Err(super::invoke::cyfr_refusal(&kind, &message, remediation)),
+        Outcome::Answered(Reading::Line {
+            refusal: "line_denied",
+            ..
+        }) => Err(refused(words::LINE_DENIED_KIND, words::LINE_DENIED)),
         Outcome::Answered(Reading::Refused("unavailable")) => Err(super::failed(
             words::STORAGE_KIND,
             words::STORAGE_UNAVAILABLE,

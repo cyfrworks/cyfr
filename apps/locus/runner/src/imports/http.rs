@@ -15,9 +15,13 @@
 //! bound, the URL at its) or a body past the node's `max_request_size`, or
 //! past the relay's body bound, `request_too_large`. Then it takes its
 //! permits, a post's and a fetch's, and its argument's room, or is refused
-//! at once; the run's redirect entry for its URL is taken too. Then:
+//! at once; the run's redirect entry for its URL is taken too, and the
+//! run's next ask number (`super::guarded`), the request's own: a
+//! redirect's hop is a request of its own, under a number of its own.
+//! Then:
 //!
-//! - **A pinned request** asks CYFR for its pin (`egress_pin`), which
+//! - **A pinned request** asks CYFR for its pin (`egress_pin`) under its
+//!   number, waiting while CYFR asks the person (`super::guarded`), which
 //!   decides the host against the edge's domains (`domain_blocked`) and
 //!   its address (`private_ip_blocked`, `dns_error`), and a redirect's hop
 //!   against the pin it came from (`redirect_credentials`), and records
@@ -38,7 +42,11 @@
 //!   checks it and CYFR makes it, attaching the credential, so none enters
 //!   the runner; CYFR's answer comes back as frames sealed for the attempt
 //!   and the request's `call_id`, and its refusal as its own type and
-//!   sentence, both read as they arrive (`crate::relay`).
+//!   sentence, both read as they arrive (`crate::relay`). Its frame carries
+//!   its number; refused `asked`, it waits on that question and is sent
+//!   again under the same number with a fresh `call_id`, so the import
+//!   keeps the guest's headers and body until CYFR answers otherwise, and
+//!   each frame holds a copy of them.
 //!
 //! The runner records the relay's refusals (`record_denial`), and its own
 //! refusals of a scheme, a method or a size, of the types CYFR records
@@ -47,8 +55,9 @@
 //! **The answer.** `send` answers once the head arrives, within the node's
 //! timeout and the relay's grace. A request refused before anything was
 //! done is answered `refused`: by the runner, by CYFR's pin or its refusal
-//! of an attached request, or by the relay before it connects, of its rule
-//! or its pin (`nothing_done`). One done or begun that did not succeed is
+//! of an attached request, the person's no among them (`line_denied`), or
+//! by the relay before it connects, of its rule or its pin
+//! (`nothing_done`). One done or begun that did not succeed is
 //! answered `failed`: its timeout, the transport's failure, CYFR's `error`
 //! frame, an answer past its size, and a host CYFR looked up and found no
 //! address for, wherever CYFR says so (`Refusal::answered`). The body is a
@@ -91,7 +100,7 @@ use wasmtime::component::{
 use zeroize::Zeroizing;
 
 use super::bindings::cyfr::host::http::{self, Method, Request, Response};
-use super::{Error, Guest, Run, Ticket, args, ended, run_of};
+use super::{Error, Guest, Run, Ticket, args, ended, guarded, run_of};
 use crate::auth::FrameReader;
 use crate::authority::Limits;
 use crate::budget;
@@ -166,13 +175,17 @@ pub const CREDENTIAL_HEADERS: [&str; 7] = [
 /// The pin refusals the relay names a fetch's end by, each `pin_` and its
 /// reason: CYFR's (`crate::host::PIN_REFUSALS`) and the service's own
 /// (`Prima.RunnerRelay.pin_code/1`). Any other `pin_` code is a transport's.
-pub const PIN_WHYS: [&str; 10] = [
+pub const PIN_WHYS: [&str; 14] = [
     "domain",
     "denied",
     "metadata",
     "resolution",
     "redirect_credentials",
     "malformed",
+    "asked",
+    "line_denied",
+    "spent",
+    "call_mismatch",
     "unavailable",
     "lost",
     "elsewhere",
@@ -201,11 +214,12 @@ pub enum Kind {
     Timeout,
     RequestFailed,
     HttpError,
+    LineDenied,
 }
 
 impl Kind {
     /// Every kind.
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 15] = [
         Kind::InvalidRequest,
         Kind::CredentialHeaderRefused,
         Kind::RequestTooLarge,
@@ -220,6 +234,7 @@ impl Kind {
         Kind::Timeout,
         Kind::RequestFailed,
         Kind::HttpError,
+        Kind::LineDenied,
     ];
 
     pub fn name(self) -> &'static str {
@@ -238,6 +253,7 @@ impl Kind {
             Kind::Timeout => "timeout",
             Kind::RequestFailed => "request_failed",
             Kind::HttpError => "http_error",
+            Kind::LineDenied => "line_denied",
         }
     }
 }
@@ -748,20 +764,21 @@ pub struct Sent {
     pub pin: Option<Pin>,
 }
 
-/// Send `asked` under `ticket`, from the redirect `from` when it is one:
-/// its pin asked, or its attached request built and read, then its fetch
-/// through the relay, whose entry holds the ticket until the fetch ends.
-/// A refusal is the guest's, already recorded by CYFR when CYFR decided
-/// it; an `Err` of the outer result ends the run.
+/// Send `asked` under `ticket` and its number `ask_no`, from the redirect
+/// `from` when it is one: its pin asked, or its attached request built and
+/// read, then its fetch through the relay, whose entry holds the ticket
+/// until the fetch ends. A refusal is the guest's, already recorded by
+/// CYFR when CYFR decided it; an `Err` of the outer result ends the run.
 pub(super) async fn send(
     run: &Run,
     asked: &mut Asked,
+    ask_no: u64,
     from: Option<Pin>,
     ticket: &Ticket,
 ) -> wasmtime::Result<Result<Sent, Refusal>> {
     let host = run.host.clone();
     let (frame, opener, pin) = match asked.connection.clone() {
-        Some(connection) => match attached(host.attempt(), asked, &connection) {
+        Some(connection) => match attached(host.attempt(), asked, ask_no, &connection) {
             Ok((frame, call_id)) => (
                 frame,
                 Some(Opener {
@@ -773,7 +790,7 @@ pub(super) async fn send(
             Err(refused) => return Ok(Err(refused)),
         },
         None => {
-            let pin = match pinned(run, asked, from, ticket).await? {
+            let pin = match pinned(run, asked, ask_no, from, ticket).await? {
                 Ok(pin) => pin,
                 Err(refused) => return Ok(Err(refused)),
             };
@@ -823,10 +840,14 @@ pub(super) fn take_hop(hops: &Mutex<VecDeque<Hop>>, canonical: &str) -> Option<P
 async fn pinned(
     run: &Run,
     asked: &Asked,
+    ask_no: u64,
     from: Option<Pin>,
     ticket: &Ticket,
 ) -> wasmtime::Result<Result<Pin, Refusal>> {
-    let mut members = vec![("url", Value::String((*asked.url).clone()))];
+    let mut members = vec![
+        ("ask_no", Value::from(ask_no)),
+        ("url", Value::String((*asked.url).clone())),
+    ];
     match &from {
         Some(from) => {
             members.push(("purpose", Value::String("redirect".to_owned())));
@@ -834,15 +855,17 @@ async fn pinned(
         }
         None => members.push(("purpose", Value::String(PURPOSE.to_owned()))),
     }
-    let (outcome, _opening) = run.host.post("egress_pin", args(members), ticket).await;
-    ended("egress_pin", &outcome)?;
+    let (outcome, _opening) =
+        guarded(&run.host, "egress_pin", &args(members), ask_no, ticket).await?;
     let host = &asked.host;
     let pin = match outcome {
         Outcome::Answered(Reading::Ok(pin)) => match read_pin(pin.value()) {
             Some(pin) => pin,
             None => return Ok(Err(refusal(Kind::DnsError, words::PIN_NOT_CURRENT))),
         },
-        Outcome::Answered(Reading::Refused(why)) => return Ok(Err(pin_refusal(why, host))),
+        Outcome::Answered(Reading::Refused(why) | Reading::Line { refusal: why, .. }) => {
+            return Ok(Err(pin_refusal(why, host)));
+        }
         _ => return Ok(Err(pin_refusal("lost", host))),
     };
     if !pin.origin.same(&asked.origin) {
@@ -860,8 +883,10 @@ async fn pinned(
 }
 
 /// How a pin that was not granted, for `why`, answers a guest's request to
-/// `host`: CYFR's refusals as recorded already, and the runner's own
-/// reasons (`unavailable`, `lost`, `elsewhere`, `expired`) as its own.
+/// `host`: CYFR's refusals as recorded already, the person's no among them,
+/// and the runner's own reasons (`unavailable`, `lost`, `elsewhere`,
+/// `expired`) as its own. A number CYFR would not take again (`asked` at
+/// the service's recheck, `spent`, `call_mismatch`) leaves no pin current.
 pub fn pin_refusal(why: &str, host: &str) -> Refusal {
     match why {
         "domain" => cyfr(Kind::DomainBlocked.name(), words::pin_domain(host)),
@@ -873,6 +898,7 @@ pub fn pin_refusal(why: &str, host: &str) -> Refusal {
             words::redirect_refused(host),
         ),
         "malformed" => cyfr(Kind::InvalidRequest.name(), words::BAD_URL),
+        "line_denied" => cyfr(Kind::LineDenied.name(), words::LINE_DENIED),
         "elsewhere" => refusal(Kind::DnsError, words::pin_elsewhere(host)),
         "expired" => refusal(Kind::DnsError, words::pin_expired(host)),
         "unavailable" => refusal(Kind::DnsError, words::pin_unavailable(host)),
@@ -880,14 +906,24 @@ pub fn pin_refusal(why: &str, host: &str) -> Refusal {
     }
 }
 
-/// A pin as `Prima.PinnedTarget.read/1` reads one: exactly its seven
+/// A pin as `Prima.PinnedTarget.read/1` reads one: exactly its eight
 /// members, an id of 1 to 128 base64url characters, an IP literal and the
 /// family that matches it, an `http` or `https` scheme, a port of 1 to
-/// 65535, a hostname or bracketed IPv6 literal, and an expiry of 0 to
-/// 2^53 − 1; its id and origin. None for anything else.
+/// 65535, a hostname or bracketed IPv6 literal, an expiry of 0 to
+/// 2^53 − 1, and the number of the call it pins, 1 to 2^53 − 1; its id and
+/// origin. None for anything else.
 pub fn read_pin(pin: &Value) -> Option<Pin> {
     let pin = pin.as_object()?;
-    let members = ["id", "ip", "family", "scheme", "port", "host", "expires_at"];
+    let members = [
+        "id",
+        "ip",
+        "family",
+        "scheme",
+        "port",
+        "host",
+        "expires_at",
+        "ask_no",
+    ];
     if pin.len() != members.len() || !members.iter().all(|member| pin.contains_key(*member)) {
         return None;
     }
@@ -902,11 +938,13 @@ pub fn read_pin(pin: &Value) -> Option<Pin> {
     let scheme = pin.get("scheme")?.as_str()?;
     let port = crate::wire::bounded(pin.get("port")?, 1..=65_535).ok()?;
     let expires = crate::wire::bounded(pin.get("expires_at")?, 0..=crate::wire::MAX_INTEGER);
+    let ask_no = crate::wire::bounded(pin.get("ask_no")?, 1..=crate::wire::MAX_INTEGER);
     let host = pin.get("host")?.as_str()?;
     if !valid_id
         || !family_matches
         || !matches!(scheme, "http" | "https")
         || expires.is_err()
+        || ask_no.is_err()
         || !valid_host(host)
     {
         return None;
@@ -970,12 +1008,15 @@ fn valid_host(host: &str) -> bool {
     (1..=253).contains(&host.len()) && host.strip_suffix('.').unwrap_or(host).split('.').all(label)
 }
 
-// The attached fetch of `asked`, built as `Prima.AttachedRequest` builds
-// one and read back as CYFR reads it (`Prima.AttachedRequest.read/1`), so
-// the runner refuses what CYFR would; and its call id.
+// The attached fetch of `asked` under its number `ask_no`, built as
+// `Prima.AttachedRequest` builds one and read back as CYFR reads it
+// (`Prima.AttachedRequest.read/1`), so the runner refuses what CYFR would;
+// and its call id, fresh for each post. The frame holds a copy of the
+// guest's headers and body, which `asked` keeps for a repeat after `asked`.
 fn attached(
     attempt: &str,
-    asked: &mut Asked,
+    asked: &Asked,
+    ask_no: u64,
     connection: &str,
 ) -> Result<(Outgoing, String), Refusal> {
     let unread = || refusal(Kind::InvalidRequest, words::ATTACHED_UNREAD);
@@ -1027,7 +1068,7 @@ fn attached(
     // here, whatever the node's `max_request_size` says.
     if crate::host::sealed_len(
         "attached_fetch",
-        &attached_args(asked, connection, &call_id),
+        &attached_args(asked, ask_no, connection, &call_id),
     ) > crate::host::MAX_BODY_BYTES
     {
         return Err(refusal(Kind::RequestTooLarge, words::ATTACHED_TOO_LARGE));
@@ -1035,12 +1076,13 @@ fn attached(
     let frame = Outgoing::AttachedFetch {
         attempt: attempt.to_owned(),
         call_id: call_id.clone(),
+        ask_no,
         connection: connection.to_owned(),
         purpose: PURPOSE.to_owned(),
         method: asked.method.clone(),
         url: (*asked.url).clone(),
-        headers: std::mem::take(&mut asked.headers.0),
-        body: std::mem::take(&mut *asked.body),
+        headers: asked.headers.0.clone(),
+        body: asked.body.to_vec(),
     };
     Ok((frame, call_id))
 }
@@ -1048,7 +1090,12 @@ fn attached(
 /// The args the service posts an attached request to CYFR with, as
 /// `Prima.AttachedRequest.to_args/1` writes them, for their size alone:
 /// the body's base64 text is measured, never written.
-fn attached_args(asked: &Asked, connection: &str, call_id: &str) -> serde_json::Map<String, Value> {
+fn attached_args(
+    asked: &Asked,
+    ask_no: u64,
+    connection: &str,
+    call_id: &str,
+) -> serde_json::Map<String, Value> {
     let headers = asked
         .headers
         .0
@@ -1061,6 +1108,7 @@ fn attached_args(asked: &Asked, connection: &str, call_id: &str) -> serde_json::
         })
         .collect();
     let mut members = vec![
+        ("ask_no", Value::from(ask_no)),
         ("call_id", Value::String(call_id.to_owned())),
         ("connection", Value::String(connection.to_owned())),
         ("headers", Value::Array(headers)),
@@ -1139,7 +1187,10 @@ pub fn ended_as(end: &Ended, host: &str, limits: &Limits) -> Option<Refusal> {
         Ended::Refused { kind, message } | Ended::Failed { kind, message } => {
             Some(cyfr(kind, message.as_str()))
         }
-        Ended::Lost | Ended::Unread => Some(refusal(Kind::HttpError, words::HTTP_FAILED)),
+        Ended::LineDenied => Some(cyfr(Kind::LineDenied.name(), words::LINE_DENIED)),
+        Ended::Asked | Ended::Lost | Ended::Unread => {
+            Some(refusal(Kind::HttpError, words::HTTP_FAILED))
+        }
         Ended::Closed => Some(refusal(Kind::HttpError, words::http_failed("relay_closed"))),
     }
 }
@@ -1165,7 +1216,7 @@ pub const UNSENT_CODES: [&str; 7] = [
 /// address for the host, which fails (`Refusal::answered`).
 pub fn nothing_done(end: &Ended) -> bool {
     match end {
-        Ended::Refused { .. } => true,
+        Ended::Refused { .. } | Ended::Asked | Ended::LineDenied => true,
         Ended::Code(code) => {
             UNSENT_CODES.contains(&code.as_str())
                 || code
@@ -1190,8 +1241,10 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
         let run = run_of(accessor);
         let started = Instant::now();
         let lifted = lifted_bytes(&request);
-        // The first poll: the request read against its room, its permits
-        // and its argument's room, and its redirect entry.
+        // The first poll: the request's number, the request read against
+        // its room, its permits and its argument's room, and its redirect
+        // entry.
+        let ask_no = run.ask_no();
         let mut asked = match requested(request, &run.limits) {
             Ok(asked) => asked,
             Err(refused) => return Ok(Err(answer(&run, refused, None).await?)),
@@ -1200,32 +1253,47 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
             Ok(ticket) => ticket,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let from = match asked.connection {
+        let mut from = match asked.connection {
             None => take_hop(&run.hops, &asked.canonical),
             Some(_) => None,
         };
         if let Err(refusal) = ticket.admit(budget::FETCH_ANSWER_BYTES).await {
             return Ok(Err(refusal));
         }
-        let mut sent = match send(&run, &mut asked, from, &ticket).await? {
-            Ok(sent) => sent,
-            Err(refused) => return Ok(Err(answer(&run, refused, Some(&ticket)).await?)),
-        };
-        let ending = Ending::new();
-        let reading = BodyRead(ending.clone());
-        Watcher::start(
-            &run,
-            &sent,
-            EventFields::of(&run, &asked, started),
-            &asked.host,
-            ticket.clone(),
-            ending.clone(),
-        );
-        let (status, mut headers) = match head(&run, &asked, &mut sent.fetch).await {
-            Ok(head) => head,
-            // An end the relay gave is recorded by the watcher; the guest
-            // is answered alone.
-            Err(error) => return Ok(Err(error)),
+        // An attached request CYFR refuses `asked` is sent again under its
+        // number once its question is decided; a pinned one waits in its
+        // pin's call.
+        let (sent, ending, reading, (status, mut headers)) = loop {
+            let mut sent = match send(&run, &mut asked, ask_no, from.take(), &ticket).await? {
+                Ok(sent) => sent,
+                Err(refused) => return Ok(Err(answer(&run, refused, Some(&ticket)).await?)),
+            };
+            let ending = Ending::new();
+            let reading = BodyRead(ending.clone());
+            Watcher::start(
+                &run,
+                &sent,
+                EventFields::of(&run, &asked, started),
+                &asked.host,
+                ticket.clone(),
+                ending.clone(),
+            );
+            match head(&run, &asked, &mut sent.fetch).await {
+                Ok(head) => break (sent, ending, reading, head),
+                // An end the relay gave is recorded by the watcher; the
+                // guest is answered alone.
+                Err(Headless::Ended(error)) => return Ok(Err(error)),
+                Err(Headless::Asked) => {
+                    drop((sent, reading));
+                    if super::ask::waited(&run.host, ask_no, &ticket)
+                        .await?
+                        .is_some()
+                    {
+                        let unasked = refusal(Kind::HttpError, words::HTTP_FAILED);
+                        return Ok(Err(unasked.answered(true)));
+                    }
+                }
+            }
         };
         if let Some(pin) = &sent.pin {
             redirected(&run.hops, &asked, pin, status, &headers.0);
@@ -1261,24 +1329,35 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
     }
 }
 
+/// Why a fetch's answer has no head: CYFR refused its attached request
+/// `asked`, or it ended so, as its guest is answered.
+enum Headless {
+    Asked,
+    Ended(Error),
+}
+
 /// The head of `fetch`'s answer, waited for at most the node's timeout and
 /// the relay's grace: its status and headers, or how it ended without one,
 /// refused when nothing was done (`nothing_done`) and failed otherwise, a
 /// host CYFR found no address for failing too (`Refusal::answered`).
 /// No body arrives before its head.
-async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Error> {
+async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Headless> {
     let wait = Duration::from_millis(run.limits.timeout_ms()) + RELAY_GRACE;
     match fetch.next(1, wait).await {
-        None => Err(super::failed(
+        None => Err(Headless::Ended(super::failed(
             Kind::Timeout.name(),
             words::request_timeout(run.limits.timeout_ms()),
-        )),
+        ))),
         Some(Taken::Head { status, headers }) => Ok((status, headers)),
-        Some(Taken::Body(_)) => Err(super::failed(Kind::HttpError.name(), words::HTTP_FAILED)),
+        Some(Taken::Body(_)) => Err(Headless::Ended(super::failed(
+            Kind::HttpError.name(),
+            words::HTTP_FAILED,
+        ))),
+        Some(Taken::End(Ended::Asked)) => Err(Headless::Asked),
         Some(Taken::End(end)) => {
             let ended = ended_as(&end, &asked.host, &run.limits)
                 .unwrap_or_else(|| refusal(Kind::HttpError, words::HTTP_FAILED));
-            Err(ended.answered(nothing_done(&end)))
+            Err(Headless::Ended(ended.answered(nothing_done(&end))))
         }
     }
 }
@@ -1598,6 +1677,13 @@ impl Watcher {
             return false;
         }
         if self.settled.load(Ordering::SeqCst) {
+            return true;
+        }
+        // A request CYFR refused `asked` is sent again: its repeat is the
+        // request, and this try records nothing.
+        if end == Ended::Asked {
+            drop(self.ticket.lock().expect("a watcher's ticket").take());
+            self.settled.store(true, Ordering::SeqCst);
             return true;
         }
         // The body's own end, past its size, is the runner's refusal to

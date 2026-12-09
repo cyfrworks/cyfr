@@ -231,7 +231,7 @@ fn pin_of(id: &str, scheme: &str, host: &str, port: u16) -> Reply {
     };
     Reply::Ok(
         json!({"id": id, "ip": ip, "family": family, "scheme": scheme, "port": port,
-                     "host": host, "expires_at": support::now_ms() + 30_000}),
+                     "host": host, "expires_at": support::now_ms() + 30_000, "ask_no": 1}),
     )
 }
 
@@ -439,8 +439,8 @@ fn a_pinned_request_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_as_its_he
     assert_eq!(
         pins(&service),
         [
-            json!({"url": at("/v1/items?page=2"), "purpose": "fetch"}),
-            json!({"url": at("/v1/items"), "purpose": "fetch"}),
+            json!({"ask_no": 1, "url": at("/v1/items?page=2"), "purpose": "fetch"}),
+            json!({"ask_no": 2, "url": at("/v1/items"), "purpose": "fetch"}),
         ]
     );
     let sent = service.frames_of("fetch");
@@ -606,7 +606,7 @@ fn a_pin_naming_another_origin_than_the_urls_or_one_prima_would_not_read_is_refu
             } else {
                 Reply::Ok(json!({"id": "pin_2", "ip": "203.0.113.10", "family": 6,
                                  "scheme": "https", "port": 443, "host": HOST,
-                                 "expires_at": support::now_ms() + 30_000}))
+                                 "expires_at": support::now_ms() + 30_000, "ask_no": 1}))
             }
         }),
     );
@@ -1198,7 +1198,7 @@ fn a_body_that_outlives_its_pin_reads_on_to_its_end() {
             pinned.store(expires_at, Ordering::SeqCst);
             Reply::Ok(json!({"id": "pin_1", "ip": "203.0.113.10", "family": 4,
                              "scheme": "https", "port": 443, "host": HOST,
-                             "expires_at": expires_at}))
+                             "expires_at": expires_at, "ask_no": 1}))
         }),
         // The rest of the answer comes half a second past the pin's expiry.
         answers(vec![vec![
@@ -1218,7 +1218,10 @@ fn a_body_that_outlives_its_pin_reads_on_to_its_end() {
         "ended {ended_at}, its pin expired {expired}"
     );
     // The one pin a request asks for, when it is sent.
-    assert_eq!(pins(&service), [json!({"url": long, "purpose": "fetch"})]);
+    assert_eq!(
+        pins(&service),
+        [json!({"ask_no": 1, "url": long, "purpose": "fetch"})]
+    );
 }
 
 #[test]
@@ -1339,8 +1342,8 @@ fn a_redirect_is_answered_as_it_is_and_the_next_request_to_its_location_is_its_h
     assert_eq!(
         pins(&service),
         [
-            json!({"url": asked, "purpose": "fetch"}),
-            json!({"url": asked, "purpose": "redirect", "from": "pin_1"}),
+            json!({"ask_no": 1, "url": asked, "purpose": "fetch"}),
+            json!({"ask_no": 2, "url": asked, "purpose": "redirect", "from": "pin_1"}),
         ]
     );
     let sent: Vec<Value> = service
@@ -1375,7 +1378,7 @@ fn a_redirects_hop_is_known_by_its_host_in_any_case() {
     let _ = completed(&service, &job);
     assert_eq!(
         pins(&service)[1],
-        json!({"url": at("/a"), "purpose": "redirect", "from": "pin_1"})
+        json!({"ask_no": 2, "url": at("/a"), "purpose": "redirect", "from": "pin_1"})
     );
 }
 
@@ -1409,8 +1412,8 @@ fn a_same_origin_hop_carries_the_requests_credentials() {
     assert_eq!(
         pins(&service),
         [
-            json!({"url": landing, "purpose": "fetch"}),
-            json!({"url": landing, "purpose": "redirect", "from": "pin_1"}),
+            json!({"ask_no": 1, "url": landing, "purpose": "fetch"}),
+            json!({"ask_no": 2, "url": landing, "purpose": "redirect", "from": "pin_1"}),
         ]
     );
     let sent: Vec<(Value, Value)> = service
@@ -1470,9 +1473,9 @@ fn a_hop_cyfr_pins_on_another_origin_than_its_pin_is_refused_unsent_and_the_next
     assert_eq!(
         pins(&service),
         [
-            json!({"url": start, "purpose": "fetch"}),
-            json!({"url": elsewhere, "purpose": "redirect", "from": "pin_1"}),
-            json!({"url": elsewhere, "purpose": "fetch"}),
+            json!({"ask_no": 1, "url": start, "purpose": "fetch"}),
+            json!({"ask_no": 2, "url": elsewhere, "purpose": "redirect", "from": "pin_1"}),
+            json!({"ask_no": 3, "url": elsewhere, "purpose": "fetch"}),
         ]
     );
     let sent = service.frames_of("fetch");
@@ -1520,7 +1523,7 @@ fn cyfrs_refusal_of_a_hop_is_redirect_credentials_naming_its_host_unsent_and_unr
     );
     assert_eq!(
         pins(&service)[1],
-        json!({"url": login, "purpose": "redirect", "from": "pin_1"})
+        json!({"ask_no": 2, "url": login, "purpose": "redirect", "from": "pin_1"})
     );
     assert_eq!(service.frames_of("fetch").len(), 1);
     assert!(denials(&service).is_empty());
@@ -1618,7 +1621,9 @@ fn a_hops_pin_on_another_port_scheme_or_ipv6_host_than_its_pins_is_refused_unsen
         assert_eq!(ran.fetched(2 * index)["status"], json!(302), "{hop}");
         assert_eq!(
             asked[2 * index + 1],
-            json!({"url": hop, "purpose": "redirect", "from": format!("start_{index}")}),
+            // Each request takes the run's next number, the hop its own.
+            json!({"ask_no": 2 * index + 2, "url": hop, "purpose": "redirect",
+                   "from": format!("start_{index}")}),
             "{hop}"
         );
         let followed = sent
@@ -1675,9 +1680,9 @@ fn a_run_keeps_its_latest_eight_redirects_the_oldest_forgotten_first() {
     assert_eq!(
         pins(&service)[9..],
         [
-            json!({"url": at("/n0"), "purpose": "fetch"}),
-            json!({"url": at("/n1"), "purpose": "redirect", "from": "pin_2"}),
-            json!({"url": at("/n8"), "purpose": "redirect", "from": "pin_9"}),
+            json!({"ask_no": 10, "url": at("/n0"), "purpose": "fetch"}),
+            json!({"ask_no": 11, "url": at("/n1"), "purpose": "redirect", "from": "pin_2"}),
+            json!({"ask_no": 12, "url": at("/n8"), "purpose": "redirect", "from": "pin_9"}),
         ]
     );
 }
@@ -1708,7 +1713,7 @@ fn the_relays_metadata_refusal_of_a_hop_refuses_it_private_ip_blocked_and_is_rep
     );
     assert_eq!(
         pins(&service)[1],
-        json!({"url": latest, "purpose": "redirect", "from": "pin_1"})
+        json!({"ask_no": 2, "url": latest, "purpose": "redirect", "from": "pin_1"})
     );
     assert_eq!(
         denials(&service),

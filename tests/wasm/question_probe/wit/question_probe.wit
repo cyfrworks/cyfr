@@ -18,8 +18,6 @@ world reagent {
             allowed,
             /// Denied, by the person or by a permission of theirs.
             denied,
-            /// Nobody can be asked for the run, and no permission covers it.
-            unattended,
             /// The action is not declared, or the request is malformed.
             invalid,
             /// CYFR could not ask or record just now.

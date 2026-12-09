@@ -775,6 +775,7 @@ fn outgoing(frame: &Value) -> Outgoing {
         "fetch" => Outgoing::AttachedFetch {
             attempt,
             call_id: s(&frame["call_id"]).to_owned(),
+            ask_no: n(&frame["ask_no"]),
             connection: s(&frame["connection"]).to_owned(),
             purpose: s(&frame["purpose"]).to_owned(),
             method: s(&frame["method"]).to_owned(),
@@ -1397,6 +1398,9 @@ fn reading_json(reading: &Reading) -> Value {
             serde_json::json!({ "ok": value })
         }
         Reading::Refused(name) => serde_json::json!({ "refused": name }),
+        Reading::Line { refusal, ask_no } => {
+            serde_json::json!({ "line": { "refusal": refusal, "ask_no": ask_no } })
+        }
         Reading::GuestError {
             kind,
             message,
@@ -1425,6 +1429,10 @@ fn answer_of(reading: &Value) -> Value {
     match kind.as_str() {
         "ok" => answer["ok"] = value.clone(),
         "refused" => answer["error"] = value.clone(),
+        "line" => {
+            answer["error"] = value["refusal"].clone();
+            answer["ask_no"] = value["ask_no"].clone();
+        }
         "guest_error" => {
             answer["error"] = "guest_error".into();
             for (member, field) in value.as_object().expect("an error") {
@@ -1559,7 +1567,7 @@ fn host_every_connection_case_crosses_as_the_vectors_write_it() {
         let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
-    assert_eq!(names, ["omitted", "named", "reused"]);
+    assert_eq!(names, ["omitted", "named", "entry", "reused"]);
 }
 
 // A question's calls, in the order one attempt asks: each body the one the
@@ -1611,13 +1619,106 @@ fn host_every_question_case_crosses_as_the_vectors_write_it() {
             "changed",
             "paced",
             "paced_admitted",
-            "unattended",
+            "unwatched",
             "invalid",
             "wait_timed_out",
             "allowed",
             "denied",
             "unavailable"
         ]
+    );
+}
+
+// A guarded call's number, through each of its decisions in the order one
+// attempt makes them: every call the runner makes is the body it writes,
+// each answer read as what it carries, a refusal by the number naming it
+// (each case is sealed under its own attempt's keys, derived from the root
+// key no runner holds: the calls' cases hold the sealing); every decision
+// of one call,
+// its question's wait and its repeat among them, names the call's one
+// number. An attached fetch is the service's call: its refusal by the
+// number reads as one naming its call id, and its repeat keeps the number
+// and every stable member under a fresh call id. What the imports make of
+// each answer is imports.rs's guarded tests.
+#[test]
+fn host_every_guarded_case_crosses_as_the_vectors_write_it() {
+    let v = fixture("host_api.json");
+    let sections = v["guarded_cases"].as_object().expect("the guarded cases");
+    let names: BTreeSet<&str> = sections.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from(["attached", "pin", "pin_denied", "secret", "storage"])
+    );
+    for (section, calls) in sections {
+        let mut numbers = BTreeSet::new();
+        let mut attached: Vec<Value> = Vec::new();
+        for case in cases(calls, section) {
+            let name = format!("{section} {}", s(&case["name"]));
+            let callback = s(&case["callback"]);
+            let body = s(&case["body"]);
+            let parsed: Value = serde_json::from_str(body).expect("JSON");
+            let args = parsed["args"].as_object().expect("args");
+            numbers.insert(n(&args["ask_no"]));
+            let Some(op) = Op::named(callback) else {
+                assert_eq!(callback, "attached_fetch", "{name}");
+                if let Some(answer) = case["answer"].as_str() {
+                    let read = answered(
+                        Op::named("release_child").expect("an op"),
+                        answer.as_bytes(),
+                    )
+                    .unwrap_or_else(|why| panic!("{name}: {why:?}"));
+                    let refused: Value = serde_json::from_str(answer).expect("JSON");
+                    assert_eq!(refused["call_id"], args["call_id"], "{name}");
+                    let mut read = answer_of(&reading_json(&read));
+                    read["call_id"] = refused["call_id"].clone();
+                    assert_eq!(read, refused, "{name}");
+                }
+                attached.push(Value::Object(args.clone()));
+                continue;
+            };
+            let written = wire::request_body(op.name(), args);
+            assert_eq!(written.as_str(), body, "{name}");
+            let text = s(&case["answer"]);
+            let answer: Value = serde_json::from_str(text).expect("JSON");
+            let reading =
+                answered(op, text.as_bytes()).unwrap_or_else(|why| panic!("{name}: {why:?}"));
+            assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
+        }
+        // A secret's get is a call of its own each time; any other
+        // section's decisions are one call's.
+        if section == "secret" {
+            assert_eq!(numbers.len(), cases(calls, section).len(), "{section}");
+        } else {
+            assert_eq!(numbers.len(), 1, "{section}: {numbers:?}");
+        }
+        if let [first, repeat] = attached.as_slice() {
+            let stable = |args: &Value| {
+                let mut args = args.clone();
+                args.as_object_mut().expect("args").remove("call_id");
+                args
+            };
+            assert_eq!(stable(first), stable(repeat), "{section}");
+            assert_ne!(first["call_id"], repeat["call_id"], "{section}");
+        } else {
+            assert!(attached.is_empty(), "{section}: {attached:?}");
+        }
+    }
+}
+
+// The refusals a pin's answer may be are Prima's, a guarded call's by its
+// number among them.
+#[test]
+fn host_a_pins_refusals_are_the_vectors() {
+    let v = fixture("host_api.json");
+    let names: Vec<&str> = cases(&v["pin_refusal_names"], "pin_refusal_names")
+        .iter()
+        .map(s)
+        .collect();
+    assert_eq!(host::PIN_REFUSALS.to_vec(), names);
+    assert!(
+        host::LINE_REFUSALS
+            .iter()
+            .all(|line| host::PIN_REFUSALS.contains(line))
     );
 }
 
@@ -2410,15 +2511,18 @@ fn guest_error_the_kinds_the_runner_gives_a_call_itself_are_the_vectors() {
     let interfaces = [
         (
             "storage",
-            named(&[words::TOO_LARGE_KIND, words::STORAGE_KIND]),
+            named(&[
+                words::TOO_LARGE_KIND,
+                words::STORAGE_KIND,
+                words::LINE_DENIED_KIND,
+            ]),
         ),
         (
             "secrets",
             named(&[
                 words::INVALID_KIND,
                 words::CREDENTIALS_KIND,
-                words::DISCLOSURE_KIND,
-                words::SECRET_DENIED_KIND,
+                words::LINE_DENIED_KIND,
             ]),
         ),
         (
