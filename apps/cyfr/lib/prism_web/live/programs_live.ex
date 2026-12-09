@@ -226,8 +226,6 @@ defmodule PrismWeb.ProgramsLive do
       # Each row's last Update line, by the row's id, until the page is
       # opened again.
       |> assign(:lines, %{})
-      # The name the program form's chosen program would take, which a row
-      # already has; nil when it is free.
       # The program brain Set up shows (`PrismWeb.SetUpComponent`), the
       # step it opens on, and why its own terminal did not open.
       |> assign(:set_up, nil)
