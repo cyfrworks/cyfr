@@ -15,11 +15,20 @@ defmodule Prima.TinctureUrl do
       under its asset credential (`Sanctum.TinctureAuth`). The credential
       names the person, the version and the window, so the path names
       nothing else; `path` is the file's path inside the version.
+    * `/_p/v1/:credential` — a thread's playground page, the athanor's
+      file `data/playground/<thread>/index.html` (`playground_file/1`),
+      under its playground credential (`Sanctum.TinctureAuth`), which
+      names the person, the athanor and the thread, so the path names
+      nothing else.
 
   `tests/fixtures/entry_refs.json` pins the served-file grammar.
   """
 
   @asset_prefix "_s"
+  @playground_prefix "/_p/v1/"
+  @playground_dir ["data", "playground"]
+  @playground_page "index.html"
+  @daily_thread "daily"
 
   # An asset credential is opaque and URL-safe: base64url segments joined
   # by dots. It never begins with a dot, so it can never read as `.` or
@@ -89,6 +98,46 @@ defmodule Prima.TinctureUrl do
   end
 
   def parse_asset_path(_path), do: :error
+
+  @doc "The path every playground page's route begins with."
+  @spec playground_prefix() :: String.t()
+  def playground_prefix, do: @playground_prefix
+
+  @doc """
+  The path of a thread's playground page under `credential`. Raises on a
+  credential the grammar refuses, since a caller builds this from one it
+  minted.
+  """
+  @spec playground_path(String.t()) :: String.t()
+  def playground_path(credential) do
+    unless credential?(credential),
+      do: raise(ArgumentError, "an asset credential is opaque, URL-safe and bounded")
+
+    @playground_prefix <> credential
+  end
+
+  @doc """
+  Whether `thread` names a thread a playground page may be kept for: the
+  daily thread (`daily`) or a workspace thread's id (`thread_<uuid v7>`).
+  Either is one plain path segment, so a thread can never name a path
+  outside its own folder.
+  """
+  @spec playground_thread?(term()) :: boolean()
+  def playground_thread?(@daily_thread), do: true
+  def playground_thread?(thread), do: Prima.UUID7.id?(thread, "thread")
+
+  @doc """
+  The athanor file a thread's playground page is, as path segments:
+  `data/playground/<thread>/index.html`. Raises on a thread
+  `playground_thread?/1` refuses.
+  """
+  @spec playground_file(String.t()) :: [String.t()]
+  def playground_file(thread) do
+    unless playground_thread?(thread),
+      do: raise(ArgumentError, "a playground's thread is daily or a thread's id")
+
+    @playground_dir ++ [thread, @playground_page]
+  end
 
   defp segment?(segment) do
     is_binary(segment) and segment not in ["", ".", ".."] and

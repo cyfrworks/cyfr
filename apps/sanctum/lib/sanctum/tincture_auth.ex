@@ -23,6 +23,15 @@ defmodule Sanctum.TinctureAuth do
   its path names, read under that credential's authority and held to its
   version (`page_frame/3`).
 
+  A thread's playground page, the athanor's file
+  `data/playground/<thread>/index.html` (`Prima.TinctureUrl.playground_file/1`),
+  is served under a **playground credential**, an asset credential of its
+  own salt naming the person, the athanor and the thread in place of a
+  version digest, minted, windowed and held to its source's rows as the
+  asset credential is (`mint_playground_credential/2`,
+  `verify_playground_credential/3`). The shell mints it for the thread it
+  shows; it opens that one file and nothing else.
+
   A frame the shell opens holds a **frame credential**: a bearer naming
   one row of `Arca.FrameCredentials`, which is its standing at every
   use, bound to the person, the tincture version (its reference and its
@@ -86,6 +95,20 @@ defmodule Sanctum.TinctureAuth do
           remaining_s: pos_integer()
         }
 
+  @typedoc """
+  What a verified playground credential opens: the person, the athanor,
+  the thread whose page it serves, the source binding, its expiry and the
+  seconds it has left.
+  """
+  @type playground_authority :: %{
+          user_id: String.t(),
+          athanor_id: String.t(),
+          thread: String.t(),
+          credential_binding: Context.credential_binding(),
+          expires_at: DateTime.t(),
+          remaining_s: pos_integer()
+        }
+
   @typedoc "A tincture version, as a frame credential names it."
   @type tincture_version :: %{publisher: String.t(), name: String.t(), version: String.t()}
 
@@ -127,11 +150,12 @@ defmodule Sanctum.TinctureAuth do
           | :identity_stale
           | :unavailable
 
-  # The two credentials of the frame protocol, each under its own salt, so
-  # neither verifies as the other. The secret is the BEAM's, shared by
-  # every CYFR it serves, so each payload names the CYFR that minted it,
-  # and a verifier refuses another CYFR's before it reads a row.
+  # The credentials of the frame protocol, each under its own salt, so
+  # none verifies as another. The secret is the BEAM's, shared by every
+  # CYFR it serves, so each payload names the CYFR that minted it, and a
+  # verifier refuses another CYFR's before it reads a row.
   @asset_credential_salt "tincture_asset_credential_v1"
+  @playground_credential_salt "tincture_playground_credential_v1"
   @frame_credential_salt "tincture_frame_credential_v1"
   @version 3
 
@@ -258,9 +282,33 @@ defmodule Sanctum.TinctureAuth do
           {:ok, %{credential: String.t(), expires_at: DateTime.t()}}
           | {:error, mint_refusal() | :invalid_window | :invalid_version}
   def mint_asset_credential(%Context{} = ctx, version_digest) do
+    with :ok <- version_digest(version_digest),
+         do: mint_windowed(ctx, @asset_credential_salt, version_digest)
+  end
+
+  @doc """
+  Mint the playground credential a thread's playground page is served
+  under (`Prima.TinctureUrl.playground_path/1`), from a person's session
+  or key context: it names the person, the athanor and `thread` (`daily`
+  or a thread's id, `Prima.TinctureUrl.playground_thread?/1`), and so the
+  one file that thread's page is. Windowed, stable within its bucket and
+  capped by its source as `mint_asset_credential/2`'s is, and refused as
+  it refuses; `:invalid_thread` for a thread outside that grammar.
+  """
+  @spec mint_playground_credential(Context.t(), String.t()) ::
+          {:ok, %{credential: String.t(), expires_at: DateTime.t()}}
+          | {:error, mint_refusal() | :invalid_window | :invalid_thread}
+  def mint_playground_credential(%Context{} = ctx, thread) do
+    if Prima.TinctureUrl.playground_thread?(thread),
+      do: mint_windowed(ctx, @playground_credential_salt, thread),
+      else: {:error, :invalid_thread}
+  end
+
+  # An asset credential or a playground credential: `subject` is the
+  # version digest or the thread it opens, under the salt of its kind.
+  defp mint_windowed(ctx, salt, subject) do
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
-         :ok <- version_digest(version_digest),
          {:ok, window} <- setting(ctx.instance, "asset_credential_window_s", :invalid_window),
          {:ok, claims} <- claims(ctx),
          {:ok, %{now: now, source_expires_at: source}} <-
@@ -271,10 +319,10 @@ defmodule Sanctum.TinctureAuth do
       {start, expires} = asset_expiry(DateTime.to_unix(now), window, source)
 
       if expires > DateTime.to_unix(now) do
-        payload = asset_payload(ctx.instance, claims, version_digest, expires)
+        payload = asset_payload(ctx.instance, claims, subject, expires)
 
         credential =
-          Plug.Crypto.sign(signing_secret(), @asset_credential_salt, payload,
+          Plug.Crypto.sign(signing_secret(), salt, payload,
             signed_at: start,
             max_age: expires - start
           )
@@ -314,7 +362,41 @@ defmodule Sanctum.TinctureAuth do
              | :unavailable}
   def verify_asset_credential(%Prima.Instance{} = instance, credential, opts \\ [])
       when is_binary(credential) and is_list(opts) do
-    with {:ok, claims, version_digest, expires} <- asset_claims(instance, credential),
+    with {:ok, opened, version_digest} <-
+           verify_windowed(instance, @asset_credential_salt, credential, opts),
+         do: {:ok, Map.put(opened, :version_digest, version_digest)}
+  end
+
+  @doc """
+  What a playground credential opens, held to the rows it names as they
+  are now, as `verify_asset_credential/3` holds an asset credential: the
+  person, the athanor, the thread, the source binding and the seconds it
+  has left. Refused as that function refuses; an asset credential, a
+  frame credential or another CYFR's playground credential is
+  `:invalid_credential`.
+  """
+  @spec verify_playground_credential(Prima.Instance.t(), String.t(), keyword()) ::
+          {:ok, playground_authority()}
+          | {:error,
+             :invalid_credential
+             | :expired_credential
+             | :not_standing
+             | :not_member
+             | :ip_not_allowed
+             | :identity_stale
+             | :unavailable}
+  def verify_playground_credential(%Prima.Instance{} = instance, credential, opts \\ [])
+      when is_binary(credential) and is_list(opts) do
+    with {:ok, opened, thread} <-
+           verify_windowed(instance, @playground_credential_salt, credential, opts) do
+      if Prima.TinctureUrl.playground_thread?(thread),
+        do: {:ok, Map.put(opened, :thread, thread)},
+        else: {:error, :invalid_credential}
+    end
+  end
+
+  defp verify_windowed(instance, salt, credential, opts) do
+    with {:ok, claims, subject, expires} <- asset_claims(instance, salt, credential),
          {:ok, %{now: now}} <-
            Sanctum.Caller.derived_standing(instance, claims,
              client_ip: Keyword.get(opts, :client_ip),
@@ -327,11 +409,10 @@ defmodule Sanctum.TinctureAuth do
          %{
            user_id: claims.user_id,
            athanor_id: claims.athanor_id,
-           version_digest: version_digest,
            credential_binding: claims_binding(claims),
            expires_at: DateTime.from_unix!(expires),
            remaining_s: remaining
-         }}
+         }, subject}
       else
         {:error, :expired_credential}
       end
@@ -377,13 +458,13 @@ defmodule Sanctum.TinctureAuth do
 
   # A list, never a map: its encoding is the same bytes for the same
   # fields, which is what keeps a credential stable within its bucket.
-  defp asset_payload(%Prima.Instance{id: instance_id}, claims, version_digest, expires) do
+  defp asset_payload(%Prima.Instance{id: instance_id}, claims, subject, expires) do
     [
       @version,
       instance_id,
       claims.user_id,
       claims.athanor_id,
-      version_digest,
+      subject,
       Atom.to_string(claims.source_kind),
       claims.source_id,
       claims.user_generation,
@@ -396,8 +477,8 @@ defmodule Sanctum.TinctureAuth do
   # CYFR, of another format or of no signature answers alike, expired or
   # not; only this CYFR's own is then judged by its age: its signed
   # `expires`, the second it was signed to live until.
-  defp asset_claims(%Prima.Instance{id: instance_id}, credential) do
-    case Plug.Crypto.verify(signing_secret(), @asset_credential_salt, credential,
+  defp asset_claims(%Prima.Instance{id: instance_id}, salt, credential) do
+    case Plug.Crypto.verify(signing_secret(), salt, credential,
            max_age: :infinity
          ) do
       {:ok,
