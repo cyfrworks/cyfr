@@ -563,8 +563,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # is pulled, read again here and not taken from the button: a pushed
   # ref of no shipped canvas, of another publisher or of a version already
   # held pulls nothing. One pull at a time; a press while one runs does
-  # nothing. The setting offers the canvas once it lands, and choosing it
-  # is the person's own pick.
+  # nothing. The page hears no entry change, so a press on a row whose
+  # canvas landed another way (Aqua, another tab, the Compendium page)
+  # reads the settings again: the row goes and the canvas is a choice.
+  # The setting offers the canvas once it lands, and choosing it is the
+  # person's own pick.
   def handle_event("canvas_pull", %{"ref" => ref}, socket) when is_binary(ref) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       ctx = socket.assigns.context
@@ -575,25 +578,30 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           &(&1.ref == ref)
         )
 
-      if offered? and is_nil(socket.assigns.pulling) do
-        tag = CyfrWeb.ContextGuard.capture(ctx)
+      cond do
+        not offered? ->
+          {:noreply, assign(socket, :canvases, read_canvases(ctx))}
 
-        {:noreply,
-         socket
-         |> assign(:pulling, ref)
-         |> update(:said, &Map.delete(&1, {:canvas, ref}))
-         |> start_async(
-           :canvas_pull,
-           fn ->
-             {tag, ref,
-              PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-                PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => ref})
-              end)}
-           end,
-           supervisor: Prism.TaskSupervisor
-         )}
-      else
-        {:noreply, socket}
+        socket.assigns.pulling ->
+          {:noreply, socket}
+
+        true ->
+          tag = CyfrWeb.ContextGuard.capture(ctx)
+
+          {:noreply,
+           socket
+           |> assign(:pulling, ref)
+           |> update(:said, &Map.delete(&1, {:canvas, ref}))
+           |> start_async(
+             :canvas_pull,
+             fn ->
+               {tag, ref,
+                PrismWeb.Ops.run_to_end(ctx.instance, fn ->
+                  PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => ref})
+                end)}
+             end,
+             supervisor: Prism.TaskSupervisor
+           )}
       end
     end)
   end

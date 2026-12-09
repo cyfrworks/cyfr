@@ -140,6 +140,7 @@ defmodule Compendium.FacadeTest do
     resolve_agent: 3,
     resolve_verified_activation: 2,
     scroll_view: 3,
+    shipped_canvases: 1,
     shipped_versions: 3,
     skill: 2,
     skill_bound: 0,

@@ -490,6 +490,29 @@ defmodule PrismWeb.AquaLiveTest do
       assert versions_held(ctx, "kanban") == []
     end
 
+    test "a press on a row whose canvas landed another way since the page read it reads the settings again: the row goes and the canvas is a choice",
+         %{conn: conn, athanor: athanor, ctx: ctx} do
+      shipped!([{"kanban", "1.0.0", %{"canvas" => %{}}}])
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+      offer = "#aqua-canvas-offer-kanban"
+      assert has_element?(view, offer <> ~s( button[data-test="install"]))
+
+      # Pulled as Aqua or the Compendium page pulls it, which the page
+      # does not hear.
+      {:ok, _pulled} =
+        PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => "t:local.kanban:1.0.0"})
+
+      html = view |> element(offer <> " button") |> render_click()
+
+      refute html =~ "Installing…"
+      refute has_element?(view, offer)
+
+      for key <- ["daily", "workspace"],
+          do: assert({"t:local.kanban", "kanban"} in canvas_choices(view, key), key)
+
+      assert versions_held(ctx, "kanban") == ["1.0.0"]
+    end
+
     test "?canvases=1 opens the page at the settings", %{conn: conn, athanor: athanor} do
       {view, _html} = mount_athanor(conn, "/aqua?canvases=1", athanor)
 
