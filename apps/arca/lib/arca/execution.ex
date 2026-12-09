@@ -170,12 +170,16 @@ defmodule Arca.Execution do
   The row's read threads (`read_threads/2`) are seeded in the same
   transaction. A root's are the `:read_threads` attr its admission path
   names (thread ids), absent read as none. A child's are its parent's as
-  they stand in the transaction — for a child of a turn root, those of
-  the turn its `:step` belongs to, or of every turn on that root when it
-  names no step — joined by any `:read_threads` its admission names,
-  which are joined into its ancestors' in the same transaction
-  (`join_threads/3`). An attr that is not a list of strings rolls the
-  admission back `{:error, :invalid_read_threads}`.
+  they stand in the transaction, joined by any `:read_threads` its
+  admission names, which are joined into its ancestors' in the same
+  transaction (`join_threads/3`). An attr that is not a list of strings
+  rolls the admission back `{:error, :invalid_read_threads}`.
+
+  The turn a run belongs to (`turn_id`) is written beside them: a root's
+  is the one its admission path names (a run a turn starts), and a
+  child's is its parent's, copied in the same transaction whatever the
+  child's attrs name. A run with a `:step` is bound to that step of its
+  turn (`Arca.TurnStorage.bind_child!/4`) in the same transaction.
   - `:grant` and `:verify` (required, `Arca.ExecutionStanding`) — the
     `Prima.ExecutionGrant` the attempt is stamped with and the caller's
     check over it, asked first in the transaction, before any row is
@@ -275,7 +279,7 @@ defmodule Arca.Execution do
 
       inherits!(actor, Map.get(attrs, :parent_execution_id), grant)
       attrs = origin!(athanor_id, attrs)
-      attrs = seed!(actor, attrs, Keyword.get(opts, :step))
+      attrs = seed!(actor, attrs)
 
       execution =
         attrs |> Row.start_changeset() |> Arca.Repo.insert() |> Arca.Repo.committed()
@@ -451,8 +455,6 @@ defmodule Arca.Execution do
   - `:user_id` - Filter by user ID
   - `:status` - Filter by status (`Prima.ExecutionState.statuses/0`, or `:all`)
   - `:parent_execution_id` - Filter by parent
-  - `:turns` - `false` leaves out every turn's root (`Row.turn/0`); the
-    default, `true`, keeps them
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -576,11 +578,6 @@ defmodule Arca.Execution do
     query =
       if parent_id, do: where(query, [e], e.parent_execution_id == ^parent_id), else: query
 
-    query =
-      if Keyword.get(opts, :turns, true),
-        do: query,
-        else: where(query, [e], e.kind != ^Row.turn())
-
     Arca.Repo.all(query)
   end
 
@@ -600,10 +597,8 @@ defmodule Arca.Execution do
 
   @doc """
   The ids of the threads whose posts the run `id` holds, seeded at
-  admission and only ever grown (`join_threads/3`). A turn root's are its
-  turns' (`Arca.TurnStorage.chain_threads/2`): the root execution of a
-  host loop records none of its own. `{:error, :not_found}` for no such
-  row in the caller's athanor.
+  admission and only ever grown (`join_threads/3`). `{:error, :not_found}`
+  for no such row in the caller's athanor.
   """
   @spec read_threads(Prima.Actor.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, :not_found | :database_error | :instance_closed}
@@ -611,14 +606,14 @@ defmodule Arca.Execution do
     Arca.Repo.Errors.on_file(actor, "Execution.read_threads", fn ->
       case row_of(actor, id) do
         nil -> {:error, :not_found}
-        %Row{} = row -> {:ok, threads!(actor.instance, row)}
+        %Row{} = row -> {:ok, threads!(row)}
       end
     end)
   end
 
   @doc """
-  The read threads a row read in hand holds (a run's, not a turn root's);
-  anything but a row holds none. What a caller holding the row a terminal
+  The read threads a row read in hand holds; anything but a row holds
+  none. What a caller holding the row a terminal
   write returned reads, so the threads its answer carries are the ones
   that write committed, never a read after it.
   """
@@ -646,9 +641,8 @@ defmodule Arca.Execution do
 
   @doc """
   Join the thread ids `threads` into the read threads of the run `id` and
-  of every ancestor up its admission chain (`parent_execution_id`),
-  stopping below a turn root, whose read threads are its turns', in one
-  locking transaction: the rows are read root first under its write lock
+  of every ancestor up its admission chain (`parent_execution_id`), in
+  one locking transaction: the rows are read root first under its write lock
   and written only where the list grows, so concurrent joins in one tree
   run one at a time and never lose an addition. Called before the bytes
   that carry those threads' posts reach the run, so every byte a child
@@ -680,8 +674,7 @@ defmodule Arca.Execution do
 
   def join_threads(%Prima.Actor{}, _id, _threads), do: {:error, :not_found}
 
-  # The run and its ancestors up to the first turn root (excluded), read
-  # root first and each joined in turn.
+  # The run and its ancestors, read root first and each joined in turn.
   # arca:db-raise-ok inside the caller's transaction
   defp join_chain!(athanor_id, id, threads) do
     athanor_id
@@ -708,9 +701,9 @@ defmodule Arca.Execution do
     end)
   end
 
-  # The admission chain from `id` up, as ids root first, stopping below a
-  # turn root. Bounded: a chain longer than any depth an admission allows
-  # is cut there rather than walked without end.
+  # The admission chain from `id` up, as ids root first. Bounded: a chain
+  # longer than any depth an admission allows is cut there rather than
+  # walked without end.
   @max_chain 64
 
   # arca:db-raise-ok inside the caller's transaction
@@ -720,30 +713,24 @@ defmodule Arca.Execution do
   defp chain!(athanor_id, id, acc, depth) do
     from(e in Row,
       where: e.athanor_id == ^athanor_id and e.id == ^id,
-      select: {e.kind, e.parent_execution_id}
+      select: %{parent: e.parent_execution_id}
     )
     |> Arca.Repo.one()
     |> case do
       nil -> acc
-      {"turn", _parent} -> acc
-      {_kind, parent} -> chain!(athanor_id, parent, [id | acc], depth + 1)
+      %{parent: parent} -> chain!(athanor_id, parent, [id | acc], depth + 1)
     end
   end
 
-  # A row's read threads: a turn root's are its turns'; any other's are
-  # its stored list. `instance` is the CYFR whose file the row is on.
-  # arca:db-raise-ok inside the caller's rescue or transaction
-  defp threads!(instance, %Row{kind: "turn", id: id, athanor_id: athanor_id}),
-    do: Arca.TurnStorage.chain_threads!(Prima.Actor.in_athanor(instance, athanor_id), id)
+  # A row's read threads: its stored list.
+  defp threads!(%Row{read_threads: stored}), do: Arca.ThreadStorage.threads_of(stored)
 
-  defp threads!(_instance, %Row{read_threads: stored}), do: Arca.ThreadStorage.threads_of(stored)
-
-  # The seed `admit/3` writes (see its doc): a root's as named; a child's
-  # its parent's read threads joined by what its admission names, which
-  # joins its ancestors first, their execution rows locked before any
-  # attempt row is.
+  # The seed `admit/3` writes (see its doc): a root's read threads and
+  # turn as named; a child's its parent's read threads joined by what its
+  # admission names, which joins its ancestors first, their execution rows
+  # locked before any attempt row is, and its parent's turn.
   # arca:db-raise-ok inside the caller's transaction
-  defp seed!(%Prima.Actor{athanor_id: athanor_id} = actor, attrs, step) do
+  defp seed!(%Prima.Actor{athanor_id: athanor_id}, attrs) do
     named = named_threads!(Map.get(attrs, :read_threads))
 
     case Map.get(attrs, :parent_execution_id) do
@@ -751,9 +738,12 @@ defmodule Arca.Execution do
         Map.put(attrs, :read_threads, Arca.ThreadStorage.threads_text(named))
 
       parent_id ->
-        inherited = parent_threads!(actor, parent_id, step)
+        %Row{} = parent = parent!(athanor_id, parent_id)
         if named != [], do: join_chain!(athanor_id, parent_id, named)
-        Map.put(attrs, :read_threads, Arca.ThreadStorage.threads_text(inherited ++ named))
+
+        attrs
+        |> Map.put(:read_threads, Arca.ThreadStorage.threads_text(threads!(parent) ++ named))
+        |> Map.put(:turn_id, parent.turn_id)
     end
   end
 
@@ -768,30 +758,11 @@ defmodule Arca.Execution do
 
   defp named_threads!(_ids), do: Arca.Repo.rollback(:invalid_read_threads)
 
-  # The parent's read threads as they stand: a turn root's are the turn
-  # the child's step belongs to — a step of another root's turn admits
-  # nothing — or, with no step, every turn on that root.
+  # The parent as it stands in the admission's transaction.
   # arca:db-raise-ok inside the caller's transaction
-  defp parent_threads!(%Prima.Actor{athanor_id: athanor_id} = actor, parent_id, step) do
-    case Arca.Repo.one(from(e in Row, where: e.athanor_id == ^athanor_id and e.id == ^parent_id)) do
-      nil ->
-        Arca.Repo.rollback(:parent_ended)
-
-      %Row{kind: "turn"} ->
-        case step do
-          %{id: step_id} when is_binary(step_id) ->
-            case Arca.TurnStorage.step_threads!(actor, step_id, parent_id) do
-              {:ok, threads} -> threads
-              :none -> Arca.Repo.rollback(:step_superseded)
-            end
-
-          _no_step ->
-            Arca.TurnStorage.chain_threads!(actor, parent_id)
-        end
-
-      %Row{} = parent ->
-        threads!(actor.instance, parent)
-    end
+  defp parent!(athanor_id, parent_id) do
+    Arca.Repo.one(from(e in Row, where: e.athanor_id == ^athanor_id and e.id == ^parent_id)) ||
+      Arca.Repo.rollback(:parent_ended)
   end
 
   # A root is its own tree's root; a child's root is the one it names.
@@ -1040,7 +1011,8 @@ defmodule Arca.Execution do
   Settle every descendant still open under `execution_id`, inside the
   caller's terminal transaction, which has already closed the attempt
   that ends `execution_id`: each owning terminal write calls it
-  (`end_owned/7`, `fail_open/6`, `Arca.TurnStorage`'s end of a turn).
+  (`end_owned/7`, `fail_open/6`); a turn's end takes its runs the same
+  way (`end_turn_runs!/2`).
 
   ## Lock order
 
@@ -1059,16 +1031,16 @@ defmodule Arca.Execution do
     (`Arca.BudgetReservations.settle!/3`);
   - `end_owned/7` and `fail_open/6`: the run's row, its attempt, then this
     settlement, after which they take nothing;
-  - `Arca.TurnStorage`'s end of a turn: the turn, the root's row and
-    attempt and its descendants' rows and attempts (`end_descendants!/2`);
-    then their charge rows, and last the reservations: those the charges
-    were on and the root's, which it closes, each written once
-    (`Arca.TurnStorage.settle_reservations!/2`). A write that ends several
-    turns in one transaction (a stop of a workspace's work, a retirement,
-    a deletion) takes every turn's rows, its root's and descendants' rows
-    and attempts among them, before any charge row, and every charge row
-    before any reservation, so it never holds one turn's reservation
-    while it takes another's rows. Besides these, it takes only rows of
+  - `Arca.TurnStorage`'s end of a turn: the turn, then its open runs'
+    rows and attempts, its roots' before their descendants'
+    (`end_turn_runs!/2`); then their charge rows, and last the
+    reservations: those the charges were on and the runs' own, which it
+    closes, each written once (`Arca.TurnStorage.settle_reservations!/2`).
+    A write that ends several turns in one transaction (a stop of a
+    workspace's work, a retirement, a deletion) takes every turn's rows,
+    its runs' rows and attempts among them, before any charge row, and
+    every charge row before any reservation, so it never holds one turn's
+    reservation while it takes another's rows. Besides these, it takes only rows of
     the turns and their threads (replies, their work's state, the
     threads' claims), which no other writer listed here takes;
   - `admit/3`: the ancestors it joins read threads into (rows, root
@@ -1118,6 +1090,9 @@ defmodule Arca.Execution do
   def settle_descendants!(%Prima.Actor{}, _execution_id),
     do: Arca.QueryHelpers.no_athanor!("Arca.Execution.settle_descendants!/2")
 
+  @parent_ended "Parent execution ended"
+  @turn_ended "Turn ended"
+
   @doc """
   The first half of `settle_descendants!/2`, for a write that ends several
   trees in one transaction and settles their charges and reservations
@@ -1136,11 +1111,49 @@ defmodule Arca.Execution do
 
     actor
     |> fence_level!([execution_id], [])
-    |> Enum.map(&fail_descendant!(actor, &1, now))
+    |> Enum.map(&fail_descendant!(actor, &1, now, @parent_ended))
   end
 
   def end_descendants!(%Prima.Actor{}, _execution_id),
     do: Arca.QueryHelpers.no_athanor!("Arca.Execution.end_descendants!/2")
+
+  @doc """
+  A turn's end of its runs, inside the caller's terminal transaction,
+  which holds the turn's row: every run still open whose `turn_id` is
+  `turn_id` (the roots the turn admitted and, through them, every
+  descendant, each of which names the turn too) fenced and failed as
+  `end_descendants!/2` fails a descendant, the roots' rows first and
+  each level's before the next, with the message "Turn ended". Their
+  charges and the roots' own reservations are left to the caller
+  (`Arca.TurnStorage.settle_reservations!/2`). Answers the runs ended,
+  roots before their descendants, as `end_descendants!/2` answers its
+  own.
+  """
+  @spec end_turn_runs!(Prima.Actor.t(), String.t()) :: [map()]
+  # arca:db-raise-ok inside the caller's transaction
+  def end_turn_runs!(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) do
+    Arca.Repo.Errors.bound!(actor)
+    now = DateTime.utc_now()
+
+    roots =
+      from(e in Row,
+        where: e.turn_id == ^turn_id and is_nil(e.parent_execution_id),
+        where: e.status in ^@open_statuses,
+        order_by: [asc: e.id]
+      )
+      |> Arca.QueryHelpers.where_athanor(athanor_id)
+      |> Arca.Repo.all()
+
+    Enum.each(roots, &fence!(actor, &1))
+
+    actor
+    |> fence_level!(Enum.map(roots, & &1.id), Enum.reverse(roots))
+    |> Enum.map(&fail_descendant!(actor, &1, now, @turn_ended))
+  end
+
+  def end_turn_runs!(%Prima.Actor{}, _turn_id),
+    do: Arca.QueryHelpers.no_athanor!("Arca.Execution.end_turn_runs!/2")
 
   @doc """
   The descendants `settled` (`end_descendants!/2`), each with `:charges`,
@@ -1149,8 +1162,6 @@ defmodule Arca.Execution do
   @spec charged([map()], %{String.t() => [map()]}) :: [map()]
   def charged(settled, given),
     do: Enum.map(settled, &Map.put(&1, :charges, Map.get(given, &1.id, [])))
-
-  @parent_ended "Parent execution ended"
 
   # The open descendants, parents before their children, each level's
   # rows locked and then their attempts closed before the next level is
@@ -1182,7 +1193,7 @@ defmodule Arca.Execution do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp fail_descendant!(%Prima.Actor{athanor_id: athanor_id} = actor, %Row{} = child, now) do
+  defp fail_descendant!(%Prima.Actor{athanor_id: athanor_id} = actor, %Row{} = child, now, error) do
     duration_ms = DateTime.diff(now, child.started_at, :millisecond)
 
     {1, _} =
@@ -1193,14 +1204,14 @@ defmodule Arca.Execution do
           status: "failed",
           completed_at: now,
           duration_ms: duration_ms,
-          error_message: @parent_ended,
+          error_message: error,
           error_class: "cancelled"
         ]
       )
 
     event =
       Arca.ExecutionEvents.append!(actor, child.id, "execution.failed",
-        data: %{"status" => "failed", "error" => @parent_ended}
+        data: %{"status" => "failed", "error" => error}
       )
 
     closed = Arca.Questions.close_run!(actor, child.id)
@@ -1210,7 +1221,7 @@ defmodule Arca.Execution do
       | status: "failed",
         completed_at: now,
         duration_ms: duration_ms,
-        error_message: @parent_ended,
+        error_message: error,
         error_class: "cancelled",
         event_seq: event.seq
     }
@@ -1292,10 +1303,9 @@ defmodule Arca.Execution do
       if grant, do: Arca.ExecutionStanding.verify!(grant, verify)
 
       # The execution row is locked before its attempt is retired, the
-      # order every execution write keeps (`end_owned/7`,
-      # `Arca.ExecutionAttempts.takeover!/3`; `settle_descendants!/2` states
-      # it), so a lapse and the run's own end never wait on each other in
-      # opposite order.
+      # order every execution write keeps (`end_owned/7`;
+      # `settle_descendants!/2` states it), so a lapse and the run's own end
+      # never wait on each other in opposite order.
       open =
         from(e in Row, where: e.id == ^id and e.status in ^@open_statuses)
 
@@ -1456,8 +1466,7 @@ defmodule Arca.Execution do
       if grant, do: Arca.ExecutionStanding.verify!(grant, verify)
 
       # The execution row is locked before its attempt is, the order every
-      # execution write keeps (`fail_open/6`, `Arca.TurnStorage`'s
-      # transitions, `Arca.ExecutionAttempts.takeover!/3`;
+      # execution write keeps (`fail_open/6`, a turn's end of its runs;
       # `settle_descendants!/2` states it), so no thread
       # joins the run between this read and the terminal write
       # (`join_threads/3` locks the row too).
