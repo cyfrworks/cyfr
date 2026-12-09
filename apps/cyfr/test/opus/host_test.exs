@@ -12,7 +12,7 @@ defmodule Opus.HostTest do
   on every other call, a nonce not presented before and a row still held
   by the calling runner. Anything that fails answers `lost`, or the
   specific refusal attach names; a call on a row that ended (its own
-  close, a takeover's lapse, a cancel) while the calling runner held it
+  close, a lapse, a cancel) while the calling runner held it
   answers `ended`, final, whether or not its attempt process is still
   there to ask. A runner exit report is signed with the
   reporting worker service's own dispatch key, and lapses only the
@@ -557,102 +557,6 @@ defmodule Opus.HostTest do
                push(fixture, %{"type" => "note", "text" => "late"})
 
       assert live_events() == []
-    end
-  end
-
-  describe "after a takeover raises the fence" do
-    setup do
-      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
-      :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
-
-      {:ok, %{attempt: successor}} =
-        Arca.ExecutionAttempts.takeover(
-          Prima.Actor.in_athanor(instance(), fixture.athanor_id),
-          fixture.execution_id,
-          boot_id: Arca.Test.SuiteBoot.activation(),
-          lease_until: Arca.ExecutionAttempts.lease_until(instance()),
-          grant: :stored,
-          verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
-        )
-
-      {:ok, fixture: fixture, successor: successor}
-    end
-
-    test "renew answers lost, push and complete answer ended, and the delta is dropped",
-         %{fixture: fixture, successor: successor} do
-      assert successor.fence == fixture.fence + 1
-
-      assert %{"ok" => %{} = renewals} = renew(fixture)
-      assert renewals[AttemptFixtures.wire(fixture, fixture.attempt)] == "lost"
-
-      # The takeover lapsed the attempt's row at its fence under its
-      # runner: the push stops the attempt, and the complete after it is
-      # answered by that row.
-      assert %{"v" => 4, "error" => "ended"} ==
-               push(fixture, %{"type" => "note", "text" => "stale"})
-
-      assert %{"v" => 4, "error" => "ended"} == complete(fixture, %{"stale" => true})
-
-      assert live_events() == []
-      assert %{status: "running", current_attempt: current} = row(fixture)
-      assert current == successor.attempt
-    end
-
-    test "the attempt stops without closing, and its waiter's lost close writes nothing", %{
-      fixture: fixture,
-      successor: successor
-    } do
-      assert %{"v" => 4, "error" => "ended"} == push(fixture, %{"type" => "note"})
-      wait_until(fn -> not Process.alive?(fixture.pid) end)
-
-      assert {:error, {:uncertain, "Execution attempt ended before it closed"}} =
-               AttemptWaiter.await(fixture.pid, fixture.close)
-
-      assert %{status: "running", current_attempt: current} = row(fixture)
-      assert current == successor.attempt
-    end
-  end
-
-  describe "a turn root" do
-    test "is never claimed, and a host call naming its attempt answers lost" do
-      ctx = Sanctum.TestContext.local(:api)
-
-      {:ok, %{execution: execution, attempt: attempt}} =
-        Arca.Execution.admit(
-          instance(),
-          %{
-            id: Prima.UUID7.execution_id(),
-            reference: "agent:local.aqua:0.1.0",
-            user_id: ctx.user_id,
-            athanor_id: ctx.athanor_id,
-            kind: "turn",
-            origin: :programmatic
-          },
-          Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
-        )
-
-      assert attempt.claimed_by == nil
-
-      # Held by the control plane: dispatched to no worker service, and
-      # held by the opening that holds the lease.
-      {:ok, activation} = Arca.ControlPlane.owner(instance())
-      assert attempt.service_id == nil
-      assert attempt.boot_id == activation
-
-      fixture =
-        Map.merge(AttemptFixtures.current!(ctx.athanor_id, execution.id), %{
-          runner: attempt.boot_id
-        })
-
-      assert %{"ok" => %{} = renewals} = renew(fixture)
-      assert renewals[AttemptFixtures.wire(fixture, attempt.attempt)] == "lost"
-      assert %{"error" => "lost"} = push(fixture, %{"type" => "note"})
-      assert %{"error" => "lost"} = complete(fixture, %{})
-
-      assert %{"error" => "lost"} =
-               AttemptFixtures.call(fixture, "take_rate", %{"bucket" => "http:agent:local.aqua"})
-
-      assert Arca.Repo.get!(Arca.Schemas.Execution, execution.id).status == "running"
     end
   end
 

@@ -136,21 +136,30 @@ defmodule Opus.BrowserTest do
         }
       })
 
-    root = "exe_turn_root_#{System.unique_integer([:positive])}"
-
     {1, _} =
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root, status: "running"]
+        set: [status: "running"]
       )
 
+    # The turn's lineage, as the gate stamps it on the turn's own call.
     lineage = %{
-      "thread_id" => thread.id,
-      "root_execution_id" => root,
-      "parent_execution_id" => root
+      "turn_id" => turn.id,
+      "fence" => turn.fence,
+      "step_id" => "stp_browser_#{System.unique_integer([:positive])}",
+      "thread_id" => thread.id
     }
 
-    {%{turn | root_execution_id: root, status: "running"}, lineage}
+    {%{turn | status: "running"}, lineage}
   end
+
+  # A run's lineage, as the gate stamps it on a call of a reagent the turn
+  # started: no turn's.
+  defp reagent_lineage(lineage),
+    do: %{
+      "thread_id" => lineage["thread_id"],
+      "parent_execution_id" => "exe_child",
+      "root_execution_id" => "exe_child"
+    }
 
   defp set_status(turn, status) do
     {1, _} =
@@ -266,10 +275,10 @@ defmodule Opus.BrowserTest do
     :ok = Aqua.Tape.join_threads(ctx, turn, [thread_id])
   end
 
-  defp attempt!(turn, attempt) do
+  defp fence!(turn, fence) do
     {1, _} =
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [attempt: attempt]
+        set: [fence: fence]
       )
   end
 
@@ -537,22 +546,22 @@ defmodule Opus.BrowserTest do
       assert posts(ctx, thread_id) == []
     end
 
-    test "taken by an attempt a takeover replaced, or by a turn since cancelled, publishes nothing",
+    test "taken by a turn a takeover moved past, or by a turn since cancelled, publishes nothing",
          %{ctx: ctx, turn: turn, lineage: lineage} do
-      attempt!(turn, "att_first")
-      first = Map.put(lineage, "attempt", "att_first")
+      first = lineage
       {:ok, %{message_id: shot}} = call(ctx, first, "screenshot")
 
-      # The takeover's holder runs the next attempt: the draft is not its.
-      attempt!(turn, "att_second")
-      second = Map.put(lineage, "attempt", "att_second")
+      # The takeover's holder runs the turn at the next fence: the draft is
+      # not its.
+      fence!(turn, turn.fence + 1)
+      second = %{lineage | "fence" => turn.fence + 1}
       assert post(ctx, second, %{"screenshot" => shot}) |> refusal() == not_a_draft()
 
       # The holder it replaced is superseded.
       assert {:error, _superseded} = post(ctx, first, %{"screenshot" => shot})
 
-      # The first attempt back, the turn cancelled: nothing posts.
-      attempt!(turn, "att_first")
+      # The first fence back, the turn cancelled: nothing posts.
+      fence!(turn, turn.fence)
       set_status(turn, "cancelled")
       assert {:error, _not_in_a_turn} = post(ctx, first, %{"screenshot" => shot})
       assert posts(ctx, lineage["thread_id"]) == []
@@ -681,9 +690,9 @@ defmodule Opus.BrowserTest do
       {other, _user} = person!("someone-else")
       {_their_turn, theirs} = turn!(other)
 
-      # A reagent the turn started (its parent is not the root), another
+      # A reagent the turn started (its call carries its run's lineage), another
       # person's turn naming this person's thread, and the turn paused.
-      child = %{lineage | "parent_execution_id" => "exe_child"}
+      child = reagent_lineage(lineage)
       forged = %{theirs | "thread_id" => lineage["thread_id"]}
 
       assert refusal(call(ctx, child, "open", %{"url" => "https://example.com/"})) ==
@@ -795,7 +804,7 @@ defmodule Opus.BrowserTest do
       assert Sanctum.Catalog.chain_reachable?("browser", "turn_off")
 
       # A reagent the turn started turns nothing on or off.
-      child = %{lineage | "parent_execution_id" => "exe_child"}
+      child = reagent_lineage(lineage)
       assert refusal(call(ctx, child, "turn_on")) == "This turn no longer owns the work."
       assert {:ok, false} = Aqua.BrowserSetting.allowed?(ctx)
     end

@@ -87,7 +87,7 @@ defmodule Cyfr.SharedLimitsTest do
     Application.put_env(:arca, :seed_path, seed)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @stub in minted
     arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")

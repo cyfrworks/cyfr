@@ -509,6 +509,41 @@ defmodule Emissary.External.ProxyTest do
       )
     end
 
+    # A turn's call carries the turn lineage the gate stamps, and its step
+    # is its record: it writes no row, where a reagent's call writes one.
+    test "a turn's in-chain call writes no row; a reagent's still writes one", %{ctx: ctx} do
+      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "turn-rowless",
+        url: "https://localhost:9/mcp"
+      })
+
+      turn = %{
+        "turn_id" => "turn_proxy",
+        "fence" => 1,
+        "step_id" => "stp_proxy",
+        "thread_id" => "thread_proxy"
+      }
+
+      assert {:error, _unreachable} =
+               call("turn-rowless:probe", ctx, Map.put(turn, "x", 1), :in_chain,
+                 execution_id: Prima.UUID7.execution_id()
+               )
+
+      assert [] = tool_calls()
+
+      assert {:error, _unreachable} =
+               call("turn-rowless:probe", ctx, chained(ctx, %{"x" => 1}), :in_chain)
+
+      assert [%{reference: "turn-rowless:probe"}] = tool_calls()
+
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "turn-rowless",
+        ctx.athanor_id
+      )
+    end
+
     test "a console call writes no row", %{ctx: ctx} do
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,

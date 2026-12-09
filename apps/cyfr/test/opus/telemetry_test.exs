@@ -83,15 +83,6 @@ defmodule Opus.TelemetryTest do
       assert metadata.reference == "r:local.my-reagent:0.1.0"
     end
 
-    test "a turn's root carries its agent's reference and no function", %{ctx: ctx} do
-      record = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
-
-      Telemetry.execute_start(record)
-
-      assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :start], _measurements, metadata}
-      assert {metadata.reference, metadata.function} == {"agent:local.aqua", nil}
-    end
-
     test "carries the function the run calls", %{ctx: ctx} do
       record = reagent_run(ctx, "r:local.openai:2.0.0", "model:chat/chat@1.0.0#chat")
 

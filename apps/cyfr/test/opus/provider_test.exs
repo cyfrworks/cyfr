@@ -702,7 +702,7 @@ defmodule Opus.ProviderTest do
       agents = [
         %{
           "name" => "aqua",
-          "type" => Compendium.agent_soul_type(),
+          "type" => Aqua.Files.Agent.soul_type(),
           "brain_ref" => brain.ref
         }
       ]
@@ -1788,6 +1788,101 @@ defmodule Opus.ProviderTest do
                  from(e in "executions", where: e.id in ^[id, intact.id], select: e.status)
                )
     end
+  end
+
+  # ============================================================================
+  # A Turn's Chain
+  # ============================================================================
+
+  describe "a call from a turn" do
+    # Two runs a turn started, each a root naming its turn, a child one of
+    # them started, which names the turn too; and, in the same athanor, a
+    # run another turn started and a run no turn started. The turn's
+    # lineage is the one the gate stamps (`Sanctum.Dispatch`).
+    setup %{ctx: ctx} do
+      first = turn_run!(ctx, turn_id: "turn_scope")
+      second = turn_run!(ctx, turn_id: "turn_scope")
+
+      child =
+        Opus.Record.new(ctx, "r:local.child:1.0.0", @call,
+          function: "api#run",
+          parent_execution_id: first.id,
+          root_execution_id: first.id
+        )
+
+      {:ok, grant} = Opus.Record.inherited_grant(ctx.instance, ctx.athanor_id, first.id)
+      :ok = Opus.Record.write_started(ctx, child, grant: grant)
+
+      lineage = %{
+        "turn_id" => "turn_scope",
+        "fence" => 1,
+        "step_id" => "step_scope",
+        "thread_id" => "thread_scope"
+      }
+
+      {:ok,
+       lineage: lineage,
+       mine: [first.id, second.id, child.id],
+       others: [turn_run!(ctx, turn_id: "turn_other").id, turn_run!(ctx, []).id]}
+    end
+
+    test "logs and cancel of another run in the athanor are refused as outside the chain",
+         %{ctx: ctx, lineage: lineage, mine: mine, others: others} do
+      for action <- ["logs", "cancel"], other <- others do
+        assert Provider.handle(
+                 "execution",
+                 ctx,
+                 Map.merge(%{"action" => action, "execution_id" => other}, lineage)
+               ) == {:error, "Execution not found in this chain: #{other}"},
+               "#{action} #{other}"
+      end
+
+      # The turn's own runs, and what they started, are its to read.
+      for id <- mine do
+        assert {:ok, %{execution_id: ^id}} =
+                 Provider.handle(
+                   "execution",
+                   ctx,
+                   Map.merge(%{"action" => "logs", "execution_id" => id}, lineage)
+                 )
+      end
+
+      assert ["running"] ==
+               Arca.Repo.all(
+                 from(e in "executions", where: e.id in ^(mine ++ others), select: e.status)
+               )
+               |> Enum.uniq()
+    end
+
+    test "list lists the turn's runs and their descendants and nothing else",
+         %{ctx: ctx, lineage: lineage, mine: mine} do
+      assert {:ok, %{executions: listed}} =
+               Provider.handle("execution", ctx, Map.put(lineage, "action", "list"))
+
+      assert Enum.sort(for(%{execution_id: id} <- listed, do: id)) == Enum.sort(mine)
+    end
+
+    test "an in-chain call carrying no lineage is refused, never shown the athanor's runs",
+         %{ctx: ctx, mine: mine, others: others} do
+      guest = Context.enter_guest(ctx)
+
+      assert {:error, "Executions are listed in the calling chain, and this call names none"} =
+               Provider.handle("execution", guest, %{"action" => "list"})
+
+      for action <- ["logs", "cancel"], id <- mine ++ others do
+        assert {:error, _refused} =
+                 Provider.handle("execution", guest, %{"action" => action, "execution_id" => id})
+      end
+
+      # The external plane keeps the athanor-wide view.
+      assert {:ok, %{count: 5}} = Provider.handle("execution", ctx, %{"action" => "list"})
+    end
+  end
+
+  defp turn_run!(ctx, opts) do
+    record = Opus.Record.new(ctx, @test_ref, @call, [function: "api#run"] ++ opts)
+    :ok = Opus.Record.write_started(ctx, record)
+    record
   end
 
   defp assert_damaged_record(reason) do

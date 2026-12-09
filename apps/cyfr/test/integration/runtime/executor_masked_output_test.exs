@@ -81,7 +81,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     :ok = Probe.publish_probe!(ctx, isolate: false, dependencies: ["#{@stub}:#{@version}"])
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted and @stub in minted and @brief in minted

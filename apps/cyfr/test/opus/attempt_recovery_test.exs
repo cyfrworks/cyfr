@@ -4,8 +4,8 @@
 defmodule Opus.AttemptRecoveryTest do
   @moduledoc """
   A runner that died mid-execution leaves an attempt whose lease lapses:
-  the sweeper retires it and fails the row, its late result is refused by
-  the fence, and a successor opens with the next fence and the pointer.
+  the sweeper retires it and fails the row, and its late result is refused
+  by the fence.
 
   The lease is written and read on the cell's clock, never the sweeping
   member's: two members could disagree about whether it has run out, and
@@ -57,19 +57,7 @@ defmodule Opus.AttemptRecoveryTest do
              )
 
     assert %{status: "failed", output: nil} = Arca.Repo.get!(Arca.Schemas.Execution, record.id)
-
-    {:ok, %{attempt: successor}} =
-      ExecutionAttempts.takeover(Sanctum.Context.actor(ctx), record.id,
-        boot_id: Arca.Test.SuiteBoot.activation(),
-        lease_until: Record.lease_until(instance()),
-        grant: :stored,
-        verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
-      )
-
-    assert successor.fence == 2
-    assert Arca.Repo.get!(Arca.Schemas.Execution, record.id).current_attempt == successor.attempt
     assert :lost = Record.renew_lease(instance(), record.id, record.attempt)
-    assert {:ok, _} = Record.renew_lease(instance(), record.id, successor.attempt)
   end
 
   test "an attempt's lease is written and read on the cell's clock, never the member's", %{

@@ -881,19 +881,20 @@ defmodule Opus.BrainTest do
   end
 
   describe "a paused turn's narrow proof" do
-    # The launch pause, a turn's one wait on the person: the program's
-    # start or work is refused while it holds, the same one written once
-    # the turn runs again, so the pause alone refused it.
-    test "on a launch pause, delivers a post or an answer of its own work, and neither starts nor works",
+    # The pause, a turn's one wait on its person (a call whose outcome is
+    # unknown): the program's start or work is refused while it holds, the
+    # same one written once the turn runs again, so the pause alone
+    # refused it.
+    test "on a pause, delivers a post or an answer of its own work, and neither starts nor works",
          %{fake: fake, row: row, binding: binding, turn: turn} do
       brain = opened!(fake, row, binding)
-      set_turn(turn, status: "paused", paused_reason: "launch")
+      set_turn(turn, status: "paused")
 
       start = %{"t" => "start", "gen" => 0, "config" => %{}}
       assert Brain.write(brain, binding, start) == {:error, {:not_admitted, :paused}}
       refute_sent()
 
-      set_turn(turn, status: "running", paused_reason: nil)
+      set_turn(turn, status: "running")
       assert :ok = Brain.write(brain, binding, start)
       assert sent() == start
       harness_started!(fake, row, brain)
@@ -909,7 +910,7 @@ defmodule Opus.BrainTest do
 
       {_boot, [{seq, _}]} = batch(brain)
       :ok = Brain.read_on(brain, "boot-one", seq)
-      set_turn(turn, status: "paused", paused_reason: "launch")
+      set_turn(turn, status: "paused")
 
       work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id, "tools" => []}
       assert Brain.write(brain, binding, work) == {:error, {:not_admitted, :paused}}
@@ -931,23 +932,23 @@ defmodule Opus.BrainTest do
       assert sent() == answer
       accepted!(fake, row, brain, "stp_answer")
 
-      set_turn(turn, status: "running", paused_reason: nil)
+      set_turn(turn, status: "running")
       assert :ok = Brain.write(brain, binding, work)
       assert sent() == work
     end
 
-    test "opens nothing: a turn paused on a launch starts no driver", %{
+    test "opens nothing: a paused turn starts no driver", %{
       binding: binding,
       turn: turn
     } do
-      set_turn(turn, status: "paused", paused_reason: "launch")
+      set_turn(turn, status: "paused")
       assert Brain.open(binding) == {:error, {:not_admitted, :paused}}
       refute_received {:session, "open", _wire, _fields}
     end
 
     test "a take-over ends it", %{fake: fake, row: row, binding: binding, turn: turn} do
       brain = started!(fake, row, binding)
-      set_turn(turn, status: "paused", paused_reason: "launch", fence: turn.fence + 1)
+      set_turn(turn, status: "paused", fence: turn.fence + 1)
       assert Brain.write(brain, binding, post(binding)) == {:error, {:not_admitted, :superseded}}
       refute_sent()
     end

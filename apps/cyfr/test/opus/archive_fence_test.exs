@@ -38,8 +38,8 @@ defmodule Opus.ArchiveFenceTest do
   confirmed and never replayed; a completion that lands after the archive
   is recorded as neither a success nor output. An in-chain call is
   admitted only under the trusted lineage of an attempt whose grant
-  stands. The sweep finds every retired attempt — a page and more,
-  paused turns and children among them — and retires each once, never
+  stands. The sweep finds every retired attempt — a page and more, a
+  turn's runs and children among them — and retires each once, never
   from a member that lost its slot.
   """
 
@@ -468,14 +468,14 @@ defmodule Opus.ArchiveFenceTest do
   end
 
   describe "the sweep" do
-    test "retires every retired attempt past a page, paused turns and children among them, once",
+    test "retires every retired attempt past a page, a turn's runs and children among them, once",
          %{athanor: athanor, ctx: ctx} do
       page = @retired_page
       grant = AttemptFixtures.grant(ctx.athanor_id)
       roots = for _ <- 1..(page + 2), do: root!(ctx, grant)
       {parent, parent_attempt} = hd(roots)
       child = child!(ctx, grant, parent, parent_attempt)
-      turn = paused_turn!(ctx, grant)
+      {turn, turn_run} = turn_run!(ctx, grant)
 
       archive!(athanor)
 
@@ -496,20 +496,14 @@ defmodule Opus.ArchiveFenceTest do
       :ok = Sweeper.sweep()
       assert open_count(ctx) == 0
 
-      for {id, _attempt} <- [child | roots] do
+      for {id, _attempt} <- [child, turn_run | roots] do
         assert %{status: status} = Arca.Repo.get!(Arca.Schemas.Execution, id)
         assert status in ["cancelled", "failed"], "#{id} ended #{status}"
       end
 
-      assert {:ok, %{status: "cancelled"} = ended} = Arca.TurnStorage.get(actor(ctx), turn.id)
-
-      assert %{status: "cancelled"} =
-               Arca.Repo.get!(Arca.Schemas.Execution, ended.root_execution_id)
-
-      assert %{released_at: %DateTime{}} =
-               Arca.Repo.get_by!(Arca.Schemas.BudgetReservation,
-                 root_execution_id: ended.root_execution_id
-               )
+      # A turn holds no attempt: the sweep retires its runs as any run's,
+      # and the turn is its runner's to end.
+      assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor(ctx), turn.id)
 
       # No completion under a retired grant, and a second sweep finds
       # nothing to do again.
@@ -573,9 +567,8 @@ defmodule Opus.ArchiveFenceTest do
     {execution.id, attempt.attempt}
   end
 
-  # A turn paused around a launch: its root attempt and root row paused,
-  # its reservation still held.
-  defp paused_turn!(ctx, grant) do
+  # A run a turn started: a root of its own, naming its turn.
+  defp turn_run!(ctx, grant) do
     {:ok, thread} = Arca.Test.Days.thread(actor(ctx))
 
     {:ok, %{turn: turn}} =
@@ -584,49 +577,23 @@ defmodule Opus.ArchiveFenceTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
       })
 
-    {:ok, %{execution: root, attempt: attempt}} =
+    {:ok, %{execution: run, attempt: attempt}} =
       Arca.Execution.admit(
         ctx.instance,
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "agent:local.aqua",
+          reference: "r:local.fence-hand:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          kind: "turn",
+          function: @call["function"],
           turn_id: turn.id,
-          origin: :programmatic
+          origin: ctx.origin
         },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
         grant: grant,
         verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
-    {:ok, started} =
-      Arca.TurnStorage.start(actor(ctx), turn.id, %{
-        fence: turn.fence,
-        root_execution_id: root.id,
-        attempt: attempt.attempt,
-        profile_id: "prof_fence",
-        consent_id: "consent_fence",
-        recovery_limit: 3
-      })
-
-    {:ok, launch} =
-      Arca.TurnStorage.put_step(actor(ctx), turn.id, %{
-        kind: "launch",
-        idempotency_key: "launch:1",
-        fence: started.fence
-      })
-
-    {:ok, paused} =
-      Arca.TurnStorage.pause(actor(ctx), turn.id, %{
-        fence: started.fence,
-        reason: "launch",
-        launch_step_id: launch.id
-      })
-
-    assert paused.status == "paused"
-    paused
+    {turn, {run.id, attempt.attempt}}
   end
 
   defp open_count(ctx) do
