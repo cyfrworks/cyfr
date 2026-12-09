@@ -52,9 +52,7 @@ defmodule PrismWeb.ThreadPaneLive do
   already ended, so once it is granted nothing is cut, and the pane
   offers to send that turn's own message (`message_id` on the event,
   read by its id from this thread) again, as a new turn, or says that
-  the turn ended when it has no such message to offer. A person's turn
-  refused for Aqua's grant asks for it the same way, its message beside
-  it: granted, that message is offered again as a new turn.
+  the turn ended when it has no such message to offer.
 
   Every line is named by who sent it (`sent_by`): a person as the console
   names them, the soul as Aqua, a crew member by its name. A schedule's
@@ -636,7 +634,6 @@ defmodule PrismWeb.ThreadPaneLive do
     socket
     |> assign(:running, false)
     |> assign(:paused, false)
-    |> assign(:paused_reason, nil)
     |> assign(:queued, 0)
     |> assign(:turn_user, nil)
     |> assign(:live_turn_id, nil)
@@ -657,7 +654,6 @@ defmodule PrismWeb.ThreadPaneLive do
     socket
     |> assign(:running, live.running)
     |> assign(:paused, Map.get(live, :paused, false))
-    |> assign(:paused_reason, Map.get(live, :paused_reason))
     |> assign(:queued, Map.get(live, :queued, 0))
     |> assign(:turn_user, live.turn_user)
     |> assign(:live_turn_id, if(live.running, do: live.turn_id))
@@ -1200,7 +1196,6 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:turn_replied, false)
     |> assign(:running, true)
     |> assign(:paused, false)
-    |> assign(:paused_reason, nil)
     |> assign(:turn_user, user_id)
     |> assign(:partials, Aqua.stream_new())
     |> assign(:token_usage, %{input: 0, output: 0})
@@ -1212,22 +1207,16 @@ defmodule PrismWeb.ThreadPaneLive do
     socket
     |> assign(:running, true)
     |> assign(:paused, false)
-    |> assign(:paused_reason, nil)
     |> assign(:live_turn_id, turn_id)
   end
 
-  # The turn stopped on a launch or on a call whose outcome is unknown;
+  # The turn stopped on a call whose outcome is unknown, its one pause;
   # the sender it waits on stays named.
-  defp handle_thread_event(socket, :turn_paused, %{reason: reason}) do
-    socket =
-      if reason == :uncertain,
-        do: assign(socket, :announcement, "Aqua stopped: a tool's outcome is unknown."),
-        else: socket
-
+  defp handle_thread_event(socket, :turn_paused, _data) do
     socket
+    |> assign(:announcement, "Aqua stopped: a tool's outcome is unknown.")
     |> assign(:running, false)
     |> assign(:paused, true)
-    |> assign(:paused_reason, reason)
     |> assign(:live_turn_id, nil)
     |> assign(:partials, Aqua.stream_new())
   end
@@ -1242,7 +1231,6 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:turn_replied, false)
     |> assign(:running, false)
     |> assign(:paused, false)
-    |> assign(:paused_reason, nil)
     |> assign(:turn_user, nil)
     |> assign(:live_turn_id, nil)
     |> assign(:partials, Aqua.stream_new())
@@ -1669,10 +1657,9 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # What the pane offers once the grant is given: a launch's account, or
-  # Aqua's grant for a refused message, offers that message again.
-  defp retry_of(nil, nil), do: nil
-  defp retry_of(nil, message_id), do: {:grant, message_id}
+  # What the pane offers once the grant is given: a launch's account
+  # offers that turn's message again.
+  defp retry_of(nil, _message_id), do: nil
   defp retry_of(_account, message_id), do: {:account, message_id}
 
   defp account_opts(%{name: name} = account) when is_binary(name),
@@ -1695,9 +1682,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp retry_text(_socket, _message_id), do: nil
 
-  # A grant opened for a launch's account, or for a message refused for
-  # Aqua's grant, offers its turn's message again, as a new
-  # turn: that turn ended, so nothing is cut, and with no message of that
+  # A grant opened for a launch's account offers its turn's message
+  # again, as a new turn: that turn ended, so nothing is cut, and with no message of that
   # turn to offer the pane only says so. Any other grant cuts the running
   # turn for the new consent.
   defp after_grant(%{assigns: %{grant_retry: {kind, message_id}}} = socket) do
@@ -1723,8 +1709,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp retry_note(:account),
     do: "The account is granted — send that message again, as a new turn?"
-
-  defp retry_note(:grant), do: "Granted — send that message again, as a new turn?"
 
   defp restart_for_consent(socket) do
     case socket.assigns.thread do
@@ -1803,7 +1787,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # in the sentence that says what to change; one that cannot be read is
   # `:unread`, never no agents.
   defp agents(ctx) do
-    soul = Compendium.agent_soul_type()
+    soul = Aqua.agent_soul_type()
 
     case PrismWeb.Ops.call_tool(ctx, "aqua", %{"action" => "list", "detail" => true}) do
       {:ok, %{guides: guides}} when is_list(guides) ->
@@ -1827,17 +1811,9 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # The crew's grant's state as its refusal row names it (`Prima.Refusal`).
-  defp grant_row(:consent_absent), do: :ungranted
-  defp grant_row(:consent_revoked), do: :grant_revoked
-  defp grant_row(:consent_stale), do: :agent_changed
-
   defp unready_model(statuses) do
     cond do
       Enum.any?(statuses, &match?({:ready, _}, &1)) -> :ready
-      Enum.any?(statuses, &match?({:consent_absent, _}, &1)) -> :consent_absent
-      Enum.any?(statuses, &match?({:consent_revoked, _}, &1)) -> :consent_revoked
-      Enum.any?(statuses, &match?({:consent_stale, _}, &1)) -> :consent_stale
       Enum.any?(statuses, &match?({:consent_damaged, _}, &1)) -> :consent_damaged
       Enum.any?(statuses, &match?({:consent_unavailable, _}, &1)) -> :consent_unavailable
       Enum.any?(statuses, &match?({:model_unavailable, _}, &1)) -> :model_unavailable
@@ -2207,20 +2183,6 @@ defmodule PrismWeb.ThreadPaneLive do
                 >
                   {Prima.Refusal.grant_action(:ungranted)}
                 </.link>
-              <% @model_ready in [:consent_absent, :consent_revoked, :consent_stale] -> %>
-                <%!-- The crew's grant was never given, was revoked by its
-                     person, or no longer covers what the crew may use:
-                     granting it on the Aqua page is all it needs, never a
-                     model to connect. --%>
-                <span data-test="model-consent">
-                  {PrismWeb.AquaLive.AgentsComponent.grant_sentence(@model_ready)}
-                </span>
-                <.link
-                  navigate={PrismWeb.Focus.path(@athanor, "/aqua")}
-                  class="text-blue-400 hover:underline"
-                >
-                  {Prima.Refusal.grant_action(grant_row(@model_ready))}
-                </.link>
               <% @model_ready in [:consent_damaged, :consent_unavailable] -> %>
                 <%!-- A consent that exists but is damaged, or could not be read,
                      is no model to connect: it is said as such. --%>
@@ -2381,7 +2343,7 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
 
         <div
-          :if={@paused and @paused_reason == :uncertain}
+          :if={@paused}
           id={@dom <> "-stopped"}
           class="flex items-center gap-2 text-xs text-amber-700"
         >
@@ -3334,7 +3296,7 @@ defmodule PrismWeb.ThreadPaneLive do
   defp save_action(_ctx, %{"against" => "none"}), do: {"skill_create", "none"}
 
   defp save_action(ctx, %{"bare" => true, "name" => name, "against" => against}) do
-    case Compendium.skill(ctx, name) do
+    case Aqua.skill(ctx, name) do
       {:error, :not_found} -> {"skill_create", "none"}
       _held -> {"skill_update", against}
     end
@@ -3346,7 +3308,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # scroll is the person's first pack's, `mine`, where the release moved
   # every scroll an athanor made.
   defp full_scroll_name(name) when is_binary(name) do
-    if String.contains?(name, ":"), do: name, else: Compendium.first_pack() <> ":" <> name
+    if String.contains?(name, ":"), do: name, else: Aqua.first_pack() <> ":" <> name
   end
 
   defp full_scroll_name(name), do: name

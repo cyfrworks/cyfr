@@ -7,8 +7,7 @@ defmodule PrismWeb.AquaSetupTest do
   everyone: the key row of the brain that key fits stands first, already
   bound and named as the administrator's with its daily cap, so it is
   connected; a crew member made on it, its model picked and the member
-  chosen as Aqua's ask nothing, since every member runs under the crew's
-  one grant, and Aqua then answers. The brain is the chat fixture
+  chosen as Aqua's ask nothing, and Aqua then answers. The brain is the chat fixture
   (`Cyfr.Test.ChatFixture`), laid as `r:local.openai`, one of Aqua's fixed
   brains, in attach mode, run by the runtime for real, and the key goes
   only to its loopback upstream.
@@ -140,7 +139,7 @@ defmodule PrismWeb.AquaSetupTest do
     )
 
     refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
-    assert {:ok, %{member: "scout"}} = Compendium.agent(ctx, "aqua")
+    assert {:ok, %{member: "scout"}} = Aqua.Files.Agent.get(ctx, "aqua")
 
     # The soul's brain is connected through the key it was shared, read as
     # the person reads it on the screen, whose origin the grant admits.
@@ -197,31 +196,13 @@ defmodule PrismWeb.AquaSetupTest do
   # the brain the shared key connects, which the person makes under a
   # name of their own with a model from that brain's own listing. A member holds no grant of its own:
   # making it asks nothing and it is ready at once, and choosing it for
-  # Aqua asks nothing and leaves Aqua's grant as it was. Aqua then
-  # answers. A second Make under the name of the member made writes
-  # nothing.
-  #
-  # Without Aqua's grant (here, the person revoked it), the brain's own
-  # grant standing, choosing grants nothing either: Aqua is not ready and
-  # what it may use says the grant is what it waits on, with its Grant,
-  # which opens Aqua's own confirmation; granted there, Aqua is ready and
-  # answers.
-  for grant <- [:standing, :revoked] do
-    @tag seated: false, grant: grant
-    test "a newcomer with no crew makes a member under a name of their own on the shared key, " <>
-           "chooses it for Aqua, and Aqua answers, Aqua's grant #{grant}",
-         %{conn: conn, ctx: ctx, port: port, grant: grant} do
-      walk!(conn, ctx, port, grant)
-    end
-  end
-
-  defp walk!(conn, ctx, port, grant) do
+  # Aqua asks nothing. Aqua then answers. A second Make under the name of
+  # the member made writes nothing.
+  @tag seated: false
+  test "a newcomer with no crew makes a member under a name of their own on the shared key, " <>
+         "chooses it for Aqua, and Aqua answers",
+       %{conn: conn, ctx: ctx, port: port} do
     actor = Sanctum.Context.actor(ctx)
-
-    if grant == :revoked do
-      {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, Prima.AgentRef.soul_ref())
-    end
-
     person = %{ctx | origin: :interactive}
     member = "Opus"
     key = "reagent:openai"
@@ -286,12 +267,7 @@ defmodule PrismWeb.AquaSetupTest do
     refute has_element?(view, sheet)
     assert {:ok, []} = Arca.ConsentStorage.profiles(actor, Prima.AgentRef.ref(member))
 
-    # Chosen for Aqua, it asks nothing either, and Aqua's grant is what it
-    # was before the choice.
-    granted = aqua_grant!(actor)
-    # Revoked, Aqua holds no grant at all; standing, the one the fill made.
-    assert granted == [] == (grant == :revoked)
-
+    # Chosen for Aqua, it asks nothing either.
     view
     |> element(card <> ~s( [data-test="run-aqua-on"]), "Run Aqua on #{member}")
     |> render_click()
@@ -304,14 +280,8 @@ defmodule PrismWeb.AquaSetupTest do
       "Aqua on #{member}"
     )
 
-    if grant == :revoked do
-      grant_on_page!(view, sheet, fn -> assert aqua_grant!(actor) == granted end)
-    end
-
     wait_until(fn -> has_element?(view, aqua, "Ready") end, 10_000, "Aqua seated")
-    refute has_element?(view, ~s(#aqua-may-use [data-test="aqua-grant-held"]))
     refute has_element?(view, sheet)
-    if grant == :standing, do: assert(aqua_grant!(actor) == granted)
 
     # Aqua answers through the key it was shared, attached on the way to
     # the upstream.
@@ -363,7 +333,7 @@ defmodule PrismWeb.AquaSetupTest do
       "the catalogue read again"
     )
 
-    {:ok, bytes} = Arca.get(actor, Compendium.AquaPath.crew_file(member))
+    {:ok, bytes} = Arca.get(actor, Aqua.Files.Path.crew_file(member))
 
     html =
       again
@@ -371,45 +341,10 @@ defmodule PrismWeb.AquaSetupTest do
       |> render_submit("make_member", %{"name" => member, "brain" => key, "model" => model})
 
     assert html =~ "Make failed: Crew member &#39;#{member}&#39; already exists"
-    assert {:ok, ^bytes} = Arca.get(actor, Compendium.AquaPath.crew_file(member))
-    {:ok, agents, []} = Compendium.AquaAgent.list(ctx)
+    assert {:ok, ^bytes} = Arca.get(actor, Aqua.Files.Path.crew_file(member))
+    {:ok, agents, []} = Aqua.Files.Agent.list(ctx)
     assert for(%{name: name} <- agents, name != "aqua", do: name) == [member]
 
     Cyfr.Test.Sandbox.end_views()
-  end
-
-  # Aqua chosen without its grant: Aqua is not ready, and what it may use
-  # says what it waits on with its Grant, the choice having granted nothing
-  # (`unchanged`); the Grant opens Aqua's own confirmation, confirmed.
-  defp grant_on_page!(view, sheet, unchanged) do
-    line = ~s(#aqua-may-use [data-test="aqua-grant-held"])
-
-    wait_until(fn -> has_element?(view, line) end, 10_000, "Aqua's grant asked")
-    refute has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready")
-
-    assert has_element?(
-             view,
-             line <> ~s( [data-test="aqua-grant"]),
-             "You have not granted yet what Aqua and its crew members may use."
-           )
-
-    refute has_element?(view, sheet)
-    unchanged.()
-
-    view |> element(line <> " button[phx-click=open_consent]", "Grant") |> render_click()
-    assert has_element?(view, sheet)
-    view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
-    wait_until(fn -> render(view) =~ "aqua consented." end, 10_000, "the grant said")
-  end
-
-  # Aqua's grant as it is stored: each of its profiles with the head
-  # consent it holds, whole.
-  defp aqua_grant!(actor) do
-    {:ok, profiles} = Arca.ConsentStorage.profiles(actor, Prima.AgentRef.soul_ref())
-
-    for profile <- profiles do
-      {:ok, head, refs} = Arca.ConsentStorage.get_head(actor, profile.id)
-      {profile, head, refs}
-    end
   end
 end

@@ -478,17 +478,16 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
   # person's browser holds a window for it.
   defp browse!(me, workspace) do
     turn = work!(me, workspace)
-    root = "exe_turn_root_#{System.unique_integer([:positive])}"
 
     {1, _} =
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root, status: "running"]
+        set: [status: "running"]
       )
 
     lineage = %{
       "thread_id" => workspace.id,
-      "root_execution_id" => root,
-      "parent_execution_id" => root
+      "turn_id" => turn.id,
+      "fence" => turn.fence
     }
 
     assert {:ok, _} =

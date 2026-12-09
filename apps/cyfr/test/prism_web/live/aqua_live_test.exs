@@ -7,7 +7,7 @@ defmodule PrismWeb.AquaLiveTest.UnreadableCrew do
   @moduledoc false
   use Arca.Storage.TestDouble
 
-  @crew Compendium.AquaPath.crew_root()
+  @crew Aqua.Files.Path.crew_root()
 
   def list_typed(_actor, @crew), do: {:error, :eacces}
   def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
@@ -104,7 +104,7 @@ defmodule PrismWeb.AquaLiveTest do
         "title" => "Tom"
       })
 
-    refute Arca.exists?(Sanctum.Context.actor(their_ctx), Compendium.AquaPath.agent_file("tom"))
+    refute Arca.exists?(Sanctum.Context.actor(their_ctx), Aqua.Files.Path.agent_file("tom"))
 
     {view, html} = mount_athanor(conn, "/aqua", mine)
     assert html =~ "aqua-card-tom"
@@ -118,7 +118,7 @@ defmodule PrismWeb.AquaLiveTest do
     })
 
     assert {:ok, %{"title" => "My Tom"}} = get_agent(mine_ctx, "tom")
-    refute Arca.exists?(Sanctum.Context.actor(their_ctx), Compendium.AquaPath.agent_file("tom"))
+    refute Arca.exists?(Sanctum.Context.actor(their_ctx), Aqua.Files.Path.agent_file("tom"))
   end
 
   test "the person's browser setting stands beside the soul's capabilities, which leave the browser's actions to it",
@@ -1614,7 +1614,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok, %{"tools" => ^soul_tools}} = get_agent(ctx, "aqua")
 
       {:ok, bytes} =
-        Arca.get(Sanctum.Context.actor(ctx), Compendium.AquaPath.crew_file("scout"))
+        Arca.get(Sanctum.Context.actor(ctx), Aqua.Files.Path.crew_file("scout"))
 
       refute bytes =~ "tools:"
       # Nor a prompt: its file is its frontmatter alone, its title and what
@@ -2315,7 +2315,7 @@ defmodule PrismWeb.AquaLiveTest do
     test "a crew member on a key whose provider is not connected is not ready, and says why in " <>
            "the key row's words",
          %{conn: conn, ctx: ctx} do
-      # Aqua as it ships, with the crew's grant, which a member holds none of.
+      # Aqua as it ships.
       shipped_and_granted!(ctx)
       ref = "r:local.openai"
       publish_brain!(ctx, "openai", %{})
@@ -2773,249 +2773,214 @@ defmodule PrismWeb.AquaLiveTest do
     # in, and the form offers it among the harnesses, with the models its
     # program lists once it is chosen. Make with a name and a model writes
     # that member on the program and asks nothing; with either missing it
-    # writes nothing. Chosen for Aqua, the member asks nothing and Aqua's
-    # grant stays as it was, and Aqua answers on the program. Without
-    # Aqua's grant (the person revoked it), choosing grants nothing either:
-    # what Aqua may use says so and offers the grant, which opens Aqua's
-    # own confirmation; granted there, Aqua is ready and answers.
-    for grant <- [:standing, :revoked] do
-      @tag grant: grant
-      test "a program brain signs in from its row, Make writes the member the person names, " <>
-             "and Aqua answers on it, Aqua's grant #{grant}",
-           %{conn: conn, ctx: ctx, grant: grant} do
-        on_exit(fn ->
-          Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
-        end)
+    # writes nothing. Chosen for Aqua, the member asks nothing, and Aqua
+    # answers on the program.
+    test "a program brain signs in from its row, Make writes the member the person names, " <>
+           "and Aqua answers on it",
+         %{conn: conn, ctx: ctx} do
+      on_exit(fn ->
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+      end)
 
-        # Aqua's grant, as the fill mints it over a seed whose hands Aqua's
-        # tools need are installed; the seed's own member stands on a brain
-        # not installed here.
-        Cyfr.Test.SeedBundle.lay!(~w(files http))
-        :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
+      # The fill over a seed whose hands Aqua's tools need are installed;
+      # the seed's own member stands on a brain not installed here.
+      Cyfr.Test.SeedBundle.lay!(~w(files http))
+      :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
 
-        :ok =
-          Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+      :ok =
+        Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
 
-        {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-        {:ok, _} = Compendium.AgentIndex.sync(ctx)
-        {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
+      {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
+      {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
-        if grant == :revoked do
-          {:ok, %{revoked: [_ | _]}} =
-            Sanctum.Consent.revoke_source(ctx, Prima.AgentRef.soul_ref())
-        end
+      fake = backends!()
+      %{name: name, title: title} = Opus.Programs.Definition.brain("claude-code")
+      row = brain_row!(ctx, name)
+      brain = "#aqua-program-" <> name
+      new = "#aqua-new-member"
+      harness = "program:" <> name
+      member = "Opus"
 
-        fake = backends!()
-        %{name: name, title: title} = Opus.Programs.Definition.brain("claude-code")
-        row = brain_row!(ctx, name)
-        brain = "#aqua-program-" <> name
-        new = "#aqua-new-member"
-        harness = "program:" <> name
-        member = "Opus"
+      {view, _html} = mount_athanor(conn, "/aqua")
 
-        {view, _html} = mount_athanor(conn, "/aqua")
+      # Its load ask not yet answered, it reads Checking… and is offered.
+      # No model is offered before it is chosen.
+      assert has_element?(view, brain <> ~s([data-state="checking"]), "Checking…")
+      offered = ~s( select[name="brain"] optgroup[label="Programs"] option)
+      new_member!(view, new)
+      assert choices(view, new <> offered) == [{harness, title}]
+      refute has_element?(view, new <> ~s( select[name="model"]))
 
-        # Its load ask not yet answered, it reads Checking… and is offered.
-        # No model is offered before it is chosen.
-        assert has_element?(view, brain <> ~s([data-state="checking"]), "Checking…")
-        offered = ~s( select[name="brain"] optgroup[label="Programs"] option)
-        new_member!(view, new)
-        assert choices(view, new <> offered) == [{harness, title}]
-        refute has_element?(view, new <> ~s( select[name="model"]))
+      # Chosen, it is asked, and its driver reads it signed out.
+      view |> form(new, %{"name" => member, "brain" => harness}) |> render_change()
 
-        # Chosen, it is asked, and its driver reads it signed out.
-        view |> form(new, %{"name" => member, "brain" => harness}) |> render_change()
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, new <> ~s( [data-test="listing-failed"]), @signed_out) end,
+        {:signed_out, @signed_out}
+      )
 
-        lists!(
-          fake,
-          row,
-          fn -> has_element?(view, new <> ~s( [data-test="listing-failed"]), @signed_out) end,
-          {:signed_out, @signed_out}
-        )
+      assert has_element?(view, brain <> ~s([data-state="signed_out"]), "Needs sign-in")
+      assert has_element?(view, brain <> ~s( [data-test="sign-in"]), "Sign in")
+      assert has_element?(view, new <> ~s( [data-test="listing-failed"]), @signed_out)
+      refute has_element?(view, new <> offered)
+      refute has_element?(view, new <> ~s( select[name="model"]))
 
-        assert has_element?(view, brain <> ~s([data-state="signed_out"]), "Needs sign-in")
-        assert has_element?(view, brain <> ~s( [data-test="sign-in"]), "Sign in")
-        assert has_element?(view, new <> ~s( [data-test="listing-failed"]), @signed_out)
-        refute has_element?(view, new <> offered)
-        refute has_element?(view, new <> ~s( select[name="model"]))
+      # The form says what to do next: sign it in, or ask again. Nothing
+      # says to connect one first.
+      assert has_element?(view, new <> ~s( [data-test="listing-sign-in"]), "Sign in")
+      assert has_element?(view, new <> ~s( [data-test="list-again"]), "Try again")
+      refute has_element?(view, ~s([data-test="new-member-waits"]))
 
-        # The form says what to do next: sign it in, or ask again. Nothing
-        # says to connect one first.
-        assert has_element?(view, new <> ~s( [data-test="listing-sign-in"]), "Sign in")
-        assert has_element?(view, new <> ~s( [data-test="list-again"]), "Try again")
-        refute has_element?(view, ~s([data-test="new-member-waits"]))
+      # Signed in, as the account member says: the form offers it, by its
+      # title, and its row asks nothing more.
+      view |> element(new <> ~s( [data-test="list-again"])) |> render_click()
+      lists!(fake, row, fn -> has_element?(view, brain <> ~s([data-state="signed_in"])) end)
+      assert choices(view, new <> offered) == [{harness, title}]
+      assert has_element?(view, brain <> ~s([data-state="signed_in"]), "Ready")
+      refute has_element?(view, brain <> ~s( [data-test="sign-in"]))
+      refute has_element?(view, ~s([data-test="new-member-waits"]))
 
-        # Signed in, as the account member says: the form offers it, by its
-        # title, and its row asks nothing more.
-        view |> element(new <> ~s( [data-test="list-again"])) |> render_click()
-        lists!(fake, row, fn -> has_element?(view, brain <> ~s([data-state="signed_in"])) end)
-        assert choices(view, new <> offered) == [{harness, title}]
-        assert has_element?(view, brain <> ~s([data-state="signed_in"]), "Ready")
-        refute has_element?(view, brain <> ~s( [data-test="sign-in"]))
-        refute has_element?(view, ~s([data-test="new-member-waits"]))
+      assert choices(view, new <> ~s( select[name="model"] option)) == [
+               {"", "Choose a model"},
+               {"default", "Default (recommended)"},
+               {"opus", "Opus"},
+               {"haiku", "Haiku"}
+             ]
 
-        assert choices(view, new <> ~s( select[name="model"] option)) == [
-                 {"", "Choose a model"},
-                 {"default", "Default (recommended)"},
-                 {"opus", "Opus"},
-                 {"haiku", "Haiku"}
-               ]
+      assert has_element?(view, new <> ~s( button[type="submit"]), "Make crew member")
 
-        assert has_element?(view, new <> ~s( button[type="submit"]), "Make crew member")
-
-        # No name, no harness or no model, no member.
-        for {sent, said} <- [
-              {%{"name" => " ", "model" => "opus"}, "Give the crew member a name first."},
-              {%{"brain" => "", "model" => "opus"}, "Choose a program or key first."},
-              {%{"model" => ""}, "Choose a model first."}
-            ] do
-          assert view
-                 |> with_target("#aqua-agents")
-                 |> render_submit(
-                   "make_member",
-                   Map.merge(%{"name" => member, "brain" => harness}, sent)
-                 ) =~ said
-        end
-
-        assert {:error, _} = get_agent(ctx, member)
-
-        # A member is its harness, its model, its effort and its access: the
-        # form offers the efforts of the model picked, and no Access while
-        # the driver lists one choice, so the form sends none; what it is
-        # good at and should avoid are the person's to write, or to leave
-        # empty.
-        view
-        |> form(new, %{"name" => member, "brain" => harness, "model" => "opus"})
-        |> render_change()
-
-        assert texts(view, new <> ~s( select[name="options[effort]"] option)) ==
-                 ["default", "low", "high", "max"]
-
-        refute has_element?(view, new <> ~s( [name="options[access]"]))
-
-        # An access the driver does not list writes nothing, and the form
-        # shows the driver's own choices again.
+      # No name, no harness or no model, no member.
+      for {sent, said} <- [
+            {%{"name" => " ", "model" => "opus"}, "Give the crew member a name first."},
+            {%{"brain" => "", "model" => "opus"}, "Choose a program or key first."},
+            {%{"model" => ""}, "Choose a model first."}
+          ] do
         assert view
-               |> form(new)
-               |> render_submit(%{"model" => "opus", "options" => %{"access" => "plan"}}) =~
-                 "That program or key does not offer what was chosen — choose again."
-
-        assert {:error, _} = get_agent(ctx, member)
-
-        assert has_element?(
-                 view,
-                 new <> ~s| input[name="description"][placeholder="Good at (optional)"]|
-               )
-
-        assert has_element?(
-                 view,
-                 new <> ~s| input[name="avoid"][placeholder="Avoid (optional)"]|
-               )
-
-        view
-        |> form(new, %{
-          "model" => "opus",
-          "options" => %{"effort" => "high"},
-          "description" => " Builds things "
-        })
-        |> render_submit()
-
-        # The member is the person's name for it, never the harness's.
-        assert {:ok,
-                %{
-                  "title" => ^member,
-                  "program" => ^name,
-                  "brain_ref" => nil,
-                  "model" => "opus",
-                  "description" => "Builds things",
-                  "avoid" => "",
-                  "options" => %{"effort" => "high"}
-                }} = get_agent(ctx, member)
-
-        assert {:error, _} = get_agent(ctx, name)
-        assert render(view) =~ "Made #{member}."
-        card = "#aqua-card-" <> member
-        state = card <> ~s( [data-test="member-state"])
-        settled(fn -> has_element?(view, state, "Ready") end, "ready")
-
-        # Made, the form is closed, and its row names its harness and its
-        # model, by the name the listing gives it ("Opus" for the id "opus").
-        refute has_element?(view, new)
-        assert has_element?(view, new <> "-open", "New crew member")
-        assert words(view, card <> ~s( [data-test="runs-on"])) == ["#{title} · Opus"]
-
-        refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
-
-        # Chosen for Aqua: nothing is asked, and Aqua's grant is what it was.
-        actor = Sanctum.Context.actor(ctx)
-        granted = aqua_grant!(actor)
-        # Revoked, Aqua holds no grant at all; standing, the one the fill made.
-        assert granted == [] == (grant == :revoked)
-
-        view
-        |> element(card <> ~s( [data-test="run-aqua-on"]), "Run Aqua on #{member}")
-        |> render_click()
-
-        runs_on = "Runs on #{member} · #{title} · Opus"
-
-        settled(
-          fn -> words(view, ~s(#aqua-header [data-test="aqua-runs-on"])) == [runs_on] end,
-          "Aqua on #{member}"
-        )
-
-        if grant == :revoked do
-          line = ~s(#aqua-may-use [data-test="aqua-grant-held"])
-          settled(fn -> has_element?(view, line) end, "Aqua's grant asked")
-          refute has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready")
-
-          assert has_element?(
-                   view,
-                   line <> ~s( [data-test="aqua-grant"]),
-                   "You have not granted yet what Aqua and its crew members may use."
-                 )
-
-          refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
-          assert aqua_grant!(actor) == granted
-          view |> element(line <> " button[phx-click=open_consent]", "Grant") |> render_click()
-          assert has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
-          view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
-        end
-
-        settled(
-          fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
-          "Aqua seated"
-        )
-
-        assert has_element?(
-                 view,
-                 card <> ~s( [data-test="aqua-runs-here"]),
-                 "Aqua runs on #{member}"
-               )
-
-        refute has_element?(view, ~s(#aqua-may-use [data-test="aqua-grant-held"]))
-        refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
-        if grant == :standing, do: assert(aqua_grant!(actor) == granted)
-
-        # Aqua answers, its turn on the program the member names.
-        person = %{ctx | origin: :interactive}
-        {:ok, thread} = Arca.Test.Days.thread(actor)
-
-        assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
-                 Aqua.Runner.send_message(person, thread.id, "@aqua hello")
-
-        answers!(fake, row, "Hello from Claude Code.", fn ->
-          match?({:ok, %{status: "completed"}}, Aqua.Tape.turn(ctx, turn_id))
-        end)
-
-        assert ["Hello from Claude Code."] =
-                 for(
-                   %{turn_id: ^turn_id, author: "aqua", kind: "text", content: said} <-
-                     Arca.ThreadStorage.messages(actor, thread.id),
-                   do: said
-                 )
-
-        Cyfr.Test.Sandbox.end_views()
+               |> with_target("#aqua-agents")
+               |> render_submit(
+                 "make_member",
+                 Map.merge(%{"name" => member, "brain" => harness}, sent)
+               ) =~ said
       end
+
+      assert {:error, _} = get_agent(ctx, member)
+
+      # A member is its harness, its model, its effort and its access: the
+      # form offers the efforts of the model picked, and no Access while
+      # the driver lists one choice, so the form sends none; what it is
+      # good at and should avoid are the person's to write, or to leave
+      # empty.
+      view
+      |> form(new, %{"name" => member, "brain" => harness, "model" => "opus"})
+      |> render_change()
+
+      assert texts(view, new <> ~s( select[name="options[effort]"] option)) ==
+               ["default", "low", "high", "max"]
+
+      refute has_element?(view, new <> ~s( [name="options[access]"]))
+
+      # An access the driver does not list writes nothing, and the form
+      # shows the driver's own choices again.
+      assert view
+             |> form(new)
+             |> render_submit(%{"model" => "opus", "options" => %{"access" => "plan"}}) =~
+               "That program or key does not offer what was chosen — choose again."
+
+      assert {:error, _} = get_agent(ctx, member)
+
+      assert has_element?(
+               view,
+               new <> ~s| input[name="description"][placeholder="Good at (optional)"]|
+             )
+
+      assert has_element?(
+               view,
+               new <> ~s| input[name="avoid"][placeholder="Avoid (optional)"]|
+             )
+
+      view
+      |> form(new, %{
+        "model" => "opus",
+        "options" => %{"effort" => "high"},
+        "description" => " Builds things "
+      })
+      |> render_submit()
+
+      # The member is the person's name for it, never the harness's.
+      assert {:ok,
+              %{
+                "title" => ^member,
+                "program" => ^name,
+                "brain_ref" => nil,
+                "model" => "opus",
+                "description" => "Builds things",
+                "avoid" => "",
+                "options" => %{"effort" => "high"}
+              }} = get_agent(ctx, member)
+
+      assert {:error, _} = get_agent(ctx, name)
+      assert render(view) =~ "Made #{member}."
+      card = "#aqua-card-" <> member
+      state = card <> ~s( [data-test="member-state"])
+      settled(fn -> has_element?(view, state, "Ready") end, "ready")
+
+      # Made, the form is closed, and its row names its harness and its
+      # model, by the name the listing gives it ("Opus" for the id "opus").
+      refute has_element?(view, new)
+      assert has_element?(view, new <> "-open", "New crew member")
+      assert words(view, card <> ~s( [data-test="runs-on"])) == ["#{title} · Opus"]
+
+      refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
+
+      # Chosen for Aqua: nothing is asked.
+      actor = Sanctum.Context.actor(ctx)
+
+      view
+      |> element(card <> ~s( [data-test="run-aqua-on"]), "Run Aqua on #{member}")
+      |> render_click()
+
+      runs_on = "Runs on #{member} · #{title} · Opus"
+
+      settled(
+        fn -> words(view, ~s(#aqua-header [data-test="aqua-runs-on"])) == [runs_on] end,
+        "Aqua on #{member}"
+      )
+
+      settled(
+        fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
+        "Aqua seated"
+      )
+
+      assert has_element?(
+               view,
+               card <> ~s( [data-test="aqua-runs-here"]),
+               "Aqua runs on #{member}"
+             )
+
+      refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
+
+      # Aqua answers, its turn on the program the member names.
+      person = %{ctx | origin: :interactive}
+      {:ok, thread} = Arca.Test.Days.thread(actor)
+
+      assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
+               Aqua.Runner.send_message(person, thread.id, "@aqua hello")
+
+      answers!(fake, row, "Hello from Claude Code.", fn ->
+        match?({:ok, %{status: "completed"}}, Aqua.Tape.turn(ctx, turn_id))
+      end)
+
+      assert ["Hello from Claude Code."] =
+               for(
+                 %{turn_id: ^turn_id, author: "aqua", kind: "text", content: said} <-
+                   Arca.ThreadStorage.messages(actor, thread.id),
+                 do: said
+               )
+
+      Cyfr.Test.Sandbox.end_views()
     end
 
     # As many members run on one harness or key as the person makes, each
@@ -3264,9 +3229,9 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx, athanor: athanor} do
       Cyfr.Test.SeedBundle.lay!(~w(files http))
       :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
-      :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+      :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
       described_open!(ctx, %{
@@ -3597,14 +3562,14 @@ defmodule PrismWeb.AquaLiveTest do
       edit!(view, "Opus")
       settled(fn -> has_element?(view, "#aqua-card-Opus", "yours") end, "the made member's card")
       refute has_element?(view, "#aqua-card-Opus", "shipped")
-      {:ok, bytes} = Arca.get(actor, Compendium.AquaPath.crew_file("Opus"))
+      {:ok, bytes} = Arca.get(actor, Aqua.Files.Path.crew_file("Opus"))
 
       view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
       assert ask_card(view) == restore_shipped_ask()
       answer_ask(view)
       assert has_element?(view, "#aqua-restore-result", "Kept (1)")
       assert render(view) =~ "aqua/crew/Opus.md"
-      assert {:ok, ^bytes} = Arca.get(actor, Compendium.AquaPath.crew_file("Opus"))
+      assert {:ok, ^bytes} = Arca.get(actor, Aqua.Files.Path.crew_file("Opus"))
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3618,7 +3583,7 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.SeedBundle.lay!(shipped)
       :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -3909,9 +3874,9 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx} do
       Cyfr.Test.SeedBundle.lay!(~w(files http))
       :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
-      :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+      :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
       fake = backends!()
@@ -3986,9 +3951,9 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx} do
       Cyfr.Test.SeedBundle.lay!(~w(files http))
       :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
-      :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+      :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
       open_brain!(ctx)
 
@@ -4198,16 +4163,15 @@ defmodule PrismWeb.AquaLiveTest do
       test "a member moved from #{from} to #{to} drops the access #{to} does not list, and " <>
              "answers on #{to}",
            %{conn: conn, ctx: ctx, move: {from, to}} do
-        # The crew's grant, as the fill mints it over a seed whose hands
-        # Aqua's tools need are installed.
+        # The fill over a seed whose hands Aqua's tools need are installed.
         Cyfr.Test.SeedBundle.lay!(~w(files http))
         :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
 
         :ok =
-          Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+          Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
 
         {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-        {:ok, _} = Compendium.AgentIndex.sync(ctx)
+        {:ok, _} = Aqua.Files.Index.sync(ctx)
         {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
         fake = backends!()
@@ -4309,8 +4273,7 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # Aqua answers with the brain, model and options of the crew member it
-    # runs on: the crew's grant does not follow that member, so choosing
-    # one asks nothing and grants nothing.
+    # runs on: choosing one asks nothing and grants nothing.
     test "choosing the crew member Aqua runs on asks nothing",
          %{conn: conn, ctx: ctx} do
       publish_brain!(ctx, "openai", %{})
@@ -4490,7 +4453,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok =
         Arca.put(
           Sanctum.Context.actor(ctx),
-          Compendium.AquaPath.agent_file("explorer"),
+          Aqua.Files.Path.agent_file("explorer"),
           "---\ntitle: Explorer\n---\n\nYou are the explorer.\n"
         )
 
@@ -4501,7 +4464,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                "#aqua-refused-explorer[data-test=crew-refused]",
-               Compendium.AquaAgent.prompt_refused("explorer")
+               Aqua.Files.Agent.prompt_refused("explorer")
              )
 
       refute has_element?(view, "#aqua-card-explorer")
@@ -4570,7 +4533,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok =
         Arca.put(
           Sanctum.Context.actor(ctx),
-          Compendium.AquaPath.soul_file(),
+          Aqua.Files.Path.soul_file(),
           "---\ntitle: Aqua\ntool_policy:\n  files.read: auto\n---\n\nsoul\n"
         )
 
@@ -4594,7 +4557,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok =
         Arca.put(
           Sanctum.Context.actor(ctx),
-          Compendium.AquaPath.soul_file(),
+          Aqua.Files.Path.soul_file(),
           "---\ntitle: Aqua\ntools:\n  - storage.*\n  - files.read\n---\n\nsoul\n"
         )
 
@@ -5865,190 +5828,46 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Aqua on a ready brain, its grant given: a switch moves what Aqua may
-    # use past it, so the block says once that it is to give again, as
-    # the next turn's start refuses until it is.
-    test "a switch puts what Aqua may use past its grant, said once at the top of the block",
+    # Aqua stands on no grant of its own. On a ready brain, what Aqua may
+    # use draws no grant line and no Grant for Aqua, and a switch moved off
+    # and on again says on, nothing of a grant; a model key's Add key
+    # still opens that brain's own grant.
+    test "the page draws no grant for Aqua, and a model key's Add key still opens its grant",
          %{conn: conn, ctx: ctx} do
       soul_on_open!(ctx)
 
-      {view, _html} = mount_athanor(conn, "/aqua")
-      refute has_element?(view, ~s([data-test="aqua-grant"]))
-
-      view |> element("#aqua-group-search-switch") |> render_click()
-
-      settled(
-        fn ->
-          has_element?(
-            view,
-            ~s(#aqua-may-use [data-test="aqua-grant"][data-state="consent_stale"]),
-            "What Aqua and its crew members may use changed since you granted it."
-          )
-        end,
-        "the grant asked again"
-      )
-
-      assert has_element?(view, "#aqua-may-use button[phx-click=open_consent]", "Grant again")
-      assert length(texts(view, ~s([data-test="aqua-grant"]))) == 1
-
-      # What holds until then, beside it, held in view as the block scrolls.
-      assert has_element?(
-               view,
-               ~s(#aqua-may-use [data-test="aqua-grant-held"] [data-test="aqua-grant-meanwhile"]),
-               "Aqua and its crew members take no turn"
-             )
-
-      assert {:ok, :stale} =
-               ctx
-               |> Opus.authority_for(:default, Prima.AgentRef.soul_ref())
-               |> elem(1)
-               |> Aqua.ConsentStatus.classify_refusal()
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # The walk's path. A permission switched off and granted is refused, as
-    # it should be. Switched on again, its switch says it is on and not in
-    # the grant; the grant, opened again, opens its boxes unticked, as the
-    # grant it replaces left them, and marks them not in the grant, with a
-    # line saying that granting as it stands leaves them out. Granted as it
-    # stands, the page names at once what the grant left out and how to add
-    # it; given again with them ticked, the grant gives them back.
-    test "a permission switched off and granted, then on, says it is not granted until it is " <>
-           "ticked and granted",
-         %{conn: conn, ctx: ctx} do
-      soul_on_open!(ctx)
-      before = soul_authority!(ctx)
-      schedule = schedule_actions(before)
-      assert length(schedule) == 7
-      assert Prima.Authority.Transition.tool_granted?(before, "schedule", "create")
+      publish_brain!(ctx, "keyed", %{
+        "api_key" => %{
+          "type" => "api_key:keyed.test",
+          "reason" => "to call the model with your key",
+          "fields" => ["KEYED_API_KEY"],
+          "required" => true,
+          "hosts" => ["api.keyed.example"]
+        }
+      })
 
       {view, _html} = mount_athanor(conn, "/aqua")
       group = "#aqua-group-family-schedule"
 
-      view |> element(group <> "-switch") |> render_click()
-      grant_as_it_opens!(view, ctx, "#aqua-may-use")
-      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "schedule", "create")
-
-      view |> element(group <> "-switch") |> render_click()
-      says_not_granted!(view, group, 7)
-
-      open_grant!(view, "#aqua-may-use")
-      assert Enum.sort(marked(view)) == unticked_on(schedule, "agent:local.aqua")
-
-      assert texts(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"])) == [
-               "7 boxes marked not in your grant are still unticked: Grant as it stands " <>
-                 "leaves them out."
-             ]
-
-      confirm_grant!(view, ctx)
-      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "schedule", "create")
-
-      shown =
-        schedule
-        |> Enum.take(4)
-        |> Enum.map_join(", ", &apply(Aqua, :action_title, String.split(&1, ".", parts: 2)))
-
-      banner = ~s([id="aqua-consent-drift-agent:local.aqua"])
-
       settled(
-        fn ->
-          texts(view, banner <> " p") == [
-            "Your grant for Aqua leaves out 7 actions it asks for (#{shown} and 3 more), " <>
-              "so a call to one is refused. To allow them, press Grant again and tick the " <>
-              "boxes marked not in your grant."
-          ]
-        end,
-        "the banner naming what the grant left out"
+        fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
+        "Aqua ready with no grant of its own"
       )
 
-      refute render(view) =~ "consented to an older"
-      says_not_granted!(view, group, 7)
+      switch_to!(view, group, "Off")
+      switch_to!(view, group, "On")
+      render_async(view, 5_000)
+      settled(fn -> texts(view, group <> "-switch") == ["On"] end, "the switch on")
 
-      open_grant!(view, banner)
-      assert Enum.sort(marked(view)) == unticked_on(schedule, "agent:local.aqua")
-      tick_marked!(view)
-      refute has_element?(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"]))
-      confirm_grant!(view, ctx)
+      refute has_element?(view, "#aqua-may-use button[phx-click=open_consent]")
+      refute has_element?(view, ~s(#aqua-may-use [data-test="aqua-grant-held"]))
+      refute has_element?(view, ~s([data-test="aqua-grant"]))
+      refute render(view) =~ "not in your grant"
+      refute render(view) =~ "not granted"
 
-      assert soul_authority!(ctx).resources == before.resources
-      settled(fn -> not has_element?(view, banner) end, "nothing left out")
-      settled(fn -> texts(view, group <> "-switch") == ["On"] end, "the switch on and granted")
-      refute has_element?(view, group <> ~s( [data-test="aqua-not-granted"]))
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # Files and Storage are hands: their actions run on the files
-    # reagent, whose grant is their folders and actions. Both switches off
-    # (Storage, partly on as Aqua ships, is pressed until it reads off)
-    # take that reagent out of what Aqua uses. Both on again, they say
-    # they are on and not all granted; the grant opens the reagent's
-    # folders and actions unticked and marked; granted as it stands, the
-    # page names the reagent; given again with every mark ticked, the
-    # reagent holds what it held before.
-    test "the Files switches off and granted, then on, name the reagent they run on until " <>
-           "it is ticked and granted",
-         %{conn: conn, ctx: ctx} do
-      soul_on_open!(ctx)
-      before = soul_authority!(ctx)
-      part = files_part!(ctx)
-      storage = part.resources["storage"]
-      assert storage["paths"] != [] and storage["actions"] != []
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      groups = ~w(#aqua-group-family-files #aqua-group-family-storage)
-
-      for group <- groups, do: switch_to!(view, group, "Off")
-      grant_as_it_opens!(view, ctx, "#aqua-may-use")
-      assert files_part_held(ctx) == :none
-
-      for group <- groups, do: switch_to!(view, group, "On")
-      for group <- groups, do: says_part_not_granted!(view, group)
-
-      open_grant!(view, "#aqua-may-use")
-      part_values = storage["paths"] ++ storage["actions"]
-      assert Enum.sort(marked(view)) == unticked_on(part_values, part.node)
-
-      assert texts(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"])) == [
-               "#{length(part_values)} boxes marked not in your grant are still unticked: " <>
-                 "Grant as it stands leaves them out."
-             ]
-
-      confirm_grant!(view, ctx)
-      assert files_part!(ctx).resources["storage"] == %{"paths" => [], "actions" => []}
-      banner = ~s([id="aqua-consent-drift-agent:local.aqua"])
-
-      settled(
-        fn ->
-          texts(view, banner <> " p") == [
-            "Your grant for Aqua leaves out part of what its reagent files asks for, so a " <>
-              "call that needs it is refused. To allow it, press Grant again and tick the " <>
-              "boxes marked not in your grant."
-          ]
-        end,
-        "the banner naming the reagent"
-      )
-
-      for group <- groups, do: says_part_not_granted!(view, group)
-
-      open_grant!(view, banner)
-      tick_marked!(view)
-      confirm_grant!(view, ctx)
-
-      # What the reagent reaches, whole: its folders and actions, and its
-      # limits. Its egress asks no domain and reaches nothing, and the
-      # sheet shows it no egress to tick.
-      again = files_part!(ctx)
-      assert again.resources["storage"] == part.resources["storage"]
-      assert again.limits == part.limits
-      assert again.resources["egress"]["domains"] == []
-      assert soul_authority!(ctx).resources == before.resources
-      settled(fn -> not has_element?(view, banner) end, "nothing left out")
-
-      for group <- groups do
-        settled(fn -> texts(view, group <> "-switch") == ["On"] end, "#{group} on and granted")
-      end
-
+      view |> element(~s(#aqua-key-keyed [data-test="add-key"]), "Add key") |> render_click()
+      assert has_element?(view, ~s(#system-layer-dialog [data-test="grant-needs"]))
+      assert render(view) =~ "to call the model with your key"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -6107,93 +5926,6 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Aqua granted all it asks but Create schedule, beside a local reagent
-    # whose stored manifest is damaged: the status cannot be read whole,
-    # and the banner says so, but what is known of Aqua's own grant still
-    # reaches its switch, which says on and not granted.
-    test "a source that cannot be read leaves Aqua's switch saying what its grant leaves out",
-         %{conn: conn, ctx: ctx} do
-      soul_on_open!(ctx)
-      soul = Prima.AgentRef.soul_ref()
-      tools = soul_authority!(ctx).resources.tools
-      assert "schedule.create" in tools
-
-      grant!(ctx, soul, %{subset: %{soul => %{"tools" => tools -- ["schedule.create"]}}})
-      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "schedule", "create")
-
-      name = "unreadable-#{System.unique_integer([:positive])}"
-
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          Cyfr.Test.Guests.wasm(:reagent),
-          %{name: name, version: "1.0.0"},
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
-      require Ecto.Query
-
-      {1, _} =
-        Ecto.Query.from(c in Arca.Schemas.Entry,
-          where: c.name == ^name and c.athanor_id == ^ctx.athanor_id
-        )
-        |> Arca.Repo.update_all(set: [manifest: "{"])
-
-      # The read reports the damage, whatever else it carries.
-      read = Aqua.stale_consent_refs(ctx)
-      assert {elem(read, 0), elem(read, 1)} == {:error, :corrupt}
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      group = "#aqua-group-family-schedule"
-
-      settled(
-        fn -> has_element?(view, "#aqua-consent-status-unavailable") end,
-        "the status said unread"
-      )
-
-      settled(
-        fn -> texts(view, group <> "-switch") == ["On, not granted"] end,
-        "the switch saying what Aqua's grant leaves out"
-      )
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # Search switched off and granted, then on and granted as the sheet
-    # opens: the provider's own search is left out, and a turn does not ask
-    # the model for it, so the page says it is not used, never that a call
-    # is refused; the sheet names its box Web search, marked.
-    test "Search left out of the grant reads as not used, and its box is named Web search",
-         %{conn: conn, ctx: ctx} do
-      soul_on_open!(ctx)
-      {view, _html} = mount_athanor(conn, "/aqua")
-      search = "#aqua-group-search"
-
-      switch_to!(view, search, "Off")
-      grant_as_it_opens!(view, ctx, "#aqua-may-use")
-      switch_to!(view, search, "On")
-      grant_as_it_opens!(view, ctx, "#aqua-may-use")
-
-      offered = %{"native_search" => "offered"}
-      refute Aqua.Loop.Request.native_search?(offered, soul_authority!(ctx))
-      banner = ~s([id="aqua-consent-drift-agent:local.aqua"])
-
-      settled(
-        fn ->
-          texts(view, banner <> " p") == [
-            "Your grant for Aqua leaves out Search, so Aqua does not use it. To allow it, " <>
-              "press Grant again and tick the box marked not in your grant."
-          ]
-        end,
-        "the banner saying Search is not used"
-      )
-
-      open_grant!(view, banner)
-      assert marked(view) == [{"agent:local.aqua", "native_search", false}]
-      assert has_element?(view, "#system-layer-dialog label.consent-sheet__value", "Web search")
-      Cyfr.Test.Sandbox.end_views()
-    end
-
     # A switch writes only a key this page lists for the athanor, and
     # means what the person chose: a press in a tab that still shows the
     # old state is the same choice, not its undoing.
@@ -6219,146 +5951,6 @@ defmodule PrismWeb.AquaLiveTest do
       other |> element(search) |> render_click()
       assert {:ok, %{"tools" => after_both}} = get_agent(ctx, "aqua")
       assert "native_search" in after_both == not on?
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # Aqua on a ready brain, its grant revoked by its person, as the
-    # profile's revoke records it: the page says it was revoked, in the
-    # sentence a turn refused for it says (`Prima.Refusal`), and offers to
-    # grant it again, never that it was never granted.
-    test "a grant its person revoked is said as revoked, and offered again",
-         %{conn: conn, ctx: ctx} do
-      soul_on_open!(ctx)
-      {:ok, %{profile_id: id}} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-
-      assert {:ok, %{status: "revoked"}} =
-               Sanctum.Providers.Profile.handle(ctx, %{"action" => "revoke", "profile_id" => id})
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      line = ~s(#aqua-may-use [data-test="aqua-grant"][data-state="consent_revoked"])
-
-      settled(
-        fn ->
-          has_element?(
-            view,
-            line,
-            "You revoked your grant of what Aqua and its crew members may use."
-          )
-        end,
-        "the grant said revoked"
-      )
-
-      assert has_element?(view, "#aqua-may-use button[phx-click=open_consent]", "Grant again")
-
-      assert has_element?(
-               view,
-               ~s(#aqua-may-use [data-test="aqua-grant-held"] [data-test="aqua-grant-meanwhile"]),
-               "Aqua and its crew members take no turn"
-             )
-
-      refute render(view) =~ "You have not granted yet"
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # The page tells why no grant stands now, never an older revocation:
-    # a grant its person revoked, given again and then taken by a removal,
-    # and two grants standing under two labels, an ambiguity, each read as
-    # a grant to give, never as one the person revoked.
-    for {scenario, made} <- [
-          {"given again and then removed", :revoked_then_removed!},
-          {"given again under two labels", :revoked_then_two_standing!}
-        ] do
-      test "a grant its person once revoked, #{scenario}, is never said as revoked",
-           %{conn: conn, ctx: ctx} do
-        soul_on_open!(ctx)
-        :ok = apply(Cyfr.Test.AquaTool, unquote(made), [ctx])
-
-        {view, _html} = mount_athanor(conn, "/aqua")
-        line = ~s(#aqua-may-use [data-test="aqua-grant"][data-state="consent_absent"])
-
-        settled(
-          fn ->
-            has_element?(
-              view,
-              line,
-              "You have not granted yet what Aqua and its crew members may use."
-            )
-          end,
-          "the grant said not granted"
-        )
-
-        refute render(view) =~ "You revoked"
-        Cyfr.Test.Sandbox.end_views()
-      end
-    end
-
-    # Why a revoked grant is absent read from a record the store cannot
-    # answer: the page says the grant cannot be read, never that it was
-    # not granted.
-    test "a revoked grant whose record cannot be read is said as unreadable",
-         %{conn: conn, ctx: ctx} do
-      soul_on_open!(ctx)
-      :ok = Cyfr.Test.AquaTool.revoked_then_unreadable!(ctx)
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      line = ~s(#aqua-may-use [data-test="aqua-grant"][data-state="consent_unavailable"])
-
-      settled(
-        fn ->
-          has_element?(
-            view,
-            line,
-            "A consent this model runs under cannot be read right now — try again."
-          )
-        end,
-        "the grant said unreadable"
-      )
-
-      refute render(view) =~ "You have not granted yet"
-      refute render(view) =~ "You revoked"
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # A grant given while a server did not expose a listed tool still
-    # loads once the server exposes it, and the next turn's start refuses
-    # for it: the block says so, from the start's own comparison.
-    test "a server exposing more than its grant covers asks for the grant again on the page",
-         %{conn: conn, ctx: ctx} do
-      soul_on_open!(ctx)
-      offering_server!(ctx, "gh", ["search"], config: %{"tool_patterns" => ["other"]})
-
-      {:ok, _} =
-        Cyfr.Test.AquaTool.call(ctx, %{
-          "action" => "update",
-          "name" => "aqua",
-          "tools_add" => ["gh:search"]
-        })
-
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
-      grant!(ctx, Prima.AgentRef.soul_ref(), %{selections: []})
-      line = ~s(#aqua-may-use [data-test="aqua-grant"][data-state="consent_stale"])
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      settled(fn -> has_element?(view, "#aqua-group-server-gh[data-state=answered]") end, "gh")
-      render_async(view, 5_000)
-      refute has_element?(view, line)
-      Cyfr.Test.Sandbox.end_views()
-
-      {:ok, _} =
-        Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "gh", %{
-          config_json: Jason.encode!(%{"tool_patterns" => ["other", "search"]})
-        })
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-
-      settled(
-        fn ->
-          render_async(view, 5_000)
-          has_element?(view, line, "changed since you granted it")
-        end,
-        "the grant asked again"
-      )
-
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -6721,15 +6313,14 @@ defmodule PrismWeb.AquaLiveTest do
   defp shipped_and_granted!(ctx) do
     Cyfr.Test.SeedBundle.lay!(~w(files http))
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
-    :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+    :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
   end
 
   # Aqua as it ships, seated on a crew member of its own on the brain
-  # `openai`, with its one model, which needs nothing of the person, and the
-  # crew's grant given.
+  # `openai`, with its one model, which needs nothing of the person.
   defp soul_on_open!(ctx) do
     shipped_and_granted!(ctx)
     open_brain!(ctx)
@@ -6745,8 +6336,6 @@ defmodule PrismWeb.AquaLiveTest do
 
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => "brain"})
-
-    grant!(ctx, Prima.AgentRef.soul_ref(), %{})
   end
 
   # A section re-reads itself on a message the write sends after it
@@ -6928,8 +6517,7 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   # The person's post to `member`, in its own thread off a room, answered
-  # on the brain `openai`, a worker playing the brain's answer, under the
-  # crew's grant as the fill mints it.
+  # on the brain `openai`, a worker playing the brain's answer.
   # Aqua's request of the member of `thread` in `room`, as `crew.ask`
   # writes it, delivered into that thread: the member's turn there.
   defp handed!(ctx, room, thread, task) do
@@ -6967,11 +6555,10 @@ defmodule PrismWeb.AquaLiveTest do
     ref = "r:local.openai"
     Cyfr.Test.SeedBundle.lay!(~w(files http))
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
-    :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
+    :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
-    grant!(ctx, Prima.AgentRef.soul_ref(), %{})
     Cyfr.Test.ScriptedWorker.fresh_limits!(ctx, [ref])
 
     start_supervised!(
@@ -7278,36 +6865,6 @@ defmodule PrismWeb.AquaLiveTest do
     :ok
   end
 
-  # The authority a turn of Aqua's would pin now.
-  defp soul_authority!(ctx) do
-    {:ok, authority} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-    authority
-  end
-
-  defp schedule_actions(authority),
-    do: Enum.filter(authority.resources.tools, &String.starts_with?(&1, "schedule."))
-
-  # A group's switch and its line once the judgement read the grant: on,
-  # and not in the grant, with the way to grant it; `count` of its entries
-  # so, nil for any.
-  defp says_not_granted!(view, group, count) do
-    settled(
-      fn -> texts(view, group <> "-switch") in [["On, not granted"], ["Some, not granted"]] end,
-      "the switch on and not granted"
-    )
-
-    [line] = texts(view, group <> ~s( [data-test="aqua-not-granted"]))
-
-    if count,
-      do:
-        assert(
-          line ==
-            "#{count} switched on are not in your grant: to allow them, press Grant again " <>
-              "and tick the boxes marked not in your grant."
-        ),
-      else: assert(line =~ "switched on are not in your grant: to allow them, press Grant again")
-  end
-
   # A group's switch pressed until it reads `words` ("Off" or "On"), as a
   # person presses it, at most twice: "Some" goes on first.
   defp switch_to!(view, group, words, presses \\ 2) do
@@ -7326,21 +6883,6 @@ defmodule PrismWeb.AquaLiveTest do
     end
   end
 
-  # A group's switch and its line once the judgement read the grant: on,
-  # and the reagent its entries run on not all granted, with the way to
-  # grant it.
-  defp says_part_not_granted!(view, group) do
-    settled(
-      fn -> texts(view, group <> "-switch") == ["On, not all granted"] end,
-      "#{group} on and not all granted"
-    )
-
-    assert texts(view, group <> ~s( [data-test="aqua-not-granted"])) == [
-             "Your grant leaves out part of what these run on, the reagent files: to allow " <>
-               "it, press Grant again and tick the boxes marked not in your grant."
-           ]
-  end
-
   # The grant, opened by the Grant again inside `where` (the block's grant
   # line or the page's banner).
   defp open_grant!(view, where) do
@@ -7349,36 +6891,6 @@ defmodule PrismWeb.AquaLiveTest do
     view |> element(again, "Grant again") |> render_click()
     assert has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
   end
-
-  # Grant pressed on the open sheet, as it stands: the grant lands as a new
-  # revision of Aqua's one profile.
-  defp confirm_grant!(view, ctx) do
-    [{_profile, %{revision: was}, _refs}] = aqua_grant!(Sanctum.Context.actor(ctx))
-    view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
-
-    settled(
-      fn ->
-        match?(
-          [{_profile, %{revision: now}, _refs}] when now == was + 1,
-          aqua_grant!(Sanctum.Context.actor(ctx))
-        )
-      end,
-      "the grant given"
-    )
-
-    settled(
-      fn -> not has_element?(view, ~s(#system-layer-dialog [data-kind="grant"])) end,
-      "the sheet closed"
-    )
-  end
-
-  defp grant_as_it_opens!(view, ctx, where) do
-    open_grant!(view, where)
-    confirm_grant!(view, ctx)
-  end
-
-  # Each of `values` on `node` as `marked/1` reads it unticked, sorted.
-  defp unticked_on(values, node), do: values |> Enum.map(&{node, &1, false}) |> Enum.sort()
 
   # Each value the open sheet marks not in the grant, by its node, with
   # whether its box is ticked, in the sheet's order.
@@ -7433,43 +6945,6 @@ defmodule PrismWeb.AquaLiveTest do
           []
       end
     end)
-  end
-
-  # What Aqua's grant holds for the files reagent, the part the Files and
-  # Storage actions run on: its resources and limits, or :none once the
-  # grant no longer reaches it.
-  defp files_part_held(ctx) do
-    [{_profile, head, _refs}] = aqua_grant!(Sanctum.Context.actor(ctx))
-    %{"nodes" => nodes} = Jason.decode!(head.resolved_policy)
-    soul = Prima.AgentRef.soul_ref()
-
-    case Enum.filter(Map.keys(nodes), &String.starts_with?(&1, "r:local.files")) do
-      [] ->
-        :none
-
-      [node] ->
-        %{
-          node: node,
-          resources: Sanctum.Consent.BlobBuilder.node_resources(nodes, soul, node),
-          limits: nodes[node]["limits"]
-        }
-    end
-  end
-
-  defp files_part!(ctx) do
-    %{} = held = files_part_held(ctx)
-    held
-  end
-
-  # Aqua's grant as it is stored: each of its profiles with the head
-  # consent it holds, whole.
-  defp aqua_grant!(actor) do
-    {:ok, profiles} = Arca.ConsentStorage.profiles(actor, Prima.AgentRef.soul_ref())
-
-    for profile <- profiles do
-      {:ok, head, refs} = Arca.ConsentStorage.get_head(actor, profile.id)
-      {profile, head, refs}
-    end
   end
 
   defp listed(id, {:refused, sentence}, _row),

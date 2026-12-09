@@ -20,7 +20,7 @@ defmodule PrismWeb.FileController do
 
   `GET /a/:athanor/scrolls/download/:pack` is one pack as the archive it
   would be brought in by, a `.tar.gz` without CYFR's record of it
-  (`Compendium.download_pack/2`), under the same session and focus.
+  (`Aqua.download_pack/2`), under the same session and focus.
   """
 
   use PrismWeb, :controller
@@ -79,7 +79,7 @@ defmodule PrismWeb.FileController do
   end
 
   defp packed(ctx, pack) do
-    case Compendium.download_pack(ctx, pack) do
+    case Aqua.download_pack(ctx, pack) do
       {:ok, archive} -> {:ok, archive}
       {:error, _} -> :not_found
     end

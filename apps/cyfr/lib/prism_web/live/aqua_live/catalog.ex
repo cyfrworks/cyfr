@@ -264,7 +264,7 @@ defmodule PrismWeb.AquaLive.Catalog do
   defp why(server, remote, reasons) do
     key = "#{server}:#{remote}"
 
-    case Compendium.agent_tools_check([key]) do
+    case Aqua.agent_tools_check([key]) do
       :ok -> reasons[key]
       {:error, _not_a_key} -> :unlistable
     end

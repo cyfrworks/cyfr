@@ -38,16 +38,14 @@ defmodule PrismWeb.TopbarLive do
   |-------------|------------------------|-------------------------|
   | Health      | system/status          | (loaded on mount)       |
   | Activity    | mcp_log/list           | bus:requests + tinctures + schedule_runs + feed_runs |
-  | Executions  | execution/list         | bus:executions + threads |
+  | Executions  | execution/list         | bus:executions        |
   | Rate        | mcp_log/stats          | bus:requests          |
   | Schedules   | schedule/list          | bus:schedule_runs     |
   | Builds      | telemetry-only         | bus:builds            |
   | Tinctures   | telemetry-only         | bus:tinctures         |
   | User        | the session            |                         |
 
-  A turn's root announces no execution, so Executions is read again when
-  the person's list of threads (`Cyfr.Bus.threads/2`) tells a post or a
-  turn's end. Builds and Tinctures hide entirely when there's nothing to show,
+  Builds and Tinctures hide entirely when there's nothing to show,
   so the bar stays compact in normal operation. `lite` shows none of them.
   """
 
@@ -133,8 +131,6 @@ defmodule PrismWeb.TopbarLive do
         ] do
       Bus.subscribe(actor, topic)
     end
-
-    if is_binary(ctx.user_id), do: Bus.subscribe(actor, Bus.threads(actor, ctx.user_id))
   end
 
   # How many people wait at the door — an operator's number, nobody else's.
@@ -195,10 +191,6 @@ defmodule PrismWeb.TopbarLive do
   def handle_info(%Bus.Tinctures{}, socket), do: {:noreply, socket}
 
   def handle_info(%Bus.Execution{}, socket) do
-    {:noreply, refresh(socket, [:executions])}
-  end
-
-  def handle_info(%Bus.ThreadListed{}, socket) do
     {:noreply, refresh(socket, [:executions])}
   end
 

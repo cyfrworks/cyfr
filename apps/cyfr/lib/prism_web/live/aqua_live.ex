@@ -8,7 +8,7 @@ defmodule PrismWeb.AquaLive do
   crew runs under too and the crew member whose brain it runs on, a crew
   member with a brain, what it is good at and what to avoid, and no
   prompt — the athanor's own
-  (`Compendium.AquaTemplate` seeds the soul), edited by its
+  (`Aqua.Files.Template` seeds the soul), edited by its
   person through the `aqua` tool — beside the page the soul reads first
   (`about-you`, pinned through the `notes` tool), the notes kept here, and the scrolls it can
   read on demand. Every write from this page goes through the tool Aqua
@@ -1131,20 +1131,6 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  # What Aqua's grant leaves out of its list, from the page's one read of
-  # its consent (`Aqua.stale_consent_refs/1`), for its switches to say.
-  # Another source that could not be read leaves Aqua's own row as read.
-  defp soul_left_out({:ok, rows}), do: soul_gaps(rows)
-  defp soul_left_out({:error, _refused, rows}), do: soul_gaps(rows)
-  defp soul_left_out(_unread), do: %{actions: [], hands: %{}}
-
-  defp soul_gaps(rows) do
-    case Enum.find(rows, &(&1.ref == Prima.AgentRef.soul_ref())) do
-      %{gaps: %{actions: actions, hands: hands}} -> %{actions: actions, hands: hands}
-      nil -> %{actions: [], hands: %{}}
-    end
-  end
-
   # Aqua by the name the page gives it; any other source by its own.
   defp source_name(ref) do
     if ref == Prima.AgentRef.soul_ref(), do: "Aqua", else: short_ref(ref)
@@ -1167,8 +1153,8 @@ defmodule PrismWeb.AquaLive do
   """
   attr :stale_consents, :any, required: true
 
-  # A source that could not be read reads as the whole status unread, as
-  # one always has; the rows read beside it reach Aqua's switches alone.
+  # A source that could not be read reads as the whole status unread, the
+  # rows read beside it with it.
   def consent_status(%{stale_consents: {:error, refused, _read}} = assigns),
     do: consent_status(assign(assigns, :stale_consents, {:error, refused}))
 
@@ -1663,7 +1649,6 @@ defmodule PrismWeb.AquaLive do
           id="aqua-agents"
           context={@context}
           canvases_asked={@canvases_asked}
-          left_out={soul_left_out(@stale_consents)}
           athanor={@athanor}
           provenance={@provenance}
           models_by_provider={@models_by_provider}

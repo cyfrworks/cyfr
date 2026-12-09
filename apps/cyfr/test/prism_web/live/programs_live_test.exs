@@ -793,19 +793,18 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
     require Ecto.Query
-    root = "exe_page_turn_#{System.unique_integer([:positive])}"
 
     {1, _} =
       Arca.Repo.update_all(
         Ecto.Query.from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root, status: "running"]
+        set: [status: "running"]
       )
 
     caller =
       Opus.Programs.turn(Sanctum.Context.enter_guest(me), %{
         "thread_id" => thread.id,
-        "root_execution_id" => root,
-        "parent_execution_id" => root
+        "turn_id" => turn.id,
+        "fence" => turn.fence
       })
 
     assert {:ok, session} =

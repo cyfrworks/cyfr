@@ -7,7 +7,7 @@ defmodule PrismWeb.ThreadPaneLiveTest.UnreadableCrew do
   @moduledoc false
   use Arca.Storage.TestDouble
 
-  @crew Compendium.AquaPath.crew_root()
+  @crew Aqua.Files.Path.crew_root()
 
   def list_typed(_actor, @crew), do: {:error, :eacces}
   def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
@@ -1445,11 +1445,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         turn: %{agent: "aqua", requested_by: here.user_id, origin: :interactive}
       })
 
-    root = "exe_shot_root_#{System.unique_integer([:positive])}"
-
     {1, _} =
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root, status: "running"]
+        set: [status: "running"]
       )
 
     {:ok, turn} = Aqua.Tape.turn(here, turn.id)
@@ -1462,8 +1460,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Aqua.Providers.Thread.handle("thread", Sanctum.Context.enter_guest(here), %{
         "action" => "post",
         "thread_id" => thread.id,
-        "root_execution_id" => root,
-        "parent_execution_id" => root,
+        "turn_id" => turn.id,
+        "fence" => turn.fence,
         "screenshot" => shot
       })
 
@@ -1726,7 +1724,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       athanor_id: thread.athanor_id,
       thread_id: thread.id,
       kind: :turn_paused,
-      data: %{turn_id: "trn_x", reason: :uncertain}
+      data: %{turn_id: "trn_x"}
     })
 
     html = render(pane)
@@ -2027,39 +2025,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  # A person's message refused because what Aqua and its crew members may
-  # use moved past Aqua's grant: the pane asks for Aqua's grant there, and
-  # once it is given offers that message again as a new turn, cutting
-  # nothing.
-  test "Aqua's grant asked for a refused message offers the message again once given",
-       %{conn: conn, user: user, athanor: athanor, thread: thread, here: here} do
-    ctx = connected!(athanor, user)
-    :ok = Cyfr.Test.AquaTool.switch!(ctx, "native_search")
-
-    {_panel, pane} = grant_aqua!(conn, user, thread, line_id!(here, thread, "hello"))
-
-    assert :sys.get_state(pane.pid).socket.assigns.restart_prompt == "hello"
-    assert render(pane) =~ "Granted — send that message again, as a new turn?"
-    assert has_element?(pane, ~s(button[phx-click="restart_send"]))
-    assert restarts_for_consent() == []
-
-    # Given for the list as it stands: a turn's start holds it covered.
-    {:ok, authority} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-    {:ok, %{agent: agent}} = Compendium.agent_snapshot(ctx, "aqua")
-    assert :ok = Aqua.Loop.Turn.consented(ctx, authority, agent.tools, [])
-
-    Cyfr.Test.Sandbox.end_views()
-  end
-
   # Only the person's own line is sent again as theirs, its sender and its
   # author both theirs: a schedule's line, sent as the person's and written
-  # by the server, is offered by no grant the pane asks, Aqua's or a
-  # launch's account's.
+  # by the server, is offered by no grant the pane asks, a launch's
+  # account's.
   test "a schedule's line is offered again by no grant",
-       %{conn: conn, user: user, athanor: athanor, thread: thread, here: here} do
-    ctx = connected!(athanor, user)
-    :ok = Cyfr.Test.AquaTool.switch!(ctx, "native_search")
-
+       %{conn: conn, user: user, thread: thread, here: here} do
     {:ok, fired} =
       Threads.append(Sanctum.Context.actor(here), thread.id, %{
         author: Prima.Author.system(),
@@ -2067,10 +2038,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         content: "read the daily totals",
         payload: %{"schedule" => %{"id" => "sch_daily", "name" => "Daily"}}
       })
-
-    {_panel, pane} = grant_aqua!(conn, user, thread, fired.id)
-    offers_nothing!(pane)
-    Cyfr.Test.Sandbox.end_views()
 
     {_panel, pane} = grant_launch_account!(conn, thread, user, here, fired.id)
     offers_nothing!(pane)
@@ -2081,15 +2048,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # not offered, with words or without: its thread's line says to send it
   # again.
   test "a refused message with files is not offered again, with words or without",
-       %{conn: conn, user: user, athanor: athanor, thread: thread} do
-    ctx = connected!(athanor, user)
-    actor = Sanctum.Context.actor(ctx)
+       %{conn: conn, user: user, thread: thread, here: here} do
+    actor = Sanctum.Context.actor(here)
 
     for text <- ["Describe my attached note.", ""] do
-      :ok = Cyfr.Test.AquaTool.switch!(ctx, "native_search")
       id = Prima.UUID7.generate_id("msg")
       file = %{"filename" => "notes.txt", "bytes" => "hello", "media_type" => "text/plain"}
-      {:ok, refs} = Aqua.Attachments.store(ctx, thread.id, id, [file])
+      {:ok, refs} = Aqua.Attachments.store(here, thread.id, id, [file])
 
       {:ok, row} =
         Threads.append(actor, thread.id, %{
@@ -2101,38 +2066,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         })
 
       assert [_file] = Aqua.Attachments.refs_of(row)
-      {_panel, pane} = grant_aqua!(conn, user, thread, row.id)
+      {_panel, pane} = grant_launch_account!(conn, thread, user, here, row.id)
       offers_nothing!(pane)
       Cyfr.Test.Sandbox.end_views()
     end
-  end
-
-  # Aqua's grant asked for the refused turn whose message is `message_id`,
-  # in the panel's layer, and given there. Answers the panel and the pane
-  # once the pane has heard its grant.
-  defp grant_aqua!(conn, user, thread, message_id) do
-    {panel, pane} = panel_pane(conn, thread)
-    dialog = "#system-layer-panel-dialog"
-
-    send(pane.pid, %Cyfr.Bus.ThreadEvent{
-      athanor_id: thread.athanor_id,
-      thread_id: thread.id,
-      kind: :consent_required,
-      data: %{ref: Prima.AgentRef.soul_ref(), user_id: user.user_id, message_id: message_id}
-    })
-
-    render(pane)
-    render(panel)
-    assert has_element?(panel, ~s(#{dialog} [data-kind="grant"]))
-    panel |> element(~s(#{dialog} button[phx-click="confirm"])) |> render_click()
-
-    Prima.Test.Wait.wait_until(
-      fn -> :sys.get_state(pane.pid).socket.assigns.grant_prompt == nil end,
-      5_000,
-      "the pane to hear its grant"
-    )
-
-    {panel, pane}
   end
 
   # Granted, the pane offers nothing to send again, says the turn ended and
@@ -2281,13 +2218,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       here: here
     } do
       actor = Sanctum.Context.actor(here)
-      crew = Compendium.AquaPath.crew_file("claude")
+      crew = Aqua.Files.Path.crew_file("claude")
 
       claude =
         "---\ntitle: Claude\nbrain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n"
 
       seat =
-        &Arca.put(actor, Compendium.AquaPath.soul_file(), "---\ntitle: Aqua\n#{&1}---\n\nsoul\n")
+        &Arca.put(actor, Aqua.Files.Path.soul_file(), "---\ntitle: Aqua\n#{&1}---\n\nsoul\n")
 
       cases = [
         {fn -> seat.("") end, {:aqua_runs_on, :none, nil}},
@@ -2303,7 +2240,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       for {make, reason} <- cases do
         :ok = make.()
-        {:ok, _} = Compendium.AgentIndex.sync(here)
+        {:ok, _} = Aqua.Files.Index.sync(here)
         pane = empty_pane(conn, athanor)
         refute render(pane) =~ "has no model yet"
 
@@ -2330,12 +2267,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       :ok =
         Arca.put(
           Sanctum.Context.actor(here),
-          Compendium.AquaPath.soul_file(),
+          Aqua.Files.Path.soul_file(),
           "---\ntitle: Aqua\nbrain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n" <>
             "---\n\nsoul\n"
         )
 
-      {:ok, _} = Compendium.AgentIndex.sync(here)
+      {:ok, _} = Aqua.Files.Index.sync(here)
       pane = empty_pane(conn, athanor)
 
       assert has_element?(
@@ -2409,15 +2346,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     # A soul whose brain is a program names its row by name: the pane reads
     # the row of that name, and one that stands as a brain's is never no
-    # model; with no grant for Aqua on this athanor, the grant is what
-    # Aqua then waits on.
-    test "a soul whose brain is a program reads the row of its name standing, then Aqua's grant",
+    # model; Aqua holds no grant of its own, so it is then ready.
+    test "a soul whose brain is a program reads the row of its name standing, and is ready",
          %{conn: conn, athanor: athanor, here: here} do
       actor = Sanctum.Context.actor(here)
 
       :ok = soul_on_program!(actor)
 
-      {:ok, _} = Compendium.AgentIndex.sync(here)
+      {:ok, _} = Aqua.Files.Index.sync(here)
 
       {:ok, _row} =
         Arca.McpServerStorage.insert(actor, %{
@@ -2434,12 +2370,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute render(pane) =~ "has no model yet"
       refute render(pane) =~ @connect
       refute has_element?(pane, ~s([data-test="model-program"]))
-
-      assert has_element?(
-               pane,
-               ~s([data-test="model-consent"]),
-               "You have not granted yet what Aqua and its crew members may use."
-             )
+      refute has_element?(pane, ~s([data-test="model-consent"]))
+      assert render(pane) =~ "anything."
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2453,7 +2385,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       :ok = soul_on_program!(actor)
 
-      {:ok, _} = Compendium.AgentIndex.sync(here)
+      {:ok, _} = Aqua.Files.Index.sync(here)
 
       said = fn ->
         pane = empty_pane(conn, athanor)
@@ -2544,18 +2476,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     :ok =
       Arca.put(
         actor,
-        Compendium.AquaPath.crew_file("claude"),
+        Aqua.Files.Path.crew_file("claude"),
         "---\ntitle: Claude\nbrain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     :ok =
       Arca.put(
         actor,
-        Compendium.AquaPath.soul_file(),
+        Aqua.Files.Path.soul_file(),
         "---\ntitle: Aqua\nmember: claude\n---\n\nsoul\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(here)
+    {:ok, _} = Aqua.Files.Index.sync(here)
     :ok
   end
 
@@ -2565,13 +2497,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     :ok =
       Arca.put(
         actor,
-        Compendium.AquaPath.crew_file("coder"),
+        Aqua.Files.Path.crew_file("coder"),
         "---\ntitle: Coder\nprogram: claude\nmodel: opus\n---\n"
       )
 
     Arca.put(
       actor,
-      Compendium.AquaPath.soul_file(),
+      Aqua.Files.Path.soul_file(),
       "---\ntitle: Aqua\nmember: coder\n---\n\nsoul\n"
     )
   end
@@ -2601,117 +2533,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute render(pane) =~ "has no model yet"
     refute render(pane) =~ @connect
 
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  # Aqua's grant revoked, its brain's own grant standing: the grant is all
-  # Aqua waits on, said as its stale state is, pointing at the Aqua page,
-  # never a model to connect and never ready.
-  test "Aqua without its grant says so, granted on the Aqua page",
-       %{athanor: athanor, user: user, conn: conn} do
-    ctx = connected!(athanor, user)
-    {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, Prima.AgentRef.soul_ref())
-    pane = empty_pane(conn, athanor)
-
-    assert has_element?(
-             pane,
-             ~s([data-test="model-consent"]),
-             "You have not granted yet what Aqua and its crew members may use."
-           )
-
-    assert has_element?(
-             pane,
-             ~s(a[href="#{athanor_path("/aqua", athanor)}"]),
-             "Grant it on your Aqua page."
-           )
-
-    refute render(pane) =~ "anything."
-    refute render(pane) =~ "has no model yet"
-    refute render(pane) =~ @connect
-
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  # Aqua's grant revoked by its person, as the profile's revoke records it:
-  # the empty state says it was revoked, in the sentence a turn refused for
-  # it says (`Prima.Refusal`), and points at the Aqua page to grant it
-  # again, never that it was never granted.
-  test "Aqua whose grant its person revoked says so, granted again on the Aqua page",
-       %{athanor: athanor, user: user, conn: conn} do
-    ctx = connected!(athanor, user)
-    {:ok, %{profile_id: id}} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-
-    assert {:ok, %{status: "revoked"}} =
-             Sanctum.Providers.Profile.handle(ctx, %{"action" => "revoke", "profile_id" => id})
-
-    pane = empty_pane(conn, athanor)
-
-    assert has_element?(
-             pane,
-             ~s([data-test="model-consent"]),
-             "You revoked your grant of what Aqua and its crew members may use."
-           )
-
-    assert has_element?(
-             pane,
-             ~s(a[href="#{athanor_path("/aqua", athanor)}"]),
-             "Grant it again on your Aqua page."
-           )
-
-    refute render(pane) =~ "You have not granted yet"
-    refute render(pane) =~ @connect
-
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  # The empty state tells why no grant stands now, never an older
-  # revocation: a grant its person revoked, given again and then taken by
-  # a removal, and two grants standing under two labels, an ambiguity, each
-  # read as a grant to give, never as one the person revoked.
-  for {scenario, made} <- [
-        {"given again and then removed", :revoked_then_removed!},
-        {"given again under two labels", :revoked_then_two_standing!}
-      ] do
-    test "Aqua whose grant its person once revoked, #{scenario}, is never said as revoked",
-         %{athanor: athanor, user: user, conn: conn} do
-      ctx = connected!(athanor, user)
-      :ok = apply(Cyfr.Test.AquaTool, unquote(made), [ctx])
-      pane = empty_pane(conn, athanor)
-
-      assert has_element?(
-               pane,
-               ~s([data-test="model-consent"]),
-               "You have not granted yet what Aqua and its crew members may use."
-             )
-
-      assert has_element?(
-               pane,
-               ~s(a[href="#{athanor_path("/aqua", athanor)}"]),
-               "Grant it on your Aqua page."
-             )
-
-      refute render(pane) =~ "You revoked"
-      Cyfr.Test.Sandbox.end_views()
-    end
-  end
-
-  # Why a revoked grant is absent read from a record the store cannot
-  # answer: the empty state says the grant cannot be read, never that it
-  # was not granted.
-  test "Aqua whose revoked grant's record cannot be read says it cannot be read",
-       %{athanor: athanor, user: user, conn: conn} do
-    ctx = connected!(athanor, user)
-    :ok = Cyfr.Test.AquaTool.revoked_then_unreadable!(ctx)
-    pane = empty_pane(conn, athanor)
-
-    assert has_element?(
-             pane,
-             ~s([data-test="model-consent"]),
-             "A consent this model runs under cannot be read right now — try again."
-           )
-
-    refute render(pane) =~ "You have not granted yet"
-    refute render(pane) =~ "You revoked"
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -2745,7 +2566,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   @damaged "A consent this model runs under is damaged and cannot be used — " <>
              "revoke the damaged profile and grant it again."
-  @unanswered "A consent this model runs under cannot be read right now — try again."
 
   # What the pane's empty state and the Aqua page's agents panel each say
   # of the athanor's model: `sentence`, with no model to connect and no key
@@ -2757,11 +2577,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute render(pane) =~ "anything."
     refute render(pane) =~ @connect
 
-    # The Aqua page says it where what Aqua may use is granted, with
+    # The Aqua page says it on the card of the member Aqua runs on, with
     # nothing to press there, never reads Aqua ready, and offers no model
     # to connect and no key to add over the consent that exists.
     {panel, _html} = mount_athanor(conn, "/aqua", athanor)
-    assert has_element?(panel, ~s(#aqua-may-use [data-test="aqua-grant"]), sentence)
+    assert has_element?(panel, ~s([data-test="brain-grant"]), sentence)
     refute has_element?(panel, ~s(#aqua-may-use button[phx-click="open_consent"]))
     refute has_element?(panel, ~s(#aqua-header [data-test="aqua-state"]), "Ready")
     refute render(panel) =~ "the model has no key yet"
@@ -2771,27 +2591,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  describe "a connected model whose assistant cannot load its consent" do
+  describe "a connected model whose own consent cannot load" do
     # The soul's model reads ready on its own setup plan; what stands in
-    # the way is the assistant's own load, as a turn makes it. A load
-    # refused for damage, or because the store could not answer, is said
-    # as such by the pane and by the agents panel alike, never as a model
-    # to connect, and a launch is refused for the same reason.
+    # the way is the model's own grant. One refused for damage is said as
+    # such by the pane and by the agents panel alike, never as a model to
+    # connect.
     setup %{athanor: athanor, user: user} do
-      ctx = connected!(athanor, user)
-      soul = Prima.AgentRef.soul_ref()
-      {:ok, %{profile_id: soul_profile}} = Opus.authority_for(ctx, :default, soul)
-      {:ok, ctx: ctx, soul: soul, soul_profile: soul_profile}
-    end
-
-    test "the assistant's own head damaged reads damaged",
-         %{conn: conn, athanor: athanor, ctx: ctx, soul: soul, soul_profile: soul_profile} do
-      :ok = Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, soul_profile, scope: "sideways")
-
-      assert {:error, {:head_corrupt, ^soul_profile}} =
-               Opus.authority_for(ctx, :default, soul)
-
-      model_consent_reads!(conn, athanor, @damaged)
+      {:ok, ctx: connected!(athanor, user)}
     end
 
     test "a damaged second profile row of the model's reagent reads damaged",
@@ -2817,30 +2623,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       # chosen past the damaged row.
       assert {:error, refused} = Opus.authority_for(ctx, :default, "r:local.openai")
       assert {:error, :corrupt} = Aqua.ConsentStatus.classify_refusal(refused)
-
-      model_consent_reads!(conn, athanor, @damaged)
-    end
-
-    @tag :capture_log
-    test "an outage of the assistant's own head reads unanswered",
-         %{conn: conn, athanor: athanor, ctx: ctx, soul: soul, soul_profile: soul_profile} do
-      _handler = Sanctum.Test.ConsentFixtures.head_outage!(ctx, soul_profile)
-
-      assert {:error, {:head_unavailable, ^soul_profile}} =
-               Opus.authority_for(ctx, :default, soul)
-
-      model_consent_reads!(conn, athanor, @unanswered)
-    end
-
-    test "a blob digest mismatch on the assistant's own head reads damaged",
-         %{conn: conn, athanor: athanor, ctx: ctx, soul: soul, soul_profile: soul_profile} do
-      :ok =
-        Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, soul_profile,
-          blob_digest: "sha256:" <> String.duplicate("0", 64)
-        )
-
-      assert {:error, {:head_corrupt, ^soul_profile}} =
-               Opus.authority_for(ctx, :default, soul)
 
       model_consent_reads!(conn, athanor, @damaged)
     end
@@ -3077,12 +2859,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     :ok =
       Arca.put(
         Sanctum.Context.actor(here),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{name}\ndescription: Builds.\n" <>
           "brain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(here)
+    {:ok, _} = Aqua.Files.Index.sync(here)
   end
 
   describe "the archive" do
@@ -3814,8 +3596,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       for name <- ["explorer", "reviewer"], do: member!(here, name)
       {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
       {:ok, reviewer} = Threads.crew_thread(actor, room.id, "reviewer")
-      :ok = Arca.delete(actor, Compendium.AquaPath.crew_file("reviewer"))
-      {:ok, _} = Compendium.AgentIndex.sync(here)
+      :ok = Arca.delete(actor, Aqua.Files.Path.crew_file("reviewer"))
+      {:ok, _} = Aqua.Files.Index.sync(here)
 
       pane = open_pane(conn, athanor, room)
       assert has_element?(pane, ~s([id$="-crew-#{explorer.id}"]), "explorer")
@@ -3873,8 +3655,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       here: here,
       thread: thread
     } do
-      assert :ok = Compendium.Packs.settle(here)
-      {:ok, %{bytes: original}} = Compendium.Packs.manifest(here, "cyfr:planner")
+      assert :ok = Aqua.Files.Packs.settle(here)
+      {:ok, %{bytes: original}} = Aqua.Files.Packs.manifest(here, "cyfr:planner")
 
       row =
         proposed!(here, thread, %{
@@ -3951,7 +3733,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                "Water it weekly.\nTurn it monthly."
 
       assert {:error, {:not_found, "Scroll", "mine:fern-care"}} =
-               Compendium.Providers.Aqua.handle(here, %{
+               Aqua.Providers.Aqua.handle(here, %{
                  "action" => "skill_get",
                  "name" => "mine:fern-care"
                })
@@ -3966,7 +3748,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                 description: "How the fern is kept",
                 content: "Water it weekly.\nTurn it monthly."
               }} =
-               Compendium.Providers.Aqua.handle(here, %{
+               Aqua.Providers.Aqua.handle(here, %{
                  "action" => "skill_get",
                  "name" => "mine:fern-care"
                })
@@ -3994,7 +3776,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                "changed since Aqua proposed this"
 
       assert {:ok, %{description: "How the fern is kept"}} =
-               Compendium.Providers.Aqua.handle(here, %{
+               Aqua.Providers.Aqua.handle(here, %{
                  "action" => "skill_get",
                  "name" => "mine:fern-care"
                })
