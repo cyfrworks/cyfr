@@ -9,10 +9,10 @@ defmodule Arca.Schemas.Execution do
 
   - `id` - Execution ID (exec_<uuid7>)
   - `request_id` - MCP request ID (req_<uuid7>) for cross-entity correlation
-  - `reference` - the run's reference: a reagent's (`r:`), or the turn's
-    agent or tool server's
+  - `reference` - the run's reference: a reagent's (`r:`), or a tool
+    server's
   - `function` - the canonical name of the function a reagent's run calls
-    (`Prima.Call`); nil for a turn or a tool call
+    (`Prima.Call`); nil for a tool call
   - `input_hash` - SHA256 hash of input JSON (for deduplication)
   - `user_id` - User who initiated the execution
   - `reference_digest` - the digest of what the row's reference names: a
@@ -44,10 +44,9 @@ defmodule Arca.Schemas.Execution do
   # starts "running" and ends in exactly one of the terminal three.
   @statuses Prima.ExecutionState.statuses()
   @terminal_statuses Prima.ExecutionState.terminal_statuses()
-  # What a row is: a reagent's run, a host loop's logical turn root, or an
-  # outbound tool call.
-  @turn "turn"
-  @kinds ["reagent", @turn, "tool_call"]
+  # What a row is: a reagent's run or an outbound tool call. A turn is no
+  # execution (`Arca.TurnStorage`).
+  @kinds ["reagent", "tool_call"]
 
   @type t :: %__MODULE__{}
 
@@ -62,9 +61,6 @@ defmodule Arca.Schemas.Execution do
 
   @doc "Every kind an execution row can carry."
   def kinds, do: @kinds
-
-  @doc "The kind of a host loop's logical turn root."
-  def turn, do: @turn
 
   @doc "The classes a failed row's error is kept under (`Prima.Refusal.classes/0`)."
   def error_classes, do: Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
@@ -102,18 +98,19 @@ defmodule Arca.Schemas.Execution do
     # Which consent this execution rooted under: stamped by every root —
     # `run_root/5` and a `run_root_edge/5` tincture ingress alike — and nil
     # for a child row, which walks its parent's authority rather than
-    # rooting one. The row is the SSOT: a caller that needs the turn's
+    # rooting one. The row is the SSOT: a caller that needs the run's
     # authority again — a retry, an audit — reads it here instead of
     # re-deriving a selection that may since have become ambiguous.
     field :profile_id, :string
     # The consent revision the root's authority was loaded at, beside its
     # profile; nil for a child.
     field :consent_id, :string
-    # What the row is: a `reagent`'s run, the logical `turn` root a host
-    # loop holds without a guest, or an outbound `tool_call`. Only a
+    # What the row is: a `reagent`'s run or an outbound `tool_call`. Only a
     # reagent's run names a function.
     field :kind, :string, default: "reagent"
-    # The turn or schedule this execution belongs to.
+    # The turn this run belongs to: written at the admission of a run a
+    # turn starts, copied into every descendant's row at its admission.
+    # The schedule that fired it.
     field :turn_id, :string
     field :schedule_id, :string
     # The attempt that owns the row (`Arca.ExecutionAttempts`): every
@@ -255,7 +252,7 @@ defmodule Arca.Schemas.Execution do
 
   # A reagent's run calls one function, named canonically
   # (`Prima.TinctureWire.function_name?/1`, the grammar `Prima.Call`
-  # reads); a turn root and an outbound tool call call none.
+  # reads); an outbound tool call calls none.
   defp validate_function(changeset) do
     case get_field(changeset, :kind) do
       "reagent" ->
@@ -267,7 +264,7 @@ defmodule Arca.Schemas.Execution do
             else: [function: "is not a canonical function name"]
         end)
 
-      _turn_or_tool_call ->
+      _tool_call ->
         validate_change(changeset, :function, fn :function, _function ->
           [function: "is named only by a reagent's run"]
         end)

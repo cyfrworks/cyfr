@@ -50,25 +50,22 @@ defmodule Arca.TurnTransitionContractTest do
     turn
   end
 
-  defp root!(actor, turn_id, attrs \\ %{}) do
+  # A run with its attempt and reservation: a root reagent execution, the
+  # fixture an execution's own end and admission are shown on.
+  defp run!(actor) do
     budget_id = "bgt_#{System.unique_integer([:positive])}"
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
         Arca.Test.Actor.instance(),
-        Map.merge(
-          %{
-            id: "exec_contract_#{System.unique_integer([:positive])}",
-            reference: "agent:local.aqua",
-            user_id: actor.user_id,
-            athanor_id: actor.athanor_id,
-            kind: "turn",
-            turn_id: turn_id,
-            profile_id: "prof_root",
-            origin: :interactive
-          },
-          attrs
-        ),
+        %{
+          id: "exec_contract_#{System.unique_integer([:positive])}",
+          reference: "r:local.test:1.0.0",
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          function: "api#run",
+          origin: :interactive
+        },
         reservation: %{budget_id: budget_id, cap: 4},
         grant: Arca.Test.Actor.grant(actor.athanor_id),
         verify: &Arca.Test.Actor.admits/1
@@ -77,13 +74,13 @@ defmodule Arca.TurnTransitionContractTest do
     %{execution: execution, attempt: attempt, budget_id: budget_id}
   end
 
-  defp start_attrs(turn, root, extra \\ %{}) do
+  # A start's attrs: the athanor's grant it is admitted under, a check
+  # that admits, and the limit.
+  defp start_attrs(turn, extra \\ %{}) do
     Map.merge(
       %{
-        root_execution_id: root.execution.id,
-        attempt: root.attempt.attempt,
-        budget_id: root.budget_id,
-        profile_id: "prof_root",
+        grant: Arca.Test.Actor.grant(turn.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
         recovery_limit: 3,
         fence: turn.fence
       },
@@ -93,9 +90,8 @@ defmodule Arca.TurnTransitionContractTest do
 
   defp started!(actor, thread) do
     turn = accept!(actor, thread)
-    root = root!(actor, turn.id)
-    {:ok, started} = TurnStorage.start(actor, turn.id, start_attrs(turn, root))
-    {started, root}
+    {:ok, started} = TurnStorage.start(actor, turn.id, start_attrs(turn))
+    started
   end
 
   defp model_step!(actor, turn) do
@@ -143,16 +139,18 @@ defmodule Arca.TurnTransitionContractTest do
         %{events: Enum.map(asks, &{:ask, &1}), position: {:step, step_id}}
       )
 
-  # The turn paused around a launch it handed to a person.
-  defp launch_paused!(actor, turn) do
-    launch = call_step!(actor, turn, %{tool_call_id: "l1", kind: "launch"})
+  # The turn paused on a call whose outcome is unknown, waiting on its
+  # person.
+  defp uncertain_paused!(actor, turn) do
+    call = call_step!(actor, turn, %{tool_call_id: "u1"})
+    {:ok, _} = TurnStorage.dispatch_step(actor, call.id, Map.put(@standing, :fence, turn.fence))
 
-    {:ok, paused} =
-      TurnStorage.pause(actor, turn.id, %{
-        fence: turn.fence,
-        reason: "launch",
-        launch_step_id: launch.id
-      })
+    {:ok, %{turn: paused}} =
+      TurnStorage.pause_uncertain(
+        actor,
+        turn.id,
+        Map.merge(@standing, %{fence: turn.fence, step_id: call.id, generation: 0})
+      )
 
     paused
   end
@@ -168,92 +166,56 @@ defmodule Arca.TurnTransitionContractTest do
   # start
   # ---------------------------------------------------------------------------
 
-  describe "start binds only the turn's own root, attempt and reservation" do
-    test "another turn's root, a root that is not running and a foreign attempt are refused",
+  describe "a start is admitted under the athanor's standing, and stores it" do
+    test "a start without the grant, with another athanor's, or one the check refuses writes nothing",
          %{actor: actor, thread: thread} do
       turn = accept!(actor, thread)
-      other = root!(actor, "trn_someone_else")
 
-      assert {:error, :illegal_transition} =
-               TurnStorage.start(actor, turn.id, start_attrs(turn, other))
+      assert {:error, :missing_grant} =
+               TurnStorage.start(actor, turn.id, Map.delete(start_attrs(turn), :grant))
 
-      root = root!(actor, turn.id)
+      assert {:error, :missing_grant} =
+               TurnStorage.start(actor, turn.id, Map.delete(start_attrs(turn), :verify))
 
-      assert {:error, :illegal_transition} =
+      assert {:error, :missing_grant} =
+               TurnStorage.start(actor, turn.id, start_attrs(turn, %{grant: :stored}))
+
+      foreign = %{Arca.Test.Actor.grant(actor.athanor_id) | athanor_id: "ath_contract_other"}
+
+      assert {:error, :not_standing} =
+               TurnStorage.start(actor, turn.id, start_attrs(turn, %{grant: foreign}))
+
+      assert {:error, :not_standing} =
                TurnStorage.start(
                  actor,
                  turn.id,
-                 start_attrs(turn, root, %{attempt: other.attempt.attempt})
+                 start_attrs(turn, %{verify: fn _grant -> {:error, :not_standing} end})
                )
 
-      assert {:error, :illegal_transition} =
-               TurnStorage.start(actor, turn.id, start_attrs(turn, root, %{budget_id: "bgt_x"}))
-
-      assert {:error, :illegal_transition} =
-               TurnStorage.start(
-                 actor,
-                 turn.id,
-                 start_attrs(turn, root, %{profile_id: "prof_other"})
-               )
-
-      {1, _} =
-        Arca.Repo.update_all(from(e in Execution, where: e.id == ^root.execution.id),
-          set: [status: "completed"]
-        )
-
-      assert {:error, :illegal_transition} =
-               TurnStorage.start(actor, turn.id, start_attrs(turn, root))
-
-      assert %{status: "accepted", root_execution_id: nil, recovery_limit: nil} = row(turn.id)
+      assert %{status: "accepted", athanor_generation: nil, recovery_limit: nil} = row(turn.id)
     end
 
-    test "the root's rows fill what the caller left out, and the limit is required and positive",
+    test "the limit is required and positive, and the start stores the grant's generation",
          %{actor: actor, thread: thread} do
       turn = accept!(actor, thread)
-      root = root!(actor, turn.id)
 
       for limit <- [nil, 0, -1, "3"] do
         assert {:error, :illegal_transition} =
-                 TurnStorage.start(
-                   actor,
-                   turn.id,
-                   start_attrs(turn, root, %{recovery_limit: limit})
-                 )
+                 TurnStorage.start(actor, turn.id, start_attrs(turn, %{recovery_limit: limit}))
       end
 
+      grant = Arca.Test.Actor.grant(actor.athanor_id)
+
       assert {:ok, started} =
-               TurnStorage.start(actor, turn.id, %{
-                 root_execution_id: root.execution.id,
-                 recovery_limit: 2,
-                 fence: turn.fence
-               })
+               TurnStorage.start(actor, turn.id, start_attrs(turn, %{recovery_limit: 2}))
 
-      assert started.attempt == root.attempt.attempt
-      assert started.budget_id == root.budget_id
-      assert started.profile_id == "prof_root"
+      assert started.athanor_generation == grant.generation
       assert started.recovery_limit == 2
-    end
-
-    test "a rootless turn names no attempt and no budget", %{actor: actor, thread: thread} do
-      turn = accept!(actor, thread)
-
-      assert {:error, :illegal_transition} =
-               TurnStorage.start(actor, turn.id, %{
-                 attempt: "att_x",
-                 recovery_limit: 3,
-                 fence: turn.fence
-               })
-
-      assert {:ok, %{status: "running", attempt: nil}} =
-               TurnStorage.start(actor, turn.id, %{
-                 recovery_limit: 3,
-                 fence: turn.fence
-               })
     end
   end
 
   # ---------------------------------------------------------------------------
-  # The root's grant and the lease
+  # The brain's pin
   # ---------------------------------------------------------------------------
 
   describe "a turn's brain is pinned with its start, once" do
@@ -263,13 +225,12 @@ defmodule Arca.TurnTransitionContractTest do
     test "the start writes the brain's pin, and no second start replaces it",
          %{actor: actor, thread: thread} do
       turn = accept!(actor, thread)
-      root = root!(actor, turn.id)
 
       assert {:error, :illegal_transition} =
                TurnStorage.start(
                  actor,
                  turn.id,
-                 start_attrs(turn, root, %{
+                 start_attrs(turn, %{
                    brain_ref: "r:local.openai:2.0.0",
                    brain_profile_id: "prof_brain"
                  })
@@ -281,23 +242,33 @@ defmodule Arca.TurnTransitionContractTest do
         brain_consent_id: "con_one"
       }
 
-      {:ok, started} = TurnStorage.start(actor, turn.id, start_attrs(turn, root, pin))
+      {:ok, started} = TurnStorage.start(actor, turn.id, start_attrs(turn, pin))
       assert Map.take(started, Map.keys(pin)) == pin
 
       other = %{pin | brain_consent_id: "con_two"}
 
       assert {:error, :not_accepted} =
-               TurnStorage.start(actor, turn.id, start_attrs(turn, root, other))
+               TurnStorage.start(actor, turn.id, start_attrs(turn, other))
 
       assert {:ok, %{brain_consent_id: "con_one"}} = TurnStorage.get(actor, turn.id)
     end
   end
 
-  describe "the root's grant is required where the write must stand" do
-    test "a resume, a completion, a takeover and a set-down without a check are refused",
+  describe "the turn's standing is required where the write must stand" do
+    test "a resume, a completion, a takeover, a set-down, a dispatch and a result without a check are refused",
          %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
-      paused = launch_paused!(actor, turn)
+      turn = started!(actor, thread)
+      call = call_step!(actor, turn, %{tool_call_id: "c7"})
+
+      assert {:error, :missing_grant} =
+               TurnStorage.dispatch_step(actor, call.id, %{fence: turn.fence})
+
+      {:ok, _} = TurnStorage.dispatch_step(actor, call.id, Map.put(@standing, :fence, turn.fence))
+
+      assert {:error, :missing_grant} =
+               TurnStorage.close_step(actor, call.id, "ok", %{fence: turn.fence})
+
+      paused = uncertain_paused!(actor, turn)
 
       assert {:error, :missing_grant} = TurnStorage.resume(actor, turn.id, %{fence: paused.fence})
 
@@ -319,7 +290,7 @@ defmodule Arca.TurnTransitionContractTest do
       assert %{status: "running", recovery_attempts: 0} = row(turn.id)
     end
 
-    test "a completion of a rootless turn still names its check; a cancel does not",
+    test "a completion of a turn not started still names its check; a cancel does not",
          %{actor: actor, thread: thread} do
       turn = accept!(actor, thread)
 
@@ -332,8 +303,8 @@ defmodule Arca.TurnTransitionContractTest do
 
     test "the check's refusal writes nothing, and it runs after the turn row is read again",
          %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
-      paused = launch_paused!(actor, turn)
+      turn = started!(actor, thread)
+      paused = uncertain_paused!(actor, turn)
       test = self()
 
       refuse = fn grant ->
@@ -352,23 +323,6 @@ defmodule Arca.TurnTransitionContractTest do
       assert fence == paused.fence
       assert %{status: "paused"} = row(turn.id)
     end
-
-    test "a lease the caller names is not the one written: the database's clock is",
-         %{actor: actor, thread: thread} do
-      {turn, root} = started!(actor, thread)
-      paused = launch_paused!(actor, turn)
-      stale = DateTime.add(DateTime.utc_now(), -3_600, :second)
-
-      assert {:ok, _} =
-               TurnStorage.resume(
-                 actor,
-                 turn.id,
-                 Map.merge(@standing, %{fence: paused.fence, lease_until: stale})
-               )
-
-      lease = ExecutionAttempts.get(actor, root.attempt.attempt).lease_until
-      assert DateTime.compare(lease, DateTime.utc_now()) == :gt
-    end
   end
 
   # ---------------------------------------------------------------------------
@@ -377,7 +331,7 @@ defmodule Arca.TurnTransitionContractTest do
 
   describe "the recovery limit is the turn's stored one" do
     test "a caller's limit never widens a started turn's", %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
+      turn = started!(actor, thread)
       set_turn!(turn.id, recovery_limit: 1)
 
       assert {:ok, taken} =
@@ -402,146 +356,34 @@ defmodule Arca.TurnTransitionContractTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Adoption: a failed root is taken up only after a lapse
+  # takeover: the turn's own standing
   # ---------------------------------------------------------------------------
 
-  describe "a failed root is revived only by a lapse" do
-    test "a root its owner closed failed is not adopted", %{actor: actor, thread: thread} do
-      {turn, root} = started!(actor, thread)
+  describe "a takeover runs under the turn's own standing" do
+    test "a takeover the check refuses takes nothing and spends no recovery",
+         %{actor: actor, thread: thread} do
+      turn = started!(actor, thread)
 
-      {:ok, _} =
-        Arca.Execution.record_end(
-          actor,
-          root.execution.id,
-          "failed",
-          %{completed_at: DateTime.utc_now(), duration_ms: 1},
-          root.attempt.attempt,
-          Arca.Test.Actor.stored()
-        )
+      assert {:error, :not_standing} =
+               TurnStorage.takeover(actor, turn.id, %{
+                 fence: turn.fence,
+                 grant: :stored,
+                 verify: fn _grant -> {:error, :not_standing} end
+               })
 
-      assert {:error, {:execution_not_in, ["running", "paused", "failed"]}} =
-               TurnStorage.takeover(actor, turn.id, Map.put(@standing, :fence, turn.fence))
-
-      assert {:error, {:execution_not_in, _}} =
-               TurnStorage.pause_recovered(
-                 actor,
-                 turn.id,
-                 Map.merge(@standing, %{fence: turn.fence, content: "x"})
-               )
-
-      assert execution(root.execution.id).status == "failed"
       assert %{recovery_attempts: 0, status: "running"} = row(turn.id)
     end
 
-    test "a root a lapse failed is adopted, running again under a successor",
+    test "a takeover of a paused turn runs it again under this server, a recovery spent",
          %{actor: actor, thread: thread} do
-      {turn, root} = started!(actor, thread)
-      lease = ExecutionAttempts.get(actor, root.attempt.attempt).lease_until
-
-      assert {1, _, _, []} =
-               Arca.Execution.mark_failed_if_running(
-                 Arca.Test.Actor.instance(),
-                 root.execution.id,
-                 %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "lapsed"},
-                 Keyword.merge(Arca.Test.Actor.stored(),
-                   attempt: root.attempt.attempt,
-                   lease_until: lease
-                 )
-               )
-
-      assert %{state: "lapsed"} = ExecutionAttempts.get(actor, root.attempt.attempt)
+      turn = started!(actor, thread)
+      paused = uncertain_paused!(actor, turn)
 
       assert {:ok, taken} =
-               TurnStorage.takeover(actor, turn.id, Map.put(@standing, :fence, turn.fence))
+               TurnStorage.takeover(actor, turn.id, Map.put(@standing, :fence, paused.fence))
 
-      assert taken.attempt != root.attempt.attempt
-      assert execution(root.execution.id).status == "running"
-    end
-
-    test "a successor is never opened on an ended execution", %{actor: actor, thread: thread} do
-      {_turn, root} = started!(actor, thread)
-
-      {1, _} =
-        Arca.Repo.update_all(from(e in Execution, where: e.id == ^root.execution.id),
-          set: [status: "completed"]
-        )
-
-      assert {:error, {:execution_not_in, ["running", "paused", "failed"]}} =
-               Arca.Repo.transaction(fn ->
-                 ExecutionAttempts.takeover!(actor, root.execution.id,
-                   boot_id: Arca.Test.SuiteBoot.activation(),
-                   lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
-                   grant: Arca.ExecutionStanding.stored(actor, root.attempt.attempt)
-                 )
-               end)
-
-      assert Arca.Repo.all(
-               from(a in ExecutionAttempt,
-                 where: a.execution_id == ^root.execution.id,
-                 select: a.attempt
-               )
-             ) == [root.attempt.attempt]
-    end
-  end
-
-  # ---------------------------------------------------------------------------
-  # pause
-  # ---------------------------------------------------------------------------
-
-  describe "a pause names a runner's reason and its own launch step" do
-    test "an unknown reason, no reason, a launch without its step and a step that is not a launch are refused",
-         %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
-      tool = call_step!(actor, turn)
-
-      assert {:error, :illegal_transition} =
-               TurnStorage.pause(actor, turn.id, %{fence: turn.fence, reason: "suspended"})
-
-      assert {:error, :illegal_transition} =
-               TurnStorage.pause(actor, turn.id, %{fence: turn.fence, reason: "launch"})
-
-      assert {:error, :illegal_transition} =
-               TurnStorage.pause(actor, turn.id, %{
-                 fence: turn.fence,
-                 reason: "launch",
-                 launch_step_id: tool.id
-               })
-
-      assert {:error, :illegal_transition} =
-               TurnStorage.pause(actor, turn.id, %{fence: turn.fence})
-
-      launch = call_step!(actor, turn, %{tool_call_id: "l1", kind: "launch"})
-
-      assert {:ok, %{status: "paused", paused_reason: "launch", launch_step_id: launch_id}} =
-               TurnStorage.pause(actor, turn.id, %{
-                 fence: turn.fence,
-                 reason: "launch",
-                 launch_step_id: launch.id
-               })
-
-      assert launch_id == launch.id
-    end
-
-    test "a root attempt that is not the running owner refuses the pause",
-         %{actor: actor, thread: thread} do
-      {turn, root} = started!(actor, thread)
-      launch = call_step!(actor, turn, %{tool_call_id: "l1", kind: "launch"})
-
-      {1, _} =
-        Arca.Repo.update_all(
-          from(a in ExecutionAttempt, where: a.attempt == ^root.attempt.attempt),
-          set: [state: "paused"]
-        )
-
-      assert {:error, :attempt_not_owner} =
-               TurnStorage.pause(actor, turn.id, %{
-                 fence: turn.fence,
-                 reason: "launch",
-                 launch_step_id: launch.id
-               })
-
-      assert %{status: "running"} = row(turn.id)
-      assert execution(root.execution.id).status == "running"
+      assert %{status: "running", paused_at: nil, recovery_attempts: 1} = taken
+      assert taken.fence == paused.fence + 1
     end
   end
 
@@ -557,7 +399,7 @@ defmodule Arca.TurnTransitionContractTest do
       assert {:error, :illegal_transition} =
                TurnStorage.put_step(actor, accepted.id, %{kind: "model", fence: accepted.fence})
 
-      {turn, _root} = started!(actor, thread)
+      turn = started!(actor, thread)
 
       assert {:error, :illegal_transition} =
                TurnStorage.put_step(actor, turn.id, %{
@@ -574,17 +416,10 @@ defmodule Arca.TurnTransitionContractTest do
                })
     end
 
-    test "a turn paused around a launch records no step until it runs again",
+    test "a turn paused on an uncertain step records no step until it runs again",
          %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
-      launch = call_step!(actor, turn, %{tool_call_id: "l1", kind: "launch"})
-
-      assert {:ok, %{status: "paused"}} =
-               TurnStorage.pause(actor, turn.id, %{
-                 fence: turn.fence,
-                 reason: "launch",
-                 launch_step_id: launch.id
-               })
+      turn = started!(actor, thread)
+      assert %{status: "paused"} = uncertain_paused!(actor, turn)
 
       steps = Arca.Repo.aggregate(from(s in TurnStep, where: s.turn_id == ^turn.id), :count)
 
@@ -603,12 +438,12 @@ defmodule Arca.TurnTransitionContractTest do
       assert Arca.Repo.aggregate(from(s in TurnStep, where: s.turn_id == ^turn.id), :count) ==
                steps
 
-      assert %{status: "paused", paused_reason: "launch"} = row(turn.id)
+      assert %{status: "paused"} = row(turn.id)
     end
 
     test "a response answers this turn's model step, with a recovery of the vocabulary",
          %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
+      turn = started!(actor, thread)
       model = model_step!(actor, turn)
       tool = call_step!(actor, turn)
 
@@ -627,15 +462,17 @@ defmodule Arca.TurnTransitionContractTest do
 
     test "a step is opened again only when it was dispatched and its row calls a replay",
          %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
+      turn = started!(actor, thread)
       unsafe = call_step!(actor, turn)
       safe = call_step!(actor, turn, %{tool_call_id: "c2", recovery: "replay_safe"})
       next = %{fence: turn.fence, child_execution_id: Prima.UUID7.execution_id()}
 
       assert {:error, :not_dispatched} = TurnStorage.next_generation(actor, safe.id, next)
 
-      {:ok, _} = TurnStorage.dispatch_step(actor, unsafe.id, %{fence: turn.fence})
-      {:ok, _} = TurnStorage.dispatch_step(actor, safe.id, %{fence: turn.fence})
+      {:ok, _} =
+        TurnStorage.dispatch_step(actor, unsafe.id, Map.put(@standing, :fence, turn.fence))
+
+      {:ok, _} = TurnStorage.dispatch_step(actor, safe.id, Map.put(@standing, :fence, turn.fence))
 
       assert {:error, :illegal_transition} = TurnStorage.next_generation(actor, unsafe.id, next)
       assert %{dispatch_state: "dispatched", generation: 0} = step_row(unsafe.id)
@@ -652,7 +489,7 @@ defmodule Arca.TurnTransitionContractTest do
   describe "a turn that is over takes no row or bookkeeping" do
     test "each write is refused :not_open under the fence that still matches",
          %{actor: actor, thread: thread} do
-      {turn, _root} = started!(actor, thread)
+      turn = started!(actor, thread)
       step = call_step!(actor, turn)
 
       {:ok, over} =
@@ -683,38 +520,10 @@ defmodule Arca.TurnTransitionContractTest do
   # Executions
   # ---------------------------------------------------------------------------
 
-  describe "a turn's root ends with its duration" do
-    test "each end writes the time from the root's admission, as any run's end does",
-         %{actor: actor, thread: thread} do
-      for status <- ["completed", "failed", "cancelled"] do
-        {turn, root} = started!(actor, thread)
-        admitted = DateTime.add(DateTime.utc_now(), -19, :second)
-
-        {1, _} =
-          Arca.Repo.update_all(from(e in Execution, where: e.id == ^root.execution.id),
-            set: [started_at: admitted]
-          )
-
-        {:ok, _} =
-          TurnStorage.finish(
-            actor,
-            turn.id,
-            status,
-            Map.put(@standing, :fence, turn.fence)
-          )
-
-        ended = execution(root.execution.id)
-        assert ended.status == status
-        assert ended.duration_ms == DateTime.diff(ended.completed_at, admitted, :millisecond)
-        assert ended.duration_ms >= 19_000
-      end
-    end
-  end
-
   describe "an execution ends on the attempt that owns it, with an outcome its status allows" do
     test "a row with an attempt is not ended on none, and an outcome off its status is refused",
-         %{actor: actor, thread: thread} do
-      {_turn, root} = started!(actor, thread)
+         %{actor: actor} do
+      root = run!(actor)
       now = DateTime.utc_now()
       ended = %{completed_at: now, duration_ms: 1}
       id = root.execution.id
@@ -764,10 +573,9 @@ defmodule Arca.TurnTransitionContractTest do
     end
 
     test "a failure's event is named by how its attempt was retired, never by the caller",
-         %{actor: actor, thread: thread} do
-      {_turn, a} = started!(actor, thread)
-      {:ok, other_thread} = Arca.Test.Days.thread(actor)
-      {_turn, b} = started!(actor, other_thread)
+         %{actor: actor} do
+      a = run!(actor)
+      b = run!(actor)
       fail = %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "gone"}
       lease = ExecutionAttempts.get(actor, a.attempt.attempt).lease_until
 
@@ -829,8 +637,8 @@ defmodule Arca.TurnTransitionContractTest do
 
   describe "admission holds the barriers the row's own columns call for" do
     test "a child that declares no parent attempt is held against the parent's current one",
-         %{actor: actor, thread: thread} do
-      {_turn, root} = started!(actor, thread)
+         %{actor: actor} do
+      root = run!(actor)
 
       child = fn ->
         Arca.Execution.admit(
@@ -891,7 +699,7 @@ defmodule Arca.TurnTransitionContractTest do
     @tag :own_connections
     test "of two takeovers racing on one fence, one lands and one recovery is spent" do
       actor = unboxed_athanor!()
-      {turn, _root} = unboxed(fn -> started!(actor, elem(Arca.Test.Days.thread(actor), 1)) end)
+      turn = unboxed(fn -> started!(actor, elem(Arca.Test.Days.thread(actor), 1)) end)
       attrs = Map.put(@standing, :fence, turn.fence)
 
       results =

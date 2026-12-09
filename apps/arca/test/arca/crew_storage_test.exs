@@ -29,41 +29,18 @@ defmodule Arca.CrewStorageTest do
     {:ok, actor: actor, room: room}
   end
 
-  defp root!(actor, turn_id) do
-    budget_id = "bgt_#{System.unique_integer([:positive])}"
-
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Arca.Test.Actor.instance(),
-        %{
-          id: "exec_root_#{System.unique_integer([:positive])}",
-          reference: "agent:local.planner",
-          user_id: actor.user_id,
-          athanor_id: actor.athanor_id,
-          kind: "turn",
-          turn_id: turn_id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: budget_id, cap: 4},
-        grant: Arca.Test.Actor.grant(actor.athanor_id),
-        verify: &Arca.Test.Actor.admits/1
-      )
-
-    %{execution: execution, attempt: attempt, budget_id: budget_id}
+  # The start of an accepted turn, under its athanor's standing.
+  defp start(actor, turn) do
+    TurnStorage.start(actor, turn.id, %{
+      grant: Arca.Test.Actor.grant(actor.athanor_id),
+      verify: &Arca.Test.Actor.admits/1,
+      recovery_limit: 3,
+      fence: turn.fence
+    })
   end
 
   defp start!(actor, turn) do
-    root = root!(actor, turn.id)
-
-    {:ok, started} =
-      TurnStorage.start(actor, turn.id, %{
-        root_execution_id: root.execution.id,
-        attempt: root.attempt.attempt,
-        budget_id: root.budget_id,
-        recovery_limit: 3,
-        fence: turn.fence
-      })
-
+    {:ok, started} = start(actor, turn)
     started
   end
 
@@ -583,16 +560,7 @@ defmodule Arca.CrewStorageTest do
           set: [retired_at: DateTime.utc_now()]
         )
 
-      root = root!(actor, turn.id)
-
-      assert {:error, :thread_retired} =
-               TurnStorage.start(actor, turn.id, %{
-                 root_execution_id: root.execution.id,
-                 attempt: root.attempt.attempt,
-                 budget_id: root.budget_id,
-                 recovery_limit: 3,
-                 fence: turn.fence
-               })
+      assert {:error, :thread_retired} = start(actor, turn)
 
       assert {:ok, %{active_turn_id: nil}} = Threads.get(actor, child.id)
     end
@@ -608,6 +576,22 @@ defmodule Arca.CrewStorageTest do
         |> delivered!(room, builder, request!(actor, room, "builder", "build"))
         |> then(&start!(actor, &1))
 
+      # A run the working turn started, named by its turn.
+      {:ok, %{execution: run}} =
+        Arca.Execution.admit(
+          Arca.Test.Actor.instance(),
+          %{
+            id: "exec_run_#{System.unique_integer([:positive])}",
+            reference: "r:local.build:1.0.0",
+            user_id: actor.user_id,
+            athanor_id: actor.athanor_id,
+            function: "api#run",
+            turn_id: working.id,
+            origin: :interactive
+          },
+          Arca.Test.Actor.standing(actor.athanor_id)
+        )
+
       assert {:ok, %{cancelled: cancelled}} =
                Threads.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
 
@@ -620,8 +604,8 @@ defmodule Arca.CrewStorageTest do
 
       assert replies(actor) == []
 
-      assert %{status: "cancelled"} =
-               Arca.Repo.get!(Arca.Schemas.Execution, working.root_execution_id)
+      assert %{status: "failed", error_message: "Turn ended", error_class: "cancelled"} =
+               Arca.Repo.get!(Arca.Schemas.Execution, run.id)
     end
   end
 
@@ -671,7 +655,7 @@ defmodule Arca.CrewStorageTest do
       blobs = for thread <- [room, planner], do: Threads.blob_root(thread.id) ++ ["msg", "a.txt"]
       for blob <- blobs, do: :ok = Arca.put(actor, blob, "bytes")
 
-      # The child's running turn ends only under its root's grant: a
+      # The child's running turn ends only under its own standing: a
       # deletion that carries none is refused in its transaction.
       assert {:error, :missing_grant} = Threads.delete(actor, room.id)
       for blob <- blobs, do: assert(Arca.exists?(actor, blob))

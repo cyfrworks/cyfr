@@ -3,8 +3,8 @@
 
 defmodule Arca.Schemas.ExecutionEvent do
   @moduledoc """
-  A lifecycle or step-outcome event of an execution, durable. Owned by the athanor; written by the runner for now and by
-  the loop that will own the turn.
+  A lifecycle or step-outcome event of an execution, durable. Owned by
+  the athanor. A turn writes none: it is no execution.
   """
 
   use Ecto.Schema
@@ -16,7 +16,6 @@ defmodule Arca.Schemas.ExecutionEvent do
   schema "execution_events" do
     field :athanor_id, :string
     field :execution_id, :string
-    field :turn_id, :string
     field :step_id, :string
     field :seq, :integer
     field :type, :string

@@ -11,9 +11,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   a row already blocked and a revoked or terminal row, and a tombstoned
   row where the store has one: the active row moves, the blocked one stays
   blocked, the terminal ones stay as they were. A run open at the backup
-  ends terminal, and no successor takes it up even after its profile is
+  ends terminal, and no runner claims it even after its profile is
   re-consented and the boot runs again, because every standing was raised
-  (`Arca.ExecutionAttempts.takeover/3` under the standing check). A crash
+  (`Arca.ExecutionAttempts.claim/5` under the standing check). A crash
   before the commit, a lost slot or a postcondition that does not hold
   leaves the store and the marker as they were, and the next boot applies
   the transition once. The shared threads, a pair among them and an
@@ -599,7 +599,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   defp marker,
     do: Arca.Repo.one(from(m in Schemas.ServerMeta, where: m.key == "restore_pending"))
 
-  # The standing check a successor's takeover runs under, as the identity
+  # The standing check a runner's claim runs under, as the identity
   # domain asks it (`Sanctum.ExecutionStanding`): the athanor active at
   # the generation the grant names.
   defp standing(actor) do
@@ -612,14 +612,12 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     end
   end
 
-  defp takeover(athanor_id, execution) do
+  defp claim(athanor_id, attempt) do
     actor = Arca.Test.Actor.in_athanor(athanor_id)
 
-    Arca.ExecutionAttempts.takeover(actor, execution,
+    Arca.ExecutionAttempts.claim(actor, attempt, 1, "runner-new",
       grant: :stored,
-      verify: standing(actor),
-      boot_id: "boot-new",
-      lease_until: DateTime.add(now(), 60, :second)
+      verify: standing(actor)
     )
   end
 
@@ -819,7 +817,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     test "no open run resumes, even after its profile is re-consented and the home boots again" do
       fixture = home!()
 
-      # Before the restore, a successor would take the open run up.
+      # Before the restore, a runner would claim the open run.
       marked!()
 
       assert {:ok, _change} =
@@ -831,25 +829,25 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert {:ok, :none} =
                SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
-      # The lapsed rows are the one failure a successor may take up, and
-      # the stamp each carries no longer stands.
-      assert {:error, :not_standing} = takeover(fixture.own.id, fixture.open_execution)
-      assert {:error, :not_standing} = takeover(fixture.bob_own.id, fixture.paused_execution)
+      # The stamp each lapsed attempt carries no longer stands, so the
+      # check refuses its claim.
+      assert {:error, :not_standing} = claim(fixture.own.id, fixture.open_attempt)
+      assert {:error, :not_standing} = claim(fixture.bob_own.id, fixture.paused_attempt)
       assert get(Schemas.Execution, fixture.open_execution).status == "failed"
 
       # No pre-restore attempt is left open for the sweep's scan to cancel.
       assert {:ok, []} = Arca.ExecutionStanding.retired_attempts(server(), nil, 100)
     end
 
-    test "a run admitted after the restore is taken up like any other" do
+    test "a run admitted after the restore is claimed like any other" do
       fixture = home!()
       marked!()
 
       assert {:ok, _change} =
                SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
-      {execution, _attempt} = run!(fixture.own.id, fixture.alice.id, "running", "running")
-      assert {:ok, %{attempt: %{state: "running"}}} = takeover(fixture.own.id, execution)
+      {_execution, attempt} = run!(fixture.own.id, fixture.alice.id, "running", "running")
+      assert :ok = claim(fixture.own.id, attempt)
     end
   end
 
