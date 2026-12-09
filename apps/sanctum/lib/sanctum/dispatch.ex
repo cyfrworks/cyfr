@@ -160,11 +160,10 @@ defmodule Sanctum.Dispatch do
   takes no budget, and every in-chain call is recorded as one admission
   decision, a refusal included, whose parent call is `opts[:lineage]`'s
   `call_id` — the call that admitted the calling execution; a turn's call
-  has none. Each refusal
-  it makes carries `stage: :admission`. Guest-supplied lineage and call
-  keys are discarded before dispatch. No person is asked at the call: an
-  action the chain's grant names runs unattended once the conjunction
-  admits it, an external action included.
+  has none. Each refusal it makes carries `stage: :admission`.
+  Guest-supplied lineage and call keys are discarded before dispatch. No
+  person is asked at the call: an action the chain's grant names runs
+  unattended once the conjunction admits it, an external action included.
 
   The grant is the one the calling execution's attempt stores, found by
   the host-stamped `opts[:lineage]`: its `attempt` must be an open attempt
@@ -175,10 +174,8 @@ defmodule Sanctum.Dispatch do
   when it started must stand (`Arca.TurnStorage.standing?/4`). Absent or
   mismatched lineage, a turn that ended or whose fence moved, or a grant
   whose athanor was archived, admits nothing; nothing in `args` can supply
-  it. The discovery predicates
-  (`Sanctum.Catalog.in_chain_view/1`,
-  `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no
-  call.
+  it. The discovery predicates (`Sanctum.Catalog.in_chain_view/1`,
+  `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no call.
 
   The call charges the root invoke budget inside the transition step and
   releases it when the synchronous dispatch returns.

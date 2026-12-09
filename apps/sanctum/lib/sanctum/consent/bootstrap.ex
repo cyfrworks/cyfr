@@ -237,8 +237,15 @@ defmodule Sanctum.Consent.Bootstrap do
          # reading an unreadable athanor as one the operator vouched
          # nothing for, which would skip every source and report a clean,
          # empty mint.
-         {:ok, shipped} <- Entries.shipped_nodes(ctx, entries) do
+         {:ok, shipped} <- shipped_nodes(ctx, entries) do
       run_entries({ctx, claim}, entries, shipped)
+    end
+  end
+
+  defp shipped_nodes(ctx, entries) do
+    case Entries.shipped_nodes(ctx, entries) do
+      {:ok, shipped} -> {:ok, shipped}
+      {:error, reason} -> {:error, {:entry_facts, reason}}
     end
   end
 
