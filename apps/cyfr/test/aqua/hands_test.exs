@@ -194,6 +194,124 @@ defmodule Aqua.HandsTest do
              %{"ok" => %{"body" => "aGVsbG8="}}
   end
 
+  describe "a thread's playground" do
+    @mine Prima.UUID7.generate_id("thread")
+    @theirs Prima.UUID7.generate_id("thread")
+
+    # The path a files call's reagent call carries, made in `folder`.
+    defp placed(action, args, folder) do
+      {:ok, %{reagent: @files, call: %{"args" => call_args}}} =
+        Hands.child_call("files", action, args, folder)
+
+      call_args[if(action == "search", do: "base-path", else: "path")]
+    end
+
+    test "every files call under data/playground/ is made in the turn's own thread's folder" do
+      page = "data/playground/#{@mine}/index.html"
+
+      assert placed("write", %{"path" => "data/playground/index.html", "content" => "<p>"}, @mine) ==
+               page
+
+      assert placed("read", %{"path" => "data/playground/index.html"}, @mine) == page
+      assert placed("delete", %{"path" => "data/playground/index.html"}, @mine) == page
+
+      assert placed("edit", %{"path" => "data/playground/index.html", "edits" => []}, @mine) ==
+               page
+
+      assert placed("grep", %{"path" => "data/playground", "pattern" => "x"}, @mine) ==
+               "data/playground/#{@mine}"
+
+      for action <- ["list", "tree"],
+          do:
+            assert(
+              placed(action, %{"path" => "data/playground"}, @mine) == "data/playground/#{@mine}"
+            )
+
+      assert placed("search", %{"base_path" => "data/playground", "pattern" => "*"}, @mine) ==
+               "data/playground/#{@mine}"
+
+      # The daily thread's is one folder, whichever day's.
+      assert placed("write", %{"path" => "data/playground/index.html", "content" => ""}, "daily") ==
+               "data/playground/daily/index.html"
+    end
+
+    test "a path naming another thread's folder, or read as storage reads it, stays in this one's" do
+      # Another thread's id names a folder inside this thread's own.
+      assert placed(
+               "write",
+               %{"path" => "data/playground/#{@theirs}/index.html", "content" => ""},
+               @mine
+             ) ==
+               "data/playground/#{@mine}/#{@theirs}/index.html"
+
+      assert placed("read", %{"path" => "data/playground/daily/index.html"}, @mine) ==
+               "data/playground/#{@mine}/daily/index.html"
+
+      # A path already in this thread's folder is not placed again.
+      assert placed("read", %{"path" => "data/playground/#{@mine}/index.html"}, @mine) ==
+               "data/playground/#{@mine}/index.html"
+
+      # Storage drops empty segments, so these are the playground too.
+      for path <- [
+            "/data/playground/#{@theirs}/index.html",
+            "data//playground/#{@theirs}/index.html",
+            "data/playground//#{@theirs}/index.html"
+          ],
+          do:
+            assert(
+              placed("read", %{"path" => path}, @mine) ==
+                "data/playground/#{@mine}/#{@theirs}/index.html",
+              path
+            )
+    end
+
+    test "a way out of the folder is left in the path, for storage to refuse" do
+      # `..` stays inside this thread's folder's path, and storage refuses
+      # any path that holds one, plain or encoded.
+      for path <- [
+            "data/playground/../playground/#{@theirs}/index.html",
+            "data/playground/%2e%2e/playground/#{@theirs}/index.html"
+          ] do
+        placed = placed("write", %{"path" => path, "content" => ""}, @mine)
+        assert String.starts_with?(placed, "data/playground/#{@mine}/")
+        assert {:error, _traversal} = Prima.PathSafety.validate_relative_path(placed)
+      end
+
+      # A path that climbs into the playground from outside it is not under
+      # it, and storage refuses it as it is.
+      outside = "data/x/../playground/#{@theirs}/index.html"
+      assert placed("write", %{"path" => outside, "content" => ""}, @mine) == outside
+      assert {:error, _traversal} = Prima.PathSafety.validate_relative_path(outside)
+
+      # Nothing on a guest's path decodes an escape, so an encoded slash
+      # names a folder of that literal name beside the playground, never a
+      # thread's.
+      encoded = "data/playground%2F#{@theirs}/index.html"
+      assert placed("write", %{"path" => encoded, "content" => ""}, @mine) == encoded
+      assert ["data", "playground%2F" <> _, "index.html"] = String.split(encoded, "/")
+    end
+
+    test "with no thread a call under it is refused, and every other path is as given" do
+      assert {:error, refusal} =
+               Hands.child_call("files", "write", %{"path" => "data/playground/index.html"}, nil)
+
+      assert refusal =~ "data/playground/ is a thread's own"
+      assert {:ok, _} = Hands.child_call("files", "write", %{"path" => "data/notes.md"}, nil)
+
+      for path <- ["data/notes.md", "data/playgrounds/index.html", "data/storage/k.json", "."],
+          do: assert(placed("read", %{"path" => path}, @mine) == path)
+    end
+
+    test "a turn's folder is daily on the daily thread and the thread's id on any other" do
+      assert Hands.playground_folder(%{kind: "daily", id: @mine}) == "daily"
+      assert Hands.playground_folder(%{kind: "workspace", id: @mine}) == @mine
+      assert Hands.playground_folder(%{kind: "crew", id: @theirs}) == @theirs
+      assert Hands.playground_folder(%{kind: "workspace", id: "daily"}) == nil
+      assert Hands.playground_folder(%{kind: "workspace", id: "../x"}) == nil
+      assert Hands.playground_folder(nil) == nil
+    end
+  end
+
   test "request_setup.open builds no child call" do
     assert {:error, _} = Hands.child_call("request_setup", "open", %{})
   end

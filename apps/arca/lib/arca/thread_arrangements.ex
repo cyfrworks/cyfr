@@ -4,7 +4,7 @@
 defmodule Arca.ThreadArrangements do
   @moduledoc """
   A workspace thread's arrangement (`Prima.Layout.validate_thread_arrangement/1`):
-  its tinctures per posture and its browser view's placement, kept in the
+  its tinctures per posture and its two views' placements, kept in the
   thread's own row (`threads.arrangement`) as one canonical JSON document
   that also holds the `revision` it was written at. It goes with the row:
   an archived thread keeps it, and a deleted one takes it along.
@@ -91,7 +91,7 @@ defmodule Arca.ThreadArrangements do
     case from(t in workspace(athanor_id, thread_id), select: {t.arrangement})
          |> Arca.Repo.one() do
       nil -> {:error, :not_found}
-      {nil} -> {:ok, %{arrangement: %{postures: %{}, browser: nil}, revision: 0}}
+      {nil} -> {:ok, %{arrangement: %{postures: %{}, browser: nil, playground: nil}, revision: 0}}
       {bytes} -> decode(bytes)
     end
   end

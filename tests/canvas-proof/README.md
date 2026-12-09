@@ -208,6 +208,7 @@ instrument (below).
 | `request` | `canvas-full`, an app, opened over the daily thread from the shipped canvas's launcher tile and, where it opens as a window on the desk, made full by the window's own Full, asks the person to rename a schedule of theirs (the fixture makes it, paused) from a button the person clicks, three times. Each ask raises the request prompt in the system layer of the shell's page, naming `schedule.update`, the new name and the app that asked, and nothing of it in the app's document, and the app hears the request's id. Refused, the schedule keeps its name and the app hears `refused` `declined`; left undecided, its expiry fires (the fixture sends the shell the message its five-minute timer sends, so the step waits no five minutes), the prompt is withdrawn, the name stays and the app hears `cancelled` `expired`; approved, the schedule is renamed and the app hears `approved`. Each time the prompt goes; the app is closed after |
 | `connection_allowlist` | under the canvas page's `connection-allowlist` header the SDK loads and runs, the page's own stylesheet loads and applies, and the feed stream opens and delivers, in all three browsers |
 | `policy` | ordinary requests and checks on a canvas open, none framed as an escape (below) |
+| `playground` | a workspace thread whose canvas, written with `canvas.write`, declares a playground: no window while the thread has no page; once the page is written (`fixture.exs` `playground`, the probe page `playground.html`, as Aqua writes one) its window opens where the canvas declared (full in the hand) holding one iframe under `sandbox="allow-scripts"` with no bridge attribute, its inline script and style run, and every way out the page tries is refused with nothing reaching `attacker.test` (below); on the desk the window dragged by its title bar is drawn and stored where it was dropped at its own size; a rewrite of the page loads it again in the window |
 | `card_double_click` | `canvas-full`, opened over the daily thread and made full as in `request`, asks for a rename on a button's pointerdown, placed where the request card's Approve is drawn, a point the full app covers and no window does, and the person double-clicks there at gaps of 80, 150, 250 and 400 ms: each time the card opens after the first press and the second click lands on Approve while the card's buttons still hold (they take no press until 500 ms after the card is drawn, `system_layer/state.js`), so the card still asks, the app hears no decision and the schedule keeps its name; the card is then refused by a click once its buttons take presses |
 | `question_double_click` | two questions of one reagent queued for the person (the fixture opens them as a run's asks, with no runner), and the person double-clicks "Always" on the first card, once its buttons take presses, at gaps of 120 and 300 ms, on the Schedules page in a tab of its own, since a question's card is drawn by a page's listening layer and never by the canvas shell's own: each time the first question is allowed, the second question's card takes its place, and the second click, on whatever of that card is under the pointer while its buttons hold, decides nothing: the second question is still open and its card still shows |
 | `disconnect` | the phone's or the PC's socket is cut: the canvas is marked disconnected, still drawn, and its frame is inert; regained, the canvas is live and the shell moves to another thread again |
@@ -217,7 +218,7 @@ instrument (below).
 The steps run in this order in each browser: the first eighteen on the
 daily thread's shipped canvas, the shipped kanban, overview and village
 and the workspace threads' probe and written canvases, then
-`request`, `connection_allowlist`, `policy`,
+`request`, `connection_allowlist`, `policy`, `playground`,
 `card_double_click` and `question_double_click`, then the steps on `canvas-broken` (whose validation fails or whose frame
 dies into the fallback), the socket cut and the scheduler's fire.
 
@@ -249,6 +250,11 @@ server sees it; none tries to leave the sandbox.
   disclosure against loopback, and the canvas plan's Appendix A.3
   measurement against a non-loopback address (12 packets from Firefox,
   with the header and without) stands.
+  WebKit also opens a connection for a `preconnect` link hint to a host
+  the page names, which no policy directive, header or sandbox flag
+  governs; it is accepted with the peer connection (F6), and a
+  `dns-prefetch` is unsettled, since the rig sees no lookup a browser makes
+  itself.
 - **No write route.** A canvas credential on the shared invoke route is
   refused `canvas_path_required`; a credential of another open subscribing
   over this canvas's stream connection is refused `frame_path_mismatch`
@@ -258,6 +264,38 @@ server sees it; none tries to leave the sandbox.
   `ref`, posted over the port by the page, is dropped by the bridge: none is
   forwarded, no tincture opens and the frame's `data-dropped` moves (§6 row
   9k).
+
+### `playground`, each check
+
+The playground page holds no SDK and no bridge; each check is a way out a
+page Aqua wrote could try, driven through its own inline script, and what
+reached the network is read at the proxy and the recording endpoint.
+
+- **Served.** Fetched from the harness, the page's
+  `Content-Security-Policy` is exactly `default-src 'none'`, inline script
+  and style alone, `data:` and `blob:` images, fonts and media,
+  `connect-src`, `frame-src`, `object-src`, `base-uri` and `form-action`
+  `'none'`, `frame-ancestors` the shell's origin and `sandbox
+  allow-scripts`; `connection-allowlist: ()` and `nosniff` are present and
+  no `access-control-allow-origin` is.
+- **Inline.** Its inline script runs and its inline style applies, in an
+  opaque origin (`null`).
+- **Refused.** A fetch to `attacker.test` and to the CYFR's own invoke
+  route; a child frame of an address, a `blob:` and a `data:` document,
+  whose script never runs; an image of an address; a form posted to an
+  address, the page staying; a popup; and a navigation of the top window,
+  the shell staying at its address. None reaches `attacker.test`.
+- **A srcdoc frame** loads under the page's policy and sandbox: its inline
+  script runs, and its fetch and its image of `attacker.test` are refused.
+- **The shell ignores it.** Messages shaped as a canvas's `open` and the
+  bridge's handshake, posted to the parent and the top window, arrive at
+  the shell's window and nothing hears them: no port carries them, the
+  shell's bridge records no receipt, the canvas frame drops nothing, no app
+  opens, and the page is handed no port.
+- **Recorded.** A peer connection (no packet in Chromium under the
+  header, asserted; Firefox and WebKit as F6 above), the `dns-prefetch`
+  and `preconnect` hints, and the page navigating its own frame to
+  `attacker.test`, which the shell's `frame-src` governs.
 
 ## Containment shown elsewhere
 

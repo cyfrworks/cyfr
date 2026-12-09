@@ -126,6 +126,12 @@ defmodule Compendium.Providers.Canvas do
                   "of " <>
                   Enum.join(Prima.Manifest.Tincture.card_acts(), ", ") <>
                   "; omit when it sends none"
+            ),
+            Arg.new("playground", :json,
+              description:
+                "write: the canvas block's playground, where the thread's playground window " <>
+                  "first opens over the canvas, {x, y, w, h} in hundredths of a percent; " <>
+                  "omit for no playground window"
             )
           ],
           kind: :write,

@@ -1703,7 +1703,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "a tincture's files are read and streamed from the storage facade under the " <>
           "frame credential's actor, tenant-relative, once the asset server has found " <>
-          "the version and its served type."
+          "the version and its served type; a thread's playground page, its one file, " <>
+          "under the playground credential's."
     },
     %{
       from: "Emissary.Web.FrameAdmission",
@@ -2224,13 +2225,15 @@ defmodule Cyfr.Boundaries do
       mint_asset_credential: 2,
       mint_frame_credential: 5,
       mint_frame_credential: 6,
+      mint_playground_credential: 2,
       mint_validation_credential: 5,
       page_frame: 3,
       renew_frame: 2,
       resume_frame: 2,
       revoke_frame: 2,
       suspend_frame: 2,
-      verify_asset_credential: 3
+      verify_asset_credential: 3,
+      verify_playground_credential: 3
     ],
     # `definition/1`: the one digest a program's confirmation and its
     # grants are both held to, which Emissary's provider compares to decide
@@ -2341,7 +2344,9 @@ defmodule Cyfr.Boundaries do
           "anyone to its files, and the SDK a canvas page loads (`/_c/v1/sdk/`) " <>
           "anyone to it; a private tincture version's files (`/_s/`) and a " <>
           "canvas's page (`/_c/v1/`) admit the asset credential in their path, " <>
-          "verified on every request (`Sanctum.TinctureAuth.verify_asset_credential/2`) " <>
+          "verified on every request (`Sanctum.TinctureAuth.verify_asset_credential/2`), " <>
+          "and a thread's playground page (`/_p/v1/`) its playground credential " <>
+          "(`Sanctum.TinctureAuth.verify_playground_credential/3`), " <>
           "and redacted from the request path by " <>
           "`CyfrWeb.Plugs.ScrubTinctureCredentials`; the page also holds the path's " <>
           "frame id to a standing frame of that credential's person and version " <>

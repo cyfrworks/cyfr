@@ -328,6 +328,9 @@ answer_ask() {
     archive)
       ANSWER="$(console thread/archive "{\"thread\":\"$(asked "$ask" thread)\"}")"
       ;;
+    playground)
+      ANSWER="$(canvas_fixture playground "$TOKEN" "$(asked "$ask" thread)")"
+      ;;
     accept)
       ANSWER="$(accept_fixed "$(asked "$ask" feed)" "$(asked "$ask" data)")"
       ;;

@@ -1318,11 +1318,13 @@ defmodule Arca.ThreadStorage do
   (`Arca.TurnStorage.accept_message/3` for a row naming it) lands before
   the deletion and goes with it, or finds it gone.
 
-  The attachment blobs (`blob_root/1` under the athanor's storage) go
+  The attachment blobs (`blob_root/1` under the athanor's storage) and
+  the thread's playground folder (`Prima.TinctureUrl.playground_file/1`) go
   after the commit, never before the transaction that decides: a refused
   deletion keeps every byte, and a crash or a failed blob delete after the
   commit leaves blobs no row backs, which the retention sweep reclaims
-  (`sweep_orphaned_blobs/1`). Answers the cancelled turns with the steps
+  (`sweep_orphaned_blobs/1`), and the playground folder to the person's
+  files. Answers the cancelled turns with the steps
   their holders' runtime cancels, and the brain sessions it cleared or
   deleted that a program's transcript may back, each owed its removal
   first in the same transaction (`Prima.OutboxRecord.brain_forget/1`), for the caller to
@@ -1772,9 +1774,22 @@ defmodule Arca.ThreadStorage do
     end
   end
 
-  # Typed: `:not_found` counts as deleted (nothing stored).
+  # The thread's blobs, and its playground's folder when its id names one
+  # (`Prima.TinctureUrl.playground_file/1`), each tried.
   defp delete_blobs(actor, thread_id) do
-    case Arca.delete_tree(actor, blob_root(thread_id)) do
+    blobs = delete_folder(actor, blob_root(thread_id))
+
+    page =
+      if Prima.TinctureUrl.playground_thread?(thread_id),
+        do: delete_folder(actor, Enum.drop(Prima.TinctureUrl.playground_file(thread_id), -1)),
+        else: :ok
+
+    if blobs == :ok, do: page, else: blobs
+  end
+
+  # Typed: `:not_found` counts as deleted (nothing stored).
+  defp delete_folder(actor, root) do
+    case Arca.delete_tree(actor, root) do
       :ok -> :ok
       {:error, :not_found} -> :ok
       {:error, reason} -> {:error, {:storage_delete_failed, reason}}

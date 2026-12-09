@@ -50,6 +50,20 @@ defmodule Prism.ArrangementTest do
     layout
   end
 
+  # The document written in its JSON form and read again, as the layout
+  # tool and Arca keep it.
+  defp reread(%Layout{} = layout) do
+    {:ok, layout} = layout |> Layout.to_json() |> Layout.validate()
+    layout
+  end
+
+  defp reread(arrangement) do
+    {:ok, arrangement} =
+      arrangement |> Layout.thread_arrangement_to_json() |> Layout.validate_thread_arrangement()
+
+    arrangement
+  end
+
   defp apps(document, posture \\ "desk"),
     do: get_in(document.postures, [posture, :apps]) || []
 
@@ -261,6 +275,74 @@ defmodule Prism.ArrangementTest do
 
       assert {:error, :not_placed} =
                Arrangement.apply(layout(), "desk", {:move, :browser, @window})
+    end
+  end
+
+  describe "a thread's playground window" do
+    @declared %{x: 6000, y: 500, w: 3500, h: 6000}
+
+    test "stands where the canvas declares until a gesture places it, then where it was put, " <>
+           "on a workspace thread and on the daily thread alike" do
+      {:ok, arrangement} =
+        Layout.validate_thread_arrangement(%{
+          "postures" => %{"desk" => %{"tinctures" => [window(@a, 0)]}}
+        })
+
+      for document <- [arrangement, layout([window(@a, 0)])] do
+        assert document.playground == nil
+
+        assert %{placement: :window, geometry: @declared, minimised: false} =
+                 Arrangement.playground(document, @declared)
+
+        assert {:ok, moved} = Arrangement.apply(document, "desk", {:move, :playground, @window})
+        assert %{placement: :window, geometry: @window, minimised: false} = moved.playground
+        assert Arrangement.playground(moved, @declared) == moved.playground
+        assert moved.postures == document.postures
+
+        resized_to = %{@window | w: 4500, h: 3000}
+
+        assert {:ok, resized} =
+                 Arrangement.apply(moved, "desk", {:resize, :playground, resized_to})
+
+        assert resized.playground.geometry == resized_to
+
+        assert {:ok, minimised} = Arrangement.apply(resized, "desk", {:minimise, :playground})
+        assert %{geometry: ^resized_to, minimised: true} = minimised.playground
+        assert {:ok, restored} = Arrangement.apply(minimised, "desk", {:restore, :playground})
+        assert %{geometry: ^resized_to, minimised: false} = restored.playground
+
+        # Kept: the document written and read again holds where it was put.
+        assert reread(restored) == restored
+      end
+    end
+
+    test "is a window alone, refused in the hand and held to the layout's bounds; " <>
+           "one not placed is not minimised" do
+      for document <- [
+            layout(),
+            elem(Layout.validate_thread_arrangement(%{"postures" => %{}}), 1)
+          ] do
+        for gesture <- [
+              {:tile, :playground, :left, 2000},
+              {:full, :playground},
+              {:close, :playground},
+              {:raise, :playground}
+            ] do
+          assert {:error, :window} = Arrangement.apply(document, "desk", gesture)
+        end
+
+        assert {:error, :hand} =
+                 Arrangement.apply(document, "hand", {:move, :playground, @window})
+
+        assert {:error, {:invalid, _sentence}} =
+                 Arrangement.apply(document, "desk", {:move, :playground, %{@window | w: 10_001}})
+
+        assert {:error, :not_placed} =
+                 Arrangement.apply(document, "desk", {:minimise, :playground})
+
+        assert {:error, :not_placed} =
+                 Arrangement.apply(document, "desk", {:restore, :playground})
+      end
     end
   end
 

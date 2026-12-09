@@ -18,11 +18,15 @@ defmodule Compendium.Tincture.Rules do
   (`check_chrome/2`), its frame's
   sandbox is `allow-scripts` alone (`canvas_sandbox_tokens/0`), and its
   page's one policy, which its workers inherit, is `canvas_page_csp/1`.
+  The page Aqua writes for a thread's playground is sealed tighter still:
+  `playground_page_csp/1` names no address and its sandbox is
+  `allow-scripts` alone (`playground_sandbox_tokens/0`).
 
   The publish check reads this module. Every other reader goes through the
   `Compendium` facade or the data it derives, so no frame's sandbox token
   and no directive of a frame's page policy (its entry CSP and `sandbox`
-  directive, `frame_policy/2`, or a canvas's, `canvas_page_csp/1`) is
+  directive, `frame_policy/2`, a canvas's, `canvas_page_csp/1`, or the
+  playground's, `playground_page_csp/1`) is
   written anywhere else. The console's page policy and the API's and the
   OAuth callback's response policies are their own surfaces', not a
   frame's, and the seam test rosters each by reason.
@@ -106,6 +110,10 @@ defmodule Compendium.Tincture.Rules do
   # A canvas's frame runs its scripts and nothing else, whatever it is
   # granted: it declares no capability.
   @canvas_sandbox ["allow-scripts"]
+
+  # The playground's frame, a page Aqua wrote, runs its scripts and
+  # nothing else: it declares nothing and is granted nothing.
+  @playground_sandbox ["allow-scripts"]
   @sandbox_by_capability %{"pointer_lock" => ["allow-pointer-lock"]}
   # A capability only delegates a browser feature to the frame through its
   # `allow` attribute; whatever permission the browser or the operating
@@ -222,7 +230,10 @@ defmodule Compendium.Tincture.Rules do
          token in @forbidden_sandbox_tokens,
          do: token
        ) ++
-         Enum.filter(@sandbox_always ++ @canvas_sandbox, &(&1 in @forbidden_sandbox_tokens)) do
+         Enum.filter(
+           @sandbox_always ++ @canvas_sandbox ++ @playground_sandbox,
+           &(&1 in @forbidden_sandbox_tokens)
+         ) do
     [] -> :ok
     bad -> raise CompileError, description: "the frame sandbox map emits #{Enum.join(bad, ", ")}"
   end
@@ -247,6 +258,13 @@ defmodule Compendium.Tincture.Rules do
   """
   @spec canvas_sandbox_tokens() :: [String.t()]
   def canvas_sandbox_tokens, do: @canvas_sandbox
+
+  @doc """
+  The playground frame's `sandbox` tokens: `allow-scripts` alone, never
+  with `allow-same-origin`, whatever its canvas declares.
+  """
+  @spec playground_sandbox_tokens() :: [String.t()]
+  def playground_sandbox_tokens, do: @playground_sandbox
 
   @doc """
   The frame's `sandbox` tokens for the capabilities its grant holds:
@@ -482,6 +500,53 @@ defmodule Compendium.Tincture.Rules do
       )
 
   @doc """
+  The playground page's `Content-Security-Policy` header value: the policy
+  of a page Aqua wrote for a thread, which the shell frames over its
+  canvas. With `S` the shell:
+
+      default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';
+      img-src data: blob:; font-src data: blob:; media-src data: blob:;
+      connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';
+      form-action 'none'; frame-ancestors S; sandbox allow-scripts
+
+  The page runs and styles itself inline and names no address at all: no
+  script, style, image, font or media file loads from one, it connects
+  nowhere, and a form or a `<base>` names none. A frame of an address,
+  `blob:` or `data:` is refused; a `srcdoc` frame the page writes loads
+  under this same policy and sandbox, so it reaches no more than the page.
+  No worker starts, since `script-src` admits no URL. The policy carries
+  the playground sandbox (`playground_sandbox_tokens/0`).
+
+  `shell` is an origin (`scheme://host[:port]`); one outside that grammar
+  raises.
+  """
+  @spec playground_page_csp(%{required(:shell) => String.t()}) :: String.t()
+  def playground_page_csp(%{shell: shell}) do
+    unless is_binary(shell) and Regex.match?(@origin, shell),
+      do: raise(ArgumentError, "a CSP origin is scheme://host[:port]")
+
+    [
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+      "img-src data: blob:",
+      "font-src data: blob:",
+      "media-src data: blob:",
+      "connect-src 'none'",
+      "frame-src 'none'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors #{shell}",
+      Enum.join(["sandbox" | @playground_sandbox], " ")
+    ]
+    |> Enum.join("; ")
+  end
+
+  def playground_page_csp(_opts),
+    do: raise(ArgumentError, "a playground policy is derived from the shell's origin")
+
+  @doc """
   A canvas page's `Connection-Allowlist` header value, `(response-origin)`:
   the page may open connections only to the origin that served it. Only
   Chromium reads the header, where it stops a peer connection's traffic
@@ -489,6 +554,14 @@ defmodule Compendium.Tincture.Rules do
   """
   @spec canvas_connection_allowlist() :: String.t()
   def canvas_connection_allowlist, do: "(response-origin)"
+
+  @doc """
+  The playground page's `Connection-Allowlist` header value, `()`: the
+  page may open no connection, not even to the origin that served it.
+  Chromium alone reads the header, as `canvas_connection_allowlist/0` says.
+  """
+  @spec playground_connection_allowlist() :: String.t()
+  def playground_connection_allowlist, do: "()"
 
   @doc "The templates a tincture starts from: vanilla, Vite and React."
   @spec templates() :: [template()]

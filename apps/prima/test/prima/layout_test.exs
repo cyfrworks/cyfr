@@ -43,7 +43,12 @@ defmodule Prima.LayoutTest do
       v = vectors()
 
       assert {:ok,
-              %Layout{version: 4, daily: "t:local.canvas", workspace: "t:local.markets"} = layout} =
+              %Layout{
+                version: 4,
+                daily: "t:local.canvas",
+                workspace: "t:local.markets",
+                playground: %{placement: :window}
+              } = layout} =
                Layout.validate(v["valid"])
 
       assert Layout.to_json(layout) == v["valid"]
@@ -286,6 +291,104 @@ defmodule Prima.LayoutTest do
       assert {:error, {:invalid_layout, _}} = Layout.validate([])
       assert {:error, {:invalid_layout, _}} = Layout.validate(nil)
       assert {:error, {:invalid_layout, _}} = Layout.decode("{")
+    end
+  end
+
+  describe "the playground window" do
+    @playground %{
+      "placement" => "window",
+      "order" => 0,
+      "geometry" => %{"x" => 6000, "y" => 500, "w" => 3500, "h" => 6000},
+      "minimised" => false
+    }
+
+    test "the daily thread's is the layout's own key, read and written back as a view" do
+      {:ok, layout} = Layout.validate(vectors()["valid"])
+
+      assert layout.playground == %{
+               placement: :window,
+               order: 0,
+               geometry: %{x: 6000, y: 500, w: 3500, h: 6000},
+               side: nil,
+               share: nil,
+               minimised: false
+             }
+
+      assert Layout.to_json(layout)["playground"] == @playground
+    end
+
+    # A layout with no playground is the document a CYFR before the key
+    # stored: it reads, writes back without the key and keeps the digest
+    # the fixture held before the key existed, so no stored layout moves.
+    test "a layout with none reads as before, with no new version" do
+      without = Map.delete(vectors()["valid"], "playground")
+      {:ok, layout} = Layout.validate(without)
+
+      assert layout.playground == nil
+      assert Layout.version() == 4
+      assert Layout.to_json(layout) == without
+
+      assert Layout.digest(layout) ==
+               "sha256:f84a4f4ae0988fd632873483b0c00702e325684c47a5f5d72561dd5f947d1def"
+    end
+
+    test "a workspace thread's stands beside its browser view, each kept apart" do
+      browser = %{@playground | "order" => 2, "minimised" => true}
+      json = %{"postures" => %{}, "browser" => browser, "playground" => @playground}
+
+      assert {:ok,
+              %{browser: %{placement: :window, order: 2}, playground: playground} = arrangement} =
+               Layout.validate_thread_arrangement(json)
+
+      assert playground.geometry == %{x: 6000, y: 500, w: 3500, h: 6000}
+      assert Layout.thread_arrangement_to_json(arrangement) == json
+
+      assert {:ok, %{browser: nil, playground: nil} = bare} =
+               Layout.validate_thread_arrangement(%{"postures" => %{}})
+
+      assert Layout.thread_arrangement_to_json(bare) == %{"postures" => %{}}
+
+      for {playground, says} <- [
+            {Map.put(@playground, "tincture", "t:local.vault"), "unknown key(s): \"tincture\""},
+            {"right", "the arrangement's playground must be an object of its placement"},
+            {Map.delete(@playground, "geometry"),
+             "the arrangement's playground placed as a window"}
+          ] do
+        assert {:error, {:invalid_layout, sentence}} =
+                 Layout.validate_thread_arrangement(%{
+                   "postures" => %{},
+                   "playground" => playground
+                 })
+
+        assert sentence =~ says, inspect(playground)
+      end
+    end
+
+    # A view is a window: the shell draws a view only in a window's box, so
+    # a view placed full or as a tile is refused for either key.
+    test "a view placed full or as a tile is refused for either key" do
+      full = %{"placement" => "full", "order" => 0, "minimised" => false}
+
+      tile = %{
+        "placement" => "tile",
+        "order" => 0,
+        "side" => "right",
+        "share" => 5000,
+        "minimised" => false
+      }
+
+      for key <- ["browser", "playground"], {placed, name} <- [{full, "full"}, {tile, "tile"}] do
+        assert {:error, {:invalid_layout, sentence}} =
+                 Layout.validate_thread_arrangement(%{"postures" => %{}, key => placed})
+
+        assert sentence ==
+                 "the arrangement's #{key}: the placement must be window, got \"#{name}\""
+      end
+
+      assert {:error, {:invalid_layout, sentence}} =
+               Layout.validate(Map.put(vectors()["valid"], "playground", full))
+
+      assert sentence == "the layout's playground: the placement must be window, got \"full\""
     end
   end
 end

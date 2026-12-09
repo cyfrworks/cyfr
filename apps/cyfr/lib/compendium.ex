@@ -187,6 +187,20 @@ defmodule Compendium do
   @spec tincture_canvas_sandbox_tokens() :: [String.t()]
   defdelegate tincture_canvas_sandbox_tokens(), to: Rules, as: :canvas_sandbox_tokens
 
+  @doc "The playground page's Content Security Policy (`Compendium.Tincture.Rules.playground_page_csp/1`)."
+  @spec tincture_playground_page_csp(%{required(:shell) => String.t()}) :: String.t()
+  defdelegate tincture_playground_page_csp(opts), to: Rules, as: :playground_page_csp
+
+  @doc "The playground frame's `sandbox` tokens (`Compendium.Tincture.Rules.playground_sandbox_tokens/0`)."
+  @spec tincture_playground_sandbox_tokens() :: [String.t()]
+  defdelegate tincture_playground_sandbox_tokens(), to: Rules, as: :playground_sandbox_tokens
+
+  @doc "The playground page's `Connection-Allowlist` (`Compendium.Tincture.Rules.playground_connection_allowlist/0`)."
+  @spec tincture_playground_connection_allowlist() :: String.t()
+  defdelegate tincture_playground_connection_allowlist(),
+    to: Rules,
+    as: :playground_connection_allowlist
+
   @doc """
   The grant revision a tincture version's frame opens under: the head
   revision of the tincture's one active owner profile, the consent the

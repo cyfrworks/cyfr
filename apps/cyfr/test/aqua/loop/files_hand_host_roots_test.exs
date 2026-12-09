@@ -6,7 +6,9 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
   The assistant cannot rewrite its own definition through the files hand:
   a `files.write` to the soul's file, run end to end from a turn through
   the files reagent and its guest storage door, is refused and leaves the
-  file as it was, while the same hand writes under `data/`.
+  file as it was, while the same hand writes under `data/`. And what it
+  writes under `data/playground/` lands in its own thread's folder there,
+  whatever thread the path names.
 
   The loop, the gate, the files reagent (run on the runtime) and its
   storage door are real; the model is scripted.
@@ -88,6 +90,43 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
     # The positive control: the same hand, run the same way, writes data/.
     assert %{outcome: "ok"} = step_result(ctx, turn, "c2")
     assert {:ok, "control"} = Arca.get(Sanctum.Context.actor(ctx), ["data", "control.md"])
+  end
+
+  test "a page written under data/playground/ lands in the turn's thread's folder, never another's",
+       %{ctx: ctx, thread: thread} do
+    theirs = Prima.UUID7.generate_id("thread")
+    turn = accept!(ctx, thread, "@aqua draw me a page")
+
+    script!([
+      calls([
+        {"c1", "files",
+         %{"action" => "write", "path" => "data/playground/index.html", "content" => "<p>mine"}}
+      ]),
+      calls([
+        {"c2", "files",
+         %{
+           "action" => "write",
+           "path" => "data/playground/#{theirs}/index.html",
+           "content" => "<p>theirs"
+         }}
+      ]),
+      reply("done")
+    ])
+
+    assert :completed = run(ctx, turn)
+    actor = Sanctum.Context.actor(ctx)
+
+    # The daily thread's folder is `daily`, whichever day's thread asked.
+    assert %{outcome: "ok"} = step_result(ctx, turn, "c1")
+    assert {:ok, "<p>mine"} = Arca.get(actor, ~w(data playground daily index.html))
+
+    # A path naming another thread's folder names one inside this thread's.
+    assert %{outcome: "ok"} = step_result(ctx, turn, "c2")
+
+    assert {:ok, "<p>theirs"} =
+             Arca.get(actor, ["data", "playground", "daily", theirs, "index.html"])
+
+    assert {:error, _absent} = Arca.get(actor, ["data", "playground", theirs, "index.html"])
   end
 
   # ---------------------------------------------------------------------------

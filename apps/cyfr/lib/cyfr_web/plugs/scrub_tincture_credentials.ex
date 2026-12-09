@@ -5,16 +5,17 @@ defmodule CyfrWeb.Plugs.ScrubTinctureCredentials do
   @moduledoc """
   Redacts the asset credential a path carries from `conn.request_path`:
   a private tincture's served files' (`/_s/<credential>/…`,
-  `Prima.TinctureUrl`) and a canvas's page's
-  (`/_c/v1/<credential>/<frame id>`, `Prima.TinctureWire`). It redacts by
+  `Prima.TinctureUrl`), a canvas's page's
+  (`/_c/v1/<credential>/<frame id>`, `Prima.TinctureWire`) and a thread's
+  playground page's (`/_p/v1/<credential>`, `Prima.TinctureUrl`). It redacts by
   shape: the segment after the prefix is replaced whatever it holds, so a
   malformed or refused credential is redacted as surely as a live one.
 
   Routing reads `conn.path_info` and the action its path parameters, so
   both still carry the credential; `conn.request_path` is what a log line,
   a request-log row, a telemetry span or a crash report names the request
-  by, and from this plug on it names `/_s/[REDACTED]/…` or
-  `/_c/v1/[REDACTED]/…`. The rewrite is made at once and again before the
+  by, and from this plug on it names `/_s/[REDACTED]/…`,
+  `/_c/v1/[REDACTED]/…` or `/_p/v1/[REDACTED]`. The rewrite is made at once and again before the
   response is sent, so a response the pipeline answers before the action
   — the rate limit's 429 — carries it too.
 
@@ -49,8 +50,9 @@ defmodule CyfrWeb.Plugs.ScrubTinctureCredentials do
     do: %{conn | request_path: redact_path(path)}
 
   @doc """
-  A request path with the segment after the served-file prefix or the
-  canvas page prefix replaced by `[REDACTED]`; any other path unchanged.
+  A request path with the segment after the served-file prefix, the
+  canvas page prefix or the playground prefix replaced by `[REDACTED]`;
+  any other path unchanged.
   """
   @spec redact_path(String.t()) :: String.t()
   def redact_path(path) when is_binary(path) do
@@ -96,7 +98,8 @@ defmodule CyfrWeb.Plugs.ScrubTinctureCredentials do
   defp prefixes do
     [
       [Prima.TinctureUrl.asset_prefix()],
-      String.split(Prima.TinctureWire.page_prefix(), "/", trim: true)
+      String.split(Prima.TinctureWire.page_prefix(), "/", trim: true),
+      String.split(Prima.TinctureUrl.playground_prefix(), "/", trim: true)
     ]
   end
 end

@@ -30,16 +30,21 @@ defmodule Prism.Arrangement do
       restored, and one shown is raised.
 
   A gesture naming `:browser` is made on a workspace thread's browser
-  view (the arrangement's `browser`), which stands as a window above the
-  apps' windows and nowhere else: a move or a resize places it at the
-  geometry, a minimise and a restore hide it and bring it back, and one
-  not placed yet stands where `browser/1` says. Its tile, full, close,
-  open and raise are refused (`:window`), and so is any gesture on it in a
-  document with no browser view, the layout (`:not_placed`).
+  view (the arrangement's `browser`), and one naming `:playground` on a
+  thread's playground window (the `playground` of a workspace thread's
+  arrangement, or of the layout for the daily thread). Each view stands
+  as a window above the apps' windows and nowhere else: a move or a
+  resize places it at the geometry, a minimise and a restore hide it and
+  bring it back. A browser view not placed yet stands where `browser/1`
+  says; a playground not placed yet stands where `playground/2` says,
+  and a minimise or a restore of one the document does not place is
+  `:not_placed`. A view's tile, full, close, open and raise are refused
+  (`:window`), and so is any gesture on the browser view in the layout,
+  which has none (`:not_placed`).
 
   `apply/3` answers the document with the gesture made, or a refusal: an
   app the thread does not place (`:not_placed`), a placement gesture in
-  the hand, where every app is full (`:hand`), a browser view's placement
+  the hand, where every app is full (`:hand`), a view's placement
   other than a window (`:window`), or a document its own grammar refuses
   (`{:invalid, sentence}`) — every bound is `Prima.Layout`'s, so a
   geometry, a share or a side outside it is refused there. A gesture
@@ -58,10 +63,12 @@ defmodule Prism.Arrangement do
   @cascade 300
   @browser_window %{x: 5800, y: 600, w: 4000, h: 6000}
 
-  @typedoc "What a gesture names: an app by its reference, or the browser view."
-  @type target :: Layout.ref() | :browser
+  @views [:browser, :playground]
 
-  @typedoc "A gesture on one app, or on the browser view."
+  @typedoc "What a gesture names: an app by its reference, or a view."
+  @type target :: Layout.ref() | :browser | :playground
+
+  @typedoc "A gesture on one app, or on a view."
   @type t ::
           {:move, target(), Layout.geometry()}
           | {:resize, target(), Layout.geometry() | pos_integer()}
@@ -82,7 +89,7 @@ defmodule Prism.Arrangement do
   @typedoc "Why a gesture was refused."
   @type refusal :: :not_placed | :hand | :window | {:invalid, String.t()}
 
-  @doc "The app, or the browser view, a gesture names."
+  @doc "The app, or the view, a gesture names."
   @spec ref(t()) :: target()
   def ref(gesture), do: elem(gesture, 1)
 
@@ -91,13 +98,15 @@ defmodule Prism.Arrangement do
   The document a refusal leaves is the one given.
   """
   @spec apply(document(), Layout.posture_name(), t()) :: {:ok, document()} | {:error, refusal()}
-  def apply(document, posture, gesture) when elem(gesture, 1) == :browser do
+  def apply(document, posture, gesture) when elem(gesture, 1) in @views do
+    view = elem(gesture, 1)
+
     with :ok <- posture_allows(posture, gesture),
-         %{browser: placed} <- document,
-         {:ok, placed} <- browser_made(placed, gesture) do
-      checked(%{document | browser: placed})
+         {:ok, placed} <- Map.fetch(document, view),
+         {:ok, placed} <- view_made(view, placed, gesture) do
+      checked(Map.put(document, view, placed))
     else
-      %{} -> {:error, :not_placed}
+      :error -> {:error, :not_placed}
       {:error, _refused} = refused -> refused
     end
   end
@@ -141,24 +150,34 @@ defmodule Prism.Arrangement do
   arrangement keeps, or a window at the right of the canvas when it keeps
   none.
   """
-  @spec browser(Layout.thread_arrangement()) :: Layout.browser()
+  @spec browser(Layout.thread_arrangement()) :: Layout.view()
   def browser(%{browser: %{} = placed}), do: placed
-  def browser(%{browser: nil}), do: browser_window(@browser_window, false)
+  def browser(%{browser: nil}), do: view_window(@browser_window, false)
+
+  @doc """
+  Where a thread's playground window stands: the placement its document
+  keeps, or a window at `declared`, the rectangle the thread's canvas
+  declares, when it keeps none.
+  """
+  @spec playground(document(), Layout.geometry()) :: Layout.view()
+  def playground(%{playground: %{} = placed}, _declared), do: placed
+  def playground(%{playground: nil}, declared), do: view_window(declared, false)
 
   # ---- the gestures ----------------------------------------------------------
 
-  # The browser view's placement with a gesture made: a window only.
-  defp browser_made(placed, {kind, :browser, %{} = geometry}) when kind in [:move, :resize],
-    do: {:ok, browser_window(geometry, minimised?(placed))}
+  # A view's placement with a gesture made: a window only.
+  defp view_made(view, placed, {kind, view, %{} = geometry}) when kind in [:move, :resize],
+    do: {:ok, view_window(geometry, minimised?(placed))}
 
-  defp browser_made(placed, {:minimise, :browser}), do: {:ok, browser_shown(placed, true)}
-  defp browser_made(placed, {:restore, :browser}), do: {:ok, browser_shown(placed, false)}
-  defp browser_made(_placed, _gesture), do: {:error, :window}
+  defp view_made(view, placed, {:minimise, view}), do: view_shown(view, placed, true)
+  defp view_made(view, placed, {:restore, view}), do: view_shown(view, placed, false)
+  defp view_made(_view, _placed, _gesture), do: {:error, :window}
 
-  defp browser_shown(nil, minimised), do: browser_window(@browser_window, minimised)
-  defp browser_shown(placed, minimised), do: %{placed | minimised: minimised}
+  defp view_shown(:browser, nil, minimised), do: {:ok, view_window(@browser_window, minimised)}
+  defp view_shown(_view, nil, _minimised), do: {:error, :not_placed}
+  defp view_shown(_view, placed, minimised), do: {:ok, %{placed | minimised: minimised}}
 
-  defp browser_window(geometry, minimised),
+  defp view_window(geometry, minimised),
     do: %{
       placement: :window,
       order: 0,

@@ -100,8 +100,11 @@ defmodule Prima.Manifest.Tincture do
     chrome declaration (`chrome`, read by `Prima.Manifest.Chrome`), what
     it reads of a card's `params` (`params`, a normalized
     `Prima.Canvas.Shape`, read by whoever writes a card for it and held
-    to nothing) and the acts on a card it sends (`acts`, among
-    `card_acts/0`, in the order declared).
+    to nothing), the acts on a card it sends (`acts`, among
+    `card_acts/0`, in the order declared) and where its thread's
+    playground window first stands (`playground`, a rectangle in
+    hundredths of a percent as a layout window's geometry,
+    `Prima.Layout.geometry?/1`), which places a window and grants nothing.
     """
     @type field :: %{required(String.t()) => term()}
     @type prefs :: %{
@@ -114,14 +117,16 @@ defmodule Prima.Manifest.Tincture do
             prefs: prefs(),
             chrome: String.t() | nil,
             params: Prima.Canvas.Shape.t() | nil,
-            acts: [String.t()]
+            acts: [String.t()],
+            playground: Prima.Layout.geometry() | nil
           }
     defstruct data: [],
               feeds: [],
               prefs: %{widgets: %{}, desktop: %{}},
               chrome: nil,
               params: nil,
-              acts: []
+              acts: [],
+              playground: nil
   end
 
   @type t :: %__MODULE__{
@@ -147,7 +152,7 @@ defmodule Prima.Manifest.Tincture do
   @aspect_parts 1..100
   @tiles ~w(left right)
   @stream_keys ~w(name subject)
-  @desktop_keys ~w(data feeds prefs chrome params acts)
+  @desktop_keys ~w(data feeds prefs chrome params acts playground)
   @card_acts ~w(answer.words dismiss change.words change.params)
   @prefs_keys ~w(widgets canvas)
   @widget_keys ~w(fields)
@@ -359,7 +364,8 @@ defmodule Prima.Manifest.Tincture do
   size hint and the subjects left out. A canvas's `data` and `feeds` are
   in it as the streams derived from them, and the `acts` it declares,
   sorted and only when it declares any, under `canvas`; its `params`,
-  `prefs` and `chrome` are not.
+  `prefs`, `chrome` and `playground` are not, so a version that gains or
+  moves its playground is not asked its grant again.
   """
   @spec canonical(t()) :: map()
   def canonical(%__MODULE__{} = declaration) do
@@ -577,7 +583,8 @@ defmodule Prima.Manifest.Tincture do
          {:ok, prefs} <- prefs(Map.get(desktop, "prefs")),
          {:ok, chrome} <- chrome(Map.get(desktop, "chrome")),
          {:ok, params} <- params(Map.get(desktop, "params")),
-         {:ok, acts} <- acts(Map.get(desktop, "acts")) do
+         {:ok, acts} <- acts(Map.get(desktop, "acts")),
+         {:ok, playground} <- playground(Map.get(desktop, "playground")) do
       {:ok,
        %Desktop{
          data: data,
@@ -585,7 +592,8 @@ defmodule Prima.Manifest.Tincture do
          prefs: prefs,
          chrome: chrome,
          params: params,
-         acts: acts
+         acts: acts,
+         playground: playground
        }}
     end
   end
@@ -842,6 +850,24 @@ defmodule Prima.Manifest.Tincture do
   end
 
   defp acts(_other), do: refuse("tincture.canvas.acts must be a list of acts")
+
+  # ---- canvas.playground -----------------------------------------------------
+
+  # Where the thread's playground window first stands, bounded as a layout
+  # window's geometry is: it places a window and nothing more.
+  defp playground(nil), do: {:ok, nil}
+
+  defp playground(rect) do
+    if Prima.Layout.geometry?(rect) do
+      %{"x" => x, "y" => y, "w" => w, "h" => h} = rect
+      {:ok, %{x: x, y: y, w: w, h: h}}
+    else
+      refuse(
+        "tincture.canvas.playground must be exactly x, y, w and h in hundredths of a " <>
+          "percent: x and y whole numbers from 0, w and h from 1, each to 10000"
+      )
+    end
+  end
 
   # ---- helpers ---------------------------------------------------------------
 

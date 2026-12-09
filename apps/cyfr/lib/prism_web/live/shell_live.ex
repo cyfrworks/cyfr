@@ -117,6 +117,22 @@ defmodule PrismWeb.ShellLive do
   arrangement, read again when the shell holds it. A thread whose
   listing names another canvas is let go the same way.
 
+  A thread's playground is the one page Aqua wrote for it
+  (`data/playground/<thread>/index.html`, `Prima.TinctureUrl.playground_file/1`).
+  While the canvas shown declares `playground` and the thread has that
+  page, the canvas layer draws it in a window of its own over the canvas,
+  where the thread's arrangement (the layout, for the daily thread)
+  places it, or else where the canvas declares it, framed from the page's
+  route under a playground credential the shell mints for the thread
+  (`Sanctum.TinctureAuth.mint_playground_credential/2`). The shell reads
+  whether the page stands when it comes to show a thread
+  (`Cyfr.Providers.Files.file/2`) and then follows the athanor's files
+  topic (`Cyfr.Bus.FileListed`): each write of the shown thread's page
+  mints the credential again and reloads the frame, once per write, and
+  its removal, or its folder's, takes the window away. The window takes the
+  browser view's gestures, written to the arrangement as the browser
+  view's are.
+
   The person moves between threads with `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
   each sent as `switch_canvas`, with no wrap at either end; the same keys
@@ -474,7 +490,7 @@ defmodule PrismWeb.ShellLive do
   @max_handshake_title 120
 
   # A workspace thread's arrangement before it is read: nothing placed.
-  @unarranged %{postures: %{}, browser: nil}
+  @unarranged %{postures: %{}, browser: nil, playground: nil}
 
   # A frame credential is renewed this long before its deadline, or at
   # half its life when that life is shorter than twice this; never sooner
@@ -538,6 +554,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:chat_overlay, nil)
       |> assign(:aqua_panel, nil)
       |> assign(:browser_shown, %{})
+      |> assign(:playground_pages, %{})
       |> assign(:shown, nil)
       |> assign(:previous, nil)
       |> assign(:covered, false)
@@ -564,6 +581,7 @@ defmodule PrismWeb.ShellLive do
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, ctx.user_id))
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, ctx.user_id))
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, ctx.user_id))
+            Cyfr.Bus.subscribe(actor, Cyfr.Bus.files(actor))
           end
         end
 
@@ -2200,6 +2218,12 @@ defmodule PrismWeb.ShellLive do
   defp read_gesture(socket, event, %{"frame" => "browser"} = params),
     do: browser_gesture(socket, frame_gesture(event, :browser, params))
 
+  defp read_gesture(socket, "app_restore", %{"ref" => "playground"}),
+    do: playground_gesture(socket, {:ok, {:restore, :playground}})
+
+  defp read_gesture(socket, event, %{"frame" => "playground"} = params),
+    do: playground_gesture(socket, frame_gesture(event, :playground, params))
+
   defp read_gesture(socket, "app_restore", %{"ref" => ref}) do
     subject = Frames.visible_canvas(socket.assigns.frames)
 
@@ -2238,6 +2262,17 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp browser_gesture(_socket, refused), do: refused
+
+  # A gesture on the playground window is made on the thread shown while
+  # the window is drawn for it.
+  defp playground_gesture(socket, {:ok, gesture}) do
+    case playground_window(socket.assigns) do
+      %{thread: subject} -> {:ok, subject, gesture}
+      nil -> {:error, :not_held}
+    end
+  end
+
+  defp playground_gesture(_socket, refused), do: refused
 
   defp frame_gesture("frame_move", ref, %{"geometry" => geometry}) do
     with {:ok, geometry} <- geometry(geometry), do: {:ok, {:move, ref, geometry}}
@@ -2293,6 +2328,7 @@ defmodule PrismWeb.ShellLive do
     %{posture: posture, pending: pending} = socket.assigns
 
     with %{} = document <- arranged(socket.assigns, subject),
+         document = with_playground(socket.assigns, subject, gesture, document),
          {:ok, document} <- Prism.Arrangement.apply(document, posture, gesture) do
       {:ok,
        socket
@@ -2303,6 +2339,19 @@ defmodule PrismWeb.ShellLive do
     else
       nil -> {:error, :no_layout}
       {:error, _refused} = refused -> refused
+    end
+  end
+
+  # A playground the document does not place yet stands where the canvas
+  # declares it (`Prism.Arrangement.playground/2`), so a gesture on it is
+  # made from there.
+  defp with_playground(assigns, subject, gesture, document) do
+    case {Prism.Arrangement.ref(gesture), declared_playground(assigns, subject)} do
+      {:playground, %{} = declared} ->
+        %{document | playground: Prism.Arrangement.playground(document, declared)}
+
+      _other ->
+        document
     end
   end
 
@@ -2348,10 +2397,101 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # The playground window of the thread shown: where its document places
+  # it, or where its canvas declares it, while the canvas declares one and
+  # the thread has a page; nil otherwise.
+  defp playground_window(%{frames: frames} = assigns) do
+    with subject when is_binary(subject) <- Frames.visible_canvas(frames),
+         %{} = declared <- declared_playground(assigns, subject),
+         %{} = document <- arranged(assigns, subject),
+         %{credential: credential, reload: reload} <-
+           Map.get(assigns.playground_pages, subject) do
+      %{
+        thread: subject,
+        placement: Prism.Arrangement.playground(document, declared),
+        src: Prima.TinctureUrl.playground_path(credential),
+        reload: reload
+      }
+    else
+      _none -> nil
+    end
+  end
+
+  # The window the canvas of thread `subject` declares for its playground.
+  defp declared_playground(%{frames: frames}, subject) do
+    case Frames.get(frames, {:canvas, subject}) do
+      %{desktop: %{playground: %{} = declared}} -> declared
+      _none -> nil
+    end
+  end
+
+  # Whether thread `subject` has a playground page, read when the screen
+  # comes to show it, with a credential minted for it when it has.
+  defp read_playground(%{assigns: %{shown: subject}} = socket, subject), do: socket
+
+  defp read_playground(socket, subject) do
+    actor = Sanctum.Context.actor(socket.assigns.context)
+    path = Enum.join(Prima.TinctureUrl.playground_file(subject), "/")
+
+    case Cyfr.Providers.Files.file(actor, path) do
+      {:ok, [%{kind: :file}]} -> playground_page(socket, subject)
+      {:ok, _none} -> put_playground(socket, subject, nil)
+      {:error, _unanswered} -> socket
+    end
+  end
+
+  # The page of thread `subject` stands: a credential minted for it again,
+  # and the frame told to load once more.
+  defp playground_page(socket, subject) do
+    case Sanctum.TinctureAuth.mint_playground_credential(socket.assigns.context, subject) do
+      {:ok, %{credential: credential}} ->
+        reload =
+          case Map.get(socket.assigns.playground_pages, subject) do
+            %{reload: reload} -> reload + 1
+            _none -> 0
+          end
+
+        put_playground(socket, subject, %{credential: credential, reload: reload})
+
+      {:error, _refused} ->
+        put_playground(socket, subject, nil)
+    end
+  end
+
+  defp put_playground(socket, subject, page),
+    do: update(socket, :playground_pages, &Map.put(&1, subject, page))
+
+  # A file event that names a playground page: the shown thread's written,
+  # it loads again (another thread's is read when the screen comes to show
+  # it, `read_playground/2`, so no credential is minted for a window not
+  # drawn); removed, it or a folder above it, its window goes.
+  defp playground_changed(
+         %{assigns: %{shown: shown}} = socket,
+         %Cyfr.Bus.FileListed{kind: :file, id: id}
+       ) do
+    case String.split(id, "/") do
+      ["data", "playground", ^shown, "index.html"] -> playground_page(socket, shown)
+      _other -> socket
+    end
+  end
+
+  defp playground_changed(socket, %Cyfr.Bus.FileListed{kind: :removed, id: id})
+       when is_binary(id) do
+    gone =
+      for {subject, %{}} <- socket.assigns.playground_pages,
+          page = Enum.join(Prima.TinctureUrl.playground_file(subject), "/"),
+          page == id or String.starts_with?(page, id <> "/"),
+          do: subject
+
+    Enum.reduce(gone, socket, &put_playground(&2, &1, nil))
+  end
+
+  defp playground_changed(socket, _offer), do: socket
+
   # The thread arrangement `Prism.Frames.show_thread/6` places for
   # `subject`: the daily thread's apps are the layout's.
   defp thread_arrangement(%{document: %{postures: postures}}, "daily"),
-    do: %{postures: postures, browser: nil}
+    do: %{postures: postures, browser: nil, playground: nil}
 
   defp thread_arrangement(%{arrangements: held}, thread) do
     case Map.get(held, thread) do
@@ -2601,7 +2741,7 @@ defmodule PrismWeb.ShellLive do
   # other thread's canvas and apps hidden (`Prism.Frames.show_thread/6`),
   # and its canvas decided (`show_canvas/1`).
   defp show_subject(socket, subject) do
-    socket = read_held(socket, subject)
+    socket = socket |> read_held(subject) |> read_playground(subject)
     %{context: ctx, posture: posture} = socket.assigns
     arrangement = thread_arrangement(socket.assigns, subject)
 
@@ -4345,6 +4485,9 @@ defmodule PrismWeb.ShellLive do
   # the shelf reads `running/1` again, and only its answer is listed.
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, load_programs(socket)}
 
+  def handle_info(%Cyfr.Bus.FileListed{} = listed, socket),
+    do: {:noreply, playground_changed(socket, listed)}
+
   def handle_info(:reload_programs, socket),
     do: {:noreply, socket |> assign(:programs_retry, nil) |> load_programs()}
 
@@ -4483,6 +4626,7 @@ defmodule PrismWeb.ShellLive do
         programs={@programs}
         athanor_route={@athanor_route}
         browser={browser_window(assigns)}
+        playground={playground_window(assigns)}
       >
         <:browser_view :let={thread}>
           {live_render(@socket, PrismWeb.ShellLive.BrowserLive,

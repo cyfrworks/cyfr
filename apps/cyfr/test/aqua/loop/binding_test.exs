@@ -29,6 +29,15 @@ defmodule Aqua.Loop.BindingTest do
             }} =
              Binding.child_input(call)
 
+    # A files call under data/playground/ is made in the turn's thread's
+    # folder there, which the dispatch names.
+    {:ok, page} = Binding.resolve("files.write", %{"path" => "data/playground/index.html"})
+
+    assert {:ok, %{call: %{"args" => %{"path" => "data/playground/daily/index.html"}}}} =
+             Binding.child_input(page, "daily")
+
+    assert {:error, _no_thread} = Binding.child_input(page)
+
     # Inside the storage boundary a files call is the storage operation.
     assert {:ok, %Call{kind: :hand, tool: "storage", action: "read"}} =
              Binding.resolve("files.read", %{"path" => "data/storage/k.json"})

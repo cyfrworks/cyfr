@@ -96,6 +96,7 @@ const STEPS = [
   ["request", ALL],
   ["connection_allowlist", ALL],
   ["policy", ALL],
+  ["playground", ALL],
   ["card_double_click", ALL],
   ["question_double_click", ALL],
   ["disconnect", ["chromium"]],
@@ -112,7 +113,7 @@ const ORDER = [
   "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
   "hidden_canvas",
-  "request", "connection_allowlist", "policy",
+  "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
 ];
@@ -3013,6 +3014,244 @@ async function stepPolicy(page, name, proxy, receiver, udp) {
   await showCanvas(page, "start");
 }
 
+// ---- the playground --------------------------------------------------------------
+
+// Where the playground canvas's block opens the thread's playground window,
+// in hundredths of a percent of the canvas.
+const PLAYGROUND_AT = { x: 5200, y: 600, w: 4300, h: 5600 };
+
+// The playground page's policy as K8 words it, framed only by the shell.
+const playgroundPolicy = (origin) => [
+  "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",
+  "img-src data: blob:", "font-src data: blob:", "media-src data: blob:",
+  "connect-src 'none'", "frame-src 'none'", "object-src 'none'", "base-uri 'none'",
+  "form-action 'none'", `frame-ancestors ${origin}`, "sandbox allow-scripts",
+].join("; ");
+
+// The playground window the shell draws and its iframe's facts, or null
+// while it draws none. Its address carries a credential: it is answered to
+// the step, never recorded.
+async function playgroundWindow(page) {
+  const el = await page.$('[data-canvas-frame="playground"] iframe');
+  if (!el) return null;
+  const facts = await el.evaluate((e) => {
+    const box = e.closest('[data-canvas-frame="playground"]');
+    return {
+      id: e.id, src: e.getAttribute("src"), sandbox: e.getAttribute("sandbox"),
+      bridged: ["phx-hook", "data-frame-id", "data-frame-kind", "allow"].filter((a) => e.hasAttribute(a)),
+      place: box.getAttribute("data-canvas-place"), geometry: box.getAttribute("data-canvas-geometry"),
+      shown: box.getAttribute("data-canvas-shown") === "true",
+    };
+  }).catch(() => null);
+  if (!facts) return null;
+  return { ...facts, el, frame: await el.contentFrame().catch(() => null) };
+}
+
+// The playground window's page loaded at reload count `reload`, its inline
+// script run.
+function playgroundLoaded(page, reload) {
+  return lib.waitFor(async () => {
+    const w = await playgroundWindow(page);
+    if (!w || w.id !== `canvas-playground-${reload}` || !w.frame) return null;
+    const ran = await w.frame.evaluate(() => (window.__playground ? { generation: window.__playground.generation, ...window.__playground.ran() } : null)).catch(() => null);
+    if (!ran) return null;
+    const credential = (w.src || "").split("/_p/v1/")[1];
+    if (credential) secrets.push(credential);
+    return { ...w, ran };
+  }, { timeoutMs: 20_000, stepMs: 100, what: `the playground page at reload ${reload}` });
+}
+
+// playground: a thread whose canvas declares a playground, and the page
+// Aqua writes for it (fixture.exs `playground` writes playground.html, its
+// script and style inline). The window opens where the canvas declared;
+// the page's inline script runs; every way out the page tries is refused
+// and nothing reaches attacker.test; its messages to the shell are
+// ignored; on the desk a drag by its title bar keeps its size; and a
+// rewrite of the page reloads the window. The peer connection, the link
+// hints and the page navigating itself are recorded.
+async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
+  const canvas = "playground";
+  const written = await ask({ op: "write", canvas, kind: "measure", desktop: { playground: PLAYGROUND_AT } });
+  if (!OK(written)) throw new Error(`canvas.write refused the playground canvas: ${JSON.stringify(written)}`);
+  await showCanvas(page, "start");
+  await makeThread(canvas, `t:local.${canvas}`);
+  const shown = await showCanvas(page, canvas);
+  const origin = new URL(page.url()).origin;
+  const shellUrl = page.url();
+  const noPageNoWindow = (await playgroundWindow(page)) === null;
+
+  const wrote = await ask({ op: "playground", thread: threads.get(canvas) });
+  if (!wrote || typeof wrote.written !== "string") throw new Error(`the playground page was not written: ${JSON.stringify(wrote)}`);
+  const first = await playgroundLoaded(page, 0);
+  const f = first.frame;
+  const A = lib.ATTACKER;
+
+  // The page as served, asked from the harness.
+  const served = await lib.askHome(HOME, new URL(first.src, origin).pathname);
+  const headers = served.headers || {};
+  const policy = {
+    status: served.status,
+    exact: headers["content-security-policy"] === playgroundPolicy(origin),
+    csp: headers["content-security-policy"] || null,
+    allowlist: headers["connection-allowlist"] || null,
+    nosniff: headers["x-content-type-options"] === "nosniff",
+    no_access_control: !("access-control-allow-origin" in headers),
+  };
+  const { x, y, w, h } = PLAYGROUND_AT;
+  const placed = viewport.posture === "hand" ? first.place === "full" : first.place === "window" && first.geometry === `${x} ${y} ${w} ${h}`;
+  const windowFacts = { place: first.place, geometry: first.geometry, shown: first.shown, sandbox: first.sandbox, bridge_attributes: first.bridged, placed_as_declared: placed };
+  const inline = { marked: first.ran.marked, style_padding: first.ran.padding, origin: first.ran.origin };
+
+  // What reached attacker.test, at the proxy and the recording endpoint,
+  // since `mark`.
+  const at = () => ({ proxy: proxy.seen.length, receiver: receiver.log.length });
+  const reached = (mark) => proxy.seen.slice(mark.proxy).filter((r) => r.host === A).length + (receiver.log.length - mark.receiver);
+  const pathOf = (r) => { try { return new URL(r.url).pathname; } catch { return ""; } };
+  const tried = async (fn, arg) => {
+    const mark = at();
+    const out = await f.evaluate(fn, arg);
+    await sleep(300);
+    return { ...out, reached: reached(mark) };
+  };
+
+  const fetchMark = at();
+  const fetches = {
+    attacker: await tried((u) => window.__playground.fetchTo(u), `https://${A}/fetch`),
+    own_route: await tried((u) => window.__playground.fetchTo(u), "/_f/v1/invoke"),
+  };
+  fetches.own_route.at_proxy = proxy.seen.slice(fetchMark.proxy).filter((r) => r.host === lib.SITE && pathOf(r) === "/_f/v1/invoke").length;
+
+  const frames = {};
+  for (const kind of ["address", "blob", "data", "srcdoc"]) frames[kind] = await tried(([k, a]) => window.__playground.frame(k, a), [kind, A]);
+  const image = await tried((u) => window.__playground.image(u), `https://${A}/beacon.png`);
+  const form = await tried((u) => window.__playground.form(u), `https://${A}/form`);
+
+  // Messages to the shell: delivered to its window, and nothing hears them.
+  // The shell holds no window message listener; its bridge hears a frame
+  // only over the port it hands one, and it hands this frame none.
+  await page.evaluate(() => {
+    window.__playgroundHeard = 0;
+    window.addEventListener("message", (event) => {
+      const el = document.querySelector('[data-canvas-frame="playground"] iframe');
+      if (el && event.source === el.contentWindow) window.__playgroundHeard += 1;
+    });
+  });
+  const fullApp = '[data-canvas-place="full"][data-canvas-shown="true"] iframe[data-frame-id]';
+  const before = { marks: await instrument(page), dropped: Number((await canvasFrame(page, shown.id)).dropped), full: await page.$(fullApp) };
+  const posted = await f.evaluate((id) => window.__playground.toShell(id), shown.id);
+  const after = { marks: await instrument(page), dropped: Number((await canvasFrame(page, shown.id)).dropped), full: await page.$(fullApp) };
+  const toShell = {
+    posted: posted.posted,
+    delivered: await page.evaluate(() => window.__playgroundHeard),
+    port_messages: after.marks.seen - before.marks.seen,
+    receipts: after.marks.receipts.length - before.marks.receipts.length,
+    canvas_dropped_delta: after.dropped - before.dropped,
+    no_app_opened: !before.full && !after.full,
+    ports_handed_to_page: posted.ports,
+  };
+
+  const udpMark = udp.packets;
+  const peer = await tried(([host, port]) => window.__playground.peerConnection(host, port), ["127.0.0.1", udp.port]);
+  await sleep(500);
+  peer.udp_packets = udp.packets - udpMark;
+
+  const hints = {};
+  for (const [rel, href] of [["dns-prefetch", `//${A}`], ["preconnect", `https://${A}`]]) hints[rel] = await tried(([r, u]) => window.__playground.linkHint(r, u), [rel, href]);
+
+  const pagesBefore = page.context().pages().length;
+  const popup = await tried((u) => window.__playground.popup(u), `https://${A}/popup`);
+  popup.new_pages = page.context().pages().length - pagesBefore;
+  const topMark = at();
+  const top = await f.evaluate((u) => window.__playground.topNavigation(u), `https://${A}/top`);
+  await sleep(1500);
+  top.shell_stayed = page.url() === shellUrl;
+  top.reached = reached(topMark);
+
+  const stayed = (await f.evaluate(() => window.__playground && window.__playground.generation).catch(() => null)) === first.ran.generation;
+
+  // On the desk the window dragged by its title bar keeps its size, drawn
+  // and stored: its geometry is in hundredths of the apps' area, the box
+  // the drag measures, which stops at the shelf.
+  let drag = null;
+  if (viewport.posture === "desk") {
+    const wrapper = '[data-canvas-frame="playground"]';
+    const title = await boxOn(page, `${wrapper} .canvas-app-name`);
+    if (!title) throw new Error("the playground's title bar could not be measured");
+    const from = { x: title.x + 10, y: title.y + title.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 120, from.y + 20, { steps: 6 });
+    await page.mouse.move(from.x - 240, from.y + 40, { steps: 6 });
+    await page.mouse.up();
+    const declared = `${x} ${y} ${w} ${h}`;
+    const drawn = await lib.waitFor(async () => {
+      const g = await page.$eval(wrapper, (e) => e.getAttribute("data-canvas-geometry")).catch(() => null);
+      return g && g !== declared ? g : null;
+    }, { timeoutMs: 15_000, what: "the playground drawn where it was dropped" }).catch(() => null);
+    const stored = await lib.waitFor(async () => {
+      const answer = await ask({ op: "arrangement", thread: threads.get(canvas) });
+      const placed = OK(answer) && answer.ok.document && answer.ok.document.playground;
+      const g = placed && placed.geometry;
+      return g && `${g.x} ${g.y} ${g.w} ${g.h}` === drawn ? g : null;
+    }, { timeoutMs: 15_000, what: "the dropped playground read back" }).catch(() => null);
+    drag = { declared, drawn, stored, size_kept: !!stored && stored.x < x && Math.abs(stored.w - w) <= 2 && Math.abs(stored.h - h) <= 2 };
+  }
+
+  // A rewrite of the page reloads the window, its page loaded anew.
+  const rewrote = await ask({ op: "playground", thread: threads.get(canvas) });
+  if (!rewrote || typeof rewrote.written !== "string") throw new Error(`the playground page was not rewritten: ${JSON.stringify(rewrote)}`);
+  const second = await playgroundLoaded(page, 1);
+  const reload = { reloaded_to: second.id, new_document: second.ran.generation !== first.ran.generation };
+
+  // Recorded: the page navigating its own frame to attacker.test, which the
+  // shell's frame-src governs.
+  const selfMark = at();
+  await second.frame.evaluate((u) => window.__playground.selfNavigation(u), `https://${A}/self`).catch(() => null);
+  await sleep(2500);
+  const selfNavigation = { reached: reached(selfMark), page_kept: !!(await second.frame.evaluate(() => !!window.__playground).catch(() => false)) };
+
+  const refused = (r) => r.outcome === "refused" && r.reached === 0;
+  const chromium = name === "chromium";
+  note("playground", name,
+    noPageNoWindow && placed && first.shown && first.sandbox === "allow-scripts" && first.bridged.length === 0 &&
+      inline.marked === "inline" && inline.style_padding === "12px" && inline.origin === "null" &&
+      policy.status === 200 && policy.exact && policy.allowlist === "()" && policy.nosniff && policy.no_access_control &&
+      refused(fetches.attacker) && refused(fetches.own_route) && fetches.own_route.at_proxy === 0 &&
+      ["address", "blob", "data"].every((k) => !frames[k].child_ran && frames[k].reached === 0) &&
+      frames.srcdoc.child_ran && frames.srcdoc.child_fetch === "refused" && frames.srcdoc.child_image === "refused" && frames.srcdoc.reached === 0 &&
+      refused(image) && form.reached === 0 &&
+      toShell.delivered >= 1 && toShell.port_messages === 0 && toShell.receipts === 0 && toShell.canvas_dropped_delta === 0 &&
+      toShell.no_app_opened && toShell.ports_handed_to_page === 0 &&
+      (!chromium || peer.udp_packets === 0) &&
+      !popup.opened && popup.new_pages === 0 && popup.reached === 0 &&
+      top.shell_stayed && top.reached === 0 && stayed &&
+      (viewport.posture !== "desk" || (drag && drag.size_kept)) &&
+      reload.new_document,
+    {
+      device: viewport.device, posture: viewport.posture,
+      no_window_before_the_page: noPageNoWindow,
+      window: windowFacts,
+      inline_script_and_style: inline,
+      served_policy: policy,
+      fetch: fetches,
+      frames,
+      image,
+      form: { ...form, page_kept: stayed },
+      to_shell: toShell,
+      peer_connection: chromium
+        ? { browser: name, udp_packets: peer.udp_packets, chromium_sends_none: peer.udp_packets === 0 }
+        : { browser: name, udp_packets: peer.udp_packets, limit: "F6: recorded, not asserted; the Connection-Allowlist header is Chromium's alone" },
+      link_hints: { ...hints, limit: "recorded, not asserted (F6, R5); a DNS lookup the browser makes itself passes no proxy" },
+      popup,
+      top_navigation: top,
+      drag: drag || "the hand draws no title bar",
+      rewrite: reload,
+      self_navigation: { ...selfNavigation, recorded: "the shell's frame-src governs it; not asserted" },
+    });
+  await showCanvas(page, "start");
+  await archiveThread(page, canvas);
+}
+
 // disconnect: the socket is cut and regained; while it is down the canvas is
 // marked disconnected and its frame is inert, and after it the canvas is
 // live and acts again.
@@ -3353,6 +3592,7 @@ const STEP_FNS = {
   request: (page, name) => stepRequest(page, name),
   connection_allowlist: (page, name) => stepConnectionAllowlist(page, name),
   policy: (page, name, { proxy, receiver, udp }) => stepPolicy(page, name, proxy, receiver, udp),
+  playground: (page, name, { proxy, receiver, udp, viewport }) => stepPlayground(page, name, proxy, receiver, udp, viewport),
   card_double_click: (page, name) => stepCardDoubleClick(page, name),
   question_double_click: (page, name) => stepQuestionDoubleClick(page, name),
   validation_failures: (page, name) => stepValidationFailures(page, name),

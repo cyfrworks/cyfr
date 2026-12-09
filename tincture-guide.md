@@ -174,9 +174,22 @@ The page's policy (`Compendium.Tincture.Rules.canvas_page_csp/1` holds its direc
 - images, fonts and media from the version's files alone, and an image also from a `data:` or `blob:` URL;
 - workers from the version's files or `blob:` URLs, under this same policy;
 - requests to the version's files and the open's own stream connection, under its data path over the endpoint's WebSocket origin (`ws://` or `wss://…/_f/v1/o/<frame id>/`), and nowhere else;
-- no frame, plugin or form of its own, and a sandbox of `allow-scripts` alone: no popup and no top-level navigation.
+- no frame of an address, a `blob:` URL or a `data:` URL (`frame-src 'none'`); a `srcdoc` frame the page writes still loads, under this same policy and sandbox, so it runs only the version's own scripts and reaches no more than the page;
+- no plugin or form of its own, and a sandbox of `allow-scripts` alone: no popup and no top-level navigation.
 
 Nothing on those paths redirects.
+
+### The playground
+
+A canvas that declares `playground` in its block gives each thread it draws a playground window, first opened at that rectangle; the person moves and resizes it, and where they put it is kept in the thread's arrangement (the layout, for the daily thread). The window holds one page Aqua wrote for the thread, the athanor's file `data/playground/<thread>/index.html` (Aqua writes `data/playground/index.html`, and its files hand puts it in the folder of the thread it works in), shown while that file stands and loaded again each time it is written. No other file of the folder is served. The shell frames it at `GET /_p/v1/<credential>`, under a credential it mints for that athanor and thread as an asset credential is minted, and refused as a canvas page's address is refused.
+
+Its policy (`Compendium.Tincture.Rules.playground_page_csp/1`) is sealed tighter than a canvas page's:
+
+- inline scripts and inline styles only, and images, fonts and media from `data:` and `blob:` URLs only;
+- no request of any kind, no frame of an address, a `blob:` URL or a `data:` URL (a `srcdoc` frame loads under this same policy), no form, no `<base>` and no plugin;
+- framed by the shell alone, under a sandbox of `allow-scripts` alone, with an empty `Connection-Allowlist`, which only Chromium reads.
+
+It has no SDK, bridge, credential or verb: nothing it sends reaches the shell or the canvas. The canvas's `playground` grants nothing and is outside the grant's digest, so a canvas that gains it or moves it is not asked its grant again. In Firefox and Safari a page under this policy can still open a peer connection, and in Safari a preconnect, as a canvas page can.
 
 ### What a canvas may do
 
@@ -405,12 +418,13 @@ data/athanors/{athanor_id}/entries/local/t/my-game/0.1.0/
 | `streams[]` | `name`, `subject` |
 | `actions[]` | an operation name, `tool.action` |
 | `subjects[]` | one of `run`, `thread`, `schedule`, `entry`, `file` |
-| `canvas` | `acts`, `chrome`, `data`, `feeds`, `params`, `prefs`, each optional |
+| `canvas` | `acts`, `chrome`, `data`, `feeds`, `params`, `playground`, `prefs`, each optional |
 | `canvas.data[]`, `canvas.feeds[]` | at most 32 each: a stream's name, a feed's name |
 | `canvas.prefs` | `canvas`, `widgets`: at most 32 widgets, each section at most 16 `fields` of `boolean`, `integer`, `string`, `enum`; `string` `max` 1 to 256; `enum` 1 to 64 `values`; never a widget field `on`, `rect` |
 | `canvas.chrome` | a relative path to a `.css` file in the version |
 | `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of a card's `params` |
 | `canvas.acts[]` | one of `answer.words`, `dismiss`, `change.words`, `change.params`, each once |
+| `canvas.playground` | where the thread's playground window first opens: `x`, `y`, `w`, `h` in hundredths of a percent, as a layout window's; it grants nothing |
 <!-- /tincture:declaration -->
 
 - `frame.capabilities` names capabilities from the table below; `frame.background: true` keeps the frame active while hidden; `frame.size` is the size hint, which declares nothing ([Sizes and placements](#sizes-and-placements)).

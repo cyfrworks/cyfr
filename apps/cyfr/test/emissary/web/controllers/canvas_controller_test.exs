@@ -913,6 +913,148 @@ defmodule Emissary.Web.CanvasControllerTest do
   # The credential in what names the request
   # ---------------------------------------------------------------------------
 
+  # ---------------------------------------------------------------------------
+  # A thread's playground page
+  # ---------------------------------------------------------------------------
+
+  describe "a thread's playground page" do
+    @page ~s(<!doctype html><title>mine</title><script>document.title = "ran"</script>)
+
+    setup %{source: source} do
+      mine = Prima.UUID7.generate_id("thread")
+      theirs = Prima.UUID7.generate_id("thread")
+      actor = Sanctum.Context.actor(source)
+
+      :ok = Arca.put(actor, Prima.TinctureUrl.playground_file(mine), @page)
+      :ok = Arca.put(actor, Prima.TinctureUrl.playground_file(theirs), "<p>theirs")
+      :ok = Arca.put(actor, ["data", "playground", mine, "notes.html"], "<p>notes")
+
+      {:ok, mine: mine, theirs: theirs, actor: actor}
+    end
+
+    defp playground!(source, thread) do
+      {:ok, %{credential: credential}} = TinctureAuth.mint_playground_credential(source, thread)
+      credential
+    end
+
+    defp playground_page(credential),
+      do: get(build_conn(), Prima.TinctureUrl.playground_path(credential))
+
+    test "is the thread's one file as written, under the sealed policy, framed by the shell alone",
+         %{source: source, mine: mine} do
+      conn = playground_page(playground!(source, mine))
+
+      assert {conn.status, conn.resp_body} == {200, @page}
+
+      assert get_resp_header(conn, "content-security-policy") == [
+               Compendium.tincture_playground_page_csp(%{shell: endpoint_origin()})
+             ]
+
+      assert get_resp_header(conn, "connection-allowlist") == ["()"]
+      assert get_resp_header(conn, "content-type") == ["text/html; charset=utf-8"]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+      assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+      assert get_resp_header(conn, "x-frame-options") == ["SAMEORIGIN"]
+      assert get_resp_header(conn, "access-control-allow-origin") == []
+    end
+
+    test "serves only the credential's own thread: another thread's page needs its own, and a " <>
+           "thread with none, or the daily thread's absent page, is 404",
+         %{source: source, mine: mine, theirs: theirs} do
+      assert playground_page(playground!(source, theirs)).resp_body == "<p>theirs"
+
+      for thread <- [Prima.UUID7.generate_id("thread"), "daily"] do
+        conn = playground_page(playground!(source, thread))
+        assert {conn.status, conn.resp_body} == {404, ""}, thread
+        refused_bare!(conn)
+      end
+
+      # Nothing of the path but the credential names what is read: no
+      # second segment reaches the folder's other files, or another
+      # thread's, by name, by traversal or by an encoded slash.
+      credential = playground!(source, mine)
+
+      for suffix <- [
+            "/notes.html",
+            "/../#{theirs}/index.html",
+            "%2F..%2F#{theirs}",
+            "%2Fnotes.html"
+          ] do
+        conn = get(build_conn(), Prima.TinctureUrl.playground_path(credential) <> suffix)
+        assert conn.status == 404, suffix
+        refute conn.resp_body =~ "notes"
+        refute conn.resp_body =~ "theirs"
+      end
+    end
+
+    test "is read in the credential's athanor alone: the same thread's page in another is not served",
+         %{source: source} do
+      elsewhere = Prima.UUID7.generate_id("thread")
+
+      :ok =
+        Arca.put(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), "ath_playground_elsewhere"),
+          Prima.TinctureUrl.playground_file(elsewhere),
+          "<p>elsewhere"
+        )
+
+      conn = playground_page(playground!(source, elsewhere))
+      assert {conn.status, conn.resp_body} == {404, ""}
+    end
+
+    test "a link where the page stands is never followed", %{source: source, actor: actor} do
+      thread = Prima.UUID7.generate_id("thread")
+      :ok = Arca.put(actor, Prima.TinctureUrl.playground_file(thread), "<p>placeholder")
+      {:local, root} = Application.fetch_env!(:arca, :test_storage)
+
+      [stored] =
+        root
+        |> Path.join("**/playground/#{thread}/index.html")
+        |> Path.wildcard()
+
+      outside = Path.join(root, "outside.html")
+      File.write!(outside, "<p>outside")
+      File.rm!(stored)
+      File.ln_s!(outside, stored)
+
+      conn = playground_page(playground!(source, thread))
+      assert {conn.status, conn.resp_body} == {404, ""}
+    end
+
+    test "a credential that does not stand, or is another kind's, serves nothing", %{
+      source: source,
+      mine: mine,
+      credential: asset,
+      open: open
+    } do
+      credential = playground!(source, mine)
+      assert playground_page(credential).status == 200
+
+      # Each kind at the other's route: an asset credential is no
+      # playground credential, and a playground credential opens no
+      # canvas page.
+      for conn <- [
+            playground_page(asset),
+            playground_page(open.bearer),
+            playground_page(credential <> "x"),
+            playground_page(String.duplicate("a", 40)),
+            page(credential, open.frame_id)
+          ] do
+        assert {conn.status, conn.resp_body} == {404, ""}
+        refused_bare!(conn)
+      end
+
+      # Revoked as a tincture's: the sessions it was minted under end, and
+      # the next fetch is refused.
+      {:ok, _} =
+        Sanctum.Session.revoke_all_for_user(Arca.Test.SuiteBoot.instance(), source.user_id)
+
+      conn = playground_page(credential)
+      assert {conn.status, conn.resp_body} == {404, ""}
+    end
+  end
+
   describe "the credential" do
     # The suite logs at `:warning`, below which nothing reaches a capture;
     # a request line is logged at `:info` (`Phoenix.Logger`), so this module,

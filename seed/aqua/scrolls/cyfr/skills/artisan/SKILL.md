@@ -138,12 +138,13 @@ outside it is refused.
 | `streams[]` | `name`, `subject` |
 | `actions[]` | an operation name, `tool.action` |
 | `subjects[]` | one of `run`, `thread`, `schedule`, `entry`, `file` |
-| `canvas` | `acts`, `chrome`, `data`, `feeds`, `params`, `prefs`, each optional |
+| `canvas` | `acts`, `chrome`, `data`, `feeds`, `params`, `playground`, `prefs`, each optional |
 | `canvas.data[]`, `canvas.feeds[]` | at most 32 each: a stream's name, a feed's name |
 | `canvas.prefs` | `canvas`, `widgets`: at most 32 widgets, each section at most 16 `fields` of `boolean`, `integer`, `string`, `enum`; `string` `max` 1 to 256; `enum` 1 to 64 `values`; never a widget field `on`, `rect` |
 | `canvas.chrome` | a relative path to a `.css` file in the version |
 | `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of a card's `params` |
 | `canvas.acts[]` | one of `answer.words`, `dismiss`, `change.words`, `change.params`, each once |
+| `canvas.playground` | where the thread's playground window first opens: `x`, `y`, `w`, `h` in hundredths of a percent, as a layout window's; it grants nothing |
 <!-- /tincture:declaration -->
 
 A frame gets scripts and nothing else unless it declares a capability:

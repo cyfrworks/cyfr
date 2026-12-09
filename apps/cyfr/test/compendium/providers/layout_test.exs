@@ -148,10 +148,15 @@ defmodule Compendium.Providers.LayoutTest do
   end
 
   # The vault as a window and a tincture nobody installed as a minimised
-  # tile on the desk, and the browser view full.
+  # tile on the desk, and the browser view a window.
   @arrangement %{
     "postures" => %{"desk" => %{"tinctures" => [@vault, @never_installed]}},
-    "browser" => %{"placement" => "full", "order" => 2, "minimised" => false}
+    "browser" => %{
+      "placement" => "window",
+      "order" => 2,
+      "geometry" => %{"x" => 5800, "y" => 600, "w" => 4000, "h" => 6000},
+      "minimised" => false
+    }
   }
 
   defp edit(ctx, document, revision),
@@ -530,6 +535,36 @@ defmodule Compendium.Providers.LayoutTest do
           ] do
         assert {:error, {:invalid_argument, _}} = arrange(ctx, thread, refused, 0),
                inspect(refused)
+      end
+
+      assert {:ok, %{revision: 0}} = get(ctx, %{"thread" => thread})
+    end
+
+    test "a view is a window: edit and arrange refuse one placed full or as a tile",
+         %{ctx: ctx} do
+      thread = workspace!(Context.actor(ctx)).id
+
+      for view <- [
+            %{"placement" => "full", "order" => 0, "minimised" => false},
+            %{
+              "placement" => "tile",
+              "order" => 0,
+              "side" => "right",
+              "share" => 3000,
+              "minimised" => false
+            }
+          ] do
+        assert {:error, {:invalid_argument, said}} =
+                 edit(ctx, Map.put(document(), "playground", view), 0)
+
+        assert said =~ "the layout's playground: the placement must be window", said
+
+        for key <- ["browser", "playground"] do
+          assert {:error, {:invalid_argument, said}} =
+                   arrange(ctx, thread, %{"postures" => %{}, key => view}, 0)
+
+          assert said =~ "the arrangement's #{key}: the placement must be window", said
+        end
       end
 
       assert {:ok, %{revision: 0}} = get(ctx, %{"thread" => thread})

@@ -289,20 +289,26 @@ defmodule Aqua.Loop.Binding do
 
   @doc """
   The reagent and the call document a hand call becomes
-  (`Aqua.Hands.child_call/3`).
+  (`Aqua.Hands.child_call/4`), a `files` call under `data/playground/` in
+  `playground`, the turn's thread's folder there.
   """
-  @spec child_input(Call.t()) ::
+  @spec child_input(Call.t(), String.t() | nil) ::
           {:ok, %{reagent: String.t(), call: Prima.Call.t()}} | {:error, String.t()}
-  def child_input(%Call{kind: :hand, tool: tool, action: action, args: args}),
-    do: Hands.child_call(tool, action, args)
+  def child_input(call, playground \\ nil)
 
-  def child_input(%Call{kind: kind}), do: {:error, "a #{kind} call builds no reagent's call"}
+  def child_input(%Call{kind: :hand, tool: tool, action: action, args: args}, playground),
+    do: Hands.child_call(tool, action, args, playground)
+
+  def child_input(%Call{kind: kind}, _playground),
+    do: {:error, "a #{kind} call builds no reagent's call"}
 
   @doc """
   Run a resolved call under the turn's authority. `dispatch`:
   `:ctx` (guest-planed), `:authority`, `:root_execution_id`,
   `:thread_id`, `:charge` (the step's charge map),
-  `:execution_id` (a hand's pre-minted child id), `:step_id`, `:call_id`
+  `:execution_id` (a hand's pre-minted child id), `:step_id`,
+  `:playground` (the turn's thread's playground folder,
+  `Aqua.Hands.playground_folder/1`), `:call_id`
   (the admission the root's row was started under, the parent call of a
   catalog or external call; nil when none was recorded). A hand runs
   as a child of the root on its reagent; a catalog or external call goes
@@ -311,7 +317,8 @@ defmodule Aqua.Loop.Binding do
   """
   @spec dispatch(Call.t(), map()) :: {:ok, term()} | {:error, term()}
   def dispatch(%Call{kind: :hand} = call, dispatch) do
-    with {:ok, %{reagent: reagent, call: input}} <- child_input(call) do
+    with {:ok, %{reagent: reagent, call: input}} <-
+           child_input(call, Map.get(dispatch, :playground)) do
       Opus.run_child(
         Map.fetch!(dispatch, :authority),
         reagent,

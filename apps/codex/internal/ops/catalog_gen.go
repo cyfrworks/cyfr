@@ -905,6 +905,8 @@ type CanvasWriteArgs struct {
 	Params Field[any] `json:"params,omitzero"`
 	// write: the canvas block's acts, the acts on a card the page sends, each once, of answer.words, dismiss, change.words, change.params; omit when it sends none
 	Acts Field[any] `json:"acts,omitzero"`
+	// write: the canvas block's playground, where the thread's playground window first opens over the canvas, {x, y, w, h} in hundredths of a percent; omit for no playground window
+	Playground Field[any] `json:"playground,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2132,7 +2134,7 @@ func (args KeyRotateArgs) MarshalJSON() ([]byte, error) {
 type LayoutArrangeArgs struct {
 	// arrange: the workspace thread whose arrangement this is
 	Thread string `json:"thread"`
-	// arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser: the thread's browser view placed the same way without its tincture, optional}
+	// arrange: the thread's whole arrangement — {postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, browser and playground: the thread's browser view and playground window, each as a window without its tincture, optional}
 	Arrangement any `json:"arrangement"`
 	// arrange: the revision get answered for the thread; an arrangement written since refuses this one
 	Revision int `json:"revision"`
@@ -2149,7 +2151,7 @@ func (args LayoutArrangeArgs) MarshalJSON() ([]byte, error) {
 
 // LayoutEditArgs carries arguments for layout.edit.
 type LayoutEditArgs struct {
-	// edit: the whole layout document — {version: 4, daily: the daily thread's canvas, workspace: the canvas of a workspace thread that names none, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}, each canvas a versionless tincture reference, positions and sizes in hundredths of a percent of the viewport
+	// edit: the whole layout document — {version: 4, daily: the daily thread's canvas, workspace: the canvas of a workspace thread that names none, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}, playground: the daily thread's playground, as a window without its tincture, optional}, each canvas a versionless tincture reference, positions and sizes in hundredths of a percent of the viewport
 	Document any `json:"document"`
 	// edit: the revision get answered; a layout published since refuses the edit
 	Revision int `json:"revision"`

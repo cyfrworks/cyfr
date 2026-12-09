@@ -60,7 +60,7 @@ defmodule Prism.FramesTwoCyfrsTest do
       board = canvas!(source)
       workspace!(actor, thread_id)
       thread = %{kind: "workspace", id: thread_id, title: "Moon report"}
-      arrangement = %{postures: %{}, browser: nil}
+      arrangement = %{postures: %{}, browser: nil, playground: nil}
 
       frames =
         Frames.new()

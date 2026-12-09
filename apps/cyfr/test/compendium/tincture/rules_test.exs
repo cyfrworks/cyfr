@@ -693,6 +693,73 @@ defmodule Compendium.Tincture.RulesTest do
     end
   end
 
+  describe "the playground's policy" do
+    @playground_shell "https://shell.test"
+
+    test "is exactly K8's sealed policy: inline only, no address, framed by the shell alone" do
+      policy = Rules.playground_page_csp(%{shell: @playground_shell})
+
+      assert policy ==
+               "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " <>
+                 "img-src data: blob:; font-src data: blob:; media-src data: blob:; " <>
+                 "connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; " <>
+                 "form-action 'none'; frame-ancestors #{@playground_shell}; sandbox allow-scripts"
+
+      assert Compendium.tincture_playground_page_csp(%{shell: @playground_shell}) == policy
+    end
+
+    test "names no address but the shell's, and nothing but scripts runs" do
+      policy = Rules.playground_page_csp(%{shell: @playground_shell})
+      d = directives(policy)
+
+      refute policy =~ "'self'"
+      refute policy =~ "nonce"
+      refute policy =~ "unsafe-eval"
+      refute policy =~ "wasm-unsafe-eval"
+      refute policy =~ "*"
+
+      hosts = for {_name, sources} <- d, source <- sources, source =~ "://", do: source
+      assert hosts == [@playground_shell]
+      assert d["frame-ancestors"] == [@playground_shell]
+
+      for directive <- ~w(connect-src frame-src form-action base-uri default-src object-src),
+          do: assert(d[directive] == ["'none'"], directive)
+
+      for directive <- ~w(img-src font-src media-src),
+          do: assert(d[directive] == ["data:", "blob:"], directive)
+
+      # Inline scripts and styles are the page; no URL is a script, so no
+      # worker starts either.
+      assert d["script-src"] == ["'unsafe-inline'"]
+      assert d["style-src"] == ["'unsafe-inline'"]
+      refute Map.has_key?(d, "worker-src")
+
+      # In Chromium no connection leaves either, not even to CYFR's origin,
+      # which a canvas page's allowlist admits.
+      assert Rules.playground_connection_allowlist() == "()"
+      assert Compendium.tincture_playground_connection_allowlist() == "()"
+      refute Rules.playground_connection_allowlist() == Rules.canvas_connection_allowlist()
+
+      assert d["sandbox"] == Rules.playground_sandbox_tokens()
+      assert Rules.playground_sandbox_tokens() == ["allow-scripts"]
+      assert Compendium.tincture_playground_sandbox_tokens() == ["allow-scripts"]
+      for token <- Rules.playground_sandbox_tokens(), do: refute(token in @forbidden)
+    end
+
+    test "a shell outside its grammar raises, and the sentence names no value" do
+      canary = "CANARYshell0123456789"
+
+      for bad <- ["#{canary}; script-src *", "https://cyfr.test/#{canary}", nil] do
+        error =
+          assert_raise ArgumentError, fn -> Rules.playground_page_csp(%{shell: bad}) end
+
+        refute Exception.message(error) =~ "CANARY"
+      end
+
+      assert_raise ArgumentError, fn -> Rules.playground_page_csp(%{}) end
+    end
+  end
+
   describe "a canvas" do
     @vanilla %{"entry" => "index.html"}
     @react %{"entry" => "dist/index.html", "build" => %{"tool" => "vite"}}

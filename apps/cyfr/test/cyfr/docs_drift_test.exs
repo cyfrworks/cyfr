@@ -2057,7 +2057,9 @@ defmodule Cyfr.DocsDriftTest do
       "| `canvas.chrome` | a relative path to a `.css` file in the version |",
       "| `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of " <>
         "a card's `params` |",
-      "| `canvas.acts[]` | one of #{list.(Prima.Manifest.Tincture.card_acts())}, each once |"
+      "| `canvas.acts[]` | one of #{list.(Prima.Manifest.Tincture.card_acts())}, each once |",
+      "| `canvas.playground` | where the thread's playground window first opens: #{list.(~w(x y w h))} " <>
+        "in hundredths of a percent, as a layout window's; it grants nothing |"
     ]
   end
 

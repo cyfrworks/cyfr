@@ -28,6 +28,12 @@ defmodule Aqua.Hands do
   The resource boundary is `data/storage/`: a file operation inside it is
   the storage operation of the same effect, whichever tool spelled it.
 
+  `data/playground/` is a thread's own: Aqua names its thread's
+  playground page `data/playground/index.html`, and every `files` call
+  under that folder is made in the calling turn's thread's folder there
+  (`child_call/4`, `playground_folder/1`), the page the shell frames for
+  that thread (`Prima.TinctureUrl.playground_file/1`).
+
   Beside the hands, it supplies what the model is told of the accounts a
   launch may name (`launch_accounts/1`), read once when a turn starts.
   """
@@ -40,6 +46,8 @@ defmodule Aqua.Hands do
   @http_reagent VirtualTools.reagent_for("http")
   @storage_prefix "data/storage/"
   @storage_root "data/storage"
+  # A thread's playground folder's parent: what is under it is a thread's.
+  @playground_root ["data", "playground"]
   # Where the athanor keeps its entries' sources (`Prima.EntryPath`).
   @source_root Enum.join(Prima.EntryPath.base_prefix(), "/")
   @source_prefix @source_root <> "/"
@@ -140,28 +148,72 @@ defmodule Aqua.Hands do
   `tool.action` becomes, so a call the host decides runs the very same
   request. A member the model leaves out stays out, and the reagent's own
   default stands for it. `request_setup` builds nothing: it is a UI event.
+
+  A `files` call whose path is under `data/playground/` is made in
+  `folder`, the calling turn's thread's folder there
+  (`playground_folder/1`): the path is read as storage reads it, empty
+  segments dropped, so `/data/playground/…` and `data//playground/…` are
+  under it too, and what follows `data/playground/` is placed in
+  `folder`, unless it already begins with `folder`. A path naming another
+  thread's folder therefore names a folder inside this thread's, and a
+  `..` stays where it was, for storage to refuse. With no folder such a
+  call is refused.
   """
-  @spec child_call(String.t(), String.t(), map()) ::
+  @spec child_call(String.t(), String.t(), map(), String.t() | nil) ::
           {:ok, %{reagent: String.t(), call: Prima.Call.t()}} | {:error, String.t()}
-  def child_call("files", action, args) when is_map(args) do
-    with {:ok, function, call_args} <- files_call(action, args),
+  def child_call(tool, action, args, folder \\ nil)
+
+  def child_call("files", action, args, folder) when is_map(args) do
+    with {:ok, args} <- in_playground(action, args, folder),
+         {:ok, function, call_args} <- files_call(action, args),
          do: called(@files_reagent, function, call_args)
   end
 
-  def child_call("storage", action, args) when is_map(args) do
+  def child_call("storage", action, args, _folder) when is_map(args) do
     with {:ok, function, call_args} <- storage_call(action, args),
          do: called(@files_reagent, function, call_args)
   end
 
-  def child_call("http", action, args) when is_map(args) do
+  def child_call("http", action, args, _folder) when is_map(args) do
     with {:ok, function, call_args} <- http_call(action, args),
          do: called(@http_reagent, function, call_args)
   end
 
-  def child_call("request_setup", _action, _args),
+  def child_call("request_setup", _action, _args, _folder),
     do: {:error, "request_setup is a UI event, not a reagent's call"}
 
-  def child_call(tool, _action, _args), do: {:error, "#{tool} is not a virtual tool"}
+  def child_call(tool, _action, _args, _folder), do: {:error, "#{tool} is not a virtual tool"}
+
+  @doc """
+  The folder under `data/playground/` a turn of `thread` writes its page
+  in: `daily` on the daily thread, whichever day's, so it keeps one page
+  across days, and the thread's own id on any other; nil for a thread of
+  neither shape (`Prima.TinctureUrl.playground_thread?/1`).
+  """
+  @spec playground_folder(term()) :: String.t() | nil
+  def playground_folder(%{kind: "daily"}), do: "daily"
+
+  def playground_folder(%{id: id}),
+    do: if(Prima.TinctureUrl.playground_thread?(id) and id != "daily", do: id)
+
+  def playground_folder(_thread), do: nil
+
+  defp in_playground(action, args, folder) do
+    key = if action == "search", do: "base_path", else: "path"
+
+    with path when is_binary(path) <- Map.get(args, key),
+         [_, _ | rest] = segments <- String.split(path, "/", trim: true),
+         true <- Enum.take(segments, 2) == @playground_root do
+      if is_binary(folder) do
+        rest = if List.first(rest) == folder, do: tl(rest), else: rest
+        {:ok, Map.put(args, key, Enum.join(@playground_root ++ [folder | rest], "/"))}
+      else
+        {:error, "data/playground/ is a thread's own, and this call is made in no thread"}
+      end
+    else
+      _not_under_it -> {:ok, args}
+    end
+  end
 
   defp called(reagent, function, args) do
     case Prima.Call.new(function, args) do
