@@ -132,9 +132,7 @@ names the canvas by its reference with no version, of any publisher:
   a tile beside the canvas narrows the page instead, and a full tincture hides
   it) and `state` (`live` or `frozen`). The latest value, when one came, is
   handed over first.
-- `cyfr.open(ref)` opens an installed tincture. The browser forwards it
-  only within moments of the person's own input, never from a script on
-  its own.
+- `cyfr.open(ref)` opens an installed tincture.
 - `cyfr.settings(page, ref)` opens one of CYFR's pages; an
   `attention.changes` item whose `destination` names a page (a run, a
   schedule or a file offer) opens with
@@ -158,8 +156,10 @@ up to the next `snapshot` and replaces yours. `unavailable` (`data.retry_at`,
 the SDK opens it again by itself), `stale` (the picture is old; `at` is
 when it was read) and `denied` (it ended) are states to show, never
 errors to throw. A hidden canvas's streams are `suspended`, hearing
-nothing; shown again, the SDK opens each again and its handler hears
-`resync` and the fresh picture, so a page reopens nothing itself.
+nothing, and its `cyfr.open` and `cyfr.settings` do nothing, as they do
+while one of CYFR's pages is over it; shown again, the SDK opens each
+stream again and its handler hears `resync` and the fresh picture, so a
+page reopens nothing itself.
 
 ```html
 <!DOCTYPE html>

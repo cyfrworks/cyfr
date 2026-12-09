@@ -529,7 +529,6 @@ defmodule PrismWeb.CanvasLiveTest do
              )
 
     render_hook(view, "frame_verb", %{
-      "input" => System.unique_integer([:positive, :monotonic]),
       "frame" => canvas.id,
       "message" =>
         Prima.TinctureWire.shell_message(:open, canvas.id, %{

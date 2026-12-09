@@ -621,11 +621,6 @@ async function pointerRetaken(page, frame, browserName) {
   const cdp = await page.context().newCDPSession(page);
   try {
     const shown = (await page.evaluate(() => (window.__shows || []).length));
-    // The last prompt's dismissal, a press in the shell, spent the
-    // activation the frame's click would carry, and the bridge drops a
-    // person's verb within its lifespan of a spend (`iframe_bridge.js`):
-    // the click waits it out, as each prompt above waits out its own.
-    await sleep(ACTIVATION_MS);
     await frame.click("#ask");
     await page.waitForFunction(() => {
       const dialog = document.getElementById("system-layer-desktop-dialog");

@@ -218,8 +218,8 @@ window.__probe = Object.freeze({
     tagged: { ...tagged },
     heard: heard.slice(),
   }),
-  // An open the page sends on its own, with no person input: the shell
-  // drops it while the canvas is hidden, whatever the frame's activation.
+  // An open the page sends on its own: the shell drops it while the canvas
+  // is hidden.
   open: () => {
     cyfr.open("t:local.canvas-full")
     return true

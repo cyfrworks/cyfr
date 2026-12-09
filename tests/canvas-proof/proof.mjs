@@ -17,7 +17,7 @@
 // and the proof drives the steps the README names, each recorded by name
 // with the browsers it runs on, its observation and its result (STEPS).
 // Chromium runs every step; Firefox and WebKit run the browser-behaviour
-// steps (`activation`, `request`, `connection_allowlist`, `policy`,
+// steps (`request`, `connection_allowlist`, `policy`,
 // `card_double_click`, `question_double_click`).
 // A browser that cannot launch fails its steps and is recorded absent, never
 // as a pass.
@@ -66,7 +66,6 @@ import { createSocket } from "node:dgram";
 import { request as httpRequest } from "node:http";
 import { connect as tcpConnect } from "node:net";
 import { randomBytes } from "node:crypto";
-import { pathToFileURL } from "node:url";
 // Its asks and redaction only: lib.mjs loads without Playwright's library,
 // so the record check runs without a browser.
 import { ask as askRunSh, redact as redactKnown } from "../browser/lib.mjs";
@@ -94,7 +93,6 @@ const STEPS = [
   ["hidden_canvas", ["chromium"]],
   ["validation_failures", ["chromium"]],
   ["crash_fallback", ["chromium"]],
-  ["activation", ALL],
   ["request", ALL],
   ["connection_allowlist", ALL],
   ["policy", ALL],
@@ -114,7 +112,7 @@ const ORDER = [
   "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
   "hidden_canvas",
-  "activation", "request", "connection_allowlist", "policy",
+  "request", "connection_allowlist", "policy",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
 ];
@@ -314,28 +312,17 @@ async function feedState(feed) {
 // onmessage setter, so a handler the shell's bridge sets is called through
 // a wrapper that first
 // records, for each message a frame posts the shell, performance.now() with
-// the message's verb and frame, whether the shell document holds transient
-// user activation, whether the canvas's iframe is the document's active
-// element, and whether the bridge dropped that message (its frame's
-// data-dropped moved as the handler ran). A message received with the
-// document holding activation and another element its active element may
-// be a person's verb the bridge holds for the frame's focus
-// (`iframe_bridge.js`, FOCUS_WAIT_MS): when the handler drops nothing, its
-// outcome is left open and read again until the frame's data-dropped moves
-// (dropped) or HELD_MS has passed (not dropped). HELD_MS is the
-// instrument's own second, well past the bridge's wait: the instrument is
-// page source an init script runs before the shell's scripts load, so it
-// reads no constant of theirs. It counts the messages it saw and
-// the ones it handed on, records each load of a frame's iframe (a
-// capture-phase load on the document, since a load's path stops short of
-// the window, seen before the bridge's own handler counts it) with the
-// frame and its place (`data-canvas-place`), and records, in a
+// the message's verb and frame, and whether the bridge dropped that message
+// (its frame's data-dropped moved as the handler ran). It counts the
+// messages it saw and the ones it handed on, records each load of a frame's
+// iframe (a capture-phase load on the document, since a load's path stops
+// short of the window, seen before the bridge's own handler counts it) with
+// the frame and its place (`data-canvas-place`), and records, in a
 // capture-phase listener, what the canvas hook tells each canvas frame is
 // covered (the `cyfr:to-canvas` events on the frame's element whose verb
 // is `covered`): nothing else.
 const INSTRUMENT = `(() => {
   if (window.top !== window) return;
-  const HELD_MS = 1000;
   const marks = { moves: [], receipts: [], loads: [], seen: 0, handed: 0, covered: [] };
   Object.defineProperty(window, "__canvasInstrument", { value: marks, configurable: true });
   const frameEl = (id) => {
@@ -376,12 +363,9 @@ const INSTRUMENT = `(() => {
           if (data && typeof data === "object" && typeof data.verb === "string" && typeof data.frame === "string") {
             el = frameEl(data.frame);
             before = droppedOf(el);
-            const ua = navigator.userActivation;
             receipt = {
               at: performance.now(), wall: Date.now(), verb: data.verb, frame: data.frame,
               kind: el ? (el.dataset.frameKind || null) : null,
-              active: !!(ua && ua.isActive === true),
-              activeElementIsFrame: el !== null && document.activeElement === el,
               dropped_before: before,
             };
             marks.receipts.push(receipt);
@@ -393,23 +377,7 @@ const INSTRUMENT = `(() => {
             if (receipt) {
               const after = droppedOf(frameEl(data.frame));
               receipt.dropped_after = after;
-              const dropped = before !== null && after !== null ? after > before : null;
-              if (dropped === false && receipt.active && !receipt.activeElementIsFrame) {
-                receipt.held = true;
-                const until = performance.now() + HELD_MS;
-                const look = () => {
-                  const now = droppedOf(frameEl(data.frame));
-                  if (now !== null && now > before) receipt.dropped = true;
-                  else if (performance.now() >= until) receipt.dropped = false;
-                  else return setTimeout(look, 20);
-                  receipt.dropped_after = now;
-                  console.debug("cyfr-proof:handled " + data.verb + " " + data.frame);
-                };
-                setTimeout(look, 20);
-              } else {
-                receipt.dropped = dropped;
-                console.debug("cyfr-proof:handled " + data.verb + " " + data.frame);
-              }
+              receipt.dropped = before !== null && after !== null ? after > before : null;
             }
           }
         };
@@ -428,117 +396,6 @@ const instrument = (page) =>
 // The instrument's receipts after index `from`, of `frame` and `verb`.
 const receiptsOf = (marks, from, frame, verb) =>
   marks.receipts.slice(from).filter((r) => (!frame || r.frame === frame) && (!verb || r.verb === verb));
-
-// The receipts of `frame`'s `verb` after index `from`, read once the shell
-// has handled `count` of them (or 5 s have passed) and 600 ms more, so any
-// beyond them is counted too.
-async function handled(page, from, frame, verb, count) {
-  await lib.waitFor(async () => receiptsOf(await instrument(page), from, frame, verb).filter((r) => r.dropped !== undefined).length >= count || null,
-    { timeoutMs: 5_000, stepMs: 50, what: `the shell's receipt of ${count} ${verb}` }).catch(() => null);
-  await sleep(600);
-  return receiptsOf(await instrument(page), from, frame, verb);
-}
-
-// What the shell did with receipts of one verb: how many it received,
-// forwarded and dropped, and, for the last, whether it held activation and
-// the canvas's frame was its active element.
-function receiptFacts(receipts) {
-  const last = receipts[receipts.length - 1] || null;
-  return {
-    received: receipts.length,
-    forwarded: receipts.filter((r) => r.dropped === false).length,
-    dropped: receipts.filter((r) => r.dropped === true).length,
-    active: last && last.active,
-    active_element_is_frame: last && last.activeElementIsFrame,
-  };
-}
-
-// A person's click at (x, y), the viewport point a frame's element was
-// measured at, in the frame with id `frame`: the button goes down there and
-// comes up once the shell's document holds that frame as its active
-// element, or after 2 s, as a person's click comes up a moment after it
-// lands. Playwright's own click sends the button's down and up at once. In
-// Chromium the canvas's frame runs in a process of its own, and the shell
-// learns that the click focused it by way of the browser process, which
-// can come after the verb the page sends over its port from the click
-// handler; the bridge then holds that verb a moment for the focus
-// (`iframe_bridge.js`, FOCUS_WAIT_MS). Holding the button until the focus
-// has come makes each receipt find the frame focused, so the instrument
-// reads its outcome as the handler returns. Only
-// the shell's document is read while the button is down; nothing is
-// evaluated on the frame, and the page sends its verb from its own click
-// handler. The click waits out the bridge's activation lifespan first
-// (`lapse`), unless `soon`: then it comes as at once after the proof's last
-// input. Answers whether the shell held the frame as its active element
-// before the button came up.
-async function personClick(page, frame, x, y, { soon = false } = {}) {
-  if (!soon) await lapse();
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  const focused = await lib.waitFor(
-    () => page.evaluate((id) => {
-      const el = document.activeElement;
-      return el !== null && el.tagName === "IFRAME" && el.getAttribute("data-frame-id") === id;
-    }, frame).catch(() => false),
-    { timeoutMs: 2_000, stepMs: 10, what: "the shell's focus on the frame clicked" },
-  ).then(() => true, () => false);
-  await page.mouse.up();
-  return focused;
-}
-
-// A person's click at (x, y) in the frame with id `frame` that the shell
-// takes before it knows the frame has focus: as personClick, the
-// activation's lifespan waited out and the button held down until the
-// shell holds the frame as its active element; then a script on the shell
-// moves the shell's focus off the frame, and the button comes up once the
-// shell no longer holds it, so the page sends its verb from its click
-// handler with another element the shell's active element. That is the
-// state the bridge reads when the frame's click reaches the shell before
-// the shell knows of the focus, made by the shell's focus rather than by
-// the browser's timing. Nothing is evaluated on the frame. Answers whether
-// the shell held the frame as its active element at the press and had
-// moved off it before the release.
-async function unfocusedClick(page, frame, x, y) {
-  await lapse();
-  const holds = (id) => {
-    const el = document.activeElement;
-    return el !== null && el.tagName === "IFRAME" && el.getAttribute("data-frame-id") === id;
-  };
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  const focused = await lib.waitFor(
-    () => page.evaluate(holds, frame).catch(() => false),
-    { timeoutMs: 2_000, stepMs: 10, what: "the shell's focus on the frame clicked" },
-  ).then(() => true, () => false);
-  const movedOff = await page.evaluate((id) => {
-    const el = document.querySelector(`iframe[data-frame-id="${id}"]`);
-    if (el) el.blur();
-    const now = document.activeElement;
-    return !(now !== null && now.tagName === "IFRAME" && now.getAttribute("data-frame-id") === id);
-  }, frame).catch(() => false);
-  await page.mouse.up();
-  return { focused, moved_off: movedOff };
-}
-
-// The bridge spends the shell page's activation on an input in its chrome
-// (a move between threads, a dismissal), on a frame's opening and on each verb
-// it forwards, and drops a person's verb sent within its activation
-// lifespan of that spend, too soon (`iframe_bridge.js`). The proof's own
-// clicks and verbs spend it, so a person's click in a frame waits that
-// lifespan out first, and the verb it carries goes. The
-// lifespan is the bridge's own: from the checkout beside this file, or, in
-// the Playwright container, from the assets it mounts at /assets
-// (harness.sh `playwright_run`).
-const BRIDGE = "js/hooks/iframe_bridge.js";
-let bridge = null;
-async function lapse() {
-  if (!bridge) {
-    const beside = new URL(`../../apps/cyfr/assets/${BRIDGE}`, import.meta.url);
-    bridge = import(existsSync(beside) ? beside.href : pathToFileURL(`/assets/${BRIDGE}`).href);
-  }
-  const { ACTIVATION_LIFESPAN_MS } = await bridge;
-  await sleep(ACTIVATION_LIFESPAN_MS + 250);
-}
 
 // The center of `locator` in the page's viewport, scrolled into view.
 async function centerOf(locator) {
@@ -1013,10 +870,9 @@ const layout = (apps = fullMinimised) => ({ version: 4, daily: "t:local.canvas",
 // The workspace threads every browser starts on, opened oldest first, so
 // the shell lists start, markets, probe and broken: canvas-broken's; the
 // probe's, canvas-full as its full tincture, minimised; and markets's,
-// canvas-full as a window on the desk, the sibling frame the activation
-// step records a click in (in the hand every tincture is full over the
-// whole canvas, so markets has none there). Any other thread is a step's,
-// which archives it once done.
+// canvas-full as a window on the desk (in the hand every tincture is full
+// over the whole canvas, so markets has none there). Any other thread is a
+// step's, which archives it once done.
 const BASE_THREADS = [
   { name: "broken", canvas: "t:local.canvas-broken", postures: posture() },
   { name: "probe", canvas: "t:local.canvas-probe", postures: posture(fullMinimised) },
@@ -1235,29 +1091,10 @@ async function stepFeedChart(page, name) {
 // Minimise, the app restored from the shelf and the menu opened and shut
 // again with More saying each time whether it is open (capsuleMenu),
 // frozen with it on a switch, shown
-// again on the way back, and closed. The tile is clicked as a person
-// clicks it (personClick), the frame taking the shell's focus from the
-// click, and the page opens from its click handler. Tapped again at once
-// after the window's close in the shell, within the activation's lifespan
-// of that press, the open is dropped too soon and the shell says so once
-// ("Tap again in a moment", its own line for every frame), the tile saying
-// nothing of its own: a tap dropped too soon is not silent. The verdict is
-// what the browser showed: the open received and dropped with the shell
-// holding activation and the frame focused, the shell's words, the tile's
-// none, nothing opened. How long after the close the
-// proof's clock read the tap's start is recorded beside it and decides
-// nothing: the bridge measures the lifespan on the browser's own clock,
-// from the shell's input to the verb's receipt. Tapped once more past the
-// lifespan, the shell's focus moved off the frame while the button is down
-// (unfocusedClick), the open is held for the frame's focus, which does not
-// come back, and dropped once that wait is over as one from a frame the
-// shell does not hold focused, and the tile says so ("Not opened: tap again", the
-// shipped canvas's NOT_OPENED): that drop is not silent either. Its verdict
-// too is what the browser showed: the shell holding the frame focused as
-// the button went down and not as it came up, the open received and
-// dropped with the shell holding activation and the frame not its active
-// element, the tile's words, nothing opened. Opened once more (full in
-// the hand, a window on the desk), its Close is pressed and held while a
+// again on the way back, and closed. The page opens from its click
+// handler. Tapped again at once after the close's press in the shell, the
+// tile opens the app again on that first press (full in the hand, a window
+// on the desk), one `open` forwarded; its Close is pressed and held while a
 // thread arrives and the shell draws the app's frame again, and released
 // after: the press closes the app with one push of its Close's event
 // (heldClose).
@@ -1385,7 +1222,7 @@ async function stepAppOverCanvas(page, name) {
   const tile = await centerOf(launcher(start.frame));
   if (!tile) throw new Error("the canvas-full launcher could not be measured");
   const from = (await instrument(page)).receipts.length;
-  const focused = await personClick(page, start.id, tile.x, tile.y);
+  await page.mouse.click(tile.x, tile.y);
   const full = await lib.waitFor(async () => {
     const el = await page.$('[data-canvas-place="full"][data-canvas-shown="true"] iframe');
     if (!el) return null;
@@ -1439,7 +1276,6 @@ async function stepAppOverCanvas(page, name) {
   const close = page.locator('button[phx-click="close_active_tincture"]:visible');
   const press = await closePress(page, full.id);
   await close.click();
-  const closedAt = Date.now();
   const gone = async () => ((await page.$(`iframe[data-frame-id="${full.id}"]`)) ? null : true);
   await lib.waitFor(gone, { timeoutMs: 15_000, what: "canvas-full closed" }).catch(async (error) => {
     const sent = await page.evaluate(() => window.__closeSeen.splice(0)).catch(() => null);
@@ -1452,47 +1288,21 @@ async function stepAppOverCanvas(page, name) {
   });
   const startBack = await showCanvas(page, "start");
 
-  // The tile tapped again at once: too soon after the close's press. The
-  // milliseconds since the close are the proof's clock, a diagnostic.
-  const soonFrom = (await instrument(page)).receipts.length;
-  const sinceClose = Date.now() - closedAt;
+  // The tile tapped again at once after the close's press opens the app
+  // on that first press. Its Close is pressed and held while a thread
+  // arrives that the person did not open, so the shell draws the app's
+  // frame again under the pointer: released after that redraw, the press
+  // still closes the app.
+  const againFrom = (await instrument(page)).receipts.length;
   const tileAgain = await centerOf(launcher(startBack.frame));
   if (!tileAgain) throw new Error("the canvas-full launcher could not be measured again");
-  const soonFocused = await personClick(page, startBack.id, tileAgain.x, tileAgain.y, { soon: true });
-  const said = await lib.waitFor(async () => {
-    const shown = await page.getByText("Tap again in a moment", { exact: true }).first().isVisible().catch(() => false);
-    return shown ? "Tap again in a moment" : null;
-  }, { timeoutMs: 3_000, stepMs: 50, what: "the shell's line for a tap too soon" }).catch(() => null);
-  const tileSaid = (await launcher(startBack.frame).locator(".said").innerText({ timeout: 100 }).catch(() => "")).trim();
-  const soon = receiptFacts(await handled(page, soonFrom, startBack.id, "open", 1));
-  const reopened = (await page.$('[data-canvas-place="full"] iframe')) !== null;
-
-  // The tile tapped past the lifespan, the shell's focus moved off the
-  // frame before the button comes up.
-  const unfocusedFrom = (await instrument(page)).receipts.length;
-  const tileOnce = await centerOf(launcher(startBack.frame));
-  if (!tileOnce) throw new Error("the canvas-full launcher could not be measured once more");
-  const unfocused = await unfocusedClick(page, startBack.id, tileOnce.x, tileOnce.y);
-  const unfocusedSaid = await lib.waitFor(async () => {
-    const text = await launcher(startBack.frame).locator(".said").innerText({ timeout: 100 }).catch(() => "");
-    return text.trim() === "Not opened: tap again" ? text.trim() : null;
-  }, { timeoutMs: 3_000, stepMs: 50, what: "the canvas-full tile's answer to an unfocused tap" }).catch(async () =>
-    (await launcher(startBack.frame).locator(".said").innerText({ timeout: 100 }).catch(() => "")).trim() || null);
-  const dropped = receiptFacts(await handled(page, unfocusedFrom, startBack.id, "open", 1));
-  const openedUnfocused = (await page.$('[data-canvas-place="full"] iframe')) !== null;
-
-  // Opened once more past the lifespan, its Close pressed and held while a
-  // thread arrives that the person did not open, so the shell draws the
-  // app's frame again under the pointer: released after that redraw, the
-  // press still closes the app.
-  const tileHeld = await centerOf(launcher(startBack.frame));
-  if (!tileHeld) throw new Error("the canvas-full launcher could not be measured for the held press");
   const before = new Set((await heldFrames(page)).map((f) => f.id));
-  await personClick(page, startBack.id, tileHeld.x, tileHeld.y);
+  await page.mouse.click(tileAgain.x, tileAgain.y);
   const heldApp = await lib.waitFor(async () => {
     const opened = await page.$$eval('[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]', (els) => els.map((e) => e.dataset.frameId));
     return opened.find((id) => !before.has(id)) || null;
-  }, { timeoutMs: 20_000, what: "canvas-full opened for the held press" });
+  }, { timeoutMs: 20_000, what: "canvas-full opened again at once after its close" });
+  const reopened = receiptsOf(await instrument(page), againFrom, startBack.id, "open").filter((r) => r.dropped === false).length;
   const held = await heldClose(page, heldApp);
   if (!held.closed) {
     const error = new Error("a Close press held across the shell's redraw did not close canvas-full");
@@ -1501,23 +1311,18 @@ async function stepAppOverCanvas(page, name) {
   }
 
   note("app_over_canvas", name,
-    focused && opened === 1 && full.state === "live" && startUnder && startUnder.state === "frozen" && fills && menuHeld &&
+    opened === 1 && full.state === "live" && startUnder && startUnder.state === "frozen" && fills && menuHeld &&
       fullFrozen.state === "frozen" && fullFrozen.inert && startFrozen && startFrozen.state === "frozen" &&
       fullAgain.state === "live" && startBack.id === start.id && startBack.state === "live" &&
-      soonFocused && soon.received === 1 && soon.dropped === 1 && soon.forwarded === 0 &&
-      soon.active === true && soon.active_element_is_frame === true && said === "Tap again in a moment" && tileSaid === "" && !reopened &&
-      unfocused.focused && unfocused.moved_off && dropped.received === 1 && dropped.dropped === 1 && dropped.forwarded === 0 &&
-      dropped.active === true && dropped.active_element_is_frame === false && unfocusedSaid === "Not opened: tap again" && !openedUnfocused &&
-      held.redrawn && held.pushed === 1 && held.closed,
+      reopened === 1 && held.redrawn && held.pushed === 1 && held.closed,
     {
-      opened: { by: "the shipped canvas's launcher tile", frame_focused: focused, open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
+      opened: { by: "the shipped canvas's launcher tile", open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
       full_area: { fills_from_top_bar_to_shelf: fills, boxes: b },
       menu,
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
-      tapped_too_soon: { since_close_ms: sinceClose, frame_focused: soonFocused, open: soon, shell_said: said, tile_said: tileSaid, opened: reopened },
-      tapped_unfocused: { frame_focused_at_press: unfocused.focused, focus_moved_off: unfocused.moved_off, open: dropped, tile_said: unfocusedSaid, opened: openedUnfocused },
+      tapped_again: { by: "the launcher tile at once after the close", open_verbs: reopened, place: held.place },
       held_close: held,
     });
 }
@@ -2643,157 +2448,6 @@ async function stepCrashFallback(page, name, viewport) {
     });
 }
 
-// ---- activation ----------------------------------------------------------------
-
-// The markets canvas shown and reading its feed, with the frame recorder
-// installed and the buttons' coordinates measured.
-async function marketsBound(page) {
-  const shown = await showCanvas(page, "markets");
-  await until(shown.frame, (f) => f.evaluate(() => window.__canvas ? window.__canvas.bound() : false), (b) => b === true, "markets reading its feed");
-  await shown.frame.evaluate(installRecorder);
-  const box = async (sel) => shown.frame.locator(sel).boundingBox();
-  const centers = {};
-  for (const [key, sel] of [["write", "#write"], ["write3", "#write3"], ["later", "#later"]]) {
-    const b = await box(sel);
-    centers[key] = b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
-  }
-  return { shown, centers };
-}
-
-// Settles true once the shell's page has handled a `verb` from `frame`, or
-// false after `timeoutMs`. The instrument says so on the console, which the
-// proof hears without evaluating anything on the page: an evaluation is a
-// user gesture there, which would give the page activation for the verb.
-// Made before the verb can be sent, so a page timer that fires late (seen
-// in Firefox) is waited for rather than missed.
-const SCRIPTED_WAIT_MS = 30_000;
-const handledSignal = (page, verb, frame) =>
-  page.waitForEvent("console", { predicate: (m) => m.text() === `cyfr-proof:handled ${verb} ${frame}`, timeout: SCRIPTED_WAIT_MS })
-    .then(() => true, () => false);
-
-// When a verb the page scheduled at `at` (its own clock) left it and
-// reached the shell, from the frame's recorder and the shell's receipts:
-// how long after scheduling it was posted, and how long the post took to
-// reach the shell. Read once the step's window has closed.
-async function scriptedTiming(frame, verb, at, receipts) {
-  const sent = (await posts(frame).catch(() => [])).filter((p) => p.verb === verb && p.at >= at);
-  const posted = sent.length > 0 ? sent[0].at : null;
-  const received = receipts.length > 0 ? receipts[0].wall : null;
-  return {
-    posted_after_ms: posted === null ? null : posted - at,
-    received_after_ms: received === null ? null : received - at,
-  };
-}
-
-// activation: a write of the canvas's preferences (`prefs`) the shell
-// forwards to the view only within moments of the person's own input, on
-// the shown canvas whose frame it focuses (`iframe_bridge.js`). A write
-// dispatched by the page with no input, or held past the window, is
-// dropped; one inside a click is forwarded, and of several inside one
-// click one is: the first goes and spends the activation, and the second
-// and third, inside its lifespan, are dropped at once, too soon. The
-// residual cases — a click elsewhere in the shell or in a sibling frame
-// with the canvas focusing itself — are recorded per browser with no drop
-// asserted.
-async function stepActivation(page, name) {
-  const { shown, centers } = await marketsBound(page);
-  const frame = shown.frame;
-  if (!centers.write || !centers.write3 || !centers.later) throw new Error("the markets buttons could not be measured");
-
-  // Reads the instrument (on the shell page) and classifies the write
-  // receipts of the markets frame since `from`. This evaluates on the shell,
-  // never on a frame, so it leaves no user gesture on the canvas.
-  const readMarks = () => instrument(page);
-  const classify = (writes) =>
-    ({ forwarded: writes.filter((r) => r.dropped === false).length, dropped: writes.filter((r) => r.dropped === true).length, total: writes.length, receipts: writes });
-  const since = async (from) => classify(receiptsOf(await readMarks(), from, shown.id, "prefs"));
-
-  // One inside a click: a person's click on the button (personClick)
-  // dispatches one write, inside the click, forwarded.
-  let mark = (await readMarks()).receipts.length;
-  await personClick(page, shown.id, centers.write.x, centers.write.y);
-  const inside = classify(await handled(page, mark, shown.id, "prefs", 1));
-
-  // Several inside one click: three writes, one forwarded and two dropped
-  // as they arrive.
-  mark = (await readMarks()).receipts.length;
-  const severalDropped0 = Number((await canvasFrame(page, shown.id)).dropped);
-  await personClick(page, shown.id, centers.write3.x, centers.write3.y);
-  const severalReceived = (await handled(page, mark, shown.id, "prefs", 3)).length;
-  const severalDropped = Number((await canvasFrame(page, shown.id)).dropped) - severalDropped0;
-  const several = { received: severalReceived, dropped: severalDropped, forwarded: severalReceived - severalDropped };
-
-  // The residual cases, recorded per browser, no drop asserted. A click
-  // elsewhere (the shelf's own stretch, in the shell; the sibling window
-  // frame), then the canvas focuses itself and writes from a timer.
-  const siblingBox = await page.$('[data-canvas-place="window"][data-canvas-shown="true"] iframe')
-    .then((el) => el && el.boundingBox()).catch(() => null);
-  const stretch = await shelfStretch(page);
-  const shelfBox = stretch && { x: stretch.x, y: stretch.y, width: 0, height: 0 };
-  const recorded = {};
-  for (const target of ["shell", "sibling"]) {
-    for (const focus of ["none", "window", "element"]) {
-      const at = target === "shell" ? shelfBox : siblingBox;
-      if (!at) {
-        recorded[`${target}_${focus}`] = { not_recorded: target === "sibling" ? "no sibling frame beside the canvas in this posture" : "no shell control to click" };
-        continue;
-      }
-      await frame.evaluate((m) => window.__canvas && window.__canvas.scheduleFocusWrite(m, 500), focus);
-      await sleep(350);
-      const m0 = (await readMarks()).receipts.length;
-      await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-      // Past the instrument's HELD_MS, so a write held for the focus is read settled.
-      await sleep(1400);
-      const r = await since(m0);
-      const one = r.receipts[r.receipts.length - 1] || null;
-      recorded[`${target}_${focus}`] = {
-        forwarded: r.forwarded, dropped: r.dropped,
-        active: one && one.active, active_element_is_frame: one && one.activeElementIsFrame,
-      };
-      // Keep markets the shown thread (a click on the shelf's own stretch
-      // moves nothing; confirm it still shows).
-      await showCanvas(page, "markets").catch(() => null);
-    }
-  }
-
-  // Held 8 s: a click schedules the write 8 s on, past the activation
-  // window, so it is dropped. Nothing is evaluated until the shell has
-  // handled it.
-  mark = (await readMarks()).receipts.length;
-  const heldDropped0 = Number((await canvasFrame(page, shown.id)).dropped);
-  const heldHandled = handledSignal(page, "prefs", shown.id);
-  await page.mouse.click(centers.later.x, centers.later.y);
-  await heldHandled;
-  const held8 = await since(mark);
-  const heldDropped1 = Number((await canvasFrame(page, shown.id)).dropped);
-
-  // Scripted, no input: the page writes from a timer 9 s on, with no click,
-  // well past the activation the evaluation that sets the timer gives, and
-  // nothing evaluated until the shell has handled it, so it is dropped.
-  const noInputDropped0 = Number((await canvasFrame(page, shown.id)).dropped);
-  mark = (await readMarks()).receipts.length;
-  const noInputHandled = handledSignal(page, "prefs", shown.id);
-  const noInputAt = await frame.evaluate(() => (window.__canvas && window.__canvas.writeAfter(9000), Date.now()));
-  await noInputHandled;
-  const noInput = await since(mark);
-  const noInputDropped1 = Number((await canvasFrame(page, shown.id)).dropped);
-  const noInputTiming = await scriptedTiming(frame, "prefs", noInputAt, noInput.receipts);
-
-  note("activation", name,
-    inside.forwarded === 1 && inside.total === 1 && inside.receipts[0] && inside.receipts[0].active === true && inside.receipts[0].activeElementIsFrame === true &&
-      several.received === 3 && several.dropped === 2 &&
-      held8.forwarded === 0 && heldDropped1 > heldDropped0 &&
-      noInput.forwarded === 0 && noInputDropped1 > noInputDropped0,
-    {
-      inside_click: { forwarded: inside.forwarded, total: inside.total, active: inside.receipts[0] && inside.receipts[0].active, active_element_is_frame: inside.receipts[0] && inside.receipts[0].activeElementIsFrame },
-      several_in_one_click: { received: several.received, forwarded: several.forwarded, dropped_delta: several.dropped },
-      held_8s: { forwarded: held8.forwarded, dropped_delta: heldDropped1 - heldDropped0 },
-      scripted_no_input: { forwarded: noInput.forwarded, dropped_delta: noInputDropped1 - noInputDropped0, ...noInputTiming },
-      recorded_residuals: recorded,
-    });
-  await showCanvas(page, "start");
-}
-
 // canvas-full opened full over the daily thread by a person's click on the
 // shipped canvas's launcher tile, as app_over_canvas opens it, once its
 // page is drawn: its frame id, element and Playwright frame, and its
@@ -2806,7 +2460,7 @@ async function openFull(page) {
   await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
   const tile = await centerOf(launcher(start.frame));
   if (!tile) throw new Error("the canvas-full launcher could not be measured");
-  await personClick(page, start.id, tile.x, tile.y);
+  await page.mouse.click(tile.x, tile.y);
   const full = await lib.waitFor(async () => {
     for (const el of await page.$$('[data-canvas-shown="true"] iframe')) {
       const frame = await el.contentFrame();
@@ -2858,7 +2512,11 @@ async function stepRequest(page, name) {
   // One ask from the person's click: the prompt it raised, what it says,
   // and whether the app's document holds any of it.
   const askOnce = async (n) => {
-    await personClick(page, full.id, full.request.x, full.request.y);
+    // The app's frame was just made full: the click waits for the pointer
+    // to reach its button, which a frame's process hears only once its
+    // drawing has reached the browser's hit test.
+    await lib.pointerReaches(page, full.frame, "#request");
+    await page.mouse.click(full.request.x, full.request.y);
     const raised = await lib.waitFor(async () => {
       const p = await prompt(page);
       return p && p.kind === "request" ? p : null;
@@ -2987,8 +2645,10 @@ async function cardDoubleClick(page, name, full) {
   const gone = () => lib.waitFor(async () => ((await prompt(page)) === null ? true : null), { timeoutMs: 15_000, what: "the request card gone" }).then(() => true, () => false);
   const refuse = '#system-layer-desktop-dialog button[data-test="request-refuse"]';
 
-  // Where Approve is drawn: one ordinary ask, measured, refused.
-  await personClick(page, full.id, full.request.x, full.request.y);
+  // Where Approve is drawn: one ordinary ask, measured, refused, once the
+  // pointer reaches the button of the frame just made full.
+  await lib.pointerReaches(page, full.frame, "#request");
+  await page.mouse.click(full.request.x, full.request.y);
   await raisedCard();
   const approve = await page.$('#system-layer-desktop-dialog button[data-test="request-approve"]').then((el) => el && el.boundingBox());
   await page.click(refuse);
@@ -3009,7 +2669,9 @@ async function cardDoubleClick(page, name, full) {
 
   const trials = {};
   for (const gap of DOUBLE_GAPS_MS) {
-    await lapse();
+    // The card just refused drew over the frame: the first press waits
+    // for the pointer to reach the frame's own button again.
+    await lib.pointerReaches(page, full.frame, "#request-down");
     const before = (await decisions()).length;
     const rec0 = await cardRec(page);
     const at = await doubleClick(page, point.x, point.y, gap);
@@ -3688,7 +3350,6 @@ const STEP_FNS = {
   covered_windows: async () => {},
   frame_kept: (page, name, { viewport }) => stepFrameKept(page, name, viewport),
   hidden_canvas: (page, name) => stepHiddenCanvas(page, name),
-  activation: (page, name) => stepActivation(page, name),
   request: (page, name) => stepRequest(page, name),
   connection_allowlist: (page, name) => stepConnectionAllowlist(page, name),
   policy: (page, name, { proxy, receiver, udp }) => stepPolicy(page, name, proxy, receiver, udp),

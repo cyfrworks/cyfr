@@ -311,7 +311,6 @@ defmodule PrismWeb.ShellPromptsTest do
         ref = "t:local.#{name}"
 
         render_hook(view, "frame_verb", %{
-          "input" => System.unique_integer([:positive, :monotonic]),
           "frame" => canvas.id,
           "message" =>
             Prima.TinctureWire.shell_message(:open, canvas.id, %{
@@ -328,7 +327,6 @@ defmodule PrismWeb.ShellPromptsTest do
   defp verb!(view, frame_id, verb, args),
     do:
       render_hook(view, "frame_verb", %{
-        "input" => System.unique_integer([:positive, :monotonic]),
         "frame" => frame_id,
         "message" => Prima.TinctureWire.shell_message(verb, frame_id, args)
       })
@@ -362,7 +360,7 @@ defmodule PrismWeb.ShellPromptsTest do
       refute render(view) =~ ~s(data-kind="credential_entry")
     end
 
-    test "with no input of the person's, or one already honoured, it asks nothing; on an input, the prompt names the tincture that asked",
+    test "naming no input of the person's it asks, the prompt naming the tincture that asked; one prompt a frame at a time",
          %{conn: conn} do
       view = shell!(conn)
       open!(view, "keeper-dash")
@@ -370,11 +368,12 @@ defmodule PrismWeb.ShellPromptsTest do
       message = Prima.TinctureWire.shell_message(:credential, keeper, %{"name" => "api"})
 
       render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
-      assert dropped(view) == 1
-      assert assigns(view).credential_prompts == %{}
-      refute render(view) =~ ~s(data-kind="credential_entry")
+      assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
+      assert dropped(view) == 0
 
-      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message, "input" => 1})
+      # A second while the first is open asks nothing more.
+      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
+      assert dropped(view) == 1
       assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
       html = render(view)
       assert html =~ "keeper-dash asks you to enter a credential for api"
@@ -385,9 +384,12 @@ defmodule PrismWeb.ShellPromptsTest do
       |> render_click()
 
       assert_push_event(view, "frame_credential", %{frame: ^keeper, saved: false})
-      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message, "input" => 1})
-      assert dropped(view) == 2
       assert assigns(view).credential_prompts == %{}
+
+      # Closed, the next asks again.
+      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
+      assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
+      assert dropped(view) == 1
     end
 
     test "a hidden frame with a background grant is not asked for either", %{conn: conn, ctx: ctx} do
@@ -405,6 +407,53 @@ defmodule PrismWeb.ShellPromptsTest do
       verb!(view, radio, :credential, %{"name" => "api"})
       assert dropped(view) == 1
       assert assigns(view).credential_prompts == %{}
+    end
+
+    test "a hidden frame with a background grant is not asked for a request: it is told cancelled, naming no reason; shown, it is asked",
+         %{conn: conn, ctx: ctx, user: user} do
+      tincture!(ctx, "radio-dash", %{"frame" => %{"background" => true}})
+
+      {:ok, schedule} =
+        Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+          user_id: user.user_id,
+          athanor_id: ctx.athanor_id,
+          name: "digest",
+          cron_expression: "0 3 * * *",
+          reference: "r:local.digest",
+          resolved_reference: "r:local.digest:1.0.0",
+          profile_id: "prof-digest",
+          next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+          cap: 0
+        })
+
+      rename = fn call ->
+        %{
+          "operation" => "schedule.update",
+          "args" => %{"schedule_id" => schedule.id, "name" => "renamed"},
+          "call" => call
+        }
+      end
+
+      view = shell!(conn)
+      open!(view, "radio-dash")
+      radio = full(view, "radio-dash").id
+      open!(view, "plain-dash")
+      assert %{state: :live, visible: false} = full(view, "radio-dash")
+
+      verb!(view, radio, :request, rename.(1))
+
+      assert_push_event(view, "canvas_answer", %{frame: ^radio, verb: "decided", args: args})
+      assert args == %{"call" => 1, "outcome" => "cancelled"}
+      assert assigns(view).requests == %{}
+      refute render(view) =~ ~s(data-kind="request")
+
+      open!(view, "radio-dash")
+      assert %{state: :live, visible: true} = full(view, "radio-dash")
+      verb!(view, radio, :request, rename.(2))
+
+      assert_push_event(view, "canvas_answer", %{frame: ^radio, verb: "requested", args: args})
+      assert %{"call" => 2} = args
+      assert [_asked] = Map.values(assigns(view).requests)
     end
 
     test "dismissed, the frame is told only that nothing was saved", %{conn: conn} do
@@ -770,8 +819,10 @@ defmodule PrismWeb.ShellPromptsTest do
       conn =
         Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => athanor_path("/settings")})
 
+      # The person restores the app from the shelf: under a page the
+      # canvas's own open is dropped.
       view = shell!(conn)
-      open!(view, "blocked-dash")
+      render_hook(view, "app_restore", %{"ref" => "t:local.blocked-dash"})
 
       assert %{state: :refused, refusal: :ungranted} = full(view, "blocked-dash")
       refute render(view) =~ ~s(data-kind="grant")

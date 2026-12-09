@@ -386,7 +386,7 @@ describe("the keys", () => {
     ])
   })
 
-  test("a frame's key acts as the same arrow pressed on the page: tiling the active app, else moving between threads", () => {
+  test("a frame's key acts as the same arrow pressed on the page, marked as a frame's: tiling the active app, else moving between threads", () => {
     const key = (layer, direction) =>
       layer.dispatch(new CustomEvent(FRAME_KEY_EVENT, {detail: {direction}}))
 
@@ -397,8 +397,8 @@ describe("the keys", () => {
     key(active, "next")
     key(active, "up")
     assert.deepEqual(tiled, [
-      {event: "frame_tile", payload: {frame: WIN, side: "left", share: 2800}},
-      {event: "frame_tile", payload: {frame: WIN, side: "right", share: 2800}}
+      {event: "frame_tile", payload: {frame: WIN, side: "left", share: 2800, from: "frame"}},
+      {event: "frame_tile", payload: {frame: WIN, side: "right", share: 2800, from: "frame"}}
     ])
 
     const none = layerOf()
@@ -406,8 +406,8 @@ describe("the keys", () => {
     key(none, "previous")
     key(none, "next")
     assert.deepEqual(moved, [
-      {event: "switch_canvas", payload: {direction: "previous"}},
-      {event: "switch_canvas", payload: {direction: "next"}}
+      {event: "switch_canvas", payload: {direction: "previous", from: "frame"}},
+      {event: "switch_canvas", payload: {direction: "next", from: "frame"}}
     ])
   })
 

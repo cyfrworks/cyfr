@@ -5,7 +5,7 @@ defmodule PrismWeb.ShellDesktopTest do
   @moduledoc """
   What the shell does for a desktop beyond showing it: its handshake hands
   it the person's preferences, the screen's appearance and the person's
-  name; one input of the person's carries one verb; a canvas runs no
+  name; no verb waits on an input of the person's; a canvas runs no
   operation and asks the person for none; an app's request asks the
   person above every frame on CYFR's preview and runs only once they
   approve it; a write of its preferences goes over the revision the
@@ -265,20 +265,14 @@ defmodule PrismWeb.ShellDesktopTest do
     reply
   end
 
-  # A verb of the canvas's as its bridge forwards it: a person's verb with
-  # the ordinal of a fresh input, unless `input` names one.
-  defp verb!(view, frame_id, verb, args, input \\ :fresh) do
-    input = if input == :fresh, do: System.unique_integer([:positive, :monotonic]), else: input
+  # A verb of a frame's as its bridge forwards it.
+  defp verb!(view, frame_id, verb, args) do
     args = with_call(verb, args)
 
-    payload =
-      %{"frame" => frame_id, "message" => Prima.TinctureWire.shell_message(verb, frame_id, args)}
-
-    render_hook(
-      view,
-      "frame_verb",
-      if(input, do: Map.put(payload, "input", input), else: payload)
-    )
+    render_hook(view, "frame_verb", %{
+      "frame" => frame_id,
+      "message" => Prima.TinctureWire.shell_message(verb, frame_id, args)
+    })
   end
 
   # An open, a write and a request carry the call number their answer
@@ -361,48 +355,38 @@ defmodule PrismWeb.ShellDesktopTest do
     end
   end
 
-  # ---- one input, one verb -------------------------------------------------------
+  # ---- no input of the person's ---------------------------------------------------
 
-  describe "one input of the person's" do
+  describe "no input of the person's" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
       layout!(user, athanor, "t:local.markets")
       :ok
     end
 
-    test "carries one verb: a second with the same input, or one with none, is dropped and told it did not run",
+    test "is asked of a canvas's verb: each write runs, one straight after another",
          %{conn: conn, ctx: ctx, user: user} do
       view = shell!(conn)
       main = canvas(view).id
       handshake!(view, main)
       write = %{"document" => %{"widgets" => %{"apps" => %{"on" => false}}}}
 
-      verb!(view, main, :prefs, write, 41)
+      verb!(view, main, :prefs, write)
       assert %{"outcome" => "saved", "revision" => 1} = answer!(view, main, "prefs")
-
-      # The same input again, and an earlier one.
-      verb!(view, main, :prefs, write, 41)
-      assert %{"outcome" => "cancelled", "revision" => 1} = answer!(view, main, "prefs")
-      verb!(view, main, :prefs, write, 40)
-      assert %{"outcome" => "cancelled"} = answer!(view, main, "prefs")
-
-      # No input at all.
-      verb!(view, main, :prefs, write, nil)
-      assert %{"outcome" => "cancelled"} = answer!(view, main, "prefs")
-
-      assert dropped(view) == 3
-      assert {_document, 1} = stored(ctx, user, "markets")
-
-      # A new input carries the next.
-      verb!(view, main, :prefs, write, 42)
+      verb!(view, main, :prefs, write)
       assert %{"outcome" => "saved", "revision" => 2} = answer!(view, main, "prefs")
+      verb!(view, main, :prefs, write)
+      assert %{"outcome" => "saved", "revision" => 3} = answer!(view, main, "prefs")
+
+      assert dropped(view) == 0
+      assert {_document, 3} = stored(ctx, user, "markets")
     end
 
-    test "ready and failed need none", %{conn: conn} do
+    test "is asked of ready and failed either", %{conn: conn} do
       view = shell!(conn)
       main = canvas(view).id
 
-      verb!(view, main, :ready, %{}, nil)
+      verb!(view, main, :ready, %{})
       assert MapSet.member?(assigns(view).canvas_ready, main)
       assert dropped(view) == 0
     end
@@ -689,14 +673,14 @@ defmodule PrismWeb.ShellDesktopTest do
       assert assigns(view).requests == %{}
     end
 
-    test "sent with no input of the person's it asks nothing, and is told so",
+    test "sent with no input of the person's it is asked",
          %{conn: conn, digest: digest} do
       view = shell!(conn)
       app = planner!(view)
 
-      verb!(view, app, :request, rename(digest, "scripted", 18), nil)
-      assert answer!(view, app, "decided") == %{"call" => 18, "outcome" => "cancelled"}
-      refute has_element?(view, prompt())
+      verb!(view, app, :request, rename(digest, "scripted", 18))
+      assert %{"call" => 18} = answer!(view, app, "requested")
+      assert has_element?(view, prompt())
     end
 
     test "the gate's refusal of the approved call decides it, and nothing is left to approve again",
@@ -997,14 +981,13 @@ defmodule PrismWeb.ShellDesktopTest do
     end
 
     # A message from the frame naming `verb`, a verb of the wire's or not,
-    # as its bridge forwards it with a fresh input of the person's.
+    # as its bridge forwards it.
     defp message!(view, frame_id, verb, args) do
       message = %{Prima.TinctureWire.shell_message(:ready, frame_id) | "verb" => verb}
 
       render_hook(view, "frame_verb", %{
         "frame" => frame_id,
-        "message" => Map.put(message, "args", args),
-        "input" => System.unique_integer([:positive, :monotonic])
+        "message" => Map.put(message, "args", args)
       })
     end
 
@@ -1017,7 +1000,7 @@ defmodule PrismWeb.ShellDesktopTest do
       main = canvas(view).id
       handshake!(view, main)
 
-      # From the canvas shown live, each on a fresh input of the person's.
+      # From the canvas shown live.
       verb!(view, main, :request, rename(digest, "from-the-canvas", 26))
       verb!(view, main, :request, grant.(27))
       message!(view, main, "press", %{"control" => "rename", "call" => 28})
@@ -1163,7 +1146,7 @@ defmodule PrismWeb.ShellDesktopTest do
       main = canvas(view).id
       assert_push_event(view, "chrome", %{chrome: %{}})
 
-      verb!(view, main, :failed, %{"stage" => "load"}, nil)
+      verb!(view, main, :failed, %{"stage" => "load"})
       assert_push_event(view, "chrome", %{chrome: nil})
       assert Map.has_key?(assigns(view).fallbacks, "daily")
     end
@@ -1195,6 +1178,34 @@ defmodule PrismWeb.ShellDesktopTest do
       verb!(view, main, :ask, %{"widget" => "weather"})
       refute_received %Cyfr.Bus.AquaAsk{}
       assert dropped(view) == 1
+    end
+
+    test "under one of CYFR's pages the canvas is not shown: its settings, ask and open move nothing, the open told cancelled, naming no reason; on the desktop's own address each runs",
+         %{conn: conn} do
+      view = shell!(conn)
+      main = canvas(view).id
+      :ok = Cyfr.Bus.subscribe_page(assigns(view).aqua_ask)
+
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
+      verb!(view, main, :settings, %{"page" => "schedules"})
+      verb!(view, main, :ask, %{"widget" => "runs"})
+      verb!(view, main, :open, %{"ref" => "t:local.plain-view", "call" => 1})
+
+      assert answer!(view, main, "opened") == %{"call" => 1, "outcome" => "cancelled"}
+      refute_push_event(view, "navigate", _)
+      refute_received %Cyfr.Bus.AquaAsk{}
+      assert Frames.get(frames(view), {:app, "daily", "t:local.plain-view"}) == nil
+      assert dropped(view) == 3
+
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
+      verb!(view, main, :settings, %{"page" => "schedules"})
+      verb!(view, main, :ask, %{"widget" => "runs"})
+      verb!(view, main, :open, %{"ref" => "t:local.plain-view", "call" => 2})
+
+      assert answer!(view, main, "opened") == %{"call" => 2, "outcome" => "opened"}
+      assert_push_event(view, "navigate", %{to: _})
+      assert_receive %Cyfr.Bus.AquaAsk{}
+      assert dropped(view) == 3
     end
 
     test "settings opens a page from Prism's own list over the desktop, the canvas still held, and nothing else",
@@ -1604,23 +1615,21 @@ defmodule PrismWeb.ShellDesktopTest do
       # it nothing about what is installed.
       app_id = app.id
 
-      verb!(
-        view,
-        app_id,
-        :open,
-        %{"ref" => "t:local.plain-view", "subject" => subject, "call" => 8},
-        nil
-      )
+      verb!(view, app_id, :open, %{
+        "ref" => "t:local.plain-view",
+        "subject" => subject,
+        "call" => 8
+      })
 
       assert answer!(view, app_id, "opened") ==
                %{"call" => 8, "outcome" => "refused", "reason" => "not_found"}
 
-      verb!(view, app_id, :open, %{"ref" => "t:local.nobody", "call" => 9}, nil)
+      verb!(view, app_id, :open, %{"ref" => "t:local.nobody", "call" => 9})
 
       assert answer!(view, app_id, "opened") ==
                %{"call" => 9, "outcome" => "refused", "reason" => "not_found"}
 
-      verb!(view, app_id, :open, %{"ref" => "t:local.plain-view", "call" => 10}, nil)
+      verb!(view, app_id, :open, %{"ref" => "t:local.plain-view", "call" => 10})
       assert answer!(view, app_id, "opened") == %{"call" => 10, "outcome" => "opened"}
     end
 

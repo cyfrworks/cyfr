@@ -288,23 +288,18 @@ defmodule PrismWeb.ShellCardActsTest do
       )
   end
 
-  # A verb as the bridge forwards it, with the ordinal of the person's
-  # input `input` (nil for none: a send of acts on cards carries none).
-  defp verb!(view, frame_id, verb, args, input) do
-    payload =
-      %{"frame" => frame_id, "message" => Prima.TinctureWire.shell_message(verb, frame_id, args)}
-
-    render_hook(
-      view,
-      "frame_verb",
-      if(input, do: Map.put(payload, "input", input), else: payload)
-    )
+  # A verb as the bridge forwards it.
+  defp verb!(view, frame_id, verb, args) do
+    render_hook(view, "frame_verb", %{
+      "frame" => frame_id,
+      "message" => Prima.TinctureWire.shell_message(verb, frame_id, args)
+    })
   end
 
   # A send of `acts` from frame `frame_id`, and the answer it is told.
   defp send!(view, frame_id, acts) do
     call = System.unique_integer([:positive, :monotonic])
-    verb!(view, frame_id, :card, %{"acts" => acts, "call" => call}, nil)
+    verb!(view, frame_id, :card, %{"acts" => acts, "call" => call})
     assert %{"call" => ^call} = answer = answer!(view, frame_id, "card")
     Map.delete(answer, "call")
   end
@@ -338,7 +333,7 @@ defmodule PrismWeb.ShellCardActsTest do
       handshake!(view, main.id)
 
       # An app's frame, opened from the canvas.
-      verb!(view, main.id, :open, %{"ref" => "t:local.planner", "call" => 1}, 1)
+      verb!(view, main.id, :open, %{"ref" => "t:local.planner", "call" => 1})
       app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
       assert send!(view, app.id, acts) == %{"outcome" => "cancelled"}
 
@@ -367,7 +362,7 @@ defmodule PrismWeb.ShellCardActsTest do
       assert cards(made) == before
     end
 
-    test "asks no input: one with no ordinal is written and accepted, and so is the next; an open with none is still dropped",
+    test "asks no input: one is written and accepted, and so is the next",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
       [first, second] = made.ids
@@ -381,12 +376,6 @@ defmodule PrismWeb.ShellCardActsTest do
 
       assert [%{card: %{answer: %{picked: [0]}}}, %{card: %{answer: %{picked: [0]}}}] =
                cards(made)
-
-      before = cards(made)
-
-      verb!(view, main.id, :open, %{"ref" => "t:local.board", "call" => 7}, nil)
-      assert %{"outcome" => "cancelled"} = answer!(view, main.id, "opened")
-      assert cards(made) == before
     end
 
     test "an act the declaration does not list refuses the whole send",
@@ -572,7 +561,7 @@ defmodule PrismWeb.ShellCardActsTest do
       view = shell!(conn)
       main = canvas(view)
       handshake!(view, main.id)
-      verb!(view, main.id, :open, %{"ref" => "t:local.planner", "call" => 1}, 1)
+      verb!(view, main.id, :open, %{"ref" => "t:local.planner", "call" => 1})
       app = Frames.get(frames(view), {:app, "daily", "t:local.planner"})
 
       request = %{
@@ -581,7 +570,7 @@ defmodule PrismWeb.ShellCardActsTest do
         "call" => 43
       }
 
-      verb!(view, app.id, :request, request, 3)
+      verb!(view, app.id, :request, request)
 
       assert answer!(view, app.id, "decided") ==
                %{"call" => 43, "outcome" => "refused", "reason" => "invalid_argument"}

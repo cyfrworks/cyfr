@@ -114,10 +114,7 @@
 # SDK the controller injects into the page gives `window.cyfr`:
 #
 #   markets       reads the feed `candles` and draws its candles as its own
-#                 SVG; a button the person presses writes its preferences
-#                 (`cyfr.prefs`), and `window.__canvas` offers the writes
-#                 the activation step drives from a timer and the
-#                 self-focus it records;
+#                 SVG;
 #   measure       one line of text: it reads no stream and becomes ready at
 #                 once (the measurement opens it);
 #   written       one line naming its own version, then ready;
@@ -229,33 +226,17 @@ fn args ->
     modules = %{
       "markets" => ~S"""
       // A written canvas on the vanilla template: it reads the feed `candles`
-      // and draws its candles as its own SVG, and writes its preferences from
-      // a button the person clicks. `window.__canvas` offers the writes the
-      // activation step drives from a timer, so one can leave with no person
-      // input, and the self-focus it records.
+      // and draws its candles as its own SVG.
       const root = document.getElementById("root")
       root.innerHTML =
         '<h1>markets</h1><p id="seen">no result yet</p>' +
-        '<svg id="chart" width="320" height="140"></svg>' +
-        '<p><button id="write" type="button">Save</button>' +
-        '<button id="write3" type="button">Save three</button>' +
-        '<button id="later" type="button">Save later</button></p>'
+        '<svg id="chart" width="320" height="140"></svg>'
       const chart = document.getElementById("chart")
       const seen = document.getElementById("seen")
-      let binding = null
-      const write = () => cyfr.prefs({ canvas: {} })
-      document.getElementById("write").addEventListener("click", () => write())
-      document.getElementById("write3").addEventListener("click", () => {
-        write()
-        write()
-        write()
-      })
-      document.getElementById("later").addEventListener("click", () => setTimeout(() => write(), 8000))
 
       function onEvent(event) {
         const data = event && event.data
         if (!data || data.feed !== "candles") return
-        binding = data.binding
         seen.textContent = "revision " + data.revision + (data.refresh === true ? " (refresh)" : "")
         const candles = data.result && Array.isArray(data.result.candles) ? data.result.candles : []
         while (chart.firstChild) chart.removeChild(chart.firstChild)
@@ -283,36 +264,6 @@ fn args ->
         )
       }
       follow()
-
-      window.__canvas = Object.freeze({
-        bound: () => binding !== null,
-        // A write sent from a timer, so it leaves no evaluation's user gesture
-        // behind: with no person input near it, the shell drops it.
-        writeAfter: (ms) => {
-          setTimeout(() => write(), ms)
-        },
-        // The canvas focuses itself and then writes from a timer: the
-        // activation step records what each browser does with a write that
-        // follows a click elsewhere and the canvas's own focus.
-        scheduleFocusWrite: (mode, ms) => {
-          setTimeout(() => {
-            if (mode === "window") {
-              try {
-                window.focus()
-              } catch (_error) {
-                /* denied */
-              }
-            } else if (mode === "element") {
-              try {
-                document.getElementById("write").focus()
-              } catch (_error) {
-                /* denied */
-              }
-            }
-            write()
-          }, ms)
-        }
-      })
       cyfr.ready()
       """,
       "measure" => ~S"""

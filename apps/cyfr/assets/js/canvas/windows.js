@@ -73,7 +73,7 @@ export const WindowGestures = {
     this._layer.addEventListener?.("dblclick", this._onDoubleClick)
     this._onFrameKey = (event) => {
       const chord = frameChord(event.detail)
-      if (chord) this._windowChord(chord)
+      if (chord) this._windowChord(chord, {from: "frame"})
     }
     this._layer.addEventListener?.(FRAME_KEY_EVENT, this._onFrameKey)
     globalThis.window?.addEventListener("blur", this._onBlur)
@@ -111,16 +111,17 @@ export const WindowGestures = {
     return true
   },
 
-  // A chord, of the shell's page's keys or a frame's (`FRAME_KEY_EVENT`),
-  // acting on the active app; with none, the arrows move to the previous
-  // or the next thread.
-  _windowChord(chord) {
+  // A chord, of the shell's page's keys or a frame's (`FRAME_KEY_EVENT`,
+  // its tile and switch sent marked `by`, `{from: "frame"}`, which the shell
+  // drops while one of its pages covers the desktop), acting on the active
+  // app; with none, the arrows move to the previous or the next thread.
+  _windowChord(chord, by = {}) {
     if (!this._connected) return
 
     const active = this._layer.querySelector(ACTIVE)
     if (!active) {
       if (chord.act === "tile") {
-        this.pushEvent("switch_canvas", {direction: chord.side === "left" ? "previous" : "next"})
+        this.pushEvent("switch_canvas", {direction: chord.side === "left" ? "previous" : "next", ...by})
       }
       return
     }
@@ -129,7 +130,7 @@ export const WindowGestures = {
     const place = active.dataset.canvasPlace
     switch (chord.act) {
       case "tile":
-        this.pushEvent("frame_tile", {frame, side: chord.side, share: tileShare(active)})
+        this.pushEvent("frame_tile", {frame, side: chord.side, share: tileShare(active), ...by})
         break
       case "full":
         if (place !== "full") this.pushEvent("frame_full", {frame})

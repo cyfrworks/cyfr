@@ -45,7 +45,6 @@
     "key"
   ]);
   var CANVAS_VERBS = Object.freeze(["failed", "prefs", "ask", "settings", "show", "card"]);
-  var PERSON_VERBS = Object.freeze(["open", "prefs", "ask", "settings", "show", "key"]);
   var KEY_DIRECTIONS = Object.freeze(["previous", "next"]);
   var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
@@ -53,9 +52,8 @@
   var CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
   var CARD_SET_FIELDS = Object.freeze(["title", "text", "params"]);
   var THREAD_KINDS = Object.freeze(["daily", "workspace"]);
-  var CANCEL_REASONS = Object.freeze(["too_soon"]);
   var REQUEST_OUTCOMES = Object.freeze(["approved", "refused", "cancelled"]);
-  var REQUEST_CANCEL_REASONS = Object.freeze(["too_soon", "busy", "expired", "dismissed"]);
+  var REQUEST_CANCEL_REASONS = Object.freeze(["busy", "expired", "dismissed"]);
   var STAGES = Object.freeze(["load", "runtime"]);
   var HANDSHAKE = "cyfr:handshake";
   var CREDENTIAL = "cyfr:credential";
@@ -313,7 +311,7 @@
     if (!isPerson(block.person)) return "a canvas's person is exactly a name, or none";
     return null;
   }
-  var isOutcome = (args, outcomes, cancelReasons = CANCEL_REASONS) => {
+  var isOutcome = (args, outcomes, cancelReasons = []) => {
     if (!outcomes.includes(args.outcome)) return false;
     if (args.outcome === "refused") return typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason);
     if (args.outcome === "cancelled") return !("reason" in args) || cancelReasons.includes(args.reason);
@@ -322,7 +320,7 @@
   var withReason = (args, keys) => "reason" in args ? [...keys, "reason"] : keys;
   function prefsAnswerError(args) {
     const keys = withReason(args, ["call", "outcome", "document", "revision"]);
-    return sameKeys(args, keys) && isCall(args.call) && isObject(args.document) && isRevision(args.revision) && isOutcome(args, PREFS_OUTCOMES) ? null : "prefs is exactly a call, an outcome, a document and its revision, with a reason when refused or cancelled too soon";
+    return sameKeys(args, keys) && isCall(args.call) && isObject(args.document) && isRevision(args.revision) && isOutcome(args, PREFS_OUTCOMES) ? null : "prefs is exactly a call, an outcome, a document and its revision, with a reason exactly when refused";
   }
   function cardAnswerError(args) {
     const refused = args.outcome === "refused";
@@ -345,7 +343,7 @@
       case "state":
         return sameKeys(args, ["state"]) && SHELL_STATES.includes(args.state) ? null : "state is live or frozen";
       case "opened":
-        return sameKeys(args, withReason(args, ["call", "outcome"])) && isCall(args.call) && isOutcome(args, OPEN_OUTCOMES) ? null : "opened is exactly a call and its outcome, with a reason when refused or cancelled too soon";
+        return sameKeys(args, withReason(args, ["call", "outcome"])) && isCall(args.call) && isOutcome(args, OPEN_OUTCOMES) ? null : "opened is exactly a call and its outcome, with a reason exactly when refused";
       case "prefs":
         return prefsAnswerError(args);
       case "requested":
@@ -992,16 +990,14 @@
        * a kind that tincture declares in `tincture.subjects` (run, thread,
        * schedule, entry or file). The tincture is handed the subject at its
        * open (`cyfr.subject`); opening it does nothing more. From a canvas
-       * the shell acts on it only for an input of the person's, never from a
-       * script on its own. Answers what came of it: `{outcome: "opened"}`,
+       * the shell acts on it while the canvas is shown. Answers what came of
+       * it: `{outcome: "opened"}`,
        * `{outcome: "refused", reason}` with the refusal's class
        * (`invalid_argument`, on a canvas, for a subject the tincture does not
        * take when `installed` lists it; `not_found` for every other refusal,
        * so a tincture that is not a canvas learns nothing of what is
        * installed), or
-       * `{outcome: "cancelled"}` when the shell did not act on it, with
-       * `reason: "too_soon"` when it came within a few seconds of the last
-       * spend of the activation, for the person to tap again.
+       * `{outcome: "cancelled"}` when the shell did not act on it.
        * @returns {Promise<{outcome: string, reason?: string}>}
        */
       open(ref, on = null) {
@@ -1016,8 +1012,7 @@
        * revision the canvas holds. Answers `{outcome, document, revision}`:
        * `saved`, `stale` (another write came first; the document is the
        * current one, to write over), `refused` with its `reason`, or
-       * `cancelled` when no input of the person's carried it, with `reason`
-       * `too_soon` when it came within a few seconds of the last spend.
+       * `cancelled` when the shell did not act on it.
        * @returns {Promise<{outcome: string, document: object, revision: number, reason?: string}>}
        */
       prefs(document2) {
@@ -1030,8 +1025,7 @@
       /**
        * On a canvas, ask Aqua about one of its widgets, by the widget's id:
        * Aqua's panel opens with a sentence CYFR writes naming the widget and
-       * the canvas, after the person's draft, and sends nothing. Only for
-       * an input of the person's.
+       * the canvas, after the person's draft, and sends nothing.
        */
       ask(widget) {
         verb("ask", { widget });
@@ -1039,7 +1033,7 @@
       /**
        * On a canvas, open one of CYFR's own pages by its key, e.g.
        * "schedules" or "vault", and optionally at one record on it, by its
-       * id, e.g. a thread's. Only for an input of the person's.
+       * id, e.g. a thread's.
        */
       settings(page, ref = null) {
         verb("settings", ref === null ? { page } : { page, ref });
@@ -1050,17 +1044,17 @@
        * entry's reference, e.g. "r:local.openai". The person decides in
        * CYFR's own prompt, never in the frame, and the frame performs
        * nothing: CYFR runs what they approve. Which operations a frame may
-       * ask for, and what the person is shown, are CYFR's. Only for an input
-       * of the person's, from an app's frame: a canvas asks for nothing, and
-       * its request settles `{outcome: "cancelled"}` at once.
+       * ask for, and what the person is shown, are CYFR's. Only from an
+       * app's frame the person can see: a canvas asks for nothing, and its
+       * request settles `{outcome: "cancelled"}` at once.
        * @param {string} operation - "tool.action", or "grant"
        * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
        * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
        *   the decision: `{outcome: "approved"}` once it ran, `{outcome:
        *   "refused", reason}` (`declined` when the person refused it, or a
        *   refusal's class when CYFR did), or `{outcome: "cancelled"}`, as
-       *   when no input of the person's carried it, with `reason`
-       *   `too_soon`, `busy`, `expired` or `dismissed` when CYFR says why.
+       *   when the frame was hidden, with `reason` `busy`, `expired` or
+       *   `dismissed` when CYFR says why.
        *   One that got no answer settles refused `uncertain`.
        *   `requested` resolves with the request's id once the person is
        *   asked, or with null when it was decided without asking them.
@@ -1079,7 +1073,7 @@
       /**
        * On a canvas, show a file of a card of the thread it draws, by the
        * file item's id: CYFR opens it in its own large view, or downloads it.
-       * Only for an input of the person's; it answers nothing.
+       * It answers nothing.
        */
       show(file) {
         verb("show", { file });
@@ -1150,8 +1144,8 @@
       /**
        * Ask the person for a secret through the shell's own prompt, stored in
        * the vault as the entry `name`. The frame never sees the value. Only
-       * for an input of the person's: an ask sent with none is dropped and
-       * resolves `{saved: false}` at once.
+       * from a frame the person can see: one sent from a hidden or frozen
+       * frame is dropped and resolves `{saved: false}` at once.
        * @param {string} name - the vault entry's name
        * @returns {Promise<{saved: boolean}>} once the prompt closes: whether an
        *   entry was saved, and nothing else. One prompt at a time: a second ask

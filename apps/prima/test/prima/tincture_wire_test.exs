@@ -601,7 +601,7 @@ defmodule Prima.TinctureWireTest do
 
       assert TinctureWire.prefs_outcomes() == ~w(saved stale refused cancelled)
       assert TinctureWire.request_outcomes() == ~w(approved refused cancelled)
-      assert TinctureWire.request_cancel_reasons() == ~w(too_soon busy expired dismissed)
+      assert TinctureWire.request_cancel_reasons() == ~w(busy expired dismissed)
     end
   end
 
@@ -635,7 +635,7 @@ defmodule Prima.TinctureWireTest do
 
       for why <- [
             "a refused send names the entry refused",
-            "a cancelled send names no reason, too_soon among them"
+            "a cancelled send names no reason"
           ],
           do: assert(why in refused, why)
     end

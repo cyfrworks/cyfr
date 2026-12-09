@@ -2173,7 +2173,7 @@
     }
   ],
   "canvas": {
-    "comment": "A canvas frame's part of the tincture wire. `verbs` are the shell verbs the shell takes from a canvas alone. `handshake` is the shell's answer to a canvas frame's handshake, built by Prism.Frames on the server and read by the console's bridge, which posts its `canvas` block to the frame as the `canvas` message and its credential as every frame's. A canvas block is exactly mode, data_path, streams, prefs (exactly document, an object, and revision, a whole number from 0), appearance (exactly mode, light or dark; accent, lowercase #rrggbb; locale, a language tag; time_zone, a zone name; and safe_areas, exactly top, right, bottom and left, whole CSS pixels to 512) and person (exactly name, 1 to 128 code points with no control character, or null), and, for a frame bound to a thread, thread (exactly kind, daily or workspace; id; and title, 1 to 120 code points with no control character). `to_frame` are the messages the bridge posts to a frame over its port, each exactly v, verb, frame and args, read by the SDK: a canvas's open, what the shell tells it, its answers `prefs` (exactly call, outcome, saved, stale, refused or cancelled, document and revision, with reason exactly when refused) and `card` (exactly call and outcome, accepted, refused or cancelled, with reason, a refusal's class, and at, the index of the entry refused, exactly when refused, and never a reason when cancelled), each carrying back the call number the frame's write or send was sent with, the answers to an app's request `requested` (exactly call and request, a request id) and `decided` (exactly call and outcome, approved, refused or cancelled, with reason exactly when refused, declined or a refusal's class, and, when cancelled, perhaps too_soon, busy, expired or dismissed), and a tincture's `subject`. An `installed` tincture is exactly ref, name, icon (an emoji of 1 to 16 code points, or null) and open (a boolean). A canvas's `streams` are its version's declared streams, at most 64 distinct pairs of exactly `name` and `subject` (a string or null). `paths` are a canvas open's page, data prefix and stream connection. Every invalid row is refused for the reason `why` gives.",
+    "comment": "A canvas frame's part of the tincture wire. `verbs` are the shell verbs the shell takes from a canvas alone. `handshake` is the shell's answer to a canvas frame's handshake, built by Prism.Frames on the server and read by the console's bridge, which posts its `canvas` block to the frame as the `canvas` message and its credential as every frame's. A canvas block is exactly mode, data_path, streams, prefs (exactly document, an object, and revision, a whole number from 0), appearance (exactly mode, light or dark; accent, lowercase #rrggbb; locale, a language tag; time_zone, a zone name; and safe_areas, exactly top, right, bottom and left, whole CSS pixels to 512) and person (exactly name, 1 to 128 code points with no control character, or null), and, for a frame bound to a thread, thread (exactly kind, daily or workspace; id; and title, 1 to 120 code points with no control character). `to_frame` are the messages the bridge posts to a frame over its port, each exactly v, verb, frame and args, read by the SDK: a canvas's open, what the shell tells it, its answers `prefs` (exactly call, outcome, saved, stale, refused or cancelled, document and revision, with reason exactly when refused) and `card` (exactly call and outcome, accepted, refused or cancelled, with reason, a refusal's class, and at, the index of the entry refused, exactly when refused, and never a reason when cancelled), each carrying back the call number the frame's write or send was sent with, the answers to an app's request `requested` (exactly call and request, a request id) and `decided` (exactly call and outcome, approved, refused or cancelled, with reason exactly when refused, declined or a refusal's class, and, when cancelled, perhaps busy, expired or dismissed), and a tincture's `subject`. An `installed` tincture is exactly ref, name, icon (an emoji of 1 to 16 code points, or null) and open (a boolean). A canvas's `streams` are its version's declared streams, at most 64 distinct pairs of exactly `name` and `subject` (a string or null). `paths` are a canvas open's page, data prefix and stream connection. Every invalid row is refused for the reason `why` gives.",
     "stages": [
       "load",
       "runtime"
@@ -6014,23 +6014,6 @@
         {
           "message": {
             "v": 1,
-            "verb": "prefs",
-            "frame": "frm_8f3c2a1b9d",
-            "args": {
-              "call": 19,
-              "outcome": "cancelled",
-              "reason": "too_soon",
-              "document": {
-                "widgets": {},
-                "canvas": {}
-              },
-              "revision": 0
-            }
-          }
-        },
-        {
-          "message": {
-            "v": 1,
             "verb": "subject",
             "frame": "frm_01a09fee2e4f",
             "args": {
@@ -6127,18 +6110,6 @@
             "verb": "decided",
             "frame": "frm_8f3c2a1b9d",
             "args": {
-              "call": 26,
-              "outcome": "cancelled",
-              "reason": "too_soon"
-            }
-          }
-        },
-        {
-          "message": {
-            "v": 1,
-            "verb": "decided",
-            "frame": "frm_8f3c2a1b9d",
-            "args": {
               "call": 27,
               "outcome": "cancelled"
             }
@@ -6197,18 +6168,6 @@
             "args": {
               "call": 23,
               "outcome": "cancelled"
-            }
-          }
-        },
-        {
-          "message": {
-            "v": 1,
-            "verb": "opened",
-            "frame": "frm_8f3c2a1b9d",
-            "args": {
-              "call": 24,
-              "outcome": "cancelled",
-              "reason": "too_soon"
             }
           }
         },
@@ -8008,6 +7967,24 @@
           }
         },
         {
+          "why": "a cancelled prefs answer naming too_soon, no reason of the wire's",
+          "message": {
+            "v": 1,
+            "verb": "prefs",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 19,
+              "outcome": "cancelled",
+              "reason": "too_soon",
+              "document": {
+                "widgets": {},
+                "canvas": {}
+              },
+              "revision": 0
+            }
+          }
+        },
+        {
           "why": "a requested answer without its request",
           "message": {
             "v": 1,
@@ -8088,6 +8065,19 @@
               "call": 9,
               "outcome": "cancelled",
               "reason": "not_found"
+            }
+          }
+        },
+        {
+          "why": "a cancelled request naming too_soon, no reason of the wire's",
+          "message": {
+            "v": 1,
+            "verb": "decided",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 26,
+              "outcome": "cancelled",
+              "reason": "too_soon"
             }
           }
         },
@@ -8177,6 +8167,19 @@
           }
         },
         {
+          "why": "a cancelled open naming too_soon, no reason of the wire's",
+          "message": {
+            "v": 1,
+            "verb": "opened",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 24,
+              "outcome": "cancelled",
+              "reason": "too_soon"
+            }
+          }
+        },
+        {
           "why": "an opened open names no reason",
           "message": {
             "v": 1,
@@ -8242,7 +8245,7 @@
           }
         },
         {
-          "why": "a cancelled send names no reason, too_soon among them",
+          "why": "a cancelled send names no reason",
           "message": {
             "v": 1,
             "verb": "card",

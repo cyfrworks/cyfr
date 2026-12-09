@@ -448,7 +448,6 @@ defmodule PrismWeb.ShellCanvasTest do
   defp canvas_verb!(view, frame_id, verb, args \\ %{}),
     do:
       render_hook(view, "frame_verb", %{
-        "input" => System.unique_integer([:positive, :monotonic]),
         "frame" => frame_id,
         "message" => Prima.TinctureWire.shell_message(verb, frame_id, with_call(verb, args))
       })
@@ -1188,18 +1187,6 @@ defmodule PrismWeb.ShellCanvasTest do
       refute html =~ "canvas 1.1.0"
 
       assert notice_text(view) =~ "new version could not be used. Showing the standard one."
-    end
-
-    test "a press the bridge dropped as too soon is said, for the person to press again",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, "t:local.markets")
-      view = shell!(conn)
-      main = canvas(view)
-
-      render_hook(view, "frame_too_soon", %{"frame" => main.id})
-      assert render(view) =~ "Tap again in a moment"
     end
 
     test "a newer version whose trial records nothing is not trialled again when it stays the newest",
@@ -2729,7 +2716,6 @@ defmodule PrismWeb.ShellCanvasTest do
       main = canvas(view).id
 
       render_hook(view, "frame_verb", %{
-        "input" => System.unique_integer([:positive, :monotonic]),
         "frame" => main,
         "message" => %{
           "v" => 1,
@@ -2749,7 +2735,7 @@ defmodule PrismWeb.ShellCanvasTest do
       refute Enum.any?(opened(view), &match?(%{key: {:app, _, "t:local.loose-dash"}}, &1))
     end
 
-    test "every open is answered under its call: opened, refused for a tincture not listed, cancelled for an input already honoured",
+    test "every open is answered under its call: opened, and refused for a tincture not listed; each runs with no input of the person's",
          %{conn: conn} do
       view = shell!(conn)
       main = canvas(view).id
@@ -2762,13 +2748,10 @@ defmodule PrismWeb.ShellCanvasTest do
       assert answer!(view, main, "opened") ==
                %{"call" => 42, "outcome" => "refused", "reason" => "not_found"}
 
-      # One input carries one verb: a second open under the input the
-      # first came with does not run, and is told so.
-      input = System.unique_integer([:positive, :monotonic])
-
+      # One straight after another, as the bridge forwards them, naming no
+      # input of the person's: each runs.
       open = fn ref, call ->
         render_hook(view, "frame_verb", %{
-          "input" => input,
           "frame" => main,
           "message" =>
             Prima.TinctureWire.shell_message(:open, main, %{"ref" => ref, "call" => call})
@@ -2778,7 +2761,7 @@ defmodule PrismWeb.ShellCanvasTest do
       open.("t:local.column-dash", 43)
       assert answer!(view, main, "opened") == %{"call" => 43, "outcome" => "opened"}
       open.("t:local.full-dash", 44)
-      assert answer!(view, main, "opened") == %{"call" => 44, "outcome" => "cancelled"}
+      assert answer!(view, main, "opened") == %{"call" => 44, "outcome" => "opened"}
     end
 
     test "a canvas's title, close and credential are dropped: they are an app's verbs",
@@ -2802,7 +2785,6 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # The port's frame and the message's differ.
       render_hook(view, "frame_verb", %{
-        "input" => System.unique_integer([:positive, :monotonic]),
         "frame" => main,
         "message" =>
           Prima.TinctureWire.shell_message(:open, "frm_another_frame", %{
@@ -4360,7 +4342,6 @@ defmodule PrismWeb.ShellCanvasTest do
       side = app_frame(view, "side-dash")
 
       render_hook(view, "frame_verb", %{
-        "input" => System.unique_integer([:positive, :monotonic]),
         "frame" => dash.id,
         "message" => Prima.TinctureWire.shell_message(:close, dash.id)
       })

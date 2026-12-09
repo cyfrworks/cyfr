@@ -12,8 +12,7 @@ candle feed the page draws itself; a tincture opened full over a canvas and
 frozen on a move; a hidden canvas that reads and acts on nothing and
 refreshes when shown again; validation that keeps the working version when a candidate is not
 ready or dies, and the fallback after a live crash, its window kept
-and its kept version restored; the
-activation the shell forwards a canvas's verb under; an app's request and
+and its kept version restored; an app's request and
 the hold on its card; and the
 canvas page's own policy against the browser, in Chromium, Firefox and
 WebKit alike.
@@ -143,11 +142,11 @@ no push.
   each card a thing with its key on a label and a button over it whose
   press opens the card, the crew beside what they work on and Aqua
   beside the newest built thing.
-- `canvas-full`: an ordinary tincture, an app, opened full over the daily
-  thread's canvas from the shipped canvas's launcher tile, where it asks
-  the person to rename a schedule from its buttons (`request`,
-  `card_double_click`), and on the desk the window over `markets`, the
-  sibling frame the `activation` step clicks in.
+- `canvas-full`: an ordinary tincture, an app, opened over the daily
+  thread's canvas from the shipped canvas's launcher tile and made full,
+  where it asks the person to rename a schedule from its buttons
+  (`request`, `card_double_click`), and on the desk the window over
+  `markets`.
 - `canvas-probe`: the `probe` thread's canvas page (`tinctures/canvas-probe/`) that reads the
   feed `candles` and draws its candles as its own SVG, tags each feed event
   it reads with the state the shell last told it (`cyfr.on("state")`),
@@ -163,8 +162,7 @@ no push.
   as its page says.
 - `markets`, `measure`, `written`: canvases written with `canvas.write` on
   the vanilla template, each drawing the thread of its name. `markets`
-  draws the feed `candles` and writes its preferences from a button the
-  person clicks; `measure` is one line, drawn on each
+  draws the feed `candles`; `measure` is one line, drawn on each
   thread the measurement opens; `written` is the canvas `written_canvas`
   writes.
 
@@ -177,29 +175,13 @@ is outside the feed's result shape, so a fire's result is refused.
 
 Each step is recorded by name with the browsers it runs on, its
 observation and its result. Chromium runs every step; Firefox and WebKit
-also run the browser-behaviour steps (`activation`, `request`,
+also run the browser-behaviour steps (`request`,
 `connection_allowlist`, `policy`, `card_double_click`,
 `question_double_click`). A browser that cannot launch fails its
 steps and is recorded absent, never as a pass. Every wait is bounded. What
 reached the server is read from the harness's proxy, which every request
 of the browsers passes through; what the shell received is read from the
 instrument (below).
-
-A click a step makes in a frame for an `open`, a `prefs` or a `request` the
-shell must forward is a person's click: the button goes down at the point
-the target was measured at on the frame shown at that moment, and comes up
-once the shell's document holds that frame as its active element (at most
-2 s later), so the page sends its verb from its own click handler some
-moments after the click focused the frame, as a person's click does.
-Playwright's own click sends the button's down and up at once. In
-Chromium the canvas's frame runs in a process of its own, and the shell
-learns that the click focused it by way of the browser process, which can
-come after the verb the page sends over its port; the bridge then holds
-the verb a moment for that focus (`iframe_bridge.js`), and holding the
-button until the focus has come lets the instrument read each verb's
-outcome as the shell handles it. Nothing is evaluated on a frame while the
-button is down, and what the shell received is read once it has handled
-the verbs the click sent.
 
 | step | what holds, and how it is seen |
 |---|---|
@@ -215,7 +197,7 @@ the verbs the click sent.
 | `switch` | a swipe rightward along the shelf (from markets, whose window on the desk is the active tincture, which the chord would tile), `Ctrl+Alt+ArrowLeft` and `Ctrl+Alt+ArrowRight` (at the daily thread, which has no active tincture), and a swipe each way along the shelf (a touch swipe in the hand, a pointer drag on the desk) each move to the thread before or after, resuming the frame a thread held; the canvas left is frozen and inert; leftward at the daily thread, the first, does nothing, so nothing wraps |
 | `written_canvas` | a canvas written with `canvas.write` at 0.1.0 and named for a new workspace thread is validated in its own frame (ending on `ready`), activated (working 0.1.0, nothing failed) and opened live at that version on that thread, drawing its version |
 | `feed_chart` | the feed `candles`' fixed result is drawn by the probe page as six candles at the accepted revision; the observation says the result is fixed and no run executed |
-| `app_over_canvas` | `canvas-full` opens full from a person's click on the shipped canvas's launcher tile (one forwarded `open`), the canvas under it frozen, its box filling the frames' area from the top bar's bottom edge to the shelf's top edge at the area's whole width, its capsule inside it; its capsule's More opens the menu and says expanded, Minimise from the menu and a restore from the shelf chip draw the capsule again with More saying collapsed and the menu hidden, and More pressed twice more opens (expanded) and shuts (collapsed) it; on a move to `markets`, a swipe on the shelf over the full app, the full frame is frozen and inert; moved back it is live again over its canvas, and closing it shows the canvas's same frame live; the click gives the frame the shell's focus; the tile tapped again at once after the close, within the activation's lifespan of that press, opens nothing, the shell says "Tap again in a moment" once and the tile says nothing of its own (one `open` received and dropped, the shell holding activation with the frame focused); tapped once more past the lifespan with the shell's focus moved off the frame by a script on the shell while the button is down, it opens nothing and says "Not opened: tap again" (one `open` received and dropped, the shell holding activation with another element its active element); opened once more (full in the hand, a window on the desk), its Close pressed and held while a thread the person did not open arrives and the shell draws the app's frame again, then released, closes it with one push of that Close's event (`close_active_tincture`, `frame_close`) |
+| `app_over_canvas` | `canvas-full` opens full from a person's click on the shipped canvas's launcher tile (one forwarded `open`), the canvas under it frozen, its box filling the frames' area from the top bar's bottom edge to the shelf's top edge at the area's whole width, its capsule inside it; its capsule's More opens the menu and says expanded, Minimise from the menu and a restore from the shelf chip draw the capsule again with More saying collapsed and the menu hidden, and More pressed twice more opens (expanded) and shuts (collapsed) it; on a move to `markets`, a swipe on the shelf over the full app, the full frame is frozen and inert; moved back it is live again over its canvas, and closing it shows the canvas's same frame live; the tile tapped again at once after the close opens the app again on that first press (one forwarded `open`; full in the hand, a window on the desk), and its Close pressed and held while a thread the person did not open arrives and the shell draws the app's frame again, then released, closes it with one push of that Close's event (`close_active_tincture`, `frame_close`) |
 | `window_drag` | on the desk, with markets's window shown, nothing stands over the shelf's gear; the window (canvas-full) dragged by its title bar behind the shield is drawn where it was dropped, and the layout tool reads markets's arrangement back at a newer revision at that geometry; in the hand no title bar, window or tile is drawn |
 | `tile_narrows` | on the desk, the window's tile control tiles it, and the canvas's frame narrows by the tile's width; in the hand no title bar, window or tile is drawn |
 | `covered_windows` | on the desk, the canvas is told the dragged window's rectangle in its own pixels and nothing else, and nothing once the window is a tile; in the hand it is told nothing covers it |
@@ -223,11 +205,10 @@ the verbs the click sent.
 | `hidden_canvas` | moved away, the probe's frame is frozen and the probe hears `state` `frozen`; from then no subscription of it leaves its frame over its stream connection, a feed result accepted while it is hidden reaches its closed stream not, and an `open` it sends is dropped (its frame's `data-dropped` moves, the shell receives nothing), a count that outlives another move while it stays hidden, which draws its iframe again; moved back, its stream refreshes to the new result. Every feed event the probe read is tagged with the state the shell last told it, and none is tagged `frozen`. Nothing asserts the page's JavaScript stopped |
 | `validation_failures` | `canvas-broken` 1.0.0 is working on the `broken` thread; a later version, shown on a new thread that names canvas-broken, that never becomes ready is recorded `not_ready` at its deadline, and one that dies before ready (the shell's receipt of its validation frame's `failed`) is recorded `died`; each later version reads a stream 1.0.0 does not, so once its validation fails the working version, 1.0.0, opens nothing (the canvas shows its `ungranted` refusal) and the shell's grant prompt asks for 1.0.0 itself; the person confirms it and 1.0.0 opens; neither falls the canvas back: no fallback line is drawn |
 | `crash_fallback` | on a new thread that names canvas-broken, with canvas-full as its window on the desk, a version that becomes ready is activated, then its live frame loads a second time after `ready()` (the page reloads itself, the frame's death, and posts no `failed`: none reaches the shell): the shipped canvas shows in its place on that thread, the window over it on the desk stays open as the same frame, and Aqua's control is as it was; one line in the shelf's strip, level with the Devices chip and after it, over none of the shelf's own buttons nor the Devices chip, and under nothing, reads "Your canvas stopped. Showing the standard one." and offers Try again and Restore the last working one; the kept version reads no stream, so restoring it raises the grant prompt for the kept version, with nothing restored meanwhile; the person confirms it, the kept version is restored and opens, and the line goes |
-| `activation` | a person's click on markets' save button dispatches one write of its preferences (`prefs`), inside the click, forwarded with the shell's activation active and the canvas its active element; of several writes inside one click one is forwarded and the other two dropped as they arrive, inside the lifespan of the activation the first spent; a write the page sends with no input, and one held 8 s past the click, are each dropped (the frame's `data-dropped` moves, the shell receives nothing). Nothing is read from a page while a timed verb is on its way: an evaluation is a user gesture in each browser, which would give the shell's page activation, so the proof waits for the shell's own receipt of each timed verb, which the instrument writes to the console. Each person's click in a frame first waits out the activation lifespan of the proof's own last spend, so the verb it carries is not dropped too soon. Recorded per browser, no drop asserted: a write after a click elsewhere in the shell (on the shelf's own stretch, which moves nothing), and after a click in a sibling frame (on the desk; the hand has no sibling beside the canvas, which the record says), each with the canvas focusing itself by `window.focus()` and by an element's `focus()` and with neither |
-| `request` | `canvas-full`, an app, opened full over the daily thread from the shipped canvas's launcher tile, asks the person to rename a schedule of theirs (the fixture makes it, paused) from a button the person clicks, three times. Each ask raises the request prompt in the system layer of the shell's page, naming `schedule.update`, the new name and the app that asked, and nothing of it in the app's document, and the app hears the request's id. Refused, the schedule keeps its name and the app hears `refused` `declined`; left undecided, its expiry fires (the fixture sends the shell the message its five-minute timer sends, so the step waits no five minutes), the prompt is withdrawn, the name stays and the app hears `cancelled` `expired`; approved, the schedule is renamed and the app hears `approved`. Each time the prompt goes; the app is closed after |
+| `request` | `canvas-full`, an app, opened over the daily thread from the shipped canvas's launcher tile and, where it opens as a window on the desk, made full by the window's own Full, asks the person to rename a schedule of theirs (the fixture makes it, paused) from a button the person clicks, three times. Each ask raises the request prompt in the system layer of the shell's page, naming `schedule.update`, the new name and the app that asked, and nothing of it in the app's document, and the app hears the request's id. Refused, the schedule keeps its name and the app hears `refused` `declined`; left undecided, its expiry fires (the fixture sends the shell the message its five-minute timer sends, so the step waits no five minutes), the prompt is withdrawn, the name stays and the app hears `cancelled` `expired`; approved, the schedule is renamed and the app hears `approved`. Each time the prompt goes; the app is closed after |
 | `connection_allowlist` | under the canvas page's `connection-allowlist` header the SDK loads and runs, the page's own stylesheet loads and applies, and the feed stream opens and delivers, in all three browsers |
 | `policy` | ordinary requests and checks on a canvas open, none framed as an escape (below) |
-| `card_double_click` | `canvas-full`, opened full over the daily thread as in `request`, asks for a rename on a button's pointerdown, placed where the request card's Approve is drawn, a point the full app covers and no window does, and the person double-clicks there at gaps of 80, 150, 250 and 400 ms: each time the card opens after the first press and the second click lands on Approve while the card's buttons still hold (they take no press until 500 ms after the card is drawn, `system_layer/state.js`), so the card still asks, the app hears no decision and the schedule keeps its name; the card is then refused by a click once its buttons take presses |
+| `card_double_click` | `canvas-full`, opened over the daily thread and made full as in `request`, asks for a rename on a button's pointerdown, placed where the request card's Approve is drawn, a point the full app covers and no window does, and the person double-clicks there at gaps of 80, 150, 250 and 400 ms: each time the card opens after the first press and the second click lands on Approve while the card's buttons still hold (they take no press until 500 ms after the card is drawn, `system_layer/state.js`), so the card still asks, the app hears no decision and the schedule keeps its name; the card is then refused by a click once its buttons take presses |
 | `question_double_click` | two questions of one reagent queued for the person (the fixture opens them as a run's asks, with no runner), and the person double-clicks "Always" on the first card, once its buttons take presses, at gaps of 120 and 300 ms, on the Schedules page in a tab of its own, since a question's card is drawn by a page's listening layer and never by the canvas shell's own: each time the first question is allowed, the second question's card takes its place, and the second click, on whatever of that card is under the pointer while its buttons hold, decides nothing: the second question is still open and its card still shows |
 | `disconnect` | the phone's or the PC's socket is cut: the canvas is marked disconnected, still drawn, and its frame is inert; regained, the canvas is live and the shell moves to another thread again |
 | `failed_fire` | a feed bound at one minute for this step alone: the fixture claims a seq, the scheduler's own fire at the due minute claims a later one and ends with an error, having run nothing and accepted nothing, and the fixture's claim is then accepted; the step records the seqs, the fires' runs and errors, and whether the accepted seq moved, and the binding is removed. Why a fire failed is not observable: the store keeps no reason for a fire's error |
@@ -235,7 +216,7 @@ the verbs the click sent.
 
 The steps run in this order in each browser: the first eighteen on the
 daily thread's shipped canvas, the shipped kanban, overview and village
-and the workspace threads' probe and written canvases, then `activation`,
+and the workspace threads' probe and written canvases, then
 `request`, `connection_allowlist`, `policy`,
 `card_double_click` and `question_double_click`, then the steps on `canvas-broken` (whose validation fails or whose frame
 dies into the fallback), the socket cut and the scheduler's fire.
@@ -306,13 +287,9 @@ thread, in a capture-phase `keydown` listener on the shell's window for
 hook's own `keydown` listener pushes `switch_canvas`; and it wraps
 `MessagePort.prototype`'s `onmessage` setter, so the handler the shell's
 bridge sets on a frame's port is called through a wrapper that first
-records `performance.now()` with the message's `verb` and `frame`, whether
-the shell holds transient user activation, whether the canvas's iframe is
-the active element, and whether the bridge dropped that message (for one
-the bridge may hold for the frame's focus, read again until it is dropped
-or a second has passed: the instrument's own bound, well past the bridge's
-wait, since it runs before the shell's scripts and reads none of their
-constants), then calls the handler with the same event. The instrument changes no message and no
+records `performance.now()` with the message's `verb` and `frame` and
+whether the bridge dropped that message, then calls the handler with the
+same event. The instrument changes no message and no
 file of the shell, and records nothing of a boot, bearer, argument or
 stream payload.
 
