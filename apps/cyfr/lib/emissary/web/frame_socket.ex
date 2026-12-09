@@ -374,7 +374,7 @@ defmodule Emissary.Web.FrameSocket do
   def handle_info(message, %{caller: %{ctx: ctx}} = state)
       when is_struct(message, Session) or is_struct(message, CallerInvalidated) or
              is_struct(message, AthanorArchived) or is_struct(message, FrameCredential) do
-    if state.subs != %{} and about?(message, ctx) do
+    if state.subs != %{} and FrameAdmission.about?(message, ctx) do
       {frames, state} = revalidate(state)
       push(frames, idle_if_empty(state))
     else
@@ -1047,17 +1047,6 @@ defmodule Emissary.Web.FrameSocket do
       0 -> :ok
     end
   end
-
-  # Which standing announcements are about this frame: each holder filters
-  # for its own, and anything else is ignored.
-  defp about?(%Session{kind: kind, user_id: user_id}, ctx),
-    do: kind != :created and user_id == ctx.user_id
-
-  defp about?(%AthanorArchived{athanor_id: athanor_id}, ctx), do: athanor_id == ctx.athanor_id
-  defp about?(%CallerInvalidated{}, _ctx), do: true
-
-  defp about?(%FrameCredential{id: id}, %Context{frame: %{id: frame_credential}}),
-    do: id == frame_credential
 
   # The payload's sequence number, where its topic carries one: an
   # execution event's `sequence` (`Cyfr.Bus.ExecutionEvent`), the text of a

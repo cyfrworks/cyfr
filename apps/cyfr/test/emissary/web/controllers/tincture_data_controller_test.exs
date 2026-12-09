@@ -914,6 +914,41 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     end
   end
 
+  # A frame's invoke and its stream connection hold a frame alike: each
+  # reads which standing news is about it by the one definition, and keeps
+  # no rule of its own.
+  test "a frame's invoke and its stream connection read a frame's standing news by one rule" do
+    for holder <- [Emissary.Web.FrameSocket, Emissary.Web.TinctureDataController] do
+      {:ok, {^holder, [imports: imports, locals: locals]}} =
+        :beam_lib.chunks(:code.which(holder), [:imports, :locals])
+
+      assert {Emissary.Web.FrameAdmission, :about?, 2} in imports, inspect(holder)
+      refute {:about?, 2} in locals, inspect(holder)
+    end
+
+    ctx = %Sanctum.Context{
+      instance: Arca.Test.SuiteBoot.instance(),
+      user_id: "usr_frame",
+      athanor_id: "ath_frame",
+      frame: %{id: "frc_frame"}
+    }
+
+    news = [
+      {%Cyfr.Bus.Session{kind: :revoked, user_id: "usr_frame"}, true},
+      {%Cyfr.Bus.Session{kind: :created, user_id: "usr_frame"}, false},
+      {%Cyfr.Bus.Session{kind: :revoked, user_id: "usr_other"}, false},
+      {%Cyfr.Bus.AthanorArchived{kind: :archived, athanor_id: "ath_frame"}, true},
+      {%Cyfr.Bus.AthanorArchived{kind: :archived, athanor_id: "ath_other"}, false},
+      {%Cyfr.Bus.CallerInvalidated{kind: :invalidated, session_key: "key"}, true},
+      {%Cyfr.Bus.FrameCredential{kind: :suspended, user_id: "usr_frame", id: "frc_frame"}, true},
+      {%Cyfr.Bus.FrameCredential{kind: :revoked, user_id: "usr_frame", id: "frc_other"}, false}
+    ]
+
+    for {message, about} <- news do
+      assert Emissary.Web.FrameAdmission.about?(message, ctx) == about, inspect(message)
+    end
+  end
+
   # The run of the invoke of `ref` tells the test before it is admitted,
   # and waits for its word.
   @doc false

@@ -448,7 +448,11 @@ defmodule Emissary.Web.TinctureDataController do
   # The gate has answered. A refusal before any event went out, of a run
   # the gate never admitted, is today's one refusal at its status: an
   # admitted run has left an event in the store, a row or a buffered
-  # delta, by the time the gate answers for it. Anything else is answered
+  # delta, by the time the gate answers for it. The one admitted run that
+  # has none yet, one whose handler the gate gave up on between writing
+  # its row and its first event, is answered so too: the page reads the
+  # same refusal either way, and no storage read of the row is made here,
+  # which would be a surface's read of the store. Anything else is answered
   # `200`: the news of the frame's standing already heard first, then
   # every event already heard, since the replay keeps only the last of a
   # run's deltas while each was broadcast to this stream before it, then
@@ -535,7 +539,7 @@ defmodule Emissary.Web.TinctureDataController do
   end
 
   defp standing(message, %{caller: %{ctx: ctx}} = stream) do
-    if about?(message, ctx), do: revalidate(stream), else: {:ok, stream}
+    if FrameAdmission.about?(message, ctx), do: revalidate(stream), else: {:ok, stream}
   end
 
   # The frame established again, held to its credential's row, with its
@@ -549,17 +553,6 @@ defmodule Emissary.Web.TinctureDataController do
       {:error, refusal} -> {:refused, refusal}
     end
   end
-
-  # Which standing announcements are about this frame, as its stream
-  # connection reads them.
-  defp about?(%Session{kind: kind, user_id: user_id}, ctx),
-    do: kind != :created and user_id == ctx.user_id
-
-  defp about?(%AthanorArchived{athanor_id: athanor_id}, ctx), do: athanor_id == ctx.athanor_id
-  defp about?(%CallerInvalidated{}, _ctx), do: true
-
-  defp about?(%FrameCredential{id: id}, %Context{frame: %{id: frame_credential}}),
-    do: id == frame_credential
 
   # The frame no longer stands: its stream ends with the refusal as its
   # last line, and the run goes on to its end.

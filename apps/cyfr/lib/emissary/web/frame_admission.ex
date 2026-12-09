@@ -45,6 +45,7 @@ defmodule Emissary.Web.FrameAdmission do
   stale value, so a store outage answers the last one read.
   """
 
+  alias Cyfr.Bus.{AthanorArchived, CallerInvalidated, FrameCredential, Session}
   alias Sanctum.Context
 
   @typedoc """
@@ -170,6 +171,27 @@ defmodule Emissary.Web.FrameAdmission do
       {:deny, retry_after} -> {:error, Prima.Refusal.classify({:rate_limited, retry_after})}
     end
   end
+
+  @doc """
+  Whether the standing announcement `message` is about the frame whose
+  context is `ctx`, so a holder of that frame establishes it again: its
+  person's session ended or changed (not one made), its athanor archived,
+  any caller's cached decision dropped, or its own frame credential
+  suspended or revoked. Every holder of a frame reads its news here: its
+  stream connection (`Emissary.Web.FrameSocket`) and a frame's invoke
+  (`Emissary.Web.TinctureDataController`).
+  """
+  @spec about?(struct(), Context.t()) :: boolean()
+  def about?(%Session{kind: kind, user_id: user_id}, %Context{} = ctx),
+    do: kind != :created and user_id == ctx.user_id
+
+  def about?(%AthanorArchived{athanor_id: athanor_id}, %Context{} = ctx),
+    do: athanor_id == ctx.athanor_id
+
+  def about?(%CallerInvalidated{}, %Context{}), do: true
+
+  def about?(%FrameCredential{id: id}, %Context{frame: %{id: frame_credential}}),
+    do: id == frame_credential
 
   # ---------------------------------------------------------------------------
   # Refusals
