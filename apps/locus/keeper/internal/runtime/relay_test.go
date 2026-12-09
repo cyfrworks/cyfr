@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -453,40 +454,33 @@ func TestNeitherReportIsAnOperationOfTheRelay(t *testing.T) {
 	}
 }
 
-// A runner's secret_get crosses the relay as any host call: each of the
-// vectors' guarded secret_get rows is posted to CYFR as the runner sealed
-// it, its body the row's, and CYFR's answer, the secret, a guest error or
-// asked, is handed back to the runner as CYFR sealed it.
+// A runner's secret_get crosses the relay as any host call: posted to CYFR
+// under its number as the runner sealed it, and CYFR's answer, the secret or
+// a guest error, handed back to the runner as CYFR sealed it.
 func TestASecretGetCrossesTheRelayAsAnyHostCall(t *testing.T) {
-	var v struct {
-		Guarded struct {
-			Secret []struct {
-				Name   string `json:"name"`
-				Body   string `json:"body"`
-				Answer string `json:"answer"`
-			} `json:"secret"`
-		} `json:"guarded_cases"`
-	}
-	vector(t, "host_api.json", &v)
-	if len(v.Guarded.Secret) == 0 {
-		t.Fatal("guarded_cases has no secret_get row")
-	}
 	r := newRelayRig(t)
-	for i, c := range v.Guarded.Secret {
-		body, err := wirejson.Read([]byte(c.Body))
-		if err != nil {
-			t.Fatalf("%s: %v", c.Name, err)
-		}
-		r.host.Answer("secret_get", runtimetest.Sealed([]byte(c.Answer)))
-		seq, fields := r.sendCall(call{op: "secret_get", args: body.(map[string]any)["args"]})
+	for _, c := range []struct {
+		field  string
+		answer runtimetest.Answer
+		heard  string
+	}{
+		{"api_key", runtimetest.Ok("s3cr3t"), `{"v":4,"ok":"s3cr3t"}`},
+		{"other", runtimetest.Refuse("guest_error", map[string]any{"type": "secret_denied", "message": "other"}),
+			`{"v":4,"error":"guest_error","message":"other","type":"secret_denied"}`},
+	} {
+		r.host.Answer("secret_get", c.answer)
+		number := r.ask()
+		seq, fields := r.sendCall(call{op: "secret_get",
+			args: map[string]any{"ask_no": wirejson.Number(strconv.FormatUint(number, 10)), "field": c.field}})
 		answer := r.until("the secret_get's answer", answerTo(seq))
 		plain, err := workerauth.OpenCall(r.attempt.Keys.Seal, workerauth.Answer, fields, string(answer.Body))
-		if answer.Status != 200 || err != nil || string(plain) != c.Answer {
-			t.Fatalf("%s: the runner heard %d %q", c.Name, answer.Status, plain)
+		if answer.Status != 200 || err != nil || string(plain) != c.heard {
+			t.Fatalf("%s: the runner heard %d %q", c.field, answer.Status, plain)
 		}
 		posted := r.host.Requests("secret_get")
-		if len(posted) != i+1 || string(posted[i].Plain) != c.Body {
-			t.Fatalf("%s: CYFR opened %v", c.Name, posted)
+		want := `{"v":4,"op":"secret_get","args":{"ask_no":` + strconv.FormatUint(number, 10) + `,"field":"` + c.field + `"}}`
+		if string(posted[len(posted)-1].Plain) != want {
+			t.Fatalf("%s: CYFR opened %s", c.field, posted[len(posted)-1].Plain)
 		}
 	}
 }
