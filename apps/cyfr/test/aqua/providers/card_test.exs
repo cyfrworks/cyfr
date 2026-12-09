@@ -557,6 +557,37 @@ defmodule Aqua.Providers.CardTest do
       assert {:ok, %{card: %{params: nil}}} = read(ctx, turn, %{"card" => key})
     end
 
+    test "params a canvas set read with params_by, the canvas and when, whole and listed; Aqua's own write reads nil",
+         %{ctx: ctx, room: room} do
+      turn = running!(ctx, room)
+
+      assert {:ok, %{cards: [%{key: key}]}} =
+               put(ctx, turn, [%{"title" => "Move me", "params" => %{"column" => "new"}}])
+
+      assert {:ok, %{card: %{params_by: nil}}} = read(ctx, turn, %{"card" => key})
+      assert {:ok, %{cards: [%{key: ^key, params_by: nil}]}} = read(ctx, turn)
+
+      %{card: %{id: id}} = card!(ctx, room.id, key)
+      moved = %{"column" => "doing"}
+
+      assert {:ok, %{acts: [%{message: row_id}]}} =
+               act(framed(ctx, room.id), [
+                 %{"card" => id, "act" => "change", "set" => %{"params" => moved}}
+               ])
+
+      by = %{
+        canvas: "t:alice.board:1.2.0",
+        at: Enum.find(rows(ctx, room.id), &(&1.id == row_id)).inserted_at
+      }
+
+      assert {:ok, %{card: %{params: ^moved, params_by: ^by}}} = read(ctx, turn, %{"card" => key})
+      assert {:ok, %{cards: [%{key: ^key, params: ^moved, params_by: ^by}]}} = read(ctx, turn)
+
+      assert {:ok, _} = put(ctx, turn, [%{"card" => key, "params" => %{"column" => "next"}}])
+      assert {:ok, %{card: %{params_by: nil}}} = read(ctx, turn, %{"card" => key})
+      assert {:ok, %{cards: [%{key: ^key, params_by: nil}]}} = read(ctx, turn)
+    end
+
     # A model's call reaches the provider only through the loop's binding,
     # which refuses a null anywhere in it: each clear is a value.
     test "Aqua's call stops a card asking, takes it out of its group and clears its params",

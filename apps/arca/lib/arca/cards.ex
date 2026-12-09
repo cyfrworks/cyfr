@@ -74,9 +74,12 @@ defmodule Arca.Cards do
 
   A canvas's acts are `card` rows in the server's voice naming the canvas,
   of no turn. A thread's batch is its canvas act rows no message has
-  carried (`carried_by` nil), in `seq` order, as they stand under the
-  thread's lock. The send that finds no `card_send` record of its thread
-  pending for the crew's delivery records one (`Prima.OutboxRecord`); the
+  carried (`carried_by` nil) that Aqua is told
+  (`Prima.TinctureWire.told?/1`), in `seq` order, as they stand under the
+  thread's lock: a change of params alone is in none, stays uncarried and
+  reaches Aqua only as it reads the card. The send that holds an act told
+  and finds no `card_send` record of its thread pending for the crew's
+  delivery records one (`Prima.OutboxRecord`); the
   message that tells a batch is accepted with
   `Arca.TurnStorage.accept_message/3`'s `:batch`, which names itself as
   `carried_by` on the rows it tells and records the rest of the batch.
@@ -533,9 +536,11 @@ defmodule Arca.Cards do
 
   Every card it names is settled and a workspace thread's state asked
   again in the same transaction, so each act stands at once. The send
-  that finds no `card_send` record of the thread pending records one,
-  its revision the send's instant (`recorded: true`). Answers the rows
-  written; the change is announced after the commit.
+  that holds an act Aqua is told (`Prima.TinctureWire.told?/1`) and
+  finds no `card_send` record of the thread pending records one, its
+  revision the send's instant (`recorded: true`); a send of params
+  changes alone records none. Answers the rows written; the change is
+  announced after the commit.
   """
   @spec send(Prima.Actor.t(), String.t(), map()) ::
           {:ok, %{rows: [map()], recorded: boolean()}} | {:error, term()}
@@ -611,7 +616,7 @@ defmodule Arca.Cards do
     dismissed = for row <- rows, row.payload["card"]["act"] == "dismiss", do: row.card_id
     _settled = settle!(actor, ids, dismissed)
     Arca.TurnStorage.settle_state!(actor, thread.id)
-    recorded = record!(actor, thread, attrs)
+    recorded = told?(rows) and record!(actor, thread, attrs)
 
     %{rows: written, recorded: recorded}
   end
@@ -730,8 +735,8 @@ defmodule Arca.Cards do
 
   @doc """
   A thread's batch, read under its lock: its canvas act rows that no
-  message has carried, in `seq` order, each with its card as it reads
-  now and its key as named from the thread. A row a deletion took is not
+  message has carried and Aqua is told, in `seq` order, each with its
+  card as it reads now and its key as named from the thread. A row a deletion took is not
   in it. `{:error, :not_found}` for a thread the actor's athanor does not
   hold.
   """
@@ -756,7 +761,7 @@ defmodule Arca.Cards do
 
   # The batch's one definition: the thread's card rows that hold a
   # canvas's act, the only card rows in the server's voice, whose
-  # `carried_by` is nil, by `seq`.
+  # `carried_by` is nil and whose act is told, by `seq`.
   defp batch_rows(athanor_id, thread_id) do
     from(m in Message,
       where: m.athanor_id == ^athanor_id and m.thread_id == ^thread_id,
@@ -765,7 +770,12 @@ defmodule Arca.Cards do
       order_by: [asc: m.seq]
     )
     |> Repo.all()
+    |> Enum.filter(&told?([%{payload: ThreadStorage.payload(&1)}]))
   end
+
+  # Whether Aqua is told of acts' rows: the act each keeps, as
+  # `Prima.TinctureWire.told?/1` reads a send.
+  defp told?(rows), do: Prima.TinctureWire.told?(Enum.map(rows, & &1.payload["card"]))
 
   defp told(_actor, _thread, []), do: []
 

@@ -24,14 +24,17 @@ defmodule Aqua.Providers.Card do
   is `{:entry, index, reason}`, its place counted from 0.
 
   `read` with `card`, a key, answers that card whole: its fields,
-  `params` among them, `inside` and `after` by key, how it stands,
+  `params` among them with `params_by`, who last set them (the canvas,
+  nil for the person's own act, and when; nil when Aqua did, as
+  `Prima.Card` folds it), `inside` and `after` by key, how it stands,
   whether it is hidden, its answer or when it was dismissed, and the jobs
   and the files on it, the 50 newest of each with a count of the rest.
   With none it lists the thread's visible open cards, in a daily thread
   those of every day, the waiting ones first and then the oldest, each by
-  its key, kind, mark, title, `params`, whether it waits and the members
-  whose jobs on it are asked or at work, never its text; with `closed` it
-  lists the closed and the hidden ones, the newest first. A page holds at
+  its key, kind, mark, title, `params` and `params_by`, whether it waits
+  and the members whose jobs on it are asked or at work, never its text;
+  with `closed` it lists the closed and the hidden ones, the newest first.
+  A page holds at
   most 50, and ends before the card that would take the answer past
   200,000 bytes as the loop renders a result (`Aqua.Loop.Binding`),
   always holding one; `next` is the `cursor` that reads on from there.
@@ -73,7 +76,8 @@ defmodule Aqua.Providers.Card do
   `frame_thread` and `frame_ref`, which only CYFR's own code sets). From
   a frame bound to a thread it is that thread's canvas's send: the whole
   list is written together or not at all, as card rows in the server's
-  voice naming the canvas, with the one record that has Aqua told
+  voice naming the canvas, with the one record that has Aqua told, which
+  a send of params changes alone writes none of
   (`Aqua.Tape.send_cards/3`); it opens and steers no turn. From no frame,
   or from a frame bound to no thread, it is refused `:card_not_by_canvas`,
   with nothing written: a thread's canvas is the one place a card is
@@ -236,7 +240,7 @@ defmodule Aqua.Providers.Card do
         )
       ],
       description:
-        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole; act is a thread's canvas's answer, dismissal or change of a card, which Aqua is told.",
+        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole; act is a thread's canvas's answer, dismissal or change of a card, which Aqua is told, but a change of params alone, which Aqua reads with the card.",
       title: "Cards"
     )
   end
@@ -513,6 +517,7 @@ defmodule Aqua.Providers.Card do
       inside: fields["inside"] && Map.get(keys, fields["inside"]),
       after: for(id <- List.wrap(fields["after"]), Map.has_key?(keys, id), do: keys[id]),
       params: fields["params"],
+      params_by: card.params_by,
       hidden: card.hidden,
       waits: card.waits,
       revision: card.revision,
@@ -628,6 +633,7 @@ defmodule Aqua.Providers.Card do
       mark: card.fields["mark"],
       title: card.fields["title"],
       params: card.fields["params"],
+      params_by: card.params_by,
       waits: card.waits,
       on: for(job <- entry.jobs, job.state in ["asked", "at work"], uniq: true, do: job.member)
     }

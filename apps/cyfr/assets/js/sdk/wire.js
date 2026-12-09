@@ -274,6 +274,12 @@ export const isActs = (acts) =>
   [...acts].every(isAct) &&
   new Set(acts.map(({card}) => card)).size === acts.length
 
+// Whether a send of acts is told to Aqua: when any of its acts is, and every
+// act is but a change whose `set` holds `params` alone, which starts no turn
+// and reaches Aqua only as it reads the card (Prima.TinctureWire.told?/1).
+export const told = (acts) =>
+  acts.some(({act, set}) => !(act === "change" && isObject(set) && sameKeys(set, ["params"])))
+
 // What a request may ask for by its form: `grant` with exactly an entry's
 // reference, or an operation's name with an object of arguments. Which the
 // shell asks the person for is the shell's.

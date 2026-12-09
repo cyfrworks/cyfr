@@ -120,6 +120,7 @@ defmodule Prima.Card do
           canvas: String.t() | nil
         }
   @type dismissal :: %{row: String.t(), at: DateTime.t(), canvas: String.t() | nil}
+  @type params_by :: %{canvas: String.t() | nil, at: DateTime.t()}
   @type stands :: String.t()
 
   @type t :: %__MODULE__{
@@ -132,6 +133,7 @@ defmodule Prima.Card do
           question: String.t(),
           answer: answer() | nil,
           dismissal: dismissal() | nil,
+          params_by: params_by() | nil,
           stands: stands(),
           waits: boolean(),
           hidden: boolean(),
@@ -152,6 +154,7 @@ defmodule Prima.Card do
     :question,
     :answer,
     :dismissal,
+    :params_by,
     :made_at,
     :changed_at,
     :closed_by,
@@ -385,7 +388,9 @@ defmodule Prima.Card do
   @doc """
   Folds one card's rows, in any order, by revision: each field's newest
   value and the row that supplied it, the question's identity, the answer
-  that stands, the dismissal, how the card stands, whether it waits, the
+  that stands, the dismissal, who last set `params` (`params_by`: the
+  canvas, nil for the person's own act, and the time of the act that set
+  them; nil when Aqua's row did), how the card stands, whether it waits, the
   row that closed it, and its times. Relations are answered as written; `fold_set/1` reads them
   against the other cards.
 
@@ -515,7 +520,7 @@ defmodule Prima.Card do
   end
 
   defp build(first, rest) do
-    acc = %{fields: %{}, set_by: %{}, answers: [], dismissal: nil, closed: nil}
+    acc = %{fields: %{}, set_by: %{}, answers: [], dismissal: nil, closed: nil, params_by: nil}
     acc = Enum.reduce([first | rest], acc, &apply_role/2)
     last = List.last([first | rest]).row
 
@@ -539,6 +544,7 @@ defmodule Prima.Card do
       question: question,
       answer: answer,
       dismissal: acc.dismissal,
+      params_by: acc.params_by,
       stands: stands,
       waits: stands == "open" and Map.has_key?(fields, "asks") and is_nil(answer),
       made_at: first.row.inserted_at,
@@ -549,10 +555,10 @@ defmodule Prima.Card do
   end
 
   defp apply_role(%{type: type, set: set, row: row}, acc) when type in [:first, :set],
-    do: apply_set(acc, set, row)
+    do: acc |> params_by(set, nil) |> apply_set(set, row)
 
-  defp apply_role(%{type: :change, fields: %{set: set}, row: row}, acc),
-    do: apply_set(acc, set, row)
+  defp apply_role(%{type: :change, fields: %{set: set}, row: row, canvas: canvas}, acc),
+    do: acc |> params_by(set, %{canvas: canvas, at: row.inserted_at}) |> apply_set(set, row)
 
   defp apply_role(%{type: :answer, fields: fields, row: row, canvas: canvas}, acc) do
     answer = Map.merge(fields, %{row: row.id, at: row.inserted_at, canvas: canvas})
@@ -563,6 +569,11 @@ defmodule Prima.Card do
     do: %{acc | dismissal: %{row: row.id, at: row.inserted_at, canvas: canvas}}
 
   defp apply_role(%{type: :dismiss}, acc), do: acc
+
+  # Who last set `params`: nil for Aqua's row, else the act's canvas, nil
+  # for the person's own, and its time.
+  defp params_by(acc, %{"params" => _}, by), do: %{acc | params_by: by}
+  defp params_by(acc, _set, _by), do: acc
 
   defp apply_set(acc, set, row) do
     # An `asks` that takes no pick clears `choices`, as the row's own.

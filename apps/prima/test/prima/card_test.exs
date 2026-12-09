@@ -378,7 +378,35 @@ defmodule Prima.CardTest do
       assert person_card.answer.canvas == nil
       assert canvas_card.answer.canvas == @canvas
 
-      assert %{canvas_card | answer: %{canvas_card.answer | canvas: nil}} == person_card
+      assert canvas_card.params_by == %{canvas: @canvas, at: at(2)}
+
+      assert %{
+               canvas_card
+               | answer: %{canvas_card.answer | canvas: nil},
+                 params_by: %{canvas_card.params_by | canvas: nil}
+             } == person_card
+    end
+
+    test "params_by names the canvas and the time of the act that last set params, and is nil once Aqua's row set them" do
+      rows = [first("c1", %{"title" => "t", "params" => %{"column" => "new"}})]
+      assert fold!(rows).params_by == nil
+
+      rows = rows ++ [canvas("r2", "c1", 2, change(%{"params" => %{"column" => "doing"}}))]
+      assert fold!(rows).params_by == %{canvas: @canvas, at: at(2)}
+
+      # A row that sets another field leaves who set params as it was.
+      rows = rows ++ [put("r3", "c1", 3, %{"text" => "Soon"})]
+      rows = rows ++ [person("r4", "c1", 4, change(%{"title" => "u"}))]
+      assert fold!(rows).params_by == %{canvas: @canvas, at: at(2)}
+
+      rows = rows ++ [put("r5", "c1", 5, %{"params" => %{"column" => "next"}})]
+      assert fold!(rows).params_by == nil
+
+      # The person's own act names no canvas; a clearing sets them too.
+      rows = rows ++ [person("r6", "c1", 6, change(%{"params" => %{}}))]
+      card = fold!(rows)
+      assert card.params_by == %{canvas: nil, at: at(6)}
+      refute Map.has_key?(card.fields, "params")
     end
 
     test "a canvas's dismissal folds as the person's, and an act names its canvas only as a canvas's" do

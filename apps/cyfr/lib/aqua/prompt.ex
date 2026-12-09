@@ -140,7 +140,9 @@ defmodule Aqua.Prompt do
            "`closed`, since anything else is refused or reads another thread. You write " <>
            "cards only in your own thread.\n\n" <>
            "A message from a canvas says what a canvas did to cards on the person's screen: " <>
-           "an answer's words in it may be the person's typing or the canvas's own."
+           "an answer's words in it may be the person's typing or the canvas's own. A change " <>
+           "of a card's `params` alone comes in no message: `card.read` names who set them " <>
+           "in `params_by`."
 
   @doc """
   Compose the system prompt for a turn.
