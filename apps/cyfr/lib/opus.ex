@@ -56,6 +56,7 @@ defmodule Opus do
       Browser,
       Host.Children,
       Keys,
+      Packs,
       Programs,
       Programs.Definition,
       Programs.Session,

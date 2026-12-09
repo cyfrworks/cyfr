@@ -3,9 +3,8 @@
 
 defmodule Opus.LeaseWatch do
   @moduledoc """
-  The lease keeper of an execution held outside the engine — a turn root
-  (`Opus.TurnRoot`) or an outbound tool call in flight: a
-  process that watches the holder, renews the attempt's lease every tick
+  The lease keeper of an execution held outside the engine, an outbound
+  tool call in flight: a process that watches the holder, renews the attempt's lease every tick
   and exits the holder when the lease is lost.
 
   A caller blocked in a call cannot service a timer of its own, so the
