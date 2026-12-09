@@ -114,6 +114,35 @@ defmodule Compendium.ProvenanceTest do
              )
   end
 
+  test "shipped_canvases/1 reads each local canvas the seed ships at its newest version" do
+    canvas = fn name, version, block ->
+      Arca.Test.UnitFixtures.seed_entry!("t", "local", name, version,
+        manifest: %{
+          "name" => name,
+          "version" => version,
+          "tincture" => Map.put(block, "entry", "index.html")
+        },
+        files: [{"index.html", "<html></html>"}]
+      )
+    end
+
+    canvas.("kanban", "1.0.0", %{"canvas" => %{}})
+    canvas.("canvas", "0.9.6", %{"canvas" => %{}})
+    canvas.("canvas", "0.10.0", %{"canvas" => %{}})
+    # A tincture that is no canvas, and one whose newest version stopped
+    # being one, are no shipped canvas.
+    canvas.("notes", "1.0.0", %{})
+    canvas.("was-canvas", "1.0.0", %{"canvas" => %{}})
+    canvas.("was-canvas", "2.0.0", %{})
+
+    assert Provenance.shipped_canvases(Arca.Test.SuiteBoot.instance()) ==
+             {:ok, [%{name: "canvas", version: "0.10.0"}, %{name: "kanban", version: "1.0.0"}]}
+
+    # A shipped manifest that cannot be read fails the whole answer.
+    File.write!(Path.join(canvas.("broken", "1.0.0", %{}), "cyfr-manifest.json"), "{")
+    assert {:error, _} = Provenance.shipped_canvases(Arca.Test.SuiteBoot.instance())
+  end
+
   test "overview/1 answers the whole athanor with catalog and superseded flags", %{ctx: ctx} do
     # The next release ships 1.1.0 beside the registered 1.0.0.
     Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled-tool", "1.1.0",

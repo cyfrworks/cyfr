@@ -96,13 +96,14 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # to the section as it lands and the batch's end; and the judgement of
     # what a turn would hand, answered to the agents section itself.
     "live/aqua_live/agents_component.ex" =>
-      {4,
+      {5,
        [
          {"live/aqua_live.ex", :brain_installed},
          {"live/aqua_live/agents_component.ex", :brain_options},
          {"live/aqua_live/agents_component.ex", :offered},
          {"live/aqua_live/agents_component.ex", :offerings},
-         {"live/aqua_live/agents_component.ex", :judgement}
+         {"live/aqua_live/agents_component.ex", :judgement},
+         {"live/aqua_live/agents_component.ex", :canvas_pull}
        ]},
     # A brain's one `models` call after its grant, the one task out at a
     # time, which is a program's listing a press asked for or the start of
