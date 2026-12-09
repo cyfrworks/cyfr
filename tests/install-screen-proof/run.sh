@@ -371,7 +371,7 @@ setup_in_the_app_before_the_group() {
   screen_shows "Connect to a CYFR" 180 || { guest_screenshot setup-app-stuck.png || true; fail "the CYFR app did not show its first screen on tty1 within 180 s (setup-app-stuck.png)"; }
   check "cyfr setup says it is opening the CYFR app" pane_wait '^Opening the CYFR app\.$' 10
   check "the app's process lacks the docker group the account has" guest_root "$STALE_GROUP"
-  screen_press "Or set up CYFR on this computer" || fail "Or set up CYFR on this computer was not on the display ($GUEST_DIR/screen-press.txt)"
+  screen_press "Set one up on this computer" || fail "Set one up on this computer was not on the display ($GUEST_DIR/screen-press.txt)"
   check "the setup screen names the folder CYFR_FOLDER names" screen_shows "/home/proof/setup-here" 30
   screen_shows "Set up and start" 120 || { guest_screenshot setup-app-stuck.png || true; fail "Set up and start was not offered within 120 s: Docker did not answer the app's setup (setup-app-stuck.png)"; }
   guest_screenshot setup-app-ready.png || fail "the setup screen was not captured"

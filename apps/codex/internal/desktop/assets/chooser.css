@@ -1,5 +1,21 @@
-body{background:#0b1418;color:#e8f1f2;font:1.25rem system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:90vh}
-main{max-width:34rem;padding:1rem}label{display:block;margin:1rem 0}input{display:block;width:100%;font:inherit;padding:.5rem;margin-top:.25rem;box-sizing:border-box}
-button{font:inherit;padding:.5rem 1rem;margin:.5rem .5rem 0 0}.quiet{background:none;color:inherit;border:1px solid #567}.code{font-family:monospace;word-break:break-all}.lines{white-space:pre-line}
-[hidden]{display:none}dl{display:grid;grid-template-columns:auto 1fr;gap:.5rem 1rem;margin:1rem 0}dt{font-weight:600}dd{margin:0}
-fieldset{border:1px solid #567;margin:1rem 0;padding:.5rem 1rem}fieldset.bare{border:0;margin:0;padding:0}#kinds label{display:grid;grid-template-columns:auto 1fr;column-gap:.5rem;margin:.75rem 0}#kinds label span{grid-column:2;font-size:1rem}@media (max-width:30rem){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:.5rem}}#qr svg,#linkqr svg{display:block;width:14rem;height:14rem;margin:1rem 0}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:100vh}
+main:has(#choose[hidden]){grid-template-columns:minmax(0,1fr)}main:has(#choose[hidden])>aside,main:has(#here[hidden]) .onhere,.or:has(#here[hidden]){display:none}
+.stage{align-self:center;justify-self:center;box-sizing:border-box;width:100%;max-width:40rem;padding:48px}
+h1{margin:0 0 12px;font-size:26px;line-height:1.2;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}#choose h1{font-size:30px}
+p{margin:12px 0}.mark{display:block;width:56px;height:56px;border-radius:14px;margin-bottom:22px}.lead{margin:8px 0 24px;color:var(--color-text-secondary);font-size:15px}
+label{display:block;margin:16px 0;color:var(--color-text-secondary);font-size:13px;font-weight:500}label input{margin-top:6px}#connect label{margin:0 0 6px}
+.line{display:flex;gap:8px}.line input{flex:1;min-width:0}section>button{margin:16px 8px 0 0}fieldset>button{margin-top:8px}
+.or{margin-top:24px;color:var(--color-text-secondary)}.link,.link:hover{background:none;padding:0 2px;border-radius:4px;color:var(--color-accent-hover);font-weight:600}.link:hover{color:var(--color-text-primary)}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}.lines{white-space:pre-line}
+pre.code{white-space:pre-wrap;padding:10px 12px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default);font-size:13px}
+code{padding:2px 6px;border-radius:4px;background:var(--color-surface-raised);font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:16px 0}dt{font-weight:600}dd{margin:0;color:var(--color-text-secondary)}
+fieldset{margin:16px 0;padding:8px 16px 16px;border:1px solid var(--color-border-default);border-radius:8px}fieldset.bare{border:0;margin:0;padding:0}legend{padding:0 4px;color:var(--color-text-secondary)}
+#kinds label{display:grid;grid-template-columns:auto 1fr;column-gap:8px;margin:12px 0;color:var(--color-text-primary);font-size:14px}#kinds label span{grid-column:2;color:var(--color-text-secondary);font-size:13px;font-weight:400}
+#qr svg,#linkqr svg{display:block;width:14rem;height:14rem;margin:16px 0;border-radius:8px}
+#notice{margin:0}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}
+aside{display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;padding:48px 56px;border-left:1px solid var(--color-border-default)}
+aside h2{margin:0 0 18px;font-size:14px;font-weight:600}aside dl{display:block;margin:0;border-bottom:1px solid var(--color-border-default)}
+aside dl>div{display:grid;grid-template-columns:150px 1fr;gap:14px;padding:12px 0;border-top:1px solid var(--color-border-default)}
+@media (max-width:56rem){main{grid-template-columns:minmax(0,1fr)}.stage{padding:40px 24px 24px}aside{padding:24px 24px 40px;border-left:0;border-top:1px solid var(--color-border-default)}}
+@media (max-width:30rem){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}aside dl>div{grid-template-columns:1fr;gap:4px}}

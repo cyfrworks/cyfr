@@ -25,6 +25,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/setup"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -334,6 +335,11 @@ func (s *Service) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/bootstrap/" {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, bootstrapPage)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == logoPath {
+		h.Set("Content-Type", "image/png")
+		_, _ = w.Write(setup.Logo)
 		return
 	}
 	route, ok := chooserRoutes[r.URL.Path]

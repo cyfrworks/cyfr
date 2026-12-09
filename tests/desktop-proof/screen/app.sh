@@ -171,11 +171,11 @@ if [ "${1:-}" = --session ]; then
     python3 -I -c 'import sys; print(round((float(sys.argv[1]) - float(sys.argv[2])) * 1000))' "$at" "$since" >"$OUT/took"
     [ "$(cat "$OUT/took")" -lt "$HIDE_MS" ] && within 30 newer "$was" && within 30 painted
   }
-  # The output's picture: the rail's background (#071013) at the top left
+  # The output's picture: the rail's background (#0f0f1a) at the top left
   # corner and the page's (#0b1418) at the top right, so the window covers
   # the output's whole width with the rail beside the page, and more than
   # one colour above the keyboard, so the page is painted; and down the
-  # rail's left, two tiles of its ways' colour (#13232a): This box and
+  # rail's left, two tiles of its ways' colour (#1a1a2e): This box and
   # Connect, with no Set up, which a box does not offer. Whether the
   # window has a frame the screen's labwc does not show (no decorations):
   # the app's tests hold it.
@@ -188,7 +188,7 @@ w, h = map(int, head[1].split())
 if (w, h) != (1600, 900):
     sys.exit(1)
 px = lambda x, y: tuple(rest[(y * w + x) * 3:(y * w + x) * 3 + 3])
-page, rail, way = (11, 20, 24), (7, 16, 19), (19, 35, 42)
+page, rail, way = (11, 20, 24), (15, 15, 26), (26, 26, 46)
 corners = px(4, 4) == rail and px(w - 5, 4) == page
 runs, run = 0, 0
 for y in range(h):

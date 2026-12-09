@@ -8,6 +8,8 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"strings"
+
+	"github.com/cyfr/codex/internal/shell"
 )
 
 // The chooser's one page, style and script, the style and the script each
@@ -48,12 +50,27 @@ var (
 	//go:embed assets/chooser.html
 	chooserMarkup string
 
-	bootstrapStyle  = strings.TrimSuffix(chooserStyle, "\n")
+	bootstrapStyle  = style(chooserStyle)
 	bootstrapScript = strings.TrimSuffix(chooserScript, "\n")
 )
 
+// The console's look (assets/tokens.css), which each page of the app's own
+// starts its style with.
+//
+//go:embed assets/tokens.css
+var tokens string
+
+// style is a page's whole style: the console's look, then the page's own.
+func style(own string) string {
+	return strings.TrimSuffix(tokens, "\n") + "\n" + strings.TrimSuffix(own, "\n")
+}
+
+// logoPath is where the chooser shows CYFR's logo from (setup.Logo), the
+// one image its policy allows.
+const logoPath = "/bootstrap/logo.png"
+
 var bootstrapPolicy = "default-src 'none'; script-src " + hash(bootstrapScript) + "; style-src " + hash(bootstrapStyle) +
-	"; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+	"; img-src " + shell.Origin + logoPath + "; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
 func hash(s string) string {
 	sum := sha256.Sum256([]byte(s))

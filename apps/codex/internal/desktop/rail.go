@@ -31,7 +31,7 @@ var (
 	//go:embed assets/rail.html
 	railMarkup string
 
-	railStyleText  = strings.TrimSuffix(railStyle, "\n")
+	railStyleText  = style(railStyle)
 	railScriptText = strings.TrimSuffix(railScript, "\n")
 )
 

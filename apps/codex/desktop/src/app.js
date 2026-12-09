@@ -38,6 +38,10 @@ export const RESTART_WAIT_MS = 5_000
 const END_WAITS_MS = 5000
 // The rail's width, at the window's left.
 const RAIL = 72
+// What the window shows where no page has painted yet: the app's pages'
+// ground, the console's surface-base (internal/desktop/assets/tokens.css,
+// which tokens.test.mjs holds this to).
+const GROUND = "#0f0f1a"
 // The input events by which a person acts in a page (Electron's
 // input-event types): a press, a touch or a key, never the page's own focus.
 const PERSON_INPUT = new Set(["mouseDown", "touchStart", "gestureTapDown", "rawKeyDown", "keyDown"])
@@ -458,7 +462,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   // (closeContent), and the next comes up with the rail loaded again.
   function ensureFrame() {
     if (frame && !frame.isDestroyed()) return frame
-    const f = new BaseWindow({width: 1280, height: 860, show: false, title: "CYFR", autoHideMenuBar: true, backgroundColor: "#071013",
+    const f = new BaseWindow({width: 1280, height: 860, show: false, title: "CYFR", autoHideMenuBar: true, backgroundColor: GROUND,
       ...(screen ? {frame: false} : {})})
     frame = f
     keyboardHeld = null

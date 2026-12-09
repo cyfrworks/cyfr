@@ -35,7 +35,7 @@ var (
 	//go:embed assets/update.html
 	updateMarkup string
 
-	updateStyleText  = strings.TrimSuffix(updateStyle, "\n")
+	updateStyleText  = style(updateStyle)
 	updateScriptText = strings.TrimSuffix(updateScript, "\n")
 )
 

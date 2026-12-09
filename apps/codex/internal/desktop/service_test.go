@@ -5,6 +5,7 @@ package desktop
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/disk"
+	"github.com/cyfr/codex/internal/setup"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -609,7 +611,7 @@ func TestTheChooserPageRunsOnlyItsOwnScript(t *testing.T) {
 		!strings.Contains(w.Body.String(), "<script>"+bootstrapScript+"</script>") {
 		t.Fatalf("served %d under %q", w.Code, policy)
 	}
-	if !strings.Contains(w.Body.String(), "Or set up CYFR on this computer") || !strings.Contains(w.Body.String(), `In the folder <span class="code" id="folder">`) {
+	if !strings.Contains(w.Body.String(), "Set one up on this computer") || !strings.Contains(w.Body.String(), `In the folder <span class="code" id="folder">`) {
 		t.Fatal("the chooser does not offer to set up CYFR on this computer in its folder")
 	}
 	// CYFR's folder is the one: the setup offers no other.
@@ -617,6 +619,37 @@ func TestTheChooserPageRunsOnlyItsOwnScript(t *testing.T) {
 		if strings.Contains(w.Body.String(), other) {
 			t.Errorf("the chooser offers another folder: it carries %s", other)
 		}
+	}
+}
+
+// The app's own pages draw in the console's look: each one's style starts
+// with the token file and is allowed by its hash alone, and the chooser
+// shows CYFR's logo, the one image any of them may load, from its own
+// address.
+func TestTheAppsPagesDrawInTheConsolesLook(t *testing.T) {
+	a := newApp(t, t.TempDir(), offline())
+	for _, path := range []string{"/bootstrap/", "/rail/", "/update/"} {
+		w := a.get(path)
+		body, policy := w.Body.String(), w.Header().Get("Content-Security-Policy")
+		start := strings.Index(body, "<style>")
+		end := strings.Index(body, "</style>")
+		if w.Code != http.StatusOK || start < 0 || end < start {
+			t.Fatalf("%s answered %d with no style", path, w.Code)
+		}
+		style := body[start+len("<style>") : end]
+		if !strings.HasPrefix(style, strings.TrimSuffix(tokens, "\n")+"\n") || !strings.Contains(policy, "style-src "+hash(style)+";") {
+			t.Errorf("%s's style does not start with the token file, or is not allowed by its hash: %q", path, policy)
+		}
+		images := strings.Count(policy, "img-src")
+		if path == "/bootstrap/" && (images != 1 || !strings.Contains(policy, "; img-src "+shell.Origin+"/bootstrap/logo.png;")) ||
+			path != "/bootstrap/" && images != 0 {
+			t.Errorf("%s's policy allows images other than the chooser's logo alone: %q", path, policy)
+		}
+	}
+	logo := a.get("/bootstrap/logo.png")
+	if logo.Code != http.StatusOK || logo.Header().Get("Content-Type") != "image/png" || !bytes.Equal(logo.Body.Bytes(), setup.Logo) ||
+		len(setup.Logo) == 0 || !strings.Contains(a.get("/bootstrap/").Body.String(), `<img class="mark" src="/bootstrap/logo.png"`) {
+		t.Fatalf("the chooser's logo answered %d %q, %d bytes", logo.Code, logo.Header().Get("Content-Type"), logo.Body.Len())
 	}
 }
 
