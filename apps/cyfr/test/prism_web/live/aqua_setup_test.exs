@@ -3,15 +3,15 @@
 
 defmodule PrismWeb.AquaSetupTest do
   @moduledoc """
-  Aqua's setup for a newcomer whose administrator shared a key with
-  everyone: the brain that key fits stands first, already bound and named
-  as the administrator's with its daily cap, so it is connected; a crew
-  member made on it, its model picked and the member chosen as Aqua's
-  ask nothing, since every member runs under the crew's one grant, and
-  Aqua then answers. The brain is the chat fixture
-  (`Cyfr.Test.ChatFixture`), laid as `r:local.openai`, one of Aqua's
-  fixed brains, in attach mode, run by the runtime for real, and the key
-  goes only to its loopback upstream.
+  The Aqua page for a newcomer whose administrator shared a key with
+  everyone: the key row of the brain that key fits stands first, already
+  bound and named as the administrator's with its daily cap, so it is
+  connected; a crew member made on it, its model picked and the member
+  chosen as Aqua's ask nothing, since every member runs under the crew's
+  one grant, and Aqua then answers. The brain is the chat fixture
+  (`Cyfr.Test.ChatFixture`), laid as `r:local.openai`, one of Aqua's fixed
+  brains, in attach mode, run by the runtime for real, and the key goes
+  only to its loopback upstream.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -85,31 +85,32 @@ defmodule PrismWeb.AquaSetupTest do
     {view, _html} = mount_athanor(conn, "/aqua")
 
     # Aqua's member's brain is connected by the shared key, so Aqua reads
-    # ready, and no card says a grant is out of date: a member holds none.
-    assert has_element?(view, "#aqua-card-aqua", "Model connected")
-    refute has_element?(view, "#aqua-card-aqua", "changed since you granted it")
-    refute has_element?(view, "#aqua-card-scout", "changed since")
+    # ready, and nothing says a grant is out of date: a member holds none.
+    wait_until(
+      fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
+      10_000,
+      "Aqua ready"
+    )
 
-    # The setup's brains: the shared key stands first, bound.
-    {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-    assert has_element?(view, "#aqua-setup[open]")
+    refute render(view) =~ "changed since"
 
+    # The key rows: the shared key stands first, bound.
     [first | _] =
       view
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#aqua-setup-brains > li")
+      |> LazyHTML.query("#aqua-keys > div")
       |> Enum.map(&LazyHTML.attribute(&1, "id"))
 
-    assert first == ["aqua-setup-brain-openai"]
+    assert first == ["aqua-key-openai"]
 
-    # The member's model is picked on its card: picking asks nothing.
     assert has_element?(
              view,
-             ~s(#aqua-setup-brain-openai[data-state="ready"] [data-test="setup-shared"]),
+             ~s(#aqua-key-openai[data-state="ready"]),
              "key, shared with you, up to 25 requests a day"
            )
 
+    # The member's model is picked in its editor: picking asks nothing.
     view |> element("#aqua-card-scout-edit") |> render_click()
 
     wait_until(
@@ -129,10 +130,15 @@ defmodule PrismWeb.AquaSetupTest do
     _ = render(view)
     refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
 
-    # Aqua's step: the member it runs on, chosen here, asks nothing either.
-    {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-    view |> form("#aqua-setup-member", %{"member" => "scout"}) |> render_change()
-    _ = render(view)
+    # The member Aqua runs on, chosen on its row, asks nothing either.
+    view |> element(~s(#aqua-card-scout [data-test="run-aqua-on"])) |> render_click()
+
+    wait_until(
+      fn -> has_element?(view, ~s(#aqua-card-scout [data-test="aqua-runs-here"])) end,
+      10_000,
+      "Aqua on scout"
+    )
+
     refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
     assert {:ok, %{member: "scout"}} = Compendium.agent(ctx, "aqua")
 
@@ -187,7 +193,7 @@ defmodule PrismWeb.AquaSetupTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  # CYFR's own seed ships no crew member: the setup offers to make one on
+  # CYFR's own seed ships no crew member: the page offers to make one on
   # the brain the shared key connects, which the person makes under a
   # name of their own with a model from that brain's own listing. A member holds no grant of its own:
   # making it asks nothing and it is ready at once, and choosing it for
@@ -196,10 +202,10 @@ defmodule PrismWeb.AquaSetupTest do
   # nothing.
   #
   # Without Aqua's grant (here, the person revoked it), the brain's own
-  # grant standing, choosing grants nothing either: the step for Aqua is
-  # not done and says the grant is what Aqua waits on, with its Grant,
-  # which opens Aqua's own confirmation; granted there, the step is done
-  # and Aqua answers.
+  # grant standing, choosing grants nothing either: Aqua is not ready and
+  # what it may use says the grant is what it waits on, with its Grant,
+  # which opens Aqua's own confirmation; granted there, Aqua is ready and
+  # answers.
   for grant <- [:standing, :revoked] do
     @tag seated: false, grant: grant
     test "a newcomer with no crew makes a member under a name of their own on the shared key, " <>
@@ -219,8 +225,9 @@ defmodule PrismWeb.AquaSetupTest do
     person = %{ctx | origin: :interactive}
     member = "Opus"
     key = "reagent:openai"
-    new = "#aqua-setup-new-member"
-    made = "#aqua-setup-made-" <> member
+    new = "#aqua-new-member"
+    card = "#aqua-card-" <> member
+    aqua = ~s(#aqua-header [data-test="aqua-state"])
     sheet = ~s(#system-layer-dialog [data-kind="grant"])
 
     conn =
@@ -229,13 +236,18 @@ defmodule PrismWeb.AquaSetupTest do
         athanor_id: ctx.athanor_id
       )
 
-    {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+    {view, _html} = mount_athanor(conn, "/aqua")
 
-    # The shared key's brain stands connected; the crew's step offers to
-    # make a member on it, with the key's own models once it is chosen, and
-    # Aqua's waits for one.
-    assert has_element?(view, ~s(#aqua-setup-brain-openai[data-state="ready"]))
-    assert has_element?(view, ~s([data-test="setup-aqua-waits"]), "Make a crew member first.")
+    # The shared key's brain stands connected; the crew offers to make a
+    # member on it, with the key's own models once it is chosen, and Aqua
+    # says it runs on no one.
+    assert has_element?(view, ~s(#aqua-key-openai[data-state="ready"]))
+
+    assert has_element?(
+             view,
+             ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"]),
+             "Aqua isn't set up yet — set up a program or add a key"
+           )
 
     wait_until(fn -> has_element?(view, new <> "-open") end, 10_000, "New crew member")
     view |> element(new <> "-open") |> render_click()
@@ -265,7 +277,12 @@ defmodule PrismWeb.AquaSetupTest do
     assert {:ok, %{"brain_ref" => "r:local.openai", "model" => ^model}} =
              Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => member})
 
-    wait_until(fn -> has_element?(view, made, "ready.") end, 10_000, "the member ready")
+    wait_until(
+      fn -> has_element?(view, card <> ~s( [data-test="member-state"]), "Ready") end,
+      10_000,
+      "the member ready"
+    )
+
     refute has_element?(view, sheet)
     assert {:ok, []} = Arca.ConsentStorage.profiles(actor, Prima.AgentRef.ref(member))
 
@@ -274,20 +291,25 @@ defmodule PrismWeb.AquaSetupTest do
     granted = aqua_grant!(actor)
     # Revoked, Aqua holds no grant at all; standing, the one the fill made.
     assert granted == [] == (grant == :revoked)
-    view |> form("#aqua-setup-member", %{"member" => member}) |> render_change()
+
+    view
+    |> element(card <> ~s( [data-test="run-aqua-on"]), "Run Aqua on #{member}")
+    |> render_click()
+
+    wait_until(
+      fn ->
+        has_element?(view, card <> ~s( [data-test="aqua-runs-here"]), "Aqua runs on #{member}")
+      end,
+      10_000,
+      "Aqua on #{member}"
+    )
 
     if grant == :revoked do
       grant_on_page!(view, sheet, fn -> assert aqua_grant!(actor) == granted end)
     end
 
-    wait_until(
-      fn -> has_element?(view, ~s([data-test="setup-aqua-done"]), "Aqua runs on #{member}.") end,
-      10_000,
-      "Aqua seated"
-    )
-
-    assert has_element?(view, ~s(#aqua-setup-step-aqua[data-done="true"]))
-    refute has_element?(view, ~s([data-test="setup-aqua-grant"]))
+    wait_until(fn -> has_element?(view, aqua, "Ready") end, 10_000, "Aqua seated")
+    refute has_element?(view, ~s(#aqua-may-use [data-test="aqua-grant-held"]))
     refute has_element?(view, sheet)
     if grant == :standing, do: assert(aqua_grant!(actor) == granted)
 
@@ -332,7 +354,7 @@ defmodule PrismWeb.AquaSetupTest do
 
     # Read again, a second Make under the member's name writes nothing over
     # it.
-    {again, _html} = mount_athanor(conn, "/aqua?setup=1")
+    {again, _html} = mount_athanor(conn, "/aqua")
     again |> element("#aqua-card-#{member}-edit") |> render_click()
 
     wait_until(
@@ -356,26 +378,25 @@ defmodule PrismWeb.AquaSetupTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  # Aqua chosen without its grant: the step is not done, and says what
-  # Aqua waits on with its Grant, the choice having granted nothing
+  # Aqua chosen without its grant: Aqua is not ready, and what it may use
+  # says what it waits on with its Grant, the choice having granted nothing
   # (`unchanged`); the Grant opens Aqua's own confirmation, confirmed.
   defp grant_on_page!(view, sheet, unchanged) do
-    line = ~s([data-test="setup-aqua-grant"])
+    line = ~s(#aqua-may-use [data-test="aqua-grant-held"])
 
     wait_until(fn -> has_element?(view, line) end, 10_000, "Aqua's grant asked")
-    assert has_element?(view, ~s(#aqua-setup-step-aqua[data-done="false"]))
-    refute has_element?(view, ~s([data-test="setup-aqua-done"]))
+    refute has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready")
 
     assert has_element?(
              view,
-             line,
+             line <> ~s( [data-test="aqua-grant"]),
              "You have not granted yet what Aqua and its crew members may use."
            )
 
     refute has_element?(view, sheet)
     unchanged.()
 
-    view |> element(line <> " button", "Grant") |> render_click()
+    view |> element(line <> " button[phx-click=open_consent]", "Grant") |> render_click()
     assert has_element?(view, sheet)
     view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
     wait_until(fn -> render(view) =~ "aqua consented." end, 10_000, "the grant said")

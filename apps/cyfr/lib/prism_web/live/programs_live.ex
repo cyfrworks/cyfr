@@ -1052,7 +1052,7 @@ defmodule PrismWeb.ProgramsLive do
   defp show_terminal(socket, session) do
     back =
       if socket.assigns.from_aqua,
-        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua?setup=1")
+        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua#aqua-programs")
 
     {name, opened_at} =
       Enum.find_value(running(socket), {"program", nil}, fn

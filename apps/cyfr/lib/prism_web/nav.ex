@@ -237,13 +237,13 @@ defmodule PrismWeb.Nav do
   Whether the console serves `href` as a page: a GET route the router
   declares, resolved with its parameters — a record's own page counts —
   and not a redirect stub, which only forwards to another address. The
-  query string is ignored. This is where a navigate the assistant proposes
+  query string and the fragment are ignored. This is where a navigate the assistant proposes
   is mapped to a route; the engine checks a path's shape and never reads
   the router.
   """
   @spec page?(String.t()) :: boolean()
   def page?(href) when is_binary(href) do
-    path = href |> String.split("?", parts: 2) |> hd()
+    path = href |> String.split(["?", "#"], parts: 2) |> hd()
 
     case Phoenix.Router.route_info(CyfrWeb.Router, "GET", path, "") do
       %{phoenix_live_view: live} when is_tuple(live) -> not redirect_stub?(elem(live, 0))

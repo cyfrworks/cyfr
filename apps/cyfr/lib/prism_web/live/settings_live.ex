@@ -1952,7 +1952,7 @@ defmodule PrismWeb.SettingsLive do
             >
               You have no key that can be shared.
               <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/aqua?setup=1")}
+                navigate={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-keys")}
                 class="text-blue-400 hover:underline"
               >
                 Connect one on your Aqua page.

@@ -35,11 +35,12 @@ defmodule PrismWeb.TipsLiveTest do
 
   # The route to a first answer that needs no key and no sign-in is the one
   # program whose sign-in is optional (`Opus.Programs.Definition.brains/0`).
-  test "the Aqua tip shows Aqua's setup and names the program that answers with no key and no sign-in",
+  test "the Aqua tip shows the Aqua page's programs and names the program that answers with " <>
+         "no key and no sign-in",
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
-    assert List.keyfind(TipsLive.show_me(), "aqua", 0) == {"aqua", "/aqua?setup=1"}
+    assert List.keyfind(TipsLive.show_me(), "aqua", 0) == {"aqua", "/aqua#aqua-programs"}
     assert has_element?(view, "#tip-aqua strong", "Set up Aqua")
 
     [free] =
