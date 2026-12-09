@@ -1,0 +1,60 @@
+/* The console's look, which every page of the app's own starts its style
+ * with (style in bootstrap.go). Go embeds only within its package, so the
+ * first block copies the console's @theme tokens (apps/cyfr/assets/css/
+ * app.css), which stay the one definition, and the second the colours the
+ * console's core button and input draw with (core_components.ex button and
+ * input), as Tailwind 4.3.5 names and defines them; tokens.test.mjs in the
+ * app's suite holds both equal to the console, and that version to the one
+ * config/config.exs pins. The pages write no colour but through these. */
+:root {
+  --color-surface-base: #0f0f1a;
+  --color-surface-raised: #1a1a2e;
+  --color-surface-overlay: #252540;
+
+  --color-accent-primary: #6366f1;
+  --color-accent-hover: #818cf8;
+  --color-accent-muted: #4f46e5;
+
+  --color-text-primary: #e2e8f0;
+  --color-text-secondary: #94a3b8;
+  --color-text-muted: #64748b;
+
+  --color-border-default: #2d2d4a;
+  --color-border-focus: #6366f1;
+
+  --color-status-success: #22c55e;
+  --color-status-error: #ef4444;
+  --color-status-warning: #f59e0b;
+  --color-status-info: #3b82f6;
+}
+:root {
+  --color-white: #fff;
+  --color-blue-500: oklch(62.3% 0.214 259.815);
+  --color-blue-600: oklch(54.6% 0.245 262.881);
+  --color-gray-200: oklch(92.8% 0.006 264.531);
+  --color-gray-500: oklch(55.1% 0.027 264.364);
+  --color-gray-600: oklch(44.6% 0.03 256.802);
+  --color-gray-700: oklch(37.3% 0.034 259.733);
+  --color-gray-800: oklch(27.8% 0.033 256.848);
+  --color-gray-900: oklch(21% 0.034 264.665);
+}
+html{color-scheme:dark}
+body{margin:0;background:var(--color-surface-base);color:var(--color-text-primary);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+/* The console's core button: primary, and quiet as its secondary. */
+button,.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;border:0;border-radius:8px;padding:8px 16px;font:inherit;font-size:14px;line-height:20px;font-weight:500;text-decoration:none;cursor:pointer;background:var(--color-blue-600);color:var(--color-white);transition:background-color .15s,color .15s}
+button:hover,.button:hover{background:var(--color-blue-500)}
+button:focus-visible,.button:focus-visible{outline:none;box-shadow:0 0 0 2px var(--color-gray-900),0 0 0 4px var(--color-blue-500)}
+.quiet{background:var(--color-gray-700);color:var(--color-gray-200)}
+.quiet:hover{background:var(--color-gray-600)}
+.quiet:focus-visible{box-shadow:0 0 0 2px var(--color-gray-900),0 0 0 4px var(--color-gray-500)}
+button:disabled{opacity:.5;cursor:default}
+/* The console's core input. */
+input:not([type=radio]){display:block;width:100%;box-sizing:border-box;border-radius:8px;background:var(--color-gray-800);border:1px solid var(--color-gray-700);padding:8px 16px;font:inherit;font-size:14px;line-height:20px;color:var(--color-white)}
+input::placeholder{color:var(--color-gray-500)}
+input:not([type=radio]):focus{outline:none;border-color:var(--color-blue-500);box-shadow:0 0 0 1px var(--color-blue-500)}
+input[type=radio]{accent-color:var(--color-blue-600)}
+input[type=radio]:focus-visible{outline:2px solid var(--color-blue-500);outline-offset:2px}
+a{color:var(--color-accent-hover)}
+a:focus-visible{outline:2px solid var(--color-border-focus);outline-offset:2px;border-radius:4px}
+@media (prefers-reduced-motion:reduce){button,.button{transition:none}}

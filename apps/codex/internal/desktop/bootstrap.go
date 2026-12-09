@@ -8,6 +8,8 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"strings"
+
+	"github.com/cyfr/codex/internal/setup"
 )
 
 // The chooser's one page, style and script, the style and the script each
@@ -48,12 +50,30 @@ var (
 	//go:embed assets/chooser.html
 	chooserMarkup string
 
-	bootstrapStyle  = strings.TrimSuffix(chooserStyle, "\n")
+	bootstrapStyle  = style(chooserStyle)
 	bootstrapScript = strings.TrimSuffix(chooserScript, "\n")
 )
 
+// The console's look (assets/tokens.css), which each page of the app's own
+// starts its style with.
+//
+//go:embed assets/tokens.css
+var tokens string
+
+// style is a page's whole style: the console's look, then the page's own.
+func style(own string) string {
+	return strings.TrimSuffix(tokens, "\n") + "\n" + strings.TrimSuffix(own, "\n")
+}
+
+// logo is CYFR's logo (setup.Logo) as the chooser's mark draws it: from the
+// page itself, the one image its policy allows. Asked of cyfr beside the
+// page's own requests, it could leave the engine a connection opened and
+// never sent on, which the shell's close at the app's end waits for
+// (runScreenShell).
+var logo = "data:image/png;base64," + base64.StdEncoding.EncodeToString(setup.Logo)
+
 var bootstrapPolicy = "default-src 'none'; script-src " + hash(bootstrapScript) + "; style-src " + hash(bootstrapStyle) +
-	"; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+	"; img-src data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
 func hash(s string) string {
 	sum := sha256.Sum256([]byte(s))
@@ -63,4 +83,4 @@ func hash(s string) string {
 var bootstrapPage = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>CYFR</title><style>` + bootstrapStyle + `</style>
-` + strings.TrimSuffix(chooserMarkup, "\n") + `<script>` + bootstrapScript + `</script></html>`
+` + strings.Replace(strings.TrimSuffix(chooserMarkup, "\n"), `src="{logo}"`, `src="`+logo+`"`, 1) + `<script>` + bootstrapScript + `</script></html>`

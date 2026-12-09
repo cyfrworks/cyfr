@@ -4,10 +4,12 @@
 // Package setup holds the QR code the device's pages draw a recovery code
 // or an add-device address with (QRSVG, internal/shell) and, in
 // assets/logo.png, the CYFR app's icon (apps/codex/desktop/scripts/
-// build.mjs), made from Prism's logo (TestLogoIsTheShippedLogoScaled).
+// build.mjs), made from Prism's logo (TestLogoIsTheShippedLogoScaled),
+// which the app's Connect page shows too (Logo).
 package setup
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +17,12 @@ import (
 
 	"github.com/boombuler/barcode/qr"
 )
+
+// Logo is assets/logo.png, CYFR's logo as the app's icon has it, which
+// the app's Connect page shows (internal/desktop).
+//
+//go:embed assets/logo.png
+var Logo []byte
 
 // quietZone is the light border around a QR code, in modules, that a
 // reader needs to find it.

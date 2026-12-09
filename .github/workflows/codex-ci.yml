@@ -43,6 +43,11 @@ on:
       # The app bundles the account pages' sign-in reader
       # (apps/codex/desktop/src/policy.js).
       - 'apps/cyfr/assets/account/**'
+      # tokens.test.mjs holds the app's pages' token file to the console's
+      # @theme tokens, its core button and input, and the Tailwind it pins.
+      - 'apps/cyfr/assets/css/app.css'
+      - 'apps/cyfr/lib/prism_web/components/core_components.ex'
+      - 'config/config.exs'
       - 'seed/aqua/**'
       # TestShippedGuidesAreManaged reads the tarball's ITEMS list.
       - 'scripts/scaffold-tarball.sh'
@@ -60,6 +65,9 @@ on:
       - 'scripts/ci/homebrew-cask.sh'
       - 'tests/ci-release-rehearsal.sh'
       - 'apps/cyfr/assets/account/**'
+      - 'apps/cyfr/assets/css/app.css'
+      - 'apps/cyfr/lib/prism_web/components/core_components.ex'
+      - 'config/config.exs'
       - 'seed/aqua/**'
       - 'scripts/scaffold-tarball.sh'
       - 'README.md'

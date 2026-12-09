@@ -35,7 +35,7 @@ var (
 	//go:embed assets/update.html
 	updateMarkup string
 
-	updateStyleText  = strings.TrimSuffix(updateStyle, "\n")
+	updateStyleText  = style(updateStyle)
 	updateScriptText = strings.TrimSuffix(updateScript, "\n")
 )
 
@@ -76,13 +76,15 @@ type UpdatePlan struct {
 
 // updateRead is the page's read: the offer (none while it is worked out),
 // whether an update runs, what the last update's record holds, when it
-// was last written and the sentence that sums it up, or why a yes started
-// nothing; Seq is the change it shows, as the rail's list's is, whether
-// an update runs among it.
+// was last written and the sentence that sums it up, whether that sentence
+// is the update's refusal (Failed), or why a yes started nothing; Seq is
+// the change it shows, as the rail's list's is, whether an update runs
+// among it.
 type updateRead struct {
 	Offer   *UpdateOffer `json:"offer"`
 	Running bool         `json:"running,omitempty"`
 	Outcome string       `json:"outcome,omitempty"`
+	Failed  bool         `json:"failed,omitempty"`
 	Record  string       `json:"record,omitempty"`
 	At      string       `json:"at,omitempty"`
 	Refused string       `json:"refused,omitempty"`
@@ -275,7 +277,7 @@ func (s *Service) updateNow() updateRead {
 		out.Seq++
 	}
 	if record != "" {
-		out.Outcome = outcome(record, out.Running)
+		out.Outcome, out.Failed = outcome(record, out.Running)
 		out.At = at.UTC().Format("2006-01-02 15:04 UTC")
 	}
 	return out
@@ -306,12 +308,13 @@ func readRecord(path string) (string, time.Time, error) {
 	return string(data), info.ModTime(), err
 }
 
-// outcome sums up the record in a sentence: still running; its refusal,
-// the last line cyfr ended on with; else the last line it said, which for
-// an update that went through names the release it went to.
-func outcome(record string, running bool) string {
+// outcome sums up the record in a sentence, and says whether it is a
+// refusal: still running; its refusal, the last line cyfr ended on with;
+// else the last line it said, which for an update that went through names
+// the release it went to.
+func outcome(record string, running bool) (string, bool) {
 	if running {
-		return "CYFR is being updated."
+		return "CYFR is being updated.", false
 	}
 	refusal, last := "", ""
 	for _, line := range strings.Split(record, "\n") {
@@ -323,7 +326,7 @@ func outcome(record string, running bool) string {
 			last = line
 		}
 	}
-	return cmp.Or(refusal, last, "The update ended without saying how.")
+	return cmp.Or(refusal, last, "The update ended without saying how."), refusal != ""
 }
 
 // StartUpdate is main's update: the person's yes to the offer numbered

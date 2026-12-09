@@ -60,10 +60,13 @@ handoff	dialyzer	1	2400	dev	named	mix dialyzer
 handoff	js	1	900	-	apps/cyfr/assets/**,seed/**,apps/locus/keeper/internal/builds/scripts/**,apps/locus/keeper/internal/builds/builder.go,apps/locus/keeper/internal/builds/toolchain.go,scripts/check-seed-canvas.sh	(cd apps/cyfr/assets && npm ci --ignore-scripts --no-audit --no-fund && npx eslint . && test/run.sh) && scripts/check-seed-canvas.sh
 # The CYFR app's unit tests: its main process, the account pages' code it
 # bundles, the fixtures both sides read and the real-CYFR proofs' entries,
-# whose bundles the package guard must refuse; then the setup proof's
-# cleanup test, which packs its proof with the esbuild of that same
-# install, so it runs after npm ci has written it, never beside it.
-handoff	desktop-js	1	1500	-	apps/codex/desktop/**,apps/codex/internal/desktop/assets/**,apps/cyfr/assets/account/**,tests/fixtures/desktop-process.json,tests/fixtures/sign_in.json,tests/desktop-proof/**,tests/setup-proof/**	(cd apps/codex/desktop && npm ci --ignore-scripts --no-audit --no-fund && npm test) && bash tests/setup-proof/app-cleanup-test.sh && bash tests/desktop-proof/client-image-test.sh
+# whose bundles the package guard must refuse, the console's look its
+# pages copy, with the Tailwind it pins, and the terminal's sentence its
+# Connect screen agrees with;
+# then the setup proof's cleanup test, which packs its proof with the
+# esbuild of that same install, so it runs after npm ci has written it,
+# never beside it.
+handoff	desktop-js	1	1500	-	apps/codex/desktop/**,apps/codex/internal/desktop/assets/**,apps/cyfr/assets/account/**,apps/cyfr/assets/css/app.css,apps/cyfr/lib/prism_web/components/core_components.ex,config/config.exs,apps/codex/cmd/link.go,tests/fixtures/desktop-process.json,tests/fixtures/sign_in.json,tests/desktop-proof/**,tests/setup-proof/**	(cd apps/codex/desktop && npm ci --ignore-scripts --no-audit --no-fund && npm test) && bash tests/setup-proof/app-cleanup-test.sh && bash tests/desktop-proof/client-image-test.sh
 handoff	stage-test	1	600	-	scripts/stage.sh,scripts/stages.tsv,scripts/lib/stage-chain.sh,scripts/lib/stage-deps.sh,scripts/lib/contain.sh,scripts/nightly.sh,scripts/lib/nightly.py,tests/stage-test.sh,tests/handle-proof/run.sh,.github/workflows/**	bash tests/stage-test.sh
 handoff	run-names-test	-	600	-	scripts/lib/run-names.sh,tests/run-names-test.sh	bash tests/run-names-test.sh
 handoff	runner-pair-test	-	600	-	scripts/runner.sh,scripts/locus-bins.sh,tests/runner-pair-test.sh	bash tests/runner-pair-test.sh

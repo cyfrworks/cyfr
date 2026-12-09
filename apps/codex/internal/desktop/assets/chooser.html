@@ -1,10 +1,13 @@
 <main>
+<div class="stage">
 <section id="choose">
+<img class="mark" src="{logo}" alt="" width="56" height="56">
 <h1>Connect to a CYFR</h1>
-<form id="connect"><fieldset id="connecting" class="bare"><label>Its address or link<input id="address" autocomplete="url" placeholder="https://cyfr.example.com or cyfr://link/…" autofocus required></label>
-<button>Connect</button></fieldset></form>
+<p class="lead">Paste its link or address.</p>
+<form id="connect"><fieldset id="connecting" class="bare"><label for="address">Link or address</label>
+<div class="line"><input id="address" autocomplete="url" placeholder="cyfr://… or https://cyfr.example.com" autofocus required><button>Connect</button></div></fieldset></form>
 <button id="reopen" hidden>Try again</button>
-<button id="here" class="quiet">Or set up CYFR on this computer</button>
+<p class="or">No CYFR yet? <button id="here" class="link">Set one up on this computer</button></p>
 </section>
 <section id="setup" hidden>
 <h1>Set up CYFR on this computer</h1>
@@ -74,4 +77,13 @@
 <button id="approve">Go on</button><button id="decline" class="quiet">Cancel</button>
 </section>
 <p id="notice" role="status"></p>
+</div>
+<aside id="from" aria-labelledby="fromtitle">
+<h2 id="fromtitle">Where the link comes from</h2>
+<dl>
+<div><dt>A CYFR you started</dt><dd><code>cyfr up</code> ends with a code and the link. Copy the link and paste it here. <code>cyfr access link show</code> prints both again.</dd></div>
+<div><dt>Someone else's CYFR</dt><dd>They send you an invitation link. Paste it here.</dd></div>
+<div class="onhere"><dt>On this computer</dt><dd>Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.</dd></div>
+</dl>
+</aside>
 </main>

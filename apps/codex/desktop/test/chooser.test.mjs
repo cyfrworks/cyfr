@@ -1088,3 +1088,34 @@ test("a link's request whose relay this computer cannot reach says so beside it"
   await settled()
   assert.deepEqual([$("join").hidden, $("relay").hidden], [false, false])
 })
+
+// The Connect screen says where the link comes from, in the words the
+// terminal told the person (cmd/link.go linkShown: "In the CYFR app, press
+// Connect, then …"): the button it names is the form's and the rail's, and
+// the link is cyfr up's, which cyfr access link show prints again.
+test("the Connect screen says where the link comes from, as the terminal does", () => {
+  const pressed = [...readFileSync(new URL("../../cmd/link.go", import.meta.url), "utf8")
+    .matchAll(/"In the CYFR app, press (\w+), then /g)].map(([, button]) => button)
+  assert.ok(pressed.length > 0, "the terminal's sentence names a button")
+  const form = page.match(/<form id="connect">[\s\S]*?<\/form>/)?.[0] ?? ""
+  const rail = asset("rail.html").match(/<a class="way" id="connect"[\s\S]*?<\/a>/)?.[0] ?? ""
+  for (const button of new Set(pressed)) {
+    assert.match(form, new RegExp(`<button>${button}</button>`), "the form's button is the one the terminal names")
+    assert.match(rail, new RegExp(`<span class="name">${button}</span>`), "the rail's way is the one the terminal names")
+  }
+  const from = (page.match(/<aside id="from"[\s\S]*?<\/aside>/)?.[0] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+  assert.equal(from, "Where the link comes from " +
+    "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here. cyfr access link show prints both again. " +
+    "Someone else's CYFR They send you an invitation link. Paste it here. " +
+    "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
+})
+
+test("a refused link's sentence draws in the warning colour, and one that says nothing failed does not", async () => {
+  const refused = {error: "That link is not a CYFR's."}
+  const {$} = await chooser("", {}, refused)
+  $("address").value = "cyfr://not-one"
+  $("connect").fire("submit")
+  assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", ""])
+  await settled()
+  assert.deepEqual([$("notice").textContent, $("notice").className], [refused.error, "bad"])
+})

@@ -22,6 +22,7 @@ function show(r) {
   const ended = watched && !r.running ? r.outcome ?? "" : ""
   $("status").textContent = r.running ? "CYFR is being updated." : ended || (o ? "" : "Reading the newest release…")
   $("status").hidden = $("status").textContent === ""
+  $("status").className = ended && r.failed ? "failed" : ""
   $("releases").textContent = o ? (o.target && o.step === "app"
     ? `This CYFR app is release ${o.app}; release ${o.target} is the newest.` : `This CYFR app is release ${o.app}.`) : ""
   $("says").replaceChildren(...(o?.says ?? []).map((line) => {
