@@ -49,9 +49,26 @@ export default function Overview() {
   };
   const saidOn = (card: CardView) => (said && said.card === card.id ? said.text : null);
 
+  // A refused act is said on its card, where focus stays. An act done takes
+  // its card from its list, so focus goes to the first control of the card
+  // after it in that list as drawn when pressed (the one before it when it
+  // was the last), or to the Open section's heading when none is left,
+  // never to the page's body.
+  const openHeading = useRef<HTMLHeadingElement>(null);
+  const answered = (card: CardView, list: CardView[]) => {
+    const index = list.findIndex((other) => other.id === card.id);
+    const next = list[index + 1] ?? list[index - 1];
+    return (text: string | null) => {
+      if (text !== null) return say(card.id, text);
+      const row = next ? document.querySelector(`[data-card="${CSS.escape(next.id)}"]`) : null;
+      (row?.querySelector<HTMLElement>("button, input") ?? openHeading.current)?.focus();
+    };
+  };
+
   // Drawn at the stream's time, so a picture just heard reads as now.
   const view = overview(state, Math.max(now, Date.now()));
   const note = deliveryNote(state);
+  const notes = view.open.filter((card) => card.clears);
   const empty = state.told && view.waiting.length === 0 && view.open.length === 0 && view.todayCount === 0 && view.earlierCount === 0;
 
   return (
@@ -69,7 +86,7 @@ export default function Overview() {
             Waits for you <b className="tabular">{view.waiting.length}</b>
           </h2>
           {view.waiting.map((card) => (
-            <Waiting key={card.form} card={card} said={saidOn(card)} say={(text) => say(card.id, text)} />
+            <Waiting key={card.form} card={card} said={saidOn(card)} say={answered(card, view.waiting)} />
           ))}
         </section>
       )}
@@ -82,7 +99,7 @@ export default function Overview() {
       <div className="cols">
         <div className="col">
           <section className="sec" aria-label="Open">
-            <h2 className="sh">
+            <h2 className="sh" ref={openHeading} tabIndex={-1}>
               Open <b className="tabular">{view.open.length + view.openMore}</b>
             </h2>
             {view.open.length > 0 && (
@@ -96,7 +113,7 @@ export default function Overview() {
               </div>
             )}
             {view.open.map((card) => (
-              <OpenRow key={card.id} card={card} hues={view.hues} said={saidOn(card)} say={(text) => say(card.id, text)} />
+              <OpenRow key={card.id} card={card} hues={view.hues} said={saidOn(card)} say={answered(card, notes)} />
             ))}
             {state.told && view.open.length === 0 && <p className="none">Nothing open.</p>}
             {view.openMore > 0 && <p className="more">{view.openMore} more open</p>}
@@ -137,10 +154,12 @@ export default function Overview() {
   );
 }
 
-// A figure: what it counts, its number and the line under it. The first
-// lights while a card waits on the person.
+// A figure: what it counts, its number and the line under it, which wraps
+// with each separator kept with what it follows and each number with its
+// word. The first lights while a card waits on the person.
 function FigureBox({ figure }: { figure: Figure }) {
   const classes = ["fig", figure.lit && "lit", figure.zero && "zero"].filter(Boolean).join(" ");
+  const detail = figure.detail.replace(/ · /g, "\u00a0· ").replace(/(\d) /g, "$1\u00a0");
   return (
     <div className={classes} data-figure={figure.id}>
       <div className="l">{figure.label}</div>
@@ -148,9 +167,7 @@ function FigureBox({ figure }: { figure: Figure }) {
         {figure.value}
         {figure.unit && <small>{figure.unit}</small>}
       </div>
-      <div className="d" title={figure.detail}>
-        {figure.detail}
-      </div>
+      <div className="d">{detail}</div>
     </div>
   );
 }
@@ -164,7 +181,7 @@ function Waiting({ card, said, say }: { card: CardView; said: string | null; say
   const answer = () => answerCard(cyfr, card, draft).then(say);
   const meta = [card.key, card.kindWord, card.within || "This thread", card.made && `asked ${card.made}, waiting ${card.age}`].filter(Boolean);
   return (
-    <article className="waitrow">
+    <article className="waitrow" data-card={card.id}>
       <div className="q">
         <span className="title">{card.title}</span>
         <span className="meta tabular">{meta.join(" · ")}</span>
@@ -213,7 +230,7 @@ function OpenRow({
   say: (text: string | null) => void;
 }) {
   return (
-    <div className="r open">
+    <div className="r open" data-card={card.id}>
       <span className="k tabular">{card.key}</span>
       <span className="t">
         <span className="title" title={card.title}>

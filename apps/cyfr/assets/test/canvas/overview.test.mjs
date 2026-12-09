@@ -167,7 +167,7 @@ describe("the figures", () => {
     const view = overview(pictured(), NOW)
     assert.deepEqual(view.figures.map((f) => [f.label, f.value, f.unit, f.detail]), [
       ["Waits for you", "2", "", "Nothing answered yet"],
-      ["Open", "6", "", "2 questions · 1 task · 1 note · 1 group · 1 card"],
+      ["Open", "4", "", "1 task · 1 note · 1 group · 1 card"],
       ["At work", "1", "of 6 crew", "Ada, 38 min"],
       ["Finished today", "1", "", `Last at ${at("09:30")}`],
       ["Tasks", "1", "of 2", "1 left, Ada has it"],
@@ -175,13 +175,16 @@ describe("the figures", () => {
     ])
     // The first lights while a card waits on the person.
     assert.deepEqual(view.figures.filter((f) => f.lit).map((f) => f.id), ["waits"])
+    // Open counts what the Open section lists: those that wait are under
+    // Waits for you.
+    assert.equal(figure(view, "open").value, String(view.open.length + view.openMore))
     assert.equal(view.status, "Needs you")
   })
 
   test("count what finished today in the person's zone, the cards not sent among them, and when you last answered", () => {
     const view = overview(pictured([...workspace.picture, ...LATER]), NOW)
     assert.deepEqual(figure(view, "waits").detail, `Last answered ${at("09:32")}`)
-    assert.deepEqual([figure(view, "open").value, figure(view, "open").detail], ["7", "2 questions · 1 task · 1 note · 1 group · 1 card · 1 more"])
+    assert.deepEqual([figure(view, "open").value, figure(view, "open").detail], ["5", "1 task · 1 note · 1 group · 1 card · 1 more"])
     // C3, the group, the two inside it and the answered question; yesterday's
     // and the two not sent, which a workspace thread's binding sends the
     // newest of, are earlier.
@@ -248,6 +251,24 @@ describe("the cards", () => {
     ])
     assert.equal(view.todayCount, 5)
     assert.equal(view.earlier[0].closedAt.endsWith(at("18:00")), true)
+  })
+
+  test("each finished card counts and is listed by its own day, under the card holding it only when both finished that day", () => {
+    const own = {...workspace.picture.find((it) => it.kind === "thread"), revision: 300, done: 0, of: 0, at_work: []}
+    // A group finished today holding a task finished yesterday.
+    const group = card("span_g", 301, {card_key: "C20", title: "Retire the old host", card_kind: "group", mark: "done", stands: "done", closed_at: "2026-12-05T09:40:00Z"})
+    const task = card("span_t", 302, {card_key: "C21", title: "Turn the old host off", mark: "done", stands: "done", inside: "span_g", closed_at: "2026-12-04T17:00:00Z"})
+    const view = overview(pictured([own, group, task]), NOW)
+    assert.deepEqual([view.todayCount, view.earlierCount], [1, 1])
+    assert.equal(figure(view, "finished").value, "1")
+    assert.deepEqual([keys(view.today), keys(view.earlier)], [[["C20", []]], [["C21", []]]])
+    assert.equal(view.earlier[0].within, "Retire the old host")
+
+    // A group finished yesterday holding a task finished today.
+    const before = overview(pictured([own, {...group, closed_at: "2026-12-04T17:00:00Z"}, {...task, closed_at: "2026-12-05T09:40:00Z"}]), NOW)
+    assert.deepEqual([before.todayCount, before.earlierCount], [1, 1])
+    assert.deepEqual([figure(before, "finished").value, figure(before, "finished").detail], ["1", `Last at ${at("09:40")}`])
+    assert.deepEqual([keys(before.today), keys(before.earlier)], [[["C21", []]], [["C20", []]]])
   })
 
   test("on the daily thread, those not sent finished today, the one day its binding sends", () => {

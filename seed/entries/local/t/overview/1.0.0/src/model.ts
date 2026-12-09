@@ -424,6 +424,13 @@ export function overview(state: State, now: number = Date.now()): Overview {
     const at = time(card.closed_at);
     return at !== null && calendarDay(new Date(at), zone) === today;
   };
+  // A finished card is listed under the finished card holding it only when
+  // both finished today or both before, so each is listed, and counted, by
+  // its own day.
+  const underHolder = (card: Item) => {
+    const parent = holder(card);
+    return parent !== undefined && isClosed(parent) && closedToday(parent) === closedToday(card);
+  };
 
   const view = (card: Item): CardView => {
     const id = text(card.id);
@@ -462,25 +469,22 @@ export function overview(state: State, now: number = Date.now()): Overview {
       by: finisher ? finisher.member : answer ? "You" : "Aqua",
       closedAt: closed ? clock(text(card.closed_at) || null, zone, now) : "",
       clears: kind === "note" && !closed,
-      inside: closed ? cards.filter((inner) => inner.inside === id && isClosed(inner)).sort(newest).map(view) : [],
+      inside: closed ? cards.filter((inner) => inner.inside === id && isClosed(inner) && underHolder(inner)).sort(newest).map(view) : [],
     };
   };
 
   const open = cards.filter((card) => !isClosed(card)).map(view);
   const waiting = open.filter((card) => card.waits);
   const rest = open.filter((card) => !card.waits);
-  const openCount = open.length + number(own.open_more);
+  // The open cards that do not wait, as the Open section lists them: those
+  // that wait are counted and listed under Waits for you.
+  const openCount = rest.length + number(own.open_more);
 
-  // The finished cards no finished card holds, the newest first. The daily
-  // binding sends only those finished today, so what it did not send are
-  // today's too; a workspace thread's binding sends the most recently
+  // The finished cards not listed under another, the newest first. The
+  // daily binding sends only those finished today, so what it did not send
+  // are today's too; a workspace thread's binding sends the most recently
   // finished, so what it did not send finished before those it sent.
-  const finished = cards
-    .filter((card) => {
-      const parent = holder(card);
-      return isClosed(card) && !(parent && isClosed(parent));
-    })
-    .sort(newest);
+  const finished = cards.filter((card) => isClosed(card) && !underHolder(card)).sort(newest);
   const todays = finished.filter(closedToday).map(view);
   const earlier = finished.filter((card) => !closedToday(card)).map(view);
   const daily = state.thread?.kind === "daily";
@@ -498,7 +502,8 @@ export function overview(state: State, now: number = Date.now()): Overview {
     .filter(({ ran }) => ran !== null) as { job: Job; ran: [number, number] }[];
   const minutes = Math.round(worked.reduce((sum, { ran }) => sum + (ran[1] - ran[0]), 0) / MINUTE);
   const lastAnswer = Math.max(-1, ...cards.map((card) => (isItem(card.answer) ? time(card.answer.at) ?? -1 : -1)));
-  const lastToday = todays.length > 0 ? todays[0].closedAt : "";
+  const lastAt = Math.max(-1, ...cards.filter((card) => isClosed(card) && closedToday(card)).map((card) => time(card.closed_at) ?? -1));
+  const lastToday = lastAt >= 0 ? clock(new Date(lastAt).toISOString(), zone, now) : "";
   const tasksDone = number(own.done);
   const tasksOf = number(own.of);
   const left = Math.max(0, tasksOf - tasksDone);
@@ -519,7 +524,7 @@ export function overview(state: State, now: number = Date.now()): Overview {
       label: "Open",
       value: String(openCount),
       unit: "",
-      detail: openCount === 0 ? "Nothing open" : kindsSaid(open, number(own.open_more)),
+      detail: openCount === 0 ? "Nothing open" : kindsSaid(rest, number(own.open_more)),
       lit: false,
       zero: openCount === 0,
     },

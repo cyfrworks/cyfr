@@ -148,12 +148,12 @@ main {
   color: var(--t2);
 }
 
+/* A figure's line wraps rather than cutting a word: touch has no hover to
+   show the rest. */
 .fig .d {
   font-size: 11.5px;
   color: var(--t2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .fig.zero .n {
@@ -609,17 +609,26 @@ input:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* One column: the crew and today's lanes before the cards, so who is at
+     work is seen without scrolling past every open card. Neither holds a
+     control, so the order of the keyboard's stops is unchanged. */
+  .cols > .col:last-child {
+    order: -1;
+  }
 }
 
 /* A narrow page draws each card as two lines, its title over what is said
    of it, with no table's heading. */
 @media (max-width: 759px) {
+  /* Every line of a row after its first begins under its title: the key
+     stands in the row's padding. */
   .r.open,
   .r.done {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 6px;
+    padding-left: 54px;
   }
 
   .r.hd {
@@ -628,10 +637,11 @@ input:focus-visible {
 
   .r .k {
     flex: 0 0 34px;
+    margin-left: -40px;
   }
 
   .r .t {
-    flex: 1 1 calc(100% - 40px);
+    flex: 1 1 100%;
   }
 
   .r .t .title {
@@ -647,13 +657,9 @@ input:focus-visible {
     text-align: left;
   }
 
-  .r .t + .m {
-    margin-left: 40px;
-  }
-
-  .r .m + .m::before,
-  .r .m + .num::before {
-    content: "· ";
+  /* Each separator ends the item before it, so none begins a line. */
+  .r .m::after {
+    content: "\00a0·";
   }
 
   .r .reason {
