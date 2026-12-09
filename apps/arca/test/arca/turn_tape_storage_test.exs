@@ -1169,6 +1169,140 @@ defmodule Arca.TurnTapeStorageTest do
     end
   end
 
+  describe "a scheduled turn's occurrence" do
+    # An occurrence of a schedule of this athanor's, claimed by this
+    # opening's slot owner, as the scheduler claims one.
+    defp claimed_occurrence!(actor) do
+      {:ok, schedule} =
+        Arca.CronSchedule.create(actor, %{
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          name: "turn-line-#{System.unique_integer([:positive])}",
+          cron_expression: "0 * * * *",
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
+          profile_id: "prof_test",
+          cap: 1_000
+        })
+
+      past = DateTime.add(DateTime.utc_now(), -60, :second)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(s in Arca.Schemas.CronSchedule, where: s.id == ^schedule.id),
+          set: [next_run_at: past]
+        )
+
+      next = DateTime.add(DateTime.utc_now(), 300, :second)
+
+      {:ok, occurrence} =
+        Arca.ScheduleOccurrences.claim(
+          Arca.Test.Actor.instance(),
+          %{schedule | next_run_at: past},
+          Arca.Test.SuiteBoot.activation(),
+          %{next_after: fn _instant -> {:ok, next} end, missed_bound_ms: :timer.hours(1)}
+        )
+
+      occurrence
+    end
+
+    defp occurrence(id), do: Arca.Repo.get!(Arca.Schemas.ScheduleOccurrence, id)
+
+    test "a start naming the occurrence its claimant holds starts both; the turn's end finishes it",
+         %{actor: actor, thread: thread} do
+      occ = claimed_occurrence!(actor)
+      %{turn: turn} = accept_turn!(actor, thread, "@aqua the line")
+
+      assert {:ok, started} = start_with(actor, turn, occurrence_id: occ.id)
+      assert started.status == "running"
+      assert %{state: "started", turn_id: turn_id, execution_id: nil} = occurrence(occ.id)
+      assert turn_id == turn.id
+
+      {:ok, _} =
+        TurnStorage.finish(actor, turn.id, "completed", Map.put(@standing, :fence, started.fence))
+
+      # Another run's end finishes nothing of it; its turn's does.
+      assert {:error, :stale} =
+               Arca.ScheduleOccurrences.finish(
+                 actor,
+                 occ.id,
+                 Arca.Test.SuiteBoot.activation(),
+                 {:turn, "trn_other"},
+                 "completed"
+               )
+
+      assert {:ok, 1} =
+               Arca.ScheduleOccurrences.finish(
+                 actor,
+                 occ.id,
+                 Arca.Test.SuiteBoot.activation(),
+                 {:turn, turn.id},
+                 "completed"
+               )
+
+      assert %{state: "completed", ended_at: %DateTime{}} = occurrence(occ.id)
+    end
+
+    test "a start naming an occurrence its claimant does not hold, or one already started, " <>
+           "writes nothing",
+         %{actor: actor, thread: thread} do
+      # Held by another opening since a recoverer took it over.
+      taken = claimed_occurrence!(actor)
+
+      :ok =
+        Arca.ScheduleOccurrences.recover(
+          actor,
+          taken.id,
+          Arca.Test.SuiteBoot.activation(),
+          Arca.Test.SuiteBoot.activation()
+        )
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^taken.id),
+          set: [claimed_by: Prima.Instance.new_activation()]
+        )
+
+      %{turn: turn} = accept_turn!(actor, thread, "@aqua the line")
+
+      assert {:error, :occurrence_not_claimed} =
+               start_with(actor, turn, occurrence_id: taken.id)
+
+      # Started already, by another turn's start.
+      started = claimed_occurrence!(actor)
+      %{turn: first} = accept_turn!(actor, elem(Arca.Test.Days.thread(actor), 1), "@aqua x")
+
+      {:ok, _} =
+        TurnStorage.start(
+          actor,
+          first.id,
+          %{
+            grant: Arca.Test.Actor.grant(actor.athanor_id),
+            verify: &Arca.Test.Actor.admits/1,
+            recovery_limit: 3,
+            fence: first.fence,
+            occurrence_id: started.id
+          }
+        )
+
+      {:ok, _} =
+        TurnStorage.finish(actor, first.id, "cancelled", Map.put(@standing, :fence, first.fence))
+
+      assert {:error, :occurrence_not_claimed} =
+               start_with(actor, turn, occurrence_id: started.id)
+
+      # Neither the turn nor a step of it was written, nor the thread taken.
+      assert %{status: "accepted", athanor_generation: nil, recovery_limit: nil} =
+               Arca.Repo.get!(Arca.Schemas.Turn, turn.id)
+
+      assert {:ok, []} = TurnStorage.steps(actor, turn.id)
+      assert %{active_turn_id: nil} = reread(actor, thread)
+      assert %{state: "claimed", turn_id: nil} = occurrence(taken.id)
+      assert %{state: "started", turn_id: first_id} = occurrence(started.id)
+      assert first_id == first.id
+    end
+  end
+
   describe "the projection" do
     test "a turn reads its own rows uncapped, holds an undrained steer, and never a queued member's message",
          %{actor: actor, thread: thread} do
