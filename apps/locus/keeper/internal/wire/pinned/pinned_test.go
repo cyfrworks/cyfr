@@ -146,7 +146,8 @@ func TestEveryPinRequestReadsAsPrimaReadsIt(t *testing.T) {
 		url, _ := args["url"].(string)
 		purpose, _ := args["purpose"].(string)
 		from, _ := args["from"].(string)
-		if built, ok := RequestArgs(url, purpose, from); c.Read && (!ok || !reflect.DeepEqual(built, args)) {
+		number, _ := askNo(args["ask_no"])
+		if built, ok := RequestArgs(url, purpose, from, number, args["recheck"] == true); c.Read && (!ok || !reflect.DeepEqual(built, args)) {
 			t.Errorf("%s: built as %v, %v", c.Why, built, ok)
 		}
 	}
