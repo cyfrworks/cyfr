@@ -40,6 +40,14 @@ pub const ENDED: &str = "Execution attempt ended before it closed";
 /// close.
 pub const ENDED_ELSEWHERE: &str = "Execution attempt was ended by CYFR before its close";
 
+/// A run stopped at a line nobody watches: CYFR answered its ask `asked`
+/// and ended its attempt, the question left for the person.
+pub const UNWATCHED_ASK: &str =
+    "Execution stopped at a question nobody is watching; it waits for the person";
+
+/// What a guarded call is answered when the person said no to its line.
+pub const LINE_DENIED: &str = "The person answered no to this call";
+
 /// The uncertain end of a call never asked again.
 pub const UNCERTAIN: &str = "The call's answer was lost and its effect is unknown";
 
@@ -155,10 +163,8 @@ pub const SLEEP_KIND: &str = "sleep_pending";
 pub const STORAGE_KIND: &str = "storage_error";
 /// CYFR's credential store, unable to answer.
 pub const CREDENTIALS_KIND: &str = "credentials_unavailable";
-/// A field CYFR attaches to requests and never hands the guest.
-pub const DISCLOSURE_KIND: &str = "disclosure_refused";
-/// A field the run's grant does not hold.
-pub const SECRET_DENIED_KIND: &str = "secret_denied";
+/// A guarded call whose line the person answered no.
+pub const LINE_DENIED_KIND: &str = "line_denied";
 /// A host call CYFR did not answer as one.
 pub const DISPATCH_KIND: &str = "dispatch_error";
 /// A child whose run broke.
@@ -357,6 +363,9 @@ pub const STORAGE_NOT_CURRENT: &str = "Storage refused: the execution attempt is
 
 /// A token call naming no provider, or one past its bound.
 pub const PROVIDER_NAME: &str = "A provider's name is 1 to 256 bytes";
+/// A secret's get naming no field, one past its bound, or one with a
+/// control character.
+pub const FIELD_NAME: &str = "A field's name is 1 to 256 bytes with no control character";
 pub const CREDENTIALS_UNAVAILABLE: &str = "the credential store is unavailable";
 
 /// An event past its node's `max_request_size`, or past one call.

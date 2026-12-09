@@ -24,8 +24,17 @@
 //! ends the run with an `Ended`, which the attempt closes with its
 //! sentence.
 //!
+//! **A guarded call** (an HTTP request's pin or attached fetch, a storage
+//! act, a token or a secret's get) takes the run's next ask number in its
+//! first poll, before any await, as an `ask` does, and carries it on every
+//! post of that call (`guarded`). CYFR binds the number to the call and
+//! answers `asked` while its line waits for the person: the import waits
+//! on that question (`question_wait`) and posts the call again under the
+//! same number, signed afresh, until CYFR answers it otherwise. A "no"
+//! reaches the guest as the refusal `line_denied`.
+//!
 //! **What is wiped.** The runner's own copies of what a run handles are
-//! cleared as they are dropped (`Run::fields`, `crate::wire::Json`, the
+//! cleared as they are dropped (`crate::wire::Json`, the
 //! call document and the arguments built from it, `crate::engine`). Two
 //! copies are Wasmtime's own, freed unwiped, which no wiping of the
 //! runner's reaches:
@@ -45,19 +54,17 @@ pub mod invoke;
 pub mod secrets;
 pub mod storage;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::Value;
 use wasmtime::component::ResourceTable;
 use wasmtime::{ResourceLimiter, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
-use zeroize::Zeroizing;
 
 use crate::attempt::Host;
 use crate::authority::Limits;
 use crate::budget::{self, Budget, Permit, Room};
-use crate::host::Outcome;
+use crate::host::{Outcome, Reading};
 
 /// The world's bindings: every import async, able to end the run.
 pub mod bindings {
@@ -114,15 +121,11 @@ pub struct Run {
     /// How many libraries its assignment says are composed into the
     /// reagent: the run holds one memory more than it.
     pub libraries: usize,
-    /// The vault fields attach answered, cleared when the run is dropped.
-    pub fields: BTreeMap<String, Zeroizing<String>>,
-    /// The fields the edge projects that CYFR attaches and never hands over.
-    pub attached: BTreeSet<String>,
     /// The runner the run is on, which its children run on too.
     pub runner: crate::attempt::Runner,
     /// The run's permits and rooms.
     pub budget: Arc<Budget>,
-    /// The number of the run's last ask.
+    /// The number of the run's last ask or guarded call.
     pub asks: std::sync::atomic::AtomicU64,
     /// Whether a sleep of the run is pending.
     pub sleeping: std::sync::atomic::AtomicBool,
@@ -136,6 +139,11 @@ pub struct Run {
 }
 
 impl Run {
+    /// The run's next ask number, taken in an import's first poll.
+    pub fn ask_no(&self) -> u64 {
+        self.asks.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1
+    }
+
     /// A post's permit (a fetch's too when `fetch`) and its argument's
     /// room of `argument` bytes, taken now: what an import takes in its
     /// first poll, or the refusal its guest is answered.
@@ -372,6 +380,38 @@ pub fn ended(op: &str, outcome: &Outcome) -> wasmtime::Result<()> {
         ))))
     } else {
         Ok(())
+    }
+}
+
+/// The guarded call `op` with `call`, which carries its number `ask_no`,
+/// under `ticket`: posted, and while CYFR answers it `asked`, its question
+/// waited on until the person answers it and the call posted again under
+/// the same number, the same args signed afresh. What ends it is the
+/// guest's to be answered from: CYFR's answer to the call, or what ended a
+/// wait (`ask::waited`), nothing of the call done.
+pub async fn guarded(
+    host: &Host,
+    op: &'static str,
+    call: &serde_json::Map<String, Value>,
+    ask_no: u64,
+    ticket: &Ticket,
+) -> wasmtime::Result<(Outcome, Opening)> {
+    loop {
+        let (outcome, opening) = host.post(op, call.clone(), ticket).await;
+        ended(op, &outcome)?;
+        if !matches!(
+            outcome,
+            Outcome::Answered(Reading::Line {
+                refusal: "asked",
+                ..
+            })
+        ) {
+            return Ok((outcome, opening));
+        }
+        drop(opening);
+        if let Some(unanswered) = ask::waited(host, ask_no, ticket).await? {
+            return Ok((unanswered, None));
+        }
     }
 }
 

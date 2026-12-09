@@ -9,8 +9,9 @@
 //! (`crate::subtree::Tree`), its call waiting for its answer. A lost
 //! admission is asked again under the same key, so CYFR admits one child
 //! however its answer is lost. CYFR answers the child's assignment, its
-//! attempt's keys sealed under the parent's attempt's seal key, the input
-//! its digest binds (the child's call document) and its vault fields. The
+//! attempt's keys sealed under the parent's attempt's seal key and the
+//! input its digest binds (the child's call document); a child is asked
+//! for its secrets at each get, as its root is. The
 //! child runs only when its keys open, they and its assignment name the
 //! same attempt, its assignment names this runner's service and boot, the
 //! parent's member and the subtree's athanor, its input is the digest's
@@ -42,7 +43,7 @@ use zeroize::Zeroizing;
 
 use super::bindings::cyfr::host::invoke::{self, Child};
 use super::{Error, Guest, Run, Ticket, args, ended, failed, refused, run_of};
-use crate::attempt::{Answer, Fields, Start};
+use crate::attempt::{Answer, Start};
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
@@ -322,7 +323,6 @@ async fn admitted(
         let projected = answer.value();
         matches!(projected.get("attempt_keys"), Some(Value::String(_)))
             && matches!(projected.get("input"), Some(Value::String(_)))
-            && matches!(projected.get("secrets"), Some(Value::Object(_)))
     };
     if !whole {
         release(
@@ -334,10 +334,9 @@ async fn admitted(
         .await?;
         return Ok(Err(call_failed()));
     }
-    let (Some(Value::String(sealed)), Some(Value::String(input)), Some(secrets)) = (
+    let (Some(Value::String(sealed)), Some(Value::String(input))) = (
         member(&mut answer, "attempt_keys"),
         member(&mut answer, "input"),
-        answer.take_member("secrets"),
     ) else {
         unreachable!("checked whole")
     };
@@ -348,23 +347,12 @@ async fn admitted(
         release(run, key, &assignment.execution_id, "it does not run here").await?;
         return Ok(Err(call_failed()));
     };
-    let Value::Object(secrets) = secrets.value() else {
-        unreachable!("an object")
-    };
-    let fields: Fields = secrets
-        .iter()
-        .filter_map(|(name, value)| {
-            value
-                .as_str()
-                .map(|value| (name.clone(), Zeroizing::new(value.to_owned())))
-        })
-        .collect();
     Ok(Ok(Start {
         token,
         assignment,
         input: Zeroizing::new(input.as_bytes().to_vec()),
         keys,
-        admitted: Some(fields),
+        child: true,
     }))
 }
 

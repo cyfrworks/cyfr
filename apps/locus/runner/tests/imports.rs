@@ -215,12 +215,14 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
     assert_eq!(
         args_of(&service, "storage"),
         [
-            json!({"action": "read", "path": "notes/a.txt"}),
-            json!({"action": "write", "path": "notes/a.txt", "content": "aGVsbG8="}),
-            json!({"action": "append", "path": "notes/a.txt", "content": "IHdvcmxk"}),
-            json!({"action": "list", "path": "notes/"}),
-            json!({"action": "delete", "path": "notes/a.txt"}),
-            json!({"action": "exists", "path": "notes/b.txt"}),
+            json!({"action": "read", "ask_no": 1, "path": "notes/a.txt"}),
+            json!({"action": "write", "ask_no": 2, "path": "notes/a.txt",
+                   "content": "aGVsbG8="}),
+            json!({"action": "append", "ask_no": 3, "path": "notes/a.txt",
+                   "content": "IHdvcmxk"}),
+            json!({"action": "list", "ask_no": 4, "path": "notes/"}),
+            json!({"action": "delete", "ask_no": 5, "path": "notes/a.txt"}),
+            json!({"action": "exists", "ask_no": 6, "path": "notes/b.txt"}),
         ]
     );
     assert_eq!(
@@ -414,127 +416,84 @@ fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
 // cyfr:host/secrets
 // ============================================================================
 
-/// The reference every test job's reagent has.
-const REFERENCE: &str = "r:local.test:0.1.0";
-
-/// `job` bound to an edge whose vault binds an entry projecting `attached`,
-/// fields CYFR attaches to requests and never hands over.
-fn attaching(mut job: Job, attached: &[&str]) -> Job {
-    let fields: serde_json::Map<String, Value> = attached
-        .iter()
-        .map(|name| ((*name).to_owned(), json!("api_key")))
-        .collect();
-    job.authority["resources"] =
-        json!({"vault": {"entry_id": "ent_test", "projection": {"fields": fields}}});
-    job
-}
-
 #[test]
-fn secrets_get_answers_attachs_fields_and_refuses_each_other_name_after_recording_it() {
-    // A field attach answered is handed over; an attached field is refused
-    // disclosure_refused and any other secret_denied, each recorded through
-    // record_denial before the guest is answered: the next call is made
-    // only once the report was answered.
+fn secrets_get_asks_cyfr_for_each_get_under_a_number_of_its_own_and_answers_what_cyfr_answers() {
+    // Every get is a secret_get of its own, the same field twice included:
+    // the runner holds no field and decides no refusal, so a field no
+    // declared need holds and one CYFR only attaches are CYFR's guest
+    // errors, recorded by CYFR, and the runner reports nothing.
     let mut service = Service::start();
     let ops = json!([
         {"secret": "KEY"},
-        {"secret": "ATTACHED"},
+        {"secret": "KEY"},
         {"secret": "OTHER"},
+        {"secret": "BEARER"},
         {"exists": "after"},
     ]);
-    let job = attaching(probe("in-turn", json!({"ops": ops})), &["ATTACHED"]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    let mut gets = vec![
+        Reply::Ok(json!("the-value")),
+        Reply::Ok(json!("the-value")),
+        Reply::Error(
+            "guest_error",
+            json!({"type": "secret_denied", "message": "OTHER"}),
+        ),
+        Reply::Error(
+            "guest_error",
+            json!({"type": "disclosure_refused", "message": "BEARER"}),
+        ),
+    ]
+    .into_iter();
     service.assign(
         &job,
-        Box::new(|call, job| match call.op.as_str() {
-            "attach" => Reply::Ok(json!({"KEY": "the-value"})),
-            "record_denial" => Reply::Later(Duration::from_millis(200), json!(true)),
+        Box::new(move |call, job| match call.op.as_str() {
+            // No root's attach answers a field: one it did would be read
+            // by no get.
+            "attach" => Reply::Ok(json!({"KEY": "attach's"})),
+            "secret_get" => gets.next().unwrap_or(Reply::Silent),
             "storage" => Reply::Ok(json!({"path": "after", "exists": true})),
             _ => standard(call, job),
         }),
     );
-    let results = results(&service, &job);
     assert_eq!(
-        results,
+        results(&service, &job),
         [
             json!({"ok": {"text": "the-value"}}),
-            refused(
-                "disclosure_refused",
-                &format!(
-                    "disclosure_refused: ATTACHED is attached to requests by CYFR and never \
-                     handed to {REFERENCE}"
-                )
-            ),
-            refused(
-                "secret_denied",
-                &format!("access-denied: OTHER not granted to {REFERENCE}")
-            ),
+            json!({"ok": {"text": "the-value"}}),
+            refused("secret_denied", "OTHER"),
+            refused("disclosure_refused", "BEARER"),
             json!({"ok": {"flag": true}}),
         ]
     );
     assert_eq!(
-        args_of(&service, "record_denial"),
+        args_of(&service, "secret_get"),
         [
-            json!({"message": "ATTACHED", "type": "disclosure_refused"}),
-            json!({"message": "OTHER", "type": "secret_denied"}),
+            json!({"ask_no": 1, "field": "KEY"}),
+            json!({"ask_no": 2, "field": "KEY"}),
+            json!({"ask_no": 3, "field": "OTHER"}),
+            json!({"ask_no": 4, "field": "BEARER"}),
         ]
     );
-    assert_eq!(
-        ops_among(
-            &service,
-            &["record_denial", "answered:record_denial", "storage"]
-        ),
-        [
-            "record_denial",
-            "answered:record_denial",
-            "record_denial",
-            "answered:record_denial",
-            "storage"
-        ]
-    );
+    assert!(args_of(&service, "record_denial").is_empty());
 }
 
 #[test]
-fn a_denial_whose_report_goes_unanswered_is_refused_all_the_same_and_reported_once() {
-    // The guest's answer does not depend on the report's outcome, and a
-    // report is never asked again.
+fn a_secret_get_whose_answer_is_lost_is_uncertain_and_never_asked_again() {
+    // A get discloses: its class is never, so a lost answer may have
+    // disclosed the field, and the get is not posted again.
     let mut service = Service::start();
-    let ops = json!([{"secret": "ONE"}, {"secret": "TWO"}]);
-    let job = probe("in-turn", json!({"ops": ops}));
-    service.assign(
-        &job,
-        in_order(
-            "record_denial",
-            vec![Reply::Error("unavailable", json!({})), Reply::Dropped],
-        ),
-    );
-    assert_eq!(
-        results(&service, &job),
-        [
-            refused(
-                "secret_denied",
-                &format!("access-denied: ONE not granted to {REFERENCE}")
-            ),
-            refused(
-                "secret_denied",
-                &format!("access-denied: TWO not granted to {REFERENCE}")
-            ),
-        ]
-    );
-    assert_eq!(
-        args_of(&service, "record_denial"),
-        [
-            json!({"message": "ONE", "type": "secret_denied"}),
-            json!({"message": "TWO", "type": "secret_denied"}),
-        ]
-    );
+    let job = probe("in-turn", json!({"ops": [{"secret": "KEY"}]}));
+    service.assign(&job, in_order("secret_get", vec![Reply::Dropped]));
+    assert_eq!(results(&service, &job), [uncertain("secret_get")]);
+    assert_eq!(args_of(&service, "secret_get").len(), 1);
 }
 
 #[test]
-fn a_secret_name_the_contract_bounds_out_is_refused_unreported_and_never_logged() {
+fn a_secret_name_the_contract_bounds_out_is_refused_unasked_and_never_logged() {
     // Prima.HostAPI.valid_field_name?/1: 1 to 256 bytes with no control
     // character. An empty name, one of 257 bytes and one with a control
-    // character are refused unreported; one of 256 bytes is reported. No
-    // log line carries a guest's name.
+    // character are refused unasked; one of 256 bytes is asked. No log
+    // line carries a guest's name.
     let longest = format!("N{}", "a".repeat(255));
     let past = format!("{longest}a");
     let control = "BAD\u{7}NAME".to_owned();
@@ -546,25 +505,20 @@ fn a_secret_name_the_contract_bounds_out_is_refused_unreported_and_never_logged(
         {"secret": longest},
     ]);
     let job = probe("in-turn", json!({"ops": ops}));
-    service.assign(&job, Box::new(standard));
-    let denied = |name: &str| {
-        refused(
-            "secret_denied",
-            &format!("access-denied: {name} not granted to {REFERENCE}"),
-        )
-    };
+    service.assign(&job, in_order("secret_get", vec![Reply::Ok(json!("v"))]));
+    let unasked = refused(words::INVALID_KIND, words::FIELD_NAME);
     assert_eq!(
         results(&service, &job),
         [
-            denied(""),
-            denied(&past),
-            denied(&control),
-            denied(&longest)
+            unasked.clone(),
+            unasked.clone(),
+            unasked,
+            json!({"ok": {"text": "v"}}),
         ]
     );
     assert_eq!(
-        args_of(&service, "record_denial"),
-        [json!({"message": longest, "type": "secret_denied"})]
+        args_of(&service, "secret_get"),
+        [json!({"ask_no": 4, "field": longest})]
     );
     assert_eq!(service.exit_after_close(SOON).code(), Some(0));
     let log = service.errors();
@@ -618,9 +572,262 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
             refused(words::INVALID_KIND, words::PROVIDER_NAME),
         ]
     );
+    // Each call takes a number of its own, those refused unasked too.
     assert_eq!(
         args_of(&service, "oauth_token"),
-        vec![json!({"provider": "github"}); 4]
+        (1..=4)
+            .map(|ask_no| json!({"ask_no": ask_no, "provider": "github"}))
+            .collect::<Vec<_>>()
+    );
+}
+
+// ============================================================================
+// A guarded call's number
+// ============================================================================
+
+/// The args and answer of each case of `host_api.json`'s guarded cases'
+/// `section`, in order.
+fn guarded(section: &str) -> Vec<(String, Value, Value)> {
+    let v = support::fixture("host_api.json");
+    v["guarded_cases"][section]
+        .as_array()
+        .unwrap_or_else(|| panic!("no guarded cases {section}"))
+        .iter()
+        .map(|case| {
+            let body: Value =
+                serde_json::from_str(case["body"].as_str().expect("a body")).expect("JSON");
+            let answer: Value = case["answer"].as_str().map_or(Value::Null, |answer| {
+                serde_json::from_str(answer).expect("JSON")
+            });
+            (
+                case["callback"].as_str().expect("a callback").to_owned(),
+                body["args"].clone(),
+                answer,
+            )
+        })
+        .collect()
+}
+
+/// A script's reply of a vector's answer.
+fn reply(answer: &Value) -> Reply {
+    match answer.get("ok") {
+        Some(ok) => Reply::Ok(ok.clone()),
+        None => {
+            let name = match answer["error"].as_str() {
+                Some("asked") => "asked",
+                Some("line_denied") => "line_denied",
+                Some("spent") => "spent",
+                other => panic!("no reply for {other:?}"),
+            };
+            let mut fields = answer.clone();
+            let fields_of = fields.as_object_mut().expect("an answer");
+            fields_of.remove("v");
+            fields_of.remove("error");
+            Reply::Error(name, fields)
+        }
+    }
+}
+
+#[test]
+fn a_guarded_call_cyfr_asks_the_person_for_waits_on_its_number_and_is_made_again_under_it() {
+    // host_api.json's storage write under its number: answered asked, the
+    // runner waits on the question under that number, and once it is
+    // allowed the same write goes again under the same number and is
+    // admitted. The calls are the vector's, in its order, renumbered as
+    // this run numbers them: the write is the run's first guarded call.
+    let cases = guarded("storage");
+    let (_, write, _) = &cases[0];
+    let path = write["path"].as_str().expect("a path");
+    let content = write["content"].as_str().expect("content");
+    let encoded = cyfr_runner::wire::encode_base64(content.as_bytes());
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": [{"write": [path, encoded]}]}));
+    // The vector's own number is 6; this run's write takes 1.
+    let numbered = |args: &Value| {
+        let mut args = args.clone();
+        args["ask_no"] = json!(1);
+        if args.get("content").is_some() {
+            args["content"] = json!(encoded);
+        }
+        args
+    };
+    let renumbered = |answer: &Value| {
+        let mut answer = answer.clone();
+        if answer.get("ask_no").is_some() {
+            answer["ask_no"] = json!(1);
+        }
+        answer
+    };
+    // The three decisions that end in the write's admission.
+    let replies: Vec<Reply> = cases[..3]
+        .iter()
+        .map(|(_, _, answer)| reply(&renumbered(answer)))
+        .collect();
+    let mut replies = replies.into_iter();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "storage" | "question_wait" => replies.next().unwrap_or(Reply::Silent),
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(
+        results(&service, &job),
+        [json!({"ok": {"size": content.len()}})]
+    );
+    let sent: Vec<(String, Value)> = service
+        .calls
+        .lock()
+        .expect("the calls")
+        .iter()
+        .filter(|call| call.op == "storage" || call.op == "question_wait")
+        .map(|call| (call.op.clone(), call.args.clone()))
+        .collect();
+    let cased: Vec<(String, Value)> = cases[..3]
+        .iter()
+        .map(|(op, args, _)| (op.clone(), numbered(args)))
+        .collect();
+    assert_eq!(sent, cased);
+}
+
+#[test]
+fn a_guarded_call_the_person_said_no_to_is_refused_line_denied_and_each_call_has_its_number() {
+    // A pin's line asked, waited on and denied: its repeat under the same
+    // number is refused line_denied, which the guest is answered and which
+    // opens no fetch. Two separate storage acts take two numbers, each
+    // asked again under its own.
+    let mut service = Service::start();
+    let ops = json!([
+        {"fetch": {"method": "get", "url": "https://wttr.in/Paris?format=j1", "headers": [],
+                   "body": "", "fill": 0, "end": true}},
+        {"exists": "a"},
+        {"exists": "b"},
+    ]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    let pin_denied = guarded("pin_denied");
+    let mut pins = pin_denied
+        .iter()
+        .filter(|(op, _, _)| op == "egress_pin")
+        .map(|(_, _, answer)| {
+            let mut answer = answer.clone();
+            answer["ask_no"] = json!(1);
+            reply(&answer)
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut storage = vec![
+        Reply::Error("asked", json!({"ask_no": 2})),
+        Reply::Ok(json!({"path": "a", "exists": true})),
+        Reply::Error("asked", json!({"ask_no": 3})),
+        Reply::Ok(json!({"path": "b", "exists": false})),
+    ]
+    .into_iter();
+    let mut waits = vec![
+        Reply::Ok(json!({"answer": "denied"})),
+        Reply::Ok(json!({"pending": true})),
+        Reply::Ok(json!({"answer": "allowed"})),
+        Reply::Ok(json!({"answer": "allowed"})),
+    ]
+    .into_iter();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => pins.next().unwrap_or(Reply::Silent),
+            "storage" => storage.next().unwrap_or(Reply::Silent),
+            "question_wait" => waits.next().unwrap_or(Reply::Silent),
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(
+        results(&service, &job),
+        [
+            refused(words::LINE_DENIED_KIND, words::LINE_DENIED),
+            json!({"ok": {"flag": true}}),
+            json!({"ok": {"flag": false}}),
+        ]
+    );
+    let numbers = |op: &str| -> Vec<Value> {
+        args_of(&service, op)
+            .iter()
+            .map(|args| args["ask_no"].clone())
+            .collect()
+    };
+    assert_eq!(numbers("egress_pin"), [json!(1), json!(1)]);
+    assert_eq!(
+        numbers("question_wait"),
+        [json!(1), json!(2), json!(2), json!(3)]
+    );
+    assert_eq!(numbers("storage"), [json!(2), json!(2), json!(3), json!(3)]);
+    assert!(service.frames_of("fetch").is_empty());
+    assert!(args_of(&service, "record_denial").is_empty());
+}
+
+#[test]
+fn an_attached_fetch_cyfr_asks_for_is_sent_again_under_its_number_with_a_fresh_call_id() {
+    // An attached request refused asked, naming its call id: the runner
+    // waits on its number and sends it again, the same number and every
+    // stable member, under a new call id, whose answer it reads.
+    let mut service = Service::start();
+    let url = "https://api.example.com/v1/items?page=2";
+    let ops = json!([
+        {"fetch": {"method": "get", "url": url, "headers": [["accept", "application/json"]],
+                   "body": "", "fill": 0, "end": true, "connection": "api_key"}},
+    ]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    let mut tries = 0;
+    service.assign_fetching(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "question_wait" => Reply::Ok(json!({"answer": "allowed"})),
+            _ => standard(call, job),
+        }),
+        Box::new(move |fetch, job| {
+            tries += 1;
+            let call_id = fetch["call_id"].as_str().expect("a call id");
+            if tries == 1 {
+                let asked = json!({"v": 4, "error": "asked", "ask_no": fetch["ask_no"],
+                                   "call_id": call_id});
+                return vec![
+                    support::answered_refusal(job, &asked, &support::Signed::default()),
+                    support::Upstream::End(Some("refused")),
+                ];
+            }
+            let head = json!({"status": 200, "headers": []}).to_string();
+            vec![
+                support::Upstream::Frame(support::seal_frame(
+                    job,
+                    call_id,
+                    0,
+                    "head",
+                    head.as_bytes(),
+                )),
+                support::Upstream::Frame(support::seal_frame(job, call_id, 1, "chunk", b"ok")),
+                support::Upstream::Frame(support::seal_frame(job, call_id, 2, "end", b"")),
+                support::Upstream::End(None),
+            ]
+        }),
+    );
+    let results = results(&service, &job);
+    assert_eq!(
+        results[0]["ok"]["fetched"]["status"],
+        json!(200),
+        "{results:?}"
+    );
+    let fetches = service.frames_of("fetch");
+    assert_eq!(fetches.len(), 2, "{fetches:?}");
+    let stable = |fetch: &Value| {
+        let mut fetch = fetch.clone();
+        for member in ["call_id", "seq"] {
+            fetch.as_object_mut().expect("a frame").remove(member);
+        }
+        fetch
+    };
+    assert_eq!(stable(&fetches[0]), stable(&fetches[1]));
+    assert_eq!(fetches[0]["ask_no"], json!(1));
+    assert_ne!(fetches[0]["call_id"], fetches[1]["call_id"]);
+    assert_eq!(
+        args_of(&service, "question_wait"),
+        [json!({"ask_no": 1, "max_wait_ms": 20_000})]
     );
 }
 
@@ -906,7 +1113,6 @@ fn the_question_cases_are_answered_to_the_guest_as_the_vector_says() {
             vec![case("paced"), case("paced_admitted")],
             answered(json!("allowed")),
         ),
-        (vec![case("unattended")], unanswered("unattended")),
         (vec![case("invalid")], unanswered("invalid")),
     ];
     let scripted: Vec<Reply> = asks
@@ -937,13 +1143,19 @@ fn the_question_cases_are_answered_to_the_guest_as_the_vector_says() {
         .filter(|call| call.op.starts_with("question_"))
         .map(|call| (call.op.clone(), call.args.clone()))
         .collect();
+    // The unwatched case, which ends its run, is asked in a run of its own
+    // below: the invalid ask takes the number it leaves.
     let cased: Vec<(String, Value)> = asks
         .iter()
         .flat_map(|(cases, _)| cases.iter())
-        .map(|case| {
+        .map(|asked| {
+            let mut sent = args(asked);
+            if asked["name"] == "invalid" {
+                sent["ask_no"] = args(&case("unwatched"))["ask_no"].clone();
+            }
             (
-                case["callback"].as_str().expect("a callback").to_owned(),
-                args(case),
+                asked["callback"].as_str().expect("a callback").to_owned(),
+                sent,
             )
         })
         .collect();
@@ -974,6 +1186,29 @@ fn the_question_cases_are_answered_to_the_guest_as_the_vector_says() {
             "{name}"
         );
     }
+    // An unwatched run's ask no standing answer covers is refused asked,
+    // naming its number: the run ends there, its question left for the
+    // person, and nothing is waited on.
+    let unwatched = case("unwatched");
+    let refusal: Value =
+        serde_json::from_str(unwatched["answer"].as_str().expect("an answer")).expect("JSON");
+    assert_eq!(refusal["error"], "asked");
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [request(&unwatched), drop_users()]}),
+    );
+    service.assign(
+        &job,
+        in_order(
+            "question_ask",
+            vec![Reply::Error("asked", json!({"ask_no": 1}))],
+        ),
+    );
+    let (sentence, _events) = failure(&service, &job);
+    assert_eq!(sentence, words::UNWATCHED_ASK);
+    assert_eq!(args_of(&service, "question_ask").len(), 1);
+    assert!(args_of(&service, "question_wait").is_empty());
 }
 
 #[test]
@@ -1120,9 +1355,9 @@ fn asks_made_together_take_numbers_apart_and_each_keeps_its_own_when_sent_again(
 
 #[test]
 fn an_ask_nobody_answers_is_unavailable_and_one_past_the_bound_invalid() {
-    // An answer lost twice (question_ask is asked again once, keyed) and a
-    // refusal are unavailable; a request whose call is past the host's
-    // bound is invalid, never posted.
+    // An answer lost twice (question_ask is asked again once, keyed), a
+    // refusal and CYFR's own none(unavailable) are unavailable; a request
+    // whose call is past the host's bound is invalid, never posted.
     let mut service = Service::start();
     let big = ask(
         "delete_table",
@@ -1141,7 +1376,7 @@ fn an_ask_nobody_answers_is_unavailable_and_one_past_the_bound_invalid() {
                 Reply::Dropped,
                 Reply::Dropped,
                 Reply::Error("lost", json!({})),
-                Reply::Ok(json!({"answer": {"none": "unattended"}})),
+                Reply::Ok(json!({"answer": {"none": "unavailable"}})),
             ],
         ),
     );
@@ -1150,7 +1385,7 @@ fn an_ask_nobody_answers_is_unavailable_and_one_past_the_bound_invalid() {
         [
             unanswered("unavailable"),
             unanswered("unavailable"),
-            unanswered("unattended"),
+            unanswered("unavailable"),
             unanswered("invalid"),
         ]
     );

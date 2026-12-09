@@ -46,9 +46,10 @@ var wit = []Source{
 		"///\n" +
 		"/// Every import waits on CYFR, the relay or time, so every function is\n" +
 		"/// async: a reagent awaits several at once with the Component Model's own\n" +
-		"/// async calls. CYFR decides each call under the run's grant; a reagent\n" +
-		"/// that is refused learns why from the call's `error`, except an `ask`,\n" +
-		"/// whose answer says why it went unanswered.\n" +
+		"/// async calls. CYFR decides each call under the reagent's manifest and\n" +
+		"/// the person's answer; a reagent that is refused learns why from the\n" +
+		"/// call's `error`, except an `ask`, whose answer says why it went\n" +
+		"/// unanswered.\n" +
 		"package cyfr:host@1.0.0;\n" +
 		"\n" +
 		"/// The types every interface shares.\n" +
@@ -102,8 +103,9 @@ var wit = []Source{
 		"    }\n" +
 		"}\n" +
 		"\n" +
-		"/// HTTP requests, made under the run's grant: its domains, methods and\n" +
-		"/// schemes, its rate, and its private-address policy. CYFR resolves every\n" +
+		"/// HTTP requests, made under the reagent's manifest and the person's\n" +
+		"/// answer: its domains, methods and schemes, its rate, and its\n" +
+		"/// private-address policy. CYFR resolves every\n" +
 		"/// host itself and connects only to the address it pinned.\n" +
 		"interface http {\n" +
 		"    use types.{error};\n" +
@@ -145,8 +147,9 @@ var wit = []Source{
 		"    send: async func(request: request) -> result<response, error>;\n" +
 		"}\n" +
 		"\n" +
-		"/// Files under the paths the run's grant names, in the athanor's storage.\n" +
-		"/// A directory's path ends in `/`.\n" +
+		"/// Files under the paths the reagent's manifest declares, in the\n" +
+		"/// athanor's storage, each call as the person answers it. A directory's\n" +
+		"/// path ends in `/`.\n" +
 		"interface storage {\n" +
 		"    use types.{error};\n" +
 		"\n" +
@@ -162,15 +165,19 @@ var wit = []Source{
 		"    exists: async func(path: string) -> result<bool, error>;\n" +
 		"}\n" +
 		"\n" +
-		"/// Credentials the run's grant discloses. A credential CYFR only attaches\n" +
-		"/// is never disclosed: name its need as a request's `connection` instead.\n" +
+		"/// Credentials of the needs the reagent's manifest declares, as the person\n" +
+		"/// answers. A credential CYFR only attaches is never disclosed: name its\n" +
+		"/// need as a request's `connection` instead.\n" +
 		"interface secrets {\n" +
 		"    use types.{error};\n" +
 		"\n" +
-		"    /// A field of the bound credential. A field the grant does not\n" +
-		"    /// disclose is refused, and the refusal is recorded first.\n" +
+		"    /// A field of a declared need's credential. CYFR asks the person for\n" +
+		"    /// each get that no standing answer covers. A field no declared need\n" +
+		"    /// holds, or one CYFR only attaches, is refused, and CYFR records the\n" +
+		"    /// refusal.\n" +
 		"    get: async func(name: string) -> result<string, error>;\n" +
-		"    /// A current access token for `provider`, through the run's grant.\n" +
+		"    /// A current access token for `provider`, under the manifest and the\n" +
+		"    /// person's answer.\n" +
 		"    token: async func(provider: string) -> result<string, error>;\n" +
 		"}\n" +
 		"\n" +
@@ -191,7 +198,8 @@ var wit = []Source{
 		"/// Ask a person before an action that cannot be undone, and wait for the\n" +
 		"/// answer. Only `allowed` lets the action go ahead. An ask has no\n" +
 		"/// `error`: an ask CYFR could not make or record, or whose answer was\n" +
-		"/// lost, is `none(unavailable)`.\n" +
+		"/// lost, is `none(unavailable)`. In a run nobody watches, an ask no\n" +
+		"/// permission covers ends the run, its question left for the person.\n" +
 		"interface ask {\n" +
 		"    record request {\n" +
 		"        /// A name the reagent's manifest declares under `asks`.\n" +
@@ -207,8 +215,6 @@ var wit = []Source{
 		"    }\n" +
 		"\n" +
 		"    enum unanswered {\n" +
-		"        /// Nobody can be asked for this run, and no permission covers it.\n" +
-		"        unattended,\n" +
 		"        /// The action is not declared, or the request is malformed.\n" +
 		"        invalid,\n" +
 		"        /// CYFR could not ask or record just now.\n" +
@@ -226,7 +232,8 @@ var wit = []Source{
 		"    ask: async func(request: request) -> answer;\n" +
 		"}\n" +
 		"\n" +
-		"/// Other reagents and CYFR's catalog tools, under the run's grant. Each\n" +
+		"/// Other reagents and CYFR's catalog tools, under the reagent's manifest\n" +
+		"/// and the person's answer. Each\n" +
 		"/// child and tool call takes a place in the root run's budget until it\n" +
 		"/// ends.\n" +
 		"interface invoke {\n" +
@@ -244,8 +251,9 @@ var wit = []Source{
 		"        /// The need whose edge the child runs through, when the manifest\n" +
 		"        /// names one.\n" +
 		"        need: option<string>,\n" +
-		"        /// The account the child's own edge binds, by name; none for the\n" +
-		"        /// edge's default. No credential travels in `args`.\n" +
+		"        /// One of the person's vault entries, by name, whose credential the\n" +
+		"        /// child's run uses; none for none. No credential travels in\n" +
+		"        /// `args`.\n" +
 		"        connection: option<string>,\n" +
 		"    }\n" +
 		"\n" +
@@ -255,7 +263,7 @@ var wit = []Source{
 		"    /// the child.\n" +
 		"    run: async func(child: child) -> result<json, error>;\n" +
 		"\n" +
-		"    /// Call a catalog tool the grant names, as `name` and `action`, with\n" +
+		"    /// Call a catalog tool the manifest declares, as `name` and `action`, with\n" +
 		"    /// `args` a JSON object; answers the tool's result.\n" +
 		"    tool: async func(name: string, action: string, args: json) -> result<json, error>;\n" +
 		"}\n" +
