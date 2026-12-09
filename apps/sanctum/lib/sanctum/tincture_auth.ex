@@ -478,9 +478,7 @@ defmodule Sanctum.TinctureAuth do
   # not; only this CYFR's own is then judged by its age: its signed
   # `expires`, the second it was signed to live until.
   defp asset_claims(%Prima.Instance{id: instance_id}, salt, credential) do
-    case Plug.Crypto.verify(signing_secret(), salt, credential,
-           max_age: :infinity
-         ) do
+    case Plug.Crypto.verify(signing_secret(), salt, credential, max_age: :infinity) do
       {:ok,
        [
          @version,

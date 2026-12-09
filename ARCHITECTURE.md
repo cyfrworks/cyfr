@@ -84,7 +84,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Compendium: entries
 
 - Entries: reagents and tinctures, their manifests, the registry, activation, provenance and builds over Locus.
-- The tincture rules (`Compendium.Tincture.Rules`): what a tincture may serve and declare, the frame policy derived from it, and what a frame may ask.
+- The tincture rules (`Compendium.Tincture.Rules`): what a tincture may serve and declare, the frame and playground policies, and what a frame may ask.
 - The assistant's files, and the source of its one grant (`Compendium.AgentSource`).
 
 ### Aqua: the assistant
@@ -106,7 +106,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Emissary: external application protocols
 
 - MCP in both directions, the HTTP API, webhooks and the OAuth callback, carrying declared operations through the gate, or deciding at an entry of its own (§5.3).
-- Tinctures' files and data routes (§7) and the device channel (§9.3).
+- Tinctures' files, data and playground routes (§7) and the device channel (§9.3).
 
 ### Prism: the screen
 
@@ -272,12 +272,12 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ## 7. The screen and tinctures
 
-Prism is one screen in two layers: tinctures in frames, and over them CYFR's own system layer.
+Prism is one screen: tinctures in frames, and over them CYFR's own system layer.
 
 - **The system layer** alone presents consent, on Sanctum's preview, drawing every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, each reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What an app asks runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its granted acts and published cards, reaching Aqua in the server's voice.
+- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its granted acts and published cards, reaching Aqua in the server's voice. Aqua's playground page reaches no address, data or shell.
 - **A public tincture** runs under its own profile, never a viewer's session.
-- **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation, whoever arranges the screen.
+- **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
 **Why.** Consent is given on screen, so CYFR's own code confirms, consents and asks for secrets, and the rest can fail without it.
 
