@@ -74,10 +74,9 @@ defmodule Aqua.ConsentStatusTest do
   test "an outage fails the whole list; it is never an empty one", %{ctx: ctx} do
     assert {:ok, []} = Aqua.stale_consent_refs(ctx)
 
-    # The entry index is behind its tree: which entries there are cannot
-    # be said, so neither can whether any of them drifted.
-    {:ok, _pending} =
-      Arca.StorageProjectionChanges.begin_edit(Context.actor(ctx), "entries", "local/r/x/1.0.0")
+    # The store cannot list the athanor's entries: which sources there are
+    # cannot be said, so neither can whether any of them drifted.
+    Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
     assert {:error, :unavailable} = Aqua.stale_consent_refs(ctx)
   end

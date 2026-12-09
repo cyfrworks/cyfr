@@ -63,6 +63,9 @@ defmodule Aqua.RunnerRecoveryTest do
     # The turns are a person's, in their own athanor.
     {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     ctx = %{ctx | origin: :interactive, athanor_id: Sanctum.Test.People.athanor!(user).id}
+    # A turn's model call is a root of its own, admitted only in a filled
+    # athanor.
+    _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)

@@ -404,12 +404,18 @@ defmodule Aqua.Tape do
       )
   end
 
+  # The turn that ran an occurrence, or nil for one that never started:
+  # only a start stores the generation, as it moves the occurrence to
+  # `started`.
+  defp started(%{athanor_generation: nil}), do: nil
+  defp started(finished), do: finished.id
+
   defp ended_fire(ctx, finished) do
     with %{occurrence_id: occurrence_id} <- schedule_of(finished) do
       case Opus.end_schedule_turn(
              Sanctum.Context.actor(ctx),
              occurrence_id,
-             finished.id,
+             started(finished),
              finished.error
            ) do
         {:ok, _state} ->

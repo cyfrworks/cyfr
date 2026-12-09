@@ -9325,8 +9325,8 @@ defmodule Aqua.ProgramTest do
     )
   end
 
-  # A turn whose start is held inside the servers' discovery, after it
-  # started: answers the turn and the server's process, which
+  # A turn whose start is held inside the servers' discovery, before its
+  # start's write: answers the turn and the server's process, which
   # `:finish_discovery` lets go on, and the loop's task.
   defp discovering!(ctx, thread) do
     test = self()
@@ -9350,7 +9350,8 @@ defmodule Aqua.ProgramTest do
     Agent.update(armed, fn _ -> true end)
     loop = run(ctx, turn)
     assert_receive {:discovering, server}, 10_000
-    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
+    # Its servers are read before its start's write.
+    assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, turn.id)
     {turn, server, loop}
   end
 

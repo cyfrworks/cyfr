@@ -325,7 +325,9 @@ defmodule Aqua.Loop.Binding do
         turn_id: turn.id,
         step: Map.fetch!(dispatch, :step),
         execution_id: Map.get(dispatch, :execution_id),
-        read_threads: Arca.ThreadStorage.threads_of(turn.read_threads),
+        # The turn's read threads as its row stands now: a thread it joined
+        # since the loop read the turn reaches this run too.
+        read_threads: Aqua.Tape.turn_threads(Map.fetch!(dispatch, :ctx), turn.id),
         retention_class: "chat_step"
       )
     end

@@ -262,6 +262,8 @@ defmodule Aqua.Harness.Api do
   defp unopened(state, _reason), do: lost(state, :write_failed)
 
   defp ask_model(%__MODULE__{} = state, step, request, retained, retries) do
+    pinned = state.turn.brain_profile_id
+
     case model_call(state, step, request, retained) do
       {:ok, data} ->
         on_response(state, step, data)
@@ -298,11 +300,15 @@ defmodule Aqua.Harness.Api do
       {:declined, %{"kind" => kind} = declined} when kind in @setup ->
         no_key(state, step, declined["message"])
 
-      # The brain's grant the turn pinned moved since (its key bound
-      # again): admission refuses the call, and the turn stops saying so.
+      # The brain's grant the turn pinned moved since: its key bound again
+      # (its root's admission refuses the moved revision, or its attempt
+      # finds it moved) or taken back (its profile no longer selectable).
+      # The turn stops saying so.
+      {:error, moved} when moved == :retry_grant_moved or moved == {:not_found, pinned} ->
+        regranted(state, step)
+
       {:error, {:setup_required, %{reason: "consent_moved"}}} ->
-        moved = {:consent_moved, state.work.title, Aqua.Loop.Turn.again(state.turn)}
-        then_refused(state, closed(state, step, "consent_moved"), moved)
+        regranted(state, step)
 
       {:error, {:setup_required, _detail}} ->
         no_key(state, step, "setup_required")
@@ -622,6 +628,11 @@ defmodule Aqua.Harness.Api do
   # mark, the engine's frames and rule then given it, as the `chat` call
   # (`Aqua.ModelChat.chat/1`). The one place a request of any purpose
   # passes before it leaves.
+  defp regranted(state, step) do
+    moved = {:consent_moved, state.work.title, Aqua.Loop.Turn.again(state.turn)}
+    then_refused(state, closed(state, step, "consent_moved"), moved)
+  end
+
   defp model_call(%__MODULE__{spec: spec} = state, step, request, retained) do
     instance = ctx(state).instance
     mark = Reader.mark(instance, state.turn.thread_id)
@@ -639,7 +650,9 @@ defmodule Aqua.Harness.Api do
         turn_id: turn.id,
         step: %{id: step.id, generation: step.generation},
         execution_id: step.child_execution_id,
-        read_threads: Arca.ThreadStorage.threads_of(turn.read_threads),
+        # The turn's read threads as its row stands now: a thread it joined
+        # since the loop read the turn reaches this run too.
+        read_threads: Tape.turn_threads(guest, turn.id),
         retention_class: "chat_step",
         retained_input: retained_call
       )

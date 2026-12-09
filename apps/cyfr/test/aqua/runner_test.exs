@@ -999,7 +999,9 @@ defmodule Aqua.RunnerTest do
       )
 
     turn = accept.("go")
-    refusal = {:unavailable, "The graph of reagents this run needs"}
+    # The brain's release is the first read of the index, said as the
+    # member's brain that cannot be read now.
+    refusal = {:crew_unready, Cyfr.Test.SeedBundle.seat_member(), :unavailable}
     assert {:failed, ^refusal} = Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
     sentence = Aqua.Ops.render_refusal(refusal)
     assert sentence =~ "retry"

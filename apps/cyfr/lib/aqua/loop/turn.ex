@@ -599,10 +599,6 @@ defmodule Aqua.Loop.Turn do
   # both said as the brain (`brain_said/4`).
   defp classified({:ok, _authority} = loaded, _release), do: loaded
 
-  # A store that cannot answer yet, the entry index catching up among them,
-  # is that outage, said in its own sentence, which asks for a retry.
-  defp classified({:error, {:unavailable, _what}} = outage, _release), do: outage
-
   defp classified({:error, reason}, release) do
     case Aqua.ConsentStatus.classify_refusal(reason) do
       {:ok, _absent_or_stale} -> {:error, {:setup_required, release}}
@@ -686,6 +682,9 @@ defmodule Aqua.Loop.Turn do
       {:ok, capabilities} -> {:ok, capabilities}
       {:error, {:model_refused, declined}} -> {:error, {:model_refused, release, declined}}
       {:error, {:describe_failed, {:setup_required, _}}} -> {:error, {:setup_required, release}}
+      # The athanor still being filled refuses the brain's run, as it
+      # refused the turn before Aqua seeded itself: said as being prepared.
+      {:error, {:describe_failed, :not_provisioned}} -> {:error, :not_provisioned}
       {:error, _} = error -> error
     end
   end
