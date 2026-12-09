@@ -202,9 +202,20 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
     assert {:ok, %{body: "Climb higher."}} = Compendium.skill(ctx, "garden:ivy")
 
-    # Delete: the scroll's folder goes, as Files deletes it.
+    # Delete: asked first, then the scroll's folder goes, as Files deletes it.
     view |> section() |> render_click("scroll_open", %{"pack" => "garden", "folder" => "ivy"})
-    view |> element("#aqua-scroll-open button[phx-click=scroll_delete]") |> render_click()
+    view |> element("#aqua-scroll-open button[phx-click=ask_scroll_delete]") |> render_click()
+
+    assert ask_card(view) == %{
+             title: "Delete the scroll garden:ivy?",
+             sentence: "It leaves the pack garden. It cannot be brought back.",
+             label: "Delete scroll"
+           }
+
+    assert {:ok, %{body: "Climb higher."}} = Compendium.skill(ctx, "garden:ivy")
+    answer_ask(view)
+    # The act runs once the section has the answer; the open scroll then closes.
+    refute has_element?(view, "#aqua-scroll-open")
     assert {:ok, []} = Arca.list_typed(actor, ~w(aqua scrolls garden skills ivy))
     assert {:error, :not_found} = Compendium.skill(ctx, "garden:ivy")
 

@@ -282,10 +282,15 @@ defmodule PrismWeb.WebhooksLiveTest do
 
     test "Revoke asks in the command's words, and the actions stack at phone width",
          %{view: view, name: name} do
-      assert has_element?(
-               view,
-               ~s(button[phx-click="revoke"][data-confirm="Revoke webhook '#{name}'? The URL stops accepting POSTs."])
-             )
+      view
+      |> element(~s(button[phx-click="ask_revoke"][phx-value-id="#{name}"]))
+      |> render_click()
+
+      assert ask_card(view) == %{
+               title: "Revoke the webhook #{name}?",
+               sentence: "Its address stops accepting POSTs.",
+               label: "Revoke webhook"
+             }
 
       assert has_element?(view, ~s([data-test="webhook-actions"].flex-col))
     end

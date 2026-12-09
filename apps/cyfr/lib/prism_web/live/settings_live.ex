@@ -125,7 +125,7 @@ defmodule PrismWeb.SettingsLive do
   `invitation-local`, `invitation-link`, `invitation-copy`, `invitation-for`, `invitation-app`,
   `invitation-check`, `invitation-check-value`, `invitation-name`, `invitation-bound`,
   `invitation-server-link`, `invitation-server-link-copy` and `invitation-revoke`;
-  `door-remove`, `door-deny-ask`, `door-deny-confirm` and `door-deny-cancel`;
+  `door-remove`;
   `installs`, `installs-none`, `installs-unread`, `install-person`, `install-code` and
   `install-path` (with `data-path`);
   `setup`, `setup-open`, `setup-close`, `setup-key`, `setup-key-share`, `setup-no-key`,
@@ -169,9 +169,6 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:door_requests, [])
       |> assign(:admins, [])
       |> assign(:admin_identifiers, MapSet.new())
-      # The deny the administrator asked for, once its name was found:
-      # what the page asks them to confirm.
-      |> assign(:deny_asked, nil)
       |> assign(:door_value, "")
       |> assign(:door_note, "")
       |> assign(:removing_disk, nil)
@@ -304,16 +301,22 @@ defmodule PrismWeb.SettingsLive do
     door_call(socket, "door/allow", %{"value" => value, "note" => params["note"]}, "Allowed.")
   end
 
-  # A deny is asked to be confirmed only once the door reads its value as
-  # an entry, as the deny itself reads it (`Sanctum.Door.entry/3`): a
-  # value of no kind a deny takes, or a name that names no account, is
-  # refused at once in the door's words, before anything is asked.
+  # A deny is asked only once the door reads its value as an entry, as
+  # the deny itself reads it (`Sanctum.Door.entry/3`): a value of no kind
+  # a deny takes, or a name that names no account, is refused at once in
+  # the door's words, before anything is asked.
   def handle_event("door_deny", %{"door" => value} = params, socket) do
-    asked = %{value: value, note: params["note"]}
-
     case Sanctum.Door.entry(socket.assigns.context.instance, value, "deny") do
       {:ok, _kind, _value, _label} ->
-        {:noreply, assign(socket, :deny_asked, asked)}
+        {:noreply,
+         SystemLayer.ask(socket, %{
+           title: "Deny #{value}?",
+           sentence:
+             "Their sessions and API keys here are revoked, and their athanor is archived.",
+           label: "Deny",
+           event: "door_deny_confirm",
+           params: %{"door" => value, "note" => params["note"]}
+         })}
 
       {:error, reason} ->
         {:noreply,
@@ -321,16 +324,27 @@ defmodule PrismWeb.SettingsLive do
     end
   end
 
-  def handle_event("door_deny_confirm", _params, %{assigns: %{deny_asked: %{} = asked}} = socket) do
-    socket
-    |> assign(:deny_asked, nil)
-    |> door_call("door/deny", %{"value" => asked.value, "note" => asked.note}, "Denied.")
+  def handle_event("door_deny_confirm", %{"door" => value, "note" => note}, socket),
+    do: door_call(socket, "door/deny", %{"value" => value, "note" => note}, "Denied.")
+
+  def handle_event("ask_door_remove", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.door_entries, &(to_string(&1.id) == id)) do
+      nil ->
+        {:noreply, socket}
+
+      entry ->
+        {title, sentence, label} = remove_question(entry)
+
+        {:noreply,
+         SystemLayer.ask(socket, %{
+           title: title,
+           sentence: sentence,
+           label: label,
+           event: "door_remove",
+           params: %{"id" => id}
+         })}
+    end
   end
-
-  def handle_event("door_deny_confirm", _params, socket), do: {:noreply, socket}
-
-  def handle_event("door_deny_cancel", _params, socket),
-    do: {:noreply, assign(socket, :deny_asked, nil)}
 
   def handle_event("door_remove", %{"id" => id}, socket) do
     door_call(socket, "door/remove", %{"id" => id}, "Entry removed.")
@@ -354,6 +368,23 @@ defmodule PrismWeb.SettingsLive do
 
   def handle_event("admin_mark", %{"person" => person}, socket),
     do: marking(socket, "mark_admin", String.trim(person))
+
+  def handle_event("ask_admin_clear", %{"id" => user_id}, socket) do
+    shown =
+      case Enum.find(socket.assigns.admins, &(&1.user_id == user_id)) do
+        %{shown: shown} -> shown
+        nil -> "this administrator"
+      end
+
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Take the administrator's mark from #{shown}?",
+       sentence: "They stay a person here.",
+       label: "Take the mark away",
+       event: "admin_clear",
+       params: %{"id" => user_id}
+     })}
+  end
 
   def handle_event("admin_clear", %{"id" => user_id}, socket),
     do: marking(socket, "clear_admin", user_id)
@@ -412,6 +443,17 @@ defmodule PrismWeb.SettingsLive do
     do: {:noreply, assign(socket, :invitation_typed, Map.take(params, ["name", "request"]))}
 
   # A revoked invitation's link, shown since it was made, goes with it.
+  def handle_event("ask_invitation_revoke", %{"id" => id}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Revoke this invitation link?",
+       sentence: "It admits no one from now on.",
+       label: "Revoke link",
+       event: "invitation_revoke",
+       params: %{"id" => id}
+     })}
+  end
+
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
     case call_tool(socket, "invitation/revoke", %{"invitation_id" => id}) do
       {:ok, _} ->
@@ -885,18 +927,23 @@ defmodule PrismWeb.SettingsLive do
   defp asked_by(%{requested_by: by}), do: by
 
   # What removing an entry does, asked before it is removed.
-  defp remove_question(%{effect: "deny"}),
-    do: "Remove this deny? The person may sign in again wherever * or an allow admits them."
+  # What removing a door entry asks: its title, sentence and act.
+  defp remove_question(%{effect: "deny"} = entry),
+    do:
+      {"Remove the deny for #{entry_name(entry)}?",
+       "The person may sign in again wherever * or an allow admits them.", "Remove deny"}
 
   defp remove_question(%{kind: "wildcard"}),
     do:
-      "Remove *? Everyone no allow names can no longer sign in, and their sessions and API " <>
-        "keys here end."
+      {"Remove *?",
+       "Everyone no allow names can no longer sign in, and their sessions and API keys here end.",
+       "Remove *"}
 
-  defp remove_question(_allow),
+  defp remove_question(entry),
     do:
-      "Remove this allow? Unless * admits them, the person can no longer sign in, and their " <>
-        "sessions and API keys here end."
+      {"Remove the allow for #{entry_name(entry)}?",
+       "Unless * admits them, the person can no longer sign in, and their sessions and API " <>
+         "keys here end.", "Remove allow"}
 
   defp setting_call(socket, tool, args, ok_message) do
     args = if is_nil(args["revision"]), do: Map.delete(args, "revision"), else: args
@@ -1269,9 +1316,8 @@ defmodule PrismWeb.SettingsLive do
                 <.button
                   :if={removable?(e, @admin_identifiers)}
                   variant="ghost"
-                  phx-click="door_remove"
+                  phx-click="ask_door_remove"
                   phx-value-id={e.id}
-                  data-confirm={remove_question(e)}
                   data-test="door-remove"
                 >
                   Remove
@@ -1316,9 +1362,8 @@ defmodule PrismWeb.SettingsLive do
                   <.button
                     :if={length(@admins) > 1}
                     variant="ghost"
-                    phx-click="admin_clear"
+                    phx-click="ask_admin_clear"
                     phx-value-id={admin.user_id}
-                    data-confirm="Take the administrator's mark away? They stay a person here."
                   >
                     Take the mark away
                   </.button>
@@ -1370,31 +1415,6 @@ defmodule PrismWeb.SettingsLive do
                 </.button>
               </div>
             </form>
-            <div
-              :if={@deny_asked}
-              role="alertdialog"
-              aria-labelledby="door-deny-question"
-              class="mt-2 space-y-2 rounded-md border border-gray-700 p-3 text-sm"
-              data-test="door-deny-ask"
-            >
-              <p id="door-deny-question">
-                Deny {@deny_asked.value}? Their sessions and API keys here are revoked, and their
-                athanor archived.
-              </p>
-              <div class="flex gap-2">
-                <.button type="button" phx-click="door_deny_confirm" data-test="door-deny-confirm">
-                  Deny
-                </.button>
-                <.button
-                  type="button"
-                  variant="ghost"
-                  phx-click="door_deny_cancel"
-                  data-test="door-deny-cancel"
-                >
-                  Cancel
-                </.button>
-              </div>
-            </div>
           </section>
         </.card>
 
@@ -1480,10 +1500,9 @@ defmodule PrismWeb.SettingsLive do
                 <.button
                   :if={i[:state] == "pending"}
                   variant="ghost"
-                  phx-click="invitation_revoke"
+                  phx-click="ask_invitation_revoke"
                   phx-value-id={i[:id]}
                   data-test="invitation-revoke"
-                  data-confirm="Revoke this link? It will admit no one."
                 >
                   Revoke
                 </.button>

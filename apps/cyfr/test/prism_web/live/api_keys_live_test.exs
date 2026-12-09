@@ -108,7 +108,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert render(view) =~
              "Cannot be used: what this key may do could not be read. Revoke it and make a new key."
 
-    assert has_element?(view, ~s(button[phx-click="revoke"][phx-value-id="damaged"]))
+    assert has_element?(view, ~s(button[phx-click="ask_revoke"][phx-value-id="damaged"]))
     Cyfr.Test.Sandbox.end_views()
   end
 

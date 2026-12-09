@@ -37,6 +37,12 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   end
 
   @impl true
+  # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
+  def update(%{asked: {event, params}}, socket) do
+    {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
   def update(%{load: true} = assigns, socket) do
     socket = assign(socket, Map.delete(assigns, :load))
     {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, load(&1)})
@@ -81,6 +87,27 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   # Remove the page Aqua learned in a deleted thread: the page as it was
   # read, and no newer one.
+  def handle_event("ask_about_remove", _params, socket) do
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Remove the about-you page?",
+       sentence: "Aqua no longer reads it on any turn.",
+       label: "Remove page",
+       event: "about_remove"
+     })}
+  end
+
+  def handle_event("ask_note_forget", %{"name" => name}, socket) do
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Forget #{name}?",
+       sentence: "The note is gone for everyone here.",
+       label: "Forget note",
+       event: "note_forget",
+       params: %{"name" => name}
+     })}
+  end
+
   def handle_event("about_remove", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case pin(socket, "") do
@@ -298,9 +325,8 @@ defmodule PrismWeb.AquaLive.NotesComponent do
           </span>
           <button
             type="button"
-            phx-click="about_remove"
+            phx-click="ask_about_remove"
             phx-target={@myself}
-            data-confirm="Remove the about-you page? Aqua no longer reads it on any turn."
             class="rounded px-2 py-1 text-xs text-amber-200 hover:bg-amber-900/40"
           >
             Remove
@@ -342,10 +368,9 @@ defmodule PrismWeb.AquaLive.NotesComponent do
               </button>
               <button
                 type="button"
-                phx-click="note_forget"
+                phx-click="ask_note_forget"
                 phx-target={@myself}
                 phx-value-name={note.name}
-                data-confirm={"Forget #{note.name}? The note is gone for everyone here."}
                 class="text-[10px] text-gray-500 hover:text-red-400"
               >
                 Forget

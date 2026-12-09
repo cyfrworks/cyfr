@@ -32,6 +32,12 @@ defmodule PrismWeb.GrantsComponent do
   # parent hands it another entry, on a current context
   # (`CyfrWeb.ContextGuard.guard/2`), as every read and revoke here is.
   @impl true
+  # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
+  def update(%{asked: {event, params}}, socket) do
+    {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
   def update(assigns, socket) do
     reread? = socket.assigns[:ref] != assigns.ref
     socket = assign(socket, assigns)
@@ -49,6 +55,17 @@ defmodule PrismWeb.GrantsComponent do
   @impl true
   def handle_event("reload", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket -> {:noreply, load(socket)} end)
+  end
+
+  def handle_event("ask_revoke", %{"profile" => profile_id}, socket) when is_binary(profile_id) do
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Revoke this grant?",
+       sentence: "The entry asks for your grant again before it next runs.",
+       label: "Revoke grant",
+       event: "revoke",
+       params: %{"profile" => profile_id}
+     })}
   end
 
   def handle_event("revoke", %{"profile" => profile_id}, socket) when is_binary(profile_id) do
@@ -139,10 +156,9 @@ defmodule PrismWeb.GrantsComponent do
           </button>
           <button
             type="button"
-            phx-click="revoke"
+            phx-click="ask_revoke"
             phx-value-profile={grant.id}
             phx-target={@myself}
-            data-confirm="Revoke this grant? The entry asks for your grant again before it next runs."
             class="shrink-0 rounded border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:border-red-800 hover:bg-red-900/40 hover:text-red-200"
           >
             Revoke

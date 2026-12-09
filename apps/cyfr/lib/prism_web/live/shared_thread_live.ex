@@ -49,9 +49,14 @@ defmodule PrismWeb.SharedThreadLive do
   # One page of messages, as the tool reads them.
   @page 500
 
+  # The layer a yes or no of the thread's is asked on: the chat around it
+  # holds none.
+  @layer "system-layer-shared"
+
   # The session's own, kept current by the guard; a shared thread is no
   # athanor's, so none is named here.
   on_mount {CyfrWeb.ContextGuard, :protected}
+  on_mount PrismWeb.SystemLayer.Hook
 
   @impl true
   def mount(_params, session, socket) do
@@ -146,6 +151,27 @@ defmodule PrismWeb.SharedThreadLive do
     end
   end
 
+  def handle_event("ask_remove", %{"user-id" => user_id}, socket) do
+    name =
+      case Enum.find(socket.assigns.people, &(&1.user_id == user_id)) do
+        %{name: name} -> name
+        nil -> "this person"
+      end
+
+    {:noreply,
+     PrismWeb.SystemLayer.ask(
+       socket,
+       %{
+         title: "Remove #{name} from this thread?",
+         sentence: "They no longer read it or post in it.",
+         label: "Remove from thread",
+         event: "remove",
+         params: %{"user-id" => user_id}
+       },
+       @layer
+     )}
+  end
+
   def handle_event("remove", %{"user-id" => user_id}, socket) do
     tool(socket, "shared_thread/remove", %{"user_id" => user_id}, fn socket, _removed ->
       socket |> load_people() |> put_flash(:info, "Removed.")
@@ -223,6 +249,36 @@ defmodule PrismWeb.SharedThreadLive do
     tool(socket, "shared_thread/rename", %{"title" => title}, fn socket, thread ->
       socket |> assign(:thread, thread) |> assign(:renaming?, false)
     end)
+  end
+
+  def handle_event("ask_archive", _params, socket) do
+    {:noreply,
+     PrismWeb.SystemLayer.ask(
+       socket,
+       %{
+         title: "Archive this thread for everyone in it?",
+         sentence: "It is archived for every person in it, not only for you.",
+         label: "Archive thread",
+         event: "archive"
+       },
+       @layer
+     )}
+  end
+
+  def handle_event("ask_leave", _params, socket) do
+    {title, sentence} =
+      if pair?(socket.assigns.thread),
+        do:
+          {"Leave the thread of you two?",
+           "It ends, and your messages stay with the other person."},
+        else: {"Leave this thread?", "Your messages stay in it for the people who remain."}
+
+    {:noreply,
+     PrismWeb.SystemLayer.ask(
+       socket,
+       %{title: title, sentence: sentence, label: "Leave thread", event: "leave"},
+       @layer
+     )}
   end
 
   def handle_event("archive", _params, socket) do
@@ -442,6 +498,8 @@ defmodule PrismWeb.SharedThreadLive do
   defp title(%{title: title}) when is_binary(title), do: title
   defp title(_thread), do: "Thread"
 
+  defp layer_id, do: @layer
+
   defp pair?(%{kind: "pair"}), do: true
   defp pair?(_thread), do: false
 
@@ -484,8 +542,7 @@ defmodule PrismWeb.SharedThreadLive do
               :if={not pair?(@thread)}
               type="button"
               id="shared-archive"
-              phx-click="archive"
-              data-confirm="Archive this thread for everyone in it?"
+              phx-click="ask_archive"
               class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-300"
             >
               Archive
@@ -493,13 +550,7 @@ defmodule PrismWeb.SharedThreadLive do
             <button
               type="button"
               id="shared-leave"
-              phx-click="leave"
-              data-confirm={
-                if pair?(@thread),
-                  do:
-                    "Leave? The thread of you two ends, and your messages stay with the other person.",
-                  else: "Leave this thread? Your messages stay in it for the people who remain."
-              }
+              phx-click="ask_leave"
               class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-300"
             >
               Leave
@@ -622,9 +673,8 @@ defmodule PrismWeb.SharedThreadLive do
               <button
                 :if={not pair?(@thread) and person.user_id != @context.user_id}
                 type="button"
-                phx-click="remove"
+                phx-click="ask_remove"
                 phx-value-user-id={person.user_id}
-                data-confirm="Remove them from this thread?"
                 class="text-gray-500 hover:text-red-300"
               >
                 Remove
@@ -751,6 +801,13 @@ defmodule PrismWeb.SharedThreadLive do
           </button>
         </div>
       </form>
+
+      <.live_component
+        module={PrismWeb.SystemLayer}
+        id={layer_id()}
+        context={@context}
+        listen={false}
+      />
     </div>
     """
   end

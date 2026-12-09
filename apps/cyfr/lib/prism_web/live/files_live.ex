@@ -212,6 +212,33 @@ defmodule PrismWeb.FilesLive do
 
   def handle_event("save", _params, socket), do: {:noreply, socket}
 
+  # A delete is asked first on the system layer's card, which names a
+  # folder's as removing all it holds.
+  def handle_event("ask_delete", %{"path" => path}, socket) do
+    {what, sentence} =
+      case socket.assigns.listing do
+        %{entries: entries} ->
+          if Enum.any?(
+               entries,
+               &(&1.kind == :dir and child(socket.assigns.path, &1.name) == path)
+             ),
+             do: {"folder", "The folder and everything in it are removed"},
+             else: {"file", "The file is removed"}
+
+        _unread ->
+          {"file", "The file is removed"}
+      end
+
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Delete #{path}?",
+       sentence: sentence <> " for everyone in this athanor. It cannot be brought back.",
+       label: "Delete #{what}",
+       event: "delete",
+       params: %{"path" => path}
+     })}
+  end
+
   def handle_event("delete", %{"path" => path}, socket), do: {:noreply, delete(socket, path)}
 
   # A held folder has nothing stored: Remove lets it go, with every held
@@ -998,9 +1025,8 @@ defmodule PrismWeb.FilesLive do
                   <button
                     :if={@path != "" and deletable?(@listing) and not Map.get(entry, :held, false)}
                     type="button"
-                    phx-click="delete"
+                    phx-click="ask_delete"
                     phx-value-path={child(@path, entry.name)}
-                    data-confirm={"Delete #{child(@path, entry.name)}?"}
                     class="text-xs text-gray-500 hover:text-red-300"
                   >
                     Delete

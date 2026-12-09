@@ -284,6 +284,28 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
+  def handle_event("ask_delete", %{"id" => id}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Delete this schedule?",
+       sentence: "It never runs again.",
+       label: "Delete schedule",
+       event: "delete",
+       params: %{"id" => id}
+     })}
+  end
+
+  def handle_event("ask_remove_feed", %{"id" => id}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Remove this feed?",
+       sentence: "It stops running, and no result of it arrives again.",
+       label: "Remove feed",
+       event: "remove_feed",
+       params: %{"id" => id}
+     })}
+  end
+
   def handle_event("delete", %{"id" => id}, socket) do
     case call_tool(socket, "schedule", %{"action" => "delete", "schedule_id" => id}) do
       {:ok, _} ->
@@ -1122,9 +1144,8 @@ defmodule PrismWeb.SchedulesLive do
                       <.button
                         variant="danger"
                         class="text-xs px-2 py-1"
-                        phx-click="delete"
+                        phx-click="ask_delete"
                         phx-value-id={f(sched, :schedule_id)}
-                        data-confirm="Delete this schedule?"
                       >
                         Delete
                       </.button>
@@ -1205,9 +1226,8 @@ defmodule PrismWeb.SchedulesLive do
                       <.button
                         variant="danger"
                         class="text-xs px-2 py-1"
-                        phx-click="remove_feed"
+                        phx-click="ask_remove_feed"
                         phx-value-id={f(feed, :binding)}
-                        data-confirm="Remove this feed?"
                       >
                         Remove
                       </.button>

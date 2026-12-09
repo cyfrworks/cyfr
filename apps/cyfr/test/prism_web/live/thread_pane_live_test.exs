@@ -3139,14 +3139,21 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       pane |> element(~s([id$="-crew-#{explorer.id}"])) |> render_click()
       on_thread!(pane, explorer.id)
       refute has_element?(pane, ~s([id$="-menu"] button[phx-click="archive"]))
-      assert has_element?(pane, ~s([id$="-crew-thread"] button[phx-click="archive"]))
+      assert has_element?(pane, ~s([id$="-crew-thread"] button[phx-click="ask_archive"]))
 
       Cyfr.Test.Sandbox.end_views()
     end
   end
 
   describe "the delete" do
-    @delete ~s([id$="-menu"] button[phx-click="delete"])
+    @delete ~s([id$="-menu"] button[phx-click="ask_delete"])
+
+    # A pane mounted on its own has no host to show its Delete's ask:
+    # the yes that ask names, sent to the pane as the host's layer sends it.
+    defp delete_yes!(pane, thread) do
+      send(pane.pid, {:system_layer_ask, "delete", %{"thread" => thread.id}})
+      render(pane)
+    end
 
     test "deleting a member's queued job answers the request in its surviving room",
          %{conn: conn, athanor: athanor, here: here, thread: room} do
@@ -3193,6 +3200,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       before = Threads.get(actor, room.id)
 
       pane |> element(@delete) |> render_click()
+      assert {:ok, _} = Threads.get(actor, child.id)
+      delete_yes!(pane, child)
 
       assert {:error, :not_found} = Threads.get(actor, child.id)
       assert Threads.get(actor, room.id) == before
@@ -3245,10 +3254,17 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       member!(here, "explorer")
       {:ok, child} = Threads.crew_thread(actor, room.id, "explorer")
-      {_panel, pane} = panel_pane(conn, room)
+      {panel, pane} = panel_pane(conn, room)
       pane |> element("#aqua-panel-pane-crew-#{child.id}") |> render_click()
       on_thread!(pane, child.id)
       pane |> element(@delete) |> render_click()
+      render(panel)
+
+      assert %{title: "Delete this thread?", label: "Delete thread"} =
+               ask_card(panel, "system-layer-panel")
+
+      answer_ask(panel, "system-layer-panel")
+      render(pane)
       assert {:error, :not_found} = Threads.get(actor, child.id)
       on_thread!(pane, room.id)
       Cyfr.Test.Sandbox.end_views()
@@ -3256,26 +3272,41 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     test "a daily thread's menu asks first, saying what goes and what stays, and a yes " <>
            "removes it and its crew threads through thread.delete; the list shows neither",
-         %{conn: conn, athanor: athanor, here: here, thread: room} do
+         %{conn: conn, here: here, thread: room} do
       actor = Sanctum.Context.actor(here)
       {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
       {:ok, reviewer} = Threads.crew_thread(actor, room.id, "reviewer")
       {:ok, kept} = Arca.Test.Days.thread(actor)
-      pane = open_pane(conn, athanor, room)
+      {panel, pane} = panel_pane(conn, room)
       # As the pane left them, its read mark moved on open.
       listed = Threads.list(actor)
 
-      question =
-        "Delete this thread? Its posts, files and turns go, with explorer's and reviewer's " <>
+      sentence =
+        "Its posts, files and turns go, with explorer's and reviewer's " <>
           "threads under it, and any record a program keeps of them. The records of what ran " <>
           "stay on the Executions page and in the logs, as do a program's sign-in and every " <>
           "other thread. This cannot be undone."
 
-      assert has_element?(pane, ~s(#{@delete}[data-confirm="#{question}"]), "Delete")
+      assert has_element?(pane, @delete, "Delete")
+      pane |> element(@delete) |> render_click()
+      render(panel)
+
+      assert ask_card(panel, "system-layer-panel") == %{
+               title: "Delete this thread?",
+               sentence: sentence,
+               label: "Delete thread"
+             }
+
       # Asked and not said yes to, nothing was sent: every thread stands.
       assert Threads.list(actor) == listed
 
-      pane |> element(@delete) |> render_click()
+      # A yes naming a thread other than the one shown runs nothing.
+      send(pane.pid, {:system_layer_ask, "delete", %{"thread" => kept.id}})
+      render(pane)
+      assert Threads.list(actor) == listed
+
+      answer_ask(panel, "system-layer-panel")
+      render(pane)
 
       assert [_] =
                Arca.Repo.all(
@@ -3296,16 +3327,29 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     test "a crew member's thread asks without threads under it, and a thread with work " <>
            "running says that work stops",
-         %{conn: conn, athanor: athanor, here: here, thread: room} do
-      {:ok, explorer} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
-      pane = open_pane(conn, athanor, explorer)
+         %{conn: conn, here: here, thread: room} do
+      actor = Sanctum.Context.actor(here)
+      {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
+      {panel, pane} = panel_pane(conn, explorer)
 
       alone =
-        "Delete this thread? Its posts, files and turns go, and any record a program keeps " <>
+        "Its posts, files and turns go, and any record a program keeps " <>
           "of it. The records of what ran stay on the Executions page and in the logs, as do " <>
           "a program's sign-in and every other thread. This cannot be undone."
 
-      assert has_element?(pane, ~s(#{@delete}[data-confirm="#{alone}"]))
+      pane |> element(@delete) |> render_click()
+      render(panel)
+
+      assert ask_card(panel, "system-layer-panel") == %{
+               title: "Delete this thread?",
+               sentence: alone,
+               label: "Delete thread"
+             }
+
+      # Its Cancel closes it, and nothing runs.
+      panel |> element("#system-layer-panel [data-test=prompt-dismiss]") |> render_click()
+      assert ask_card(panel, "system-layer-panel") == nil
+      assert {:ok, _} = Threads.get(actor, explorer.id)
 
       send(pane.pid, %Cyfr.Bus.ThreadEvent{
         athanor_id: explorer.athanor_id,
@@ -3315,12 +3359,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       })
 
       running =
-        "Delete this thread? The work running in it stops. Its posts, files and turns go, " <>
+        "The work running in it stops. Its posts, files and turns go, " <>
           "and any record a program keeps of it. The records of what ran stay on the " <>
           "Executions page and in the logs, as do a program's sign-in and every other thread. " <>
           "This cannot be undone."
 
-      assert has_element?(pane, ~s(#{@delete}[data-confirm="#{running}"]))
+      pane |> element(@delete) |> render_click()
+      render(panel)
+
+      assert ask_card(panel, "system-layer-panel") == %{
+               title: "Delete this thread?",
+               sentence: running,
+               label: "Delete thread"
+             }
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -3341,6 +3392,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       pane = open_pane(conn, athanor, mine)
 
       pane |> element(@delete) |> render_click()
+      assert {:ok, _} = Threads.get(actor, mine.id)
+      delete_yes!(pane, mine)
 
       assert {:error, :not_found} = Threads.get(actor, mine.id)
 
@@ -3369,6 +3422,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       listed = Threads.list(actor)
 
       pane |> element(@delete) |> render_click()
+      delete_yes!(pane, room)
 
       assert :sys.get_state(pane.pid).socket.assigns.flash["error"] ==
                "Could not delete it: " <>
@@ -3606,7 +3660,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
       {:ok, reviewer} = Threads.crew_thread(actor, room.id, "reviewer")
       {:ok, _} = Threads.retire(actor, reviewer.id)
-      {_panel, pane} = panel_pane(conn, room)
+      {panel, pane} = panel_pane(conn, room)
 
       assert has_element?(pane, ~s([id$="-crew-#{explorer.id}"]), "explorer")
       refute has_element?(pane, ~s([id$="-crew-#{explorer.id}"]), "archived")
@@ -3631,7 +3685,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       refute has_element?(pane, ~s([id$="-crew-#{explorer.id}"]))
 
-      pane |> element(~s(#{strip} button[phx-click="archive"])) |> render_click()
+      # Asked in the host's layer first; the yes retires it.
+      pane |> element(~s(#{strip} button[phx-click="ask_archive"])) |> render_click()
+      render(panel)
+
+      assert ask_card(panel, "system-layer-panel") == %{
+               title: "Archive explorer's thread?",
+               sentence: "Its work here stops.",
+               label: "Archive thread"
+             }
+
+      assert {:ok, %{retired_at: nil}} = Threads.get(actor, explorer.id)
+      answer_ask(panel, "system-layer-panel")
+      render(pane)
 
       assert [_] =
                Arca.Repo.all(
@@ -3644,6 +3710,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert {:ok, %{retired_at: %DateTime{}}} = Threads.get(actor, explorer.id)
       assert has_element?(pane, strip, "Archived")
       refute has_element?(pane, ~s(button[phx-click="archive"]))
+      refute has_element?(pane, ~s(button[phx-click="ask_archive"]))
 
       pane |> element(~s(#{strip} button[phx-click="open_thread"])) |> render_click()
       on_thread!(pane, room.id)

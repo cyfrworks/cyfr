@@ -23,6 +23,10 @@ defmodule PrismWeb.SystemLayer.Hook do
       nothing under, the layer's refusal of a malformed prompt (`id`
       nil) among them, changes nothing and is said nowhere.
 
+  A page's yes or no (`PrismWeb.SystemLayer.ask/3`) answered yes comes
+  back as `{:system_layer_ask, event, params}`, the event and params the
+  view named as it asked, and runs as that event (`handle_event/3`).
+
   The hook is mounted after `CyfrWeb.ContextGuard`, so the guard's
   freshness rule has run on the view's context before a report can
   repeat a change under it. The layer's id is the view's own choice, in
@@ -64,6 +68,13 @@ defmodule PrismWeb.SystemLayer.Hook do
           {:noreply, socket} -> {:halt, socket}
           :pass -> {:halt, reported(socket, report)}
         end
+    end
+  end
+
+  defp on_info({:system_layer_ask, event, params}, %Socket{view: view} = socket) do
+    case view.handle_event(event, params, socket) do
+      {:noreply, socket} -> {:halt, socket}
+      {:reply, _reply, socket} -> {:halt, socket}
     end
   end
 

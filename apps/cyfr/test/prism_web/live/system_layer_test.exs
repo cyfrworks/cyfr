@@ -6611,7 +6611,9 @@ defmodule PrismWeb.SystemLayerTest do
         # A confirmation's sentence is its operation's declared one.
         confirmation: {confirmation, "Whoever holds it acts as you, within its scope"},
         # A question's card says what it asks in its heading alone.
-        question: {question, nil}
+        question: {question, nil},
+        # A page's yes or no says the page's own sentence.
+        ask: {page_ask(self()), "The file is removed for everyone in this athanor."}
       }
     end
 
@@ -6705,6 +6707,144 @@ defmodule PrismWeb.SystemLayerTest do
         assert open_prompt(view) == nil, inspect(kind)
       end
     end
+  end
+
+  describe "a page's yes or no" do
+    setup :signed_in
+
+    test "the card says the page's words and asks no passkey, and its act sends the page exactly the event it named",
+         %{view: view} do
+      prompt = page_ask(view.pid)
+      prompt(view, prompt)
+
+      assert open_prompt(view) == prompt.id
+      assert has_element?(view, ~s(#system-layer [data-kind="ask"]))
+      assert has_element?(view, "#system-layer-title", "Delete notes/q3-plan.md?")
+
+      assert has_element?(
+               view,
+               "#system-layer-description",
+               "The file is removed for everyone in this athanor."
+             )
+
+      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Cancel")
+      assert has_element?(view, ~s([data-test="ask-act"]), "Delete file")
+      refute has_element?(view, ~s([data-test="confirm-passkey"]))
+      refute has_element?(view, ~s([data-standing="none"]))
+      # Its buttons hold as every card's do (`state.js`), named by what it offers.
+      assert has_element?(view, ~s(#system-layer[data-acts="Cancel|ask|"]))
+      # What its act sends back is the layer's alone: nothing of it is drawn.
+      refute render(view) =~ ~s(phx-click="delete")
+
+      view |> element(~s([data-test="ask-act"])) |> render_click()
+      assert_receive {:host, {:system_layer_ask, "delete", %{"path" => "notes/q3-plan.md"}}}
+      id = prompt.id
+      assert_receive {:host, {:system_layer, ^id, :confirmed}}
+      assert open_prompt(view) == nil
+    end
+
+    test "Cancel and × close it, and send the page nothing", %{view: view} do
+      for close <- ["prompt-dismiss", "prompt-close"] do
+        prompt = page_ask(view.pid)
+        prompt(view, prompt)
+        view |> element(~s([data-test="#{close}"])) |> render_click()
+        assert open_prompt(view) == nil, close
+        refute_received {:host, {:system_layer_ask, _event, _params}}, close
+      end
+    end
+
+    test "a forged answer runs only the act the shown card named", %{view: view} do
+      shown = page_ask(view.pid)
+
+      behind =
+        page_ask(view.pid, %{
+          title: "Revoke the API key ci?",
+          label: "Revoke key",
+          event: "revoke",
+          params: %{"id" => "ci"}
+        })
+
+      prompt(view, shown)
+      prompt(view, behind)
+      assert open_prompt(view) == shown.id
+
+      # A card no layer holds, and one waiting behind the shown one: nothing runs.
+      render_click(layer(view), "confirm", %{"id" => "ask-forged"})
+      render_click(layer(view), "confirm", %{"id" => behind.id})
+      refute_received {:host, {:system_layer_ask, _event, _params}}
+      assert open_prompt(view) == shown.id
+
+      # The shown card's answer naming another event and another row runs
+      # the card's own act, once.
+      render_click(layer(view), "confirm", %{
+        "id" => shown.id,
+        "event" => "revoke",
+        "params" => %{"id" => "ci"},
+        "path" => "/"
+      })
+
+      assert_receive {:host, {:system_layer_ask, "delete", %{"path" => "notes/q3-plan.md"}}}
+      refute_received {:host, {:system_layer_ask, _event, _params}}
+      assert open_prompt(view) == behind.id
+    end
+
+    test "an ask is answered in the socket that asked it and in no other", %{conn: conn} do
+      conn = log_in_user(conn, test_user())
+      session = view_session(%{"athanor_id" => seated_athanor().id, "test" => self()})
+      {:ok, asking, _html} = live_isolated(conn, Host, session: session)
+      {:ok, other, _html} = live_isolated(conn, Host, session: session)
+
+      prompt = page_ask(asking.pid)
+      prompt(asking, prompt)
+      assert open_prompt(asking) == prompt.id
+      assert open_prompt(other) == nil
+
+      # The other tab answering the asking tab's card runs nothing.
+      render_click(layer(other), "confirm", %{"id" => prompt.id})
+      refute_received {:host, {:system_layer_ask, _event, _params}}
+      assert open_prompt(asking) == prompt.id
+
+      asking |> element(~s([data-test="ask-act"])) |> render_click()
+      assert_receive {:host, {:system_layer_ask, "delete", %{"path" => "notes/q3-plan.md"}}}
+    end
+
+    test "an ask with no words, no event or no page to answer is malformed" do
+      valid = page_ask(self())
+      assert {:ok, ^valid} = Prompt.validate(valid)
+
+      for {why, broken} <- [
+            {"no label", put_in(valid.subject.label, "")},
+            {"no title", update_in(valid.subject, &Map.delete(&1, :title))},
+            {"an event that is no name", put_in(valid.subject.event, :delete)},
+            {"params keyed by atoms", put_in(valid.subject.params, %{path: "a"})},
+            {"no page to answer", put_in(valid.subject.to, "a page")},
+            {"an action", %{valid | action: :approval}},
+            {"a key more", put_in(valid, [:subject, :url], "/files")}
+          ] do
+        assert Prompt.validate(broken) == {:error, :invalid_prompt}, why
+      end
+    end
+  end
+
+  # A page's yes or no as a page raises it (`PrismWeb.SystemLayer.ask/3`),
+  # answered to `to`.
+  defp page_ask(to, words \\ %{}) do
+    {:ok, prompt} =
+      Prompt.ask(
+        Map.merge(
+          %{
+            title: "Delete notes/q3-plan.md?",
+            sentence: "The file is removed for everyone in this athanor.",
+            label: "Delete file",
+            event: "delete",
+            params: %{"path" => "notes/q3-plan.md"}
+          },
+          words
+        ),
+        to
+      )
+
+    prompt
   end
 
   describe "the Devices list" do

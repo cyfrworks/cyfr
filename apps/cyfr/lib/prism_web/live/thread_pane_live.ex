@@ -40,7 +40,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   A turn that needs a grant asks for it as a `:grant` prompt read under
   the pane's own context and sent to the view that renders the pane,
-  never past it: `{:grant, pid, prompt}`. That view places it in its own
+  never past it: `{:prompt, pid, prompt}`, as the pane's own yes or no
+  (`PrismWeb.SystemLayer.Prompt.ask/2`), which comes back as its act's
+  event, for the thread it was asked of. That view places it in its own
   system layer, under its own context in the same athanor, and hands the
   outcome back as `{:system_layer, id, outcome}`
   (`PrismWeb.SystemLayer.relay/4`). Granted, the running turn is cut for
@@ -778,7 +780,35 @@ defmodule PrismWeb.ThreadPaneLive do
   # Archived filter and changes nothing else; on a crew thread it retires
   # it, which stops its member's work there. The row read again says
   # whether it took.
-  def handle_event("archive", _params, %{assigns: %{thread: %{id: id} = thread}} = socket) do
+  # The pane's yes or no on its host's layer: its act comes back as
+  # `{:system_layer_ask, event, params}`, naming the thread it was asked of.
+  def handle_event("ask_archive", _params, %{assigns: %{thread: %{id: id} = thread}} = socket) do
+    {:noreply,
+     ask(socket, %{
+       title: "Archive #{thread.agent}'s thread?",
+       sentence: "Its work here stops.",
+       label: "Archive thread",
+       event: "archive",
+       params: %{"thread" => id}
+     })}
+  end
+
+  def handle_event("ask_delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
+    {:noreply,
+     ask(socket, %{
+       title: "Delete this thread?",
+       sentence: delete_sentence(socket.assigns.children, socket.assigns.running),
+       label: "Delete thread",
+       event: "delete",
+       params: %{"thread" => id}
+     })}
+  end
+
+  def handle_event(event, _params, socket) when event in ["ask_archive", "ask_delete"],
+    do: {:noreply, socket}
+
+  def handle_event("archive", params, %{assigns: %{thread: %{id: id} = thread}} = socket)
+      when not is_map_key(params, "thread") or :erlang.map_get("thread", params) == id do
     socket = run(socket, &PrismWeb.Ops.call_tool(&1, "thread/archive", %{"thread" => id}))
     {:noreply, assign(socket, :thread, thread_of(socket.assigns.context, id) || thread)}
   end
@@ -791,7 +821,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # pane sees running is the person's stop first (`thread.stop`). The
   # removal reaches every screen as the person's list announces it, and
   # each host leaves the thread there, this one included.
-  def handle_event("delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
+  def handle_event("delete", %{"thread" => id}, %{assigns: %{thread: %{id: id}}} = socket) do
     stopped =
       if socket.assigns.running,
         do: PrismWeb.Ops.call_tool(socket, "thread/stop", %{"thread" => id}),
@@ -1011,6 +1041,10 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   def handle_info({:system_layer, _id, _outcome}, socket), do: {:noreply, socket}
+
+  # The yes of an ask of the pane's, as it named its act.
+  def handle_info({:system_layer_ask, event, params}, socket),
+    do: handle_event(event, params, socket)
 
   # The catalogue, for the focus it was read under.
   def handle_info({:list_models_result, tag, result}, socket),
@@ -1624,7 +1658,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     case PrismWeb.SystemLayer.grant_prompt(socket, id, ref, account_opts(account)) do
       {:ok, prompt} ->
-        tell_host(socket, {:grant, self(), prompt})
+        tell_host(socket, {:prompt, self(), prompt})
 
         socket
         |> assign(:grant_prompt, id)
@@ -1706,6 +1740,13 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A pane mounted on its own (a test's isolated mount) has no host to tell.
+  # A yes or no of the pane's, asked on its host's layer as a grant is.
+  defp ask(socket, ask) do
+    {:ok, prompt} = PrismWeb.SystemLayer.Prompt.ask(ask, self())
+    tell_host(socket, {:prompt, self(), prompt})
+    socket
+  end
+
   defp tell_host(%{parent_pid: pid} = socket, message) when is_pid(pid),
     do: send(pid, {:pane, socket.id, message})
 
@@ -2037,8 +2078,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <button
             id={@dom <> "-delete"}
             type="button"
-            phx-click="delete"
-            data-confirm={delete_question(@children, @running)}
+            phx-click="ask_delete"
             title="Its posts, files and turns are removed"
             class="rounded px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
           >
@@ -2105,8 +2145,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <button
           :if={is_nil(@thread.retired_at)}
           type="button"
-          phx-click="archive"
-          data-confirm={"Archive #{@thread.agent}'s thread? Its work here stops."}
+          phx-click="ask_archive"
           class="ml-auto min-h-6 shrink-0 rounded px-2 py-0.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
         >
           Archive
@@ -3201,8 +3240,8 @@ defmodule PrismWeb.ThreadPaneLive do
   # removes (`Arca.ThreadStorage.delete/3`) and what it leaves, the crew
   # threads under a room named, and the stop the pane makes first when it
   # sees work running.
-  defp delete_question(children, running) do
-    stops = if running, do: " The work running in it stops.", else: ""
+  defp delete_sentence(children, running) do
+    stops = if running, do: "The work running in it stops. ", else: ""
 
     {under, of} =
       case Enum.map(children, &"#{&1.agent}'s") do
@@ -3211,7 +3250,7 @@ defmodule PrismWeb.ThreadPaneLive do
         many -> {", with #{and_list(many)} threads under it", "them"}
       end
 
-    "Delete this thread?#{stops} Its posts, files and turns go#{under}, " <>
+    "#{stops}Its posts, files and turns go#{under}, " <>
       "and any record a program keeps of #{of}. The records of what ran stay on the " <>
       "Executions page and in the logs, as do a program's sign-in and every other thread. " <>
       "This cannot be undone."
