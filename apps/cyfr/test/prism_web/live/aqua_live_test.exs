@@ -1646,6 +1646,23 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, ~s([data-test="agents-unavailable"]))
     end
 
+    test "a crew member drawn while Aqua's own file is missing offers no Run Aqua on", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      assert :ok =
+               Arca.Overlay.with_internal_writes(fn ->
+                 Arca.delete_tree(Sanctum.Context.actor(ctx), ["aqua"])
+               end)
+
+      :ok = member!(ctx, "explorer")
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      assert render(view) =~ "own file is missing"
+      assert has_element?(view, "#aqua-card-explorer")
+      refute has_element?(view, ~s([data-test="run-aqua-on"]))
+    end
+
     test "a brain the athanor does not hold is offered an Install, which refuses while it cannot be fetched",
          %{conn: conn, ctx: ctx} do
       # The soul names a model reagent nothing here holds, which the seed

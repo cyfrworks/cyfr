@@ -2216,7 +2216,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             Aqua runs on {@agent["title"] || @agent["name"]}
           </span>
           <button
-            :if={(@soul && not @aqua?) and not @disabled?}
+            :if={@soul != nil and not @aqua? and not @disabled?}
             type="button"
             phx-click="editor_set_member"
             phx-value-member={@agent["name"]}
