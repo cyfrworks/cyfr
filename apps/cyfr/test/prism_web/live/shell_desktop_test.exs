@@ -1180,6 +1180,34 @@ defmodule PrismWeb.ShellDesktopTest do
       assert dropped(view) == 1
     end
 
+    test "under one of CYFR's pages the canvas is not shown: its settings, ask and open move nothing, the open told cancelled, naming no reason; on the desktop's own address each runs",
+         %{conn: conn} do
+      view = shell!(conn)
+      main = canvas(view).id
+      :ok = Cyfr.Bus.subscribe_page(assigns(view).aqua_ask)
+
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
+      verb!(view, main, :settings, %{"page" => "schedules"})
+      verb!(view, main, :ask, %{"widget" => "runs"})
+      verb!(view, main, :open, %{"ref" => "t:local.plain-view", "call" => 1})
+
+      assert answer!(view, main, "opened") == %{"call" => 1, "outcome" => "cancelled"}
+      refute_push_event(view, "navigate", _)
+      refute_received %Cyfr.Bus.AquaAsk{}
+      assert Frames.get(frames(view), {:app, "daily", "t:local.plain-view"}) == nil
+      assert dropped(view) == 3
+
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
+      verb!(view, main, :settings, %{"page" => "schedules"})
+      verb!(view, main, :ask, %{"widget" => "runs"})
+      verb!(view, main, :open, %{"ref" => "t:local.plain-view", "call" => 2})
+
+      assert answer!(view, main, "opened") == %{"call" => 2, "outcome" => "opened"}
+      assert_push_event(view, "navigate", %{to: _})
+      assert_receive %Cyfr.Bus.AquaAsk{}
+      assert dropped(view) == 3
+    end
+
     test "settings opens a page from Prism's own list over the desktop, the canvas still held, and nothing else",
          %{conn: conn, athanor: athanor} do
       view = shell!(conn)

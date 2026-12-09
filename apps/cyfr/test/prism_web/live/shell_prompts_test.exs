@@ -819,8 +819,10 @@ defmodule PrismWeb.ShellPromptsTest do
       conn =
         Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => athanor_path("/settings")})
 
+      # The person restores the app from the shelf: under a page the
+      # canvas's own open is dropped.
       view = shell!(conn)
-      open!(view, "blocked-dash")
+      render_hook(view, "app_restore", %{"ref" => "t:local.blocked-dash"})
 
       assert %{state: :refused, refusal: :ungranted} = full(view, "blocked-dash")
       refute render(view) =~ ~s(data-kind="grant")

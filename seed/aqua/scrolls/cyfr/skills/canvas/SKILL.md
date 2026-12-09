@@ -156,8 +156,10 @@ up to the next `snapshot` and replaces yours. `unavailable` (`data.retry_at`,
 the SDK opens it again by itself), `stale` (the picture is old; `at` is
 when it was read) and `denied` (it ended) are states to show, never
 errors to throw. A hidden canvas's streams are `suspended`, hearing
-nothing; shown again, the SDK opens each again and its handler hears
-`resync` and the fresh picture, so a page reopens nothing itself.
+nothing, and its `cyfr.open` and `cyfr.settings` do nothing, as they do
+while one of CYFR's pages is over it; shown again, the SDK opens each
+stream again and its handler hears `resync` and the fresh picture, so a
+page reopens nothing itself.
 
 ```html
 <!DOCTYPE html>

@@ -17,6 +17,10 @@ defmodule PrismWeb.ShellLive do
   @gesture_events ~w(frame_move frame_resize frame_tile frame_full frame_minimise frame_raise
                      frame_close app_restore)
 
+  # A canvas's verbs that move the person's screen, which it sends only
+  # while it is shown to the person: under no Dashboard page.
+  @moves_the_screen [:open, :ask, :settings, :show]
+
   # How long after the first gesture not yet written the layout is
   # written: every gesture made meanwhile folds into that one write.
   @write_after_ms 500
@@ -781,6 +785,14 @@ defmodule PrismWeb.ShellLive do
   def handle_event("frame_handshake", _params, socket),
     do: {:reply, %{error: "no_credential"}, socket}
 
+  # A frame's own arrow (its `key`, which the canvas hook sends marked
+  # `from: "frame"`) moves nothing while a Dashboard page covers the
+  # desktop: the person is on the page, not on what runs under it. The
+  # person's own chord is theirs, page or not.
+  def handle_event(event, %{"from" => "frame"}, %{assigns: %{covered: true}} = socket)
+      when event in ["frame_tile", "switch_canvas"],
+      do: {:noreply, socket}
+
   # An arrangement gesture the canvas hook sends once the gesture settles
   # (`@gesture_events`): applied to the frames and the person's layout at
   # once, and written with the next write (`schedule_write/1`); one that
@@ -1284,8 +1296,14 @@ defmodule PrismWeb.ShellLive do
   # frozen or not the one shown, acts on nothing, its open, write, send or
   # request told `cancelled`, but its `ready` makes it ready and its failure
   # marks it died, which falls it back once it is shown (`put_frames/2`).
+  # Under a Dashboard page (`covered`) the canvas is not shown to the
+  # person either: what would move their screen, its `open`, `ask`,
+  # `settings` and `show`, is dropped as a hidden canvas's is, while its
+  # sends of acts and writes of its preferences, which move nothing, run.
   defp canvas_verb(socket, %{key: {:canvas, subject}, state: state} = frame, decoded) do
-    shown = state == :live and subject == Frames.visible_canvas(socket.assigns.frames)
+    shown =
+      state == :live and subject == Frames.visible_canvas(socket.assigns.frames) and
+        not (socket.assigns.covered and decoded.verb in @moves_the_screen)
 
     case decoded do
       _any when shown -> live_canvas_verb(socket, frame, decoded)

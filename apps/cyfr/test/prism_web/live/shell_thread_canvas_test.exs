@@ -1526,6 +1526,76 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
   end
 
+  describe "a canvas not shown to the person" do
+    test "a hidden canvas's open, prefs, ask, settings and show each run nothing, and under one of CYFR's pages its show opens nothing; shown, they run",
+         %{conn: conn, ctx: ctx, person: person, actor: actor} do
+      canvas!(ctx, "board")
+      app!(ctx, "notes")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      moon = asked!(actor, "Moon report")
+      moon_post = filed!(actor, moon, [{"moon.png", "image/png"}])
+      file = %{"file" => "#{moon_post}/s-moon.png"}
+
+      view = shell!(conn)
+      :ok = Cyfr.Bus.subscribe_page(assigns(view).aqua_ask)
+      show!(view, moon.id)
+      frame = canvas(view, moon.id)
+
+      # Under a page: its show opens nothing.
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
+      canvas_verb!(view, frame.id, :show, file)
+      refute has_element?(view, "#shell-large-view")
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
+
+      # Hidden behind the daily thread, each on its own runs nothing.
+      show!(view, "daily")
+      assert %{state: :frozen} = canvas(view, moon.id)
+      dropped = Frames.dropped(frames(view))
+      canvas_verb!(view, frame.id, :open, %{"ref" => "t:local.notes"})
+      canvas_verb!(view, frame.id, :prefs, %{"document" => %{}, "call" => 1})
+      canvas_verb!(view, frame.id, :ask, %{"widget" => "runs"})
+      canvas_verb!(view, frame.id, :settings, %{"page" => "schedules"})
+      canvas_verb!(view, frame.id, :show, file)
+
+      assert Frames.dropped(frames(view)) == dropped + 5
+      assert app(view, moon.id, "notes") == nil
+      refute_push_event(view, "navigate", _)
+
+      refute_push_event(view, "canvas_answer", %{
+        frame: _,
+        verb: "prefs",
+        args: %{"outcome" => "saved"}
+      })
+
+      refute_received %Cyfr.Bus.AquaAsk{}
+      refute has_element?(view, "#shell-large-view")
+
+      # Shown again, the same frame's settings and show run.
+      show!(view, moon.id)
+      assert %{id: id, state: :live} = canvas(view, moon.id)
+      canvas_verb!(view, id, :settings, %{"page" => "schedules"})
+      assert_push_event(view, "navigate", %{to: _})
+      canvas_verb!(view, id, :show, file)
+      assert has_element?(view, ~s(#shell-large-view img[alt="moon.png"]))
+    end
+
+    test "a frame's arrow moves nothing while one of CYFR's pages covers the canvas; the person's own arrow does",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [first] = workspaces!(athanor.id, ["First"], 1)
+
+      view = shell!(conn)
+      show!(view, first.id)
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
+
+      render_hook(view, "switch_canvas", %{"direction" => "previous", "from" => "frame"})
+      assert shown(view) == first.id
+
+      render_hook(view, "switch_canvas", %{"direction" => "previous"})
+      assert shown(view) == "daily"
+    end
+  end
+
   describe "a failure" do
     test "stays on its thread: a workspace thread's frame that dies falls back there, bound to it with its apps kept, and every other thread keeps its canvas; one not installed shows none, its apps and chat working",
          %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
