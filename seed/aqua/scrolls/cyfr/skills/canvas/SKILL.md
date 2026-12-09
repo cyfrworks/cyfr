@@ -44,7 +44,7 @@ streams.
   playground page: write it with `files` at `data/playground/index.html`,
   and it lands in the thread you work in (the daily thread keeps one page
   across days). It is that one file, its scripts and styles inline; it
-  loads nothing else, and a request it makes to any address is refused.
+  loads nothing else.
 - Each thread is shown on a canvas: the daily thread on the one the
   layout's `daily` names, and each workspace thread on its own, or else
   on the layout's `workspace`, the default. Name a canvas for either key
