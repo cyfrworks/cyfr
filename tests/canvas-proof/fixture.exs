@@ -69,6 +69,13 @@
 #       vanilla template, and DESKTOP_JSON the parts of its canvas block
 #       (what it reads). Answers the console's answer.
 #
+#   playground TOKEN THREAD
+#       Thread THREAD's playground page, `data/playground/THREAD/index.html`,
+#       written as the proof's probe page (playground.html) through
+#       `Arca.Files.write`, the write Aqua's files hand makes for a turn of
+#       that thread, which the files topic announces to every open shell.
+#       Answers the path written and its size.
+#
 #   accept TOKEN BINDING DATA_JSON
 #       A fixed result accepted for the feed BINDING through the accept
 #       path a fire takes once its run answered: the member slot read, the
@@ -675,6 +682,13 @@ fn args ->
           })
 
         answer.(console.(token, "canvas/write", arguments))
+
+      ["playground", token, thread] ->
+        ctx = establish.(token)
+        page = File.read!(Path.expand("playground.html", __DIR__))
+        path = Enum.join(Prima.TinctureUrl.playground_file(thread), "/")
+        {:ok, written} = Arca.Files.write(Sanctum.Context.actor(ctx), path, page)
+        answer.(%{written: written.written, size: written.size})
 
       ["accept", token, binding, data] ->
         ctx = establish.(token)

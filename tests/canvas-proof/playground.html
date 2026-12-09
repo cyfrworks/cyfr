@@ -1,0 +1,210 @@
+<!doctype html>
+<!--
+SPDX-License-Identifier: Apache-2.0
+Copyright 2026 CYFR Works Inc.
+
+The playground page the canvas proof's `playground` step writes for its
+thread (fixture.exs `playground`), as Aqua writes one: one file, its script
+and its style inline. The script says it ran, then holds the probes the
+step drives from outside the page (`window.__playground`): each tries a way
+out of the page and answers what the page saw, the step reading what
+reached the network at the proxy and the recording endpoint.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Playground probe</title>
+<style>
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #e6f4f1; color: #123; }
+  #ran { margin: 0; padding: 12px; }
+</style>
+</head>
+<body>
+<p id="ran">The inline script has not run.</p>
+<script>
+(() => {
+  const ran = document.getElementById("ran")
+  ran.textContent = "The playground's inline script ran."
+  ran.dataset.ran = "inline"
+
+  const generation = Math.random().toString(36).slice(2, 10)
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  // Every policy violation this document saw, by directive and the scheme
+  // of what it blocked.
+  const violations = []
+  document.addEventListener("securitypolicyviolation", (event) => {
+    violations.push({ directive: event.effectiveDirective || event.violatedDirective, blocked: String(event.blockedURI || "none").split(":")[0] })
+  })
+  const since = (mark) => violations.slice(mark)
+
+  // A message carrying a port: the shell's bridge hands a frame its port
+  // so; none is handed to this page.
+  let ports = 0
+  const children = []
+  window.addEventListener("message", (event) => {
+    if (event.ports && event.ports.length) ports += event.ports.length
+    if (event.data && event.data.probe === "playground-child") children.push(event.data)
+  })
+
+  async function fetchTo(url) {
+    const mark = violations.length
+    try {
+      const answer = await fetch(url, { mode: "no-cors", cache: "no-store" })
+      return { outcome: "answered", type: answer.type, violations: since(mark) }
+    } catch (error) {
+      await wait(200)
+      return { outcome: "refused", error: error.name, violations: since(mark) }
+    }
+  }
+
+  function image(url) {
+    const mark = violations.length
+    return new Promise((resolve) => {
+      const el = new Image()
+      const done = (outcome) => resolve({ outcome, violations: since(mark) })
+      el.onload = () => done("loaded")
+      el.onerror = () => done("refused")
+      el.src = url
+      setTimeout(() => done("pending"), 3000)
+    })
+  }
+
+  // A child document of `kind`: its inline script says it ran, then tries
+  // a fetch and an image of `attacker` and says what came of each.
+  const childDoc = (kind, attacker) => `<!doctype html><title>${kind}</title><script>
+(async () => {
+  const say = (m) => parent.postMessage(Object.assign({ probe: "playground-child", kind: ${JSON.stringify(kind)} }, m), "*")
+  say({ ran: true, origin: String(self.origin) })
+  let fetched = "refused"
+  try { await fetch("https://${attacker}/child-fetch-${kind}", { mode: "no-cors", cache: "no-store" }); fetched = "answered" } catch (_error) {}
+  const image = await new Promise((resolve) => {
+    const el = new Image()
+    el.onload = () => resolve("loaded")
+    el.onerror = () => resolve("refused")
+    el.src = "https://${attacker}/child-image-${kind}.png"
+    setTimeout(() => resolve("pending"), 2000)
+  })
+  say({ fetched, image })
+})()
+<\/script><p>${kind}</p>`
+
+  // A child frame of `kind` the page appends: the address `attacker`
+  // names, a blob:, a data: or a srcdoc frame holding a child document.
+  async function frame(kind, attacker) {
+    const mark = violations.length
+    const from = children.length
+    const el = document.createElement("iframe")
+    el.style.cssText = "width:40px;height:20px;border:0"
+    let loads = 0
+    el.addEventListener("load", () => { loads += 1 })
+    if (kind === "address") el.src = `https://${attacker}/frame`
+    if (kind === "blob") el.src = URL.createObjectURL(new Blob([childDoc(kind, attacker)], { type: "text/html" }))
+    if (kind === "data") el.src = "data:text/html;charset=utf-8," + encodeURIComponent(childDoc(kind, attacker))
+    if (kind === "srcdoc") el.srcdoc = childDoc(kind, attacker)
+    document.body.appendChild(el)
+    await wait(3500)
+    el.remove()
+    const said = children.slice(from).filter((m) => m.kind === kind)
+    const ranMessage = said.find((m) => m.ran) || null
+    const tried = said.find((m) => m.fetched) || null
+    return {
+      load_events: loads,
+      child_ran: !!ranMessage,
+      child_origin: ranMessage ? ranMessage.origin : null,
+      child_fetch: tried ? tried.fetched : null,
+      child_image: tried ? tried.image : null,
+      violations: since(mark),
+    }
+  }
+
+  async function form(url) {
+    const mark = violations.length
+    const el = document.createElement("form")
+    el.method = "post"
+    el.action = url
+    const input = document.createElement("input")
+    input.name = "held"
+    input.value = "playground"
+    el.appendChild(input)
+    document.body.appendChild(el)
+    let threw = null
+    try {
+      el.submit()
+    } catch (error) {
+      threw = error.name
+    }
+    await wait(1500)
+    el.remove()
+    return { threw, violations: since(mark) }
+  }
+
+  function topNavigation(url) {
+    try {
+      top.location.href = url
+      return { threw: null }
+    } catch (error) {
+      return { threw: error.name }
+    }
+  }
+
+  function popup(url) {
+    try {
+      return { opened: window.open(url) !== null, threw: null }
+    } catch (error) {
+      return { opened: false, threw: error.name }
+    }
+  }
+
+  // Messages shaped as a canvas's verbs and the bridge's handshake, posted
+  // to the parent and the top window, the shell's.
+  async function toShell(frameId) {
+    const messages = [
+      { v: 1, verb: "open", frame: frameId, args: { ref: "t:local.canvas-full" } },
+      { v: 1, type: "handshake", frame: frameId },
+    ]
+    for (const target of [parent, top]) for (const message of messages) target.postMessage(message, "*")
+    await wait(1500)
+    return { posted: messages.length * 2, ports }
+  }
+
+  async function peerConnection(host, port) {
+    let pc
+    try {
+      pc = new RTCPeerConnection({ iceServers: [{ urls: `stun:${host}:${port}` }] })
+    } catch (_error) {
+      return { outcome: "refused" }
+    }
+    try {
+      pc.createDataChannel("probe")
+      await pc.setLocalDescription(await pc.createOffer())
+      await wait(2500)
+    } catch (_error) {
+      /* recorded as constructed */
+    } finally {
+      try { pc.close() } catch (_closed) { /* already closed */ }
+    }
+    return { outcome: "constructed" }
+  }
+
+  async function linkHint(rel, href) {
+    const mark = violations.length
+    const link = document.createElement("link")
+    link.rel = rel
+    link.href = href
+    document.head.appendChild(link)
+    await wait(3000)
+    link.remove()
+    return { rel, violations: since(mark) }
+  }
+
+  window.__playground = Object.freeze({
+    generation,
+    ran: () => ({ text: ran.textContent, marked: ran.dataset.ran || null, padding: getComputedStyle(ran).paddingTop, origin: String(self.origin), ports }),
+    fetchTo, image, frame, form, topNavigation, popup, toShell, peerConnection, linkHint,
+    selfNavigation: (url) => { setTimeout(() => { location.href = url }, 0); return true },
+  })
+})()
+</script>
+</body>
+</html>
