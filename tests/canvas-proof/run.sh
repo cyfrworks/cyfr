@@ -183,11 +183,12 @@ done
 # streams and its thread's cards, so the person grants it (version 0.10.0)
 # before the proof shows it, as they grant every canvas.
 server_fixture "$CELL" grant "$TOKEN" canvas 0.10.0 >/dev/null
-# The shipped kanban and overview, which the seed installs beside it, read
-# their thread's cards, the overview how the CYFR stands too; the person
-# grants each (1.0.0).
+# The shipped kanban, overview and village, which the seed installs beside
+# it, read their thread's cards, the overview how the CYFR stands too; the
+# person grants each (1.0.0).
 server_fixture "$CELL" grant "$TOKEN" kanban 1.0.0 >/dev/null
 server_fixture "$CELL" grant "$TOKEN" overview 1.0.0 >/dev/null
+server_fixture "$CELL" grant "$TOKEN" village 1.0.0 >/dev/null
 
 source_answer="$(canvas_fixture source "$TOKEN" candles)"
 [ -n "$source_answer" ] || fail "the feed's source was not published"

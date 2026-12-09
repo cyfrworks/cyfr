@@ -316,6 +316,69 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
+  test "the shipped village is 1.0.0 on the react template, reads the thread's cards alone, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
+    village = SeedBundle.local_unit!("t", "village")
+    assert village.ref == "t:local.village"
+    assert village.version == "1.0.0"
+    dir = Path.join(@entries, village.rel)
+    assert dir |> Path.dirname() |> File.ls!() == [village.version]
+
+    assert Prima.Manifest.validate(village.manifest, fn _ -> true end) == :ok
+    assert {:ok, declaration} = Compendium.tincture_declaration(village.manifest)
+    assert Prima.Manifest.Tincture.canvas?(declaration)
+    assert declaration.frame.capabilities == []
+
+    react = Enum.find(Compendium.tincture_templates(), &(&1.name == "react"))
+    assert village.manifest["tincture"]["entry"] == react.entry
+    assert village.manifest["tincture"]["build"] == %{"tool" => react.build}
+    assert Compendium.tincture_lockfile_required?(village.manifest)
+
+    # The cards of the thread it is bound to: no action, feed, preference,
+    # params or chrome.
+    assert declaration.actions == []
+    assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [{"cards.changes", nil}]
+    assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
+    assert declaration.desktop.feeds == []
+    assert declaration.desktop.prefs == %{widgets: %{}, desktop: %{}}
+    assert declaration.desktop.chrome == nil
+    assert declaration.desktop.params == nil
+
+    # A question answered, an open card dismissed or its words changed in
+    # the card a press opens: nothing more.
+    assert declaration.desktop.acts == ~w(answer.words dismiss change.words)
+
+    refute Map.has_key?(village.manifest, "caps")
+    refute Map.has_key?(village.manifest, "dependencies")
+    assert {:ok, %{size: _}} = Compendium.TinctureValidator.validate(dir)
+
+    files =
+      for path <- Prima.Test.SourceTree.files!(Path.join(dir, "**/*")),
+          File.regular?(path),
+          do: Path.relative_to(path, dir)
+
+    {built, sources} = Enum.split_with(files, &String.starts_with?(&1, "dist/"))
+
+    assert Enum.sort(sources) ==
+             ~w(cyfr-manifest.json index.html package-lock.json package.json
+                public/media/preview-1.svg src/Village.tsx src/cyfr.d.ts src/index.css src/main.tsx
+                src/model.ts src/paint.ts tsconfig.json vite.config.ts)
+
+    assert {[_js], [_css]} =
+             built
+             |> Enum.filter(&(&1 =~ ~r{\Adist/assets/index-[A-Za-z0-9_-]+\.(js|css)\z}))
+             |> Enum.split_with(&String.ends_with?(&1, ".js"))
+
+    assert length(built) == 5
+    assert "dist/third-party-notices.json" in built
+    assert "dist/media/preview-1.svg" in built
+
+    # Its preview, as the canvas's: a vector picture that loads nothing.
+    svg = File.read!(Path.join(dir, "public/media/preview-1.svg"))
+    assert byte_size(svg) < 100_000
+    assert svg =~ ~r/\A<svg [^>]*viewBox="0 0 1600 900"/
+    refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
+  end
+
   test "the shipped vault declares only what a frame can complete, and passes the publish check" do
     vault = SeedBundle.local_unit!("t", "vault")
     assert vault.ref == "t:local.vault"

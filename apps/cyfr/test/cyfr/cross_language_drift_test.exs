@@ -476,6 +476,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/assets/test/canvas/kanban.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/assets/test/canvas/overview.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs", ~w(stream envelope bindings)},
+      {"apps/cyfr/assets/test/canvas/village.test.mjs", ~w(stream envelope bindings)},
       {"apps/cyfr/test/cyfr/providers/cards_test.exs", ~w(stream envelope bindings)}
     ],
     "reagent_features.json" => [

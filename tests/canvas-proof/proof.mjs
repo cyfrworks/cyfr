@@ -81,6 +81,8 @@ const STEPS = [
   ["kanban_move", ["chromium"]],
   ["overview_layout", ["chromium"]],
   ["overview_answer", ["chromium"]],
+  ["village_layout", ["chromium"]],
+  ["village_act", ["chromium"]],
   ["switch", ["chromium"]],
   ["written_canvas", ["chromium"]],
   ["feed_chart", ["chromium"]],
@@ -109,6 +111,7 @@ const STEPS = [
 // fire, and the reload under a page come last.
 const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
+  "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
   "hidden_canvas",
   "activation", "request", "connection_allowlist", "policy",
@@ -2024,6 +2027,158 @@ async function stepOverviewAnswer(shell, name, viewport) {
   });
 }
 
+// ---- the village ---------------------------------------------------------------
+
+// The shipped village (seed/entries/local/t/village/) on a workspace thread
+// of its own, as the kanban's steps open it: every open card stands as a
+// thing, a button over the drawing.
+const onVillage = (shell, cards, body) => onShipped(shell, "village", cards, ".thing", body);
+
+// village_layout: an open group holding a waiting question with a long
+// choice and a card with a long unbroken title, a note, a second waiting
+// question, fourteen more open cards, so the village is taller than the
+// window, two members at work and one free, a finished group holding a
+// finished and a dropped card, and a card finished on an earlier day.
+const VILLAGE_LAYOUT = [
+  overviewCard("vl_group", 1, { title: "Move the blog to its new home address and keep every old link", card_kind: "group" }),
+  overviewCard("vl_ask", 2, { title: "Where should it run?", card_kind: "question", waits: true, question: "q1", asks: "one", choices: ["Netlify", "Fly", "Our own box with a very long name that wraps"], inside: "vl_group" }),
+  overviewCard("vl_long", 3, { title: KANBAN_LONG, inside: "vl_group" }),
+  overviewCard("vl_note", 4, { title: "Old addresses keep working", card_kind: "note" }),
+  overviewCard("vl_late", 5, { title: "Which day should it move?", card_kind: "question", waits: true, question: "q2", asks: "one", choices: ["Monday", "Friday"] }),
+  ...Array.from({ length: 14 }, (_, i) => overviewCard(`vl_open_${i}`, 10 + i, { title: `Open task ${i + 1} about the move` })),
+  overviewCard("vl_done", 30, { title: "Pick the theme and the fonts", card_kind: "group", stands: "done", closed_at: minutesAgo(5) }),
+  overviewCard("vl_done_a", 31, { title: KANBAN_LONG, stands: "done", inside: "vl_done", closed_at: minutesAgo(6) }),
+  overviewCard("vl_done_b", 32, { title: "Pick the fonts", stands: "dropped", inside: "vl_done", closed_at: minutesAgo(7) }),
+  overviewCard("vl_old", 33, { title: "Count the old pages", stands: "done", closed_at: minutesAgo(60 * 30) }),
+  overviewJob("vl_j1", "vl_long", "Sol", 4, null, "at work"),
+  overviewJob("vl_j2", "vl_open_1", "Astra with a very long member name", 3, null, "at work"),
+  overviewJob("vl_j3", "vl_done_a", "Lin", 30, 6, "done"),
+];
+
+// Each thing, member and label the village draws, its heading and strip,
+// and the card a press opens, against the page and one another: every
+// button and label stands inside the page, no two cross, none lies under
+// the heading, every control of the card is inside the page, and the page
+// scrolls no way but down.
+const villageLayout = (frame) =>
+  frame.evaluate(() => {
+    const page = document.documentElement.clientWidth;
+    const box = (el) => el.getBoundingClientRect();
+    const crossed = (a, b) =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    const past = (r) => r.width > 0 && (r.left < -0.5 || r.right > page + 0.5);
+    const faults = [];
+    const buttons = [...document.querySelectorAll(".thing, .who")];
+    const key = (el) => el.getAttribute("data-key");
+    for (const button of buttons) {
+      const b = box(button);
+      if (past(b)) faults.push(`${key(button)} past the page`);
+      const label = button.querySelector(".lab");
+      const l = label && box(label);
+      if (l && (l.left < b.left - 0.5 || l.right > b.right + 0.5 || l.bottom > b.bottom + 0.5)) faults.push(`${key(button)}'s label past it`);
+    }
+    buttons.forEach((a, i) => buttons.slice(i + 1).forEach((b) => crossed(box(a), box(b)) && faults.push(`${key(a)} over ${key(b)}`)));
+    const labels = [...document.querySelectorAll(".lab")];
+    labels.forEach((a, i) => labels.slice(i + 1).forEach((b) => crossed(box(a), box(b)) && faults.push(`"${a.textContent}" over "${b.textContent}"`)));
+    const heading = box(document.querySelector("header.hud"));
+    for (const button of buttons) if (crossed(box(button), heading)) faults.push(`${key(button)} under the heading`);
+    for (const el of document.querySelectorAll("header.hud *, .strip *, .pop, .pop button, .pop input")) {
+      if (past(box(el))) faults.push(`${el.tagName.toLowerCase()}.${[...el.classList].join(".")} past the page`);
+    }
+    return {
+      page, scroll: document.documentElement.scrollWidth,
+      things: document.querySelectorAll(".thing").length, crew: document.querySelectorAll(".who").length,
+      sub: document.querySelector("header.hud .sub")?.textContent ?? null,
+      card: document.querySelector(".pop")?.getAttribute("aria-label") ?? null,
+      controls: document.querySelectorAll(".pop button, .pop input").length,
+      faults: faults.slice(0, 8),
+    };
+  }).catch(() => null);
+
+// The card a press opened, against the window: where its lamp stood when
+// pressed, and every control of the card, each inside the window or not.
+const cardInView = (frame) =>
+  frame.evaluate(() => {
+    const controls = [...document.querySelectorAll(".pop button, .pop input")].map((el) => el.getBoundingClientRect());
+    return {
+      window: window.innerHeight,
+      height: document.documentElement.scrollHeight,
+      controls: controls.length,
+      outside: controls.filter((b) => b.top < 0 || b.bottom > window.innerHeight).length,
+    };
+  }).catch(() => null);
+
+async function stepVillageLayout(shell, name, viewport) {
+  await onVillage(shell, VILLAGE_LAYOUT, async (_page, shown) => {
+    // The waiting question's card opened, so its choices are measured too.
+    await shown.frame.locator('.thing[data-card="vl_ask"]').click();
+    const drawn = await until(shown.frame, villageLayout, (d) => d.things === 21 && d.crew === 3 && d.controls > 0, "the village's things, its crew and the question's card");
+    // The second question's lamp scrolled to the window's top and pressed:
+    // its card opens where the window shows it, every control in sight.
+    const late = shown.frame.locator('.thing[data-card="vl_late"]');
+    const lamp = await late.evaluate((el) => {
+      window.scrollBy(0, el.getBoundingClientRect().top - 12);
+      return Math.round(el.getBoundingClientRect().top);
+    });
+    await late.click();
+    const seen = await until(shown.frame, cardInView, (d) => d.controls > 0, "the second question's card");
+    const inView = { lamp, ...seen };
+    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.sub === "3 built · 19 open · 2 builders at work · 2 wait for you" &&
+      inView.height > inView.window && inView.lamp < 60 && inView.outside === 0;
+    note("village_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn, in_view: inView });
+  });
+}
+
+// village_act: a waiting question, a note and a task, each opened by a
+// press on what stands for it.
+const VILLAGE_ACT = [
+  overviewCard("va_q1", 1, { title: "Where should it run?", card_kind: "question", waits: true, question: "q1", asks: "one", choices: ["Netlify", "Fly"] }),
+  overviewCard("va_n1", 2, { title: "Old addresses keep working", card_kind: "note" }),
+  overviewCard("va_t1", 3, { title: "Ship the site" }),
+];
+
+const villageThing = (frame, id) => frame.locator(`.thing[data-card="${id}"]`);
+
+async function stepVillageAct(shell, name, viewport) {
+  await onVillage(shell, VILLAGE_ACT, async (page, shown) => {
+    const frame = shown.frame;
+    await frame.evaluate(installRecorder);
+    const hand = viewport.posture === "hand";
+    const press = (locator) => (hand ? locator.tap() : locator.click());
+    const observed = { viewport: `${viewport.width}x${viewport.height}` };
+
+    // The question's lamp pressed opens its card; a choice and Answer send
+    // one answer. The cards are the stream's answer, not the server's, so
+    // the shell refuses it, and the refusal is said in the card.
+    let from = (await posts(frame)).length;
+    await press(villageThing(frame, "va_q1"));
+    const card = frame.getByRole("dialog");
+    await press(card.getByRole("button", { name: "Fly" }));
+    await press(card.getByRole("button", { name: "Answer" }));
+    observed.answer = { sent: await sentSince(frame, from, 1) };
+    observed.answer.said = await lib.waitFor(async () => (await card.locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
+      { timeoutMs: 10_000, what: "the words in the question's card" }).catch(() => null);
+    const answerHeld = JSON.stringify(observed.answer.sent) === JSON.stringify([[{ card: "va_q1", act: "answer", question: "q1", picked: [1] }]]) &&
+      typeof observed.answer.said === "string" && observed.answer.said.length > 0;
+
+    // The keyboard: Escape closes the card and gives the lamp its focus
+    // back; the note's board opened with Enter and Dismiss pressed with
+    // Enter send its dismissal.
+    await page.keyboard.press("Escape");
+    observed.escape = { cards: await card.count(), focus: await frame.evaluate(() => document.activeElement?.getAttribute("data-card") ?? null) };
+    from = (await posts(frame)).length;
+    await villageThing(frame, "va_n1").focus();
+    await page.keyboard.press("Enter");
+    await card.getByRole("button", { name: "Dismiss" }).focus();
+    await page.keyboard.press("Enter");
+    observed.dismiss = { sent: await sentSince(frame, from, 1) };
+    const keyboardHeld = observed.escape.cards === 0 && observed.escape.focus === "va_q1" &&
+      JSON.stringify(observed.dismiss.sent) === JSON.stringify([[{ card: "va_n1", act: "dismiss" }]]);
+
+    note("village_act", name, answerHeld && keyboardHeld, observed);
+  });
+}
+
 // ---- windows ---------------------------------------------------------------------
 
 // Markets's arrangement as the layout tool reads it now (`layout.get` with
@@ -3512,6 +3667,8 @@ const STEP_FNS = {
   kanban_move: (page, name, { viewport }) => stepKanbanMove(page, name, viewport),
   overview_layout: (page, name, { viewport }) => stepOverviewLayout(page, name, viewport),
   overview_answer: (page, name, { viewport }) => stepOverviewAnswer(page, name, viewport),
+  village_layout: (page, name, { viewport }) => stepVillageLayout(page, name, viewport),
+  village_act: (page, name, { viewport }) => stepVillageAct(page, name, viewport),
   switch: async () => {},
   written_canvas: (page, name) => stepWrittenCanvas(page, name),
   feed_chart: (page, name) => stepFeedChart(page, name),
