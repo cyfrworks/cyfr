@@ -92,32 +92,13 @@ defmodule Arca.NudgeStorageTest do
     start!(actor, turn)
   end
 
-  # An accepted turn started with its root, as the loop starts one.
+  # An accepted turn started under its athanor's standing, as the loop
+  # starts one.
   defp start!(actor, turn) do
-    budget_id = "bgt_#{System.unique_integer([:positive])}"
-
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        actor.instance,
-        %{
-          id: "exec_root_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: actor.user_id,
-          athanor_id: actor.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: budget_id, cap: 4},
-        grant: Arca.Test.Actor.grant(actor.athanor_id),
-        verify: &Arca.Test.Actor.admits/1
-      )
-
     {:ok, started} =
       TurnStorage.start(actor, turn.id, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        budget_id: budget_id,
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
         recovery_limit: 3,
         fence: turn.fence
       })
@@ -515,7 +496,7 @@ defmodule Arca.NudgeStorageTest do
       answer!(actor, workspace)
       :ok = aged!(actor)
       step = model_step!(actor, turn, "k2")
-      {:ok, _} = TurnStorage.dispatch_step(actor, step.id, %{fence: turn.fence})
+      {:ok, _} = TurnStorage.dispatch_step(actor, step.id, Map.put(@grant, :fence, turn.fence))
       assert {:error, :not_quiet} = nudge(actor, workspace, held)
     end
 
@@ -704,40 +685,21 @@ defmodule Arca.NudgeStorageTest do
       assert {:ok, %{joined: false}} = nudge(actor, moved, held)
     end
 
-    test "a turn paused around a launch is joined; one paused otherwise waits for its person, whom a timer never stands in for",
+    test "a paused turn is paused on an uncertain step: it waits for its person, whom a timer never stands in for, and a nudge never joins it",
          %{actor: actor, daily: daily, held: held} do
-      launching = at_rest!(actor, daily)
-      turn = running!(actor, launching)
-
-      {:ok, launch} =
-        TurnStorage.put_step(actor, turn.id, %{
-          kind: "launch",
-          idempotency_key: "launch:1",
-          fence: turn.fence
-        })
-
-      {:ok, _} =
-        TurnStorage.pause(actor, turn.id, %{
-          reason: "launch",
-          launch_step_id: launch.id,
-          fence: turn.fence
-        })
-
       held_back = at_rest!(actor, daily)
       other = running!(actor, held_back)
       call = model_step!(actor, other, "c1")
-      {:ok, _} = TurnStorage.dispatch_step(actor, call.id, %{fence: other.fence})
+      {:ok, _} = TurnStorage.dispatch_step(actor, call.id, Map.put(@grant, :fence, other.fence))
 
       {:ok, _} =
-        TurnStorage.pause_uncertain(actor, other.id, %{
-          fence: other.fence,
-          step_id: call.id,
-          generation: 0
-        })
+        TurnStorage.pause_uncertain(
+          actor,
+          other.id,
+          Map.merge(@grant, %{fence: other.fence, step_id: call.id, generation: 0})
+        )
 
       :ok = aged!(actor)
-      assert {:ok, %{joined: true, message: row}} = nudge(actor, launching, held)
-      assert row.turn_id == turn.id
       assert {:error, :busy} = nudge(actor, held_back, held)
       assert nudges(actor, held_back.id) == []
     end

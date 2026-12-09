@@ -6,9 +6,10 @@ defmodule Arca.ExecutionReadThreadsTest do
   A run's read threads on `executions.read_threads`: seeded in the
   admission transaction (a root's as its admission names them, a child's
   from its parent's as they stand, any its admission adds joined into its
-  ancestors first), joined up the admission chain root first and below a
-  turn root no further, and read as none where the stored text does not
-  read.
+  ancestors first), joined up the admission chain root first, and read as
+  none where the stored text does not read. A run a turn starts is a root
+  named by its turn, and its child carries that turn as it carries its
+  read threads.
   """
 
   use ExUnit.Case, async: false
@@ -122,16 +123,26 @@ defmodule Arca.ExecutionReadThreadsTest do
     assert Execution.join_threads(actor(), "exec_none", ["thr_a"]) == {:error, :not_found}
   end
 
-  test "a join stops below a turn root, whose read threads are its turns'" do
-    turn_root = admit!(%{kind: "turn", function: nil})
-    hand = admit!(%{parent_execution_id: turn_root.id, root_execution_id: turn_root.id})
+  test "a run a turn starts is a root named by its turn and seeded as its admission names it; its child carries its read threads and its turn, whatever the child names, and a join reaches it" do
+    turn_id = "turn_threads_#{System.unique_integer([:positive])}"
+    run = admit!(%{turn_id: turn_id, read_threads: ["thr_a"]})
 
-    assert :ok = Execution.join_threads(actor(), hand.id, ["thr_a"])
+    child =
+      admit!(%{
+        parent_execution_id: run.id,
+        root_execution_id: run.id,
+        turn_id: "turn_other"
+      })
 
-    assert read_threads!(hand.id) == ["thr_a"]
-    assert Arca.Repo.get!(Row, turn_root.id).read_threads == "[]"
-    # No turn runs on it yet: its turns' read threads are none.
-    assert read_threads!(turn_root.id) == []
+    assert %{parent_execution_id: nil, turn_id: ^turn_id} = Arca.Repo.get!(Row, run.id)
+    assert Arca.Repo.get!(Row, child.id).turn_id == turn_id
+    assert read_threads!(run.id) == ["thr_a"]
+    assert read_threads!(child.id) == ["thr_a"]
+
+    assert :ok = Execution.join_threads(actor(), child.id, ["thr_b"])
+
+    assert read_threads!(child.id) == ["thr_a", "thr_b"]
+    assert read_threads!(run.id) == ["thr_a", "thr_b"]
   end
 
   test "a stored text that does not read holds no read threads, and a child inherits none from it" do
