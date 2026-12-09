@@ -776,10 +776,6 @@ defmodule PrismWeb.ThreadPaneLive do
     {:noreply, socket}
   end
 
-  # Archiving a daily or a workspace thread puts it behind the list's
-  # Archived filter and changes nothing else; on a crew thread it retires
-  # it, which stops its member's work there. The row read again says
-  # whether it took.
   # The pane's yes or no on its host's layer: its act comes back as
   # `{:system_layer_ask, event, params}`, naming the thread it was asked of.
   def handle_event("ask_archive", _params, %{assigns: %{thread: %{id: id} = thread}} = socket) do
@@ -807,6 +803,10 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event(event, _params, socket) when event in ["ask_archive", "ask_delete"],
     do: {:noreply, socket}
 
+  # Archiving a daily or a workspace thread puts it behind the list's
+  # Archived filter and changes nothing else; on a crew thread it retires
+  # it, which stops its member's work there. The row read again says
+  # whether it took.
   def handle_event("archive", params, %{assigns: %{thread: %{id: id} = thread}} = socket)
       when not is_map_key(params, "thread") or :erlang.map_get("thread", params) == id do
     socket = run(socket, &PrismWeb.Ops.call_tool(&1, "thread/archive", %{"thread" => id}))
@@ -1739,7 +1739,6 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # A pane mounted on its own (a test's isolated mount) has no host to tell.
   # A yes or no of the pane's, asked on its host's layer as a grant is.
   defp ask(socket, ask) do
     {:ok, prompt} = PrismWeb.SystemLayer.Prompt.ask(ask, self())
@@ -1747,6 +1746,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket
   end
 
+  # A pane mounted on its own (a test's isolated mount) has no host to tell.
   defp tell_host(%{parent_pid: pid} = socket, message) when is_pid(pid),
     do: send(pid, {:pane, socket.id, message})
 

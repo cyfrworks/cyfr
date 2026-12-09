@@ -926,8 +926,8 @@ defmodule PrismWeb.SettingsLive do
   defp asked_by(%{asked_by_name: name}), do: "@" <> name
   defp asked_by(%{requested_by: by}), do: by
 
-  # What removing an entry does, asked before it is removed.
-  # What removing a door entry asks: its title, sentence and act.
+  # What removing an entry asks before it is removed: its title, sentence
+  # and act.
   defp remove_question(%{effect: "deny"} = entry),
     do:
       {"Remove the deny for #{entry_name(entry)}?",
