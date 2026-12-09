@@ -1716,6 +1716,42 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert Cyfr.Test.ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
     end
 
+    # Set up's own terminal, pressed in the window once its sign-in was
+    # refused, opens the program in its kept folder and stands in the
+    # window, never in the page's own frame.
+    test "Set up's own terminal opens the program in its folder and stands in the window",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      known!(athanor, row, :account, :signed_out)
+      home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="claude-code"] [data-test="sign-in"])) |> render_click()
+      terminal = ~s{#set-up-window [data-test="set-up-terminal"]:not([disabled])}
+
+      drives!(fake, row, fn -> has_element?(view, terminal) end, %{
+        "sign_in" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not now."}
+      })
+
+      view |> element(terminal) |> render_click()
+
+      assert_receive {:session, "open", %{"mode" => "terminal", "home_id" => ^home, "argv" => []},
+                      _fields},
+                     5_000
+
+      assert eventually(fn ->
+               has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
+             end)
+
+      assert view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s([id$="-screen"][data-session]))
+             |> Enum.count() == 1
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A driver's listing, signed in on the plan Max.
     defp signed_in(id),
       do: %{

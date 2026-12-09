@@ -174,7 +174,7 @@ defmodule PrismWeb.ProgramsLive do
   # The events that call off the page's process, one at a time. While one
   # runs, every control that sends one is drawn disabled, so a press is
   # never dropped unseen.
-  @calls ~w(add_server add_program save_server delete toggle_enabled test refresh restart reset_home upgrade set_hosts open)
+  @calls ~w(add_server add_program save_server delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
 
   # What a tool server's Edit shows for a header whose stored value is a
   # literal: `mcp_servers.get` never answers it, and saving the line as it
@@ -589,12 +589,6 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   @impl true
-  def handle_async(:set_up_terminal, {:ok, {tag, name, result}}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, set_up_opened(&1, name, result)})
-
-  def handle_async(:set_up_terminal, {:exit, _reason}, socket),
-    do: {:noreply, assign(socket, :terminal_refused, "Its terminal did not open. Try again.")}
-
   def handle_async(:call, {:ok, {tag, call, outcome}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
@@ -782,6 +776,8 @@ defmodule PrismWeb.ProgramsLive do
 
   defp answered(socket, {:open, _name}, {:ok, %{session: session}}),
     do: push_patch(socket, to: terminal_path(socket, session))
+
+  defp answered(socket, {:set_up_terminal, name}, result), do: set_up_opened(socket, name, result)
 
   defp answered(socket, {:open, name}, {:error, reason}),
     do: put_flash(socket, :error, "Failed to open #{name}: #{error_message(reason)}")
@@ -1077,26 +1073,15 @@ defmodule PrismWeb.ProgramsLive do
 
   # Set up's own terminal of the program: the person's running one, so one
   # kept folder never runs two of it from here, or one opened through the
-  # gate as Open opens it, off the page's process and run to its end.
+  # gate as Open opens it, a row's call of the page's.
   defp set_up_terminal(socket, name) do
     case Enum.find(socket.assigns.running, &match?(%{by: :person, name: ^name}, &1)) do
       %{session: session} ->
         set_up_opened(socket, name, {:ok, %{session: session}})
 
       nil ->
-        ctx = socket.assigns.context
-        tag = CyfrWeb.ContextGuard.capture(ctx)
         args = %{"name" => name, "rows" => 24, "cols" => 80}
-
-        start_async(
-          socket,
-          :set_up_terminal,
-          fn ->
-            {tag, name,
-             run_to_end(ctx.instance, fn -> call_tool(ctx, "mcp_servers/open", args) end)}
-          end,
-          supervisor: Prism.TaskSupervisor
-        )
+        call(socket, working({:open, name}), {:set_up_terminal, name}, "mcp_servers/open", args)
     end
   end
 
