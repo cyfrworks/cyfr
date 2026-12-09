@@ -309,6 +309,7 @@ defmodule Aqua.Tape do
       attrs
       |> Map.put_new(:fence, turn.fence)
       |> Map.put(:verify, &Sanctum.ExecutionStanding.verify(ctx.instance, &1))
+      |> occurrence(turn)
 
     case TurnStorage.start(actor, turn.id, attrs) do
       {:error, :stale} -> start_turn(ctx, turn, Map.delete(attrs, :turn_seq), tries - 1)
@@ -356,6 +357,15 @@ defmodule Aqua.Tape do
       if finished.asking_thread_id || workspace?(ctx, turn.thread_id), do: wake_crew(ctx)
       end_fire(ctx, finished)
       {:ok, finished}
+    end
+  end
+
+  # A schedule's turn names its claimed occurrence, which its start moves
+  # to `started` with the turn, in the start's transaction.
+  defp occurrence(attrs, turn) do
+    case schedule_of(turn) do
+      %{occurrence_id: occurrence_id} -> Map.put(attrs, :occurrence_id, occurrence_id)
+      nil -> attrs
     end
   end
 
@@ -464,7 +474,12 @@ defmodule Aqua.Tape do
   @doc "Renew the fence and cancel-mark the dispatched steps, before the loop is stopped."
   @spec supersede(Context.t(), turn()) :: {:ok, turn()} | {:error, term()}
   def supersede(%Context{} = ctx, turn),
-    do: TurnStorage.supersede(Sanctum.Context.actor(ctx), turn.id, %{fence: turn.fence})
+    do:
+      TurnStorage.supersede(
+        Sanctum.Context.actor(ctx),
+        turn.id,
+        standing(%{fence: turn.fence}, :retiring)
+      )
 
   # ---------------------------------------------------------------------------
   # Steps
@@ -569,7 +584,12 @@ defmodule Aqua.Tape do
   @doc "Flip a proposed step to dispatched, in its own commit."
   @spec mark_dispatched(Context.t(), turn(), step()) :: {:ok, step()} | {:error, term()}
   def mark_dispatched(%Context{} = ctx, turn, step),
-    do: TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), step.id, %{fence: turn.fence})
+    do:
+      TurnStorage.dispatch_step(
+        Sanctum.Context.actor(ctx),
+        step.id,
+        standing(%{fence: turn.fence}, {:current, ctx.instance})
+      )
 
   @doc "Close a step with its result row, outcome and event, in one transaction."
   @spec close_step(Context.t(), turn(), step(), String.t(), map()) ::
@@ -580,7 +600,7 @@ defmodule Aqua.Tape do
              Sanctum.Context.actor(ctx),
              step.id,
              outcome,
-             Map.put_new(attrs, :fence, turn.fence)
+             attrs |> Map.put_new(:fence, turn.fence) |> standing({:current, ctx.instance})
            ) do
       if result, do: broadcast(ctx, turn.thread_id, :message, result)
       {:ok, closed}

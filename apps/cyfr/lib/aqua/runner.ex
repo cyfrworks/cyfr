@@ -974,8 +974,7 @@ defmodule Aqua.Runner do
   # which acknowledges it (`acknowledge/2`); a post of the server's never
   # acknowledges one, so it is a turn of its own behind it.
   defp steer?(%{live: nil, paused: %{} = paused}, ctx, name, opts) do
-    not (Map.get(paused, :reason) == :uncertain and servers?(opts)) and
-      steer?(paused, send_of(ctx, name, opts))
+    not servers?(opts) and steer?(paused, send_of(ctx, name, opts))
   end
 
   defp steer?(_state, _ctx, _name, _opts), do: false
@@ -1087,7 +1086,7 @@ defmodule Aqua.Runner do
   # under the origin the turn records; a replayed earlier line is not
   # that, and neither is a line of another origin.
   defp acknowledge(
-         %{live: nil, paused: %{reason: :uncertain, turn_id: turn_id} = paused} = state,
+         %{live: nil, paused: %{turn_id: turn_id} = paused} = state,
          ctx
        ) do
     with true <- same_origin?(ctx, paused),
@@ -1526,7 +1525,7 @@ defmodule Aqua.Runner do
          :idle,
          %{
            live: nil,
-           paused: %{reason: :uncertain},
+           paused: %{},
            queue: [],
            held: held,
            pages: [],
