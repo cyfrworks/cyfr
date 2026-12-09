@@ -261,11 +261,7 @@ func (c *Client) CallToolWithProgress(ctx context.Context, name string, args any
 	}
 
 	result, err := c.callTool(ctx, name, encoded, onProgress, "")
-	result, err = c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
-	if ce := (*ConsentError)(nil); errors.As(err, &ce) {
-		ce.asked, ce.ctx = c, ctx
-	}
-	return result, err
+	return c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
 }
 
 // repeatConfirmed waits for the person and repeats a call answered
@@ -450,24 +446,18 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	return map[string]any{}, nil
 }
 
-// ConsentError is a typed consent or confirmation refusal.
-// Its error.data contains {"tag": ..., "payload": {...}}. Commands recover
-// it with errors.As and render it via formatConsentError. A
-// confirmation_required error is never a success: the change waits for the
-// person's fresh confirmation. Its payload's id is this request's secret,
-// which repeats the change (Client.Confirm) and is never shown; the person
-// reads the record by its ref.
+// ConsentError is a typed refusal by one of the codes consentTagByCode
+// names. Its error.data contains {"tag": ..., "payload": {...}}. Commands
+// recover a confirmation_required one with errors.As and print its
+// sentence; the others print the server's own. A confirmation_required
+// error is never a success: the change waits for the person's fresh
+// confirmation. Its payload's id is this request's secret, which repeats
+// the change (Client.Confirm) and is never shown; the person reads the
+// record by its ref.
 type ConsentError struct {
 	Tag     string
 	Message string
 	Payload map[string]any
-	// Profile is the profile selector the refused call named, set by the
-	// command that named one.
-	Profile string
-
-	// The client that was refused and the context of its call, for Read.
-	asked *Client
-	ctx   context.Context
 
 	// withdraw withdraws a pending confirmation's request, set on the
 	// answer a wait is asked about (Client.Confirm).
@@ -484,32 +474,6 @@ func (e *ConsentError) Withdraw(ctx context.Context) (Withdrawal, error) {
 		return 0, errors.New("this answer names no request to withdraw")
 	}
 	return e.withdraw(ctx)
-}
-
-// Address is the address of the CYFR that answered e, "" when no call did.
-func (e *ConsentError) Address() string {
-	if e.asked == nil {
-		return ""
-	}
-	return e.asked.BaseURL
-}
-
-// Read is one more tool call to the CYFR that answered e: by the client
-// that was refused, so to the same address under the same credential
-// whatever the stored context says by now, and under the refused call's
-// context bounded by within, so what ends the command ends it. It waits
-// for no confirmation.
-func (e *ConsentError) Read(within time.Duration, name string, args any) (map[string]any, error) {
-	if e.asked == nil {
-		return nil, errors.New("no call was refused")
-	}
-	encoded, err := encodeArguments(args)
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(e.ctx, within)
-	defer cancel()
-	return e.asked.callTool(ctx, name, encoded, nil, "")
 }
 
 func (e *ConsentError) Error() string { return e.Message }

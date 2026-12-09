@@ -83,17 +83,17 @@ func TestRun_ResultsCrossExactly(t *testing.T) {
 	}
 }
 
-// A number in an answer is printed as CYFR wrote it, in a command's own
-// words too: a revision past 2^53 is not rounded.
+// A number in an answer is printed as CYFR wrote it in the key/value
+// layout too: a result past 2^53 is not rounded.
 func TestAnswers_NumbersPrintAsWritten(t *testing.T) {
-	srv := newCLIServer(t, "", `{"profiles":[{"profile_id":"prof_1","label":"default",`+
-		`"head_state":"present","head_revision":9007199254740993}]}`)
-	out, err := runCLI(t, srv, "profile", "list", "r:local.x")
+	forgetRunFlags(t)
+	srv := newCLIServer(t, "", `{"status":"completed","execution_id":"exec_1","result":9007199254740993}`)
+	out, err := runCLI(t, srv, "run", "r:local.x:1.0.0", "api#run")
 	if err != nil {
-		t.Fatalf("cyfr profile list: %v", err)
+		t.Fatalf("cyfr run: %v", err)
 	}
-	if !strings.Contains(out, "consent rev 9007199254740993") {
-		t.Errorf("the revision was not printed as written:\n%s", out)
+	if !strings.Contains(out, " 9007199254740993\n") {
+		t.Errorf("the result was not printed as written:\n%s", out)
 	}
 }
 
@@ -119,6 +119,26 @@ func TestRun_AsksForTheFunctionWithItsArgs(t *testing.T) {
 	want = map[string]any{"action": "run", "reference": "r:local.openai:2.0.0", "function": "model:chat/chat@1.0.0#models"}
 	if name, args := bare.call(0); name != "execution" || !reflect.DeepEqual(args, want) {
 		t.Fatalf("asked %s %v, want execution %v", name, args, want)
+	}
+}
+
+// `cyfr run --connection NAME` names that vault entry on the run, and
+// --profile is no flag of cyfr run: refused before anything is asked.
+func TestRun_NamesItsConnection(t *testing.T) {
+	forgetRunFlags(t)
+	srv := newCLIServer(t, "", `{"status":"completed","execution_id":"exec_1","result":"hi"}`)
+	if _, err := runCLI(t, srv, "run", "r:local.http:2.0.1", "api#read", "--connection", "work-mail"); err != nil {
+		t.Fatalf("cyfr run --connection: %v", err)
+	}
+	want := map[string]any{"action": "run", "reference": "r:local.http:2.0.1", "function": "api#read", "connection": "work-mail"}
+	if name, args := srv.call(0); name != "execution" || !reflect.DeepEqual(args, want) {
+		t.Fatalf("asked %s %v, want execution %v", name, args, want)
+	}
+
+	forgetRunFlags(t)
+	refused := newCLIServer(t, "")
+	if _, err := runCLI(t, refused, "run", "r:local.http:2.0.1", "api#read", "--profile", "default"); err == nil || refused.count() != 0 {
+		t.Errorf("cyfr run --profile ran (error %v, %d requests)", err, refused.count())
 	}
 }
 
