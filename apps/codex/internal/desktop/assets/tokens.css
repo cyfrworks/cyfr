@@ -1,11 +1,11 @@
 /* The console's look, which every page of the app's own starts its style
  * with (style in bootstrap.go). Go embeds only within its package, so the
  * first block copies the console's @theme tokens (apps/cyfr/assets/css/
- * app.css), which stay the one definition, and the second the Tailwind
- * colours the console's core button and input draw with (core_components.ex
- * button and input), named as Tailwind names them; tokens.test.mjs in the
- * app's suite holds both equal to the console. The pages write no colour
- * but through these. */
+ * app.css), which stay the one definition, and the second the colours the
+ * console's core button and input draw with (core_components.ex button and
+ * input), as Tailwind 4.3.5 names and defines them; tokens.test.mjs in the
+ * app's suite holds both equal to the console, and that version to the one
+ * config/config.exs pins. The pages write no colour but through these. */
 :root {
   --color-surface-base: #0f0f1a;
   --color-surface-raised: #1a1a2e;

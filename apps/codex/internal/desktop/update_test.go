@@ -374,23 +374,27 @@ func TestTheLastRecordStaysUntilTheNextUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := a.shown(t, func(r updateRead) bool { return r.Record != "" })
-	if got.Record != record || got.At != "2026-11-25 12:00 UTC" || got.Outcome != "The CYFR app is release 0.0.2." || got.Running {
+	if got.Record != record || got.At != "2026-11-25 12:00 UTC" || got.Outcome != "The CYFR app is release 0.0.2." || got.Failed || got.Running {
 		t.Fatalf("the page shows %+v", got)
 	}
 	a.UpdateClosed()
 	if data, err := os.ReadFile(a.UpdateRecord); err != nil || string(data) != record {
 		t.Fatalf("the window's close left the record %q (%v)", data, err)
 	}
-	for text, want := range map[string]string{
-		"Updating the CYFR app from 0.0.1 to 0.0.3...\nError: The CYFR app of release 0.0.3 did not verify (x); nothing was changed and CYFR runs as it did\n": "The CYFR app of release 0.0.3 did not verify (x); nothing was changed and CYFR runs as it did",
-		"Updated to release 0.0.2.\n\n": "Updated to release 0.0.2.",
-		"":                              "The update ended without saying how.",
+	type summed struct {
+		sentence string
+		failed   bool
+	}
+	for text, want := range map[string]summed{
+		"Updating the CYFR app from 0.0.1 to 0.0.3...\nError: The CYFR app of release 0.0.3 did not verify (x); nothing was changed and CYFR runs as it did\n": {"The CYFR app of release 0.0.3 did not verify (x); nothing was changed and CYFR runs as it did", true},
+		"Updated to release 0.0.2.\n\n": {"Updated to release 0.0.2.", false},
+		"":                              {"The update ended without saying how.", false},
 	} {
-		if got := outcome(text, false); got != want {
-			t.Errorf("%q is summed up as %q", text, got)
+		if sentence, failed := outcome(text, false); (summed{sentence, failed}) != want {
+			t.Errorf("%q is summed up as %q, a refusal %v", text, sentence, failed)
 		}
-		if got := outcome(text, true); got != "CYFR is being updated." {
-			t.Errorf("a running %q is summed up as %q", text, got)
+		if sentence, failed := outcome(text, true); sentence != "CYFR is being updated." || failed {
+			t.Errorf("a running %q is summed up as %q, a refusal %v", text, sentence, failed)
 		}
 	}
 }

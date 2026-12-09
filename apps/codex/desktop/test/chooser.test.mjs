@@ -1107,5 +1107,15 @@ test("the Connect screen says where the link comes from, as the terminal does", 
   assert.equal(from, "Where the link comes from " +
     "A CYFR you started cyfr up ends with a code and the link. Copy the link and paste it here. cyfr access link show prints both again. " +
     "Someone else's CYFR They send you an invitation link. Paste it here. " +
-    "On this computer Choose Set up on the left: the app sets CYFR up and starts it for you.")
+    "On this computer Choose Set up on the left: the app sets CYFR up and starts it, or shows what this computer still needs.")
+})
+
+test("a refused link's sentence draws in the warning colour, and one that says nothing failed does not", async () => {
+  const refused = {error: "That link is not a CYFR's."}
+  const {$} = await chooser("", {}, refused)
+  $("address").value = "cyfr://not-one"
+  $("connect").fire("submit")
+  assert.deepEqual([$("notice").textContent, $("notice").className], ["Connecting…", ""])
+  await settled()
+  assert.deepEqual([$("notice").textContent, $("notice").className], [refused.error, "bad"])
 })

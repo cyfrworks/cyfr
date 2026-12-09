@@ -45,6 +45,17 @@ test("the token file's second block is the Tailwind colours the console's core b
   assert.deepEqual(new Set(roots[1].map(([name]) => name)), colours)
 })
 
+// The second block's values are Tailwind's own, which no file here holds:
+// they are copied from the version the console builds with, and a bump of
+// it is a copy again.
+test("the token file's Tailwind colours are those of the Tailwind the console pins", () => {
+  const pinned = read("../../../../config/config.exs").match(/config :tailwind,\s*version: "([^"]+)"/)?.[1]
+  const copied = tokens.match(/as Tailwind (\S+) names and defines them/)?.[1]
+  assert.ok(pinned && copied, "config/config.exs pins Tailwind, and the token file says which Tailwind it copies")
+  assert.equal(copied, pinned, `config/config.exs pins Tailwind ${pinned}, and the token file copies ${copied}'s colours: copy ` +
+    `the ${roots[1].length} values of its second block again from Tailwind ${pinned}'s theme, then name ${pinned} in its comment`)
+})
+
 // The pages' own styles and the app's window name no colour of their own:
 // a hex, rgb, hsl or oklch value is the token file's alone. A CYFR's
 // tile takes its hue from its address (rail.js), at the one tone the rail

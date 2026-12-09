@@ -5,7 +5,7 @@ p{margin:0 0 12px}
 #releases,#says p{color:var(--color-text-secondary)}
 #says p{margin:0 0 10px}
 code{display:block;margin-top:6px;padding:8px 12px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default);font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;user-select:all}
-#refused{color:var(--color-status-warning)}
+#refused,#status.failed{color:var(--color-status-warning)}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
 details{margin-top:18px;color:var(--color-text-secondary)}
 summary{cursor:pointer;border-radius:4px}

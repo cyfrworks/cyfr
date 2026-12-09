@@ -53,13 +53,15 @@ test("the run this page's yes started, and saw run, is said once it ends", () =>
   p.$("yes").fire("click")
   p.show({...read, running: true, seq: 3})
   const ended = "The CYFR app of release 1.1.0 did not verify (x); nothing was changed and CYFR runs as it did"
-  p.show({...read, record: ended, outcome: ended, seq: 4})
+  p.show({...read, record: ended, outcome: ended, failed: true, seq: 4})
   assert.equal(p.document.title, `Update CYFR — ${ended} — release 1.1.0`)
   assert.equal(p.$("status").textContent, ended)
+  assert.equal(p.$("status").className, "failed", "a refusal draws apart from a success")
 })
 
 test("the app the update reopened on this page says how that update ended", () => {
   const p = opened("#read=r&updated=1")
   p.show({...read, offer: {offer: 1, app: "1.1.0", says: []}, outcome: "The CYFR app is release 1.1.0."})
   assert.equal(p.document.title, "Update CYFR — The CYFR app is release 1.1.0.")
+  assert.equal(p.$("status").className, "", "a success draws as one")
 })

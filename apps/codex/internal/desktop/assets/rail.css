@@ -11,7 +11,7 @@ a{display:flex;flex-direction:column;align-items:center;gap:4px;width:64px;paddi
 .tile{position:relative;display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:var(--color-surface-raised);color:var(--color-text-primary);font-size:15px;font-weight:700;transition:background-color .12s,filter .12s}
 .cyfr .tile{background:hsl(var(--hue) 38% 30%)}
 .name{max-width:62px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow-wrap:break-word;text-align:center;font-size:10.5px}
-.way:hover .tile{background:var(--color-surface-overlay)}.cyfr:hover .tile{filter:brightness(1.15)}
+@media (hover:hover){.way:hover .tile{background:var(--color-surface-overlay)}.cyfr:hover .tile{filter:brightness(1.15)}}
 a:hover .name,a[aria-current] .name{color:var(--color-text-primary)}
 a:focus-visible{outline:none}a:focus-visible .tile{box-shadow:0 0 0 2px var(--color-surface-base),0 0 0 4px var(--color-border-focus)}
 a[aria-current]::before{content:"";position:absolute;left:0;top:8px;width:4px;height:32px;border-radius:0 4px 4px 0;background:var(--color-text-primary)}

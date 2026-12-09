@@ -13,7 +13,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:16px 0}dt{fon
 fieldset{margin:16px 0;padding:8px 16px 16px;border:1px solid var(--color-border-default);border-radius:8px}fieldset.bare{border:0;margin:0;padding:0}legend{padding:0 4px;color:var(--color-text-secondary)}
 #kinds label{display:grid;grid-template-columns:auto 1fr;column-gap:8px;margin:12px 0;color:var(--color-text-primary);font-size:14px}#kinds label span{grid-column:2;color:var(--color-text-secondary);font-size:13px;font-weight:400}
 #qr svg,#linkqr svg{display:block;width:14rem;height:14rem;margin:16px 0;border-radius:8px}
-#notice{margin:0}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}
+#notice{margin:0}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}#notice.bad{color:var(--color-status-warning);border-color:var(--color-status-warning)}
 aside{display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;padding:48px 56px;border-left:1px solid var(--color-border-default)}
 aside h2{margin:0 0 18px;font-size:14px;font-weight:600}aside dl{display:block;margin:0;border-bottom:1px solid var(--color-border-default)}
 aside dl>div{display:grid;grid-template-columns:150px 1fr;gap:14px;padding:12px 0;border-top:1px solid var(--color-border-default)}

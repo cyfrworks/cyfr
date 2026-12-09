@@ -159,20 +159,22 @@ if [ "${1:-}" = --session ]; then
   }
   newer() { awk -v h="$1" '$1 == "open" && $2 > h { found = 1 } END { exit !found }' "$OUT/toplevels"; }
   # A lock the shell made: the window shown closes within HIDE_MS of SINCE
-  # (this machine's clock), and a newer window shows the shell's page,
-  # painted. The hide waits on nothing (shell.Shell.Lock): measured, 6 to
-  # 727 ms from the cause; a hide that waits on telling a silent CYFR takes
-  # 10 s (the installed box's hide row), past the bound.
+  # (this machine's clock), and a newer window shows the shell's page, or
+  # with chooser the chooser, painted. The hide waits on nothing
+  # (shell.Shell.Lock): measured, 6 to 727 ms from the cause; a hide that
+  # waits on telling a silent CYFR takes 10 s (the installed box's hide
+  # row), past the bound.
   HIDE_MS=2000
   hidden() {
-    local was=$1 since=$2 at
+    local was=$1 since=$2 page=${3:-device} at
     within 20 closed "$was" || return 1
     at=$(closedAt "$was")
     python3 -I -c 'import sys; print(round((float(sys.argv[1]) - float(sys.argv[2])) * 1000))' "$at" "$since" >"$OUT/took"
-    [ "$(cat "$OUT/took")" -lt "$HIDE_MS" ] && within 30 newer "$was" && within 30 painted
+    [ "$(cat "$OUT/took")" -lt "$HIDE_MS" ] && within 30 newer "$was" && within 30 painted "$page"
   }
   # The output's picture: the rail's background (#0f0f1a) at the top left
-  # corner and the page's (#0b1418) at the top right, so the window covers
+  # corner and the page's at the top right, the shell's page (#0b1418) or
+  # the chooser (#0f0f1a, with chooser), so the window covers
   # the output's whole width with the rail beside the page, and more than
   # one colour above the keyboard, so the page is painted; and down the
   # rail's left, two tiles of its ways' colour (#1a1a2e): This box and
@@ -180,7 +182,7 @@ if [ "${1:-}" = --session ]; then
   # window has a frame the screen's labwc does not show (no decorations):
   # the app's tests hold it.
   painted() {
-    grim -t ppm "$OUT/screen.ppm" 2>/dev/null && python3 -I - "$OUT/screen.ppm" <<'PY'
+    grim -t ppm "$OUT/screen.ppm" 2>/dev/null && python3 -I - "$OUT/screen.ppm" "${1:-device}" <<'PY'
 import sys
 data = open(sys.argv[1], "rb").read()
 head, rest = data.split(b"\n", 3)[:3], data.split(b"\n", 3)[3]
@@ -188,7 +190,8 @@ w, h = map(int, head[1].split())
 if (w, h) != (1600, 900):
     sys.exit(1)
 px = lambda x, y: tuple(rest[(y * w + x) * 3:(y * w + x) * 3 + 3])
-page, rail, way = (11, 20, 24), (15, 15, 26), (26, 26, 46)
+page = {"device": (11, 20, 24), "chooser": (15, 15, 26)}[sys.argv[2]]
+rail, way = (15, 15, 26), (26, 26, 46)
 corners = px(4, 4) == rail and px(w - 5, 4) == page
 runs, run = 0, 0
 for y in range(h):
@@ -261,14 +264,15 @@ PY
   # A departure on the box (switched): the CYFR elsewhere pressed while This
   # box shows, the window shown closes within HIDE_MS of the press,
   # confirmed by labwc's list as a lock's hide is (cmd/screen_app.go), and a
-  # newer one shows; This box pressed opens it again in a fresh window, with
-  # no departure (nothing was open); neither ends the app.
+  # newer one shows the chooser, the CYFR elsewhere not answering; This
+  # box pressed opens it again in a fresh window, with no departure
+  # (nothing was open); neither ends the app.
   switched() {
     local was before ended opened
     was=$(shown | head -n 1) before=$(departures) ended=$(ends)
     press $OTHER_AT
     within 20 sh -c "[ \$(grep -c '^CYFR: left: the person chose another\$' $OUT/app.log) -gt $before ]" || { echo "no departure" >"$OUT/why"; return 1; }
-    hidden "$was" "$(cat "$OUT/pressed")" || { echo "the window shown ($was) did not close within $HIDE_MS ms of the press (took $(cat "$OUT/took" 2>/dev/null))" >"$OUT/why"; return 1; }
+    hidden "$was" "$(cat "$OUT/pressed")" chooser || { echo "the window shown ($was) did not close within $HIDE_MS ms of the press (took $(cat "$OUT/took" 2>/dev/null))" >"$OUT/why"; return 1; }
     opened=$(proposals)
     press $BOX_AT
     within 30 sh -c "[ \$(grep -c '^CYFR: home: http://h-xeypbemm44chehc5\.localhost:4321\$' $OUT/app.log) -gt $opened ]" || { echo "This box was not proposed" >"$OUT/why"; return 1; }
