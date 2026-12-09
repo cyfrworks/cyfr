@@ -418,6 +418,19 @@ defmodule Cyfr.Test.ScriptedBackends do
   @doc "Write `line` into every running session of `server`, as its program would."
   def write(fake, server, line), do: write_lines(fake, server, [line])
 
+  @doc """
+  Write `line` into the running session `session` alone, as its program
+  would: a row's sessions running side by side each read only their own.
+  """
+  def write_session(%{agent: agent}, session, line) do
+    Agent.update(agent, fn st ->
+      case st.sessions[session] do
+        %{running: true} = s -> %{st | sessions: Map.put(st.sessions, session, emit(s, line))}
+        _ended_or_gone -> st
+      end
+    end)
+  end
+
   @doc "Write several lines in one update, so a pending recv can only see them together."
   def write_lines(%{agent: agent}, server, lines) do
     Agent.update(agent, fn st ->

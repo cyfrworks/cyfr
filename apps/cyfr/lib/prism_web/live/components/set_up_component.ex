@@ -1,0 +1,752 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule PrismWeb.SetUpComponent do
+  @moduledoc """
+  Set up: a window over its page that takes one program CYFR ships a
+  driver for (`Opus.Programs.Definition.brains/0`) through three steps,
+  install, sign in and check, each through the gate's `mcp_servers`
+  operations on the person's external plane: `upgrade` installs the
+  program, or updates one already there (`Opus.Brain.update/3`);
+  `sign_in` starts the program's own login and answers its page and, for
+  a device code, the code to enter there (`Opus.Brain.sign_in/3`);
+  `sign_in_code` hands the login the code the page showed, or none, and
+  answers only once the program's own account answer says it signed in
+  (`Opus.Brain.code/4`); `test` sends the program one short message
+  (`Opus.Brain.check/3`). Each call reads the row as it stands first and
+  names it by its id and epoch, and runs off the page's process
+  (`start_async/3`); a code's call is watched by the program's login,
+  which ends when the window closes or the page goes.
+
+  The page that shows it holds which program is open and what it knows
+  of it (`facts`: whether its row stands, its account as the page's own
+  ask or a finished sign-in answered, the version and plan its program
+  last named, its last check) and does what is the page's own, each on a
+  message from the window: making the program's row, which the person
+  confirms in the page's system layer (`{:set_up, :create, name}`,
+  answered by `send_update/3` with `created` or `refused`); opening the
+  program's own terminal (`{:set_up, :terminal, name}`), drawn here from
+  the page's `terminal`; asking the program again once a step moved it
+  (`{:set_up, :moved, name}`); a finished sign-in (`{:set_up, :signed_in,
+  name}`); and closing (`{:set_up, :close}`). Closing early decides
+  nothing: the page's row shows the next step as its button.
+
+  The sign-in's page and code are the person's alone: the page is drawn
+  only as the escaped address of a link the person opens, its host shown
+  apart from it with control and direction characters taken out; a device
+  code only in its own labelled box. Neither is put in a URL, a flash, an
+  event's value, the page title or anything the page keeps, and both leave
+  the window's assigns once the sign-in ends, whichever way. The pasted
+  code is the form's `code` field, a parameter every log redacts
+  (`Prima.Sanitizer`), and is never kept: one call per paste, its button
+  held while it waits, and none repeated after a time-out.
+  """
+
+  use PrismWeb, :live_component
+
+  alias Phoenix.LiveView.JS
+  alias PrismWeb.TerminalComponent
+
+  # A step's state: nil before it ran, `:running`, `{:done, detail}` or
+  # `{:refused, sentence}`. The sign-in also stands `{:waiting, page}`
+  # while its login waits on the person, `page` the link, its host, the
+  # way and a device code, and `:finishing` while its code's call runs.
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:program, nil)
+     |> assign(:facts, %{})
+     |> assign(:terminal, nil)
+     |> fresh()}
+  end
+
+  defp fresh(socket) do
+    socket
+    |> assign(:shown, :steps)
+    |> assign(:install, nil)
+    |> assign(:sign_in, nil)
+    |> assign(:finishing, false)
+    |> assign(:check, nil)
+  end
+
+  @impl true
+  # The page made the row the window asked for: the install goes on.
+  def update(%{created: name}, %{assigns: %{program: %{name: name}}} = socket) do
+    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, install(&1)})
+    {:ok, socket}
+  end
+
+  def update(%{created: _other}, socket), do: {:ok, socket}
+
+  def update(%{refused: {:install, sentence}}, socket),
+    do: {:ok, assign(socket, :install, {:refused, sentence})}
+
+  # The row's add waits on the person's confirmation: Install may be
+  # pressed again, since a confirmation put away is not reported.
+  def update(%{asked: name}, %{assigns: %{program: %{name: name}}} = socket),
+    do: {:ok, assign(socket, :install, :asked)}
+
+  def update(%{asked: _other}, socket), do: {:ok, socket}
+
+  # Another program, or none: what the last one was doing goes with it,
+  # its login among it (`cancel_async/2` ends the call it watches). The
+  # row's Sign in opens the window on its sign-in, started.
+  def update(%{program: program} = assigns, socket) do
+    opened? = name(program) != name(socket.assigns.program)
+    socket = if opened?, do: socket |> cancel_all() |> fresh(), else: socket
+    socket = assign(socket, Map.delete(assigns, :start))
+
+    if opened? and program != nil and assigns[:start] == :sign_in do
+      {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, sign_in(&1)})
+      {:ok, socket}
+    else
+      {:ok, socket}
+    end
+  end
+
+  def update(assigns, socket), do: {:ok, assign(socket, assigns)}
+
+  defp name(%{name: name}), do: name
+  defp name(_none), do: nil
+
+  defp cancel_all(socket) do
+    Enum.reduce([:install, :sign_in, :code, :check], socket, &cancel_async(&2, &1))
+  end
+
+  @impl true
+  def handle_event("install", _params, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      if socket.assigns.facts[:row] == :program_missing do
+        send(self(), {:set_up, :create, socket.assigns.program.name})
+        {:noreply, assign(socket, :install, :running)}
+      else
+        {:noreply, install(socket)}
+      end
+    end)
+  end
+
+  def handle_event("sign_in", _params, socket),
+    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, sign_in(&1)})
+
+  # One call per paste: a code pressed while one waits is not sent.
+  def handle_event(
+        "finish",
+        params,
+        %{assigns: %{sign_in: {:waiting, page}, finishing: false}} = socket
+      ) do
+    code =
+      case params["code"] do
+        code when is_binary(code) -> String.trim(code)
+        _none -> ""
+      end
+
+    if page.way == "link_code" and code == "" do
+      {:noreply, socket}
+    else
+      CyfrWeb.ContextGuard.guard(
+        socket,
+        &{:noreply, finish(&1, if(page.way == "link_code", do: code))}
+      )
+    end
+  end
+
+  def handle_event("finish", _params, socket), do: {:noreply, socket}
+
+  def handle_event("check", _params, socket),
+    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, check(&1)})
+
+  def handle_event("own_terminal", _params, socket) do
+    send(self(), {:set_up, :terminal, socket.assigns.program.name})
+
+    {:noreply,
+     socket
+     |> cancel_async(:code)
+     |> assign(sign_in: nil, finishing: false, shown: :terminal)}
+  end
+
+  def handle_event("steps", _params, socket) do
+    send(self(), {:set_up, :detach})
+    {:noreply, assign(socket, :shown, :steps)}
+  end
+
+  def handle_event("close", _params, socket) do
+    send(self(), {:set_up, :close})
+    {:noreply, socket |> cancel_all() |> fresh()}
+  end
+
+  # ————— the steps —————
+
+  defp install(socket) do
+    %{context: ctx, program: %{name: name}} = socket.assigns
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+
+    socket
+    |> assign(:install, :running)
+    |> start_async(:install, fn ->
+      {tag,
+       with {:ok, args} <- shown(ctx, name) do
+         PrismWeb.Ops.run_to_end(ctx.instance, fn ->
+           PrismWeb.Ops.call_tool(ctx, "mcp_servers/upgrade", args)
+         end)
+       end}
+    end)
+  end
+
+  defp sign_in(socket) do
+    %{context: ctx, program: %{name: name}} = socket.assigns
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+
+    socket
+    |> cancel_async(:code)
+    |> assign(sign_in: :running, finishing: false)
+    |> start_async(:sign_in, fn ->
+      {tag,
+       with {:ok, args} <- shown(ctx, name) do
+         PrismWeb.Ops.call_tool(ctx, "mcp_servers/sign_in", args)
+       end}
+    end)
+  end
+
+  # The call that hands the login its code, or none for a login that
+  # learns of the sign-in itself, is watched by the login: it ends when the
+  # window cancels it or the page goes.
+  defp finish(socket, code) do
+    %{context: ctx, program: %{name: name}} = socket.assigns
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+
+    socket
+    |> assign(:finishing, true)
+    |> start_async(:code, fn ->
+      {tag,
+       with {:ok, args} <- shown(ctx, name) do
+         # A login that takes no code is sent none: the field is a string.
+         args = if code, do: Map.put(args, "code", code), else: args
+         PrismWeb.Ops.call_tool(ctx, "mcp_servers/sign_in_code", args)
+       end}
+    end)
+  end
+
+  defp check(socket) do
+    %{context: ctx, program: %{name: name}} = socket.assigns
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+
+    socket
+    |> assign(:check, :running)
+    |> start_async(:check, fn ->
+      {tag, PrismWeb.Ops.call_tool(ctx, "mcp_servers/test", %{"name" => name})}
+    end)
+  end
+
+  # The program's row as it stands now, by the id and epoch every step
+  # names it with; a row that does not stand is said as a step's refusal.
+  defp shown(ctx, name) do
+    case PrismWeb.Ops.call_tool(ctx, "mcp_servers/list", %{}) do
+      {:ok, %{servers: servers}} ->
+        case Enum.find(servers, &(&1[:name] == name)) do
+          %{id: id, epoch: epoch} -> {:ok, %{"name" => name, "id" => id, "epoch" => epoch}}
+          nil -> {:error, {:not_found, "#{name} is not on this CYFR yet: install it first."}}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Each answer is taken in the focus its step was started in, or dropped.
+  @impl true
+  def handle_async(:install, {:ok, {tag, result}}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, installed(&1, result)})
+
+  def handle_async(:sign_in, {:ok, {tag, result}}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
+
+  def handle_async(:code, {:ok, {tag, result}}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, coded(&1, result)})
+
+  def handle_async(:check, {:ok, {tag, result}}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, answered(&1, result)})
+
+  # A call cancelled answered nothing: what cancelled it set the window
+  # as it goes on (a new sign-in, its own terminal, a close).
+  def handle_async(_step, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  defp installed(socket, {:ok, %{after: version}}) do
+    moved(socket)
+    socket = assign(socket, :install, {:done, version})
+
+    # A program that needs no sign-in is checked as soon as it is there.
+    if socket.assigns.program.sign_in == :optional, do: check(socket), else: socket
+  end
+
+  defp installed(socket, {:error, reason}),
+    do: assign(socket, :install, {:refused, error_message(reason)})
+
+  defp signing_in(socket, {:ok, %{way: way, auth_link: link} = named}) do
+    case drawn(link) do
+      {:ok, host} ->
+        page = %{way: way, link: link, host: host, code: plain(named[:code])}
+        socket = assign(socket, :sign_in, {:waiting, page})
+
+        # A login that learns of the sign-in itself is waited on at once,
+        # its page shown while it waits.
+        if way == "link_code", do: socket, else: finish(socket, nil)
+
+      :error ->
+        assign(socket, :sign_in, {:refused, "The sign-in named a page CYFR does not open."})
+    end
+  end
+
+  defp signing_in(socket, {:error, reason}),
+    do: assign(socket, :sign_in, {:refused, error_message(reason)})
+
+  # Ready is the account's answer alone; the plan is its label.
+  defp coded(socket, {:ok, %{account: :signed_in} = signed}) do
+    send(self(), {:set_up, :signed_in, socket.assigns.program.name})
+    moved(socket)
+    socket |> assign(sign_in: {:done, signed[:plan]}, finishing: false) |> check()
+  end
+
+  defp coded(socket, {:ok, _no_account}),
+    do: ended(socket, "Its own account answer does not say it signed in.")
+
+  defp coded(socket, {:error, reason}), do: ended(socket, error_message(reason))
+
+  defp answered(socket, {:ok, %{status: "ready"}}) do
+    moved(socket)
+    assign(socket, :check, {:done, DateTime.utc_now()})
+  end
+
+  defp answered(socket, {:ok, %{error: sentence}}) when is_binary(sentence) do
+    moved(socket)
+    assign(socket, :check, {:refused, sentence})
+  end
+
+  defp answered(socket, {:error, reason}),
+    do: assign(socket, :check, {:refused, error_message(reason)})
+
+  # A sign-in that ended is said, and its page and code leave the window.
+  defp ended(socket, sentence),
+    do: assign(socket, sign_in: {:refused, sentence}, finishing: false)
+
+  defp moved(socket), do: send(self(), {:set_up, :moved, socket.assigns.program.name})
+
+  # A page drawn only as an https link with a host, the host shown with
+  # no control or direction character in it.
+  defp drawn(link) when is_binary(link) do
+    case URI.parse(link) do
+      %URI{scheme: "https", host: host} when is_binary(host) and host != "" ->
+        {:ok, plain(host)}
+
+      _not_drawn ->
+        :error
+    end
+  end
+
+  defp drawn(_none), do: :error
+
+  # Drawn text without control or format characters, a right-to-left
+  # override among them.
+  defp plain(text) when is_binary(text), do: String.replace(text, ~r/[\p{Cc}\p{Cf}]/u, "")
+  defp plain(_none), do: nil
+
+  # ————— what each step reads —————
+
+  # The install is done once the program answered here, or this window's
+  # install did.
+  defp installed?(%{install: {:done, _version}}), do: true
+  defp installed?(%{facts: facts}), do: facts[:installed] == true
+
+  defp version(%{install: {:done, version}}), do: version
+  defp version(%{facts: facts}), do: facts[:version]
+
+  defp signed_in?(%{sign_in: {:done, _plan}}), do: true
+  defp signed_in?(%{facts: facts}), do: facts[:account] == :signed_in
+
+  defp plan(%{sign_in: {:done, plan}}) when is_binary(plan), do: plan
+  defp plan(%{facts: facts}), do: facts[:plan]
+
+  defp checked(%{check: {:done, at}}), do: {:ready, at}
+  defp checked(%{check: {:refused, sentence}}), do: {:refused, sentence}
+
+  defp checked(%{facts: %{checked: %{at: at, ready: ready}}}),
+    do: if(ready, do: {:ready, at}, else: {:answered_not, at})
+
+  defp checked(_unchecked), do: nil
+
+  # ————— render —————
+
+  @impl true
+  def render(%{program: nil} = assigns), do: ~H"<div id={@id}></div>"
+
+  def render(assigns) do
+    program_name = assigns.program.name
+
+    assigns =
+      assigns
+      |> assign(:installed?, installed?(assigns))
+      |> assign(:version, version(assigns))
+      |> assign(:signed_in?, signed_in?(assigns))
+      |> assign(:plan, plan(assigns))
+      |> assign(:checked, checked(assigns))
+      |> assign(:optional?, assigns.program.sign_in == :optional)
+      |> assign(
+        :own_terminal,
+        match?(%{panel: "set-up", name: ^program_name}, assigns.terminal)
+      )
+
+    ~H"""
+    <div id={@id}>
+      <.modal
+        id={@id <> "-window"}
+        show
+        size="wide"
+        on_cancel={JS.push("close", target: @myself)}
+      >
+        <div :if={@shown == :steps} class="flex flex-col min-h-0" data-test="set-up">
+          <div class="flex items-start justify-between gap-3 border-b border-gray-800 px-5 py-4">
+            <div>
+              <h3 class="text-base font-medium text-gray-100">Set up {@program.title}</h3>
+              <p class="mt-1 text-xs text-gray-400">
+                Three steps. You can close this and come back: the row keeps the next step as its button.
+              </p>
+            </div>
+            <button
+              type="button"
+              phx-click="close"
+              phx-target={@myself}
+              aria-label="Close"
+              class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+            >
+              ×
+            </button>
+          </div>
+
+          <div class="overflow-y-auto divide-y divide-gray-800">
+            <.step n={1} title="Install" done={@installed?} id="set-up-install">
+              <:state :if={@installed? and @version}>{@version}</:state>
+              <:state :if={@install == :running}>Installing…</:state>
+              <p :if={@installed?} class="text-xs text-gray-400">
+                Installed on your CYFR with its vendor's own installer, in a folder of its own.
+              </p>
+              <p :if={not @installed?} class="text-xs text-gray-400">
+                CYFR installs {@program.title} with its vendor's own installer, in a folder of its own.
+              </p>
+              <div :if={not @installed?} class="mt-2 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  phx-click="install"
+                  phx-target={@myself}
+                  disabled={@install == :running}
+                  data-test="set-up-install"
+                  class="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-white"
+                >
+                  {if @install == :running, do: "Installing…", else: "Install"}
+                </button>
+                <span :if={@install == :asked} class="text-xs text-gray-400" data-test="set-up-asked">
+                  Waiting for you to confirm it.
+                </span>
+                <.said :if={match?({:refused, _}, @install)} sentence={elem(@install, 1)} />
+              </div>
+            </.step>
+
+            <.step
+              :if={not @optional?}
+              n={2}
+              title="Sign in with your own plan"
+              done={@signed_in?}
+              ready={@installed?}
+              id="set-up-sign-in"
+            >
+              <:state :if={@signed_in?}>
+                Signed in{if @plan, do: " · " <> @plan}
+              </:state>
+              <:state :if={match?({:waiting, %{way: "link_code"}}, @sign_in)}>
+                Waiting for the code
+              </:state>
+              <:state :if={match?({:waiting, %{way: way}} when way != "link_code", @sign_in)}>
+                Waiting for the sign-in
+              </:state>
+              <p :if={not @signed_in?} class="text-xs text-gray-400">
+                You sign in on {@program.title}'s own page, so your password stays with them.{sign_in_words(
+                  @sign_in
+                )}
+              </p>
+              <div
+                :if={@installed? and not @signed_in?}
+                class="mt-2 flex flex-wrap items-center gap-3"
+              >
+                <%= case @sign_in do %>
+                  <% {:waiting, page} -> %>
+                    <.sign_in_page page={page} myself={@myself} finishing={@finishing} />
+                  <% state -> %>
+                    <button
+                      type="button"
+                      phx-click="sign_in"
+                      phx-target={@myself}
+                      disabled={state == :running}
+                      data-test="set-up-sign-in"
+                      class="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-white"
+                    >
+                      {if state == :running, do: "Opening the sign-in…", else: "Sign in"}
+                    </button>
+                    <.said :if={match?({:refused, _}, state)} sentence={elem(state, 1)} />
+                <% end %>
+              </div>
+            </.step>
+
+            <.step
+              :if={@optional?}
+              n={2}
+              title="Sign in"
+              done={@installed?}
+              ready={@installed?}
+              id="set-up-sign-in"
+            >
+              <:state :if={@installed?}>No sign-in needed</:state>
+              <p class="text-xs text-gray-400">
+                {@program.title}'s free models need no sign-in. To use a provider of your own, sign it in with Use its own terminal below.
+              </p>
+            </.step>
+
+            <.step
+              n={3}
+              title="Check that it answers"
+              done={match?({:ready, _}, @checked)}
+              ready={@installed? and (@signed_in? or @optional?)}
+              id="set-up-check"
+            >
+              <:state :if={@check == :running}>Checking…</:state>
+              <:state :if={match?({:ready, _}, @checked) and @check != :running}>
+                Answered <.ago at={elem(@checked, 1)} />
+              </:state>
+              <p class="text-xs text-gray-400">
+                CYFR sends {@program.title} one short message and waits for the reply.
+              </p>
+              <div
+                :if={@installed? and (@signed_in? or @optional?)}
+                class="mt-2 flex flex-wrap items-center gap-3"
+              >
+                <button
+                  type="button"
+                  phx-click="check"
+                  phx-target={@myself}
+                  disabled={@check == :running}
+                  data-test="set-up-check"
+                  class="rounded border border-gray-700 hover:bg-gray-800 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-gray-100"
+                >
+                  {if @checked, do: "Check again", else: "Check"}
+                </button>
+                <.said :if={match?({:refused, _}, @checked)} sentence={elem(@checked, 1)} />
+                <.said
+                  :if={match?({:answered_not, _}, @checked)}
+                  sentence="It did not answer the last check."
+                />
+              </div>
+            </.step>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-gray-800 px-5 py-3 text-xs">
+            <p class="text-gray-400">
+              Other ways:
+              <button
+                type="button"
+                phx-click="own_terminal"
+                phx-target={@myself}
+                disabled={not @installed?}
+                data-test="set-up-terminal"
+                class="text-indigo-300 hover:underline disabled:text-gray-500 disabled:no-underline"
+              >
+                Use its own terminal
+              </button>
+              ·
+              <button
+                type="button"
+                phx-click={JS.push("close", target: @myself) |> JS.focus_first(to: "#aqua-keys")}
+                data-test="set-up-key"
+                class="text-indigo-300 hover:underline"
+              >
+                Use an API key instead
+              </button>
+            </p>
+            <button
+              type="button"
+              phx-click="close"
+              phx-target={@myself}
+              data-test="set-up-close"
+              class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1.5 font-medium text-gray-100"
+            >
+              {if match?({:ready, _}, @checked), do: "Done", else: "Close, finish later"}
+            </button>
+          </div>
+        </div>
+
+        <div :if={@shown == :terminal} class="flex flex-col min-h-0" data-test="set-up-own-terminal">
+          <div class="border-b border-gray-800 px-5 py-4">
+            <h3 class="text-base font-medium text-gray-100">
+              Sign in to {@program.title}, in its own terminal
+            </h3>
+            <p class="mt-1 text-xs text-gray-400">
+              The other way: {@program.title}'s own sign-in, running on your CYFR. Follow its steps with your plan.
+            </p>
+          </div>
+          <div class="px-5 py-4">
+            <TerminalComponent.frame :if={@own_terminal} terminal={@terminal} />
+            <p :if={not @own_terminal} class="text-xs text-gray-400" data-test="set-up-opening">
+              {@facts[:terminal_refused] || "Opening its terminal…"}
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-gray-800 px-5 py-3 text-xs">
+            <span
+              class={if @signed_in?, do: "text-emerald-400", else: "text-amber-300"}
+              data-test="set-up-terminal-state"
+            >
+              {if @signed_in?, do: "Signed in", else: "Not signed in yet"}
+            </span>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                phx-click="steps"
+                phx-target={@myself}
+                class="text-gray-300 hover:underline"
+              >
+                Back to the steps
+              </button>
+              <button
+                type="button"
+                phx-click="close"
+                phx-target={@myself}
+                class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1.5 font-medium text-gray-100"
+              >
+                Close, sign in later
+              </button>
+            </div>
+          </div>
+        </div>
+      </.modal>
+    </div>
+    """
+  end
+
+  # What the sign-in asks of the person once its page is named.
+  defp sign_in_words({:waiting, %{way: "link_code"}}), do: " It shows a code: paste it here."
+  defp sign_in_words({:waiting, %{way: "device_code"}}), do: " Enter the code below on it."
+  defp sign_in_words({:waiting, _link}), do: " Sign in there; CYFR waits for it."
+  defp sign_in_words(_not_yet), do: nil
+
+  attr :n, :integer, required: true
+  attr :title, :string, required: true
+  attr :done, :boolean, default: false
+  attr :ready, :boolean, default: true
+  attr :id, :string, required: true
+  slot :state
+  slot :inner_block, required: true
+
+  defp step(assigns) do
+    ~H"""
+    <section id={@id} data-done={to_string(@done)} class="flex gap-4 px-5 py-4">
+      <span class={[
+        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+        cond do
+          @done -> "bg-emerald-800 text-emerald-100"
+          @ready -> "bg-indigo-600 text-white"
+          true -> "bg-gray-800 text-gray-400"
+        end
+      ]}>
+        {if @done, do: "✓", else: @n}
+      </span>
+      <div class={["min-w-0 flex-1", not @ready && not @done && "opacity-60"]}>
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+          <h4 class="text-sm font-medium text-gray-100">{@title}</h4>
+          <span :for={state <- @state} class="text-xs text-gray-400" data-test="set-up-state">
+            {render_slot(state)}
+          </span>
+        </div>
+        {render_slot(@inner_block)}
+      </div>
+    </section>
+    """
+  end
+
+  attr :page, :map, required: true
+  attr :myself, :any, required: true
+  attr :finishing, :boolean, required: true
+
+  # The page as a link the person opens, its host apart from it; a device
+  # code in its own box; the paste field, named code.
+  defp sign_in_page(assigns) do
+    ~H"""
+    <div class="w-full space-y-3">
+      <div :if={@page.code} class="inline-flex flex-col gap-1" data-test="set-up-device-code">
+        <span id="set-up-device-code-label" class="text-[11px] uppercase tracking-wider text-gray-500">
+          Your code
+        </span>
+        <code
+          aria-labelledby="set-up-device-code-label"
+          class="rounded border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-base tracking-widest text-gray-100"
+        >
+          {@page.code}
+        </code>
+      </div>
+      <form
+        :if={@page.way == "link_code"}
+        id="set-up-code"
+        phx-submit="finish"
+        phx-target={@myself}
+        phx-auto-recover="ignore"
+        class="flex flex-wrap items-center gap-3"
+      >
+        <a
+          href={@page.link}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-test="set-up-open"
+          class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white"
+        >
+          Open {@page.host}
+        </a>
+        <input
+          type="text"
+          name="code"
+          aria-label="The code"
+          placeholder="Paste the code"
+          autocomplete="off"
+          spellcheck="false"
+          class="min-w-0 flex-1 rounded bg-gray-950 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:border-indigo-500 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={@finishing}
+          phx-disable-with="Finishing…"
+          data-test="set-up-finish"
+          class="rounded border border-gray-700 hover:bg-gray-800 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-gray-100"
+        >
+          Finish
+        </button>
+      </form>
+      <div :if={@page.way != "link_code"} class="flex flex-wrap items-center gap-3">
+        <a
+          href={@page.link}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-test="set-up-open"
+          class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white"
+        >
+          Open {@page.host}
+        </a>
+        <span class="text-xs text-gray-400" data-test="set-up-waiting">
+          This window goes on once you are signed in there.
+        </span>
+      </div>
+    </div>
+    """
+  end
+
+  attr :sentence, :string, required: true
+
+  defp said(assigns) do
+    ~H"""
+    <span role="status" class="text-xs text-amber-300" data-test="set-up-said">{@sentence}</span>
+    """
+  end
+end

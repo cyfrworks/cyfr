@@ -44,7 +44,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   @components ~w(
     AquaLive.AgentsComponent AquaLive.NotesComponent AquaLive.RestoreComponent
     AquaLive.ScrollsComponent ConsentSheetComponent ReportComponent
-    CommandPaletteLiveComponent SystemLayer CanvasLive GrantsComponent
+    CommandPaletteLiveComponent SystemLayer CanvasLive GrantsComponent SetUpComponent
   )
 
   # The tasks started from the console, by file, and each answer they send
@@ -104,15 +104,27 @@ defmodule CyfrWeb.ContextGuardRosterTest do
          {"live/aqua_live/agents_component.ex", :offerings},
          {"live/aqua_live/agents_component.ex", :judgement}
        ]},
-    # A brain's one `models` call after its grant, and the one task out at
-    # a time, which is a program's listing a press asked for or a Sign in's
-    # start of its program, answered to the page.
+    # A brain's one `models` call after its grant, the one task out at a
+    # time, which is a program's listing a press asked for or the start of
+    # the terminal Set up asked for, and Check again's checks, answered to
+    # the page.
     "live/aqua_live.ex" =>
-      {2,
+      {3,
        [
          {"live/aqua_live.ex", :setup_answer},
          {"live/aqua_live.ex", :program_listing},
-         {"live/aqua_live.ex", :sign_in_terminal}
+         {"live/aqua_live.ex", :set_up_terminal},
+         {"live/aqua_live.ex", :check_all}
+       ]},
+    # Set up's steps: a program's install, its sign-in, the code that
+    # finishes it, and its check, each answered to the window.
+    "live/components/set_up_component.ex" =>
+      {4,
+       [
+         {"live/components/set_up_component.ex", :install},
+         {"live/components/set_up_component.ex", :sign_in},
+         {"live/components/set_up_component.ex", :code},
+         {"live/components/set_up_component.ex", :check}
        ]},
     # The system layer's listener on `prompt.changes`, whose facts
     # the layer takes in the focus it was opened for.
