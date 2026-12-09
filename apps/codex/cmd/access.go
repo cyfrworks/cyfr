@@ -1024,7 +1024,9 @@ func browserClose(ctx context.Context, out io.Writer, addresses bool) func(stack
 					fmt.Fprintln(out, upThenSetup(hyperlink(out, setup)))
 				}
 			case c.read == setUpNone:
-				if next := setupNext(out, p.New, p.NewWords, true); next != "" {
+				// Over SSH the private address opens nothing where the
+				// person sits, as cyfr up's ending leaves it out.
+				if next := setupNext(out, p.New, p.NewWords, !machine.remote()); next != "" {
 					fmt.Fprintln(out, next)
 				}
 			}

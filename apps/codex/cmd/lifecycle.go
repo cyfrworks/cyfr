@@ -1537,7 +1537,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink, pu
 		if token != "" && err == nil {
 			// The link's own sentence is the second step.
 			fmt.Fprintln(out, "Next: make yourself its first person")
-			fmt.Fprintln(out, "  1. On your own computer, open the CYFR app (cyfr.run)")
+			fmt.Fprintln(out, "  1. On your own computer, get the CYFR app from cyfr.run")
 			fmt.Fprint(out, "  2. ")
 		}
 		sayLink(out, l, err, token)

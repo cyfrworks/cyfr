@@ -1042,8 +1042,10 @@ func TestNoOpenIsAnAccessFlag(t *testing.T) {
 // On a running CYFR, cyfr's log since its start decides the list: the
 // boot's not-set-up line with no set-up line after it leaves the list out,
 // and after the change the setup link at the new address is the next
-// step; a set-up line after it, or neither line, keeps the list and says
-// nothing after the change, as a log that cannot be read does.
+// step, except at the private address over SSH, where it opens nothing
+// where the person sits; a set-up line after it, or neither line, keeps
+// the list and says nothing after the change, as a log that cannot be
+// read does.
 func TestAccessReadsWhetherAnyoneIsSetUpFromTheLog(t *testing.T) {
 	const startedAt = "2026-10-28T00:01:02.123456789Z"
 	const notSetUp = "[Cyfr] Not set up: no one is set up on this CYFR yet.\n"
@@ -1054,12 +1056,14 @@ func TestAccessReadsWhetherAnyoneIsSetUpFromTheLog(t *testing.T) {
 	done := "Done. CYFR is reached from this computer at " + testPrivate + ".\n" + "CYFR's address on this computer: " + testPrivate + "\n"
 	for _, c := range []struct {
 		name, log, exit, setup, want string
+		remote                       bool
 	}{
-		{"no one set up", "booting\n" + notSetUp, "0", token, lead + done + "Open " + testPrivate + "/setup#" + token + " to set up its first person.\n"},
-		{"no one set up and no setup token", "booting\n" + notSetUp, "0", "", lead + done},
-		{"set up since the boot", notSetUp + setUp, "0", token, lead + list + done},
-		{"set up at the boot", "booting\n", "0", token, lead + list + done},
-		{"a log unread", notSetUp, "1", token, lead + list + done},
+		{"no one set up", "booting\n" + notSetUp, "0", token, lead + done + "Open " + testPrivate + "/setup#" + token + " to set up its first person.\n", false},
+		{"no one set up, over SSH", "booting\n" + notSetUp, "0", token, lead + done, true},
+		{"no one set up and no setup token", "booting\n" + notSetUp, "0", "", lead + done, false},
+		{"set up since the boot", notSetUp + setUp, "0", token, lead + list + done, false},
+		{"set up at the boot", "booting\n", "0", token, lead + list + done, false},
+		{"a log unread", notSetUp, "1", token, lead + list + done, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -1074,6 +1078,9 @@ func TestAccessReadsWhetherAnyoneIsSetUpFromTheLog(t *testing.T) {
 			s.answer("logs.out", c.log)
 			s.answer("logs.exit", c.exit)
 			stubLauncher(t, true, nil)
+			saved := machine.remote
+			t.Cleanup(func() { machine.remote = saved })
+			machine.remote = func() bool { return c.remote }
 			var out bytes.Buffer
 			if err := runAccess(context.Background(), access.BrowserNone, accessOptions{}, true, &out); err != nil {
 				t.Fatalf("cyfr access browser none: %v\n%s", err, out.String())

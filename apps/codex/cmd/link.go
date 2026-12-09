@@ -493,9 +493,9 @@ func sayLink(out io.Writer, l link.Link, err error, token string) {
 // setup token of a CYFR no one is set up on, its setup link; otherwise
 // the link. Connect takes either.
 func linkShown(l link.Link, token string, code bool) (line, text string) {
-	line = "Press Connect, then paste the link:"
+	line = "In the CYFR app, press Connect, then paste the link:"
 	if code {
-		line = "Press Connect, then scan this code or paste the link:"
+		line = "In the CYFR app, press Connect, then scan this code or paste the link:"
 	}
 	if token != "" {
 		l.Role, l.Secret = link.Setup, token

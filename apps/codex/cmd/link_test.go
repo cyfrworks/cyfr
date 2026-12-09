@@ -63,7 +63,7 @@ func linkSaid(t *testing.T, line, text string) string {
 }
 
 const (
-	linkLine       = "Press Connect, then scan this code or paste the link:"
+	linkLine       = "In the CYFR app, press Connect, then scan this code or paste the link:"
 	linkSetupToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	linkSecret     = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 	notSetUp       = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
@@ -126,7 +126,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 	if parsed, err := link.ParseLink(setupText); err != nil || parsed.Role != link.Setup || parsed.Secret != linkSetupToken {
 		t.Fatalf("the setup link %q reads as %+v (%v)", setupText, parsed, err)
 	}
-	want := "CYFR is running.\n\nNext: make yourself its first person\n  1. On your own computer, open the CYFR app (cyfr.run)\n  2. " +
+	want := "CYFR is running.\n\nNext: make yourself its first person\n  1. On your own computer, get the CYFR app from cyfr.run\n  2. " +
 		linkSaid(t, linkLine, setupText) +
 		"\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" +
 		"Open https://cyfr.example.com/setup#" + linkSetupToken + " to set up its first person.\n" +

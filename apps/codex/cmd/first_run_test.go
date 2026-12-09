@@ -604,7 +604,7 @@ func TestTheFirstRunEndsOnTheWaysIn(t *testing.T) {
 				l.Role, l.Secret = link.Setup, setupTokenOf(t)
 				want := "CYFR is running.\n" +
 					"\nNext: make yourself its first person\n" +
-					"  1. On your own computer, open the CYFR app (cyfr.run)\n" +
+					"  1. On your own computer, get the CYFR app from cyfr.run\n" +
 					"  2. " + linkSaid(t, linkLine, l.String())
 				if !remote {
 					want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
