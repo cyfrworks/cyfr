@@ -219,6 +219,35 @@ test("no page is granted a device, a capture or a credential", () => {
   assert.equal(grants("clipboard-sanitized-write"), true)
 })
 
+// The chooser's code reader reads a CYFR's code with the camera: the one
+// grant of a device, to the top frame of the document main loaded at the
+// chooser's address, for video alone.
+test("the camera goes to the chooser's code reader alone, for video alone", () => {
+  const reader = {chooser: true, top: true, url: LOOPBACK + "/bootstrap/", media: ["video"]}
+  assert.equal(grants("media", reader), true)
+  assert.equal(grants("media", {...reader, url: LOOPBACK + "/bootstrap/#road=words&box=1"}), true, "whatever main's address says")
+  for (const [why, over] of [
+    ["the microphone", {media: ["audio"]}],
+    ["the camera with the microphone", {media: ["video", "audio"]}],
+    ["no kind named", {media: []}],
+    ["a kind the engine could not say", {media: [undefined]}],
+    ["a frame of it", {top: false}],
+    ["another document at the chooser's address, which made it its own within itself", {chooser: false}],
+    ["the device's pages, at the chooser's origin", {url: LOOPBACK + "/"}],
+    ["another of cyfr's addresses", {url: LOOPBACK + "/bootstrap/connect"}],
+    ["the rail", {url: LOOPBACK + "/rail/"}],
+    ["a CYFR's page", {url: "https://cyfr.example.com/bootstrap/"}],
+    ["another port of this computer", {url: "http://127.0.0.1:7341/bootstrap/"}],
+    ["no address", {url: ""}]
+  ]) {
+    assert.equal(grants("media", {...reader, ...over}), false, why)
+  }
+  assert.equal(grants("media"), false, "nothing known of the asker")
+  for (const p of ["display-capture", "geolocation", "notifications", "midi", "hid", "serial", "usb", "clipboard-read", "idle-detection"]) {
+    assert.equal(grants(p, reader), false, `${p} to the chooser`)
+  }
+})
+
 test("content documents deny both passkey calls and workers, keeping their own policies", () => {
   const got = documentHeaders("content", "mainFrame", {
     "permissions-policy": ["camera=(), publickey-credentials-get=(self)"],

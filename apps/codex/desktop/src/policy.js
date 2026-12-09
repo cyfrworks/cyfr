@@ -220,8 +220,23 @@ export function accountLoad(address, state, kind = null, now = Date.now()) {
   return "block"
 }
 
-/** Whether a page may be granted `permission`: never a device, a capture or a credential. */
-export function grants(permission) {
+/**
+ * Whether a page may be granted `permission`: never a device, a capture or
+ * a credential, but the camera to the chooser's code reader. `asker` is
+ * what main knows of the document that asks: `chooser`, whether it is the
+ * one main loaded at the chooser's address in the content's view, `top`,
+ * whether its top frame asks, `url`, the address it asks from, and
+ * `media`, the kinds of capture it asks for. The camera goes to that
+ * document's top frame at the chooser's own address, for video and
+ * nothing else; every other page is refused it, a CYFR's and the device's
+ * pages, which share the chooser's origin, among them.
+ */
+export function grants(permission, {chooser = false, top = false, url = "", media = []} = {}) {
+  if (permission === "media") {
+    const u = parse(url)
+    return chooser && top && !!u && u.origin === LOOPBACK && u.pathname === "/bootstrap/" && media.length > 0 &&
+      media.every((kind) => kind === "video")
+  }
   return permission === "clipboard-sanitized-write" || permission === "fullscreen"
 }
 

@@ -123,7 +123,7 @@ account's passkey on Chromium's virtual authenticator (CDP through its
 gives the app's engine a fake camera and microphone, so a page the app let
 have them would get them. Each row is a claim about the running app and
 fails when the behaviour it names is broken; the proof stops at the first
-that fails. The proof has 29 rows over three launches of the app (`run.sh`): `connect`, then
+that fails. The proof has 31 rows over three launches of the app (`run.sh`): `connect`, then
 `remembered` and `changed` on what that left on this computer.
 
 | Row | What holds | What the row observes |
@@ -132,6 +132,8 @@ that fails. The proof has 29 rows over three launches of the app (`run.sh`): `co
 | `account`, `setup` | the person's account made at `dir.test` with the passkey, and `x.test` set up with it, on the second client | the account pages and the CYFR answering |
 | `media_control` | this run's camera and microphone are there to grant | the second client, which grants them, gets both |
 | `chooser` | the app opens at Connect to a CYFR, with nothing to tell and, on this road, no passkey and no other CYFR to go to | the chooser's page |
+| `code_reader` | a picture of a CYFR's code (`tests/fixtures/link_code.json`) dropped on Connect puts its link in the field and connects nothing; a picture with no code is refused beside the reader | the chooser's field, its reader's sentence and its requests |
+| `camera` | Use the camera gets this run's camera, video alone, at Connect, and the microphone is refused to it; once Connect is left for the question below, the camera's tracks end | the chooser's preview and its tracks |
 | `custom_directory` | an account service other than cyfr.run is shown whole and asked about | the chooser's question |
 | `decline` | Cancel says nothing was sent, and nothing of the app reaches the account service until it is approved; the next Connect asks again | the front of `dir.test`, from before the first question to the approval |
 | `device_pages` | once approved, the device's pages | the device's pages |
@@ -180,7 +182,7 @@ up withheld, which the scrub cuts wherever it stands and counts.
 
 ## `media/`: camera and microphone
 
-The shipped app refuses both, and Prism draws no control that captures.
+The shipped app refuses both to a CYFR's pages, and Prism draws no control that captures.
 The composer's hook holds the capture all the same (`cyfr:capture`,
 `apps/cyfr/assets/js/hooks/aqua_chat.js`), and this proof drives it with
 the engine's fake devices and no automatic grant. The grant is the proof
@@ -196,7 +198,7 @@ show (`apps/cyfr/test/aqua/crew_test.exs`).
 
 | Row | What holds | What the row observes |
 |---|---|---|
-| `grant_chooser` | the chooser, in the content window while it is pinned, is refused | each request's `NotAllowedError` |
+| `grant_chooser` | the chooser, in the content window while it is pinned, has only the app's own grant to Connect: the camera, and no microphone | the microphone's `NotAllowedError`; the camera's stream |
 | `media_shipped` | with nothing granted, Prism's page and the composer's own capture are refused both devices, and no file is made | each request's `NotAllowedError`; the empty draft |
 | `no_control` | Prism draws no control that captures | the composer's controls, exactly; no control on the page naming a camera, a microphone or a recording |
 | `media_granted` | granted by the entry, the CYFR's top page in the content window gets both | each request's answer |

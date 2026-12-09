@@ -673,6 +673,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr_web/ingress_test.exs", ~w(names)},
       {"apps/cyfr/test/cyfr_web/plugs/mcp_origin_test.exs", ~w(names)}
     ],
+    "link_code.json" => [
+      {"apps/codex/desktop/test/chooser.test.mjs", ~w(link codes)},
+      {"apps/codex/internal/setup/qr_test.go", ~w(link codes)},
+      {"tests/desktop-proof/connect/proof.js", ~w(link codes)}
+    ],
     "locus_backends.json" => [
       {"apps/cyfr/test/opus/programs/definition_test.exs",
        ~w(reserved_env_prefixes literal_env_names)},

@@ -394,8 +394,8 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
       callback({responseHeaders: documentHeaders(kind, details.resourceType, details.responseHeaders ?? {},
         {pageGone: !page || page.isDestroyed()})})
     })
-    ses.setPermissionRequestHandler((_wc, permission, callback) => callback(grants(permission)))
-    ses.setPermissionCheckHandler((_wc, permission) => grants(permission))
+    ses.setPermissionRequestHandler((wc, permission, callback, details) => callback(grants(permission, permissionAsker(wc, details, details?.mediaTypes))))
+    ses.setPermissionCheckHandler((wc, permission, _origin, details) => grants(permission, permissionAsker(wc, details, [details?.mediaType])))
     ses.setDevicePermissionHandler(() => false)
     ses.setDisplayMediaRequestHandler((_request, callback) => callback({}))
   }
@@ -455,6 +455,10 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   }
   // The content's views whose document is the chooser's (openContent).
   const choosers = new WeakSet()
+  // A permission's asker as policy.js grants reads it: whether the asking
+  // document is the chooser's, its frame the top one, and what it asks.
+  const permissionAsker = (wc, details, media) => ({chooser: !!wc && choosers.has(wc), top: details?.isMainFrame === true,
+    url: details?.requestingUrl ?? "", media: media ?? []})
 
   // The app's one window: the rail at its left and the content beside it,
   // both laid out again as it is resized, the on-screen keyboard's too.
