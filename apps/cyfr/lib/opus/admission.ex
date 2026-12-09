@@ -351,7 +351,8 @@ defmodule Opus.Admission do
   `:parent_execution_id`, `:child_key` (the key the parent's runner minted
   for this child, which the row carries), `:root_execution_id`,
   `:profile_id`, `:retention_class`, `:retained_input`, `:schedule_id`,
-  `:turn_id` (the turn of Aqua's a root runs for, which its row names),
+  `:turn_id` (the turn of Aqua's a root runs for, which its row names)
+  and `:read_threads` (that turn's, which the root is seeded with),
   `:caller` (the tincture or webhook a root records as its caller, which
   only its ingress hands in: `Opus.Record.new/4`), `:activation_stamp`,
   `:activation_digest`, `:dep_ref`, `:need`, `:client_ip`, the barriers
@@ -587,9 +588,11 @@ defmodule Opus.Admission do
         # own, so it records none.
         profile_id: opts[:profile_id],
         schedule_id: opts[:schedule_id],
-        # A root a turn started names its turn; a child is given its
-        # parent's where it is admitted (`Arca.Execution.admit/3`).
-        turn_id: if(is_nil(opts[:parent_execution_id]), do: opts[:turn_id])
+        # A root a turn started names its turn and is seeded with the
+        # turn's read threads; a child is given its parent's where it is
+        # admitted (`Arca.Execution.admit/3`).
+        turn_id: if(is_nil(opts[:parent_execution_id]), do: opts[:turn_id]),
+        read_threads: opts[:read_threads]
       ]
       |> maybe_put(:execution_id, opts[:execution_id])
       |> maybe_put(:launch, opts[:launch])

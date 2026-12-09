@@ -177,6 +177,8 @@ defmodule Opus.Record do
   Options:
   - `:kind` - What the row is: `"reagent"`, the default.
   - `:turn_id` - The turn of Aqua's a root runs for.
+  - `:read_threads` - A turn's run's seed: the read threads its turn
+    holds, which only a root naming its turn takes.
   - `:function` - The function a reagent's run calls, its canonical name
     (`Prima.Call`); a reagent's row requires one and no other row has one.
   - `:execution_id` - The row's id, when its caller minted it.
@@ -186,11 +188,12 @@ defmodule Opus.Record do
   - `:root_execution_id` - The chain's root execution ID. A root stamps
     itself, so every row in a chain carries the same value.
 
-  A root's read threads are seeded from what admitted it, never from an
-  argument: a launch's stamp (`:launch`, `%{read_threads}`, which
-  `Opus.Admission` takes off the context Aqua stamps for a run its turn
-  starts) seeds the turn's read threads; any other root starts with none
-  until it reads. A child's are its parent's.
+  A root's read threads are seeded from what admitted it: a launch's stamp
+  (`:launch`, `%{read_threads}`, which `Opus.Admission` takes off the
+  context `Aqua.Launch` builds alone), or, for a run a turn starts, the
+  turn's read threads its host caller names with the turn
+  (`:read_threads` beside `:turn_id`, `Opus.run_root/5`); any other root
+  starts with none until it reads. A child's are its parent's.
 
   A root's caller (`Prima.Question.Caller`) is derived here, once, from
   what admitted it, and never from an argument a caller of the gate
@@ -201,9 +204,10 @@ defmodule Opus.Record do
   or webhook its ingress
   hands in (`:caller`, a `{:tincture, %{publisher, name}}` or
   `{:webhook, id}` alone, which `Opus.Tincture`, whose run's context is
-  the tincture's own, and the webhook controller pass); the agent a launch's
-  stamp names, for every run a turn starts; the schedule or feed it fired
-  for (`:schedule_id`); the
+  the tincture's own, and the webhook controller pass); Aqua, for a run
+  a turn starts (`:turn_id`), since toward CYFR the crew is one caller;
+  the agent a launch's stamp names; the schedule or feed it fired for
+  (`:schedule_id`); the
   key, or the paired device after its proof, on the context; or a
   person's own sign-in, on a page or the HTTP API. Where several apply
   the nearest wins (`Prima.Question.Caller.nearest/1`); none is
@@ -261,12 +265,13 @@ defmodule Opus.Record do
 
   # Every starter that applies, the nearest of them the caller, which
   # `admitted/4` keeps for a root alone. The agent's name comes from a
-  # launch's stamp, never from `:caller`, which names a tincture or a
-  # webhook alone.
+  # turn's run, which is Aqua's, or a launch's stamp, never from
+  # `:caller`, which names a tincture or a webhook alone.
   defp starter(%Context{} = ctx, opts) do
     Prima.Question.Caller.nearest([
       frame(ctx),
       handed_caller(Keyword.get(opts, :caller)),
+      turn_agent(Keyword.get(opts, :turn_id)),
       launch_agent(Keyword.get(opts, :launch)),
       named(:schedule, Keyword.get(opts, :schedule_id)),
       named(:key, ctx.api_key_id),
@@ -307,6 +312,9 @@ defmodule Opus.Record do
 
   defp tincture(_other), do: nil
 
+  defp turn_agent(turn_id) when text?(turn_id), do: named(:agent, Prima.AgentRef.soul_name())
+  defp turn_agent(_none), do: nil
+
   defp launch_agent(%{agent: name}), do: named(:agent, name)
   defp launch_agent(_none), do: nil
 
@@ -324,9 +332,10 @@ defmodule Opus.Record do
   defp named(_kind, _none), do: nil
 
   defp root_seed(opts) do
-    case Keyword.get(opts, :launch) do
-      %{read_threads: ids} when is_list(ids) -> ids
-      _no_launch -> []
+    case {Keyword.get(opts, :launch), Keyword.get(opts, :turn_id)} do
+      {%{read_threads: ids}, _turn} when is_list(ids) -> ids
+      {_no_launch, turn_id} when text?(turn_id) -> Keyword.get(opts, :read_threads, [])
+      _neither -> []
     end
   end
 

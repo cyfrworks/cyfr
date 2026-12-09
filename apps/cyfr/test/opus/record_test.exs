@@ -117,21 +117,25 @@ defmodule Opus.RecordTest do
       end
     end
 
-    test "a turn's run is a root, its agent's over the person who asked, naming its turn", %{
-      ctx: ctx
-    } do
-      # The turn's brain is a root of its own, stamped as a launch is.
+    test "a turn's run is a root, Aqua's over the person who asked, naming its turn and " <>
+           "seeded with its read threads",
+         %{ctx: ctx} do
+      # The turn's brain is a root of its own.
       brain =
         reagent_run(ctx,
           ref: "r:local.brain:1.0.0",
           function: @chat,
           turn_id: "turn_rec",
-          launch: %{read_threads: [], agent: "web", execution_id: Record.generate_id()}
+          read_threads: ["thr_rec"]
         )
 
+      assert brain.read_threads == ["thr_rec"]
       assert :ok = Record.write_started(ctx, brain)
       row = Arca.Repo.get!(Arca.Schemas.Execution, brain.id)
-      assert {row.caller, row.turn_id, row.parent_execution_id} == {"agent:web", "turn_rec", nil}
+      assert {row.caller, row.turn_id, row.parent_execution_id} == {"agent:aqua", "turn_rec", nil}
+
+      # A root naming no turn takes no read threads from its caller.
+      assert reagent_run(ctx, read_threads: ["thr_rec"]).read_threads == []
 
       # What it starts is its child, and reads its caller.
       child =
@@ -140,7 +144,7 @@ defmodule Opus.RecordTest do
       assert :ok = Record.write_started(ctx, child, grant: inherited!(ctx, brain.id))
       assert Arca.Repo.get!(Arca.Schemas.Execution, child.id).caller == nil
       assert {:ok, %Record{admitted: %{caller: nil}} = read} = Record.get(ctx, child.id)
-      assert Record.caller(read) == {:ok, {:agent, "web"}}
+      assert Record.caller(read) == {:ok, {:agent, "aqua"}}
     end
 
     test "a child records none, whatever its context, and reads its root's", %{ctx: ctx} do

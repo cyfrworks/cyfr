@@ -135,9 +135,9 @@ defmodule Opus do
   names the turn, which its row and every descendant's carry, and
   `:step` (`%{id, generation}`) the turn's step it is bound to in its
   own admission (`Arca.TurnStorage.bind_child!/4`), refused
-  `:step_superseded` when that step moved on. Its read threads and its
-  caller, the agent, come from the launch stamp its context carries
-  (`Sanctum.Context.stamp_launch/2`), as a launch's do.
+  `:step_superseded` when that step moved on; `:read_threads` are the
+  turn's, which the run is seeded with. Its caller is Aqua
+  (`Opus.Record.new/4`).
   Remaining options pass through to `Opus.Dispatch.run/4`.
   """
   @spec run_root(Context.t(), RootSelect.selector(), String.t(), map(), keyword()) ::

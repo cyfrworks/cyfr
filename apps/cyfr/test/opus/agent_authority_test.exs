@@ -193,19 +193,17 @@ defmodule Opus.AgentAuthorityTest do
   end
 
   # A turn's model call as Aqua makes it: a root on the brain's pinned
-  # grant, its context stamped as a launch's is (the run's id, the turn's
-  # read threads and Aqua's name), naming its turn. Answers the run's
-  # answer and its id.
+  # grant, naming its turn, seeded with the turn's read threads. Answers
+  # the run's answer and its id.
   defp turn_call(ctx, authority) do
     id = Prima.UUID7.execution_id()
 
-    stamped =
-      Sanctum.Context.stamp_launch(ctx, %{read_threads: [], execution_id: id, agent: "aqua"})
-
     answer =
-      Opus.run_root(stamped, {:id, authority.profile_id}, @openai, @describe,
+      Opus.run_root(ctx, {:id, authority.profile_id}, @openai, @describe,
         consent_id: authority.consent_id,
         turn_id: @turn,
+        execution_id: id,
+        read_threads: [],
         retention_class: "chat_step"
       )
 
