@@ -248,7 +248,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("toggle_add", %{"form" => form}, socket) when form in @forms do
     show =
       cond do
-        form == "add" and socket.assigns.show_add in @forms -> nil
+        form == "add" and socket.assigns.show_add in @forms and !socket.assigns.editing -> nil
         socket.assigns.show_add == form -> "add"
         true -> form
       end
@@ -1250,7 +1250,9 @@ defmodule PrismWeb.ProgramsLive do
       <.page_header title="Programs">
         <:actions>
           <.button phx-click="toggle_add" phx-value-form="add" data-test="add-a-program">
-            {if @show_add in ~w(add program config), do: "Close", else: "Add a program"}
+            {if @show_add in ~w(add program config) and !@editing,
+              do: "Close",
+              else: "Add a program"}
           </.button>
         </:actions>
       </.page_header>

@@ -1999,6 +1999,9 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "claude")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
+    # The edit opens in the row's Settings, and Add a program stays shut.
+    assert has_element?(view, ~s(button[data-test="add-a-program"]), "Add a program")
+
     # The person types the hosts again and saves; it reaches more than a
     # list that does not read, so it is asked.
     view
