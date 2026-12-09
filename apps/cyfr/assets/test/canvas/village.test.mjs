@@ -23,8 +23,10 @@ import {
   canvas,
   dismissCard,
   fold,
+  hueOf,
   labelWidth,
   layout,
+  memberLabel,
   openEdit,
   resynced,
   saveEdit,
@@ -172,7 +174,7 @@ describe("what stands", () => {
     assert.equal(view.unsent, "")
   })
 
-  test("a closed group is a hall holding its closed cards at any depth, an open card in it standing after it; each card counts by its own closed_at", () => {
+  test("a closed group is a hall holding its closed cards at any depth, its number counting them, an open card in it standing after it; each card counts by its own closed_at", () => {
     const own = {...OWN, revision: 300, at_work: [], open_more: 0, closed_more: 0}
     // A group finished today holding a task finished yesterday, a group
     // finished today, a card dropped today and a note still open.
@@ -182,9 +184,10 @@ describe("what stands", () => {
     const deep = card("h_deep", 304, {card_key: "C23", title: "Keep its last backup", mark: "dropped", stands: "dropped", inside: "h_in", closed_at: "2026-12-05T09:10:00Z"})
     const left = card("h_open", 305, {card_key: "C24", title: "Tell the readers", card_kind: "note", stands: "open", inside: "h_in"})
     const view = village(pictured([own, hall, old, inner, deep, left]), NOW)
-    assert.deepEqual(keyed(view), [["C20", "hall", "C20 · 4 inside"], ["C24", "board", "C24 · note"]])
+    assert.deepEqual(keyed(view), [["C20", "hall", "C20 · 3 inside"], ["C24", "board", "C24 · note"]])
     const built = thingOf(view, "C20")
     assert.deepEqual(built.inside.map((c) => [c.key, c.stands, c.closedToday]), [["C21", "done", false], ["C22", "done", true], ["C23", "dropped", true]])
+    assert.match(built.said, /, 3 inside: C21 /)
     assert.equal(thingOf(view, "C24").card.within, "Move its files")
     // Built: the hall, the task inside it and the inner group; today: the
     // hall and the inner group, each by its own day; the dropped is none.
@@ -263,6 +266,18 @@ describe("the crew", () => {
     const house = scene.things.find((p) => p.thing.card.key === "C3")
     assert.deepEqual(house.aqua, {row: house.at.row, x: house.at.x + house.at.width, width: house.aqua.width})
     assert.equal(scene.camps.some((c) => c.aqua), false)
+    // By the fire, which stands for no card, a member's label says they are
+    // at work; at a thing, and free, it is their name.
+    const label = (name, camp) => memberLabel(view.crew.find((m) => m.name === name), camp)
+    assert.deepEqual([label("Kai", true), label("Lin", true), label("Mira", false)], ["Kai · at work", "Lin", "Mira"])
+  })
+
+  test("a member's colour is their name's alone: a new name sorting in moves no one's", () => {
+    const view = village(pictured(workspace.picture), NOW)
+    const before = new Map(view.crew.map((m) => [m.name, m.hue]))
+    const after = village(pictured([...workspace.picture, job("j_abe", 400, {member: "Abe", status: "done", ended_at: "2026-12-05T09:00:00Z"})]), NOW)
+    for (const member of after.crew.filter((m) => m.name !== "Abe")) assert.equal(member.hue, before.get(member.name), member.name)
+    assert.equal(after.crew.find((m) => m.name === "Abe").hue, hueOf("Abe"))
   })
 
   test("a member the thread names at work with no job sent is at work by the fire, and nothing built leaves Aqua there too", () => {
@@ -339,6 +354,7 @@ describe("the layout", () => {
       for (const p of scene.things) assert.ok(p.at.width * scene.scale >= Math.min(labelWidth(p.thing.label), (scene.width - 2 * MARGIN - 4 * p.thing.yards.length) * scene.scale), `${width}: ${p.thing.label}`)
       const long = [...scene.things.flatMap((p) => p.crew), ...scene.camps.flatMap((c) => c.crew)].find(({member}) => member.name.length > 20)
       assert.ok(long.at.width * scene.scale >= labelWidth("A crew member…", true))
+      for (const {member, at} of scene.camps.flatMap((c) => c.crew)) assert.ok(at.width * scene.scale >= labelWidth(memberLabel(member, true), true), `${width}: ${member.name} by the fire`)
     }
   })
 

@@ -102,6 +102,26 @@ body {
   font-size: 12px;
 }
 
+/* "N wait for you", in the heading and the strip: a press goes to the
+   questions that wait. */
+.go {
+  margin: -4px 0;
+  padding: 4px 0;
+  font: inherit;
+  color: #c7d2fe;
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.go:focus-visible {
+  outline: 2px dashed #c7d2fe;
+  outline-offset: 1px;
+}
+
 .hud .refusal {
   color: var(--warn);
   font-size: 12px;

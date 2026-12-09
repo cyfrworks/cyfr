@@ -2036,15 +2036,17 @@ async function stepOverviewAnswer(shell, name, viewport) {
 const onVillage = (shell, cards, body) => onShipped(shell, "village", cards, ".thing", body);
 
 // village_layout: an open group holding a waiting question with a long
-// choice and a card with a long unbroken title, a note, ten more open
-// cards, two members at work and one free, a finished group holding a
+// choice and a card with a long unbroken title, a note, a second waiting
+// question, fourteen more open cards, so the village is taller than the
+// window, two members at work and one free, a finished group holding a
 // finished and a dropped card, and a card finished on an earlier day.
 const VILLAGE_LAYOUT = [
   overviewCard("vl_group", 1, { title: "Move the blog to its new home address and keep every old link", card_kind: "group" }),
   overviewCard("vl_ask", 2, { title: "Where should it run?", card_kind: "question", waits: true, question: "q1", asks: "one", choices: ["Netlify", "Fly", "Our own box with a very long name that wraps"], inside: "vl_group" }),
   overviewCard("vl_long", 3, { title: KANBAN_LONG, inside: "vl_group" }),
   overviewCard("vl_note", 4, { title: "Old addresses keep working", card_kind: "note" }),
-  ...Array.from({ length: 10 }, (_, i) => overviewCard(`vl_open_${i}`, 10 + i, { title: `Open task ${i + 1} about the move` })),
+  overviewCard("vl_late", 5, { title: "Which day should it move?", card_kind: "question", waits: true, question: "q2", asks: "one", choices: ["Monday", "Friday"] }),
+  ...Array.from({ length: 14 }, (_, i) => overviewCard(`vl_open_${i}`, 10 + i, { title: `Open task ${i + 1} about the move` })),
   overviewCard("vl_done", 30, { title: "Pick the theme and the fonts", card_kind: "group", stands: "done", closed_at: minutesAgo(5) }),
   overviewCard("vl_done_a", 31, { title: KANBAN_LONG, stands: "done", inside: "vl_done", closed_at: minutesAgo(6) }),
   overviewCard("vl_done_b", 32, { title: "Pick the fonts", stands: "dropped", inside: "vl_done", closed_at: minutesAgo(7) }),
@@ -2094,13 +2096,37 @@ const villageLayout = (frame) =>
     };
   }).catch(() => null);
 
+// The card a press opened, against the window: where its lamp stood when
+// pressed, and every control of the card, each inside the window or not.
+const cardInView = (frame) =>
+  frame.evaluate(() => {
+    const controls = [...document.querySelectorAll(".pop button, .pop input")].map((el) => el.getBoundingClientRect());
+    return {
+      window: window.innerHeight,
+      height: document.documentElement.scrollHeight,
+      controls: controls.length,
+      outside: controls.filter((b) => b.top < 0 || b.bottom > window.innerHeight).length,
+    };
+  }).catch(() => null);
+
 async function stepVillageLayout(shell, name, viewport) {
   await onVillage(shell, VILLAGE_LAYOUT, async (_page, shown) => {
     // The waiting question's card opened, so its choices are measured too.
     await shown.frame.locator('.thing[data-card="vl_ask"]').click();
-    const drawn = await until(shown.frame, villageLayout, (d) => d.things === 16 && d.crew === 3 && d.controls > 0, "the village's things, its crew and the question's card");
-    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.sub === "3 built · 14 open · 2 builders at work";
-    note("village_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
+    const drawn = await until(shown.frame, villageLayout, (d) => d.things === 21 && d.crew === 3 && d.controls > 0, "the village's things, its crew and the question's card");
+    // The second question's lamp scrolled to the window's top and pressed:
+    // its card opens where the window shows it, every control in sight.
+    const late = shown.frame.locator('.thing[data-card="vl_late"]');
+    const lamp = await late.evaluate((el) => {
+      window.scrollBy(0, el.getBoundingClientRect().top - 12);
+      return Math.round(el.getBoundingClientRect().top);
+    });
+    await late.click();
+    const seen = await until(shown.frame, cardInView, (d) => d.controls > 0, "the second question's card");
+    const inView = { lamp, ...seen };
+    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.sub === "3 built · 19 open · 2 builders at work · 2 wait for you" &&
+      inView.height > inView.window && inView.lamp < 60 && inView.outside === 0;
+    note("village_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn, in_view: inView });
   });
 }
 

@@ -5,16 +5,15 @@ import {
   EMPTY,
   LABEL,
   LOOKS,
-  NAME_COLUMNS,
   SAID_MS,
   answerCard,
-  bounded,
   boundWords,
   deliveryNote,
   dismissCard,
   draftOf,
   keepDraft,
   layout,
+  memberLabel,
   openEdit,
   pick,
   saveEdit,
@@ -35,8 +34,10 @@ import { HUES, TEAL, paint } from "./paint";
 const TICK_MS = 30_000;
 // How often the fire, the smoke and the hammers move.
 const FRAME_MS = 600;
-// The widest a card opened over the village stands.
+// The widest a card opened over the village stands, and the least it
+// keeps from the window's edges.
 const POP_WIDTH = 300;
+const EDGE = 8;
 
 // What is opened over the village: a thing's card, or a member who stands
 // by the fire.
@@ -50,6 +51,7 @@ export default function Village() {
   const [opened, setOpened] = useState<Opened | null>(null);
   const [said, setSaid] = useState<{ card: string; text: string } | null>(null);
   const quiet = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nextWait = useRef(0);
   const sceneBox = useRef<HTMLDivElement>(null);
   const headingBox = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -146,6 +148,19 @@ export default function Village() {
     return order[index + 1] ?? order[index - 1] ?? null;
   };
 
+  // "N wait for you" pressed takes the person to the first question that
+  // waits, the next press to the next one.
+  const waiting = scene.things.filter(({ thing }) => thing.card.stands === "open" && thing.card.waits).map(({ thing }) => `thing:${thing.card.id}`);
+  const toWaiting = () => {
+    if (waiting.length === 0) return;
+    const key = waiting[nextWait.current % waiting.length];
+    nextWait.current += 1;
+    const button = sceneBox.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "center" });
+  };
+  const waitWords = `${view.waits === 1 ? "waits" : "wait"} for you`;
+
   // Closed by a press anywhere outside what is open.
   useEffect(() => {
     if (!opened) return;
@@ -175,7 +190,19 @@ export default function Village() {
           <h1 ref={title} tabIndex={-1}>
             {view.title}
           </h1>
-          {state.told && <p className="sub tabular">{view.sub}</p>}
+          {state.told && (
+            <p className="sub tabular">
+              {view.sub}
+              {view.waits > 0 && (
+                <>
+                  {" · "}
+                  <button type="button" className="go" onClick={toWaiting}>
+                    {view.waits} {waitWords}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           {view.unsent && <p className="note">{view.unsent}</p>}
           {empty && <p className="note">No cards yet. Aqua writes them here as you talk.</p>}
           {note && <p className="note">{note}</p>}
@@ -240,10 +267,17 @@ export default function Village() {
         <span className="tabular">
           <b>{view.open}</b>open
         </span>
-        <span className="tabular">
-          <b>{view.waits}</b>
-          {view.waits === 1 ? "waits" : "wait"} for you
-        </span>
+        {view.waits > 0 ? (
+          <button type="button" className="tabular go" onClick={toWaiting}>
+            <b>{view.waits}</b>
+            {waitWords}
+          </button>
+        ) : (
+          <span className="tabular">
+            <b>{view.waits}</b>
+            {waitWords}
+          </span>
+        )}
         <span className="sp" />
         <span className="k">
           <i style={{ background: "#c9b089" }} />
@@ -323,7 +357,7 @@ function Who({ member, at, scene, camp, open }: { member: Member; at: Spot; scen
     <button type="button" className="who" data-key={`member:${member.name}`} aria-label={member.said} style={box(at.x * S, top, at.width * S, feet * S - top)} onClick={open}>
       <span className="lab" style={{ maxWidth: at.width * S - 2 }}>
         <i style={{ background: HUES[member.hue % HUES.length].coat }} />
-        {bounded(member.name, NAME_COLUMNS)}
+        {memberLabel(member, camp)}
       </span>
     </button>
   );
@@ -340,8 +374,10 @@ function AquaLabel({ at, g, S }: { at: Spot; g: number; S: number }) {
   );
 }
 
-// What is opened over the village, above what was pressed when the sky
-// holds it and below otherwise, within the page: Escape or Close closes it.
+// What is opened over the village, within the page: above what was
+// pressed when the window shows room for it there, below when it shows
+// room there, and brought into the window once placed, its top first when
+// it is taller. Escape or Close closes it; until then Tab keeps to it.
 function Pop({
   anchor,
   top,
@@ -364,20 +400,42 @@ function Pop({
   const S = scene.scale;
   const self = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
-  const popWidth = Math.min(POP_WIDTH, width - 16);
+  const [above, setAbove] = useState<boolean | null>(null);
+  const popWidth = Math.min(POP_WIDTH, width - 2 * EDGE);
   const centre = (anchor.x + anchor.width / 2) * S;
-  const x = Math.max(8, Math.min(centre - popWidth / 2, width - popWidth - 8));
+  const x = Math.max(EDGE, Math.min(centre - popWidth / 2, width - popWidth - EDGE));
+  const high = top * S - 18;
+  const low = bottom * S + LABEL.height + 12;
   useLayoutEffect(() => {
     const el = self.current;
     if (!el) return;
-    setHeight(el.offsetHeight);
-    el.focus();
-    const watcher = new ResizeObserver(() => setHeight(el.offsetHeight));
+    el.focus({ preventScroll: true });
+    const measure = () => setHeight(el.offsetHeight);
+    measure();
+    const watcher = new ResizeObserver(measure);
     watcher.observe(el);
     return () => watcher.disconnect();
   }, []);
-  const above = top * S - height - 18 >= 0;
-  const y = above ? top * S - height - 18 : bottom * S + LABEL.height + 12;
+  // Its side, once its height is known: the window's room, not the page's.
+  useLayoutEffect(() => {
+    const el = self.current;
+    if (!el || height === 0 || above !== null) return;
+    const origin = el.offsetParent?.getBoundingClientRect().top ?? 0;
+    const roomAbove = origin + high - EDGE;
+    const roomBelow = window.innerHeight - EDGE - (origin + low);
+    setAbove(roomAbove >= height || (roomBelow < height && roomAbove > roomBelow && high - height >= 0));
+  }, [height, above, high, low]);
+  // Then into the window.
+  useLayoutEffect(() => {
+    const el = self.current;
+    if (!el || above === null) return;
+    const box = el.getBoundingClientRect();
+    const over = box.top - EDGE;
+    const under = box.bottom - (window.innerHeight - EDGE);
+    if (over < 0) window.scrollBy(0, over);
+    else if (under > 0) window.scrollBy(0, Math.min(under, over));
+  }, [above]);
+  const y = above ? Math.max(0, high - height) : low;
   return (
     <div
       ref={self}
@@ -385,11 +443,19 @@ function Pop({
       role="dialog"
       aria-label={label}
       tabIndex={-1}
-      style={{ left: x, top: y, width: popWidth, opacity: height === 0 ? 0 : 1, ["--stem" as string]: `${centre - x}px` }}
+      style={{ left: x, top: y, width: popWidth, opacity: above === null ? 0 : 1, ["--stem" as string]: `${centre - x}px` }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        close();
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          close();
+        } else if (event.key === "Tab") {
+          const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("button, input, textarea")];
+          const at = document.activeElement;
+          const edge = event.shiftKey ? at === stops[0] || at === event.currentTarget : at === stops[stops.length - 1];
+          if (!edge || stops.length === 0) return;
+          event.preventDefault();
+          (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+        }
       }}
     >
       <button type="button" className="x" aria-label="Close" onClick={close}>
@@ -469,7 +535,15 @@ function CardBody({
         {card.within && <span className="in">{card.within}</span>}
       </div>
       {edit ? (
-        <div className="edit">
+        <div
+          className="edit"
+          onKeyDown={(event) => {
+            // Escape leaves the edit and keeps the card; a second closes it.
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            stop();
+          }}
+        >
           <input ref={titleInput} aria-label="Title" value={values.title} onChange={(event) => setValues({ ...values, title: event.target.value })} />
           <textarea aria-label="Text" rows={3} value={values.text} onChange={(event) => setValues({ ...values, text: event.target.value })} />
           <div className="a">

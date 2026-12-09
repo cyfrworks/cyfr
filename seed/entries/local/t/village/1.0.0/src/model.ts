@@ -290,7 +290,8 @@ export interface Thing {
   // The open groups whose yard it stands in, outermost first: their ids.
   yards: string[];
   // A hall's closed cards, one window each, at any depth through closed
-  // groups; and how many cards a group holds, at any depth, open or not.
+  // groups; and how many cards a group holds as drawn: an open group every
+  // card in its yard, at any depth, a hall its windows.
   inside: CardView[];
   holds: number;
   // Its state in words: "being built", "waits for you", "built".
@@ -344,6 +345,20 @@ export const KINDS = ["task", "question", "note", "group"];
 
 // The member colours, as many as paint.ts's HUES.
 export const HUES = 8;
+
+// A member's colour, from their name alone, so it holds as others come
+// and go.
+export function hueOf(name: string): number {
+  return Array.from(name).reduce((sum, point) => (sum * 31 + (point.codePointAt(0) ?? 0)) >>> 0, 7) % HUES;
+}
+
+// A member's label: their name, and by the fire, which stands for no card,
+// what they are on when they are not free.
+export function memberLabel(member: Member, camp: boolean): string {
+  const name = bounded(member.name, NAME_COLUMNS);
+  if (!camp || member.state === "free") return name;
+  return `${name} · ${member.state === "at_work" ? "at work" : "asked"}`;
+}
 
 const MINUTE = 60_000;
 
@@ -434,7 +449,7 @@ export function village(state: State, now: number = Date.now()): Village {
       return sum + 1 + holds(innerId, met);
     }, 0);
   const place = (card: CardView, look: Look, yards: string[], held: CardView[] = []) => {
-    const thing = describe(card, look, yards, held, card.kind === "group" ? holds(card.id) : 0);
+    const thing = describe(card, look, yards, held, look === "hall" ? held.length : look === "sign" ? holds(card.id) : 0);
     things.push(thing);
     drawnBy.set(card.id, card.id);
     for (const inner of held) drawnBy.set(inner.id, card.id);
@@ -483,7 +498,6 @@ export function village(state: State, now: number = Date.now()): Village {
   const latest = (job: Job) => Math.max(job.asked ?? 0, job.start ?? 0, job.end ?? 0);
   const named = Array.isArray(own.at_work) ? own.at_work.map(text).filter(Boolean) : [];
   const names = unique([...jobs.map((job) => job.member).filter(Boolean), ...named]);
-  const hues = Object.fromEntries([...names].sort().map((name, index) => [name, index % HUES]));
   const onWhat = (job: Job) => {
     const card = byId.get(job.card);
     if (!card) return job.title;
@@ -497,7 +511,7 @@ export function village(state: State, now: number = Date.now()): Village {
       last.set(name, mine.length > 0 ? latest(mine[0]) : now);
       const working = mine.filter((job) => job.status === "at work");
       const asked = mine.find((job) => job.status === "asked");
-      const hue = hues[name];
+      const hue = hueOf(name);
       if (working.length > 0 || named.includes(name)) {
         const job = working.find((one) => drawnBy.has(one.card)) ?? working[0];
         const from = job ? job.start ?? job.asked ?? now : null;
@@ -727,7 +741,7 @@ export function layout(view: Village, pageWidth: number, skyAbove = 0): Scene {
   const room = end - MARGIN;
   const sky = Math.max(SKY, Math.ceil(skyAbove / scale) + 18);
   const label = (words: string, square = false) => Math.ceil(labelWidth(words, square) / scale);
-  const memberWidth = (member: Member) => Math.max(CREW.width, label(bounded(member.name, NAME_COLUMNS), true)) + 2;
+  const memberWidth = (member: Member, camp = false) => Math.max(CREW.width, label(memberLabel(member, camp), true)) + 2;
   const aquaWidth = Math.max(CAPYBARA.width, label("Aqua", true)) + GAP;
 
   let row = 0;
@@ -809,7 +823,7 @@ export function layout(view: Village, pageWidth: number, skyAbove = 0): Scene {
 
   // The fire, and the members and Aqua beside it: a fire on each street
   // they run onto.
-  const waiting: { member: Member | null; width: number }[] = byFire.map((member) => ({ member, width: memberWidth(member) }));
+  const waiting: { member: Member | null; width: number }[] = byFire.map((member) => ({ member, width: memberWidth(member, true) }));
   if (!aquaPlaced) waiting.push({ member: null, width: aquaWidth });
   const camps: Camp[] = [];
   const light = (first: number): Camp => {

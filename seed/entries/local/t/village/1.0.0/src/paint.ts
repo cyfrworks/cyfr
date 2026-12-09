@@ -214,9 +214,13 @@ function thing(R: Pen, scene: Scene, placed: PlacedThing, frame: number, hueOf: 
     path(R, cx, by, g);
     hall(R, cx - Math.floor(w / 2), by, w, t.inside.map((inner) => ({ lit: inner.stands === "done", hue: hueOf(inner.id) })), t.card.stands === "done");
   } else if (t.look === "lamp") {
-    R(cx, by - 11, 1, 11, "#3b3b52");
-    R(cx - 1, by - 14, 3, 3, t.lit ? "#ffd27a" : "#7a7a96");
-    R(cx - 1, by - 15, 3, 1, "#3b3b52");
+    // Unlit, a pale post and an indigo head in a dark frame, so it shows on
+    // the grass without its label.
+    const post = t.lit ? "#3b3b52" : "#b8b4cc";
+    R(cx, by - 11, 1, 11, post);
+    if (!t.lit) R(cx - 2, by - 15, 5, 5, "#0b0b16");
+    R(cx - 1, by - 14, 3, 3, t.lit ? "#ffd27a" : "#818cf8");
+    R(cx - 1, by - 15, 3, 1, post);
     R(cx - 2, by, 5, 1, t.lit ? "#ffd27a55" : "#b39d7a55");
     if (t.lit) R(cx - 2, by - 15, 5, 5, "#ffd27a22");
   } else if (t.look === "board") {
