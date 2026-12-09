@@ -329,10 +329,7 @@ defmodule PrismWeb.CanvasLive do
       <div
         id={"#{@id}-frames"}
         phx-update="stream"
-        class={[
-          "pointer-events-none absolute inset-x-0 top-0 overflow-hidden",
-          if(@shelf, do: "bottom-[var(--canvas-shelf-height)]", else: "bottom-0")
-        ]}
+        class={apps_area(@shelf)}
       >
         <div
           :for={{wrapper_id, frame} <- @streams.frames}
@@ -401,166 +398,171 @@ defmodule PrismWeb.CanvasLive do
         </div>
       </div>
 
-      <%!-- The browser view of the workspace thread shown: after the frames'
-           container, so its presence moves no frame. --%>
-      <div
-        :if={@browser}
-        id={"#{@id}-browser"}
-        data-canvas-frame="browser"
-        data-canvas-place={if(@posture == "hand", do: "full", else: "window")}
-        data-canvas-geometry={
-          @posture != "hand" && geometry_attribute({:window, @browser.placement.geometry})
-        }
-        data-canvas-shown={to_string(@browser.shown and not @browser.placement.minimised)}
-        inert={@covering != nil}
-        class={[
-          if(@posture == "hand",
-            do: "pointer-events-auto absolute inset-0 z-[64] flex flex-col bg-surface-base",
-            else: "canvas-window pointer-events-auto absolute overflow-hidden"
-          ),
-          (@browser.placement.minimised or not @browser.shown) && "hidden"
-        ]}
-        style={@posture != "hand" && view_box(:browser, @browser.placement)}
-      >
+      <%!-- The thread's views, its browser view and its playground window:
+           after the frames' container, so their presence moves no frame,
+           in a box of the frames' container's own (the apps' area, above
+           the shelf), so a view's geometry, in hundredths of that area as
+           a window's, is drawn where the hook measures it. --%>
+      <div class={apps_area(@shelf)}>
+        <%!-- The browser view of the workspace thread shown. --%>
         <div
-          :if={@browser.shown and @posture == "hand"}
-          class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
-          role="toolbar"
-          aria-label="Aqua's browser controls"
+          :if={@browser}
+          id={"#{@id}-browser"}
+          data-canvas-frame="browser"
+          data-canvas-place={if(@posture == "hand", do: "full", else: "window")}
+          data-canvas-geometry={
+            @posture != "hand" && geometry_attribute({:window, @browser.placement.geometry})
+          }
+          data-canvas-shown={to_string(@browser.shown and not @browser.placement.minimised)}
+          inert={@covering != nil}
+          class={[
+            if(@posture == "hand",
+              do: "pointer-events-auto absolute inset-0 z-[64] flex flex-col bg-surface-base",
+              else: "canvas-window pointer-events-auto absolute overflow-hidden"
+            ),
+            (@browser.placement.minimised or not @browser.shown) && "hidden"
+          ]}
+          style={@posture != "hand" && view_box(:browser, @browser.placement)}
         >
-          <button
-            type="button"
-            class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
-            data-canvas-action="minimise"
-            phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
-            aria-label="Minimise"
-            title="Minimise"
+          <div
+            :if={@browser.shown and @posture == "hand"}
+            class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
+            role="toolbar"
+            aria-label="Aqua's browser controls"
           >
-            <svg
-              class="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path stroke-linecap="round" d="M6 16h12" />
-            </svg>
-          </button>
-        </div>
-        <div
-          :if={@browser.shown and @posture != "hand"}
-          class="canvas-titlebar"
-          data-canvas-grip="browser"
-        >
-          <span class="canvas-app-icon" aria-hidden="true">◎</span>
-          <span class="canvas-app-name">Aqua's browser</span>
-          <div class="canvas-controls" role="toolbar" aria-label="Aqua's browser controls">
             <button
               type="button"
-              class="canvas-ghost"
+              class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
               data-canvas-action="minimise"
               phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
               aria-label="Minimise"
               title="Minimise"
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11h8" /></svg>
+              <svg
+                class="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path stroke-linecap="round" d="M6 16h12" />
+              </svg>
             </button>
           </div>
+          <div
+            :if={@browser.shown and @posture != "hand"}
+            class="canvas-titlebar"
+            data-canvas-grip="browser"
+          >
+            <span class="canvas-app-icon" aria-hidden="true">◎</span>
+            <span class="canvas-app-name">Aqua's browser</span>
+            <div class="canvas-controls" role="toolbar" aria-label="Aqua's browser controls">
+              <button
+                type="button"
+                class="canvas-ghost"
+                data-canvas-action="minimise"
+                phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
+                aria-label="Minimise"
+                title="Minimise"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11h8" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="canvas-app-body overflow-y-auto p-3">
+            {render_slot(@browser_view, @browser.thread)}
+          </div>
+          <div
+            :for={edge <- if(@browser.shown and @posture != "hand", do: edges(:window), else: [])}
+            class="canvas-edge"
+            data-canvas-edge={edge}
+            aria-hidden="true"
+          >
+          </div>
         </div>
-        <div class="canvas-app-body overflow-y-auto p-3">
-          {render_slot(@browser_view, @browser.thread)}
-        </div>
-        <div
-          :for={edge <- if(@browser.shown and @posture != "hand", do: edges(:window), else: [])}
-          class="canvas-edge"
-          data-canvas-edge={edge}
-          aria-hidden="true"
-        >
-        </div>
-      </div>
 
-      <%!-- A thread's playground window: after the browser view, so its
-           presence moves no frame, and its iframe first in it, so the
+        <%!-- A thread's playground window: its iframe first in it, so the
            chrome a posture adds or drops never moves the iframe. The
            iframe has no hook, frame id or kind: no bridge attaches to it.
            Its id carries the reload count, so a new count loads the page
            again. --%>
-      <div
-        :if={@playground}
-        id={"#{@id}-playground"}
-        data-canvas-frame="playground"
-        data-canvas-place={if(@posture == "hand", do: "full", else: "window")}
-        data-canvas-geometry={
-          @posture != "hand" && geometry_attribute({:window, @playground.placement.geometry})
-        }
-        data-canvas-shown={to_string(not @playground.placement.minimised)}
-        inert={@covering != nil}
-        class={[
-          if(@posture == "hand",
-            do: "pointer-events-auto absolute inset-0 z-[64] flex flex-col bg-surface-base",
-            else: "canvas-window pointer-events-auto absolute overflow-hidden"
-          ),
-          @playground.placement.minimised && "hidden"
-        ]}
-        style={@posture != "hand" && view_box(:playground, @playground.placement)}
-      >
-        <iframe
-          id={"#{@id}-playground-#{@playground.reload}"}
-          src={@playground.src}
-          sandbox={Enum.join(Compendium.tincture_playground_sandbox_tokens(), " ")}
-          referrerpolicy="no-referrer"
-          title="Playground"
-          class={
-            if(@posture == "hand", do: "h-full w-full border-0", else: "canvas-app-body border-0")
-          }
-        />
         <div
-          :if={@posture == "hand"}
-          class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
-          role="toolbar"
-          aria-label="Playground controls"
+          :if={@playground}
+          id={"#{@id}-playground"}
+          data-canvas-frame="playground"
+          data-canvas-place={if(@posture == "hand", do: "full", else: "window")}
+          data-canvas-geometry={
+            @posture != "hand" && geometry_attribute({:window, @playground.placement.geometry})
+          }
+          data-canvas-shown={to_string(not @playground.placement.minimised)}
+          inert={@covering != nil}
+          class={[
+            if(@posture == "hand",
+              do: "pointer-events-auto absolute inset-0 z-[64] flex flex-col bg-surface-base",
+              else: "canvas-window pointer-events-auto absolute overflow-hidden"
+            ),
+            @playground.placement.minimised && "hidden"
+          ]}
+          style={@posture != "hand" && view_box(:playground, @playground.placement)}
         >
-          <button
-            type="button"
-            class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
-            data-canvas-action="minimise"
-            phx-click={JS.push("frame_minimise", value: %{frame: "playground"})}
-            aria-label="Minimise"
-            title="Minimise"
+          <iframe
+            id={"#{@id}-playground-#{@playground.reload}"}
+            src={@playground.src}
+            sandbox={Enum.join(Compendium.tincture_playground_sandbox_tokens(), " ")}
+            referrerpolicy="no-referrer"
+            title="Playground"
+            class={
+              if(@posture == "hand", do: "h-full w-full border-0", else: "canvas-app-body border-0")
+            }
+          />
+          <div
+            :if={@posture == "hand"}
+            class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
+            role="toolbar"
+            aria-label="Playground controls"
           >
-            <svg
-              class="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path stroke-linecap="round" d="M6 16h12" />
-            </svg>
-          </button>
-        </div>
-        <div :if={@posture != "hand"} class="canvas-titlebar" data-canvas-grip="playground">
-          <span class="canvas-app-icon" aria-hidden="true">◇</span>
-          <span class="canvas-app-name">Playground</span>
-          <div class="canvas-controls" role="toolbar" aria-label="Playground controls">
             <button
               type="button"
-              class="canvas-ghost"
+              class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
               data-canvas-action="minimise"
               phx-click={JS.push("frame_minimise", value: %{frame: "playground"})}
               aria-label="Minimise"
               title="Minimise"
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11h8" /></svg>
+              <svg
+                class="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path stroke-linecap="round" d="M6 16h12" />
+              </svg>
             </button>
           </div>
-        </div>
-        <div
-          :for={edge <- if(@posture != "hand", do: edges(:window), else: [])}
-          class="canvas-edge"
-          data-canvas-edge={edge}
-          aria-hidden="true"
-        >
+          <div :if={@posture != "hand"} class="canvas-titlebar" data-canvas-grip="playground">
+            <span class="canvas-app-icon" aria-hidden="true">◇</span>
+            <span class="canvas-app-name">Playground</span>
+            <div class="canvas-controls" role="toolbar" aria-label="Playground controls">
+              <button
+                type="button"
+                class="canvas-ghost"
+                data-canvas-action="minimise"
+                phx-click={JS.push("frame_minimise", value: %{frame: "playground"})}
+                aria-label="Minimise"
+                title="Minimise"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11h8" /></svg>
+              </button>
+            </div>
+          </div>
+          <div
+            :for={edge <- if(@posture != "hand", do: edges(:window), else: [])}
+            class="canvas-edge"
+            data-canvas-edge={edge}
+            aria-hidden="true"
+          >
+          </div>
         </div>
       </div>
 
@@ -1121,6 +1123,15 @@ defmodule PrismWeb.CanvasLive do
   defp edges({:tile, :left, _share}), do: ["e"]
   defp edges({:tile, :right, _share}), do: ["w"]
   defp edges(_window), do: ~w(n s e w ne nw se sw)
+
+  # The apps' area: the layer above the shelf, clipping what hangs past
+  # its edge, with no z-index, so it adds no stacking context.
+  defp apps_area(shelf) do
+    [
+      "pointer-events-none absolute inset-x-0 top-0 overflow-hidden",
+      if(shelf, do: "bottom-[var(--canvas-shelf-height)]", else: "bottom-0")
+    ]
+  end
 
   defp geometry_attribute({:window, %{x: x, y: y, w: w, h: h}}), do: "#{x} #{y} #{w} #{h}"
   defp geometry_attribute(_placement), do: nil

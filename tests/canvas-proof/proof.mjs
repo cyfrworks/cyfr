@@ -3066,8 +3066,9 @@ function playgroundLoaded(page, reload) {
 // script and style inline). The window opens where the canvas declared;
 // the page's inline script runs; every way out the page tries is refused
 // and nothing reaches attacker.test; its messages to the shell are
-// ignored; and a rewrite of the page reloads the window. The peer
-// connection, the link hints and the page navigating itself are recorded.
+// ignored; on the desk a drag by its title bar keeps its size; and a
+// rewrite of the page reloads the window. The peer connection, the link
+// hints and the page navigating itself are recorded.
 async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
   const canvas = "playground";
   const written = await ask({ op: "write", canvas, kind: "measure", desktop: { playground: PLAYGROUND_AT } });
@@ -3168,6 +3169,34 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
 
   const stayed = (await f.evaluate(() => window.__playground && window.__playground.generation).catch(() => null)) === first.ran.generation;
 
+  // On the desk the window dragged by its title bar keeps its size, drawn
+  // and stored: its geometry is in hundredths of the apps' area, the box
+  // the drag measures, which stops at the shelf.
+  let drag = null;
+  if (viewport.posture === "desk") {
+    const wrapper = '[data-canvas-frame="playground"]';
+    const title = await boxOn(page, `${wrapper} .canvas-app-name`);
+    if (!title) throw new Error("the playground's title bar could not be measured");
+    const from = { x: title.x + 10, y: title.y + title.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 120, from.y + 20, { steps: 6 });
+    await page.mouse.move(from.x - 240, from.y + 40, { steps: 6 });
+    await page.mouse.up();
+    const declared = `${x} ${y} ${w} ${h}`;
+    const drawn = await lib.waitFor(async () => {
+      const g = await page.$eval(wrapper, (e) => e.getAttribute("data-canvas-geometry")).catch(() => null);
+      return g && g !== declared ? g : null;
+    }, { timeoutMs: 15_000, what: "the playground drawn where it was dropped" }).catch(() => null);
+    const stored = await lib.waitFor(async () => {
+      const answer = await ask({ op: "arrangement", thread: threads.get(canvas) });
+      const placed = OK(answer) && answer.ok.document && answer.ok.document.playground;
+      const g = placed && placed.geometry;
+      return g && `${g.x} ${g.y} ${g.w} ${g.h}` === drawn ? g : null;
+    }, { timeoutMs: 15_000, what: "the dropped playground read back" }).catch(() => null);
+    drag = { declared, drawn, stored, size_kept: !!stored && stored.x < x && Math.abs(stored.w - w) <= 2 && Math.abs(stored.h - h) <= 2 };
+  }
+
   // A rewrite of the page reloads the window, its page loaded anew.
   const rewrote = await ask({ op: "playground", thread: threads.get(canvas) });
   if (!rewrote || typeof rewrote.written !== "string") throw new Error(`the playground page was not rewritten: ${JSON.stringify(rewrote)}`);
@@ -3196,6 +3225,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
       (!chromium || peer.udp_packets === 0) &&
       !popup.opened && popup.new_pages === 0 && popup.reached === 0 &&
       top.shell_stayed && top.reached === 0 && stayed &&
+      (viewport.posture !== "desk" || (drag && drag.size_kept)) &&
       reload.new_document,
     {
       device: viewport.device, posture: viewport.posture,
@@ -3214,6 +3244,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
       link_hints: { ...hints, limit: "recorded, not asserted (F6, R5); a DNS lookup the browser makes itself passes no proxy" },
       popup,
       top_navigation: top,
+      drag: drag || "the hand draws no title bar",
       rewrite: reload,
       self_navigation: { ...selfNavigation, recorded: "the shell's frame-src governs it; not asserted" },
     });
