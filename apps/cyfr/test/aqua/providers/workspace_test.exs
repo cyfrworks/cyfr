@@ -595,7 +595,11 @@ defmodule Aqua.Providers.WorkspaceTest do
                Workspace.handle(
                  "workspace",
                  guest,
-                 Map.merge(args, %{"thread_id" => daily.id, "root_execution_id" => "exe_forged"})
+                 Map.merge(args, %{
+                   "thread_id" => daily.id,
+                   "turn_id" => "turn_forged",
+                   "fence" => 1
+                 })
                )
 
       # The person's session names a daily thread and its posts, or nothing.
@@ -638,7 +642,7 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       {daily_id, user_id} = {daily.id, ctx.user_id}
 
-      own = lineage!(turn!(ctx, daily.id))
+      own = lineage_of(turn!(ctx, daily.id))
       assert {:ok, %{workspace: moon}} = from.(own, %{})
 
       assert_received %Cyfr.Bus.ThreadEvent{
@@ -657,15 +661,16 @@ defmodule Aqua.Providers.WorkspaceTest do
           turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :schedule}
         })
 
-      assert {:ok, _} = from.(lineage!(scheduled), %{"title" => "Schedule's"})
+      assert {:ok, _} = from.(lineage_of(scheduled), %{"title" => "Schedule's"})
       assert {:ok, _} = from.(Map.put(own, "called_by_page", true), %{"title" => "Page's"})
 
-      assert {:ok, _} =
-               from.(Map.put(own, "parent_execution_id", "exe_reagent"), %{"title" => "Reagent's"})
+      # A reagent's run names no turn in its lineage, so it opens nothing.
+      assert {:error, {:invalid_argument, _}} =
+               from.(by_reagent(daily.id), %{"title" => "Reagent's"})
 
       assert {:ok, _} = open(ctx, daily, %{"title" => "Session's"})
 
-      assert length(Threads.list(actor(ctx), kind: "workspace")) == 5
+      assert length(Threads.list(actor(ctx), kind: "workspace")) == 4
       refute_received %Cyfr.Bus.ThreadEvent{kind: :intents}
     end
   end
@@ -790,13 +795,15 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       for outcome <- ["failed", "needs_you"] do
         assert {:error, {:invalid_argument, "workspace.report takes an 'outcome' of done"}} =
-                 Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), %{
-                   "action" => "report",
-                   "outcome" => outcome,
-                   "summary" => "Which account?",
-                   "thread_id" => workspace.id,
-                   "root_execution_id" => "exe_root"
-                 })
+                 Workspace.handle(
+                   "workspace",
+                   Sanctum.Context.enter_guest(ctx),
+                   Map.merge(lineage_of(turn), %{
+                     "action" => "report",
+                     "outcome" => outcome,
+                     "summary" => "Which account?"
+                   })
+                 )
 
         assert {:error, :illegal_transition} =
                  Tape.report_workspace(ctx, turn, outcome, %{summary: "Which account?"})
@@ -1405,19 +1412,24 @@ defmodule Aqua.Providers.WorkspaceTest do
 
   defp board!(ctx), do: tincture!(ctx, "board", %{"canvas" => %{}, "entry" => "index.html"})
 
-  # The lineage the gate stamps on a turn's own call, its root set as a
-  # running turn's is.
-  defp lineage!(turn) do
-    root = "exe_" <> turn.id
+  # The lineage the gate stamps on a turn's own call.
+  defp lineage_of(turn),
+    do: %{
+      "turn_id" => turn.id,
+      "fence" => turn.fence,
+      "step_id" => "step_of_#{turn.id}",
+      "thread_id" => turn.thread_id
+    }
 
-    {1, _} =
-      Arca.Repo.update_all(
-        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [root_execution_id: root]
-      )
-
-    %{"thread_id" => turn.thread_id, "root_execution_id" => root, "parent_execution_id" => root}
-  end
+  # The lineage the gate stamps on a call of a reagent's run in
+  # `thread_id`: it names the run's chain and no turn.
+  defp by_reagent(thread_id),
+    do: %{
+      "thread_id" => thread_id,
+      "root_execution_id" => "exe_reagent",
+      "parent_execution_id" => "exe_reagent",
+      "attempt" => "att_reagent"
+    }
 
   # The call as the gate passes it on: its arguments cast against the
   # operation's declaration (`Sanctum.Catalog.validate_arguments/2`), a
@@ -1489,7 +1501,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert {:ok, %{canvas: ^tracker}} = open(ctx, daily, %{"title" => "Sun report"})
 
       {:ok, _} =
-        name(ctx, lineage!(turn!(ctx, daily.id)), %{"workspace" => first, "canvas" => board})
+        name(ctx, lineage_of(turn!(ctx, daily.id)), %{"workspace" => first, "canvas" => board})
 
       assert {:ok, %{workspace: ^first, canvas: ^board}} =
                open(ctx, daily, %{"title" => nil, "workspace" => first, "ask" => "and more"})
@@ -1507,7 +1519,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                  Sanctum.Context.enter_guest(ctx),
                  Map.merge(
                    %{"action" => "open", "title" => "Moon report", "ask" => "write it"},
-                   lineage!(turn)
+                   lineage_of(turn)
                  )
                )
 
@@ -1520,7 +1532,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       board = board!(ctx)
       tracker = tincture!(ctx, "tracker", %{"canvas" => %{}, "entry" => "index.html"})
       workspace = open!(ctx, daily)
-      from_daily = lineage!(turn!(ctx, daily.id))
+      from_daily = lineage_of(turn!(ctx, daily.id))
 
       assert {:ok, %{workspace: id, title: "Moon report", canvas: ^board}} =
                name(ctx, from_daily, %{"workspace" => workspace.id, "canvas" => board})
@@ -1528,7 +1540,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert id == workspace.id
       assert named(ctx, workspace.id) == %{title: "Moon report", canvas: board}
 
-      from_its_own = lineage!(work!(ctx, workspace))
+      from_its_own = lineage_of(work!(ctx, workspace))
 
       assert {:ok, %{canvas: ^tracker}} = name(ctx, from_its_own, %{"canvas" => tracker})
       assert named(ctx, workspace.id) == %{title: "Moon report", canvas: tracker}
@@ -1540,7 +1552,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       board = board!(ctx)
       page = tincture!(ctx, "page", %{"entry" => "index.html"})
       workspace = open!(ctx, daily)
-      lineage = lineage!(turn!(ctx, daily.id))
+      lineage = lineage_of(turn!(ctx, daily.id))
       hear_named(ctx, workspace.id)
 
       answers =
@@ -1577,7 +1589,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       sun = open!(ctx, daily, %{"title" => "Sun report"})
       args = %{"workspace" => sun.id, "canvas" => board, "title" => "Renamed"}
 
-      from_moon = lineage!(work!(ctx, moon))
+      from_moon = lineage_of(work!(ctx, moon))
       assert {:error, {:invalid_argument, _}} = name(ctx, from_moon, args)
 
       # A crew member's turn, in its own thread under the workspace thread
@@ -1591,18 +1603,17 @@ defmodule Aqua.Providers.WorkspaceTest do
             turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
           })
 
-        assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(member), args)
+        assert {:error, {:invalid_argument, _}} = name(ctx, lineage_of(member), args)
       end
 
-      # A page's call through the soul's own turn, and a reagent's call
-      # under it.
-      from_daily = lineage!(turn!(ctx, daily.id))
+      # A page's call through the soul's own turn, and a reagent's run's
+      # call, which names no turn.
+      from_daily = lineage_of(turn!(ctx, daily.id))
 
       assert {:error, {:invalid_argument, _}} =
                name(ctx, Map.put(from_daily, "called_by_page", true), args)
 
-      assert {:error, {:invalid_argument, _}} =
-               name(ctx, Map.put(from_daily, "parent_execution_id", "exe_reagent"), args)
+      assert {:error, {:invalid_argument, _}} = name(ctx, by_reagent(daily.id), args)
 
       # The person's own session, outside any chain.
       assert {:error, :not_in_a_turn} =
@@ -1616,7 +1627,7 @@ defmodule Aqua.Providers.WorkspaceTest do
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
       workspace = open!(ctx, daily)
-      lineage = lineage!(turn!(ctx, daily.id))
+      lineage = lineage_of(turn!(ctx, daily.id))
       args = %{"workspace" => workspace.id}
 
       assert {:ok, %{title: "Moon notes", canvas: nil}} =
@@ -1660,7 +1671,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       other = person!()
       {:ok, theirs} = Arca.Test.Days.thread(actor(other))
       their_workspace = open!(other, theirs)
-      lineage = lineage!(turn!(ctx, daily.id))
+      lineage = lineage_of(turn!(ctx, daily.id))
 
       assert {:error, {:not_found, "thread", _}} =
                name(ctx, lineage, %{"workspace" => their_workspace.id, "title" => "Mine"})
@@ -1673,7 +1684,7 @@ defmodule Aqua.Providers.WorkspaceTest do
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
       workspace = open!(ctx, daily)
-      lineage = lineage!(turn!(ctx, daily.id))
+      lineage = lineage_of(turn!(ctx, daily.id))
       args = %{"workspace" => workspace.id}
       hear_named(ctx, workspace.id)
 
@@ -1713,7 +1724,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       {:ok, before} = Arca.Cards.read(actor(ctx), workspace.id)
 
       assert {:ok, _} =
-               name(ctx, lineage!(work), %{"canvas" => board, "title" => "Moon board"})
+               name(ctx, lineage_of(work), %{"canvas" => board, "title" => "Moon board"})
 
       assert Arca.Cards.read(actor(ctx), workspace.id) == {:ok, before}
     end
@@ -1746,7 +1757,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                      "ask" => "map them",
                      "tags" => ["Stars"]
                    },
-                   lineage!(turn!(ctx, daily.id, "map the stars"))
+                   lineage_of(turn!(ctx, daily.id, "map the stars"))
                  )
                )
 
@@ -1777,7 +1788,7 @@ defmodule Aqua.Providers.WorkspaceTest do
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
       workspace = open!(ctx, daily, %{"tags" => ["moon"]})
-      lineage = lineage!(turn!(ctx, daily.id))
+      lineage = lineage_of(turn!(ctx, daily.id))
       args = %{"workspace" => workspace.id}
       {:ok, _} = name(ctx, lineage, Map.put(args, "canvas", board))
       hear_named(ctx, workspace.id)
@@ -1805,7 +1816,7 @@ defmodule Aqua.Providers.WorkspaceTest do
            "are no list of text are refused, and nothing is written or announced",
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily, %{"tags" => ["moon"]})
-      lineage = lineage!(turn!(ctx, daily.id))
+      lineage = lineage_of(turn!(ctx, daily.id))
       hear_named(ctx, workspace.id)
 
       for tags <- [
@@ -1871,7 +1882,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                  Workspace.handle(
                    "workspace",
                    Sanctum.Context.enter_guest(ctx),
-                   Map.merge(cast, lineage!(turn!(ctx, daily.id, "open it")))
+                   Map.merge(cast, lineage_of(turn!(ctx, daily.id, "open it")))
                  )
 
         assert thread(ctx, id).tags == kept
@@ -1879,7 +1890,7 @@ defmodule Aqua.Providers.WorkspaceTest do
         workspace = open!(ctx, daily, %{"tags" => ["other"]})
 
         assert {:ok, %{tags: ^kept}} =
-                 name(ctx, lineage!(turn!(ctx, daily.id)), %{
+                 name(ctx, lineage_of(turn!(ctx, daily.id)), %{
                    "workspace" => workspace.id,
                    "tags" => given
                  })
@@ -1895,7 +1906,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       sun = open!(ctx, daily, %{"title" => "Sun report", "tags" => ["sun"]})
       args = %{"workspace" => sun.id, "tags" => ["renamed"]}
 
-      assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(work!(ctx, moon)), args)
+      assert {:error, {:invalid_argument, _}} = name(ctx, lineage_of(work!(ctx, moon)), args)
 
       {:ok, child} = Threads.crew_thread(actor(ctx), sun.id, "planner")
 
@@ -1905,7 +1916,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
         })
 
-      assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(member), args)
+      assert {:error, {:invalid_argument, _}} = name(ctx, lineage_of(member), args)
 
       # A crew member's turn in the workspace thread itself, naming it.
       {:ok, %{turn: addressed}} =
@@ -1914,15 +1925,14 @@ defmodule Aqua.Providers.WorkspaceTest do
           turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
         })
 
-      assert {:error, {:invalid_argument, _}} = name(ctx, lineage!(addressed), args)
+      assert {:error, {:invalid_argument, _}} = name(ctx, lineage_of(addressed), args)
 
-      from_daily = lineage!(turn!(ctx, daily.id))
+      from_daily = lineage_of(turn!(ctx, daily.id))
 
       assert {:error, {:invalid_argument, _}} =
                name(ctx, Map.put(from_daily, "called_by_page", true), args)
 
-      assert {:error, {:invalid_argument, _}} =
-               name(ctx, Map.put(from_daily, "parent_execution_id", "exe_reagent"), args)
+      assert {:error, {:invalid_argument, _}} = name(ctx, by_reagent(daily.id), args)
 
       assert {:error, :not_in_a_turn} =
                Workspace.handle("workspace", ctx, Map.put(args, "action", "canvas"))

@@ -357,7 +357,7 @@ defmodule Aqua.AttachmentsTest do
            "while it is held lets the same turn claim it again",
          %{ctx: ctx, thread: thread} do
       actor = Sanctum.Context.actor(ctx)
-      turn = %{id: "turn_shot", attempt: 1, thread_id: thread.id}
+      turn = %{id: "turn_shot", fence: 1, thread_id: thread.id}
       file = %{"filename" => "screenshot.png", "media_type" => "image/png", "bytes" => "PNG"}
       read = ["thr_read"]
 

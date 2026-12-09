@@ -3,20 +3,19 @@
 
 defmodule Aqua.SeedContractTest do
   @moduledoc """
-  The shipped seed, the agents' manifests and the registry agree about
-  what a chat may call.
+  The shipped seed, a turn's authority and the registry agree about what
+  a chat may call.
 
   Three lists describe one surface. The soul names what the model is
-  offered (`tools`), which every crew member is offered too; each agent's
-  manifest names what the consent edge grants (`caps.tools`, derived from
-  that list by `Compendium.AgentSource`), which the chain authority
-  checks by exact membership; the registry names what a running chain
-  can reach at all (`planes`). A key on the first list and not the second
-  is "Denied by chain authority" on the call; a name on the second the
-  registry cannot serve is dropped silently by `expand_tools/1`, so the
-  consent sheet a person signs is shorter than the manifest claims. This
-  pins the three to each other and the soul's list itself; the seed ships
-  the soul and no crew member.
+  offered (`tools`), which every crew member is offered too; a turn's
+  authority names what the gate admits (its catalog actions, built from
+  that list by `Aqua.Loop.Turn.authority/2`), which the gate checks by
+  exact membership; the registry names what a running chain can reach at
+  all (`planes`). A key on the first list and not the second is "Denied
+  by chain authority" on the call; a name on the second the registry
+  cannot serve is dropped silently by `expand_tools/1`, so a turn reaches
+  less than its list claims. This pins the three to each other and the
+  soul's list itself; the seed ships the soul and no crew member.
 
   Hands (`files`, `storage`, `http`, `request_setup`) and the
   `native_search` gate are the loop's own and not MCP actions — they must
@@ -68,7 +67,7 @@ defmodule Aqua.SeedContractTest do
   )
 
   test "the shipped soul is offered exactly its shipped list" do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert soul.tools == @shipped_tools
     assert length(soul.tools) == 100
@@ -77,7 +76,7 @@ defmodule Aqua.SeedContractTest do
   end
 
   test "the shipped soul's list names no tool the catalog lacks" do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     # Every entry is an exact `tool.action` of a catalogued tool, a hand's
     # among them, or the provider's own search: no glob, nothing a turn
@@ -95,7 +94,7 @@ defmodule Aqua.SeedContractTest do
              soul.tools
   end
 
-  test "every action the seed may call is granted by the manifest and reachable in-chain" do
+  test "every action the seed may call is in a turn's authority and reachable in-chain" do
     granted = MapSet.new(granted())
 
     failures =
@@ -107,7 +106,7 @@ defmodule Aqua.SeedContractTest do
     assert failures == [], Enum.join(failures, "\n")
   end
 
-  test "the manifest grants nothing the registry cannot serve" do
+  test "a turn's authority names nothing the registry cannot serve" do
     caps = caps()
     granted = granted()
 
@@ -126,7 +125,7 @@ defmodule Aqua.SeedContractTest do
     assert refused == [], "caps grant actions a chain cannot reach: #{inspect(refused)}"
   end
 
-  test "the manifests grant nothing the seed does not ask for" do
+  test "a turn's authority names nothing the seed does not ask for" do
     asked = seed_keys() |> Enum.map(&elem(&1, 1)) |> MapSet.new()
     unasked = Enum.reject(caps(), &MapSet.member?(asked, &1))
     assert unasked == [], "caps grant actions no shipped file names: #{inspect(unasked)}"
@@ -135,8 +134,8 @@ defmodule Aqua.SeedContractTest do
   test "the seed ships no crew member: a new athanor's crew is the person's to make" do
     # The person makes each member, under a name they give it; the seed
     # lays none.
-    refute File.exists?(Path.join(@seed, Compendium.AquaPath.crew_dirname()))
-    assert Enum.map(seed_agents(), & &1.name) == [Compendium.AquaPath.soul_name()]
+    refute File.exists?(Path.join(@seed, Aqua.Files.Path.crew_dirname()))
+    assert Enum.map(seed_agents(), & &1.name) == [Aqua.Files.Path.soul_name()]
   end
 
   test "the shipped soul is offered its crew, and the search gate passes through as written" do
@@ -144,7 +143,7 @@ defmodule Aqua.SeedContractTest do
     # there is with `crew.list`; no glob stands in for them. `native_search`
     # is not a tool action and passes through `Aqua.Offered.resolve/2`
     # untouched.
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     offered = Aqua.Offered.resolve(soul.tools, {:ok, true})
     assert offered["crew.ask"] == "offered" and offered["crew.list"] == "offered"
@@ -153,7 +152,7 @@ defmodule Aqua.SeedContractTest do
   end
 
   test "the shipped soul names every browser action, and the person's setting, not its list, decides whether they run" do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     family =
       for action <- Aqua.Kinds.actions_of("browser"),
@@ -176,8 +175,8 @@ defmodule Aqua.SeedContractTest do
     refute Sanctum.Catalog.chain_reachable?("browser", "turn_on")
   end
 
-  # A grant a person signs for that no shipped prose ever exercises is a
-  # line on the consent sheet for nothing. Every key of a catalogued MCP
+  # A tool the soul is offered that no shipped prose ever exercises is a
+  # line of its list for nothing. Every key of a catalogued MCP
   # action the soul's file offers is named in what Aqua is taught
   # (`taught/0`), or rostered here with the reason it is granted untaught.
   @granted_but_untaught %{
@@ -207,7 +206,7 @@ defmodule Aqua.SeedContractTest do
   # read and the write, never the browser's activation or the way back,
   # and the scroll it follows ships beside the capability-acquisition one.
   test "the soul is offered a canvas's reads and its write, and ships the scroll" do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert ~w(canvas.catalog canvas.versions canvas.write) -- soul.tools == []
     refute "canvas.activate" in soul.tools
@@ -218,9 +217,7 @@ defmodule Aqua.SeedContractTest do
     assert "capability-acquisition" in File.ls!(skills)
 
     {:ok, meta, body} =
-      Compendium.AquaAgent.parse_frontmatter(
-        File.read!(Path.join([skills, "canvas", "SKILL.md"]))
-      )
+      Aqua.Files.Agent.parse_frontmatter(File.read!(Path.join([skills, "canvas", "SKILL.md"])))
 
     assert Map.keys(meta) |> Enum.sort() == ["description", "name"]
     assert meta["name"] == "canvas"
@@ -355,7 +352,7 @@ defmodule Aqua.SeedContractTest do
 
   defp canvas_scroll do
     {:ok, _meta, body} =
-      Compendium.AquaAgent.parse_frontmatter(
+      Aqua.Files.Agent.parse_frontmatter(
         File.read!(Path.join([@seed, "scrolls", "cyfr", "skills", "canvas", "SKILL.md"]))
       )
 
@@ -367,15 +364,15 @@ defmodule Aqua.SeedContractTest do
   # other reads; binding is external in kind, and runs alone
   # (`Aqua.Loop.Policy.overlap/1`).
   test "the soul is offered the feeds' list, binding and removal, and no press" do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert ~w(feed.bind feed.list feed.remove) -- soul.tools == []
     refute "feed.press" in soul.tools
     assert Aqua.Kinds.kind_for("feed", "list") == :read
     assert Aqua.Kinds.kind_for("feed", "bind") == :external
 
-    # The soul's grant names each exactly, which is the only way a grant
-    # holds a feed write.
+    # A turn's authority names each exactly, which is the only way it
+    # reaches a feed write.
     assert ~w(feed.bind feed.list feed.remove) -- granted() == []
 
     # The canvas scroll teaches each, and that a feed bound runs on its own.
@@ -384,17 +381,13 @@ defmodule Aqua.SeedContractTest do
 
   # The layout is the person's arrangement: the soul is offered its read
   # and its edit. The layout's write is an agent's alone and only by its
-  # exact name, so the soul's own grant names both.
-  test "the soul is offered the layout's read and edit, and its grant names both" do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file()))
+  # exact name, so a turn's authority names both.
+  test "the soul is offered the layout's read and edit, and a turn's authority names both" do
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert ~w(layout.edit layout.get) -- soul.tools == []
 
-    soul_tools =
-      soul
-      |> Compendium.AgentSource.manifest()
-      |> Prima.Manifest.Caps.from_manifest(&Arca.Storage.valid_guest_path?/1)
-      |> Map.fetch!(:tools)
+    %{resources: %{tools: soul_tools}} = Aqua.Loop.Turn.authority(soul.tools, [])
 
     assert ~w(layout.edit layout.get) -- soul_tools == []
     assert ~w(layout.edit layout.get) -- granted() == []
@@ -411,7 +404,7 @@ defmodule Aqua.SeedContractTest do
     key = "#{tool}.#{action}"
 
     [
-      if(not MapSet.member?(granted, key), do: "is not in the manifest caps"),
+      if(not MapSet.member?(granted, key), do: "is not in a turn's authority"),
       if(
         match?({:ok, _}, Sanctum.Catalog.get_tool(tool)) and
           not Aqua.turn_reachable?(tool, action),
@@ -425,16 +418,14 @@ defmodule Aqua.SeedContractTest do
     caps() |> Sanctum.Consent.ShapeDerivation.expand_tools()
   end
 
-  # What the crew's one grant, the shipped Aqua's, grants: its `caps.tools`
-  # is derived from Aqua's own list, which every crew member is offered. Its
-  # brains add no tools.
+  # What a turn of the shipped soul reaches (`Aqua.Loop.Turn.authority/2`):
+  # the catalog actions of Aqua's own list, under which every crew member's
+  # turn runs too. Its brains add no tools.
   defp caps do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(Path.join(@seed, "aqua.md")))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(Path.join(@seed, "aqua.md")))
+    %{resources: %{tools: tools}} = Aqua.Loop.Turn.authority(soul.tools, [])
 
-    soul
-    |> Compendium.AgentSource.manifest()
-    |> Prima.Manifest.Caps.from_manifest(&Arca.Storage.valid_guest_path?/1)
-    |> Map.fetch!(:tools)
+    tools
     |> Enum.uniq()
     # The provider's own search is a tool by its name, no catalog action.
     |> Enum.reject(&(&1 == "native_search"))
@@ -445,7 +436,7 @@ defmodule Aqua.SeedContractTest do
   # seed ships no crew member.
   defp seed_agents do
     {:ok, soul} =
-      Compendium.AquaAgent.parse(Compendium.AquaPath.soul_name(), File.read!(soul_file()))
+      Aqua.Files.Agent.parse(Aqua.Files.Path.soul_name(), File.read!(soul_file()))
 
     [soul]
   end
@@ -464,7 +455,7 @@ defmodule Aqua.SeedContractTest do
   defp soul_file, do: Path.join(@seed, "aqua.md")
 
   defp soul_body do
-    {:ok, _meta, body} = Compendium.AquaAgent.parse_frontmatter(File.read!(soul_file()))
+    {:ok, _meta, body} = Aqua.Files.Agent.parse_frontmatter(File.read!(soul_file()))
     body
   end
 
@@ -478,7 +469,7 @@ defmodule Aqua.SeedContractTest do
             Prima.Test.SourceTree.files!(
               Path.join([@seed, "scrolls", "cyfr", "skills", "*", "SKILL.md"])
             ) do
-        {:ok, _meta, body} = Compendium.AquaAgent.parse_frontmatter(File.read!(path))
+        {:ok, _meta, body} = Aqua.Files.Agent.parse_frontmatter(File.read!(path))
         body
       end
 

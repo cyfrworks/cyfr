@@ -10,7 +10,7 @@ defmodule Aqua.AquaToolEditsTest do
   """
   use ExUnit.Case, async: false
 
-  alias Compendium.AquaPath
+  alias Aqua.Files.Path, as: AquaPath
 
   setup tags do
     test_path = Path.join(System.tmp_dir!(), "aqua_tool_edits_#{:rand.uniform(1_000_000)}")
@@ -61,7 +61,7 @@ defmodule Aqua.AquaToolEditsTest do
   # The derived index follows every write to the tree: a created member has
   # a row with its two digests, an edit moves them, a delete removes the row.
   test "the agent index follows the tree", %{ctx: ctx} do
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     assert %{kind: "crew", disabled: false} = scout = Enum.find(rows, &(&1.name == "scout"))
     assert String.starts_with?(scout.revision_digest, "sha256:")
     assert scout.capability_digest =~ "sha256:"
@@ -69,7 +69,7 @@ defmodule Aqua.AquaToolEditsTest do
     assert {:ok, _} =
              call(ctx, %{"action" => "update", "name" => "scout", "model" => "another-model"})
 
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     edited = Enum.find(rows, &(&1.name == "scout"))
     refute edited.revision_digest == scout.revision_digest
     refute edited.capability_digest == scout.capability_digest
@@ -85,25 +85,25 @@ defmodule Aqua.AquaToolEditsTest do
                "tools_add" => ["storage.write"]
              })
 
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     under = Enum.find(rows, &(&1.name == "scout"))
     assert under.revision_digest == edited.revision_digest
     refute under.capability_digest == edited.capability_digest
 
     assert {:ok, _} = call(ctx, %{"action" => "delete", "name" => "scout"})
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     refute Enum.any?(rows, &(&1.name == "scout"))
   end
 
   # A reset reverts the tree to what ships, and the index follows: a crew
   # member the athanor created does not outlive its file as a row.
   test "the agent index follows a reset", %{ctx: ctx} do
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     assert Enum.any?(rows, &(&1.name == "scout"))
 
     assert {:ok, %{"reset" => true}} = call(ctx, %{"action" => "reset", "all" => true})
 
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     refute Enum.any?(rows, &(&1.name == "scout"))
     assert Enum.any?(rows, &(&1.name == AquaPath.soul_name()))
   end
@@ -268,7 +268,7 @@ defmodule Aqua.AquaToolEditsTest do
 
     assert %{"program" => nil} = Enum.find(guides, &(&1["name"] == "scout"))
 
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     coder = Enum.find(rows, &(&1.name == "coder"))
     assert %{program: "claude", brain_ref: nil} = coder
     assert %{program: nil} = Enum.find(rows, &(&1.name == "scout"))
@@ -277,7 +277,7 @@ defmodule Aqua.AquaToolEditsTest do
     assert {:ok, _} =
              call(ctx, %{"action" => "update", "name" => "coder", "program" => "claude-work"})
 
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     moved = Enum.find(rows, &(&1.name == "coder"))
     assert moved.program == "claude-work"
     refute moved.capability_digest == coder.capability_digest
@@ -392,7 +392,7 @@ defmodule Aqua.AquaToolEditsTest do
     # The commit stamped the member pending and its release never came: the
     # index is behind the tree, and says so rather than answer the rows it
     # held before the member was published.
-    assert {:error, :projection_unavailable} = Compendium.AgentIndex.list(ctx)
+    assert {:error, :projection_unavailable} = Aqua.Files.Index.list(ctx)
 
     # Once the dead writer's draft has outlived its lifetime, the
     # reconciler's repair releases it at a newer, ready generation, and
@@ -402,9 +402,9 @@ defmodule Aqua.AquaToolEditsTest do
 
     Arca.Repo.update_all(Arca.Schemas.StorageUnit, set: [updated_at: long_ago])
     Arca.Repo.update_all(Arca.Schemas.StorageProjectionChange, set: [updated_at: long_ago])
-    assert :ok = Compendium.ProjectionReconciler.await(ctx, "aqua")
+    assert :ok = Compendium.ProjectionReconciler.await(ctx, Aqua.Files.Index)
 
-    {:ok, rows} = Compendium.AgentIndex.list(ctx)
+    {:ok, rows} = Aqua.Files.Index.list(ctx)
     assert Enum.any?(rows, &(&1.name == "tracker"))
   end
 end

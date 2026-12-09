@@ -31,7 +31,6 @@ defmodule Aqua.Providers.NotesTest do
   use ExUnit.Case, async: false
 
   alias Aqua.Providers.Notes, as: Tool
-  alias Cyfr.Test.Instances
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Sanctum.Context
@@ -114,44 +113,36 @@ defmodule Aqua.Providers.NotesTest do
     auth
   end
 
-  # An in-chain call comes from a real execution's attempt, which the host
-  # names in its lineage; a lineage a case gives is stamped over it.
-  defp in_chain(ctx, args, auth, opts \\ []) do
-    caller = caller!(ctx, auth)
-    opts = Keyword.update(opts, :lineage, caller, &Map.merge(caller, &1))
-    Sanctum.Gate.call_in_chain("notes", Context.enter_guest(ctx), args, auth, opts)
+  # A reagent run's in-chain call comes from a real execution's attempt,
+  # which the host names in its lineage: its parent, its root and the
+  # attempt, and no turn.
+  defp in_chain(ctx, args, auth) do
+    Sanctum.Gate.call_in_chain("notes", Context.enter_guest(ctx), args, auth,
+      lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
+    )
   end
 
-  defp turn_row(athanor_id, id) do
-    require Ecto.Query
-    Ecto.Query.from(t in Arca.Schemas.Turn, where: t.athanor_id == ^athanor_id and t.id == ^id)
+  # A turn's call: under the turn's authority, the soul's list naming
+  # `tools`, with the turn's lineage, which the gate admits only while the
+  # turn runs at its fence.
+  defp in_turn(ctx, lineage, args, tools) do
+    Sanctum.Gate.call_in_chain(
+      "notes",
+      Context.enter_guest(ctx),
+      args,
+      Authority.turn(Prima.AgentRef.soul_ref(), tools, []),
+      lineage: lineage
+    )
   end
 
-  # A turn of `thread` running on its own root, having read `threads`.
-  defp turn_in!(ctx, thread, threads) do
-    actor = Context.actor(ctx)
-
-    {:ok, %{turn: turn}} =
-      Arca.TurnStorage.accept_message(actor, thread.id, %{
-        message: %{author: actor.user_id, sent_by: "person", content: "@aqua go"},
-        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
-      })
-
-    root = "exec_ws_#{System.unique_integer([:positive])}"
-
-    {1, _} =
-      Arca.Repo.update_all(turn_row(actor.athanor_id, turn.id),
-        set: [root_execution_id: root, read_threads: Arca.ThreadStorage.threads_text(threads)]
-      )
-
-    %{turn | root_execution_id: root}
-  end
-
-  defp caller!(ctx, auth),
-    do:
-      ctx
-      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: auth})
-      |> Map.take([:parent_execution_id, :attempt])
+  # The lineage the host stamps on a call the turn makes.
+  defp lineage_of(turn),
+    do: %{
+      turn_id: turn.id,
+      fence: turn.fence,
+      step_id: "step_of_#{turn.id}",
+      thread_id: turn.thread_id
+    }
 
   test "a note lands in the athanor you are working in, and nowhere else", %{
     ctx: ctx,
@@ -293,10 +284,12 @@ defmodule Aqua.Providers.NotesTest do
        %{ctx: ctx, mine: mine} do
     auth = granting([{"notes", "keep"}, {"notes", "read"}])
 
+    tools = ["notes.keep", "notes.read"]
+
     # What the model wrote as provenance — ignored in a chain: the host
-    # stamps the turn's own execution and thread as lineage, and
-    # those are the only provenance the tool records there. The guest's
-    # own lineage keys are dropped before the stamp.
+    # stamps the turn and its thread as lineage, and those are the only
+    # provenance the tool records there. The guest's own lineage keys are
+    # dropped before the stamp.
     args = %{
       "action" => "keep",
       "name" => "decided",
@@ -308,29 +301,34 @@ defmodule Aqua.Providers.NotesTest do
     }
 
     {:ok, daily} = Arca.Test.Days.thread(Context.actor(ctx))
-    turn = turn_in!(ctx, daily, [])
-    lineage = [lineage: %{root_execution_id: turn.root_execution_id, thread_id: daily.id}]
+    turn = running!(ctx, daily)
 
-    # The person's own session, now guest-planed by the turn's run: the
-    # plane is not asked again, the surface is.
-    assert {:ok, %{kept: "decided", athanor_id: id}} = in_chain(ctx, args, auth, lineage)
+    # The person's own session, now guest-planed by the turn: the plane is
+    # not asked again, the surface is.
+    assert {:ok, %{kept: "decided", athanor_id: id}} =
+             in_turn(ctx, lineage_of(turn), args, tools)
+
     assert id == mine.id
 
     assert {:ok, %{thread: thread, execution: execution, kept_by: kept_by}} =
              in_chain(ctx, %{"action" => "read", "name" => "decided"}, auth)
 
-    # A note a turn keeps names Aqua as its keeper, as its pin does.
-    assert thread == daily.id and execution == turn.root_execution_id
+    # A note a turn keeps names Aqua as its keeper, as its pin does, and no
+    # execution: a turn is none.
+    assert thread == daily.id and execution == nil
     assert kept_by == Prima.Author.agent()
 
     # A lineage that names a thread no open turn of it answers for keeps
     # nothing.
-    unheld = [lineage: %{root_execution_id: "exec_1", thread_id: "thread_1"}]
-    assert {:error, :not_in_a_turn} = in_chain(ctx, %{args | "name" => "unheld"}, auth, unheld)
+    unheld = %{lineage_of(turn) | thread_id: "thread_1"}
+
+    assert {:error, :not_in_a_turn} =
+             in_turn(ctx, unheld, %{args | "name" => "unheld"}, tools)
+
     assert {:error, {:not_found, "note", "unheld"}} = Aqua.Notes.read(ctx, "unheld")
 
-    # With no thread or root in the host's lineage the forged values are
-    # still not recorded: the execution kept is the calling one.
+    # A reagent's chain, whose lineage names no thread: the forged values
+    # are still not recorded, the execution kept is the calling run's.
     assert {:ok, _} = in_chain(ctx, %{args | "name" => "bare"}, auth)
 
     # A chain whose lineage names no thread keeps it as the person it runs
@@ -441,7 +439,7 @@ defmodule Aqua.Providers.NotesTest do
              })
 
     {:ok, daily} = Arca.Test.Days.thread(Context.actor(ctx))
-    turn = turn_in!(ctx, daily, [])
+    turn = running!(ctx, daily)
 
     pin = fn args ->
       call(
@@ -452,7 +450,8 @@ defmodule Aqua.Providers.NotesTest do
             "name" => "about-you",
             "content" => "Likes ramen.\nPrefers mornings.",
             "thread_id" => daily.id,
-            "root_execution_id" => turn.root_execution_id
+            "turn_id" => turn.id,
+            "fence" => turn.fence
           },
           args
         )
@@ -478,7 +477,7 @@ defmodule Aqua.Providers.NotesTest do
              Aqua.Notes.read(ctx, "about-you")
   end
 
-  # A running turn with its root, as the loop starts one.
+  # A running turn under its athanor's standing, as the loop starts one.
   defp running!(ctx, thread) do
     {:ok, %{turn: turn}} =
       Aqua.Tape.accept(ctx, thread.id, %{
@@ -486,29 +485,9 @@ defmodule Aqua.Providers.NotesTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_tool_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
     {:ok, turn} =
       Aqua.Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        profile_id: "prof_x",
-        consent_id: "consent_x",
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 
@@ -540,21 +519,16 @@ defmodule Aqua.Providers.NotesTest do
       end)
 
       result =
-        in_chain(
+        in_turn(
           ctx,
+          lineage_of(turn),
           %{
             "action" => "pin",
             "name" => "about-you",
             "content" => "stale owner's page",
             "revision" => 0
           },
-          granting([{"notes", "pin"}]),
-          lineage: %{
-            root_execution_id: turn.root_execution_id,
-            parent_execution_id: turn.root_execution_id,
-            attempt: turn.attempt,
-            thread_id: daily.id
-          }
+          ["notes.pin"]
         )
 
       assert_received :superseded_before_publication
@@ -603,16 +577,6 @@ defmodule Aqua.Providers.NotesTest do
         )
     end
 
-    defp lineage_of(turn),
-      do: [
-        lineage: %{
-          root_execution_id: turn.root_execution_id,
-          parent_execution_id: turn.root_execution_id,
-          attempt: turn.attempt,
-          thread_id: turn.thread_id
-        }
-      ]
-
     defp pin_args(content, revision),
       do: %{
         "action" => "pin",
@@ -627,12 +591,7 @@ defmodule Aqua.Providers.NotesTest do
       assert {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled")
 
       assert {:error, _} =
-               in_chain(
-                 ctx,
-                 pin_args("after ending", 0),
-                 granting([{"notes", "pin"}]),
-                 lineage_of(turn)
-               )
+               in_turn(ctx, lineage_of(turn), pin_args("after ending", 0), ["notes.pin"])
 
       assert :none = Aqua.Notes.pinned(ctx)
     end
@@ -643,12 +602,7 @@ defmodule Aqua.Providers.NotesTest do
       ended_on_admission!(ctx, turn, "pin")
 
       assert {:error, _} =
-               in_chain(
-                 ctx,
-                 pin_args("after ending", 0),
-                 granting([{"notes", "pin"}]),
-                 lineage_of(turn)
-               )
+               in_turn(ctx, lineage_of(turn), pin_args("after ending", 0), ["notes.pin"])
 
       assert_received :ended_on_admission
       assert :none = Aqua.Notes.pinned(ctx)
@@ -662,12 +616,7 @@ defmodule Aqua.Providers.NotesTest do
       ended_on_admission!(ctx, turn, "pin")
 
       assert {:error, _} =
-               in_chain(
-                 ctx,
-                 pin_args("", revision),
-                 granting([{"notes", "pin"}]),
-                 lineage_of(turn)
-               )
+               in_turn(ctx, lineage_of(turn), pin_args("", revision), ["notes.pin"])
 
       assert_received :ended_on_admission
       assert {:ok, %{content: "Keep this page"}} = Aqua.Notes.pinned(ctx)
@@ -680,11 +629,11 @@ defmodule Aqua.Providers.NotesTest do
 
       turn = running!(ctx, daily)
       assert {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled")
-      assert {:error, _} = in_chain(ctx, args, granting([{"notes", "keep"}]), lineage_of(turn))
+      assert {:error, _} = in_turn(ctx, lineage_of(turn), args, ["notes.keep"])
 
       turn = running!(ctx, daily)
       ended_on_admission!(ctx, turn, "keep")
-      assert {:error, _} = in_chain(ctx, args, granting([{"notes", "keep"}]), lineage_of(turn))
+      assert {:error, _} = in_turn(ctx, lineage_of(turn), args, ["notes.keep"])
       assert_received :ended_on_admission
 
       assert {:error, {:not_found, "note", "late"}} = Aqua.Notes.read(ctx, "late")
@@ -699,15 +648,11 @@ defmodule Aqua.Providers.NotesTest do
     end
   end
 
-  test "the shipped soul's manifest grants the notes actions its list names" do
-    # The chain authority is exact `tool.action` membership in the consent
-    # blob, minted from the manifest's caps against the loaded providers —
-    # a name no provider serves drops silently, so this pins that every
-    # notes action the soul's list names survives the expansion.
-    manifest = shipped_soul_manifest()
-
-    caps = Prima.Manifest.Caps.from_manifest(manifest, &Arca.Storage.valid_guest_path?/1)
-    granted = Sanctum.Consent.ShapeDerivation.expand_tools(caps.tools)
+  test "the shipped soul's list grants its turn the notes actions it names" do
+    # A turn's authority is exact `tool.action` membership in the soul's
+    # list as written (`Aqua.Loop.Turn.authority/2`), so this pins that
+    # every notes action the turn needs is one the shipped list names.
+    granted = Aqua.Loop.Turn.authority(shipped_soul().tools, []).resources.tools
 
     for action <- ~w(keep pin forget list read search) do
       assert "notes.#{action}" in granted, "notes.#{action} is not in the shipped caps"
@@ -720,11 +665,11 @@ defmodule Aqua.Providers.NotesTest do
     refute "aqua.skill_delete" in granted
   end
 
-  # The shipped soul's manifest, derived from its own file.
-  defp shipped_soul_manifest do
+  # The shipped soul, parsed from its own file.
+  defp shipped_soul do
     seed = Path.expand("../../../../../seed/aqua", __DIR__)
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(Path.join(seed, "aqua.md")))
-    Compendium.AgentSource.manifest(soul)
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(Path.join(seed, "aqua.md")))
+    soul
   end
 
   test "the annotations say forget is destructive" do

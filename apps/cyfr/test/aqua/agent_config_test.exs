@@ -48,7 +48,7 @@ defmodule Aqua.AgentConfigTest do
   test "the shipped roster is read from the athanor's own copy", %{ctx: ctx} do
     assert %{"tools" => tools} = declared(ctx, "aqua")
     assert "files.read" in tools
-    assert Arca.exists?(Sanctum.Context.actor(ctx), Compendium.AquaPath.agent_file("aqua"))
+    assert Arca.exists?(Sanctum.Context.actor(ctx), Aqua.Files.Path.agent_file("aqua"))
     assert pristine?(ctx)
   end
 end

@@ -3,13 +3,13 @@
 
 defmodule Aqua.ChildReadThreadsTest do
   @moduledoc """
-  A turn and the read threads of the children it runs, through the real
+  A turn and the read threads of the runs it starts, through the real
   loop with a scripted model and scripted hands.
 
-  A child of the turn's root is seeded with its own step's turn as it
-  stands when the child is admitted — a thread the turn read after its
-  root was admitted included — and the capability probe, which runs under
-  no step, with every turn on the root.
+  A run of the turn, a root of its own naming the turn, is seeded with
+  its turn as it stands when the run is admitted — a thread the turn read
+  after it started included — and so is the capability probe, which runs
+  under no step.
 
   What a model or hand child read joins its turn when its step closes,
   before its answer is used, by the first carrier that holds it — its
@@ -20,7 +20,7 @@ defmodule Aqua.ChildReadThreadsTest do
   read threads in its own attempt (`Arca.Execution.join_threads/3`, as a
   read of another thread's posts would) before it answers.
 
-  A loop holds its root turn in its own CYFR: while it holds one, a loop
+  A loop holds its turn in its own CYFR: while it holds one, a loop
   of another CYFR open beside it (`Cyfr.Test.Instances`) is not refused
   a turn of the same id.
   """
@@ -37,7 +37,6 @@ defmodule Aqua.ChildReadThreadsTest do
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.Bootstrap
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @http "r:local.http"
   @files "r:local.files"
@@ -75,9 +74,8 @@ defmodule Aqua.ChildReadThreadsTest do
 
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _} = Bootstrap.run(ctx)
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, @http, @files])
 
@@ -90,9 +88,8 @@ defmodule Aqua.ChildReadThreadsTest do
   # Seeds
   # ---------------------------------------------------------------------------
 
-  describe "a child of the turn's root is seeded with its step's turn as it stands" do
-    test "a thread the turn read after its root was admitted reaches the next model and hand " <>
-           "children",
+  describe "a run of the turn is seeded with its step's turn as it stands" do
+    test "a thread the turn read after it started reaches the next model and hand runs",
          %{ctx: ctx, thread: thread, actor: actor} do
       work = workspace!(ctx, "Fares")
       report!(ctx, thread, work)
@@ -114,7 +111,7 @@ defmodule Aqua.ChildReadThreadsTest do
       [first, second, _third] = model_steps(ctx, turn)
 
       # The first model step opened with the workspace thread its rows
-      # carry, after the root's admission: its child holds it.
+      # carry, after the turn started: its run holds it.
       assert read_threads!(actor, first) == [work.id]
       # The thread the HTTP hand's child read joined the turn when its
       # step closed: the next model child and the next hand child hold it.
@@ -122,32 +119,23 @@ defmodule Aqua.ChildReadThreadsTest do
       assert read_threads!(actor, step!(ctx, turn, "f1")) == Enum.sort([@read, work.id])
     end
 
-    test "the capability probe, held open, holds one slot and one row of its turn root, " <>
-           "and gives both back",
+    test "the capability probe, held open, runs as a root of its own naming its turn, " <>
+           "and ends with its answer",
          %{ctx: ctx, thread: thread, actor: actor} do
       script!([reply("done")], describe: {:hold, self()})
       turn = accept!(ctx, thread, "@aqua hello")
       task = Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
       assert_receive {:scripted_probe, runner, probe}, 30_000
 
-      started = turn_row(ctx, turn)
-      assert {:ok, %{parent_execution_id: parent}} = row(actor, probe)
-      assert parent == started.root_execution_id
+      # A turn is no execution: the probe has no parent and names the turn.
+      assert {:ok, %{status: "running", parent_execution_id: nil, turn_id: turn_id}} =
+               row(actor, probe)
 
-      # The probe is a live child of the turn's root: charged to the root's
-      # reservation under the turn's attempt, its row and its slot.
-      budget = %Prima.Authority.Budget{id: started.budget_id, cap: 0}
-
-      assert {:ok, [%{holder_execution_id: ^probe, attempt: attempt}]} =
-               Arca.BudgetReservations.charges(actor, started.budget_id)
-
-      assert attempt == started.attempt
-      assert Sanctum.TestContext.invoke_budget(budget).in_flight == 1
+      assert turn_id == turn.id
 
       send(runner, :continue)
       assert :completed = Task.await(task, 60_000)
-      assert {:ok, []} = Arca.BudgetReservations.charges(actor, started.budget_id)
-      assert Sanctum.TestContext.invoke_budget(budget).in_flight == 0
+      assert {:ok, %{status: "completed", turn_id: ^turn_id}} = row(actor, probe)
     end
 
     test "a loop holding A's turn leaves B's turn of the same id to B's loop", %{
@@ -168,7 +156,7 @@ defmodule Aqua.ChildReadThreadsTest do
       assert :completed = Task.await(task, 60_000)
     end
 
-    test "the capability probe, under no step, is seeded with every turn on the root",
+    test "the capability probe, under no step, is seeded with what its turn read",
          %{ctx: ctx, thread: thread, actor: actor} do
       # The second read's child dies before it answers: the turn stops on
       # the unknown outcome, having read the thread the first one read.
@@ -187,7 +175,7 @@ defmodule Aqua.ChildReadThreadsTest do
       assert at_pause == [@read]
 
       # The model's description is asked again when the turn resumes, as a
-      # child of the root under no step.
+      # root of its own naming the turn, under no step.
       :ok = Arca.Cache.delete_match({ctx.instance.id, {:model_caps, ctx.athanor_id, :_, :_, :_}})
       assert :completed = resume!(ctx, turn)
 
@@ -196,8 +184,8 @@ defmodule Aqua.ChildReadThreadsTest do
         |> Enum.filter(&(&1.input["function"] == @describe))
         |> List.last()
 
-      assert {:ok, %{parent_execution_id: root}} = row(actor, probe)
-      assert root == turn_row(ctx, turn).root_execution_id
+      assert {:ok, %{parent_execution_id: nil, turn_id: turn_id}} = row(actor, probe)
+      assert turn_id == turn.id
       assert {:ok, ^at_pause} = Arca.Execution.read_threads(actor, probe)
     end
   end
@@ -548,7 +536,7 @@ defmodule Aqua.ChildReadThreadsTest do
 
   # The child's row reaches its terminal `status` and its runner, answered
   # once the child's attempt has closed, has ended; then execution
-  # retention prunes the row while the turn's root still runs: the newest
+  # retention prunes the row while the turn still runs: the newest
   # row is kept, so the child is made the oldest first.
   defp prune!(actor, child, status) do
     runner = Process.get({:runner, child})
@@ -575,7 +563,11 @@ defmodule Aqua.ChildReadThreadsTest do
     case Arca.Repo.one(
            from(e in Arca.Schemas.Execution,
              where: e.athanor_id == ^actor.athanor_id and e.id == ^id,
-             select: %{status: e.status, parent_execution_id: e.parent_execution_id}
+             select: %{
+               status: e.status,
+               parent_execution_id: e.parent_execution_id,
+               turn_id: e.turn_id
+             }
            )
          ) do
       nil -> :none

@@ -24,7 +24,6 @@ defmodule Aqua.Loop.FlushTest do
   alias Cyfr.Test.StoreRefusal
   alias Sanctum.Consent.{Bootstrap}
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
   @model_id "scripted-small"
@@ -59,14 +58,13 @@ defmodule Aqua.Loop.FlushTest do
   end
 
   # The athanor `ctx` works in, made one the soul's turns run in: the
-  # shipped tree indexed, the soul's consent minted and the model's key
+  # shipped tree indexed, its reagents' grants minted and the model's key
   # bound. Answers a thread there.
   defp ready!(ctx) do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _} = Bootstrap.run(ctx)
     # The brain unseals its key when its runner attaches.
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
@@ -184,21 +182,6 @@ defmodule Aqua.Loop.FlushTest do
         "action" => "update",
         "name" => "aqua",
         "tools_remove" => ["notes.keep"]
-      })
-
-    # The crew's grant walked again for the shape that moved, as a person
-    # grants it: it names no brain, whose own grant holds its key.
-    decisions = %{ref: @soul, selections: []}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: @soul})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
       })
 
     turn = accept_large!(ctx, thread)

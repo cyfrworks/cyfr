@@ -52,7 +52,7 @@ defmodule Aqua.Providers.StatusTest do
 
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
     # The refresh hands the athanor to the watch; the suite's boot starts none.
