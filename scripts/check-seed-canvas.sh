@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Check that the shipped canvas's dist/ is its sources' build:
+# Check that each shipped canvas's dist/ is its sources' build:
 #   scripts/check-seed-canvas.sh [--write]
 #
-# Each version under seed/entries/local/t/canvas is built as
+# Each version of a shipped tincture that is built (a package.json in its
+# directory, seed/entries/local/t/<name>/<version>) is built as
 # Locus's builder builds a tincture, by the builder's own build script and
 # notices script, the files it reads
 # (apps/locus/keeper/internal/builds/scripts): the version's
@@ -67,12 +68,12 @@ if [ -z "$major" ]; then
   exit 1
 fi
 if ! node="$(node -p process.execPath 2>/dev/null)" || [ ! -x "$node" ]; then
-  echo "node is not installed: the shipped canvas is built with Node $major and its npm" >&2
+  echo "node is not installed: the shipped canvases are built with Node $major and its npm" >&2
   exit 69
 fi
 nodebin="$(dirname "$node")"
 if [ ! -x "$nodebin/npm" ]; then
-  echo "npm is not installed beside $node: the shipped canvas is built with Node $major and its npm" >&2
+  echo "npm is not installed beside $node: the shipped canvases are built with Node $major and its npm" >&2
   exit 69
 fi
 have="$("$node" -p 'process.versions.node')"
@@ -87,11 +88,11 @@ for name in $toolchain_env; do
 done
 
 versions=()
-for vdir in seed/entries/local/t/canvas/*/; do
+for vdir in seed/entries/local/t/*/*/; do
   [ -f "$vdir/package.json" ] && versions+=("${vdir%/}")
 done
 if [ "${#versions[@]}" -eq 0 ]; then
-  echo "no version of the shipped canvas has a package.json: the check would check nothing" >&2
+  echo "no shipped tincture version has a package.json: the check would check nothing" >&2
   exit 1
 fi
 
@@ -115,7 +116,8 @@ trap 'exit 130' INT
 echo "==> building with node $have ($node)" >&2
 failed=()
 for vdir in "${versions[@]}"; do
-  version="${vdir##*/}"
+  # The name and the version, so two tinctures at one version build apart.
+  version="${vdir#seed/entries/local/t/}"
   out="$work/$version"
   mkdir -p "$out/home" "$out/tmp" || exit 1
   tar -C "$vdir" --exclude=dist --exclude=node_modules -cf "$out/sources.tar" . || exit 1

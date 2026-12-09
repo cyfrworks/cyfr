@@ -1,0 +1,488 @@
+/* The console's own tokens (apps/cyfr/assets/css/app.css), copied: a
+   canvas page loads nothing from the console. */
+:root {
+  --base: #0f0f1a;
+  --raised: #1a1a2e;
+  --overlay: #252540;
+  --accent: #6366f1;
+  --accent-2: #818cf8;
+  --t1: #e2e8f0;
+  --t2: #94a3b8;
+  --t3: #64748b;
+  --line: #2d2d4a;
+  --ok: #22c55e;
+  --bad: #ef4444;
+  --warn: #f59e0b;
+  --info: #3b82f6;
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--t1);
+  background:
+    radial-gradient(900px 600px at 15% 10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+    radial-gradient(700px 500px at 90% 95%, color-mix(in srgb, var(--info) 8%, transparent), transparent 60%),
+    var(--base);
+  background-attachment: fixed;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* The page takes the whole width the canvas has. */
+main {
+  padding: 24px 28px 36px;
+  display: grid;
+  gap: 16px;
+}
+
+/* While a card is dragged, nothing on the page is selected. */
+main.dragging {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+}
+
+.heading h1 {
+  margin: 0;
+  min-width: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.heading p {
+  margin: 0;
+  color: var(--t2);
+  font-size: 14px;
+}
+
+/* The four columns and Done, wider, side by side on a wide page; two by
+   two, Done across both, on a middling one; one under another on a narrow
+   one. Every track may shrink below its content, so a long title wraps
+   inside its card and nothing widens the page. A column stands as tall as
+   the tallest beside it, so a card dragged across from the foot of a long
+   column lands in a shorter one. */
+.board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.75fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+@media (max-width: 1099px) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .column.done {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 639px) {
+  main {
+    padding: 16px 12px 28px;
+  }
+
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A column: a raised surface the cards stand in. */
+.column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  min-height: 120px;
+  padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--raised) 78%, transparent);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.column.over {
+  box-shadow: 0 0 0 1px var(--accent-2) inset;
+}
+
+.column.done {
+  background: color-mix(in srgb, var(--base) 80%, transparent);
+}
+
+.column.refuse {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 60%, transparent) inset;
+}
+
+.column h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 2px 4px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.column h2 b {
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--t1);
+}
+
+.column h2 .aside {
+  margin-left: auto;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.column h2 .drop {
+  color: var(--accent-2);
+}
+
+/* Why a card dragged over Done cannot land there. It is drawn in Done
+   alone, the last of the columns, so it moves no column under the pointer;
+   a column a card can land in says so in its heading. */
+.slot {
+  display: grid;
+  place-items: center;
+  min-height: 64px;
+  margin: 0;
+  padding: 10px;
+  border: 1px dashed color-mix(in srgb, var(--bad) 60%, transparent);
+  border-radius: 8px;
+  color: var(--t2);
+  text-align: center;
+}
+
+.none {
+  margin: 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--t3);
+  text-align: center;
+}
+
+.muted {
+  color: var(--t3);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.empty,
+.refusal,
+.note,
+.more {
+  margin: 0;
+  color: var(--t3);
+}
+
+.refusal {
+  color: var(--warn);
+}
+
+.note {
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.more {
+  padding: 2px 4px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.chip {
+  font: inherit;
+  font-size: 12px;
+  color: var(--t2);
+  background: var(--overlay);
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.chip b {
+  font-weight: 500;
+  color: var(--t1);
+}
+
+button.chip {
+  cursor: pointer;
+}
+
+/* The one accent: what the person can do here. */
+.chip.action {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 40%, transparent) inset;
+}
+
+.chip.action:hover,
+.chip.action:focus-visible,
+button.chip:focus-visible {
+  background: color-mix(in srgb, var(--accent) 36%, transparent);
+  outline: none;
+}
+
+.chip.picked {
+  color: var(--t1);
+  box-shadow: 0 0 0 1px var(--accent-2) inset;
+}
+
+/* Move takes a finger's drag itself, so the page does not scroll under it. */
+.chip.move {
+  touch-action: none;
+  cursor: grab;
+}
+
+.reason {
+  color: var(--t2);
+}
+
+.reason.bad {
+  color: color-mix(in srgb, var(--bad) 75%, var(--t1));
+}
+
+/* A card: one column its own width, so a line that does not wrap shrinks
+   to the card instead of widening it. */
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--overlay);
+}
+
+.item.waits {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 60%, transparent) inset;
+}
+
+.item.kind-group {
+  background: color-mix(in srgb, var(--overlay) 60%, var(--raised));
+}
+
+/* A card on its way to another column stands over the others. */
+.item.lifted {
+  position: relative;
+  z-index: 2;
+  box-shadow:
+    0 0 0 1px var(--accent-2) inset,
+    0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.item .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.item .meta .within {
+  margin-left: auto;
+  min-width: 0;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+/* A finished card names what holds it beside its key, its time at the end. */
+.item.closed .meta .within {
+  margin-left: 0;
+}
+
+.item .meta .when {
+  margin-left: auto;
+}
+
+/* A card's presses stand out from the card they are on. */
+.item .chip {
+  background: var(--raised);
+}
+
+.item > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.item .title {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mark {
+  font-size: 11px;
+  color: var(--t2);
+  background: color-mix(in srgb, var(--raised) 70%, transparent);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.mark.waits {
+  color: var(--base);
+  background: var(--warn);
+}
+
+.item .text {
+  margin: 0;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answer {
+  flex-basis: 100%;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jobs,
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.jobs b {
+  font-weight: 500;
+}
+
+.files .link {
+  font: inherit;
+  color: var(--accent-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Done's finished cards, folded into one line that Show opens. */
+.finished,
+.closed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.closed .item {
+  opacity: 0.7;
+}
+
+.fold {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 2px 4px;
+  color: var(--t2);
+}
+
+.fold b {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--t1);
+}
+
+.fold .titles {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fold .chip {
+  flex-shrink: 0;
+}
+
+.inside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A waiting card's answer form and a card's Edit: its fields, then its presses. */
+.answer-form,
+.edit {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.answer-form textarea,
+.edit input,
+.edit textarea {
+  font: inherit;
+  font-size: 13px;
+  color: var(--t1);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  width: 100%;
+  resize: vertical;
+}
+
+.answer-form textarea:focus-visible,
+.edit input:focus-visible,
+.edit textarea:focus-visible {
+  outline: 1px solid var(--accent-2);
+}

@@ -76,6 +76,8 @@ const STEPS = [
   ["two_canvases", ["chromium"]],
   ["attention_moves", ["chromium"]],
   ["finished_fold", ["chromium"]],
+  ["kanban_layout", ["chromium"]],
+  ["kanban_move", ["chromium"]],
   ["switch", ["chromium"]],
   ["written_canvas", ["chromium"]],
   ["feed_chart", ["chromium"]],
@@ -105,8 +107,8 @@ const STEPS = [
 // one of which ends in the fallback, the socket cut and the scheduler's
 // fire, and the reload under a page come last.
 const ORDER = [
-  "two_canvases", "attention_moves", "finished_fold", "switch", "written_canvas", "feed_chart", "app_over_canvas",
-  "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
+  "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "switch", "written_canvas", "feed_chart",
+  "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas",
   "activation", "grant_control", "request", "rebound_control", "connection_allowlist", "policy",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
@@ -544,7 +546,7 @@ async function centerOf(locator) {
 //
 // Wraps MessagePort.prototype.postMessage in one canvas frame, so every
 // shell verb the page's SDK posts the shell is recorded with its binding
-// and action. The page dispatches a press synchronously in its click
+// and action, and a `card` verb with its acts. The page dispatches a press synchronously in its click
 // handler, so once a click returns, what it posted is here.
 function installRecorder() {
   if (window.__posts) return true;
@@ -557,6 +559,7 @@ function installRecorder() {
         verb: message.verb,
         binding: (message.args && message.args.binding) || null,
         action: (message.args && message.args.action) || null,
+        acts: (message.args && message.args.acts) || null,
         at: Date.now(),
       });
     }
@@ -1650,6 +1653,240 @@ async function stepFinishedFold(shell, name, viewport) {
     await page.close().catch(() => null);
     await openShell(shell);
   }
+}
+
+// ---- the kanban ----------------------------------------------------------------
+
+// The shipped kanban (seed/entries/local/t/kanban/) on a workspace thread
+// whose row names it, its cards stream answered, on a page of its own as
+// finished_fold answers the shipped canvas's, with `cards`. The step runs
+// `body` on the kanban's shown frame, then closes the page and archives
+// the thread.
+async function onKanban(shell, cards, body) {
+  const page = await shell.context().newPage();
+  await page.routeWebSocket(canvasSocket, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      let sent = null;
+      try { sent = JSON.parse(message); } catch (_error) { sent = null; }
+      if (!sent || sent.type !== "subscribe" || sent.stream !== "cards.changes") return server.send(message);
+      ws.send(JSON.stringify({ v: 1, type: "subscribed", sub: sent.sub }));
+      cards.forEach((data, i) =>
+        ws.send(JSON.stringify({ v: 1, type: "event", sub: sent.sub, stream: "cards.changes", subject: null, id: i + 1, data })));
+      ws.send(JSON.stringify({ v: 1, type: "snapshot", sub: sent.sub, at: new Date().toISOString() }));
+    });
+  });
+  await makeThread("kanban", "t:local.kanban");
+  try {
+    await openShell(page);
+    const shown = await showCanvas(page, "kanban");
+    const items = cards.filter((c) => c.kind === "card" && c.stands === "open").length;
+    await until(shown.frame, (f) => f.evaluate(() => document.querySelectorAll(".column .item").length).catch(() => 0), (n) => n >= items, "every open card in its column");
+    return await body(page, shown);
+  } finally {
+    await page.close().catch(() => null);
+    await openShell(shell);
+    await showCanvas(shell, "start");
+    await archiveThread(shell, "kanban");
+  }
+}
+
+const KANBAN_LONG = "Checkthateverypicturepageandfeedoftheoldblogstillloadsatitsnewaddressbeforethemove";
+const kanbanCard = (id, order, fields) => ({ kind: "card", id, order, card_kind: "task", stands: "open", ...fields });
+
+// kanban_layout: a column with none, one with many, a waiting question
+// with a long choice, a long unbroken title, a group with a card inside
+// it, params written for another reader, and finished cards in Done.
+const KANBAN_LAYOUT = [
+  kanbanCard("kb_group", 1, { title: "Move the blog to its new home address and keep every old link", card_kind: "group", params: { column: "doing" }, done: 1, of: 4 }),
+  kanbanCard("kb_ask", 2, { title: "Where should it run?", card_kind: "question", waits: true, question: "q1", asks: "one", choices: ["Netlify", "Fly", "Our own box with a very long name that wraps"] }),
+  kanbanCard("kb_long", 3, { title: KANBAN_LONG, text: KANBAN_LONG + KANBAN_LONG, inside: "kb_group" }),
+  kanbanCard("kb_other", 4, { title: "Params of another reader", params: ["doing", 2] }),
+  ...Array.from({ length: 10 }, (_, i) => kanbanCard(`kb_doing_${i}`, 10 + i, { title: `Doing card ${i + 1}`, params: { column: "doing" } })),
+  kanbanCard("kb_done", 30, { title: "Pick the theme and the fonts", card_kind: "group", stands: "done" }),
+  kanbanCard("kb_done_in", 31, { title: KANBAN_LONG, stands: "done", inside: "kb_done" }),
+];
+
+// Each column, card and control the kanban draws, against its column and
+// the page: every one stands inside both, and the page scrolls no way but
+// down.
+const kanbanLayout = (frame) =>
+  frame.evaluate(() => {
+    const page = document.documentElement.clientWidth;
+    const edges = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, width: b.width }; };
+    const faults = [];
+    const columns = [...document.querySelectorAll("section.column")].map((column) => {
+      const c = edges(column);
+      const label = column.getAttribute("aria-label");
+      if (c.left < -0.5 || c.right > page + 0.5) faults.push(`${label} past the page`);
+      for (const el of column.querySelectorAll("*")) {
+        const b = edges(el);
+        if (b.width === 0) continue;
+        if (b.left < c.left - 0.5 || b.right > c.right + 0.5) faults.push(`${el.tagName.toLowerCase()}.${[...el.classList].join(".")} past ${label}`);
+      }
+      return { label, left: Math.round(c.left), right: Math.round(c.right), cards: column.querySelectorAll(":scope > .item").length };
+    });
+    const buttons = [...document.querySelectorAll("main button")].map(edges).filter((b) => b.width > 0);
+    return { page, scroll: document.documentElement.scrollWidth, columns, buttons: buttons.length, faults: faults.slice(0, 8) };
+  }).catch(() => null);
+
+async function stepKanbanLayout(shell, name, viewport) {
+  await onKanban(shell, KANBAN_LAYOUT, async (_page, shown) => {
+    // Done's fold opened, so its finished cards are measured too.
+    await shown.frame.locator(".finished .fold button").click();
+    const drawn = await until(shown.frame, kanbanLayout, (d) => d.columns.length === 5, "the kanban's four columns and Done");
+    const labels = drawn.columns.map((c) => c.label);
+    const held = labels.join() === "New,Next,Doing,To check,Done" && drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.buttons > 0;
+    note("kanban_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
+  });
+}
+
+// kanban_move: the cards a person moves, one in Done, and enough in New
+// that its last card stands below everything Next holds.
+const KANBAN_MOVE = [
+  kanbanCard("kb_walk", 1, { title: "Walk at noon", params: { streak: 4 } }),
+  kanbanCard("kb_note", 2, { title: "Old addresses keep working", card_kind: "note" }),
+  kanbanCard("kb_ship", 3, { title: "Ship the site", params: { column: "doing" } }),
+  kanbanCard("kb_theme", 4, { title: "Pick the theme", stands: "done" }),
+  ...Array.from({ length: 5 }, (_, i) => kanbanCard(`kb_new_${i}`, 10 + i, { title: `New card ${i + 1}` })),
+  kanbanCard("kb_last", 20, { title: "Tell the readers" }),
+];
+
+// An open card of the kanban by its title, and a column by its label.
+const kanbanItem = (frame, title) => frame.locator(".column .item", { has: frame.locator(".title", { hasText: title }) }).first();
+const kanbanColumn = (frame, label) => frame.locator(`section.column[aria-label="${label}"]`);
+
+// The `card` verbs the kanban's page posted the shell since `from`, each
+// as its acts.
+const cardPosts = async (frame, from) => (await posts(frame)).slice(from).filter((p) => p.verb === "card").map((p) => p.acts);
+
+// A person's drag of a card, by its meta line, to a column: past the
+// kanban's 6 px the card is lifted, the frame is wheeled while it is held
+// until the column's top shows in the frame, and the button comes up over
+// the column. Answers the columns the kanban marked while the card was
+// over it.
+async function dragCard(page, shown, title, label) {
+  const frame = shown.frame;
+  const meta = kanbanItem(frame, title).locator(".meta");
+  await meta.scrollIntoViewIfNeeded();
+  const from = await meta.boundingBox();
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y + 12, { steps: 3 });
+  const view = await shown.el.boundingBox();
+  for (let i = 0; i < 30; i++) {
+    const at = await kanbanColumn(frame, label).boundingBox();
+    if (at.y > view.y + 20 && at.y + 70 < view.y + view.height) break;
+    await page.mouse.wheel(0, at.y <= view.y + 20 ? -200 : 200);
+    await sleep(80);
+  }
+  const to = await kanbanColumn(frame, label).boundingBox();
+  await page.mouse.move(to.x + to.width / 2, to.y + Math.min(60, to.height / 2), { steps: 10 });
+  const over = await frame.evaluate(() => [...document.querySelectorAll(".column.over, .column.refuse")].map((c) => c.getAttribute("aria-label")));
+  await page.mouse.up();
+  return over;
+}
+
+// A person's drag of a card, by its meta line, straight sideways to a
+// column's track at the card's own height, below whatever that column
+// holds. Answers the columns the kanban marked while the card was there.
+async function dragSideways(page, shown, title, label) {
+  const frame = shown.frame;
+  const meta = kanbanItem(frame, title).locator(".meta");
+  await meta.scrollIntoViewIfNeeded();
+  const from = await meta.boundingBox();
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  const track = await kanbanColumn(frame, label).boundingBox();
+  const content = await frame.evaluate((l) => {
+    const column = document.querySelector(`section.column[aria-label="${l}"]`);
+    const last = column.lastElementChild;
+    return last ? last.getBoundingClientRect().bottom : null;
+  }, label);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y, { steps: 3 });
+  await page.mouse.move(track.x + track.width / 2, y, { steps: 10 });
+  const over = await frame.evaluate(() => [...document.querySelectorAll(".column.over, .column.refuse")].map((c) => c.getAttribute("aria-label")));
+  await page.mouse.up();
+  const frameTop = (await shown.el.boundingBox()).y;
+  return { over, below_its_cards_by: content === null ? null : Math.round(y - frameTop - content) };
+}
+
+// The words a card says after its press, read until they show.
+const saidOn = (frame, title) =>
+  lib.waitFor(async () => (await kanbanItem(frame, title).locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
+    { timeoutMs: 10_000, what: `the words on ${title}` }).catch(() => null);
+
+// The card verbs posted since `from`, once `count` of them are.
+const sentSince = (frame, from, count) =>
+  lib.waitFor(async () => {
+    const sent = await cardPosts(frame, from);
+    return sent.length >= count ? sent : null;
+  }, { timeoutMs: 10_000, what: `${count} card verb(s)` }).catch(async () => cardPosts(frame, from));
+
+async function stepKanbanMove(shell, name, viewport) {
+  await onKanban(shell, KANBAN_MOVE, async (page, shown) => {
+    const frame = shown.frame;
+    await frame.evaluate(installRecorder);
+    const observed = { viewport: `${viewport.width}x${viewport.height}` };
+
+    // The pointer: a card dragged from New to Next sends its params with
+    // the column beside what they held.
+    let from = (await posts(frame)).length;
+    observed.pointer = { over: await dragCard(page, shown, "Walk at noon", "Next") };
+    observed.pointer.sent = await sentSince(frame, from, 1);
+    const pointerHeld = observed.pointer.over.join() === "Next" &&
+      JSON.stringify(observed.pointer.sent) === JSON.stringify([[{ card: "kb_walk", act: "change", set: { params: { streak: 4, column: "next" } } }]]);
+
+    // Sideways: New's last card, dragged straight across to Next's track
+    // below everything Next holds, lands in Next: a column stands the
+    // board's whole height, not only as tall as its cards.
+    from = (await posts(frame)).length;
+    observed.sideways = await dragSideways(page, shown, "Tell the readers", "Next");
+    observed.sideways.sent = await sentSince(frame, from, 1);
+    const sidewaysHeld = observed.sideways.below_its_cards_by > 0 && observed.sideways.over.join() === "Next" &&
+      JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } } }]]);
+
+    // Done: a card let go over it is not moved, and says why.
+    from = (await posts(frame)).length;
+    observed.done = { over: await dragCard(page, shown, "Ship the site", "Done") };
+    observed.done.said = await saidOn(frame, "Ship the site");
+    observed.done.sent = await cardPosts(frame, from);
+    const doneHeld = observed.done.over.join() === "Done" && observed.done.sent.length === 0 && observed.done.said === "Only Aqua moves a card to Done";
+
+    // The keyboard: Move, pressed with Enter, opens the other columns with
+    // the focus on the first, and Enter there moves the card. The keys go
+    // to the kanban's frame once a click on its heading has given it the
+    // focus, as the person's own click or Tab into it does.
+    from = (await posts(frame)).length;
+    await frame.locator("header.heading h1").click();
+    await kanbanItem(frame, "Old addresses keep working").locator("button.move").focus();
+    await page.keyboard.press("Enter");
+    const focused = await frame.evaluate(() => document.activeElement && document.activeElement.textContent);
+    await page.keyboard.press("Enter");
+    observed.keyboard = { focused, sent: await sentSince(frame, from, 1) };
+    const keyboardHeld = focused === "Next" &&
+      JSON.stringify(observed.keyboard.sent) === JSON.stringify([[{ card: "kb_note", act: "change", set: { params: { column: "next" } } }]]);
+
+    // A finger, in the hand: a tap on Move opens the columns, and a tap on
+    // one moves the card.
+    let touchHeld = true;
+    if (viewport.posture === "hand") {
+      from = (await posts(frame)).length;
+      await kanbanItem(frame, "Ship the site").locator("button.move").tap();
+      const row = kanbanItem(frame, "Ship the site").locator('[role="group"][aria-label="Move to"]');
+      await row.getByRole("button", { name: "To check" }).tap();
+      observed.touch = { sent: await sentSince(frame, from, 1) };
+      touchHeld = JSON.stringify(observed.touch.sent) === JSON.stringify([[{ card: "kb_ship", act: "change", set: { params: { column: "to_check" } } }]]);
+    }
+
+    // A finished card offers no Move.
+    observed.done_moves = await frame.locator(".column.done button.move").count();
+    note("kanban_move", name, pointerHeld && sidewaysHeld && doneHeld && keyboardHeld && touchHeld && observed.done_moves === 0, observed);
+  });
 }
 
 // ---- windows ---------------------------------------------------------------------
@@ -3255,6 +3492,8 @@ const STEP_FNS = {
   two_canvases: (page, name, { viewport }) => stepTwoCanvases(page, name, viewport),
   attention_moves: (page, name, { viewport }) => stepAttentionMoves(page, name, viewport),
   finished_fold: (page, name, { viewport }) => stepFinishedFold(page, name, viewport),
+  kanban_layout: (page, name, { viewport }) => stepKanbanLayout(page, name, viewport),
+  kanban_move: (page, name, { viewport }) => stepKanbanMove(page, name, viewport),
   switch: async () => {},
   written_canvas: (page, name) => stepWrittenCanvas(page, name),
   feed_chart: (page, name) => stepFeedChart(page, name),
