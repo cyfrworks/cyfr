@@ -61,10 +61,12 @@ function labels(cyfrs) {
 // A label may break after a dot, a slash or a colon, never inside a word.
 const breakable = (name) => name.replace(/([./:])/g, "$1\u200b")
 // A tile's initials: the first letters of its first name's first two
-// words, or of its one word.
+// words, or of its one word, each a whole character, never half of a
+// surrogate pair.
 function initials(c) {
   const words = names(c)[0].split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?")[0]).toUpperCase()
+  const first = (word) => [...word][0]
+  return (words.length > 1 ? first(words[0]) + first(words[1]) : first(words[0] ?? "?")).toUpperCase()
 }
 // This box, the box's own CYFR, first on a box's screen: pressed, it opens
 // whatever its folder names now (the chooser asks cyfr), or shows it where

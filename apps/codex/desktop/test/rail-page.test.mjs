@@ -84,3 +84,13 @@ test("each CYFR reads its account's name, CYFR before one, its folder on this co
     {tile: "AL", name: "ada-lovelace", title: "https://ada.example.net", label: "ada-lovelace, https://ada.example.net"}
   ])
 })
+
+// A tile's letters are whole characters: a folder whose name begins
+// outside the basic plane shows that letter, never half of its pair.
+test("a tile's letters are whole characters, also outside the basic plane", async () => {
+  const {rows} = await railShowing([{seq: 1, cyfrs: [
+    {cyfr: "http://h-aaaaaaaaaaaaaaaa.localhost:4000", folder: "/home/ana/\u{20BB7}\u91ce"},
+    {cyfr: "http://h-bbbbbbbbbbbbbbbb.localhost:4000", folder: "/home/ana/\u{1D400}da-\u{1D401}ob"}
+  ]}])
+  assert.deepEqual(rows.map((r) => r.tile), ["\u{20BB7}", "\u{1D400}\u{1D401}"])
+})

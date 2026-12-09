@@ -49,7 +49,7 @@ The account service is trusted to keep each log in one order and to answer hones
 
 A CYFR's setup link and its invitation links offer **Create your account** beside **Sign in with your account**. It opens `/account/new`, carrying that CYFR's sign-in request:
 
-1. **Your name.** Type it after the `@`, and accept the terms when the account service names them. **Create your account** checks the name there and says when it is taken, then makes your passkey: your browser asks where to keep it. A browser that cannot make a usable passkey stops here, before you have saved anything, and says so.
+1. **Your name.** Type it after the `@`, and accept the terms when the account service names them. **Create your account** checks the name there and says when it is taken, then makes your passkey: you are asked where to keep it. A browser that cannot make a usable passkey stops here, before you have saved anything, and says so.
 2. **Your recovery code.** The page draws your recovery secret in the browser and shows your code: one line, `CYFR-` followed by fourteen groups of eight letters and digits. It spells your identifier and your recovery secret, with a check that catches a typo. **Copy** it into your password manager, or **Print** it.
 3. **I saved it** sends everything: the page registers your account, adds the passkey to it and claims your name. Nothing is sent before it.
 4. **Open your CYFR** asks for your passkey once more, and takes you back to the CYFR that sent you, signed in.
