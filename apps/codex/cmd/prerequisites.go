@@ -77,6 +77,10 @@ type machineSeams struct {
 	passwordless func() bool
 	// terminal is whether this process has a terminal for sudo to ask at.
 	terminal func() bool
+	// remote is whether this session reached the machine over SSH, where
+	// an address on the machine's loopback opens nothing on the computer
+	// the person sits at.
+	remote func() bool
 	// authenticate is sudo's own password prompt on this terminal; it
 	// runs no command.
 	authenticate func() error
@@ -205,6 +209,7 @@ var machine = machineSeams{
 		f.Close()
 		return true
 	},
+	remote: func() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" },
 	appArmor: func() bool {
 		raw, err := os.ReadFile("/sys/module/apparmor/parameters/enabled")
 		return err == nil && strings.TrimSpace(string(raw)) == "Y"

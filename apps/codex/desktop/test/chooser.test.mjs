@@ -796,7 +796,7 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
 // the change read it, and a refused change keeps what the last look read.
 test("Ways in shows the link with its QR code, and its switch turns it off as a change shown first", async () => {
   const kinds = [{kind: "none", who: "only this computer"}]
-  const line = "To reach this server from the CYFR app, scan this code there or paste this link: "
+  const line = "In the CYFR app, press Connect, then scan this code or paste the link:"
   const on = {state: "on", line, text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
   const preview = ["CYFR will be reached from this computer.", "  Link for the CYFR app: on → off"]
@@ -843,7 +843,7 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
 // QR code gone, and the switch turns it on.
 test("Ways in says the link as a refused change finds it, when the link moved since the preview", async () => {
   const kinds = [{kind: "none", who: "only this computer"}]
-  const on = {state: "on", line: "To reach this server from the CYFR app, scan this code there or paste this link: ", text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
+  const on = {state: "on", line: "In the CYFR app, press Connect, then scan this code or paste the link:", text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
   const refused = "The link for the CYFR app is off already. Nothing was changed."
   const {$} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
