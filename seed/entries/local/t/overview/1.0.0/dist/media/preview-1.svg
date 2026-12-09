@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <defs>
+    <radialGradient id="glow" cx="240" cy="90" r="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6366f1" stop-opacity=".22"/><stop offset=".6" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="#0f0f1a"/>
+  <rect width="1600" height="900" fill="url(#glow)"/>
+  <text x="60" y="84" fill="#e2e8f0" font-size="38" font-weight="600">Move the blog</text>
+  <rect x="352" y="56" width="104" height="36" rx="8" fill="#6366f1" fill-opacity=".3"/>
+  <text x="368" y="81" fill="#c7d2fe" font-size="20">Working</text>
+  <text x="480" y="82" fill="#94a3b8" font-size="22">Overview · today</text>
+  <g font-size="15" letter-spacing="1.5" fill="#64748b">
+    <rect x="60" y="120" width="230" height="130" rx="14" fill="#1a1a2e"/>
+    <text x="84" y="156">WAITS FOR YOU</text>
+    <rect x="306" y="120" width="230" height="130" rx="14" fill="#1a1a2e"/>
+    <text x="330" y="156">OPEN</text>
+    <rect x="552" y="120" width="230" height="130" rx="14" fill="#1a1a2e"/>
+    <text x="576" y="156">AT WORK</text>
+    <rect x="798" y="120" width="230" height="130" rx="14" fill="#1a1a2e"/>
+    <text x="822" y="156">FINISHED TODAY</text>
+    <rect x="1044" y="120" width="230" height="130" rx="14" fill="#1a1a2e"/>
+    <text x="1068" y="156">TASKS</text>
+    <rect x="1290" y="120" width="250" height="130" rx="14" fill="#1a1a2e"/>
+    <text x="1314" y="156">CREW TIME TODAY</text>
+  </g>
+  <g font-size="44" font-weight="600" fill="#e2e8f0">
+    <text x="84" y="214" fill="#64748b">0</text>
+    <text x="330" y="214">2</text>
+    <text x="576" y="214">1<tspan font-size="20" fill="#94a3b8" font-weight="500"> of 2 crew</tspan></text>
+    <text x="822" y="214">7</text>
+    <text x="1068" y="214">4<tspan font-size="20" fill="#94a3b8" font-weight="500"> of 5</tspan></text>
+    <text x="1314" y="214">23<tspan font-size="20" fill="#94a3b8" font-weight="500"> min</tspan></text>
+  </g>
+  <rect x="60" y="276" width="930" height="250" rx="14" fill="#1a1a2e"/>
+  <text x="84" y="314" fill="#64748b" font-size="15" letter-spacing="1.5">OPEN <tspan fill="#94a3b8">2</tspan></text>
+  <g font-size="20">
+    <line x1="60" x2="990" y1="350" y2="350" stroke="#2d2d4a"/>
+    <text x="84" y="392" fill="#64748b">C97</text>
+    <text x="150" y="392" fill="#e2e8f0" font-weight="600">Check both reading-list links</text>
+    <rect x="700" y="378" width="12" height="12" rx="3" fill="#f59e0b"/>
+    <text x="722" y="392" fill="#c7d2fe">Sol, at work</text>
+    <text x="900" y="392" fill="#94a3b8">31 min</text>
+    <line x1="60" x2="990" y1="420" y2="420" stroke="#2d2d4a"/>
+    <text x="84" y="462" fill="#64748b">C96</text>
+    <text x="150" y="462" fill="#e2e8f0" font-weight="600">Old addresses keep working</text>
+    <rect x="460" y="440" width="76" height="32" rx="7" fill="#252540" stroke="#2d2d4a"/>
+    <text x="474" y="462" fill="#e2e8f0" font-size="17">Clear</text>
+    <text x="722" y="462" fill="#94a3b8">Nobody</text>
+    <text x="900" y="462" fill="#94a3b8">31 min</text>
+  </g>
+  <rect x="60" y="552" width="930" height="300" rx="14" fill="#1a1a2e"/>
+  <g font-size="20">
+    <text x="84" y="590" fill="#64748b" font-size="15" letter-spacing="1.5">FINISHED TODAY <tspan fill="#94a3b8">· 7</tspan></text>
+    <text x="310" y="590" fill="#94a3b8" font-size="18">Demo plan, Try managing this task, Set up the…</text>
+    <rect x="890" y="566" width="76" height="32" rx="7" fill="#252540" stroke="#2d2d4a"/>
+    <text x="902" y="588" fill="#e2e8f0" font-size="17">Show</text>
+  </g>
+  <rect x="1014" y="276" width="526" height="220" rx="14" fill="#1a1a2e"/>
+  <text x="1038" y="314" fill="#64748b" font-size="15" letter-spacing="1.5">CREW <tspan fill="#94a3b8">1 at work</tspan></text>
+  <g font-size="20">
+    <rect x="1038" y="364" width="12" height="12" rx="3" fill="#f59e0b"/>
+    <text x="1060" y="378" fill="#e2e8f0" font-weight="600">Sol</text>
+    <text x="1140" y="378" fill="#e2e8f0">C97 Check both links</text>
+    <text x="1460" y="378" fill="#f59e0b">4 min</text>
+    <rect x="1038" y="424" width="12" height="12" rx="3" fill="#818cf8"/>
+    <text x="1060" y="438" fill="#e2e8f0" font-weight="600">Astra</text>
+    <text x="1140" y="438" fill="#94a3b8">Free · 1 job today</text>
+    <text x="1460" y="438" fill="#64748b">Free</text>
+  </g>
+  <rect x="1014" y="520" width="526" height="250" rx="14" fill="#1a1a2e"/>
+  <text x="1038" y="558" fill="#64748b" font-size="15" letter-spacing="1.5">TODAY</text>
+  <g font-size="17" fill="#94a3b8">
+    <text x="1038" y="612">Astra</text>
+    <rect x="1120" y="598" width="394" height="18" rx="3" fill="#0d0d18"/>
+    <rect x="1290" y="598" width="94" height="18" rx="3" fill="#818cf8"/>
+    <text x="1038" y="662">Sol</text>
+    <rect x="1120" y="648" width="394" height="18" rx="3" fill="#0d0d18"/>
+    <rect x="1290" y="648" width="104" height="18" rx="3" fill="#f59e0b"/>
+    <rect x="1466" y="648" width="46" height="18" rx="3" fill="#f59e0b" stroke="#fcd34d"/>
+    <text x="1120" y="720" fill="#64748b" font-size="15">20:40</text>
+    <text x="1470" y="720" fill="#64748b" font-size="15">now</text>
+  </g>
+</svg>
