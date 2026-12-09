@@ -89,10 +89,12 @@ defmodule Aqua.Crew do
   delivers nothing; a delivery in flight when it goes lands nothing
   (`Arca.TurnStorage.accept_message/3`).
 
-  And it tells Aqua what a thread's canvas sent (`card_send`, written by
-  `Arca.Cards.send/3`): once the thread's batch (`Arca.Cards.batch/2`) is
-  quiet, five seconds after its newest act by the database's clock (the
-  start option `:quiet`, in seconds), or at once when the batch holds an
+  And it tells Aqua what a thread's canvas sent but its changes of params
+  alone, which Aqua reads with the card (`card_send`, written by
+  `Arca.Cards.send/3`; `Prima.TinctureWire.told?/1`): once the thread's
+  batch (`Arca.Cards.batch/2`) is quiet, five seconds after its newest
+  act by the database's clock (the start option `:quiet`, in seconds), or
+  at once when the batch holds an
   answer anywhere (`at_once?/1`) or is the rest of one told so, one
   message in the server's voice,
   sent as the person and under the origin of the session that sent,

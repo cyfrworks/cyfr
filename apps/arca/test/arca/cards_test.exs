@@ -1118,6 +1118,47 @@ defmodule Arca.CardsTest do
       assert {:ok, %{recorded: true}} = canvas(actor, day, change.("3"))
       assert [_] = records(actor, day)
     end
+
+    test "a send of params changes alone writes its rows and no record, opens no turn, and no batch ever holds them",
+         %{actor: actor, held: held} do
+      workspace = workspace!(actor)
+      [%{id: a}, %{id: b}] = aqua!(actor, workspace, [%{"title" => "A"}, %{"title" => "B"}])
+
+      move = fn id, column ->
+        %{"card" => id, "act" => "change", "set" => %{"params" => %{"column" => column}}}
+      end
+
+      assert {:ok, %{rows: [moved_a, moved_b], recorded: false}} =
+               canvas(actor, workspace, [move.(a, "doing"), move.(b, "next")])
+
+      assert records(actor, workspace) == []
+      assert {:ok, []} = Cards.batch(actor, workspace.id)
+      assert {:ok, []} = TurnStorage.open_turns(actor, workspace.id)
+
+      assert %{fields: %{"params" => %{"column" => "doing"}}, params_by: %{canvas: @canvas}} =
+               card(actor, workspace, a)
+
+      # A send holding another act is told, its batch that act alone: the
+      # move beside it and the moves before stay out, nor hold its quiet.
+      assert {:ok, %{rows: [titled, moved_again], recorded: true}} =
+               canvas(actor, workspace, [
+                 %{"card" => a, "act" => "change", "set" => %{"title" => "A2"}},
+                 move.(b, "doing")
+               ])
+
+      [record] = records(actor, workspace)
+      assert {:ok, [%{row: %{id: told}}]} = Cards.batch(actor, workspace.id)
+      assert told == titled.id
+
+      quiet!([titled.id])
+      assert {:ok, %{message: message}} = tell(actor, workspace, [titled.id], record, held)
+
+      assert Enum.map([titled, moved_a, moved_b, moved_again], &first(&1.id).carried_by) ==
+               [message.id, nil, nil, nil]
+
+      assert records(actor, workspace) == []
+      assert {:ok, []} = Cards.batch(actor, workspace.id)
+    end
   end
 
   # ---- the batch and its message -------------------------------------------

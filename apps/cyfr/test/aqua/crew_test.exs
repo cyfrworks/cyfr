@@ -3464,7 +3464,7 @@ defmodule Aqua.CrewTest do
     end
 
     test "a change alone waits five quiet seconds and an answer is due at once: one message " <>
-           "lists both sends' acts oldest first, names itself on their rows, receipts the " <>
+           "lists both sends' told acts oldest first, names itself on their rows, receipts the " <>
            "record and opens Aqua's turn as the person",
          %{ctx: ctx} do
       script!([reply("Noted.")])
@@ -3475,7 +3475,7 @@ defmodule Aqua.CrewTest do
         %{id: asks, key: asks_key},
         %{id: old, key: old_key},
         %{id: words, key: words_key},
-        %{id: layout, key: layout_key}
+        %{id: layout}
       ] =
         cards!(ctx, today, [
           %{"title" => "Menu"},
@@ -3540,21 +3540,16 @@ defmodule Aqua.CrewTest do
           "act" => "change",
           "set" => %{"text" => "Soup first"},
           "canvas" => @canvas_ref
-        },
-        %{
-          "card" => layout,
-          "key" => layout_key,
-          "title" => "Layout",
-          "act" => "change",
-          "set" => %{"params" => %{"columns" => 3}},
-          "canvas" => @canvas_ref
         }
       ]
 
       assert Tape.payload(message)["card_send"] == %{"acts" => acts}
       assert message.content == Aqua.Reader.canvas_sent(acts)
       assert {message.author, message.sent_by} == {Prima.Author.system(), "person"}
-      assert Enum.map(act_rows(ctx, today), & &1.carried_by) == List.duplicate(message.id, 5)
+      # The change of params alone beside them is told to no one.
+      assert Enum.map(act_rows(ctx, today), & &1.carried_by) ==
+               List.duplicate(message.id, 4) ++ [nil]
+
       assert {receipts(ctx, today), waiting(ctx, today)} == {["applied"], []}
 
       assert {:ok, %{agent: "aqua", requested_by: requested_by, origin: "interactive"}} =
@@ -3573,6 +3568,37 @@ defmodule Aqua.CrewTest do
 
       assert drain(ctx) == {:ok, %{}}
       assert Enum.map(told(ctx, today), & &1.id) == [message.id]
+    end
+
+    test "a send of params changes alone records nothing, wakes nothing and opens no turn, " <>
+           "and the message that tells a later send carries none of it",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      today = today!(ctx)
+
+      [%{id: menu}, %{id: layout}] =
+        cards!(ctx, today, [%{"title" => "Menu"}, %{"title" => "Layout"}])
+
+      sent!(ctx, "daily", [
+        %{"card" => layout, "act" => "change", "set" => %{"params" => %{"column" => "doing"}}}
+      ])
+
+      :ok = aged!(ctx, today, 10)
+      assert waiting(ctx, today) == []
+      assert drain(ctx) == {:ok, %{}}
+      assert told(ctx, today) == []
+      assert {:ok, []} = Arca.TurnStorage.open_turns(actor(ctx), today.id)
+
+      sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
+      :ok = aged!(ctx, today, 5)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = told(ctx, today)
+
+      assert [%{"card" => ^menu, "act" => "dismiss"}] =
+               Tape.payload(message)["card_send"]["acts"]
+
+      assert Enum.map(act_rows(ctx, today), & &1.carried_by) == [nil, message.id]
+      await_status(ctx, message.turn_id, "completed")
     end
 
     test "a workspace thread's batch opens Aqua's turn there; a thread whose work was done is " <>

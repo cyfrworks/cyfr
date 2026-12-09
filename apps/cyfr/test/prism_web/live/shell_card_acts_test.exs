@@ -621,7 +621,7 @@ defmodule PrismWeb.ShellCardActsTest do
     # A send naming a card the stream does not publish is refused whole at
     # that entry; a stale question and a closed card's change as the
     # operation refuses them.
-    test "five acts in one send are written, accepted and told by the stream, and reach Aqua as one message; a send it cannot hold is refused whole",
+    test "five acts in one send are written, accepted and told by the stream, and reach Aqua as one message but the change of params alone; a send it cannot hold is refused whole",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       # The turn the canvas's message opens stops before the test's paths go.
       Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -768,15 +768,19 @@ defmodule PrismWeb.ShellCardActsTest do
                  &is_map(Arca.ThreadStorage.payload(&1)["card_send"])
                )
 
+      # The change of params alone is told to no one: Aqua reads it with
+      # the card.
       told = Arca.ThreadStorage.payload(message)["card_send"]["acts"]
-      assert Enum.map(told, & &1["card"]) == Enum.map(acts, & &1["card"])
+      assert Enum.map(told, & &1["card"]) == Enum.map(acts, & &1["card"]) -- [held.id]
 
       # What Aqua's turn reads of it: a line an act, under the canvas's
       # heading, as the crew's case reads two in the model's request.
       assert message.content == Aqua.Reader.canvas_sent(told)
 
-      for title <- ["Ship it?", "Old note", "Words", "Cleared", "Held"],
+      for title <- ["Ship it?", "Old note", "Words", "Cleared"],
           do: assert(message.content =~ "«#{title}»")
+
+      refute message.content =~ "«Held»"
 
       assert {:ok, %{agent: "aqua", thread_id: thread_id}} =
                Aqua.Tape.turn(person(user, athanor), message.turn_id)

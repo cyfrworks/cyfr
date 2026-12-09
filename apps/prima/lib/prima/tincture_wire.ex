@@ -169,7 +169,7 @@ defmodule Prima.TinctureWire do
       `set`, one or more of `title`, `text` and `params` and nothing else, each the
       field's new value whole. The list has no count: what bounds it is
       the shell's socket. What each value may hold, and whether the act
-      stands, are the shell's;
+      stands, are the shell's; whether Aqua is told of it is `told?/1`'s;
     * `key` — the person pressed Ctrl+Alt with the left or the right
       arrow inside the frame: `args.direction`, `previous` or `next`,
       and nothing else. The SDK sends it itself on
@@ -1239,6 +1239,22 @@ defmodule Prima.TinctureWire do
         raise ArgumentError, "only a refused send names a reason and an entry"
     end
   end
+
+  @doc """
+  Whether a canvas's send of acts on cards is told to Aqua: it is when
+  any of its acts is, and every act is but a change whose `set` holds
+  `params` alone, which starts no turn and reaches Aqua only as it reads
+  the card. `acts` are entries as `card` takes them, or the acts card
+  rows keep (`Prima.Card`), which read the same.
+  """
+  @spec told?([map()]) :: boolean()
+  def told?(acts) when is_list(acts), do: Enum.any?(acts, &(not params_alone?(&1)))
+
+  defp params_alone?(%{"act" => "change", "set" => set})
+       when is_map(set) and map_size(set) == 1 and is_map_key(set, "params"),
+       do: true
+
+  defp params_alone?(_act), do: false
 
   @doc """
   The `requested` message's arguments: request `call` waits for the

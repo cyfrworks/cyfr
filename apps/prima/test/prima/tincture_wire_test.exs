@@ -794,6 +794,15 @@ defmodule Prima.TinctureWireTest do
           do: assert(why in refused, why)
     end
 
+    test "a card send is told to Aqua unless its every act changes params alone, as the vector says of each" do
+      sends = for %{"verb" => "card"} = vector <- vectors()["shell"], do: vector
+      assert sends |> Enum.map(& &1["told"]) |> Enum.uniq() |> Enum.sort() == [false, true]
+
+      for %{"told" => told, "message" => %{"args" => %{"acts" => acts}}} <- sends do
+        assert TinctureWire.told?(acts) == told, inspect(acts)
+      end
+    end
+
     test "show names exactly a file, and card exactly its acts and its call" do
       sends = for %{"verb" => "card", "message" => message} <- vectors()["shell"], do: message
       assert Enum.any?(sends, &(length(&1["args"]["acts"]) > 1))

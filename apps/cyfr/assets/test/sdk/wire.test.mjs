@@ -37,6 +37,7 @@ import {
   socketPath,
   subscribeMessage,
   toFrameMessage,
+  told,
   unsubscribeMessage
 } from "../../js/sdk/wire.js"
 // `fixture` is tests/fixtures/tincture_wire.json, which Prima's test reads
@@ -232,6 +233,14 @@ describe("the canvas's part of the wire agrees with the fixture", () => {
     assert.ok(fixture.shell_invalid.length > 0)
     for (const {why, message} of fixture.shell_invalid) {
       assert.equal(decodeShellMessage(message).ok, false, why)
+    }
+  })
+
+  test("a send is told to Aqua unless its every act changes params alone, as the fixture says of each", () => {
+    const sends = fixture.shell.filter(({verb}) => verb === "card")
+    assert.deepEqual([...new Set(sends.map((send) => send.told))].sort(), [false, true])
+    for (const {told: isTold, message} of sends) {
+      assert.equal(told(message.args.acts), isTold, JSON.stringify(message.args.acts))
     }
   })
 
