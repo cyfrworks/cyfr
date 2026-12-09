@@ -2669,6 +2669,9 @@ async function cardDoubleClick(page, name, full) {
 
   const trials = {};
   for (const gap of DOUBLE_GAPS_MS) {
+    // The card just refused drew over the frame: the first press waits
+    // for the pointer to reach the frame's own button again.
+    await lib.pointerReaches(page, full.frame, "#request-down");
     const before = (await decisions()).length;
     const rec0 = await cardRec(page);
     const at = await doubleClick(page, point.x, point.y, gap);
