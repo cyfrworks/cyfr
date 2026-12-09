@@ -69,6 +69,13 @@ defmodule PrismWeb.SettingsLiveTest do
   end
 
   describe "invitation links" do
+    # What a link's Revoke asks before it revokes.
+    @revoke_ask %{
+      title: "Revoke this invitation link?",
+      sentence: "It admits no one from now on.",
+      label: "Revoke link"
+    }
+
     defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
     defp words(html), do: html |> text() |> String.replace(~r/\s+/, " ")
 
@@ -158,6 +165,9 @@ defmodule PrismWeb.SettingsLiveTest do
       refute html =~ code
 
       again |> element(revoke) |> render_click()
+      assert ask_card(again) == @revoke_ask
+      assert Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at == nil
+      answer_ask(again)
 
       assert has_element?(again, ~s(#invite-cyfr tr), ~r/uj-wren\s*this CYFR\s*revoked/)
       refute has_element?(again, revoke)
@@ -191,11 +201,16 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{other.id}"]))
       |> render_click()
 
+      assert ask_card(view) == @revoke_ask
+      answer_ask(view)
       assert has_element?(view, ~s([data-test="invitation-link"]))
 
       view
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{id}"]))
       |> render_click()
+
+      assert ask_card(view) == @revoke_ask
+      answer_ask(view)
 
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-rook\s*this CYFR\s*revoked/)
       refute has_element?(view, ~s([data-test="invitation-new"]))
@@ -227,6 +242,11 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{invitation.id}"]))
       |> render_click()
 
+      assert ask_card(view) == @revoke_ask
+      answer_ask(view)
+
+      # The act runs once the page has the answer; its row then says so.
+      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*revoked/)
       assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id).revoked_at
     end
   end
@@ -248,7 +268,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert Enum.count(admins) == 1
     assert has_element?(view, ~s([data-test="admin"][data-id="#{ops.user_id}"]))
-    refute has_element?(view, ~s(button[phx-click="admin_clear"]))
+    refute has_element?(view, ~s(button[phx-click="ask_admin_clear"]))
 
     # Marking asks the administrator to confirm, through the system layer.
     view |> form("#admin-form", %{"person" => mira.user_id}) |> render_submit()
@@ -306,7 +326,7 @@ defmodule PrismWeb.SettingsLiveTest do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
 
-    {:ok, _} =
+    {:ok, wildcard} =
       Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
@@ -329,10 +349,18 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert has_element?(view, ~s([data-test="setting-doc"]), doc)
 
-    assert has_element?(
-             view,
-             ~s(button[phx-click="door_remove"][data-confirm^="Remove *?"])
-           )
+    remove = ~s([data-test="door-remove"][phx-value-id="#{wildcard.id}"])
+    view |> element(remove) |> render_click()
+
+    assert ask_card(view) == %{
+             title: "Remove *?",
+             sentence:
+               "Everyone no allow names can no longer sign in, and their sessions and API " <>
+                 "keys here end.",
+             label: "Remove *"
+           }
+
+    assert has_element?(view, remove)
 
     for html <- [
           view |> element("#mode-words") |> render(),
@@ -527,7 +555,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert render(view) =~
              "No account with that name yet: check the spelling, or ask them to make one."
 
-    refute has_element?(view, ~s([data-test="door-deny-ask"]))
+    assert ask_card(view) == nil
 
     # A value of no kind a deny takes, a bare name among them, is refused
     # at once in the door's own words, with nothing asked.
@@ -537,21 +565,22 @@ defmodule PrismWeb.SettingsLiveTest do
              "Deny names a person&#39;s id (usr_…), a person identifier (per_ and 64 " <>
                "hexadecimal digits) or a handle (@name)"
 
-    refute has_element?(view, ~s([data-test="door-deny-ask"]))
+    assert ask_card(view) == nil
 
     door_entry(view, "door_deny", "@bob")
 
-    assert has_element?(
-             view,
-             ~s([data-test="door-deny-ask"]),
-             "Deny @bob? Their sessions and API keys here are revoked"
-           )
+    assert ask_card(view) == %{
+             title: "Deny @bob?",
+             sentence:
+               "Their sessions and API keys here are revoked, and their athanor is archived.",
+             label: "Deny"
+           }
 
     assert {:error, :not_allowed} =
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)
 
-    view |> element(~s([data-test="door-deny-confirm"])) |> render_click()
-    refute has_element?(view, ~s([data-test="door-deny-ask"]))
+    answer_ask(view)
+    assert ask_card(view) == nil
     assert has_element?(view, "td", bob)
     assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@bob")
     assert {:error, :denied} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)

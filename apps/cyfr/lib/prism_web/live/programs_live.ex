@@ -373,13 +373,46 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A program's removal is confirmed first (its folder goes with it); a
-  # tool server's is asked in the browser.
+  # tool server's is asked on the card.
+  def handle_event("ask_delete", %{"name" => name}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Delete the tool server #{name}?",
+       sentence: delete_sentence(socket.assigns.detail),
+       label: "Delete tool server",
+       event: "delete",
+       params: %{"name" => name}
+     })}
+  end
+
   def handle_event("delete", %{"name" => name}, socket) do
     args = %{"name" => name}
 
     {:noreply,
      call(socket, working({:delete, name}), {:delete, name}, "mcp_servers/delete", args)}
   end
+
+  # A disable that ends what runs in it is asked first; any other toggle
+  # is made at once.
+  def handle_event("ask_toggle_enabled", %{"name" => name, "enabled" => "true"} = params, socket) do
+    case disable_question(socket.assigns.memory, socket.assigns.running, name) do
+      nil ->
+        handle_event("toggle_enabled", params, socket)
+
+      sentence ->
+        {:noreply,
+         SystemLayer.ask(socket, %{
+           title: "Disable #{name}?",
+           sentence: sentence,
+           label: "Disable",
+           event: "toggle_enabled",
+           params: %{"name" => name, "enabled" => "true"}
+         })}
+    end
+  end
+
+  def handle_event("ask_toggle_enabled", params, socket),
+    do: handle_event("toggle_enabled", params, socket)
 
   # Enabling starts nothing here, but the details read after it may: a
   # `get` of an enabled row connects it, so the call runs off the page.
@@ -429,6 +462,17 @@ defmodule PrismWeb.ProgramsLive do
 
   def handle_event("show_terminal", %{"session" => session}, socket),
     do: {:noreply, push_patch(socket, to: terminal_path(socket, session) <> "#terminal")}
+
+  def handle_event("ask_reset_home", %{"name" => name}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Empty #{name}'s folder?",
+       sentence: "Its sign-in and everything it kept there are removed.",
+       label: "Empty folder",
+       event: "reset_home",
+       params: %{"name" => name}
+     })}
+  end
 
   def handle_event("reset_home", %{"name" => name}, socket) do
     {:noreply,
@@ -1733,14 +1777,10 @@ defmodule PrismWeb.ProgramsLive do
       >
         <.button
           variant="ghost"
-          phx-click="toggle_enabled"
+          phx-click="ask_toggle_enabled"
           phx-value-name={@server[:name]}
           disabled={@working != nil}
           phx-value-enabled={to_string(@server[:enabled])}
-          data-confirm={
-            @server[:enabled] == true &&
-              disable_question(@memory, @running, @server[:name])
-          }
           data-test="toggle-enabled"
         >
           {if @server[:enabled] == true, do: "Disable", else: "Enable"}
@@ -1794,10 +1834,9 @@ defmodule PrismWeb.ProgramsLive do
         <.button
           :if={@server[:transport] != "program"}
           variant="ghost"
-          phx-click="delete"
+          phx-click="ask_delete"
           phx-value-name={@server[:name]}
           disabled={@working != nil}
-          data-confirm={delete_question(@detail)}
           data-test="delete-server"
         >
           Delete
@@ -1979,13 +2018,13 @@ defmodule PrismWeb.ProgramsLive do
     """
   end
 
-  # A tool server elsewhere is deleted on the browser's question, which
+  # A tool server elsewhere is deleted on the card's question, which
   # names the grants that stand on it and will ask again
   # (`mcp_servers.get`'s `grants`), as a program's confirmation does.
-  defp delete_question(%{grants: grants}) when is_list(grants),
-    do: "Delete this row? " <> SystemLayer.grants_asking_again(grants)
+  defp delete_sentence(%{grants: grants}) when is_list(grants),
+    do: SystemLayer.grants_asking_again(grants)
 
-  defp delete_question(_detail), do: "Delete this row?"
+  defp delete_sentence(_detail), do: "It is removed from this athanor."
 
   attr :prefill, :map, required: true
 
@@ -2203,11 +2242,10 @@ defmodule PrismWeb.ProgramsLive do
               <.button
                 :for={server <- disabling(@servers, line.name)}
                 variant="ghost"
-                phx-click="toggle_enabled"
+                phx-click="ask_toggle_enabled"
                 phx-value-name={server[:name]}
                 phx-value-enabled="true"
                 disabled={@working}
-                data-confirm={disable_question(@memory, @running, server[:name])}
                 data-test="memory-disable"
               >
                 Disable
@@ -2279,7 +2317,7 @@ defmodule PrismWeb.ProgramsLive do
   defp shown_session(%{session: session, ended: nil}), do: session
   defp shown_session(_none_or_ended), do: nil
 
-  # What Disable asks, in the browser, whenever anything of the program
+  # What Disable asks on the card whenever anything of the program
   # runs as far as the page knows: the read names it as holding memory, or
   # a session of it is listed. It covers the whole program and counts
   # nothing, so what starts while it is up is inside what it says; it
@@ -2288,10 +2326,10 @@ defmodule PrismWeb.ProgramsLive do
   defp disable_question(memory, running, name) do
     cond do
       sessions(running, name) != [] or counts_terminal?(memory, name) ->
-        "Disable #{name}? Everything running in it ends now, and work in its terminals is lost."
+        "Everything running in it ends now, and work in its terminals is lost."
 
       holds_memory?(memory, name) ->
-        "Disable #{name}? Everything running in it ends now."
+        "Everything running in it ends now."
 
       true ->
         nil
@@ -2389,11 +2427,10 @@ defmodule PrismWeb.ProgramsLive do
     >
       <.button
         variant="ghost"
-        phx-click="reset_home"
+        phx-click="ask_reset_home"
         disabled={@working}
         phx-value-name={@server[:name]}
         data-test="reset-folder"
-        data-confirm="Empty this program's folder? Its sign-in and everything it kept there are removed."
       >
         Reset folder
       </.button>

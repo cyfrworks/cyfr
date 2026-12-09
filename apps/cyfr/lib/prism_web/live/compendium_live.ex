@@ -308,6 +308,39 @@ defmodule PrismWeb.CompendiumLive do
     {:noreply, ask_grant(socket, latest_versioned_ref(socket))}
   end
 
+  def handle_event("ask_push", %{"ref" => ref}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Push #{named(ref)} to the registry?",
+       sentence: "This version is published to the registry.",
+       label: "Push to registry",
+       event: "push",
+       params: %{"ref" => ref}
+     })}
+  end
+
+  def handle_event("ask_reset", %{"ref" => ref}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Reset #{named(ref)} to the shipped version?",
+       sentence: "Any edits to it are lost.",
+       label: "Reset to shipped",
+       event: "reset",
+       params: %{"ref" => ref}
+     })}
+  end
+
+  def handle_event("ask_remove", %{"ref" => ref}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Remove #{named(ref)}?",
+       sentence: "It is deleted from this athanor.",
+       label: "Remove entry",
+       event: "remove",
+       params: %{"ref" => ref}
+     })}
+  end
+
   def handle_event("push", %{"ref" => ref}, socket) do
     progress_id = Prima.Hex.short()
 
@@ -1581,9 +1614,8 @@ defmodule PrismWeb.CompendiumLive do
                                             }
                                             variant="ghost"
                                             class="text-xs px-2 py-0.5"
-                                            phx-click="push"
+                                            phx-click="ask_push"
                                             phx-value-ref={ver_ref}
-                                            data-confirm={"Push #{named(ver_ref)} to registry?"}
                                           >
                                             Push
                                           </.button>
@@ -1593,9 +1625,8 @@ defmodule PrismWeb.CompendiumLive do
                                             }
                                             variant="ghost"
                                             class="text-xs px-2 py-0.5 text-amber-400 hover:text-amber-300"
-                                            phx-click="reset"
+                                            phx-click="ask_reset"
                                             phx-value-ref={ver_ref}
-                                            data-confirm={"Reset #{named(ver_ref)} to the shipped version? Any edits will be lost."}
                                           >
                                             Reset
                                           </.button>
@@ -1605,9 +1636,8 @@ defmodule PrismWeb.CompendiumLive do
                                             }
                                             variant="ghost"
                                             class="text-xs px-2 py-0.5 text-red-400 hover:text-red-300"
-                                            phx-click="remove"
+                                            phx-click="ask_remove"
                                             phx-value-ref={ver_ref}
-                                            data-confirm={"Remove #{named(ver_ref)}?"}
                                           >
                                             Remove
                                           </.button>

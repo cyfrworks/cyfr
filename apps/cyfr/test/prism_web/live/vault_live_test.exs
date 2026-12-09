@@ -811,9 +811,16 @@ defmodule PrismWeb.VaultLiveTest do
              Sanctum.Gate.call_external("oauth", ctx, %{"action" => "list"})
 
     view
-    |> element("button[phx-click=delete_client][phx-value-provider=google]")
+    |> element("button[phx-click=ask_delete_client][phx-value-provider=google]")
     |> render_click()
 
+    assert ask_card(view) == %{
+             title: "Remove the client credentials for google?",
+             sentence: "OAuth entries for google cannot refresh until new ones are stored.",
+             label: "Remove credentials"
+           }
+
+    answer_ask(view)
     assert render(view) =~ "No client credentials stored"
 
     assert {:error, _} =
@@ -1613,10 +1620,19 @@ defmodule PrismWeb.VaultLiveTest do
         "the caps read again"
       )
 
-      # Revoke is confirmed in the browser and needs the session alone.
+      # Revoke is asked on the page's card and needs the session alone.
       revoke = by_you(share) <> ~s( [data-test="share-revoke"])
-      assert terry_view |> element(revoke) |> render() =~ "Revoke this share?"
       terry_view |> element(revoke) |> render_click()
+
+      assert ask_card(terry_view) == %{
+               title: "Revoke this share?",
+               sentence:
+                 "The next request through it is refused, and everyone who granted it must " <>
+                   "grant it again.",
+               label: "Revoke share"
+             }
+
+      answer_ask(terry_view)
 
       assert has_element?(terry_view, by_you(share) <> ~s([data-status="revoked"]))
 
@@ -2058,7 +2074,7 @@ defmodule PrismWeb.VaultLiveTest do
       token = key!(terry, "bridge-token", %{"hosts" => ["example.com"]})
       tool_server!(terry, "bridge", "bridge-token")
       unknown = "Which programs and tool servers read this entry by its name could not be read."
-      revoke = ~s(button[phx-click="revoke"][phx-value-id="#{token.id}"])
+      revoke = ~s(button[phx-click="ask_revoke"][phx-value-id="#{token.id}"])
 
       {view, _log} =
         ExUnit.CaptureLog.with_log(fn ->
@@ -2069,16 +2085,14 @@ defmodule PrismWeb.VaultLiveTest do
           view
         end)
 
-      assert [confirm] =
-               view
-               |> element(revoke)
-               |> render()
-               |> LazyHTML.from_fragment()
-               |> LazyHTML.attribute("data-confirm")
+      view |> element(revoke) |> render_click()
 
-      assert confirm ==
-               "Profiles bound to this entry stop receiving it at their next run. " <>
-                 unknown <> " Revoke?"
+      assert ask_card(view) == %{
+               title: "Revoke bridge-token?",
+               sentence:
+                 "Profiles bound to this entry stop receiving it at their next run. " <> unknown,
+               label: "Revoke entry"
+             }
 
       assert texts(view, ~s([data-test="entry-readers-unread"])) == [unknown]
       refute render(view) =~ "used by the tool server bridge"

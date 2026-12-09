@@ -646,11 +646,19 @@ defmodule PrismWeb.SchedulesLiveTest do
       refute render(view) =~ "SECRET"
 
       view
-      |> element(~s(button[phx-click="remove_feed"][phx-value-id="#{feed.id}"]))
+      |> element(~s(button[phx-click="ask_remove_feed"][phx-value-id="#{feed.id}"]))
       |> render_click()
 
-      assert {:error, :not_found} = Arca.CronSchedule.get_feed(actor, feed.id)
+      assert ask_card(view) == %{
+               title: "Remove this feed?",
+               sentence: "It stops running, and no result of it arrives again.",
+               label: "Remove feed"
+             }
+
+      assert {:ok, _feed} = Arca.CronSchedule.get_feed(actor, feed.id)
+      answer_ask(view)
       refute render(view) =~ feed.id
+      assert {:error, :not_found} = Arca.CronSchedule.get_feed(actor, feed.id)
       assert :sys.get_state(view.pid).socket.assigns.flash["info"] == "Feed removed"
     end
   end

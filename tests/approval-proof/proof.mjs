@@ -501,12 +501,22 @@ const pagePath = (suffix) => `${base}/a/${encodeURIComponent(segment)}${suffix}`
 // The browser
 // ---------------------------------------------------------------------------
 
+// A page asks its yes or no on the system layer's card, never in the
+// browser's own box: any box a page opens is kept here, and refused.
+const nativeBoxes = [];
+
 async function browserContext(browser) {
   const context = await browser.newContext({ viewport });
-  // The page's data-confirm controls ask the browser's native confirm; the
-  // proof agrees to each one as its page asks it.
-  context.on("page", (page) => page.on("dialog", (dialog) => dialog.accept()));
+  context.on("page", (page) => page.on("dialog", (dialog) => {
+    nativeBoxes.push(dialog.message());
+    return dialog.dismiss();
+  }));
   return context;
+}
+
+// The page's yes on the system layer's card it asked on.
+async function answerAsk(page) {
+  await page.locator(`${layer} [data-kind="ask"] [data-test="ask-act"]`).click({ timeout: 30_000 });
 }
 
 async function open(page, url) {
@@ -1410,7 +1420,8 @@ async function main() {
     // -----------------------------------------------------------------------
     layer = "#system-layer-dialog";
     await open(page, pagePath("/vault"));
-    await page.locator(`button[phx-click="revoke"][phx-value-id="${ids[WORK.name]}"]`).click({ timeout: 30_000 });
+    await page.locator(`button[phx-click="ask_revoke"][phx-value-id="${ids[WORK.name]}"]`).click({ timeout: 30_000 });
+    await answerAsk(page);
     const revoked = await told(page, "Entry revoked — 1 profile(s) lose access at next run.");
     const admittedRevoked = await ask({ op: "admit" });
     const revokedAsked = [ownUse(ROOT_C), ownUse(ROOT_C, ACCOUNT)];
@@ -1421,14 +1432,16 @@ async function main() {
     const revokedState = await stateHolds();
     record.revocation = {
       revoked, admitted: admittedRevoked, uses: revokedUses, state: revokedState.compared,
+      native_boxes: nativeBoxes,
     };
     if (!row("revocation",
-      revoked && same(admittedRevoked, admission(admitted4, made4)) &&
+      revoked && nativeBoxes.length === 0 && same(admittedRevoked, admission(admitted4, made4)) &&
         used(revokedUses, revokedAsked, [{ admitted: false, refusal: "entry_unavailable", status: "revoked" }, yes]) &&
         revokedState.held,
-      "OpenAI Work revoked on the Vault page: the root is still admitted, the next use of the tincture's own " +
+      "OpenAI Work revoked on the Vault page, asked on the system layer's card and in no browser box: the root is " +
+        "still admitted, the next use of the tincture's own " +
         `calls is refused, and the "${ACCOUNT}" account beside it still admitted; the whole state is the model`,
-      { revoked, uses: revokedUses, state: revokedState.compared })) return;
+      { revoked, native_boxes: nativeBoxes, uses: revokedUses, state: revokedState.compared })) return;
 
     // -----------------------------------------------------------------------
     // destination_match

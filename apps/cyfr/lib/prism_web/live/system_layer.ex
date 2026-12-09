@@ -5,7 +5,8 @@ defmodule PrismWeb.SystemLayer do
   @moduledoc """
   The system layer: what Prism alone draws above every frame — grant,
   credential-entry, sharing, pairing, request, confirmation and question
-  prompts, the fallback's notice, and the restore checklist. It presents a prompt
+  prompts, a page's own yes or no, the fallback's notice, and the restore
+  checklist. It presents a prompt
   and never
   decides one: the operation a confirmation dispatches is decided where
   the change is, in Sanctum, which checks the caller's standing and any
@@ -16,14 +17,16 @@ defmodule PrismWeb.SystemLayer do
   and acts under that context alone: the
   page that asks, as `id: "system-layer"` (`layer_id/0`); the desktop
   (`PrismWeb.ShellLive`), which stands in the same document beside every
-  page, as `id: "system-layer-desktop"` (`desktop_layer_id/0`); and the
-  person's own panel, nested in the desktop, as `id: "system-layer-panel"`.
+  page, as `id: "system-layer-desktop"` (`desktop_layer_id/0`); the
+  person's own panel, nested in the desktop, as `id: "system-layer-panel"`;
+  and a shared thread, nested in the chat, as `id: "system-layer-shared"`.
   The component's id is its DOM id and the id every update names.
 
   Each layer draws what its own view asks for. The person's confirmations,
   the other clients' requests and the restore checklist are drawn by the
   page's layer, which listens (`listen: true`, the default). The panel's
-  layer mounts with `listen: false` and opens no stream. The desktop's
+  layer and a shared thread's mount with `listen: false` and open no
+  stream. The desktop's
   mounts with `listen: :own`: it hears the facts of the records its own
   changes asked for, so its own prompts follow them, but opens no prompt
   for any other record and draws no restore checklist. A record one of
@@ -189,6 +192,24 @@ defmodule PrismWeb.SystemLayer do
       nothing is merged. Trying again dispatches nothing;
     * a re-enable from the restore checklist — `key.reenable` or
       `webhook.reenable` of the item the person chose (below).
+
+  ## A page's yes or no
+
+  A page asks its person before an act of its own (deleting a file,
+  revoking a key) with `ask/3`, never the browser's box: an `:ask` card in
+  the page's own layer, with the title, sentence and act's label the page
+  gives, no record and no passkey. Its × and its Cancel both close it,
+  since nothing waits. Its right button closes it and sends back the
+  event the page named as it asked, with its params, to the view or
+  component that asked (`handle_event/3`, which a view's hook calls,
+  `PrismWeb.SystemLayer.Hook`, and a component's `update/2` takes as
+  `asked`), and nothing else: the browser's answer names the card alone,
+  and only the card this layer shows is answered, so no answer runs
+  another event or another row, or reaches another socket. An ask is
+  kept in the layer's own state while it is open and nowhere else, never
+  stored, broadcast or put in an address, and is a console page's alone:
+  no frame raises, sees or answers one. An act that needs a fresh
+  confirmation asks for it once it runs, as any of the page's changes.
 
   ## After a declared restore
 
@@ -372,6 +393,26 @@ defmodule PrismWeb.SystemLayer do
   def show(id \\ @layer_id, prompt) do
     send_update(__MODULE__, id: id, prompt: prompt)
     :ok
+  end
+
+  @doc """
+  Ask the person a page's own yes or no on the layer `id` of this view
+  (`Prompt.ask/2`): `ask`'s `title`, `sentence` and `label`, the act's
+  name on its right button, and the `event` (with `params`, none when
+  absent) its act sends back to the view or component whose `socket`
+  asked.
+  """
+  @spec ask(Phoenix.LiveView.Socket.t(), map(), String.t()) :: Phoenix.LiveView.Socket.t()
+  def ask(socket, ask, id \\ @layer_id) do
+    to =
+      case socket.assigns do
+        %{myself: %Phoenix.LiveComponent.CID{} = cid} -> {self(), cid}
+        _view -> self()
+      end
+
+    {:ok, prompt} = Prompt.ask(ask, to)
+    show(id, prompt)
+    socket
   end
 
   # ---------------------------------------------------------------------------
@@ -1707,7 +1748,7 @@ defmodule PrismWeb.SystemLayer do
 
   def handle_event("confirm", %{"id" => id}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open(socket, id, [:grant]) do
+      case open(socket, id, [:grant, :ask]) do
         {:ok, prompt} -> confirm(socket, prompt)
         :none -> {:noreply, socket}
       end
@@ -1881,6 +1922,20 @@ defmodule PrismWeb.SystemLayer do
   # ---------------------------------------------------------------------------
   # Confirmations
   # ---------------------------------------------------------------------------
+
+  # A page's yes: the card closes, then its act goes back to the view or
+  # component that asked, exactly the event and params it named.
+  defp confirm(socket, %{kind: :ask, id: id, subject: %{to: to, event: event, params: params}}) do
+    report(id, :confirmed)
+    socket = advance(socket)
+
+    case to do
+      {pid, cid} -> send_update(pid, cid, asked: {event, params})
+      pid -> send(pid, {:system_layer_ask, event, params})
+    end
+
+    {:noreply, socket}
+  end
 
   # A grant commits the walk the sheet holds at the moment of the confirm,
   # never one the sheet has moved past: the confirm asks the sheet, which
@@ -3842,6 +3897,17 @@ defmodule PrismWeb.SystemLayer do
         Grant
       </button>
       <button
+        :if={@act == :ask}
+        type="button"
+        phx-click="confirm"
+        phx-target={@myself}
+        phx-value-id={@prompt.id}
+        data-test="ask-act"
+        class={button_class(:danger)}
+      >
+        {@prompt.subject.label}
+      </button>
+      <button
         :if={match?({:save, _may}, @act)}
         type="submit"
         form={"#{@id}-credential"}
@@ -3879,7 +3945,7 @@ defmodule PrismWeb.SystemLayer do
   defp no(%{kind: :request, subject: subject}, nil) when not is_map_key(subject, :refused),
     do: no_button("request_refuse", "Refuse")
 
-  defp no(%{kind: kind}, _panel) when kind in [:grant, :credential_entry, :share],
+  defp no(%{kind: kind}, _panel) when kind in [:grant, :credential_entry, :share, :ask],
     do: no_button("dismiss", "Cancel")
 
   defp no(_prompt, _panel), do: no_button("dismiss", "Close")
@@ -3914,6 +3980,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp act(%{kind: :credential_entry}, _panel, may, _proves, _shell), do: {:save, may}
   defp act(%{kind: :share}, _panel, may, _proves, _shell), do: {:share, may}
+  defp act(%{kind: :ask}, _panel, _may, _proves, _shell), do: :ask
   defp act(_prompt, _panel, _may, _proves, _shell), do: nil
 
   # What the card offers to press, as one name: its no, its act and the
@@ -3946,14 +4013,17 @@ defmodule PrismWeb.SystemLayer do
   defp prefilled([_ | _] = words), do: Enum.join(words, " ")
   defp prefilled(_none), do: nil
 
-  defp button_class(primary?) do
+  # A button of the card: its act (`true`), an act that cannot be undone
+  # (`:danger`, a page's yes), or any other.
+  defp button_class(kind) do
     [
       "rounded-md px-3 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2",
       "focus-visible:ring-blue-300 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900",
-      if(primary?,
-        do: "bg-blue-600 text-white hover:bg-blue-500",
-        else: "border border-gray-600 text-gray-100 hover:bg-gray-800"
-      )
+      case kind do
+        true -> "bg-blue-600 text-white hover:bg-blue-500"
+        :danger -> "bg-red-700 text-white hover:bg-red-600"
+        false -> "border border-gray-600 text-gray-100 hover:bg-gray-800"
+      end
     ]
   end
 
@@ -3970,6 +4040,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp title(%{kind: :share, subject: %{name: name}}), do: "Share #{name}"
   defp title(%{kind: :pairing}), do: "Your devices"
+  defp title(%{kind: :ask, subject: %{title: title}}), do: title
 
   # The one answer to a reagent's question that needs a fresh
   # confirmation, from its card or from the reagent's page alike.
@@ -4075,6 +4146,7 @@ defmodule PrismWeb.SystemLayer do
         "the tincture that asked drew none of it."
 
   defp description(%{kind: :confirmation}), do: "Nothing changes until you confirm it."
+  defp description(%{kind: :ask, subject: %{sentence: sentence}}), do: sentence
 
   # The card's one sentence: what a change does, as its operation's words
   # say it, or what the card's kind says.

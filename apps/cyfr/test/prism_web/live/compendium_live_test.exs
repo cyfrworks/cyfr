@@ -27,6 +27,9 @@ defmodule PrismWeb.CompendiumLiveTest do
 
   @version_dir ["entries", "local", "r", "shelf-tool", "1.0.0"]
 
+  # The shipped copy's Reset, offered once its row is open on its versions.
+  @reset ~s(button[phx-click="ask_reset"][phx-value-ref="r:local.shelf-tool:1.0.0"])
+
   # The guest's WIT folder, written into the unit folder `dir` as a
   # unit's files are laid: each file's segments under the unit.
   defp lay_wit!(dir) do
@@ -196,13 +199,20 @@ defmodule PrismWeb.CompendiumLiveTest do
   end
 
   test "a bundled copy wears its badge, offers Reset and no Remove", %{conn: conn} do
-    {_view, html} = expanded_html(conn)
+    {view, html} = expanded_html(conn)
 
     assert html =~ "shelf-tool"
     assert html =~ ~r/>\s*bundled\s*</
-    assert html =~ "Reset shelf-tool 1.0.0 to the shipped version?"
-    refute html =~ "Remove shelf-tool 1.0.0?"
-    refute html =~ ~r/data-confirm="[^"]*reagent:/
+    refute has_element?(view, ~s(button[phx-click="ask_remove"]))
+
+    # Reset asks first, naming the copy by its name and version.
+    view |> element(@reset, "Reset") |> render_click()
+
+    assert ask_card(view) == %{
+             title: "Reset shelf-tool 1.0.0 to the shipped version?",
+             sentence: "Any edits to it are lost.",
+             label: "Reset to shipped"
+           }
   end
 
   test "Reset restores the shipped bytes over an edit", %{conn: conn, ctx: ctx} do
@@ -700,8 +710,8 @@ defmodule PrismWeb.CompendiumLiveTest do
 
   test "a grant announced on the registry's topic leaves the expanded row as it reads",
        %{conn: conn, ctx: ctx} do
-    {view, html} = expanded_html(conn)
-    assert html =~ "Reset shelf-tool 1.0.0 to the shipped version?"
+    {view, _html} = expanded_html(conn)
+    assert has_element?(view, @reset, "Reset")
 
     actor = Sanctum.Context.actor(ctx)
 
@@ -714,7 +724,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     # Heard and handled before the render below answers.
     _ = :sys.get_state(view.pid)
-    assert render(view) =~ "Reset shelf-tool 1.0.0 to the shipped version?"
+    assert has_element?(view, @reset, "Reset")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -734,7 +744,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       render_click(view, "toggle_expand", %{"ref" => @ref})
 
       # The expand's other read answered: the row is open on its versions.
-      assert render(view) =~ "Reset shelf-tool 1.0.0 to the shipped version?"
+      assert has_element?(view, @reset, "Reset")
       assert_plan_refused(view)
 
       Cyfr.Test.Sandbox.end_views()
@@ -890,8 +900,17 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       view |> element(grant <> " button", "Revoke") |> render_click()
 
-      assert {:ok, []} = Sanctum.Consent.profiles(ctx, @ref)
+      assert ask_card(view) == %{
+               title: "Revoke this grant?",
+               sentence: "The entry asks for your grant again before it next runs.",
+               label: "Revoke grant"
+             }
+
+      assert {:ok, [%{id: ^profile}]} = Sanctum.Consent.profiles(ctx, @ref)
+      answer_ask(view)
+
       refute has_element?(view, grant)
+      assert {:ok, []} = Sanctum.Consent.profiles(ctx, @ref)
       assert has_element?(view, ~s([id="grants-#{@ref}"]), "No grants.")
     end
 
@@ -1006,6 +1025,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       # listed as it was.
       :ok = unreadable!("profiles")
       view |> element(grant <> " button", "Revoke") |> render_click()
+      answer_ask(view)
 
       assert has_element?(view, ~s([id="grants-#{@ref}"]), "The grant was not revoked:")
       assert has_element?(view, grant, "Granted · revision 1")

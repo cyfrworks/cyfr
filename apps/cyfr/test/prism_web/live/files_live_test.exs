@@ -110,8 +110,19 @@ defmodule PrismWeb.FilesLiveTest do
     assert [disposition] = get_resp_header(response, "content-disposition")
     assert disposition =~ ~s(attachment; filename="hello.txt")
 
-    # Delete takes the file, and its open panel, away.
+    # Delete is asked first; answered, it takes the file, and its open
+    # panel, away.
     view |> element("#files-entries button", "Delete") |> render_click()
+
+    assert ask_card(view) == %{
+             title: "Delete data/hello.txt?",
+             sentence:
+               "The file is removed for everyone in this athanor. It cannot be brought back.",
+             label: "Delete file"
+           }
+
+    assert Arca.exists?(Sanctum.Context.actor(ctx), ["data", "hello.txt"])
+    answer_ask(view)
     refute has_element?(view, "#files-entries")
     refute has_element?(view, "#files-open")
     refute Arca.exists?(Sanctum.Context.actor(ctx), ["data", "hello.txt"])
@@ -230,6 +241,15 @@ defmodule PrismWeb.FilesLiveTest do
     |> element("#files-entries button[phx-value-path='data/archive']", "Delete")
     |> render_click()
 
+    assert ask_card(view) == %{
+             title: "Delete data/archive?",
+             sentence:
+               "The folder and everything in it are removed for everyone in this athanor. " <>
+                 "It cannot be brought back.",
+             label: "Delete folder"
+           }
+
+    answer_ask(view)
     assert render(view) =~ "Deleted data/archive"
     refute has_element?(view, "#files-entries button[phx-value-path='data/archive']")
     refute Arca.exists?(actor, ["data", "archive", "taken.csv"])
@@ -340,12 +360,19 @@ defmodule PrismWeb.FilesLiveTest do
     assert html =~ "scrolls/"
     assert html =~ "aqua.md"
 
-    html =
-      view
-      |> element("#files-entries button[phx-value-path='aqua/aqua.md']", "Delete")
-      |> render_click()
+    view
+    |> element("#files-entries button[phx-value-path='aqua/aqua.md']", "Delete")
+    |> render_click()
 
-    assert html =~ "ships with the server"
+    assert ask_card(view) == %{
+             title: "Delete aqua/aqua.md?",
+             sentence:
+               "The file is removed for everyone in this athanor. It cannot be brought back.",
+             label: "Delete file"
+           }
+
+    answer_ask(view)
+    assert render(view) =~ "ships with the server"
     assert has_element?(view, "#files-entries button", "aqua.md")
 
     # The packs are folders of aqua/scrolls/; CYFR's own ships and refuses to go.
@@ -359,12 +386,20 @@ defmodule PrismWeb.FilesLiveTest do
     assert html =~ "skills/"
     refute html =~ ".cyfr-pack.json"
 
-    html =
-      view
-      |> element("#files-entries button[phx-value-path='aqua/scrolls/cyfr']", "Delete")
-      |> render_click()
+    view
+    |> element("#files-entries button[phx-value-path='aqua/scrolls/cyfr']", "Delete")
+    |> render_click()
 
-    assert html =~ "ships with the server"
+    assert ask_card(view) == %{
+             title: "Delete aqua/scrolls/cyfr?",
+             sentence:
+               "The folder and everything in it are removed for everyone in this athanor. " <>
+                 "It cannot be brought back.",
+             label: "Delete folder"
+           }
+
+    answer_ask(view)
+    assert render(view) =~ "ships with the server"
     assert has_element?(view, "#files-entries button", "cyfr/")
 
     {_view, html} = mount_athanor(conn, "/files?p=notes")
@@ -390,7 +425,7 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert has_element?(
              view,
-             ~s(#files-entries button[phx-value-path="threads/t1/m1/0-a.png"][data-confirm="Delete threads/t1/m1/0-a.png?"]),
+             ~s(#files-entries button[phx-value-path="threads/t1/m1/0-a.png"]),
              "Delete"
            )
 
@@ -400,8 +435,18 @@ defmodule PrismWeb.FilesLiveTest do
     refute has_element?(view, "#files-open button", "Edit")
 
     view |> element("#files-entries button", "Delete") |> render_click()
-    refute Arca.exists?(actor, ["threads", "t1", "m1", "0-a.png"])
+
+    assert ask_card(view) == %{
+             title: "Delete threads/t1/m1/0-a.png?",
+             sentence:
+               "The file is removed for everyone in this athanor. It cannot be brought back.",
+             label: "Delete file"
+           }
+
+    assert Arca.exists?(actor, ["threads", "t1", "m1", "0-a.png"])
+    answer_ask(view)
     refute has_element?(view, "#files-open")
+    refute Arca.exists?(actor, ["threads", "t1", "m1", "0-a.png"])
 
     # A thread's whole folder goes from its parent.
     {view, _html} = mount_athanor(conn, "/files?p=threads")
@@ -411,8 +456,17 @@ defmodule PrismWeb.FilesLiveTest do
     |> element(~s(#files-entries button[phx-value-path="threads/t1"]), "Delete")
     |> render_click()
 
-    refute Arca.exists?(actor, ["threads", "t1", "m2", "0-b.txt"])
+    assert ask_card(view) == %{
+             title: "Delete threads/t1?",
+             sentence:
+               "The folder and everything in it are removed for everyone in this athanor. " <>
+                 "It cannot be brought back.",
+             label: "Delete folder"
+           }
+
+    answer_ask(view)
     refute has_element?(view, "#files-entries")
+    refute Arca.exists?(actor, ["threads", "t1", "m2", "0-b.txt"])
 
     # The folder itself is a place, not something listed to delete.
     {view, _html} = mount_athanor(conn, "/files")

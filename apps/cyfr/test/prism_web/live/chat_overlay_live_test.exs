@@ -528,7 +528,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     refute html =~ "phx-hook=\"IframeBridge\""
     assert html =~ "A body of words"
 
-    for click <- ~w(toggle_invite archive leave),
+    for click <- ~w(toggle_invite ask_archive ask_leave),
         do: assert(has_element?(shared, ~s([phx-click="#{click}"])), click)
 
     # The invitation is made by the form its button opens.

@@ -566,15 +566,23 @@ defmodule PrismWeb.ProgramsLiveTest do
   # however the test ends.
   defp controller!, do: elem(box!(), 0)
 
-  # What a button asks in the browser before its press is sent; nil for none.
+  # What a button asks before it acts, pressed: the page's ask card
+  # (`ask_card/1`), then closed with Cancel, so nothing it asked runs.
   defp question(view, selector) do
-    view
-    |> element(selector)
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.attribute("data-confirm")
-    |> List.first()
+    view |> element(selector) |> render_click()
+    asked = ask_card(view)
+    assert asked, "#{selector} asked nothing"
+    view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
+    assert ask_card(view) == nil
+    asked
   end
+
+  # What Disable asks of the program `name` when something of it runs.
+  defp disable_ask(
+         name,
+         sentence \\ "Everything running in it ends now, and work in its terminals is lost."
+       ),
+       do: %{title: "Disable #{name}?", sentence: sentence, label: "Disable"}
 
   # The scripted service and the controller, which checks its rows again
   # when a test sends it `:tick`.
@@ -1282,6 +1290,14 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "claude")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
 
+    assert ask_card(view) == %{
+             title: "Empty claude's folder?",
+             sentence: "Its sign-in and everything it kept there are removed.",
+             label: "Empty folder"
+           }
+
+    refute_received {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}
+    answer_ask(view)
     answered(view)
 
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
@@ -1631,6 +1647,14 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       Scripted.hold(fake, "home")
       view |> element(~s([data-test="reset-folder"])) |> render_click()
+
+      assert ask_card(view) == %{
+               title: "Empty claude-code's folder?",
+               sentence: "Its sign-in and everything it kept there are removed.",
+               label: "Empty folder"
+             }
+
+      answer_ask(view)
       assert_receive {:held, "home", held}, 5_000
       refute has_element?(view, ~s([data-test="reset-folder"]))
       refute has_element?(view, ~s(tr[data-settings="claude-code"] [data-test="update-program"]))
@@ -1977,15 +2001,15 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   # A removal is asked through the confirmation, which says what goes with
-  # the program before it is given; a tool server's is the browser's.
+  # the program before it is given; a tool server's is the page's own ask.
   test "Remove asks before a program goes, saying its folder goes with it",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
     row = driven_row!(athanor)
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "claude")
-    refute has_element?(view, ~s([data-test="remove-program"][data-confirm]))
     view |> element(~s([data-test="remove-program"])) |> render_click()
+    assert ask_card(view) == nil
     answered(view)
 
     assert {:ok, _} = Arca.McpServerStorage.get(ctx(athanor), "claude")
@@ -2368,10 +2392,10 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # A terminal of it is listed, so the row's Disable asks first, though
     # no read names the program yet.
-    assert question(view, ~s([data-test="toggle-enabled"])) ==
-             "Disable claude? Everything running in it ends now, and work in its terminals is lost."
-
     view |> element(~s([data-test="toggle-enabled"])) |> render_click()
+    assert ask_card(view) == disable_ask("claude")
+    refute has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
+    answer_ask(view)
     answered(view)
 
     assert has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
@@ -2504,8 +2528,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     row
   end
 
-  # A tool server elsewhere is deleted on the browser's question, which
-  # names the grant of its tools that will ask again; the delete blocks it.
+  # A tool server elsewhere is deleted on the page's ask, which names the
+  # grant of its tools that will ask again; the delete blocks it.
   test "Delete on a tool server names the grants of its tools, which ask again once it is gone",
        %{conn: conn, athanor: athanor, user: user} do
     tool_server!(user, athanor)
@@ -2563,13 +2587,16 @@ defmodule PrismWeb.ProgramsLiveTest do
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "relay")
 
-    assert has_element?(
-             view,
-             ~s([data-test="delete-server"][data-confirm="Delete this row? ) <>
-               ~s(The one grant that uses it will ask again: #{source}."])
-           )
-
     view |> element(~s([data-test="delete-server"])) |> render_click()
+
+    assert ask_card(view) == %{
+             title: "Delete the tool server relay?",
+             sentence: "The one grant that uses it will ask again: #{source}.",
+             label: "Delete tool server"
+           }
+
+    assert {:ok, _} = Arca.McpServerStorage.get(ctx(athanor), "relay")
+    answer_ask(view)
     answered(view)
 
     assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "relay")
@@ -2945,7 +2972,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       # Disable asks first, of the whole program, and counts nothing.
       assert question(view, ~s([data-test="memory-disable"])) ==
-               "Disable claude? Everything running in it ends now, and work in its terminals is lost."
+               disable_ask("claude")
     end
 
     test "a tool with a terminal says which part its terminals are, and no session carries a size",
@@ -3002,7 +3029,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute panel =~ "only Disable"
 
       assert question(view, ~s([data-test="memory-disable"])) ==
-               "Disable everything? Everything running in it ends now, and work in its terminals is lost."
+               disable_ask("everything")
     end
 
     test "Disable asks on both buttons whenever the read names the program, and nothing when nothing of it runs",
@@ -3013,9 +3040,17 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       settings!(view, "claude")
 
-      # Nothing of it runs: no line in the panel, and the row's Disable asks nothing.
+      # Nothing of it runs: no line in the panel, and the row's Disable asks
+      # nothing: it disables at once. Enabled again, the row stands as it was.
       refute has_element?(view, ~s([data-test="memory-disable"]))
-      assert question(view, ~s([data-test="toggle-enabled"])) == nil
+      status = ~s(tr[data-name="claude"] [data-test="status"])
+      view |> element(~s([data-test="toggle-enabled"])) |> render_click()
+      assert ask_card(view) == nil
+      answered(view)
+      assert has_element?(view, status, "disabled")
+      view |> element(~s([data-test="toggle-enabled"]), "Enable") |> render_click()
+      answered(view)
+      refute has_element?(view, status, "disabled")
 
       # The read names it, with a terminal of someone else's in the athanor
       # and none of this person's listed: both buttons ask, of the whole
@@ -3038,8 +3073,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       refute has_element?(view, ~s([data-test="memory-session"]))
 
-      asked =
-        "Disable claude? Everything running in it ends now, and work in its terminals is lost."
+      asked = disable_ask("claude")
 
       assert question(view, ~s([data-test="memory-disable"])) == asked
       assert question(view, ~s([data-test="toggle-enabled"])) == asked
@@ -3194,7 +3228,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       settings!(view, "github")
 
-      asked = "Disable github? Everything running in it ends now."
+      asked = disable_ask("github", "Everything running in it ends now.")
       assert question(view, ~s([data-test="memory-disable"])) == asked
       assert question(view, ~s([data-test="toggle-enabled"])) == asked
     end

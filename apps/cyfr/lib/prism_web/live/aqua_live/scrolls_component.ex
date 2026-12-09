@@ -52,6 +52,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   end
 
   @impl true
+  # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
+  def update(%{asked: {event, params}}, socket) do
+    {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
   def update(%{load: true} = assigns, socket) do
     socket = assign(socket, Map.delete(assigns, :load))
 
@@ -148,6 +154,34 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   # A scroll goes as Files deletes a folder of a pack: its pack refuses it
   # when the pack is not the person's own.
+  def handle_event("ask_scroll_delete", %{"pack" => pack, "folder" => folder} = params, socket) do
+    name =
+      case socket.assigns.scroll_open do
+        %{pack: ^pack, folder: ^folder, name: name} -> name
+        _other -> folder
+      end
+
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Delete the scroll #{name}?",
+       sentence: "It leaves the pack #{pack}. It cannot be brought back.",
+       label: "Delete scroll",
+       event: "scroll_delete",
+       params: Map.take(params, ["pack", "folder"])
+     })}
+  end
+
+  def handle_event("ask_pack_remove", %{"pack" => pack}, socket) do
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Remove the pack #{pack}?",
+       sentence: "Every scroll in it is removed with it.",
+       label: "Remove pack",
+       event: "pack_remove",
+       params: %{"pack" => pack}
+     })}
+  end
+
   def handle_event("scroll_delete", %{"pack" => pack, "folder" => folder}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       path = Enum.join(Compendium.pack_dir(pack) ++ ["skills", folder], "/")
@@ -460,10 +494,9 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         <button
           :if={@pack.origin in ["own", "brought"]}
           type="button"
-          phx-click="pack_remove"
+          phx-click="ask_pack_remove"
           phx-target={@myself}
           phx-value-pack={@pack.name}
-          data-confirm={"Remove the pack " <> @pack.name <> " and every scroll in it?"}
           class="block w-full rounded px-2 py-1 text-left text-[11px] text-gray-400 hover:bg-red-900/40 hover:text-red-300"
         >
           Remove
@@ -840,11 +873,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 <button
                   :if={@scroll_open.origin == "own"}
                   type="button"
-                  phx-click="scroll_delete"
+                  phx-click="ask_scroll_delete"
                   phx-target={@myself}
                   phx-value-pack={@scroll_open.pack}
                   phx-value-folder={@scroll_open.folder}
-                  data-confirm={"Delete the scroll " <> @scroll_open.name <> "?"}
                   class="rounded px-2 py-1 text-[11px] text-gray-500 hover:bg-red-900/40 hover:text-red-300"
                 >
                   Delete

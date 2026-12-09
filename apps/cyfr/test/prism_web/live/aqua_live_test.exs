@@ -1288,13 +1288,13 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = member!(ctx, "explorer")
       {view, _html} = mount_athanor(conn, "/aqua")
 
-      refute has_element?(view, "#aqua-header button[phx-click=editor_delete]")
+      refute has_element?(view, "#aqua-header button[phx-click=ask_removal]")
       refute has_element?(view, "#aqua-header button[phx-click=editor_set_disabled]")
 
       # The athanor's own: a Delete and a Disable.
       edit!(view, "explorer")
       assert has_element?(view, "#aqua-card-explorer", "yours")
-      assert has_element?(view, "#aqua-card-explorer button[phx-click=editor_delete]")
+      assert has_element?(view, "#aqua-card-explorer button[phx-click=ask_removal]", "Delete")
 
       view
       |> element("#aqua-card-explorer button[phx-click=editor_set_disabled]", "Disable")
@@ -1335,7 +1335,11 @@ defmodule PrismWeb.AquaLiveTest do
       {view, html} = mount_athanor(conn, "/aqua")
       assert html =~ "Restore shipped files"
 
-      view |> element("#aqua-restore button[phx-click=restore_shipped]") |> render_click()
+      view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
+      assert ask_card(view) == restore_shipped_ask()
+      answer_ask(view)
+      # The restore runs once the section has the answer, which it then shows.
+      assert has_element?(view, "#aqua-restore-result")
 
       assert {:ok, %{"content" => ^shipped_prompt}} = get_agent(ctx, "aqua")
       assert {:ok, %{"name" => "scout"}} = get_agent(ctx, "scout")
@@ -1347,7 +1351,7 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # A restore puts an edited rules file back too, so the page names it
-    # before the press, in the blurb and in the confirmation.
+    # before the press, in the blurb and in what the press asks.
     test "restoring the shipped files names the rules file before it puts it back",
          %{conn: conn, ctx: ctx} do
       actor = Sanctum.Context.actor(ctx)
@@ -1362,15 +1366,11 @@ defmodule PrismWeb.AquaLiveTest do
                "Aqua's own file and the athanor's rules file, aqua/rules.md, ship with the server."
              )
 
-      assert has_element?(
-               view,
-               ~s(#aqua-restore button[phx-click=restore_shipped][data-confirm="Restore the shipped files? ) <>
-                 "An edited copy of Aqua's own file or of the athanor's rules file, " <>
-                 "aqua/rules.md, goes back to what ships with the server. Crew members this " <>
-                 ~s(athanor made and your packs of scrolls are kept."])
-             )
-
-      view |> element("#aqua-restore button[phx-click=restore_shipped]") |> render_click()
+      view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
+      assert ask_card(view) == restore_shipped_ask()
+      assert {:ok, %{content: "Answer in French.\n"}} = Arca.Files.read(actor, "aqua/rules.md")
+      answer_ask(view)
+      assert has_element?(view, "#aqua-restore-result")
 
       assert {:ok, %{content: ^shipped}} = Arca.Files.read(actor, "aqua/rules.md")
       assert has_element?(view, "#aqua-restore-result", "aqua/rules.md")
@@ -1388,7 +1388,19 @@ defmodule PrismWeb.AquaLiveTest do
       edit!(view, "scout")
       assert has_element?(view, "#aqua-card-scout", "yours")
 
-      view |> element("#aqua-restore button[phx-click=restore_all]") |> render_click()
+      view |> element("#aqua-restore button[phx-click=ask_restore_all]") |> render_click()
+
+      assert ask_card(view) == %{
+               title: "Remove everything this athanor made?",
+               sentence:
+                 "Every edited copy goes back to what shipped, and every crew member this " <>
+                   "athanor made is deleted. Your packs of scrolls are kept. This cannot be undone.",
+               label: "Remove everything"
+             }
+
+      assert {:ok, _} = get_agent(ctx, "scout")
+      answer_ask(view)
+      assert has_element?(view, "#aqua-restore-result")
 
       assert {:error, _} = get_agent(ctx, "scout")
       settled(fn -> not has_element?(view, "#aqua-card-scout") end, "the scout card to go")
@@ -3338,7 +3350,7 @@ defmodule PrismWeb.AquaLiveTest do
 
     # A person reads Aqua, crew member, harness, key and scroll: nothing
     # the Aqua page shows them, in its text or in a hint, a placeholder or
-    # a confirmation, says "soul".
+    # what one of its asks says, says "soul".
     test "nothing a person reads on the Aqua page says soul", %{conn: conn, ctx: ctx} do
       :ok = open_brain!(ctx)
       :ok = member!(ctx, "explorer")
@@ -3354,11 +3366,30 @@ defmodule PrismWeb.AquaLiveTest do
       page = view |> render() |> LazyHTML.from_fragment()
 
       hints =
-        for attribute <- ~w(title placeholder aria-label data-confirm alt),
+        for attribute <- ~w(title placeholder aria-label alt),
             said <- LazyHTML.attribute(LazyHTML.query(page, "[#{attribute}]"), attribute),
             do: said
 
-      read = [LazyHTML.text(page) | hints]
+      # Each control that asks first, pressed: its card's words, the card
+      # then closed with nothing done.
+      asks =
+        for button <- LazyHTML.query(page, ~s([phx-click^="ask_"])) do
+          [attributes] = LazyHTML.attributes(button)
+
+          pressed =
+            for {name, value} <- attributes,
+                name == "phx-click" or String.starts_with?(name, "phx-value-"),
+                into: "",
+                do: ~s([#{name}="#{value}"])
+
+          view |> element(pressed) |> render_click()
+          %{title: title, sentence: sentence, label: label} = ask_card(view)
+          view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
+          Enum.join([title, sentence, label], "\n")
+        end
+
+      assert asks != []
+      read = [LazyHTML.text(page) | hints ++ asks]
 
       assert read |> Enum.join("\n") |> String.contains?("Aqua")
       assert Enum.filter(read, &(&1 =~ ~r/soul/i)) == []
@@ -3378,7 +3409,9 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#aqua-card-Opus", "shipped")
       {:ok, bytes} = Arca.get(actor, Compendium.AquaPath.crew_file("Opus"))
 
-      view |> element("#aqua-restore button[phx-click=restore_shipped]") |> render_click()
+      view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
+      assert ask_card(view) == restore_shipped_ask()
+      answer_ask(view)
       assert has_element?(view, "#aqua-restore-result", "Kept (1)")
       assert render(view) =~ "aqua/crew/Opus.md"
       assert {:ok, ^bytes} = Arca.get(actor, Compendium.AquaPath.crew_file("Opus"))
@@ -7398,6 +7431,17 @@ defmodule PrismWeb.AquaLiveTest do
       "the confirmation used"
     )
   end
+
+  # What Restore shipped files asks before it restores.
+  defp restore_shipped_ask,
+    do: %{
+      title: "Restore the shipped files?",
+      sentence:
+        "An edited copy of Aqua's own file or of the athanor's rules file, aqua/rules.md, " <>
+          "goes back to what ships with the server. Crew members this athanor made and your " <>
+          "packs of scrolls are kept.",
+      label: "Restore shipped files"
+    }
 
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)

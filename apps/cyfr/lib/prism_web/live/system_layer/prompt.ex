@@ -99,7 +99,12 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `Prima.Question.Caller`), the `deadline` it waits until, and whether
       a credential was `masked`. While it is held the layer keeps the
       card's choice on it as `choice` (`PrismWeb.SystemLayer.Question`),
-      and as `said` why a confirmation its answer waited on ended.
+      and as `said` why a confirmation its answer waited on ended;
+    * `:ask` — a page's own yes or no, with no record and no passkey
+      (`ask/2`): the `title`, `sentence` and `label` the card says, the
+      last on its one act, and what that act sends back, held here and
+      never drawn: the page's `event` with its `params`, to `to`, the
+      view (its pid) or the component (`{pid, cid}`) that asked.
 
   A prompt the layer put away carries `away`, which the layer alone
   sets, while it waits to be brought back (`PrismWeb.SystemLayer`).
@@ -107,7 +112,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   Anything else is refused as `:invalid_prompt`: nothing is drawn.
   """
 
-  @kinds [:grant, :credential_entry, :share, :pairing, :request, :confirmation, :question]
+  @kinds [:grant, :credential_entry, :share, :pairing, :request, :confirmation, :question, :ask]
   @keys [:id, :kind, :action, :subject]
   @max_id_bytes 128
 
@@ -141,6 +146,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
           | :request
           | :confirmation
           | :question
+          | :ask
 
   @typedoc "A prompt."
   @type t :: %{
@@ -238,6 +244,28 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   def question(_entry), do: {:error, :invalid_prompt}
 
+  @doc """
+  The `:ask` prompt for a page's yes or no: `ask`'s `title`, `sentence`,
+  `label` and `event`, and its `params` (none when absent), sent back to
+  `to` on the card's act. `{:error, :invalid_prompt}` for anything else.
+  """
+  @spec ask(map(), pid() | {pid(), struct()}) ::
+          {:ok, t()} | {:error, :invalid_prompt}
+  def ask(%{} = ask, to) do
+    validate(%{
+      id: "ask-#{System.unique_integer([:positive])}",
+      kind: :ask,
+      action: nil,
+      subject:
+        ask
+        |> Map.take([:title, :sentence, :label, :event])
+        |> Map.put(:params, Map.get(ask, :params, %{}))
+        |> Map.put(:to, to)
+    })
+  end
+
+  def ask(_ask, _to), do: {:error, :invalid_prompt}
+
   defp instant(text) when is_binary(text) do
     case DateTime.from_iso8601(text) do
       {:ok, at, 0} -> at
@@ -263,6 +291,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp action(:request, :approval), do: :ok
   defp action(:question, :approval), do: :ok
   defp action(:pairing, :pairing_revocation), do: :ok
+  defp action(:ask, nil), do: :ok
 
   defp action(_kind, _action), do: {:error, :invalid_prompt}
 
@@ -386,7 +415,23 @@ defmodule PrismWeb.SystemLayer.Prompt do
        else: {:error, :invalid_prompt}
   end
 
+  defp subject(
+         :ask,
+         %{title: title, sentence: sentence, label: label, event: event, params: params, to: to} =
+           subject
+       )
+       when map_size(subject) == 6 and is_map(params) and not is_struct(params) do
+    if Enum.all?([title, sentence, label, event], &ref?/1) and
+         Enum.all?(Map.keys(params), &is_binary/1) and reply_to?(to),
+       do: {:ok, subject},
+       else: {:error, :invalid_prompt}
+  end
+
   defp subject(_kind, _subject), do: {:error, :invalid_prompt}
+
+  defp reply_to?(pid) when is_pid(pid), do: true
+  defp reply_to?({pid, %Phoenix.LiveComponent.CID{}}) when is_pid(pid), do: true
+  defp reply_to?(_to), do: false
 
   # The thread and tincture of the frame whose call it is, read from its
   # credential's row as it asked: a thread, or `:unbound` for a frame no

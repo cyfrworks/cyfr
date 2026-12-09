@@ -340,6 +340,45 @@ defmodule PrismWeb.ConnCase do
     end
   end
 
+  @doc """
+  The ask card (`PrismWeb.SystemLayer.ask/3`) the layer `layer` of `view`
+  shows: its `title`, `sentence` and act's `label`, or nil when it shows
+  none.
+  """
+  def ask_card(view, layer \\ "system-layer") do
+    if Phoenix.LiveViewTest.has_element?(view, "##{layer} [data-kind=ask]") do
+      %{
+        title: text_of(view, "##{layer}-title"),
+        sentence: text_of(view, "##{layer}-description"),
+        label: text_of(view, "##{layer} [data-test=ask-act]")
+      }
+    end
+  end
+
+  @doc """
+  The page's yes: the act of the ask card the layer `layer` of `view`
+  shows, pressed. The act reaches the asker as a message after the press,
+  so the view is rendered once more: an act of `view` itself has run when
+  this returns; one relayed to another process (a thread pane) has not.
+  """
+  def answer_ask(view, layer \\ "system-layer") do
+    view
+    |> Phoenix.LiveViewTest.element("##{layer} [data-test=ask-act]")
+    |> Phoenix.LiveViewTest.render_click()
+
+    Phoenix.LiveViewTest.render(view)
+  end
+
+  defp text_of(view, selector) do
+    view
+    |> Phoenix.LiveViewTest.element(selector)
+    |> Phoenix.LiveViewTest.render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
+  end
+
   @doc "The Set up window's own assigns, as its component (`PrismWeb.SetUpComponent`) holds them."
   def set_up_assigns(view) do
     %{components: {components, _ids, _cids}} = :sys.get_state(view.pid)

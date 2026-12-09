@@ -194,6 +194,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     {:ok, socket}
   end
 
+  # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
+  def update(%{asked: {event, params}}, socket) do
+    {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
   @impl true
@@ -380,7 +386,22 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # The tool owns the disposition: a member this athanor made is deleted, an
   # edited copy of a shipped one is restored. The card offers the verb
-  # only where one of those applies (`removal/1`).
+  # only where one of those applies (`removal/1`), asked first on the
+  # system layer's card.
+  def handle_event("ask_removal", %{"name" => name}, socket) do
+    case removal(member(socket, name)) do
+      {_button, ask, event} ->
+        {:noreply,
+         PrismWeb.SystemLayer.ask(
+           socket,
+           Map.merge(ask.(name), %{event: event, params: %{"name" => name}})
+         )}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("editor_delete", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case call_aqua(socket.assigns.context, %{"action" => "delete", "name" => name}) do
@@ -1731,21 +1752,31 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end
   end
 
-  # The one removal verb a card may offer — label, confirm prefix, event —
-  # read from its provenance: the athanor's own member is deleted, an
-  # edited copy of a shipped one is restored, an unedited shipped member
-  # and the soul offer nothing. A provenance the page could not read
-  # offers nothing either.
+  # The one removal verb a card may offer — its button's label, what it
+  # asks of a member by its name, event — read from its provenance: the athanor's
+  # own member is deleted, an edited copy of a shipped one is restored, an
+  # unedited shipped member and the soul offer nothing. A provenance the
+  # page could not read offers nothing either.
   defp removal(agent) do
     cond do
       agent["type"] == Compendium.agent_soul_type() ->
         nil
 
       agent["provenance"] == "user" ->
-        {"Delete", "Delete the crew member '", "editor_delete"}
+        {"Delete",
+         &%{
+           title: "Delete the crew member #{&1}?",
+           sentence: "Aqua no longer hands it work. It cannot be brought back.",
+           label: "Delete crew member"
+         }, "editor_delete"}
 
       agent["provenance"] == "bundled_modified" ->
-        {"Revert to shipped", "Revert the crew member '", "editor_revert"}
+        {"Revert to shipped",
+         &%{
+           title: "Revert the crew member #{&1} to what shipped?",
+           sentence: "Your edits to it are lost.",
+           label: "Revert to shipped"
+         }, "editor_revert"}
 
       true ->
         nil
@@ -2275,10 +2306,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             <button
               :if={@removal}
               type="button"
-              phx-click={elem(@removal, 2)}
+              phx-click="ask_removal"
               phx-target={@myself}
               phx-value-name={@agent["name"]}
-              data-confirm={elem(@removal, 1) <> @agent["name"] <> "'?"}
               class="rounded px-2 py-1 text-[11px] text-gray-500 hover:bg-red-900/40 hover:text-red-300"
             >
               {elem(@removal, 0)}
