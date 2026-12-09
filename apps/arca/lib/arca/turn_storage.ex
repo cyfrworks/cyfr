@@ -2222,6 +2222,14 @@ defmodule Arca.TurnStorage do
   is `{:error, :not_standing}`, and the check's refusal is answered as
   itself, with nothing written.
 
+  A turn a schedule's line fires names its claimed occurrence
+  (`:occurrence_id`), which moves to `started` for `{:turn, turn_id}` in
+  the same transaction, only while this server's slot owner is its
+  claimant (`Arca.ScheduleOccurrences.start!/4`, as `Arca.Execution.admit/3`
+  starts a reagent's): an occurrence not claimed, claimed by another
+  opening or already started refuses the start
+  `{:error, :occurrence_not_claimed}`, with nothing written.
+
   The thread's claim is taken in the same transaction, naming the
   consumed sequence in `:turn_seq` — the value the caller read before it
   decided this turn runs next. A claim refused because a write accepted
@@ -2263,6 +2271,7 @@ defmodule Arca.TurnStorage do
             |> elem(0)
 
           if moved != 1, do: Arca.Repo.rollback(:not_accepted)
+          occurrence_started!(actor, turn_id, Map.get(attrs, :occurrence_id))
           turn!(athanor_id, turn_id)
         end)
       end)
@@ -2271,6 +2280,23 @@ defmodule Arca.TurnStorage do
   end
 
   def start(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
+
+  # The occurrence a scheduled turn's start moves, for this server's slot
+  # owner, the claimant a reagent's admission starts one for.
+  # arca:db-raise-ok inside the caller's transaction
+  defp occurrence_started!(_actor, _turn_id, nil), do: :ok
+
+  defp occurrence_started!(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, occurrence_id)
+       when is_binary(occurrence_id) do
+    if Arca.ScheduleOccurrences.start!(
+         Prima.Actor.in_athanor(actor.instance, athanor_id),
+         occurrence_id,
+         Arca.ControlPlane.claimant!(actor.instance, nil),
+         {:turn, turn_id}
+       ) != 1,
+       do: Arca.Repo.rollback(:occurrence_not_claimed),
+       else: :ok
+  end
 
   # The brain a turn pins with its start: a reagent release with the
   # brain's own grant, all three or none.
