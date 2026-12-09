@@ -202,6 +202,14 @@ runs, run = 0, 0
 for y in range(h):
     run = run + 1 if px(20, y) == way else 0
     runs += run == 25
+# The tiles down the rail, each a stretch of one colour other than its
+# ground, for the line a FAIL prints.
+tiles, top = [], 0
+for y in range(1, h + 1):
+    if y == h or px(20, y) != px(20, top):
+        if y - top >= 25 and px(20, top) != rail:
+            tiles.append(f"{top}-{y - 1} {px(20, top)}")
+        top = y
 colours = {px(x, y) for y in range(0, h // 2, 7) for x in range(0, w, 7)}
 # The page's columns, right of the rail (72 px), holding the border's
 # colour in row y.
@@ -212,7 +220,7 @@ def columns(y):
 line = columns(h // 8) & columns(h // 4) & columns(3 * h // 8)
 mark = page != rail or bool(line)
 print(f"the rail's corner {px(4, 4)}, the top right {px(w - 5, 4)} for {sys.argv[2]}'s {page}, "
-      f"{runs} tiles of the ways' colour, {len(colours)} colours" +
+      f"{runs} tiles of the ways' colour, {len(colours)} colours, down the rail {', '.join(tiles) or 'no tile'}" +
       (f", the chooser's border down {len(line)} columns" if page == rail else ""))
 sys.exit(0 if corners and mark and runs == 2 and len(colours) > 2 else 1)
 PY
