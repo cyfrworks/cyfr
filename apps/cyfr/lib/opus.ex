@@ -137,15 +137,48 @@ defmodule Opus do
   own admission (`Arca.TurnStorage.bind_child!/4`), refused
   `:step_superseded` when that step moved on; `:read_threads` are the
   turn's, which the run is seeded with. Its caller is Aqua
-  (`Opus.Record.new/4`).
+  (`Opus.Record.new/4`). A run that names its step is timed as a
+  chain's child is (`Opus.StepSpans`): its clock rides to admission as
+  `:step_spans`, replacing any the caller set.
   Remaining options pass through to `Opus.Dispatch.run/4`.
   """
   @spec run_root(Context.t(), RootSelect.selector(), String.t(), map(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def run_root(%Context{} = ctx, profile_selector, reference, input, opts) do
+    case Keyword.get(opts, :step) do
+      %{} ->
+        clock = step_clock(ctx, reference, input, opts)
+
+        try do
+          run_root_now(
+            ctx,
+            profile_selector,
+            reference,
+            input,
+            Keyword.put(opts, :step_spans, clock)
+          )
+        after
+          StepSpans.returned(clock)
+        end
+
+      nil ->
+        run_root_now(ctx, profile_selector, reference, input, opts)
+    end
+  end
+
+  defp run_root_now(ctx, profile_selector, reference, input, opts) do
     with {:ok, admitted, _execution_id} <-
            admit_root(ctx, profile_selector, reference, input, opts),
          do: Dispatch.dispatch(admitted)
+  end
+
+  # A turn's run is its own root: the clock names it as both.
+  defp step_clock(ctx, reference, input, opts) do
+    StepSpans.start(
+      reference,
+      input["function"],
+      Keyword.merge(opts, ctx: ctx, root_execution_id: Keyword.get(opts, :execution_id))
+    )
   end
 
   @doc """

@@ -3,9 +3,10 @@
 
 defmodule Opus.StepSpansTest do
   @moduledoc """
-  A turn's model step emits each step span once — admission, first delta,
-  completion and the whole `run_child` — carrying the four identifiers
-  and no payload, whichever way its request travels; a clock marks only
+  A turn's model step, a root of its own naming its step, emits each step
+  span once — admission, first delta, completion and the whole call —
+  carrying the four identifiers and no payload, whichever way its request
+  travels; a clock marks only
   what happened, once; and `mix cyfr.bench.step` runs its steps to a
   printed table. Each of the bench's steps makes exactly one request to
   its upstream, with the key attached in `attached` mode and without it in
@@ -49,7 +50,8 @@ defmodule Opus.StepSpansTest do
     test "a model step whose request is #{mode} emits each span once, with the call's identifiers and no payload" do
       Mix.Tasks.Cyfr.Bench.Step.run(["--mode", unquote(mode), "--steps", "1", "--warmup", "0"])
 
-      # The chat step names its child; the brain's `describe` does not.
+      # The chat step names its run; the brain's `describe` names no step
+      # and is not timed.
       step =
         for event <- StepBench.span_events() do
           assert_receive {:span, ^event, measurements, %{execution_id: id} = metadata}
@@ -77,9 +79,9 @@ defmodule Opus.StepSpansTest do
                  function: @chat
                } = metadata
 
+        # A turn's run is its own root.
         assert "exec_" <> _ = execution_id
-        assert "exec_" <> _ = root_execution_id
-        refute execution_id == root_execution_id
+        assert execution_id == root_execution_id
 
         # The request, the streamed text, the answer and the key never ride.
         for payload <- ["bench_fetch", "one-byte", "The stub", "answers", "sk-step-stub"],
