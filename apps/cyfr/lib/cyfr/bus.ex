@@ -374,7 +374,11 @@ defmodule Cyfr.Bus do
       match: {:prefix, "execution:events:"},
       template: "tenant:<athanor_id>:execution:events:<execution_id>",
       producers: ["Opus.Events"],
-      consumers: ["Emissary.Web.ExecutionEventsController", "Aqua.Loop.Stream"],
+      consumers: [
+        "Emissary.Web.ExecutionEventsController",
+        "Emissary.Web.TinctureDataController",
+        "Aqua.Loop.Stream"
+      ],
       reason:
         "one execution's stream: durable rows after commit, and deltas numbered for " <>
           "replay, kept only in the bounded replay buffer and never persisted"
@@ -528,11 +532,11 @@ defmodule Cyfr.Bus do
       match: {:prefix, "sanctum:frame_credentials:"},
       template: "sanctum:frame_credentials:<user_id>",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["Emissary.Web.FrameSocket"],
+      consumers: ["Emissary.Web.FrameSocket", "Emissary.Web.TinctureDataController"],
       reason:
         "the subject is the person whose frame it is: a frame's stream connection " <>
-          "ends its subscriptions at once when its frame credential " <>
-          "is suspended or revoked"
+          "ends its subscriptions, and a frame's invoke its run's events, at once " <>
+          "when its frame credential is suspended or revoked"
     },
     %{
       key: :shared_threads,

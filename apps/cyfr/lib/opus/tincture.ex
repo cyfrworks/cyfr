@@ -141,7 +141,11 @@ defmodule Opus.Tincture do
         # The tincture is the run's caller, nearer than the key or person
         # behind it: the run's context is the tincture's own, which names
         # no frame.
-        caller: {:tincture, %{publisher: tincture.publisher, name: tincture.name}}
+        caller: {:tincture, %{publisher: tincture.publisher, name: tincture.name}},
+        # A frame's invoke names its run: the endpoint minted the id and
+        # streams that run's events to the frame. Any other caller's
+        # context carries none, and the run takes an id of its own.
+        execution_id: ctx.execution_id
       )
 
     duration_ms =

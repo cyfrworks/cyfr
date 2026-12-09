@@ -188,6 +188,24 @@ defmodule Opus.TinctureTest do
       assert is_binary(execution_id)
     end
 
+    # A frame's invoke names its run before the gate dispatches it, so the
+    # endpoint streams that run's events alone.
+    test "a protected invoke whose context names its run records its root under that id",
+         %{ctx: ctx} do
+      node = tincture!(ctx, "tinc-named")
+      _owner = profile!(ctx, node, :owner)
+      worker!([%{"answer" => 42}])
+      ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
+      id = Prima.UUID7.execution_id()
+      named = %{ctx | execution_id: id}
+
+      assert {:ok, %{"answer" => 42}} =
+               Opus.Tincture.invoke(named, args("tinc-named", :protected), :protected)
+
+      assert [%{execution_id: ^id}] = ScriptedWorker.calls()
+      assert %{id: ^id} = Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), id)
+    end
+
     test "a public profile never roots the protected route", %{ctx: ctx} do
       node = tincture!(ctx, "tinc-pub-only")
       _public = profile!(ctx, node, :public)

@@ -182,6 +182,36 @@
     }
     return invalid;
   }
+  function answerLines(kind) {
+    let rest = "";
+    let answered = false;
+    const invalid = { answer: { ok: false, invalid: true } };
+    const take = (line) => {
+      if (answered) return invalid;
+      let object;
+      try {
+        object = JSON.parse(line);
+      } catch (_error) {
+        return invalid;
+      }
+      if (!isObject(object)) return invalid;
+      if (!Object.prototype.hasOwnProperty.call(object, "ok")) return { event: object };
+      answered = true;
+      return { answer: decodeAnswer(kind, object) };
+    };
+    return {
+      read(text) {
+        const lines = (rest + text).split("\n");
+        rest = lines.pop();
+        return lines.map(take);
+      },
+      end() {
+        const line = rest;
+        rest = "";
+        return line === "" ? [] : [take(line)];
+      }
+    };
+  }
   var SOCKET_PATH = "/_f/v1/socket";
   var CLOSE_CODES = Object.freeze({ unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1e3, closing: 1001 });
   var FINAL_CLOSE_CODES = Object.freeze([CLOSE_CODES.unreadable, CLOSE_CODES.too_big, CLOSE_CODES.replaced]);
@@ -623,7 +653,7 @@
         });
       });
     }
-    async function call(requestKind, fields) {
+    async function call(requestKind, fields, onEvent = null) {
       const who = await identity();
       const headers = { "content-type": "application/json" };
       if (who.credential) headers[BEARER_HEADER] = bearer(who.credential);
@@ -640,15 +670,38 @@
       } catch (_error) {
         throw unreachable();
       }
-      let body;
+      const lines = answerLines(requestKind);
+      let decoded = null;
+      const hear2 = (items) => {
+        for (const item of items) {
+          if (decoded !== null) return;
+          if (!item.event) decoded = item.answer;
+          else if (onEvent) {
+            try {
+              onEvent(item.event);
+            } catch (_error) {
+            }
+          }
+        }
+      };
       try {
-        body = await response.json();
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        while (decoded === null) {
+          const { done, value } = await reader.read();
+          if (done) {
+            hear2([...lines.read(decoder.decode()), ...lines.end()]);
+            break;
+          }
+          hear2(lines.read(decoder.decode(value, { stream: true })));
+        }
+        if (decoded !== null) reader.cancel().catch(() => {
+        });
       } catch (_error) {
         throw unreadable();
       }
-      const decoded = decodeAnswer(requestKind, body);
-      if (decoded.ok) return decoded.value;
-      if (decoded.refusal) {
+      if (decoded == null ? void 0 : decoded.ok) return decoded.value;
+      if (decoded == null ? void 0 : decoded.refusal) {
         const { message, class: code, stage } = decoded.refusal;
         throw new CyfrError(message, code, stage);
       }
@@ -928,14 +981,23 @@
        * @param {string} fn - the function's canonical name, e.g. "api#forecast",
        *   or "model:chat/chat@1.0.0#chat" for a qualified interface's
        * @param {object} [args] - its arguments by name, in their JSON form
+       * @param {object} [options]
+       * @param {function} [options.onEvent] - called with each event of the run
+       *   the call starts, in order, as it happens, before the promise settles:
+       *   `{type, execution_id, sequence, durable, delta, timestamp, data, origin}`,
+       *   and `node`, the reagent, on an event it emitted; `sequence` is
+       *   `<durable>` for a durable event and `<durable>.<n>` for a delta
        * @returns {Promise<any>} the reagent's result, whatever its type says,
        *   an `err` case included; CYFR's own refusal rejects with a CyfrError
        */
-      invoke(ref, fn, args = {}) {
+      invoke(ref, fn, args = {}, options = {}) {
         if (!isReagentRef(ref)) return invalid("ref must be a reagent's reference");
         if (!isFunctionName(fn)) return invalid("function must be a function's canonical name");
         if (!isPlainObject(args)) return invalid("args must be an object");
-        return call("invoke", { ref, function: fn, args });
+        if (!isPlainObject(options)) return invalid("options must be an object");
+        const { onEvent = null } = options;
+        if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function");
+        return call("invoke", { ref, function: fn, args }, onEvent);
       },
       /**
        * Run a system action the tincture declares.

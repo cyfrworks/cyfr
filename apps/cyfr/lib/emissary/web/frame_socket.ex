@@ -371,18 +371,26 @@ defmodule Emissary.Web.FrameSocket do
   def handle_info({__MODULE__, :closing}, state),
     do: {:stop, :normal, {TinctureWire.close_code(:closing), "closing"}, state}
 
-  def handle_info(message, %{caller: %{ctx: ctx}} = state)
-      when is_struct(message, Session) or is_struct(message, CallerInvalidated) or
-             is_struct(message, AthanorArchived) or is_struct(message, FrameCredential) do
-    if state.subs != %{} and about?(message, ctx) do
+  # Its own frame credential suspended or revoked, and its person's
+  # standing: news about this frame establishes it again.
+  def handle_info(%FrameCredential{} = news, %{caller: %{ctx: _}} = state),
+    do: heard(news, state)
+
+  def handle_info(news, %{caller: %{ctx: _}} = state)
+      when is_struct(news, Session) or is_struct(news, CallerInvalidated) or
+             is_struct(news, AthanorArchived),
+      do: heard(news, state)
+
+  def handle_info(_message, state), do: {:ok, state}
+
+  defp heard(news, %{caller: %{ctx: ctx}} = state) do
+    if state.subs != %{} and FrameAdmission.about?(news, ctx) do
       {frames, state} = revalidate(state)
       push(frames, idle_if_empty(state))
     else
       {:ok, state}
     end
   end
-
-  def handle_info(_message, state), do: {:ok, state}
 
   # Every forwarder monitors the connection and ends with it, and its
   # registration under the frame goes with the process.
@@ -1047,17 +1055,6 @@ defmodule Emissary.Web.FrameSocket do
       0 -> :ok
     end
   end
-
-  # Which standing announcements are about this frame: each holder filters
-  # for its own, and anything else is ignored.
-  defp about?(%Session{kind: kind, user_id: user_id}, ctx),
-    do: kind != :created and user_id == ctx.user_id
-
-  defp about?(%AthanorArchived{athanor_id: athanor_id}, ctx), do: athanor_id == ctx.athanor_id
-  defp about?(%CallerInvalidated{}, _ctx), do: true
-
-  defp about?(%FrameCredential{id: id}, %Context{frame: %{id: frame_credential}}),
-    do: id == frame_credential
 
   # The payload's sequence number, where its topic carries one: an
   # execution event's `sequence` (`Cyfr.Bus.ExecutionEvent`), the text of a

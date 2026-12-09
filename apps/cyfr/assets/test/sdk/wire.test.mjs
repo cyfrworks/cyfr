@@ -20,6 +20,7 @@ import {
   CANVAS_VERBS,
   VERSION,
   SUBJECT_KINDS,
+  answerLines,
   bearer,
   dataPath,
   decodeAnswer,
@@ -75,6 +76,28 @@ describe("the wire agrees with the fixture", () => {
     for (const {kind, body} of fixture.answers) {
       assert.deepEqual(decodeAnswer(kind, body), {ok: true, value: body.result}, kind)
     }
+  })
+
+  test("every stream reads back as its events and its answer, however its text arrives", () => {
+    for (const {why, kind, body, events, answer} of fixture.streams) {
+      for (let at = 0; at <= body.length; at++) {
+        const lines = answerLines(kind)
+        const items = [...lines.read(body.slice(0, at)), ...lines.read(body.slice(at)), ...lines.end()]
+        assert.deepEqual(items, [...events.map((event) => ({event})), {answer: decodeAnswer(kind, answer)}], why)
+      }
+    }
+
+    // One answer object reads as a stream of its one line.
+    for (const {kind, body} of fixture.answers) {
+      const lines = answerLines(kind)
+      assert.deepEqual([...lines.read(JSON.stringify(body)), ...lines.end()], [{answer: {ok: true, value: body.result}}])
+    }
+
+    // A line that is no object, an empty one, or one after the answer is no answer of the wire's.
+    const [{kind, body}] = fixture.streams
+    const invalid = {answer: {ok: false, invalid: true}}
+    for (const bad of ["[]\n", "\n", "not json\n"]) assert.deepEqual(answerLines(kind).read(bad), [invalid], bad)
+    assert.deepEqual(answerLines(kind).read(body + body).at(-1), invalid)
   })
 
   test("the refusal reads back as its projection, never its reason", () => {
