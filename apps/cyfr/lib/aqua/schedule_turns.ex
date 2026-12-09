@@ -28,8 +28,8 @@ defmodule Aqua.ScheduleTurns do
   reads the
   occurrences of Aqua lines the open activation holds still `claimed`
   (`Arca.CronSchedule.aqua_claims/2`): only the activation that holds a
-  claim starts its turn, so the root's admission, which starts the
-  occurrence only for the claiming activation (`Arca.Execution.admit/2`),
+  claim starts its turn, so the turn's start, which starts the
+  occurrence only for the claiming activation (`Arca.TurnStorage.start/3`),
   can succeed, and a claim an ended opening left waits for the
   scheduler's recovery. A claim the
   scheduler's recovery takes over is the taker's from then on, and its
@@ -47,8 +47,8 @@ defmodule Aqua.ScheduleTurns do
   "`<maker>` set this schedule:" (`Opus.schedule_fire_text/2`, the
   wording the schedule tool bounds at every write), so the soul hands that member
   the job again (`crew.ask`); the name is a label and the line does not say it. The turn carries the schedule and the
-  occurrence, and its root's admission starts the occurrence
-  (`Opus.TurnRoot`).
+  occurrence, and its start records the fire's decision and starts the
+  occurrence (`Aqua.Loop`).
 
   ## Which thread
 
@@ -58,7 +58,7 @@ defmodule Aqua.ScheduleTurns do
   occurrence ends failed saying so. One that names none joins a daily
   thread, as below.
 
-  A claim is sent again at every drain until its turn's root starts the
+  A claim is sent again at every drain until its turn starts the
   occurrence, and an acceptance is found again only in the thread it is
   looked up in. So before today's thread is chosen, the claim's client id
   is looked up in every daily thread of the athanor
@@ -80,7 +80,7 @@ defmodule Aqua.ScheduleTurns do
 
   A turn's end ends its occurrence through the scheduler's one ending
   (`Opus.end_schedule_turn/4`, called from `Aqua.Tape.finish/4`),
-  as the turn's root row says. A pause or a delete of the schedule ends
+  as the turn's row says. A pause or a delete of the schedule ends
   every claim of it not yet started itself, in its own transaction
   (`Arca.CronSchedule.update/4`, `soft_delete/2`), so no claim read here
   is of a stopped schedule, and a turn its line already opened is refused
@@ -285,7 +285,7 @@ defmodule Aqua.ScheduleTurns do
     end
   end
 
-  # A new turn waits for its root; a turn this occurrence opened before is
+  # A new turn waits for its start; a turn this occurrence opened before is
   # either still to start or has ended without starting the occurrence,
   # since a turn that started it ended it on its own end.
   defp sent(_instance, {:ok, %{replayed: false}}, _ctx, _thread_id, _claim), do: :sent

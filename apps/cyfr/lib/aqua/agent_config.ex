@@ -6,12 +6,12 @@ defmodule Aqua.AgentConfig do
 
   @moduledoc """
   The soul's and the crew's definitions as a turn reads them. A crew
-  member's `"tools"` are the soul's (`Compendium.AquaAgent.under_soul/2`);
+  member's `"tools"` are the soul's (`Aqua.Files.Agent.under_soul/2`);
   the brain each names is resolved by `Aqua.Models.release/2`.
 
-  `roster/1` reads the athanor's `aqua/` tree in-process through the
-  `Compendium` facade — the same files the `aqua` tool serves, without the
-  tool's round trip — and answers string-keyed maps in the tool's own
+  `roster/1` reads the athanor's `aqua/` tree in-process
+  (`Aqua.Files.Agent`) — the same files the `aqua` tool serves, without
+  the tool's round trip — and answers string-keyed maps in the tool's own
   projection. Every write goes through the `aqua` tool.
   """
 
@@ -28,19 +28,18 @@ defmodule Aqua.AgentConfig do
   `list` with `detail` answers (`"name"`, `"title"`, `"description"`,
   `"avoid"`, `"type"`, `"tools"`, `"brain_ref"`,
   `"program"`, `"model"`, `"options"`, and the soul's `"holder"`, who it
-  runs on, `Compendium.AquaAgent.seated/2`); the soul's prompt, which no
+  runs on, `Aqua.Files.Agent.seated/2`); the soul's prompt, which no
   reader of the roster needs, is not in it.
 
   Fails as it reads: a tree that cannot be listed is
   `{:error, {:unavailable, _}}`, never an empty roster a turn would
   quietly run without a crew. A single file that fails to parse is skipped
   and logged — one broken crew member must not take the soul down
-  (`Compendium.agents/1`).
+  (`Aqua.Files.Agent.list/1`).
 
   The read is also where an athanor gets its bundle on first need
   (`Sanctum.Provisioning.start_provisioning/1`): an athanor whose fill has
-  not completed is filled the first time something reads it, and a turn
-  roots an authority in that bundle right after this read. The `aqua`
+  not completed is filled the first time something reads it. The `aqua`
   tool hooks its own reads the same way for callers outside the harness.
   """
   @spec roster(Context.t()) :: {:ok, [map()]} | {:error, {:unavailable, String.t()}}
@@ -59,7 +58,7 @@ defmodule Aqua.AgentConfig do
   def roster_and_soul(%Context{} = ctx) do
     Sanctum.Provisioning.start_provisioning(ctx)
 
-    case Compendium.agents(ctx) do
+    case Aqua.Files.Agent.list(ctx) do
       {:ok, agents, errors} ->
         Enum.each(errors, fn {name, reason} ->
           Logger.warning(
@@ -89,7 +88,7 @@ defmodule Aqua.AgentConfig do
       "title" => agent.title,
       "description" => agent.description,
       "avoid" => agent.avoid,
-      "type" => Compendium.agent_type_of(agent),
+      "type" => Aqua.Files.Agent.type_of(agent),
       "tools" => agent.tools,
       "brain_ref" => agent.brain_ref,
       "program" => agent.program,

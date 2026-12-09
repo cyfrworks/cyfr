@@ -4,7 +4,7 @@
 defmodule Aqua.Offered do
   @moduledoc """
   The tools a turn offers: the soul's `tools` list
-  (`Compendium.AquaAgent`), which every crew member is offered too, made
+  (`Aqua.Files.Agent`), which every crew member is offered too, made
   exact against the catalog and the person's browser setting. Each call
   of it is decided as it runs (`Aqua.Loop.Policy`).
 

@@ -27,13 +27,12 @@ defmodule Aqua.Harness.Api do
   no time limit of its own. A brain's `declined` is its result, the
   model's refusal, read here and never CYFR's error; a retryable one is
   asked again after a pause. A model step the rows
-  refuse while the turn's root is let go around a launch is asked again
-  once the rows move. Every end is a reason (`Prima.Refusal`), never a
-  sentence; the engine writes it.
+  refuse while the turn does not run is asked again once the rows move.
+  Every end is a reason (`Prima.Refusal`), never a sentence; the engine
+  writes it.
 
-  Its call runs as a child of the turn's root, so a launch, which lets the
-  root go, waits while it runs: the rows refuse the launch's pause
-  (`Arca.TurnStorage.pause/3`). A newer post supersedes the
+  Its call runs as a root of its own under the brain's grant the turn
+  pinned, naming the turn and its step. A newer post supersedes the
   calls not yet started (`supersedes?`). A Stop while the call runs stops
   its worker, cancels its child, joins what the child read and closes the
   step as stopped (`stop/1`).
@@ -43,7 +42,6 @@ defmodule Aqua.Harness.Api do
 
   require Logger
 
-  alias Aqua.Loop.Binding
   alias Aqua.Loop.Binding.Call
   alias Aqua.Loop.{Planner, Policy, Request, Turn}
   alias Aqua.{Reader, Tape}
@@ -256,8 +254,8 @@ defmodule Aqua.Harness.Api do
     end
   end
 
-  # A round that did not reach its model's call. The turn's root is let go
-  # around a launch: the round is asked again once the rows move.
+  # A round that did not reach its model's call. A turn that does not run
+  # refuses its step: the round is asked again once the rows move.
   defp unopened(state, :illegal_transition), do: state
   defp unopened(state, :step_cap), do: refused(state, harness_reason(state, :step_cap))
   defp unopened(state, :superseded), do: lost(state, :ended)
@@ -604,8 +602,9 @@ defmodule Aqua.Harness.Api do
   defp offers_search?(spec),
     do: Request.offers_search?(spec.offered, spec.authority, spec.capabilities)
 
-  # The brain runs as a child of the root, started host-side in a worker,
-  # under the brain's own grant the turn pinned (`Aqua.Loop.Turn`): the
+  # The brain runs as a root of its own, started host-side in a worker,
+  # under the brain's own profile and consent the turn pinned
+  # (`Aqua.Loop.Turn`), naming the turn and its step: the
   # answer is the chat's response, its `declined`, CYFR's error, or the
   # worker's death. The worker is waited for until the run ends, as every
   # worker is (`model_wait/3`). A chat step's text streams to the
@@ -635,16 +634,14 @@ defmodule Aqua.Harness.Api do
     stream = streamed && Aqua.Loop.Stream.open(guest, step.child_execution_id, streamed)
 
     run = fn ->
-      Opus.run_child(spec.brain_authority, spec.brain_ref, nil, call,
-        ctx: guest,
+      Opus.run_root(ctx(state), {:id, turn.brain_profile_id}, spec.brain_ref, call,
+        consent_id: turn.brain_consent_id,
+        turn_id: turn.id,
+        step: %{id: step.id, generation: step.generation},
         execution_id: step.child_execution_id,
-        step_id: step.id,
-        parent_execution_id: turn.root_execution_id,
-        root_execution_id: turn.root_execution_id,
-        declared_needs: [],
+        read_threads: Arca.ThreadStorage.threads_of(turn.read_threads),
         retention_class: "chat_step",
-        retained_input: retained_call,
-        charge: Binding.charge(step, turn)
+        retained_input: retained_call
       )
     end
 

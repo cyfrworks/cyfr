@@ -8,8 +8,7 @@ defmodule Aqua.Crew do
   reply row. A crew member is a file under `aqua/crew/` (every agent of
   the roster but the soul): who does a job, on a brain of its own, with
   what it is good at and what to avoid; how a job is done is a skill any
-  of them reads. Every member is offered the soul's tools on every job,
-  and runs under the crew's one grant, Aqua's (`Compendium.AgentSource`):
+  of them reads. Every member is offered the soul's tools on every job:
   a member differs from another in its brain, model and options, a
   program's access among them, never in what CYFR lets a call do.
 
@@ -30,7 +29,7 @@ defmodule Aqua.Crew do
 
   `ask/2` is `crew.ask {member, task, title?, options?}`, called
   by a turn of the soul in a room (the gate's lineage names the thread and
-  the turn's root): admitted by `Aqua.Runner.Admission.request/4`, it
+  the turn): admitted by `Aqua.Runner.Admission.request/4`, it
   writes the request row (`sent_by` the soul, `addressee` the member,
   `pending`) and its `crew_request` outbox record in one transaction and
   answers the request's id. The job's `title`, when one is given, is kept
@@ -211,7 +210,7 @@ defmodule Aqua.Crew do
 
   @doc """
   `crew.ask`: ask `args["member"]` to do `args["task"]` from the turn the
-  lineage names (`args["thread_id"]`, `args["root_execution_id"]`), with
+  lineage names (`args["thread_id"]`, `args["turn_id"]`), with
   `args["title"]` (what a canvas shows for the job: trimmed, 1 to
   `title_max/0` code points of plain text on one line, and none when
   absent or blank), `args["card"]` (the key of a card of the turn's
@@ -642,10 +641,10 @@ defmodule Aqua.Crew do
 
   @doc """
   The scrolls a job hands over, as the row that hands it keeps them: each
-  of `names` read by name under the caller's actor (`Compendium.skill/2`),
-  its body as written and its other files' names, in the order named. A
+  of `names` read by name under the caller's actor
+  (`Aqua.Files.Packs.skill/2`), its body as written and its other files' names, in the order named. A
   name is given once, every scroll is one each harness carries
-  (`Compendium.Packs`), and the scrolls as a member reads them, each
+  (`Aqua.Files.Packs`), and the scrolls as a member reads them, each
   in its frame (`Aqua.Reader.scrolls/2`), hold no more bytes than one
   scroll's bound, so a job's post fits one line of the brain wire. A name
   this athanor has no scroll of, another athanor's included, refuses the
@@ -679,7 +678,7 @@ defmodule Aqua.Crew do
   defp read_scrolls(ctx, names, operation) do
     names
     |> Enum.reduce_while({:ok, []}, fn name, {:ok, kept} ->
-      case Compendium.skill(ctx, name) do
+      case Aqua.Files.Packs.skill(ctx, name) do
         {:ok, %{carried: true} = scroll} ->
           {:cont, {:ok, [scroll | kept]}}
 
@@ -721,7 +720,7 @@ defmodule Aqua.Crew do
     carried = %{"scrolls" => scrolls, "card_as_read" => card_as_read}
     bytes = byte_size(Aqua.Reader.carried(carried, Aqua.Reader.token(instance)))
 
-    %{bytes: most} = Compendium.skill_bound()
+    most = Aqua.Files.Packs.max_bytes()
     named = if card_as_read, do: "the card and the scrolls", else: "the scrolls"
 
     if bytes <= most,

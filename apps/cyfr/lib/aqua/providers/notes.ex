@@ -20,11 +20,11 @@ defmodule Aqua.Providers.Notes do
   changed since is refused, so a turn never writes over what it did not
   read. Whether a write comes from a turn is read from the lineage the
   gate stamped: a `pin` in a chain, and a `keep` whose lineage
-  names the turn's thread, writes only while the turn the lineage names
+  names a turn, writes only while the turn the lineage names
   holds its fence, asked again where the write commits; a turn that ended,
   was superseded or is not found writes nothing. Only the person's own
   call at the door, and a `keep` from a reagent's chain, which names no
-  thread, write with no turn. The consent class keeps its surface half
+  turn, write with no turn. The consent class keeps its surface half
   there — only a `:session` chain gets through — so the same
   reagent started by a key or a schedule is refused exactly as at the
   door.
@@ -36,11 +36,11 @@ defmodule Aqua.Providers.Notes do
 
   ## Provenance
 
-  A note kept in a chain names the execution and the thread it was kept
-  from, read from the host-stamped lineage, never from what the model
-  wrote. What a turn writes in a chain (a kept note or a page `pin`) is
-  kept by Aqua (`Prima.Author.agent/0`) and names the
-  thread it was written in. What a note holds outlives the thread it was
+  A note kept in a chain names the thread it was kept from and, from a
+  reagent's run, the run's root execution, read from the host-stamped
+  lineage, never from what the model wrote. What a turn writes in a
+  chain (a kept note or a page `pin`) is kept by Aqua
+  (`Prima.Author.agent/0`) and names the thread it was written in. What a note holds outlives the thread it was
   kept from, so reading a note never makes a turn one that read that
   thread. The person's own write of the pinned page, on the Aqua page, is
   theirs.
@@ -263,7 +263,7 @@ defmodule Aqua.Providers.Notes do
   defp dispatch(ctx, %{"action" => "list"} = args), do: Notes.list(ctx, page(args))
 
   defp dispatch(ctx, %{"action" => "read", "name" => name} = args) when is_binary(name),
-    do: Notes.read(ctx, name, root_execution_id: args["root_execution_id"])
+    do: Notes.read(ctx, name, run: run(args))
 
   defp dispatch(ctx, %{"action" => "search", "query" => query} = args) when is_binary(query) do
     with {:ok, %{notes: matches} = page} <- Notes.search(ctx, query, page(args)) do
@@ -272,6 +272,12 @@ defmodule Aqua.Providers.Notes do
   end
 
   defp page(args), do: [limit: args["limit"], after: args["after"]]
+
+  # The run a chain's read is made in, as the gate's lineage names it: a
+  # turn by its id, a reagent's run by its root execution.
+  defp run(%{"turn_id" => turn_id}) when is_binary(turn_id), do: {:turn, turn_id}
+  defp run(%{"root_execution_id" => root}) when is_binary(root) and root != "", do: root
+  defp run(_args), do: nil
 
   # A turn's pin names the revision it read.
   defp revision_read(%{"revision" => revision}) when is_integer(revision) and revision >= 0,
@@ -296,10 +302,10 @@ defmodule Aqua.Providers.Notes do
     end
   end
 
-  # A keep's: a turn's chain, which the gate stamps with the turn's thread
+  # A keep's: a turn's chain, whose lineage the gate stamps with the turn
   # (`Aqua.Loop.Binding`), as a pin's; a reagent's chain, whose lineage
-  # names no thread, keeps with no turn's hold.
-  defp keep_hold(ctx, %{"thread_id" => thread_id} = args) when is_binary(thread_id),
+  # names no turn, keeps with no turn's hold.
+  defp keep_hold(ctx, %{"turn_id" => turn_id} = args) when is_binary(turn_id),
     do: turn_hold(ctx, args)
 
   defp keep_hold(_ctx, _args), do: {:ok, nil}
@@ -316,19 +322,16 @@ defmodule Aqua.Providers.Notes do
   defp written_in_turn(answered), do: answered
 
   # Where a note was kept from. In a chain the registry stamps the
-  # execution and the thread onto the call as host-only keys
-  # (the gate's lineage), and those are the only
+  # thread, and a reagent run's root execution, onto the call as host-only
+  # keys (the gate's lineage), and those are the only
   # provenance read there — a value the model put under `thread` or
   # `execution` is ignored, never recorded. At the door a person says what
   # they choose to.
   # What a turn writes — a kept note or the pinned page — is kept by Aqua; a note a reagent's chain keeps,
-  # whose lineage names no thread, by the person it runs for.
+  # whose lineage names no turn, by the person it runs for.
   defp provenance(args, %Context{plane: :guest}) do
-    [
-      thread: args["thread_id"],
-      execution: args["root_execution_id"] || args["parent_execution_id"]
-    ] ++
-      if(args["action"] == "pin" or is_binary(args["thread_id"]),
+    [thread: args["thread_id"], execution: args["root_execution_id"]] ++
+      if(args["action"] == "pin" or is_binary(args["turn_id"]),
         do: [kept_by: Prima.Author.agent()],
         else: []
       )

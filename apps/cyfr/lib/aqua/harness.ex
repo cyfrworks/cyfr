@@ -31,9 +31,7 @@ defmodule Aqua.Harness do
   athanor's packs as its own skills says so (`loader?`,
   `Opus.loads_packs?/1`). They belong to the
   harness the turn pins, so they are known before `open/1` (`facts/1`), and
-  the engine reads no fact it was not given. A launch waits while any call
-  of the turn whose run is a child of its root runs, which the rows decide
-  (`Arca.TurnStorage.pause/3`).
+  the engine reads no fact it was not given.
 
   `moved/1` says only that the turn's rows moved, once for each time the
   loop is woken: what the harness is owed, a closed ask's result before a

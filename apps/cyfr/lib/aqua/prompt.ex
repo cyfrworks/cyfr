@@ -26,8 +26,9 @@ defmodule Aqua.Prompt do
     * `search?` — whether the agent's requests offer its provider's own
       search (`Aqua.Loop.Request.offers_search?/3`), the one fact of a
       brain CYFR's part says only where it is true.
-    * `authority` — what the consent edge grants. The only source for what
-      the prompt may claim the agent can reach.
+    * `authority` — the turn's authority (`Prima.Authority.turn/3`), what
+      the soul's list names. The only source for what the prompt may claim
+      the agent can reach.
     * `crew` — the crew index (`Aqua.Crew.index/2`): the members the
       soul may hand a job to with `crew.ask`, by name, brain, what each
       is good at and what to avoid; none for a crew member's own turn.
@@ -569,7 +570,7 @@ defmodule Aqua.Prompt do
 
   # The agent's offered set, a crew member's the soul's (`Aqua.Offered`),
   # which says whether it reaches files: the files reagent holds its own
-  # grant of `data/`, so the agent's own grant does not say it. The browser
+  # grant of `data/`, so the turn's authority does not say it. The browser
   # setting has no bearing on files, so it is read as offering nothing of
   # the browser.
   defp offered(%{"tools" => tools}) when is_list(tools),
@@ -633,15 +634,15 @@ defmodule Aqua.Prompt do
   # The athanor's scrolls — procedures kept as Agent Skills — as an index
   # of name and line, read on demand with `aqua.skill_get`, the scrolls no
   # harness carries, and those their authors kept from the model, left out
-  # (`Compendium.Packs`). The same
+  # (`Aqua.Files.Packs`). The same
   # in-process read the `aqua` tool's `skill_list` makes
-  # (`Compendium.skills_index/2`), so the two cannot list different
+  # (`Aqua.Files.Packs.index/2`), so the two cannot list different
   # sets. Sorted by name and free of anything that changes between turns;
   # an athanor with no scrolls gets no section rather than an empty one,
   # and one whose scrolls cannot be listed gets none — said in the log,
   # never silently.
   defp scrolls(ctx) do
-    case Compendium.skills_index(ctx, Compendium.skills_index_limit()) do
+    case Aqua.Files.Packs.index(ctx, Aqua.Files.Packs.index_limit()) do
       {:ok, %{entries: [_ | _] = skills, more: more}} ->
         [
           "\n\n---\n\n## Scrolls\n\nProcedures this athanor keeps, each named by its pack " <>
@@ -678,7 +679,7 @@ defmodule Aqua.Prompt do
   # them. A turn started any other way is not told to read what it cannot.
   @read_rule " Read a filed note with `notes.read` before answering from your memory of it."
 
-  # The athanor's rules file (`Compendium.aqua_rules_file/0`), which the
+  # The athanor's rules file (`Aqua.Files.Path.rules_file/0`), which the
   # person keeps in Files, carried whole up to its bound in every brain's
   # instructions: a missing or empty file adds nothing. The bound counts
   # code points, never graphemes, which can be any size: the section is at
@@ -687,7 +688,7 @@ defmodule Aqua.Prompt do
   @rules_bound 20_000
 
   defp rules(ctx) do
-    case Arca.get(Context.actor(ctx), Compendium.aqua_rules_file()) do
+    case Arca.get(Context.actor(ctx), Aqua.Files.Path.rules_file()) do
       {:ok, bytes} ->
         rules_section(bytes)
 
