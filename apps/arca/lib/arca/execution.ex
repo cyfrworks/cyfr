@@ -560,7 +560,8 @@ defmodule Arca.Execution do
             :kind,
             :schedule_id,
             :current_attempt,
-            :caller
+            :caller,
+            :turn_id
           ])
       )
 

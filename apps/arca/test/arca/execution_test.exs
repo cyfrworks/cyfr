@@ -33,7 +33,7 @@ defmodule Arca.ExecutionTest do
       assert changeset.valid?
     end
 
-    test "a reagent's run names the function it calls, canonically, and a turn or a tool call names none" do
+    test "a reagent's run names the function it calls, canonically, a tool call names none, and no row is a turn" do
       base = %{
         id: "exec_function_check",
         root_execution_id: "exec_function_check",
@@ -59,13 +59,14 @@ defmodule Arca.ExecutionTest do
         assert {"is not a canonical function name", _} = changeset.errors[:function]
       end
 
-      for kind <- ["turn", "tool_call"] do
-        assert Row.start_changeset(Map.put(base, :kind, kind)).valid?, kind
+      assert Row.start_changeset(Map.put(base, :kind, "tool_call")).valid?
 
-        changeset = Row.start_changeset(Map.merge(base, %{kind: kind, function: "api#run"}))
-        refute changeset.valid?, kind
-        assert {"is named only by a reagent's run", _} = changeset.errors[:function]
-      end
+      changeset = Row.start_changeset(Map.merge(base, %{kind: "tool_call", function: "api#run"}))
+      refute changeset.valid?
+      assert {"is named only by a reagent's run", _} = changeset.errors[:function]
+
+      # A turn is Aqua's, never an execution.
+      refute Row.start_changeset(Map.put(base, :kind, "turn")).valid?
     end
 
     test "keeps an absent caller absent and refuses a supplied one the codec refuses" do
