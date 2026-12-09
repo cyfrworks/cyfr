@@ -1060,26 +1060,17 @@ defmodule PrismWeb.AquaLive do
 
   # The sentence for a consent that leaves out part of what its source
   # asks for, named by its source: each of its own actions by the words it
-  # is declared with and what leaving it out does (an action is refused
-  # when called; the provider's Search is not asked of the model at all),
-  # each reagent it runs on by its name, and how to add them: the
-  # grant's sheet, opened again, opens them unticked and marked not in the
-  # grant.
+  # is declared with and that a call to it is refused, each reagent it
+  # runs on by its name, and how to add them: the grant's sheet, opened
+  # again, opens them unticked and marked not in the grant.
   defp consent_warning(%{ref: ref, state: :narrowed, gaps: gaps}) do
-    name = source_name(ref)
-    {search, actions} = Enum.split_with(gaps.actions, &(&1 == "native_search"))
-
-    clauses =
-      action_clause(actions) ++
-        if(search == [], do: [], else: ["Search, so #{name} does not use it"]) ++
-        part_clause(gaps.parts)
-
+    clauses = action_clause(gaps.actions) ++ part_clause(gaps.parts)
     {first, also} = {hd(clauses), tl(clauses)}
 
-    "Your grant for #{name} leaves out #{first}." <>
+    "Your grant for #{short_ref(ref)} leaves out #{first}." <>
       Enum.map_join(also, &" It also leaves out #{&1}.") <>
-      " To allow #{them(actions, search, gaps.parts)}, press Grant again and tick the " <>
-      "#{boxes(actions, search, gaps.parts)} marked not in your grant."
+      " To allow #{them(gaps.actions, gaps.parts)}, press Grant again and tick the " <>
+      "#{boxes(gaps.actions, gaps.parts)} marked not in your grant."
   end
 
   defp consent_warning(%{ref: ref, state: :stale}) do
@@ -1114,14 +1105,12 @@ defmodule PrismWeb.AquaLive do
 
   # One thing left out, or several; one box to tick, or several: a
   # reagent's part is folders and actions, more than one box.
-  defp them([_one], [], []), do: "it"
-  defp them([], [_search], []), do: "it"
-  defp them([], [], [_part]), do: "it"
-  defp them(_actions, _search, _parts), do: "them"
+  defp them([_one], []), do: "it"
+  defp them([], [_part]), do: "it"
+  defp them(_actions, _parts), do: "them"
 
-  defp boxes([_one], [], []), do: "box"
-  defp boxes([], [_search], []), do: "box"
-  defp boxes(_actions, _search, _parts), do: "boxes"
+  defp boxes([_one], []), do: "box"
+  defp boxes(_actions, _parts), do: "boxes"
 
   # An entry by its own name, the last of its ref's segments.
   defp part_name(ref) do
@@ -1129,11 +1118,6 @@ defmodule PrismWeb.AquaLive do
       [_type, name | _version] -> name |> String.split(".", parts: 2) |> List.last()
       _unread -> ref
     end
-  end
-
-  # Aqua by the name the page gives it; any other source by its own.
-  defp source_name(ref) do
-    if ref == Prima.AgentRef.soul_ref(), do: "Aqua", else: short_ref(ref)
   end
 
   defp action_words(name) do

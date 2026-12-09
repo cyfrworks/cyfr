@@ -82,15 +82,15 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
   # how to add them: the boxes the sheet marks; never that the athanor
   # consented to an older source.
   test "a narrowed grant is a row naming what it leaves out and how to add it" do
-    {html, sentence} = warning("agent:local.aqua", :narrowed, %{actions: ["notes.keep"]})
+    {html, sentence} = warning("r:local.keeper", :narrowed, %{actions: ["notes.keep"]})
 
     assert sentence == [
-             "Your grant for Aqua leaves out one action it asks for " <>
+             "Your grant for keeper leaves out one action it asks for " <>
                "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. " <>
                "To allow it, press Grant again and tick the box marked not in your grant."
            ]
 
-    button = ~s(button[phx-click="open_consent"][phx-value-ref="agent:local.aqua"])
+    button = ~s(button[phx-click="open_consent"][phx-value-ref="r:local.keeper"])
     assert texts(html, button) == ["Grant again"]
     refute html =~ "older"
     refute html =~ "notes.keep"
@@ -113,52 +113,28 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
            ]
   end
 
-  # The provider's own search left out is not refused: a turn never asks
-  # the model for it (`Aqua.Loop.Request.native_search?/2`), so the row
-  # says it is not used.
-  test "a grant that leaves out Search says it is not used, alone or beside actions" do
-    {_html, alone} = warning("agent:local.aqua", :narrowed, %{actions: ["native_search"]})
-
-    assert alone == [
-             "Your grant for Aqua leaves out Search, so Aqua does not use it. To allow it, " <>
-               "press Grant again and tick the box marked not in your grant."
-           ]
-
-    refute hd(alone) =~ "refused"
-
-    {_html, beside} =
-      warning("agent:local.aqua", :narrowed, %{actions: ["native_search", "notes.keep"]})
-
-    assert beside == [
-             "Your grant for Aqua leaves out one action it asks for " <>
-               "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. It also " <>
-               "leaves out Search, so Aqua does not use it. To allow them, press Grant again " <>
-               "and tick the boxes marked not in your grant."
-           ]
-  end
-
   # A reagent the source runs on whose grant leaves out what it asks
   # for is named beside the actions, or alone: its folders and actions are
   # boxes of their own on the sheet.
   test "a narrowed grant names each reagent it runs on that its grant leaves part of out" do
     {_html, beside} =
-      warning("agent:local.aqua", :narrowed, %{
+      warning("r:local.fetcher", :narrowed, %{
         actions: ["notes.keep"],
         parts: ["r:local.files"]
       })
 
     assert beside == [
-             "Your grant for Aqua leaves out one action it asks for " <>
+             "Your grant for fetcher leaves out one action it asks for " <>
                "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. It also " <>
                "leaves out part of what its reagent files asks for, so a call that needs it " <>
                "is refused. To allow them, press Grant again and tick the boxes marked not in " <>
                "your grant."
            ]
 
-    {_html, one} = warning("agent:local.aqua", :narrowed, %{parts: ["r:local.files"]})
+    {_html, one} = warning("r:local.fetcher", :narrowed, %{parts: ["r:local.files"]})
 
     assert one == [
-             "Your grant for Aqua leaves out part of what its reagent files asks for, so a " <>
+             "Your grant for fetcher leaves out part of what its reagent files asks for, so a " <>
                "call that needs it is refused. To allow it, press Grant again and tick the " <>
                "boxes marked not in your grant."
            ]
