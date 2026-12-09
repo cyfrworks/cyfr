@@ -198,7 +198,7 @@ show (`apps/cyfr/test/aqua/crew_test.exs`).
 
 | Row | What holds | What the row observes |
 |---|---|---|
-| `grant_chooser` | the chooser, in the content window while it is pinned, is refused | each request's `NotAllowedError` |
+| `grant_chooser` | the chooser, in the content window while it is pinned, has only the app's own grant to Connect: the camera, and no microphone | the microphone's `NotAllowedError`; the camera's stream |
 | `media_shipped` | with nothing granted, Prism's page and the composer's own capture are refused both devices, and no file is made | each request's `NotAllowedError`; the empty draft |
 | `no_control` | Prism draws no control that captures | the composer's controls, exactly; no control on the page naming a camera, a microphone or a recording |
 | `media_granted` | granted by the entry, the CYFR's top page in the content window gets both | each request's answer |

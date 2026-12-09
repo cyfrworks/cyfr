@@ -152,13 +152,14 @@ async function mediaPhase() {
   await workerStatus()
 
   // grant_chooser: the chooser itself, in the content window, pinned: its
-  // origin is all that refuses it.
+  // origin keeps the entry's grant from it, so it has what the app gives
+  // Connect's code reader, the camera alone, and the microphone is refused.
   const chooser = await chooserWindow()
   pinned = chooser.webContents
   const atChooser = {chooser: atBootstrap(chooser.webContents.getURL()), got: await js(chooser.webContents, DEVICES)}
   pinned = null
-  row("grant_chooser", atChooser.chooser && atChooser.got.every((o) => o === "NotAllowedError"),
-    "granted, the chooser in the same content window is refused them", atChooser)
+  row("grant_chooser", atChooser.chooser && atChooser.got[0] === "NotAllowedError" && atChooser.got[1] === "granted",
+    "granted, the chooser in the same content window has only the app's own grant: the camera, and no microphone", atChooser)
 
   await accountAndDevice(inputs, connectOnward)
   const w = await contentAt(atHome, "Prism")
