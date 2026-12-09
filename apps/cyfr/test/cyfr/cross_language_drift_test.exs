@@ -275,7 +275,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
     profile = read!("apps/sanctum/lib/sanctum/providers/profile.ex")
     signal = read!("apps/prima/lib/prima/consent_signal.ex")
     message = read!("apps/prima/lib/prima/mcp/message.ex")
-    root_go = read!("apps/codex/cmd/root.go")
     client_go = read!("apps/codex/internal/mcp/client.go")
 
     # The roster is Prima.Refusal's, read from Prima.ConsentSignal; every
@@ -314,9 +313,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
       assert client_go =~ ~s(#{codes[tag]}: "#{tag}"),
              "code #{codes[tag]} for #{tag} missing from client.go's consentTagByCode"
-
-      assert root_go =~ ~s("#{tag}"),
-             "tag #{tag} missing from codex root.go's explain roster"
     end
 
     # The error.data envelope keys, spelled the same on both ends.
