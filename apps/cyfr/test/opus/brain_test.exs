@@ -3274,9 +3274,9 @@ defmodule Opus.BrainTest do
         three_held!(fake, ctx, binding, thread)
 
       for turn <- [room_turn, read_turn], do: set_turn(turn, status: "completed")
-      # A running child turn carries its standing's stamp and ends only
-      # under it, which this deletion does not carry.
-      running!(ctx, crew_turn)
+      # A running child turn ends only under the stamp of the standing it
+      # was admitted at, and the store holds none for this one.
+      set_turn(crew_turn, status: "running", athanor_generation: nil)
 
       assert {:error, :missing_grant} = Aqua.Tape.delete_thread(ctx, thread.id)
 

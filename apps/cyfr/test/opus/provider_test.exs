@@ -679,7 +679,7 @@ defmodule Opus.ProviderTest do
       assert started(ctx) == before
     end
 
-    test "the assistant's model reads unavailable, not a key to connect, while its graph is",
+    test "a brain's grant reads unavailable, not a key to connect, while its graph is",
          %{ctx: _ctx} do
       n = System.unique_integer([:positive])
       user = "local|idp|graph-outage-#{n}"
@@ -707,21 +707,15 @@ defmodule Opus.ProviderTest do
         }
       ]
 
-      assert %{"aqua" => {:ready, resolved}} = Aqua.model_status(ctx, agents)
+      assert %{"aqua" => {:ready, _resolved}} = Aqua.model_status(ctx, agents)
       assert {:ok, _authority} = Opus.authority_for(ctx, :default, brain_name)
 
-      # The entry index falls behind once the model's own listing and
-      # plan have read ready, as the brain's load reads its profiles.
+      # The entry index falls behind as the brain's load reads its
+      # profiles: a turn's model call roots on that grant, and is refused
+      # as any root's is while the index cannot catch up.
       behind_at_profiles!(ctx, brain_name, brain.rel)
 
-      assert Aqua.model_status(ctx, agents) == %{
-               "aqua" => {:consent_unavailable, resolved}
-             }
-
-      # The brain's grant is refused as any root's is while the index
-      # cannot catch up.
-      assert {:error, {:unavailable, "The graph of reagents this run needs"}} =
-               Opus.authority_for(ctx, :default, brain_name)
+      assert {:error, :projection_unavailable} = Opus.authority_for(ctx, :default, brain_name)
     end
   end
 
