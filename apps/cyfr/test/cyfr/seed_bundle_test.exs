@@ -552,7 +552,7 @@ defmodule Cyfr.Test.SeedBundleTest do
         do: assert(call =~ ~r/\Arequest_setup\(entry_ref: "/, "#{path}: #{call}")
 
     # The soul is offered the entry tool, and the scrolls teach it.
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", texts["aqua.md"])
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", texts["aqua.md"])
 
     assert Enum.filter(soul.tools, &String.starts_with?(&1, "entry.")) ==
              ~w(entry.create entry.inspect entry.list entry.pull entry.search entry.setup_plan)

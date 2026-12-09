@@ -221,12 +221,12 @@ defmodule Arca.StaleMemberUnitRemovalTest do
          %{ctx: ctx, api: api, actor: actor} do
       slot = claimant!("aqua")
       name = "fence-member-#{System.unique_integer([:positive])}"
-      member = Compendium.AquaPath.crew_file(name)
+      member = Aqua.Files.Path.crew_file(name)
       assert :ok = Arca.put(actor, member, "# #{name}\n")
       :ok = take_over!(slot)
 
       args = %{"action" => "delete", "name" => name}
-      assert {:error, :not_owner} = Compendium.Providers.Aqua.handle(api, args)
+      assert {:error, :not_owner} = Aqua.Providers.Aqua.handle(api, args)
       assert_ownership_refusal(ctx, "aqua", args)
 
       assert Arca.get(actor, member) == {:ok, "# #{name}\n"}
@@ -236,7 +236,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
          %{ctx: ctx, actor: actor} do
       slot = claimant!("file")
       name = "fence-file-#{System.unique_integer([:positive])}"
-      member = Compendium.AquaPath.crew_file(name)
+      member = Aqua.Files.Path.crew_file(name)
       assert :ok = Arca.put(actor, member, "# #{name}\n")
       :ok = take_over!(slot)
 

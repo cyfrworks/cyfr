@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.AquaPathTest do
+defmodule Aqua.Files.PathTest do
   use ExUnit.Case, async: true
 
-  alias Compendium.AquaPath
+  alias Aqua.Files.Path, as: AquaPath
 
-  doctest Compendium.AquaPath
+  doctest Aqua.Files.Path
 
   test "the root names a tenant scope — the layout table and this module agree" do
     assert hd(AquaPath.root()) in Arca.Storage.tenant_roots()

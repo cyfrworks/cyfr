@@ -16,7 +16,7 @@ defmodule Sanctum.ProvisioningTest do
   alias Cyfr.Test.Fill
   alias Sanctum.Provisioning
   alias Sanctum.Tenancy.{Athanors, Users}
-  alias Sanctum.ProvisioningTest.ListingFails
+  alias Sanctum.ProvisioningTest.FactsFail
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
@@ -160,6 +160,34 @@ defmodule Sanctum.ProvisioningTest do
     # provisioning again is a no-op
     assert {:ok, %{provisioned_at: at}} = Provisioning.provision(instance(), athanor, in_athanor)
     assert at == athanor.provisioned_at
+  end
+
+  # The fill is the Compendium's entries alone: an athanor whose shipped
+  # Aqua is not well-formed is filled, consented and ready all the same,
+  # so its reagents run, and Aqua is refused at its own seed.
+  test "an athanor whose Aqua does not seed is filled, consented and ready", %{
+    bundle_dir: bundle_dir
+  } do
+    write_bundle!(bundle_dir)
+    seed_dir = Path.dirname(bundle_dir)
+    File.rm!(Path.join([seed_dir, "aqua", "aqua.md"]))
+
+    n = System.unique_integer([:positive])
+    ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|unseeded-#{n}"}
+    athanor = unfilled!(ctx.user_id, "Unseeded #{n}")
+    in_athanor = %{ctx | athanor_id: athanor.id}
+    actor = Arca.Test.Actor.in_athanor(athanor.id)
+
+    assert {:ok, %{provisioned_at: %DateTime{}}} =
+             Filler.provision(instance(), athanor, in_athanor)
+
+    assert :ok = Provisioning.ready(in_athanor)
+    assert {:ok, [_profile]} = Arca.ProfileStorage.list_for_source(actor, "r:local.foo")
+    {:ok, row} = Athanors.get(instance(), athanor.id)
+    refute Athanors.provisioning_failure(row)
+
+    assert {:error, {:aqua_template, :template_missing}} = Aqua.Files.Seed.ensure(in_athanor)
+    assert {:ok, []} = Arca.AgentStorage.list(actor)
   end
 
   # An unfilled athanor of `user_id`'s own: the row naming its owner, as an
@@ -722,27 +750,25 @@ defmodule Sanctum.ProvisioningTest do
     end
   end
 
-  # A consent walk that cannot list the athanor's entries refuses
+  # A consent walk that cannot read the athanor's entry facts refuses
   # (`Sanctum.Consent.Bootstrap.run/2`), and each walk's caller says so: a
   # fill is recorded failed at bootstrap whichever walk refused, and an
   # install is refused. The athanor is then filled, or the entry
-  # installed, once the listing answers.
-  describe "a consent walk whose entry listing fails" do
+  # installed, once the facts answer.
+  describe "a consent walk whose entry facts cannot be read" do
     setup do
       start_supervised!(%{
-        id: ListingFails,
-        start:
-          {Agent, :start_link,
-           [fn -> %{walks: 0, fail_at: nil, away: false} end, [name: ListingFails]]}
+        id: FactsFail,
+        start: {Agent, :start_link, [fn -> %{walks: 0, fail_at: nil} end, [name: FactsFail]]}
       })
 
       real = Sanctum.Consent.Entries.impl!()
       on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
-      Sanctum.Consent.Entries.install!(ListingFails)
+      Sanctum.Consent.Entries.install!(FactsFail)
       :ok
     end
 
-    # A fill whose `fail_at`th walk could not list the entries: recorded
+    # A fill whose `fail_at`th walk could not read its facts: recorded
     # failed at bootstrap, not ready, with `minted_before` the reagent's
     # consent as the walks before it left it; the next fill makes it ready
     # with the consent minted.
@@ -752,16 +778,15 @@ defmodule Sanctum.ProvisioningTest do
       ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|listing-#{n}"}
       athanor = unfilled!(ctx.user_id, "Listing #{n}")
       in_athanor = %{ctx | athanor_id: athanor.id}
-      ListingFails.fail_at(fail_at)
+      FactsFail.fail_at(fail_at)
 
       {settled, _log} =
         with_log(fn ->
           Fill.settled!(athanor.id, fn -> Provisioning.start_provisioning(in_athanor) end)
         end)
 
-      ListingFails.back!()
       assert settled == {:ok, :failed}
-      assert ListingFails.walks() == fail_at
+      assert FactsFail.walks() == fail_at
       {:ok, failed} = Athanors.get(instance(), athanor.id)
       refute failed.provisioned_at
 
@@ -796,8 +821,8 @@ defmodule Sanctum.ProvisioningTest do
     end
 
     # A boot's sync is a heal: the athanor stays as it was and the boot goes
-    # on, and the log names the athanor whose walk could not list its
-    # entries.
+    # on, and the log names the athanor whose walk could not read its
+    # facts.
     test "in a boot's seed sync leaves the boot whole and names the athanor in the log",
          %{bundle_dir: bundle_dir} do
       write_bundle!(bundle_dir)
@@ -806,11 +831,10 @@ defmodule Sanctum.ProvisioningTest do
       athanor = unfilled!(ctx.user_id, "Sync #{n}")
       in_athanor = %{ctx | athanor_id: athanor.id}
       {:ok, filled} = Provisioning.provision(instance(), athanor, in_athanor)
-      ListingFails.fail_at(ListingFails.walks() + 1)
+      FactsFail.fail_at(FactsFail.walks() + 1)
 
       {synced, log} = with_log(fn -> Filler.sync_seeds(instance()) end)
 
-      ListingFails.back!()
       assert synced == :ok
 
       assert log =~
@@ -821,7 +845,7 @@ defmodule Sanctum.ProvisioningTest do
       assert provisioned_at == filled.provisioned_at
     end
 
-    test "in an install refuses it, and an install once the listing answers mints its consent",
+    test "in an install refuses it, and an install once the facts answer mints its consent",
          %{bundle_dir: bundle_dir} do
       write_bundle!(bundle_dir)
       n = System.unique_integer([:positive])
@@ -839,11 +863,10 @@ defmodule Sanctum.ProvisioningTest do
         Jason.encode!(%{"name" => "bar", "version" => "1.0.0", "caps" => %{}})
       )
 
-      ListingFails.fail_at(ListingFails.walks() + 1)
+      FactsFail.fail_at(FactsFail.walks() + 1)
 
       {refused, _log} = with_log(fn -> Filler.install_shipped(in_athanor, "r:local.bar") end)
 
-      ListingFails.back!()
       assert refused == {:error, {:entry_facts, :database_error}}
       actor = Arca.Test.Actor.in_athanor(athanor.id)
       assert {:ok, []} = Arca.ProfileStorage.list_for_source(actor, "r:local.bar")
@@ -1573,8 +1596,8 @@ defmodule Sanctum.ProvisioningTest do
       assert {:ok, %{provisioned_at: %DateTime{}}} = Filler.provision(instance(), row, in_athanor)
     end
 
-    # The four writes an attempt makes on the athanor's behalf — readiness,
-    # failure, consent, agent index — each get a case of their own, because
+    # The three writes an attempt makes on the athanor's behalf — readiness,
+    # failure, consent — each get a case of their own, because
     # each carries the claim's `(owner, fence)` by its own means and a
     # fence lost from one of them is not lost from the others.
 
@@ -1638,25 +1661,6 @@ defmodule Sanctum.ProvisioningTest do
                )
     end
 
-    test "publishes no agent index", %{bundle_dir: bundle_dir} do
-      write_bundle!(bundle_dir)
-      {athanor, in_athanor, actor} = stale_athanor!("staleidx")
-      overtaken_mid_fill!(athanor.id)
-
-      assert {:error, :provisioning_busy} = Filler.provision(instance(), athanor, in_athanor)
-      assert_received {:overtaken, stale, successor}
-
-      # The index rewrites the athanor's rows wholesale, so it is asked for
-      # the fence last thing before it runs.
-      assert {:error, :claim_lost} = Provisioning.holding(instance(), athanor.id, stale)
-      assert {:ok, []} = Arca.AgentStorage.list(Arca.Test.Actor.in_athanor(athanor.id))
-
-      # The next attempt's index lands: the tree the seed lays is the same one.
-      assert :ok = Provisioning.holding(instance(), athanor.id, successor)
-      next_attempt_fills!(athanor, in_athanor, actor, successor)
-      assert {:ok, [_ | _]} = Arca.AgentStorage.list(Arca.Test.Actor.in_athanor(athanor.id))
-    end
-
     test "records no failure over its successor's", %{bundle_dir: bundle_dir} do
       write_bundle!(bundle_dir)
       {athanor, in_athanor, actor} = stale_athanor!("stalefail")
@@ -1671,8 +1675,8 @@ defmodule Sanctum.ProvisioningTest do
         send(test, {:successor_failed, failed, Athanors.provisioning_failure(row)})
       end)
 
-      # The late attempt fails at its next step, its Aqua copy refused under
-      # the lost claim, and writes nothing over the successor's record.
+      # The late attempt fails at its next step, refused under the lost
+      # claim, and writes nothing over the successor's record.
       assert {:error, :provisioning_busy} = Filler.provision(instance(), athanor, in_athanor)
       assert_received {:overtaken, _stale, successor}
 
@@ -1912,7 +1916,6 @@ defmodule Sanctum.ProvisioningTest do
 
       _successor = successor_slot!(slot)
       assert {:ok, %{provisioned_at: %DateTime{}}} = Filler.provision(instance(), row, in_athanor)
-      assert {:ok, [_ | _]} = Arca.AgentStorage.list(actor)
       assert {:ok, [_profile]} = Arca.ProfileStorage.list_for_source(actor, "r:local.foo")
     end
 
@@ -1929,7 +1932,7 @@ defmodule Sanctum.ProvisioningTest do
       # attempt's: only the member's slot is gone.
       assert :ok = Provisioning.holding(instance(), athanor.id, claim)
 
-      assert {:error, :claim_lost} = Compendium.AgentIndex.sync(in_athanor, claim: claim)
+      assert {:error, :claim_lost} = Aqua.Files.Index.sync(in_athanor, claim: claim)
       assert {:ok, []} = Arca.AgentStorage.list(actor)
 
       assert {:ok, %{outcome: nil}} =
@@ -1944,7 +1947,7 @@ defmodule Sanctum.ProvisioningTest do
 
       _successor = successor_slot!(slot)
       {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "provision")
-      assert {:ok, _} = Compendium.AgentIndex.sync(in_athanor, claim: next)
+      assert {:ok, _} = Aqua.Files.Index.sync(in_athanor, claim: next)
       assert {:ok, [_ | _]} = Arca.AgentStorage.list(actor)
     end
 
@@ -2177,7 +2180,7 @@ defmodule Sanctum.ProvisioningTest do
     end
 
     # A step that raises stands in for any defect in a fill: the context
-    # is no context, which the agent index refuses by raising.
+    # is no context, which the consent walk refuses by raising.
     test "an attempt that raises is a failure on the row, for the verb and for a hook",
          %{bundle_dir: bundle_dir} do
       write_bundle!(bundle_dir)
@@ -2289,57 +2292,40 @@ defmodule Sanctum.ProvisioningTest do
   end
 end
 
-defmodule Sanctum.ProvisioningTest.ListingFails do
+defmodule Sanctum.ProvisioningTest.FactsFail do
   @moduledoc """
-  The entry-facts port of `Sanctum.ProvisioningTest`'s listing cases: the
-  Compendium's, except that the consent walk whose read of its agents is
-  the `fail_at`th takes the entries table away, so the walk's entry listing
-  right after it fails. Any other fact read puts the table back, so a walk
-  that goes on past a failed listing reads its facts as ever.
+  The entry-facts port of `Sanctum.ProvisioningTest`'s failing-walk cases:
+  the Compendium's, except that the consent walk whose read of the shipped
+  facts is the `fail_at`th finds them unreadable, as a database that cannot
+  answer leaves them. Every walk reads them once, after its entry listing.
   """
   @behaviour Sanctum.Consent.Entries
 
-  for {name, arity} <- Sanctum.Consent.Entries.behaviour_info(:callbacks), name != :agent_rows do
+  for {name, arity} <- Sanctum.Consent.Entries.behaviour_info(:callbacks),
+      name != :shipped_nodes do
     args = Macro.generate_arguments(arity, __MODULE__)
 
     @impl true
-    def unquote(name)(unquote_splicing(args)) do
-      back!()
-      Compendium.ConsentFacts.unquote(name)(unquote_splicing(args))
-    end
+    def unquote(name)(unquote_splicing(args)),
+      do: Compendium.ConsentFacts.unquote(name)(unquote_splicing(args))
   end
 
   @impl true
-  def agent_rows(ctx) do
-    if Process.whereis(__MODULE__) do
-      away? =
+  def shipped_nodes(ctx, rows) do
+    failing? =
+      Process.whereis(__MODULE__) &&
         Agent.get_and_update(__MODULE__, fn %{walks: walks, fail_at: fail_at} = state ->
-          {walks + 1 == fail_at, %{state | walks: walks + 1, away: walks + 1 == fail_at}}
+          {walks + 1 == fail_at, %{state | walks: walks + 1}}
         end)
 
-      if away?, do: ddl!("ALTER TABLE entries RENAME TO entries_unavailable")
-    end
-
-    Compendium.ConsentFacts.agent_rows(ctx)
+    if failing?,
+      do: {:error, :database_error},
+      else: Compendium.ConsentFacts.shipped_nodes(ctx, rows)
   end
 
-  @doc "Fail the listing of the `walk`th walk counted from the start."
+  @doc "Fail the facts of the `walk`th walk counted from the start."
   def fail_at(walk), do: Agent.update(__MODULE__, &%{&1 | fail_at: walk})
 
-  @doc "The consent walks that read their agents so far."
+  @doc "The consent walks that read their facts so far."
   def walks, do: Agent.get(__MODULE__, & &1.walks)
-
-  @doc "Put the entries table back, when it is away."
-  def back! do
-    if Process.whereis(__MODULE__) &&
-         Agent.get_and_update(__MODULE__, &{&1.away, %{&1 | away: false}}),
-       do: ddl!("ALTER TABLE entries_unavailable RENAME TO entries")
-
-    :ok
-  end
-
-  # The suite's CYFR, from whichever process reads the facts: a fill runs
-  # in a process of its own.
-  defp ddl!(sql),
-    do: Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn -> Arca.Repo.query!(sql) end)
 end

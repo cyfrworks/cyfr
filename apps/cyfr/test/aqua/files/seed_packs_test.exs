@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.SeedPacksTest do
+defmodule Aqua.Files.SeedPacksTest do
   @moduledoc """
   What the seed ships of scrolls: CYFR's own pack, `cyfr`, alone, its
   record a `cyfr` one, and scrolls alone, each one `SKILL.md` with nothing
@@ -12,7 +12,7 @@ defmodule Compendium.SeedPacksTest do
 
   use ExUnit.Case, async: true
 
-  alias Compendium.Packs
+  alias Aqua.Files.Packs
 
   @seed Path.expand("../../../../seed/aqua", __DIR__)
 
@@ -90,7 +90,7 @@ defmodule Compendium.SeedPacksTest do
     for name <- shipped_scrolls() do
       bytes = File.read!(Path.join(cyfr, "skills/#{name}/SKILL.md"))
       refute String.starts_with?(bytes, "#!")
-      assert {:ok, meta, _body} = Compendium.AquaAgent.parse_frontmatter(bytes)
+      assert {:ok, meta, _body} = Aqua.Files.Agent.parse_frontmatter(bytes)
       assert meta["name"] == name
     end
 

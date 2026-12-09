@@ -796,7 +796,6 @@ defmodule Compendium.Registry do
 
   defp latest(ctx, name, publisher, kind) do
     case latest_row(ctx, name, publisher, kind) do
-      {:ok, row} when kind == "agent" -> {:ok, row}
       {:ok, row} -> {:ok, decode_row_json_fields(row)}
       {:error, reason} -> {:error, reason}
     end
@@ -812,9 +811,6 @@ defmodule Compendium.Registry do
   semantically), with `inserted_at` as the tiebreak. Activation digests are
   computed from this pick, so it must be deterministic.
 
-  The kind `"agent"`, a grant source (`Prima.EntryRef.source_kinds/0`),
-  is answered by `Compendium.AgentSource`: never a registry row.
-
   Returns the undecoded row (as `Arca.EntryStorage` produced it);
   `get_latest/4` wraps it in the decoded document shape.
   """
@@ -822,18 +818,8 @@ defmodule Compendium.Registry do
           {:ok, map()} | {:error, :not_found | term()}
   def latest_row(%Context{} = ctx, name, publisher, kind)
       when is_binary(name) and is_binary(kind) do
-    if kind == "agent" do
-      # An agent is a source node projected from the athanor's aqua/ tree,
-      # never a registry row; its one version is the file as it stands. It
-      # exists only under the local publisher, so a lookup naming another
-      # publisher names nothing.
-      if EntryPath.local_publisher?(publisher),
-        do: Compendium.AgentSource.latest_row(ctx, name),
-        else: {:error, :not_found}
-    else
-      with :ok <- ProjectionReconciler.await(ctx, @root),
-           do: entry_latest_row(ctx, name, publisher, kind)
-    end
+    with :ok <- ProjectionReconciler.await(ctx, @root),
+         do: entry_latest_row(ctx, name, publisher, kind)
   end
 
   defp entry_latest_row(ctx, name, publisher, kind) do

@@ -56,7 +56,7 @@ defmodule Arca.Storage do
     the way it does for rows, with a context focused on it. Each scope has
     exactly one spelling module for its intra-root shapes:
     `entries/` → `Compendium.EntryPath`; `aqua/` →
-    `Compendium.AquaPath`; `threads/` →
+    `Aqua.Files.Path`; `threads/` →
     `Arca.ThreadStorage.blob_root/1` (the thread domain's one
     module owns both planes' spellings); `data/` — what reagents
     store — has none by design (the guest names its own paths inside it;
@@ -222,7 +222,7 @@ defmodule Arca.Storage do
   #   an entry's version directory).
   #   The unit shapes themselves are the domain's: each overlaid root
   #   has an `Arca.Storage.UnitLocator` in the registry the boot installs
-  #   (`Compendium.EntryPath`, `Compendium.AquaPath`), and
+  #   (`Compendium.EntryPath`, `Aqua.Files.Path`), and
   #   `locate/1` below is the one lookup. `nil` — no seed counterpart.
   #   A future overlaid root is one row here plus one locator module
   #   (and, if its media has validity rules, a provisioning seed-check).
@@ -506,7 +506,7 @@ defmodule Arca.Storage do
 
   @doc """
   The logical prefix of one seed root — `["seed", root]`, the one spelling
-  of the seed vocabulary (`Arca.Overlay`, `Compendium.AquaTemplate` and
+  of the seed vocabulary (`Arca.Overlay`, `Aqua.Files.Template` and
   `Sanctum.Provisioning`'s bundle-presence probe consume it). A root
   outside `seed_roots/0` raises (fail closed, like the rest of this
   module).

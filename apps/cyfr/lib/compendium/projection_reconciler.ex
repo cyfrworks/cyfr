@@ -3,11 +3,17 @@
 
 defmodule Compendium.ProjectionReconciler do
   @moduledoc """
-  Keeps the Compendium's projections of the seeded roots — the entry
-  registry of `entries/`, the agent index of `aqua/` — in
-  step with the units under them, and holds every facade read of them to
-  that: a read observes the rows the tree derives, or
-  `{:error, :projection_unavailable}`, never a silently stale index.
+  Keeps the projections of the seeded roots in step with the units under
+  them, and holds every read of them to that: a read observes the rows the
+  tree derives, or `{:error, :projection_unavailable}`, never a silently
+  stale index.
+
+  A projection is the Compendium's entry registry of `entries/`, named
+  by its root `"entries"`, or a module of another domain that implements
+  this module's behaviour: its `root/0` and the replacement of its rows
+  from a snapshot of that root (`project/3`). The Compendium names no
+  such module; its owner hands it in, to the barrier and to a process of
+  its own started with `projections:`.
 
   ## The contract it consumes
 
@@ -38,32 +44,34 @@ defmodule Compendium.ProjectionReconciler do
   ## Reconciliation
 
   `reconcile/3` takes a snapshot of the root (`Arca.StorageProjectionChanges.snapshot/3`),
-  derives the rows of the units it names from the tree, and replaces them
-  through the root's storage facade (`Arca.EntryStorage.replace_projection/3`,
-  `Arca.AgentStorage.replace_projection/4`), which acknowledges them in the
-  same transaction or refuses the whole replacement as a generation
-  conflict when anything under the root changed since the snapshot.
-  Three conflicts answer `{:error, :projection_unavailable}` and leave the
-  old rows and the pending changes for the next reader or the recovery.
-  After each acknowledged replacement this node's execution caches for
-  the athanor are swept, and a change touching `tinctures/` is announced
-  on the athanor's tinctures topic.
+  and the projection derives the rows of the units it names from the tree
+  and replaces them through the root's storage facade, which acknowledges
+  them in the same transaction or refuses the whole replacement as a
+  generation conflict when anything under the root changed since the
+  snapshot. Three conflicts answer `{:error, :projection_unavailable}` and
+  leave the old rows and the pending changes for the next reader or the
+  recovery.
 
   The entry registry is replaced unit by unit
-  (`Compendium.Registry.projection_plan/3`); the agent index is a whole
-  rewrite from the tree (`Compendium.AgentIndex.derive/1`), so a unit
-  pending under `aqua/` holds the whole rewrite back.
+  (`Compendium.Registry.projection_plan/3`, `Arca.EntryStorage.replace_projection/3`),
+  a unit still pending left as it is; after each acknowledged replacement
+  this node's execution caches for the athanor are swept, and a change
+  touching `tinctures/` is announced on the athanor's tinctures topic. A
+  projection module answers a snapshot it cannot replace as it stands
+  itself.
 
   ## The process
 
-  Started after `Compendium.ProvisioningSupervisor` with `enabled: true`, it attaches
+  Started after `Compendium.ProvisioningSupervisor` with `enabled: true`
+  for the entry registry, and by each projection module's owner for its
+  own (`projections:`), it attaches
   to the storage change notification (`Cyfr.Telemetry.Catalog.consumed_by(:projection)`),
   whose handler only sends to this process's registered name, and
-  reconciles the athanor a ready change names, in the CYFR the change
-  names (the event's `:instance`). For each open CYFR
+  reconciles the athanor a ready change of one of its roots names, in the
+  CYFR the change names (the event's `:instance`). For each open CYFR
   (`Cyfr.Instances.open_instances/0`) whose opening acts
   (`Arca.ControlPlane.owner/1` answers its activation) it recovers every
-  athanor a root is behind in once it has started (`handle_continue/2`,
+  athanor one of its roots is behind in once it has started (`handle_continue/2`,
   never `init/1`) and every `interval_ms`, so each opening is recovered
   within an interval of its start and none before its checks pass,
   settling first the changes whose writer is gone
@@ -78,7 +86,8 @@ defmodule Compendium.ProjectionReconciler do
   be right — a lost notification, a crashed or absent process costs the
   next reader a reconciliation.
 
-  `enabled`, `interval_ms` and `settle_after_ms` are fixed in a release.
+  `enabled`, `interval_ms` and `settle_after_ms` are fixed in a release,
+  and the same for every process of this module.
   `config :cyfr, Compendium.ProjectionReconciler` is read through
   `Prima.TestSeam.value/2`, so only a build that permits test seams takes other
   values.
@@ -94,7 +103,7 @@ defmodule Compendium.ProjectionReconciler do
   alias Cyfr.Instances.Gate
   alias Sanctum.Context
 
-  @roots ~w(entries aqua)
+  @entries "entries"
   @conflicts 3
   @reconciling {__MODULE__, :reconciling}
 
@@ -102,12 +111,26 @@ defmodule Compendium.ProjectionReconciler do
 
   @type root :: String.t()
 
+  @typedoc "The entry registry by its root, or a module implementing this behaviour."
+  @type projection :: String.t() | module()
+
+  @doc "The seeded root the projection follows."
+  @callback root() :: root()
+
+  @doc """
+  Derive the rows of the units `token` names (`Arca.StorageProjectionChanges.snapshot/3`)
+  and replace them through the root's storage facade under it. Runs
+  behind the barrier, so it reads the tree directly. `opts` are
+  `reconcile/3`'s.
+  """
+  @callback project(Context.t(), token :: map(), keyword()) :: {:ok, map()} | {:error, term()}
+
   # ---------------------------------------------------------------------------
   # The barrier
   # ---------------------------------------------------------------------------
 
   @doc """
-  Hold a read of `root`'s projection until it reflects every change of the
+  Hold a read of a projection until it reflects every change of its
   root: `:ok`, or `{:error, :projection_unavailable}` when a change cannot
   be made ready or three replacements conflicted. `{:error, :no_athanor}`
   for a context with no athanor, and the store's own error when it cannot
@@ -116,15 +139,15 @@ defmodule Compendium.ProjectionReconciler do
   Inside a reconciliation of this process the reconciliation is the
   barrier, and `:ok` is answered at once.
   """
-  @spec await(Context.t(), root()) ::
+  @spec await(Context.t(), projection()) ::
           :ok | {:error, :projection_unavailable | :no_athanor | term()}
-  def await(%Context{} = ctx, root) when root in @roots do
+  def await(%Context{} = ctx, projection) do
     if Process.get(@reconciling) do
       :ok
     else
-      case StorageProjectionRoots.epoch(Context.actor(ctx), root) do
+      case StorageProjectionRoots.epoch(Context.actor(ctx), root(projection)) do
         {:ok, %{epoch: epoch, acknowledged_epoch: epoch}} -> :ok
-        {:ok, _behind} -> reconciled(reconcile(ctx, root))
+        {:ok, _behind} -> reconciled(reconcile(ctx, projection))
         {:error, _} = error -> error
       end
     end
@@ -135,18 +158,18 @@ defmodule Compendium.ProjectionReconciler do
   defp reconciled({:error, _} = error), do: error
 
   @doc """
-  The epoch `root`'s projection has acknowledged, after the barrier: what
+  The epoch a projection has acknowledged, after the barrier: what
   a cache derived from the root records beside what it derived, and
   compares on its next read (`Prism.TinctureRegistry`). `await: false`
   reads it as it stands, for a process that must not reconcile.
   """
-  @spec acknowledged_epoch(Context.t(), root(), keyword()) ::
+  @spec acknowledged_epoch(Context.t(), projection(), keyword()) ::
           {:ok, non_neg_integer()} | {:error, term()}
-  def acknowledged_epoch(%Context{} = ctx, root, opts \\ []) when root in @roots do
-    if Keyword.get(opts, :await, true), do: _ = await(ctx, root)
+  def acknowledged_epoch(%Context{} = ctx, projection, opts \\ []) do
+    if Keyword.get(opts, :await, true), do: _ = await(ctx, projection)
 
     with {:ok, %{acknowledged_epoch: acknowledged}} <-
-           StorageProjectionRoots.epoch(Context.actor(ctx), root),
+           StorageProjectionRoots.epoch(Context.actor(ctx), root(projection)),
          do: {:ok, acknowledged}
   end
 
@@ -155,7 +178,7 @@ defmodule Compendium.ProjectionReconciler do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Reconcile `root`'s projection for the context's athanor: snapshot,
+  Reconcile a projection for the context's athanor: snapshot,
   derive, replace, acknowledge — again on a generation conflict, three
   conflicts at most, then `{:error, :projection_unavailable}`.
 
@@ -165,23 +188,22 @@ defmodule Compendium.ProjectionReconciler do
       of one unit, a scan of every unit).
     * `force:` — unit keys to write again even when their derivation is
       unchanged.
-    * `claim:` — a provisioning claim the agent index is rewritten under
-      (`Arca.AgentStorage.replace_projection/4`); `{:error, :claim_lost}`
-      is answered, never retried.
+    * `claim:` — a provisioning claim a projection module replaces its
+      rows under; `{:error, :claim_lost}` is answered, never retried.
     * `settle_after_ms:` — how old a pending change must be before it is
       given a repair attempt; the configured one by default.
 
-  Answers `%{complete: boolean}` merged with the root's result: the
-  registry's `outcomes` by unit key and the rows it `removed`, or the
-  agent index's `rows`. `complete: false` says a pending change was left
-  as it was.
+  Answers `%{complete: boolean}` merged with the projection's result: the
+  registry's `outcomes` by unit key and the rows it `removed`, or what a
+  projection module's `project/3` answers. `complete: false` says a
+  pending change was left as it was.
   """
-  @spec reconcile(Context.t(), root(), keyword()) :: {:ok, map()} | {:error, term()}
-  def reconcile(%Context{} = ctx, root, opts \\ []) when root in @roots and is_list(opts) do
+  @spec reconcile(Context.t(), projection(), keyword()) :: {:ok, map()} | {:error, term()}
+  def reconcile(%Context{} = ctx, projection, opts \\ []) when is_list(opts) do
     previous = Process.put(@reconciling, true)
 
     try do
-      attempt(ctx, root, opts, 0, false)
+      attempt(ctx, projection, opts, 0, false)
     after
       if previous, do: :ok, else: Process.delete(@reconciling)
     end
@@ -189,36 +211,34 @@ defmodule Compendium.ProjectionReconciler do
 
   # `repair_tried?` holds the one repair attempt to one per reconciliation,
   # across the retries of a conflict.
-  defp attempt(ctx, root, opts, conflicts, repair_tried?) do
+  # A pending change that stays pending is the projection's to answer:
+  # the registry replaces every unit that is ready and leaves that one, and
+  # the root, unacknowledged.
+  defp attempt(ctx, projection, opts, conflicts, repair_tried?) do
     actor = Context.actor(ctx)
+    root = root(projection)
 
     with {:ok, token} <-
            StorageProjectionChanges.snapshot(actor, root, units: Keyword.get(opts, :units, [])) do
       case Enum.reject(token.units, & &1.ready) do
         [] ->
-          replace(ctx, root, token, opts, conflicts, repair_tried?)
+          replace(ctx, projection, token, opts, conflicts, repair_tried?)
 
         stuck when not repair_tried? ->
           if repair(actor, root, stuck, opts) > 0,
-            do: attempt(ctx, root, opts, conflicts, true),
-            else: held_back(ctx, root, token, opts, conflicts)
+            do: attempt(ctx, projection, opts, conflicts, true),
+            else: replace(ctx, projection, token, opts, conflicts, true)
 
         _stuck ->
-          held_back(ctx, root, token, opts, conflicts)
+          replace(ctx, projection, token, opts, conflicts, true)
       end
     end
   end
 
-  # A pending change that stays pending: the agent index is one rewrite of
-  # the whole tree and waits for it; the registry replaces every unit that
-  # is ready and leaves that one, and the root, unacknowledged.
-  defp held_back(_ctx, "aqua", _token, _opts, _conflicts), do: {:error, :projection_unavailable}
+  defp replace(ctx, projection, token, opts, conflicts, repair_tried?) do
+    root = root(projection)
 
-  defp held_back(ctx, root, token, opts, conflicts),
-    do: replace(ctx, root, token, opts, conflicts, true)
-
-  defp replace(ctx, root, token, opts, conflicts, repair_tried?) do
-    case project(ctx, root, token, opts) do
+    case project(ctx, projection, token, opts) do
       {:ok, result} ->
         {:ok, Map.put(result, :complete, StorageProjectionChanges.complete?(token))}
 
@@ -231,7 +251,7 @@ defmodule Compendium.ProjectionReconciler do
         {:error, :projection_unavailable}
 
       {:error, :generation_conflict} ->
-        attempt(ctx, root, opts, conflicts + 1, repair_tried?)
+        attempt(ctx, projection, opts, conflicts + 1, repair_tried?)
 
       {:error, _} = error ->
         error
@@ -253,7 +273,7 @@ defmodule Compendium.ProjectionReconciler do
     end)
   end
 
-  defp project(ctx, "entries", token, opts) do
+  defp project(ctx, @entries, token, opts) do
     with {:ok, plan} <- Compendium.Registry.projection_plan(ctx, token, opts),
          {:ok, %{deleted: removed}} <-
            Arca.EntryStorage.replace_projection(Context.actor(ctx), token, %{
@@ -266,19 +286,11 @@ defmodule Compendium.ProjectionReconciler do
     end
   end
 
-  defp project(ctx, "aqua", token, opts) do
-    with {:ok, rows} <- Compendium.AgentIndex.derive(ctx),
-         {:ok, replaced} <-
-           Arca.AgentStorage.replace_projection(
-             Context.actor(ctx),
-             token,
-             rows,
-             Keyword.take(opts, [:claim])
-           ) do
-      Compendium.Registry.invalidate_executor_caches(ctx)
-      {:ok, %{rows: replaced}}
-    end
-  end
+  defp project(ctx, projection, token, opts) when is_atom(projection),
+    do: projection.project(ctx, token, opts)
+
+  defp root(@entries), do: @entries
+  defp root(projection) when is_atom(projection), do: projection.root()
 
   # A replacement that named a tincture's unit, or wrote or removed one's
   # row, is what the console's tincture cache follows.
@@ -320,7 +332,8 @@ defmodule Compendium.ProjectionReconciler do
 
   @doc """
   Start the reconciler. Options override the configuration: `name:`
-  (default this module), `enabled:`, `interval_ms:`, `settle_after_ms:`.
+  (default this module), `projections:` (default the entry registry
+  alone), `enabled:`, `interval_ms:`, `settle_after_ms:`.
   A reconciler that is not enabled starts, attaches nothing and ticks
   nothing.
   """
@@ -336,6 +349,7 @@ defmodule Compendium.ProjectionReconciler do
 
     state = %{
       name: Keyword.fetch!(config, :name),
+      projections: Map.new(Keyword.get(config, :projections, [@entries]), &{root(&1), &1}),
       enabled: Keyword.fetch!(config, :enabled) == true,
       interval_ms: Keyword.fetch!(config, :interval_ms),
       settle_after_ms: Keyword.fetch!(config, :settle_after_ms)
@@ -366,14 +380,21 @@ defmodule Compendium.ProjectionReconciler do
 
   def handle_info(
         {:projection_changed, %Prima.Instance{} = instance, athanor_id, root, true},
-        state
-      ) do
+        %{projections: projections} = state
+      )
+      when is_map_key(projections, root) do
     Gate.held(instance, fn ->
-      guarded("#{root} of #{athanor_id}", fn -> reconcile(athanor(instance, athanor_id), root) end)
+      guarded("#{root} of #{athanor_id}", fn ->
+        reconcile(athanor(instance, athanor_id), Map.fetch!(projections, root))
+      end)
     end)
 
     {:noreply, state}
   end
+
+  # A ready change of a root another process follows.
+  def handle_info({:projection_changed, _instance, _athanor_id, _root, true}, state),
+    do: {:noreply, state}
 
   # A change not yet ready is reconciled when it is marked ready.
   def handle_info({:projection_changed, _instance, _athanor_id, _root, false}, state),
@@ -461,14 +482,14 @@ defmodule Compendium.ProjectionReconciler do
     :ok
   end
 
-  # Every athanor a root is behind in: the writers gone are settled, then
-  # the root is reconciled. One athanor's failure is logged and the walk
+  # Every athanor a root of this process is behind in: the writers gone are
+  # settled, then the root is reconciled. One athanor's failure is logged and the walk
   # goes on.
   defp recover(state, instance) do
     # The one read across athanors (`Cyfr.Boundaries.system_responsibilities/0`).
     case Arca.StorageProjectionChanges.pending_athanors(Prima.Actor.system(instance)) do
       {:ok, athanors} ->
-        for athanor_id <- athanors, root <- @roots do
+        for athanor_id <- athanors, {root, projection} <- state.projections do
           ctx = athanor(instance, athanor_id)
 
           guarded("#{root} of #{athanor_id}", fn ->
@@ -477,7 +498,7 @@ defmodule Compendium.ProjectionReconciler do
                 settle_after_ms: state.settle_after_ms
               )
 
-            reconcile(ctx, root, settle_after_ms: state.settle_after_ms)
+            reconcile(ctx, projection, settle_after_ms: state.settle_after_ms)
           end)
         end
 

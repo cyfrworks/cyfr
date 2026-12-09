@@ -9,15 +9,14 @@ defmodule Compendium.ConsentFacts do
   Consent decides what an entry may do; deciding it means reading what
   the athanor holds, which is this domain's to know. Most answers are one
   call each — the activation, the verified activation, the row a ref
-  names (its kind given as the reference's letter), the athanor's
-  agents, the newest shipped version, and a tincture's kind, desktop or
-  app, under the frame's rules. `shipped_nodes/2` is the seed-vouching
+  names (its kind given as the reference's letter), the newest shipped
+  version, and a tincture's kind, desktop or app, under the frame's
+  rules. `shipped_nodes/2` is the seed-vouching
   fact the consent bootstrap mints over: the release digest the **install
-  media** ships at a row's path, never the athanor's copy. Its three cases
-  are this domain's own layout — an agent file under the seed's Aqua tree,
-  a tincture whose artifact is its directory and must be unedited, a
-  reagent whose seed release is recomputed from the media — and consent
-  must not learn any of them.
+  media** ships at a row's path, never the athanor's copy. Its two cases
+  are this domain's own layout — a tincture whose artifact is its
+  directory and must be unedited, a reagent whose seed release is
+  recomputed from the media — and consent must not learn either.
 
   A row the seed does not ship, or ships in a form that cannot be read, is
   simply absent from the map: absent means "not vouched for by the
@@ -29,7 +28,7 @@ defmodule Compendium.ConsentFacts do
 
   @behaviour Sanctum.Consent.Entries
 
-  alias Compendium.{Activation, AgentSource, EntryPath, Provenance, Registry}
+  alias Compendium.{Activation, EntryPath, Provenance, Registry}
   alias Sanctum.Context
 
   @impl Sanctum.Consent.Entries
@@ -48,9 +47,6 @@ defmodule Compendium.ConsentFacts do
 
   def get_entry(%Context{} = ctx, name, version, publisher, kind),
     do: Registry.get(ctx, name, version, publisher, kind)
-
-  @impl Sanctum.Consent.Entries
-  def agent_rows(%Context{} = ctx), do: AgentSource.rows(ctx)
 
   @impl Sanctum.Consent.Entries
   def fill(instance, athanor, acting_ctx, entry_kind),
@@ -99,22 +95,10 @@ defmodule Compendium.ConsentFacts do
   end
 
   defp shipped_digest(ctx, row) do
-    agent = Prima.AgentRef.type()
-
     case Map.get(row, :kind) do
-      ^agent -> seed_agent_digest(ctx, Map.get(row, :name))
       "t" -> pristine_tincture_digest(ctx, row)
       "r" -> Provenance.shipped_release_digest(ctx.instance, row)
       _other -> :error
-    end
-  end
-
-  # The seed's own Aqua file, projected as the crew's grant
-  # (`AgentSource.shipped_row/2`): a prose-only edit of the athanor's copy
-  # leaves this digest alone, and a tools edit of the seed file moves it.
-  defp seed_agent_digest(ctx, name) do
-    with {:ok, row} <- AgentSource.shipped_row(ctx, name) do
-      {:ok, Map.get(row, :release_digest)}
     end
   end
 

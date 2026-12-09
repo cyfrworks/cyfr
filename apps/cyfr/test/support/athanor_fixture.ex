@@ -58,9 +58,9 @@ defmodule Cyfr.Test.AthanorFixture do
       (default `~w(openai files http)`).
     * `:seed_members` holds `{name, opts}` tuples laid via
       `Cyfr.Test.SeedBundle.member!/3` before filling (default `[]`).
-    * `:mode` is `:provision` (`Sanctum.Provisioning.provision/3`, default)
-      or `:ready` (`shipped!`, `AutoIndexer.scan`, `AgentIndex.sync`,
-      `Bootstrap.run` and `Opus.authority_for`).
+    * `:mode` is `:provision` (`Sanctum.Provisioning.provision/3` and
+      `Aqua.Files.Seed.ensure/1`, default) or `:ready` (`shipped!`,
+      `AutoIndexer.scan`, `Aqua.Files.Index.sync` and `Bootstrap.run`).
     * `:person` is `:local` (`Sanctum.TestContext.person!/1`, default),
       `:prism` (`PrismWeb.ConnCase.test_user/0`), or `:loop` (the linked
       GitHub person `Aqua.LoopTest` uses).
@@ -297,10 +297,13 @@ defmodule Cyfr.Test.AthanorFixture do
     {ctx, person, athanor, person.id}
   end
 
+  # The entries' fill, then Aqua's own seed, as the athanor's first read
+  # of its agents makes it (`Aqua.Files.Seed.ensure/1`).
   defp fill!(:provision, ctx, athanor, _mark_provisioned) do
     {:ok, %{provisioned_at: %DateTime{}} = filled} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
+    :ok = Aqua.Files.Seed.ensure(ctx)
     filled
   end
 
@@ -318,20 +321,12 @@ defmodule Cyfr.Test.AthanorFixture do
     :ok =
       Arca.Overlay.pull_shipped(
         Sanctum.Context.actor(ctx),
-        Compendium.AquaPath.soul_file()
+        Aqua.Files.Path.soul_file()
       )
 
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Sanctum.Consent.Bootstrap.run(ctx)
-
-    soul = Prima.AgentRef.soul_ref()
-
-    unless soul in minted do
-      raise "expected baseline bootstrap to mint #{soul}, got #{inspect(minted)}"
-    end
-
-    {:ok, _} = Opus.authority_for(ctx, :default, soul)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _bootstrap} = Sanctum.Consent.Bootstrap.run(ctx)
     athanor
   end
 

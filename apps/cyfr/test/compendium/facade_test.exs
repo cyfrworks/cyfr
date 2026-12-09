@@ -8,9 +8,8 @@ defmodule Compendium.FacadeTest do
   brains or reads a model (the brain listing went with the registry's
   knowledge of models); each group of delegating functions answers what
   the internal it names answers; and the facts the assistant reads — the
-  athanor's agent sources and its own entries — each refused for a caller
-  that may not read them and answered `:unavailable`, never empty, when
-  the index or the store cannot answer.
+  athanor's own entries — refused for a caller that may not read them and
+  answered `:unavailable`, never empty, when the store cannot answer.
   """
 
   use ExUnit.Case, async: false
@@ -75,46 +74,20 @@ defmodule Compendium.FacadeTest do
     :ok
   end
 
-  # Widened by the packs of scrolls (`Compendium.Packs`), a stated decision
-  # of that change: the Scrolls page reaches what Files cannot say through
-  # the facade under the person's actor (`pack_sheet/4`, `bring_in_pack/4`,
-  # `switch_pack/3`, `copy_scroll/3`, `packs/1`, `scroll_view/3`,
-  # `pack_dir/1`, `first_pack/0`, `pack_archive_bound/0`), Download reads a
-  # pack (`download_pack/2`), and the programs' folder reads the store
-  # through `pack_digest/2`, `pack_view/3` and `pack_file/4`. `skill_dir/1`
-  # went with the layout before packs.
   @roster [
     acknowledged_projection_epoch: 2,
     acknowledged_projection_epoch: 3,
-    agent: 2,
-    agent_capability_digest: 1,
-    agent_crew_type: 0,
-    agent_file_path: 1,
-    agent_snapshot: 2,
-    agent_soul_type: 0,
-    agent_source_refs: 1,
-    agent_tools_check: 1,
-    agent_type_of: 1,
-    agents: 1,
-    # The athanor's rules file's path, which every brain's instructions
-    # read (`Aqua.Prompt`) through the Compendium domain's root.
-    aqua_rules_file: 0,
-    bring_in_pack: 4,
     # The builds service's report of who used what, which the record of it
     # asks (`Opus.Memory`) through the Compendium domain's root rather
     # than a widened export of its builds client.
     builds_pool: 1,
     canvas_versions: 2,
     complete_registry: 2,
-    copy_scroll: 3,
-    crew_grant_row: 1,
     desktop_card: 4,
     desktop_prefs: 3,
     desktop_request: 3,
     discover_entries: 1,
-    download_pack: 2,
     encode_activation_graph: 1,
-    first_pack: 0,
     get_blob: 2,
     group_by_entry: 1,
     group_search_results: 1,
@@ -122,14 +95,6 @@ defmodule Compendium.FacadeTest do
     layout: 2,
     local_source_refs: 1,
     manifest_leaves: 1,
-    pack_archive_bound: 0,
-    pack_digest: 2,
-    pack_dir: 1,
-    pack_file: 4,
-    pack_sheet: 4,
-    pack_view: 3,
-    packs: 1,
-    parse_agent_frontmatter: 1,
     parse_entry_path: 1,
     participants: 0,
     plain_entry: 1,
@@ -137,16 +102,9 @@ defmodule Compendium.FacadeTest do
     release_integrity: 1,
     resolve: 2,
     resolve_activation: 2,
-    resolve_agent: 3,
     resolve_verified_activation: 2,
-    scroll_view: 3,
     shipped_canvases: 1,
     shipped_versions: 3,
-    skill: 2,
-    skill_bound: 0,
-    skills_index: 2,
-    skills_index_limit: 0,
-    switch_pack: 3,
     sync_seeds: 1,
     tincture_allow_attribute: 1,
     tincture_asset_rules: 0,
@@ -188,15 +146,6 @@ defmodule Compendium.FacadeTest do
   end
 
   describe "delegating entries" do
-    test "a tools list is checked as the aqua tool's write checks it" do
-      for tools <- [["docs:read", "files.read", "native_search"], ["docs:ns:read"], ["a.b:c"]] do
-        assert Compendium.agent_tools_check(tools) == Compendium.AquaAgent.check_tools(tools)
-      end
-
-      assert {:error, {:tools_invalid_entry, "docs:ns:read"}} =
-               Compendium.agent_tools_check(["docs:read", "docs:ns:read"])
-    end
-
     test "entries: blobs, resolution and activation answer as their internals", %{ctx: ctx} do
       assert Compendium.get_blob(ctx, "sha256:absent") ==
                Compendium.Entry.get_blob(ctx, "sha256:absent")
@@ -228,7 +177,7 @@ defmodule Compendium.FacadeTest do
             assert(Compendium.tincture_served_type(file) == Compendium.Tincture.served_type(file))
     end
 
-    test "path grammars answer as Compendium.EntryPath and Compendium.AquaPath" do
+    test "path grammars answer as Compendium.EntryPath" do
       segments = ["entries", "local", "r", "openai", "2.0.0", "cyfr-manifest.json"]
 
       assert Compendium.parse_entry_path(segments) ==
@@ -242,44 +191,11 @@ defmodule Compendium.FacadeTest do
 
       assert Compendium.manifest_leaves(leaves) ==
                Compendium.EntryPath.manifest_leaves(leaves)
-
-      assert Compendium.agent_file_path("scout") == Compendium.AquaPath.agent_file("scout")
-      assert Compendium.pack_dir("summarise") == Compendium.AquaPath.pack_dir("summarise")
-    end
-
-    test "agents and skills answer as Compendium.AquaAgent and Compendium.Packs", %{
-      ctx: ctx
-    } do
-      assert Compendium.agent_crew_type() == Compendium.AquaAgent.crew_type()
-      assert Compendium.agent_soul_type() == Compendium.AquaAgent.soul_type()
-      assert Compendium.skills_index_limit() == Compendium.Packs.index_limit()
-      assert Compendium.first_pack() == Compendium.Packs.mine()
-
-      assert Compendium.parse_agent_frontmatter("no frontmatter") ==
-               {:error, :frontmatter_missing}
-
-      assert Compendium.agent(ctx, "absent") == Compendium.AquaAgent.get(ctx, "absent")
     end
 
     test "catalogue grouping answers as Compendium.Catalogue" do
       assert Compendium.group_by_entry([]) == Compendium.Catalogue.group_by_entry([])
       assert Compendium.group_search_results([]) == Compendium.Catalogue.group_search_results([])
-    end
-  end
-
-  describe "agent_source_refs/1" do
-    test "an athanor that names no athanor is forbidden", %{ctx: ctx} do
-      assert {:error, :forbidden} = Compendium.agent_source_refs(%{ctx | athanor_id: nil})
-    end
-
-    test "an agent index behind its tree is unavailable, not an empty roster", %{ctx: ctx} do
-      assert {:ok, rows} = Compendium.agent_source_refs(ctx)
-      assert is_list(rows)
-
-      {:ok, _pending} =
-        Arca.StorageProjectionChanges.begin_edit(Context.actor(ctx), "aqua", "roles/scout.md")
-
-      assert {:error, :unavailable} = Compendium.agent_source_refs(ctx)
     end
   end
 

@@ -150,14 +150,15 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`,
 
 Telemetry becomes a bus message only through Host's bridge.
 
-### 4.2 The five ports
+### 4.2 The six ports
 
 | Upward need | Declared by | Implemented by |
 |---|---|---|
 | The storage and counted cap decision (`Prima.Caps`) | Prima | Sanctum |
 | Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
-| Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
+| Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry grammar and Aqua's path grammar |
+| The packs a program session mounts (`Opus.Packs`) | Opus | Aqua |
 | Which CYFR a route reaches, and whether the machine is ready (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
 
 Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need a lower layer cannot meet without naming a higher one.

@@ -26,7 +26,7 @@ defmodule Arca.Files do
       pack, a write under a new folder makes one, a delete of the folder
       removes it, and a write or delete inside a brought pack or `cyfr`,
       or of a pack's record, is refused with the pack's own sentence
-      (`Compendium.Packs.admit_edit/4`). The storage layer stamps a write here with
+      (`Aqua.Files.Packs.admit_edit/4`). The storage layer stamps a write here with
       a pending projection generation (`Arca.StorageProjectionChanges`),
       so the entry and agent indexes' next read reflects it or
       answers unavailable.

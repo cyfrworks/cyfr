@@ -7,9 +7,8 @@ defmodule Compendium.Provenance do
 
   - `:bundled` — the athanor's copy of a unit the server ships.
   - `:bundled_modified` — a shipped copy whose bytes differ from what
-    ships. Only the surfaces that compare bytes answer it (`status/2`,
-    `Compendium.AquaTemplate.status/1`); a reset restores what
-    the release ships.
+    ships. Only a surface that compares bytes answers it (`status/2`);
+    a reset restores what the release ships.
   - `:user` — the athanor's own: scaffolded, built, or forked here.
   - `:remote` — pulled from a registry (`source` `"oci"`).
 

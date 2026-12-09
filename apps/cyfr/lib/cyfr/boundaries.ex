@@ -68,7 +68,7 @@ defmodule Cyfr.Boundaries do
 
   And the registers:
 
-    * `ports/0` — the five ports of `ARCHITECTURE.md`; `sanctum_behaviours/0`
+    * `ports/0` — the six ports of `ARCHITECTURE.md`; `sanctum_behaviours/0`
       names those Sanctum declares.
     * `admission_entries/0` — every site that decides a request before, or
       instead of, the gate and records the decision itself.
@@ -809,13 +809,15 @@ defmodule Cyfr.Boundaries do
     %{
       from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
       into: "Opus",
-      allow: ~w(Opus Opus.Brain Opus.Browser),
+      allow: ~w(Opus Opus.Brain Opus.Browser Opus.Packs),
       reason:
         "the assistant runs what it runs through the execution domain's root facade " <>
           "alone: a turn claims, pauses, resumes and releases its root there, and a " <>
           "model listing or a consent status derives an authority there, and a consent " <>
           "status reads what a grant leaves out there (`Opus.held_diff/3`); nothing of " <>
           "admission, dispatch or the attempt's rows is the assistant's to name. " <>
+          "Its packs implement the port a program session mounts them through " <>
+          "(`Opus.Packs`). " <>
           "Its browser tool acts through Aqua's browser's holder (`Opus.Browser`), which " <>
           "proves the caller and holds the person's browser session, and stops it when " <>
           "the person's browser setting goes off. " <>
@@ -825,7 +827,7 @@ defmodule Cyfr.Boundaries do
           "there against the work it is bound to; a thread's deletion closes at once the " <>
           "holders of the program sessions it owed their removal (`Opus.Brain.forgotten/3`). " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
-          "`Keys`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
+          "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
           "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>
           "`Supervisor` beside its " <>
           "root to every boundary that lists it, so no declaration can say it."
@@ -833,14 +835,30 @@ defmodule Cyfr.Boundaries do
     %{
       from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
       into: "Compendium",
-      allow: ~w(Compendium),
+      allow: ~w(Compendium Compendium.ProjectionReconciler),
       reason:
-        "the assistant reads its agents, their snapshots and consent rows, its skills " <>
-          "and its brains through the Compendium's root facade alone, " <>
-          "and the agent-reference and version vocabularies it reads are Prima's. " <>
-          "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
-          "boundary that lists it, so no declaration can say it."
+        "the assistant reads the athanor's entries and its brains through the " <>
+          "Compendium's root facade alone, and the agent-reference and version " <>
+          "vocabularies it reads are Prima's. Its files are its own (`Aqua.Files`), and " <>
+          "its agent index is a projection of its `aqua/` root that the Compendium's " <>
+          "reconciler keeps (`Compendium.ProjectionReconciler`): the index implements " <>
+          "the reconciler's behaviour, passes its barrier and starts its process, and " <>
+          "the Compendium names nothing of Aqua's. " <>
+          "Boundary's exports are global, and `Compendium` exports its path, " <>
+          "`ConsentFacts`, `ProjectionReconciler`, `Providers.Entry` and `Supervisor` " <>
+          "beside its root to every boundary that lists it, so no declaration can say it."
+    },
+    %{
+      from: ["apps/cyfr/lib/compendium/**/*.ex", "apps/cyfr/lib/compendium.ex"],
+      into: "Aqua",
+      allow: [],
+      reason:
+        "Aqua's files and operations are Aqua's: the Compendium names nothing of the " <>
+          "assistant. The agent index hands itself to the reconciler as a projection " <>
+          "(`Compendium.ProjectionReconciler`), and the seed and its boot re-sync are " <>
+          "Aqua's own. The Compendium's boundary does not list `Aqua`, so Boundary " <>
+          "refuses a call into it, but not a module named as a value: a projection, a " <>
+          "child spec or a provider named as data."
     },
     %{
       from: ["apps/cyfr/lib/opus/**/*.ex", "apps/cyfr/lib/opus.ex"],
@@ -851,9 +869,9 @@ defmodule Cyfr.Boundaries do
           "Compendium's root facade alone: the reference, the manifest, the activation graph " <>
           "and an artifact's bytes are entry facts Compendium answers, and the " <>
           "source and agent-reference vocabularies it reads are Prima's. " <>
-          "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
-          "boundary that lists it, so no declaration can say it."
+          "Boundary's exports are global, and `Compendium` exports its path, " <>
+          "`ConsentFacts`, `ProjectionReconciler`, `Providers.Entry` and `Supervisor` " <>
+          "beside its root to every boundary that lists it, so no declaration can say it."
     },
     %{
       from: [
@@ -888,7 +906,7 @@ defmodule Cyfr.Boundaries do
           "one (`brain_row?/1`), what is known of its program (`known/3`) and for a " <>
           "person's update of it (`update/3`). " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
-          "`Keys`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
+          "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
           "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>
           "`Supervisor` beside its " <>
           "root to every boundary that lists it, so no declaration can say it."
@@ -915,7 +933,7 @@ defmodule Cyfr.Boundaries do
           "the `{Opus.Browser, watch, event}` messages it sends), and names none of " <>
           "their internals. " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
-          "`Keys`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
+          "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
           "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>
           "`Supervisor` beside its " <>
           "root to every boundary that lists it, so no declaration can say it."
@@ -936,9 +954,9 @@ defmodule Cyfr.Boundaries do
           "`Compendium.inspect_entry/2`, `Compendium.tincture_frame_policy/2`, " <>
           "`Compendium.tincture_canvas_page_csp/1`). Every entry operation MCP serves " <>
           "is a gate operation, reached through the operation table. " <>
-          "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
-          "boundary that lists it, so no declaration can say it."
+          "Boundary's exports are global, and `Compendium` exports its path, " <>
+          "`ConsentFacts`, `ProjectionReconciler`, `Providers.Entry` and `Supervisor` " <>
+          "beside its root to every boundary that lists it, so no declaration can say it."
     },
     %{
       from: [
@@ -973,9 +991,9 @@ defmodule Cyfr.Boundaries do
           "gate; a " <>
           "registry refusal reaches it as a `%Prima.Refusal{}`; " <>
           "the publisher and version vocabularies it reads are Prima's. " <>
-          "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
-          "boundary that lists it, so no declaration can say it."
+          "Boundary's exports are global, and `Compendium` exports its path, " <>
+          "`ConsentFacts`, `ProjectionReconciler`, `Providers.Entry` and `Supervisor` " <>
+          "beside its root to every boundary that lists it, so no declaration can say it."
     },
     %{
       from: [
@@ -2149,7 +2167,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Resources" => [list_resource_templates: 0, list_resources: 0, resolve: 1, table: 0],
     # `wake/1`: a turn's loop wakes a call that waits when a post arrives
     # (`Aqua.Loop`); `waiting/0`: that call's handler says it waits, past
-    # its own checks (`Compendium.Providers.Aqua`, `Opus.Programs`), so the
+    # its own checks (`Aqua.Providers.Aqua`, `Opus.Programs`), so the
     # gate answers it early only then (`Sanctum.Dispatch`).
     "Sanctum.RunningTasks" => [
       cancel: 2,
@@ -2805,10 +2823,17 @@ defmodule Cyfr.Boundaries do
       written_at_boot_by: @boot_writer
     },
     %{
+      behaviour: "Opus.Packs",
+      what: "the packs a program session mounts",
+      declared_by: :opus,
+      implemented_by: "Aqua.Files.Packs",
+      written_at_boot_by: @boot_writer
+    },
+    %{
       behaviour: "Arca.Storage.UnitLocator",
       what: "where a storage unit's bytes live",
       declared_by: :arca,
-      implemented_by: "Compendium.EntryPath and Compendium.AquaPath",
+      implemented_by: "Compendium.EntryPath and Aqua.Files.Path",
       written_at_boot_by: @boot_writer
     },
     %{
@@ -2821,7 +2846,7 @@ defmodule Cyfr.Boundaries do
   ]
 
   @doc """
-  The five ports of `ARCHITECTURE.md`, and only these. A sixth is an
+  The six ports of `ARCHITECTURE.md`, and only these. A seventh is an
   architecture change. A port's implementation is written at boot and read
   from `:persistent_term`, so Boundary sees no edge from the declaring
   module to it.
@@ -3092,7 +3117,7 @@ defmodule Cyfr.Boundaries do
       responsibility: "retire execution work under its stored grant",
       modules: ~w(
         Sanctum.ExecutionStanding Opus.Record Opus.Lapse
-        Opus.Sweeper Opus.TurnRoot
+        Opus.Sweeper
         Emissary.External.Proxy Aqua.Tape
       ),
       check: "Sanctum.ExecutionStanding.stamp_only/1",
@@ -3139,13 +3164,14 @@ defmodule Cyfr.Boundaries do
     },
     %{
       responsibility: "reconcile storage projections before any caller is known",
-      modules: ~w(Arca.StorageProjectionChanges Compendium.ProjectionReconciler),
+      modules: ~w(Arca.StorageProjectionChanges Compendium.ProjectionReconciler Aqua.Files.Index),
       check: "Arca.StorageProjectionChanges.pending_athanors/2",
       reason:
-        "the athanor's entries and the agent index must catch up with a change whose " <>
+        "the athanor's entries and Aqua's agent index must catch up with a change whose " <>
           "writer died or whose notification was lost, and nobody is asking yet: the " <>
-          "reconciler's recovery reads, under the platform-scope actor alone, which " <>
-          "athanors hold a seeded root whose projection is behind its epoch — one column of " <>
+          "reconciler's recovery, in the entries' process and the index's alike, reads, " <>
+          "under the platform-scope actor alone, which athanors hold a seeded root " <>
+          "whose projection is behind its epoch — one column of " <>
           "the root rows and nothing of any tenant's content. Every athanor it names is " <>
           "then reconciled inside that athanor's own context, and every replacement is " <>
           "checked against the generations it read, so a recovery can do no more than a " <>

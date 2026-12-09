@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.AgentIndex do
+defmodule Aqua.Files.Index do
   @moduledoc """
   The `agents` rows: a derived index of the athanor's `aqua/` tree.
 
@@ -10,7 +10,7 @@ defmodule Compendium.AgentIndex do
   rewritten from what the overlay serves before it is read again: one row
   per soul or crew member, with the digest of the file's bytes (its
   revision) and of its security-relevant subset as it runs
-  (`Compendium.AquaAgent.to_manifest/1`, its capability: a crew member's
+  (`Aqua.Files.Agent.to_manifest/1`, its capability: a crew member's
   names the soul's policy it runs under), and the brain it names, its
   reagent (`brain_ref`) or its program, by the row's name. Every
   revision's bytes are kept by digest (`Arca.AgentRevisions`) before the
@@ -19,22 +19,36 @@ defmodule Compendium.AgentIndex do
   second mutable source, and a sync that cannot read the tree leaves the
   rows as they were.
 
-  The index is the `aqua` root's projection, kept by
-  `Compendium.ProjectionReconciler`: every change of a unit under `aqua/`
-  is stamped for it, `list/1` waits for it to reflect every one
-  (`Compendium.ProjectionReconciler.await/2`), and a rewrite is made
-  against a snapshot of the root and acknowledged with it. A unit still
-  pending holds the whole rewrite back.
-
-  A rewrite sweeps the athanor's activation and live-shape caches: an agent
-  is a consent source (`Compendium.AgentSource`), and its shape must be
-  re-derived from the file as it now stands.
+  The index is the `aqua` root's projection, this module's, kept through
+  `Compendium.ProjectionReconciler`'s barrier and process: every change
+  of a unit under `aqua/` is stamped for it, `list/1` waits for it to
+  reflect every one (`Compendium.ProjectionReconciler.await/2`), and a
+  rewrite is made against a snapshot of the root and acknowledged with
+  it. A unit still pending holds the whole rewrite back. Its own process
+  (`child_spec/1`) follows the root's ready changes, recovers every
+  athanor the root is behind in once started and on every tick.
   """
 
-  alias Compendium.{AquaAgent, AquaPath, ProjectionReconciler}
+  @behaviour Compendium.ProjectionReconciler
+
+  alias Aqua.Files.Agent, as: AquaAgent
+  alias Aqua.Files.Path, as: AquaPath
+  alias Compendium.ProjectionReconciler
   alias Sanctum.Context
 
   @root "aqua"
+
+  @doc """
+  The process that follows the `aqua` root's changes for this index
+  (`Compendium.ProjectionReconciler.start_link/1` with this module as its
+  one projection), registered under this module's name.
+  """
+  @spec child_spec(keyword()) :: Supervisor.child_spec()
+  def child_spec(opts) do
+    ProjectionReconciler.child_spec(
+      Keyword.merge([name: __MODULE__, projections: [__MODULE__]], opts)
+    )
+  end
 
   @doc """
   Rewrite the athanor's rows from its tree, through the projection
@@ -53,26 +67,43 @@ defmodule Compendium.AgentIndex do
 
   def sync(%Context{} = ctx, opts) when is_list(opts) do
     with {:ok, %{rows: rows}} <-
-           ProjectionReconciler.reconcile(ctx, @root, Keyword.take(opts, [:claim])),
+           ProjectionReconciler.reconcile(ctx, __MODULE__, Keyword.take(opts, [:claim])),
          do: {:ok, rows}
   end
 
-  @doc false
-  # The rows the tree derives, for the reconciler's rewrite. Reads the tree
-  # directly: this runs behind the barrier.
-  @spec derive(Context.t()) :: {:ok, [map()]} | {:error, term()}
-  def derive(%Context{} = ctx) do
-    with {:ok, agents, _errors} <- AquaAgent.list(ctx), do: rows_for(ctx, agents)
+  @impl ProjectionReconciler
+  def root, do: @root
+
+  @impl ProjectionReconciler
+  # The whole rewrite from the tree, under the snapshot `token` and the
+  # claim in `opts`: a unit still pending under `aqua/` holds it back.
+  # Reads the tree directly: this runs behind the barrier.
+  def project(%Context{} = ctx, token, opts) do
+    if Enum.all?(token.units, & &1.ready) do
+      with {:ok, agents, _errors} <- AquaAgent.list(ctx),
+           {:ok, rows} <- rows_for(ctx, agents),
+           {:ok, replaced} <-
+             Arca.AgentStorage.replace_projection(
+               Context.actor(ctx),
+               token,
+               rows,
+               Keyword.take(opts, [:claim])
+             ),
+           do: {:ok, %{rows: replaced}}
+    else
+      {:error, :projection_unavailable}
+    end
   end
 
   @doc """
   The athanor's rows, the soul first, then the crew by name — once the
-  index reflects every change of the tree, else
-  `{:error, :projection_unavailable}`.
+  athanor's Aqua is seeded (`Aqua.Files.Seed.ensure/1`) and the index
+  reflects every change of the tree, else why not.
   """
   @spec list(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def list(%Context{} = ctx) do
-    with :ok <- ProjectionReconciler.await(ctx, @root),
+    with :ok <- Aqua.Files.Seed.ensure(ctx),
+         :ok <- ProjectionReconciler.await(ctx, __MODULE__),
          {:ok, rows} <- Arca.AgentStorage.list(Context.actor(ctx)) do
       {:ok, Enum.sort_by(rows, &{&1.kind != AquaAgent.soul_type(), &1.name})}
     end
@@ -80,7 +111,7 @@ defmodule Compendium.AgentIndex do
 
   @doc """
   One read of the agent's file: keep the bytes, resolve the same bytes
-  as the agent runs (`Compendium.AquaAgent.resolve/3`, a crew member
+  as the agent runs (`Aqua.Files.Agent.resolve/3`, a crew member
   under the soul's policy), and answer the revision and capability
   digests a turn pins.
   """

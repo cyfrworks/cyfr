@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.AquaPath do
+defmodule Aqua.Files.Path do
   @moduledoc """
   Path construction for the athanor's Aqua tree — the `aqua/` tenant
   scope's one spelling, as `Compendium.EntryPath` is for `entries/`
@@ -16,19 +16,19 @@ defmodule Compendium.AquaPath do
       ├── rules.md                   # the rules every brain's instructions carry
       ├── crew/<name>.md             # one frontmatter-markdown file per crew member
       └── scrolls/<pack>/            # one pack, as its author published it
-          ├── .cyfr-pack.json        # CYFR's record of the pack (`Compendium.Packs`)
+          ├── .cyfr-pack.json        # CYFR's record of the pack (`Aqua.Files.Packs`)
           └── skills/<folder>/SKILL.md   # one Agent Skills package per scroll
 
   A pack is one directory unit committed whole (`commits_whole?/1`): every
   write inside it is a new revision of the pack, and its record, the
-  unit's sentinel, is written by `Compendium.Packs` alone, which also
+  unit's sentinel, is written by `Aqua.Files.Packs` alone, which also
   answers what an ordinary write may make of a pack (`admit_edit/4`).
 
   The soul's name is reserved: `aqua` is the file at the root and never a
   crew member, so `agent_file/1` is the one router from a name to its
   file.
-  Layout only — the file format is `Compendium.AquaAgent`'s, the reset and
-  drift surfaces `Compendium.AquaTemplate`'s.
+  Layout only — the file format is `Aqua.Files.Agent`'s, the reset and
+  drift surfaces `Aqua.Files.Template`'s.
   """
 
   @behaviour Arca.Storage.UnitLocator
@@ -46,7 +46,7 @@ defmodule Compendium.AquaPath do
   @skill_manifest "SKILL.md"
   @record ".cyfr-pack.json"
   # The one grammar for crew, pack and scroll names — the tool boundary
-  # (`Compendium.Providers.Aqua.validate_name`) and the unit locator both
+  # (`Aqua.Providers.Aqua.validate_name`) and the unit locator both
   # speak it, so a name the tools refuse can never mint a unit.
   @name_format ~r/\A[A-Za-z0-9][A-Za-z0-9_-]*\z/
 
@@ -55,10 +55,10 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.valid_name?("web")
+      iex> Aqua.Files.Path.valid_name?("web")
       true
 
-      iex> Compendium.AquaPath.valid_name?("../escape")
+      iex> Aqua.Files.Path.valid_name?("../escape")
       false
 
   """
@@ -70,7 +70,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.root()
+      iex> Aqua.Files.Path.root()
       ["aqua"]
 
   """
@@ -86,10 +86,10 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.soul?("aqua")
+      iex> Aqua.Files.Path.soul?("aqua")
       true
 
-      iex> Compendium.AquaPath.soul?("web")
+      iex> Aqua.Files.Path.soul?("web")
       false
 
   """
@@ -101,7 +101,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.soul_file()
+      iex> Aqua.Files.Path.soul_file()
       ["aqua", "aqua.md"]
 
   """
@@ -114,7 +114,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.rules_file()
+      iex> Aqua.Files.Path.rules_file()
       ["aqua", "rules.md"]
 
   """
@@ -126,7 +126,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.crew_root()
+      iex> Aqua.Files.Path.crew_root()
       ["aqua", "crew"]
 
   """
@@ -139,7 +139,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.crew_dirname()
+      iex> Aqua.Files.Path.crew_dirname()
       "crew"
 
   """
@@ -151,7 +151,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.crew_file("explorer")
+      iex> Aqua.Files.Path.crew_file("explorer")
       ["aqua", "crew", "explorer.md"]
 
   """
@@ -165,10 +165,10 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.agent_file("aqua")
+      iex> Aqua.Files.Path.agent_file("aqua")
       ["aqua", "aqua.md"]
 
-      iex> Compendium.AquaPath.agent_file("explorer")
+      iex> Aqua.Files.Path.agent_file("explorer")
       ["aqua", "crew", "explorer.md"]
 
   """
@@ -181,7 +181,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.scrolls_root()
+      iex> Aqua.Files.Path.scrolls_root()
       ["aqua", "scrolls"]
 
   """
@@ -193,7 +193,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.pack_dir("mine")
+      iex> Aqua.Files.Path.pack_dir("mine")
       ["aqua", "scrolls", "mine"]
 
   """
@@ -217,7 +217,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.scroll_dir("mine", "research")
+      iex> Aqua.Files.Path.scroll_dir("mine", "research")
       ["aqua", "scrolls", "mine", "skills", "research"]
 
   """
@@ -230,7 +230,7 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.scroll_manifest("mine", "research")
+      iex> Aqua.Files.Path.scroll_manifest("mine", "research")
       ["aqua", "scrolls", "mine", "skills", "research", "SKILL.md"]
 
   """
@@ -248,22 +248,22 @@ defmodule Compendium.AquaPath do
 
   ## Examples
 
-      iex> Compendium.AquaPath.locate(["aqua", "aqua.md"])
+      iex> Aqua.Files.Path.locate(["aqua", "aqua.md"])
       {:file, ["aqua", "aqua.md"]}
 
-      iex> Compendium.AquaPath.locate(["aqua", "rules.md"])
+      iex> Aqua.Files.Path.locate(["aqua", "rules.md"])
       {:file, ["aqua", "rules.md"]}
 
-      iex> Compendium.AquaPath.locate(["aqua", "crew", "explorer.md"])
+      iex> Aqua.Files.Path.locate(["aqua", "crew", "explorer.md"])
       {:file, ["aqua", "crew", "explorer.md"]}
 
-      iex> Compendium.AquaPath.locate(["aqua", "scrolls", "mine", "skills", "pdf", "SKILL.md"])
+      iex> Aqua.Files.Path.locate(["aqua", "scrolls", "mine", "skills", "pdf", "SKILL.md"])
       {:dir, ["aqua", "scrolls", "mine"], ".cyfr-pack.json"}
 
-      iex> Compendium.AquaPath.locate(["aqua", "crew"])
+      iex> Aqua.Files.Path.locate(["aqua", "crew"])
       :above_unit
 
-      iex> Compendium.AquaPath.locate(["aqua", "crew", "notes.txt"])
+      iex> Aqua.Files.Path.locate(["aqua", "crew", "notes.txt"])
       :above_unit
 
   """
@@ -304,5 +304,5 @@ defmodule Compendium.AquaPath do
   # What an ordinary write may make of a pack is the pack's own rule.
   @impl Arca.Storage.UnitLocator
   def admit_edit(actor, unit, current, next),
-    do: Compendium.Packs.admit_edit(actor, unit, current, next)
+    do: Aqua.Files.Packs.admit_edit(actor, unit, current, next)
 end
