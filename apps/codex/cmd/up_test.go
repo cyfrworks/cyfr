@@ -121,10 +121,11 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 // it is enabled and not running, otherwise through the setup link, from a
 // phone or laptop with Tailscale on for a tailnet address. With no setup
 // token in .env there is no link to open: off the screen it says nothing
-// of setup. With no browser address, every start then says how a browser
-// on other devices is added, with a display or none and no ssh line. Any
-// later start, and a log that cannot be read, says the start and Prism's
-// address alone besides.
+// of setup. Over SSH the private address, which opens nothing where the
+// person sits, is said nowhere, the setup link at it neither. With no
+// browser address, every start then names cyfr access browser among the
+// other ways in, with a display or none. Any later start, and a log that
+// cannot be read, says the start and Prism's addresses alone besides.
 func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	const startedAt = "2026-10-28T00:01:02.123456789Z"
 	const line = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
@@ -137,25 +138,31 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		display              bool
 		container            bool
 		noToken              bool
+		remote               bool
 		after                string
 	}{
 		{name: "public", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true,
-			after: "\nOpen https://cyfr.example.com/setup#" + token + " to set up its first person.\n"},
+			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n"},
+		{name: "public over SSH", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, remote: true,
+			after: "Open https://cyfr.example.com/setup#" + token + " to set up its first person.\n"},
 		{name: "tailnet", env: tailnet, log: line, exit: "0", container: true,
-			after: "\nOpen https://cyfr.tail1234.ts.net/setup#" + token + " on your phone or laptop, with Tailscale on, to set up its first person.\n"},
+			after: "Open https://cyfr.tail1234.ts.net/setup#" + token + " on your phone or laptop, with Tailscale on, to set up its first person.\n"},
 		{name: "local with a display", env: local, log: line, exit: "0", container: true, display: true,
-			after: "\nOpen " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
+			after: "Open " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
 		{name: "local with no display", env: local, log: line, exit: "0", container: true,
-			after: "\nOpen " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
+			after: "Open " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
+		{name: "local over SSH", env: local, log: line, exit: "0", container: true, remote: true},
 		{name: "a screen to reboot into", env: local, log: line, exit: "0", container: true, enabled: true,
-			after: "\nNow run sudo reboot. This screen opens setup at power-on.\n"},
+			after: "Now run sudo reboot. This screen opens setup at power-on.\n"},
+		{name: "a screen to reboot into over SSH", env: local, log: line, exit: "0", container: true, enabled: true, remote: true,
+			after: "Now run sudo reboot. This screen opens setup at power-on.\n"},
 		{name: "a screen that runs", env: local, log: line, exit: "0", container: true, enabled: true, active: true,
-			after: "\nSetup is on this screen (Ctrl+Alt+F1).\n"},
+			after: "Setup is on this screen (Ctrl+Alt+F1).\n"},
 		{name: "public with no setup token", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true, noToken: true},
 		{name: "tailnet with no setup token", env: tailnet, log: line, exit: "0", container: true, noToken: true},
 		{name: "local with no display and no setup token", env: local, log: line, exit: "0", container: true, noToken: true},
 		{name: "a screen that runs with no setup token", env: local, log: line, exit: "0", container: true, enabled: true, active: true, noToken: true,
-			after: "\nSetup is on this screen (Ctrl+Alt+F1).\n"},
+			after: "Setup is on this screen (Ctrl+Alt+F1).\n"},
 		{name: "a later start", env: scenarioEnv, log: "booting\n", exit: "0", container: true, enabled: true},
 		{name: "a log unread", env: scenarioEnv, log: line, exit: "1", container: true},
 		{name: "no cyfr container to read", env: scenarioEnv, log: line, exit: "0"},
@@ -179,6 +186,9 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			saved := machine.screenService
 			t.Cleanup(func() { machine.screenService = saved })
 			machine.screenService = func() (bool, bool, error) { return c.enabled, c.active, nil }
+			savedRemote := machine.remote
+			t.Cleanup(func() { machine.remote = savedRemote })
+			machine.remote = func() bool { return c.remote }
 			head, err := (&fakeEngine{s: s.engine, dir: s.project}).Head()
 			if err != nil {
 				t.Fatal(err)
@@ -187,12 +197,19 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			if err := runUp(context.Background(), &out, false); err != nil {
 				t.Fatalf("cyfr up: %v", err)
 			}
-			want := "CYFR server started.\n  Prism on this computer: " + testPrivateAt + strconv.Itoa(head.Port) + "/\n"
+			where := ""
+			if !c.remote {
+				where += "  Prism on this computer: " + testPrivateAt + strconv.Itoa(head.Port) + "/\n"
+			}
 			if head.PublicURL != "" {
-				want += "  Prism in a browser:     " + head.PublicURL + "/\n" + c.after
-			} else {
-				// With no browser address nothing stands apart.
-				want += strings.TrimPrefix(c.after, "\n") + addBrowser + "\n"
+				where += "  Prism in a browser:     " + head.PublicURL + "/\n"
+			}
+			want := "CYFR is running.\n"
+			if where += c.after; where != "" {
+				want += "\n" + where
+			}
+			if head.PublicURL == "" {
+				want += "\nOther ways in, any time:\n  cyfr access browser      use a web browser instead of the app\n"
 			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
@@ -577,7 +594,7 @@ func TestStartedOnThisMachineOnlyExitsThree(t *testing.T) {
 		if status != exitStartedLocally || stderr != want {
 			t.Errorf("cyfr %s exited %d, printing %q; want exit 3 and %q", name, status, stderr, want)
 		}
-		if strings.Contains(stdout, "CYFR server started") || strings.Contains(stdout, "Done.") {
+		if strings.Contains(stdout, "CYFR is running") || strings.Contains(stdout, "Done.") {
 			t.Errorf("cyfr %s reported a start on this machine only as a success:\n%s", name, stdout)
 		}
 	}

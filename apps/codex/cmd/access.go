@@ -26,6 +26,7 @@ import (
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // stackEngine is the access engine (access.Engine) as the commands that
@@ -770,8 +771,12 @@ Exit status 3: the change was made and CYFR started, but on this machine only, b
   cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1 --publish 127.0.0.1:4001
   cyfr access browser none --yes`,
 	// The word and the tailnet options are refused before CYFR's folder is
-	// looked for (enterFolder): cobra checks Args first.
+	// looked for (enterFolder): cobra checks Args first. Typed bare, as
+	// cyfr up's ending names it, it answers with its help, as --help does.
 	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return pflag.ErrHelp
+		}
 		if err := oneWord("cyfr access browser", access.Browsers, args); err != nil {
 			return err
 		}
@@ -1019,7 +1024,9 @@ func browserClose(ctx context.Context, out io.Writer, addresses bool) func(stack
 					fmt.Fprintln(out, upThenSetup(hyperlink(out, setup)))
 				}
 			case c.read == setUpNone:
-				setupNext(out, p.New, p.NewWords, false)
+				if next := setupNext(out, p.New, p.NewWords, true); next != "" {
+					fmt.Fprintln(out, next)
+				}
 			}
 		}
 	}

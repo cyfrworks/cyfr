@@ -671,14 +671,15 @@ func TestScreenOffInterruptedChangesNothing(t *testing.T) {
 	}
 }
 
-// screenOnLine is the last line of cyfr up's ending, which says how this
-// machine's screen shows CYFR.
-const screenOnLine = "To show CYFR on this machine's own screen, run cyfr access screen on.\n"
+// screenOnLine is the line of cyfr up's ending, among the other ways in
+// after the browser's, that says how this machine's screen shows CYFR.
+const screenOnLine = "\nOther ways in, any time:\n  cyfr access browser      use a web browser instead of the app\n" +
+	"  cyfr access screen on    show CYFR on this computer's own screen\n"
 
 // The first run asks nothing about this machine's screen: on a machine
 // that can show CYFR, at a terminal, whose screen no display manager has
-// and does not show CYFR, its ending names cyfr access screen on after the
-// ways CYFR is opened, last, as a later cyfr up's does; it runs nothing as
+// and does not show CYFR, its ending names cyfr access screen on among the
+// other ways in, after the browser's, as a later cyfr up's does; it runs nothing as
 // root. A desktop, a screen that shows CYFR or is set to at the next boot,
 // a run without a terminal, and an account cyfr access screen on refuses,
 // outside the sudo and admin groups, get no such line.
@@ -712,14 +713,14 @@ func TestTheFirstRunNamesScreenOnAndAsksNothingOfTheScreen(t *testing.T) {
 				t.Errorf("the first run asked about the screen, applied %q or asked sudo %d times:\n%s", s.applied, s.authenticated, out.String())
 			}
 			named := strings.Count(out.String(), "cyfr access screen on")
-			if got := strings.Contains(out.String(), "  Prism on this computer: "+projectPrivate(t)+"/\n") && strings.HasSuffix(out.String(), addBrowser+"\n"+screenOnLine); got != c.line || named > 1 || named == 1 != c.line {
+			if got := strings.Contains(out.String(), "  Prism on this computer: "+projectPrivate(t)+"/\n") && strings.Contains(out.String(), screenOnLine); got != c.line || named > 1 || named == 1 != c.line {
 				t.Errorf("the ending names cyfr access screen on: %v, want %v:\n%s", got, c.line, out.String())
 			}
 			out.Reset()
 			if err := runUp(context.Background(), &out, false); err != nil {
 				t.Fatalf("a later cyfr up: %v\n%s", err, out.String())
 			}
-			if got := strings.HasSuffix(out.String(), addBrowser+"\n"+screenOnLine); got != c.line {
+			if got := strings.Contains(out.String(), screenOnLine); got != c.line {
 				t.Errorf("a later cyfr up's ending names cyfr access screen on: %v, want %v:\n%s", got, c.line, out.String())
 			}
 		})

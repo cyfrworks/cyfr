@@ -15,12 +15,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var accessLinkCmd = &cobra.Command{
@@ -343,14 +345,19 @@ func (l lasting) Unwrap() error { return l.error }
 // (endpointLink), read under e's lock, so from the stack the command
 // started. It looks again every linkPoll until wait has passed or ctx
 // ends, once with no wait, and its error says why there is no link yet.
-// Before it first waits it says so on out, what for and how long; an end
-// of ctx, as Ctrl-C ends it, ends the wait at once.
+// Before it first waits it says so on out, what for and how long, and at
+// a terminal erases that line once the link is ready, when it no longer
+// says anything true; an end of ctx, as Ctrl-C ends it, ends the wait at
+// once.
 func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.Duration, out io.Writer) (link.Link, error) {
 	until := time.Now().Add(wait)
-	said := false
+	said := ""
 	for {
 		l, err := endpointLink(ctx, e, head)
 		if err == nil {
+			if said != "" && askTerminal() {
+				fmt.Fprint(out, erased(out, said))
+			}
 			return l, nil
 		}
 		if ctx.Err() != nil {
@@ -359,14 +366,14 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 		if errors.As(err, new(lasting)) || time.Now().Add(linkPoll).After(until) {
 			return link.Link{}, err
 		}
-		if !said {
+		if said == "" {
 			// Ctrl-C is a terminal's key: with no terminal it is not named.
 			stop := ""
 			if askTerminal() {
 				stop = " Ctrl-C stops the wait, and"
 			}
-			fmt.Fprintln(out, "Waiting up to a minute for the link for the CYFR app;"+stop+" `cyfr access link show` prints the link later.")
-			said = true
+			said = "Waiting up to a minute for the link for the CYFR app;" + stop + " `cyfr access link show` prints the link later."
+			fmt.Fprintln(out, said)
 		}
 		select {
 		case <-ctx.Done():
@@ -374,6 +381,21 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 		case <-time.After(linkPoll):
 		}
 	}
+}
+
+// erased is what erases line, printed last on out with its newline, from
+// out's terminal: the cursor up the rows the line took at the terminal's
+// width (80 where out's width does not read), to the start of the first,
+// then the screen cleared from there.
+func erased(out io.Writer, line string) string {
+	columns := 80
+	if f, ok := terminalOf(out).(*os.File); ok {
+		if width, _, err := term.GetSize(int(f.Fd())); err == nil && width > 0 {
+			columns = width
+		}
+	}
+	rows := max(1, (utf8.RuneCountInString(line)+columns-1)/columns)
+	return fmt.Sprintf("\x1b[%dA\r\x1b[J", rows)
 }
 
 // errWaitStopped is a wait for the link ended before the link was ready.
@@ -441,12 +463,13 @@ func setupToken() string {
 }
 
 // sayLink prints the link l, as readyLink answered it with err, for the
-// CYFR app, at a terminal with its QR code (askTerminal), which no one
-// scans from anywhere else: with token, the setup token of a CYFR no one
-// is set up on, its setup link, the link with /setup#<token>, which is
-// what a person scans or pastes to set it up; otherwise the link. With
-// err it says the link is not ready yet, why, and where it is printed
-// later.
+// CYFR app: the sentence that says what to do with it (linkShown), at a
+// terminal its QR code (askTerminal), which no one scans from anywhere
+// else, then the link on a line of its own: with token, the setup token
+// of a CYFR no one is set up on, its setup link, the link with
+// /setup#<token>, which is what a person scans or pastes to set it up;
+// otherwise the link. With err it says the link is not ready yet, why,
+// and where it is printed later.
 func sayLink(out io.Writer, l link.Link, err error, token string) {
 	if err != nil {
 		fmt.Fprintf(out, "The link for the CYFR app is not ready yet (%v); `cyfr access link show` prints it once it is.\n", err)
@@ -454,28 +477,28 @@ func sayLink(out io.Writer, l link.Link, err error, token string) {
 	}
 	terminal := askTerminal()
 	line, text := linkShown(l, token, terminal)
-	fmt.Fprintln(out, line+text)
-	if !terminal {
-		return
+	fmt.Fprintln(out, line)
+	if terminal {
+		if code, err := setup.QRText(text); err == nil {
+			fmt.Fprint(out, code)
+		}
 	}
-	if code, err := setup.QRText(text); err == nil {
-		fmt.Fprint(out, code)
-	}
+	fmt.Fprintln(out, text)
 }
 
-// linkShown is the link l as it is shown to a person, and the line that
-// says what to do with it, scanning its code too where one is shown
-// (code): with token, the setup token of a CYFR no one is set up on, its
-// setup link; otherwise the link.
+// linkShown is the link l as it is shown to a person, and the sentence
+// that says what to do with it in the CYFR app, which every place that
+// shows the link says (cyfr up's ending, cyfr access link, the app's Ways
+// in), scanning its code too where one is shown (code): with token, the
+// setup token of a CYFR no one is set up on, its setup link; otherwise
+// the link. Connect takes either.
 func linkShown(l link.Link, token string, code bool) (line, text string) {
-	scan := ""
+	line = "Press Connect, then paste the link:"
 	if code {
-		scan = "scan this code there or "
+		line = "Press Connect, then scan this code or paste the link:"
 	}
-	line = "To reach this server from the CYFR app, " + scan + "paste this link: "
 	if token != "" {
 		l.Role, l.Secret = link.Setup, token
-		line = "To set up its first person from the CYFR app, " + scan + "paste this setup link: "
 	}
 	return line, l.String()
 }

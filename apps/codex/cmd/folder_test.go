@@ -115,7 +115,8 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 // A command line a command refuses, or a machine it cannot run on, is refused
 // before CYFR's folder is looked for: a wrong word, an option of another
 // kind, two flags that exclude each other, a missing subcommand, a machine
-// whose screen cannot show CYFR.
+// whose screen cannot show CYFR; a bare cyfr access browser answers with
+// its help there.
 func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	dirs := openedDirs(t)
 	absent := filepath.Join(t.TempDir(), "absent")
@@ -145,7 +146,6 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"access", "browser"}, "cyfr access browser takes none, tailnet, domain or proxy"},
 		{[]string{"access", "link"}, "cyfr access link takes on, off, show or rotate"},
 		{[]string{"access", "screen"}, "cyfr access screen takes on or off"},
 		{[]string{"access", "browser", "none", "tailnet"}, `cyfr access browser takes none, tailnet, domain or proxy; "none tailnet" is more than one word`},
@@ -155,6 +155,11 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 		if err := runCommandLine(t, c.args...); err == nil || err.Error() != c.want {
 			t.Errorf("%s answered %v, want %q", strings.Join(c.args, " "), err, c.want)
 		}
+	}
+	// Typed bare, cyfr access browser, which cyfr up's ending names,
+	// answers with its help, as --help does, and exits 0.
+	if out, err := runCommand(t, t.Context(), "access", "browser"); err != nil || !strings.HasPrefix(out, "Choose CYFR's browser address") || !strings.Contains(out, "\n  tailnet  ") {
+		t.Errorf("cyfr access browser answered %v, printing\n%s\nwant its help", err, out)
 	}
 	if len(*dirs) != 0 {
 		t.Errorf("the engine was opened in %q", *dirs)

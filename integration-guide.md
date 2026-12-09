@@ -1491,7 +1491,7 @@ cyfr key create --name "my-app"
 #    Authorization: Bearer cyfr_sk_...
 ```
 
-The Prism console is served at the server's private address, `http://h-<16 characters>.localhost:4000` on its own machine (`cyfr up` and `cyfr access status` print it), and at its browser address when it has one, the same endpoint as the API: the canvas at `/`, and each athanor's pages under `/a/<athanor>/…`, each opening over the canvas, among them its executions, activities, builds and the Compendium, each updating as a run progresses.
+The Prism console is served at the server's private address, `http://h-<16 characters>.localhost:4000` on its own machine (`cyfr up` prints it on the machine's own screen, `cyfr access status` anywhere), and at its browser address when it has one, the same endpoint as the API: the canvas at `/`, and each athanor's pages under `/a/<athanor>/…`, each opening over the canvas, among them its executions, activities, builds and the Compendium, each updating as a run progresses.
 
 From here, your app can POST to `/mcp` with the API key and run any reagent you've granted.
 

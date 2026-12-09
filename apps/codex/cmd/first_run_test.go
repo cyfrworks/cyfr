@@ -580,37 +580,43 @@ func TestTheFirstRunWritesTheSetupTokenAndPrintsTheSetupLink(t *testing.T) {
 	}
 }
 
-// A first run's CYFR has no browser address, and its ending shows the
-// ways in, in this order, on a machine with a display or none: the link
-// for the CYFR app, the way in from any other computer, as its setup link
-// with its code; this computer's address and its setup link there; then
-// the commands that add a browser on other devices, each with what it
-// needs. No ssh line is said.
+// A first run's CYFR has no browser address, and its ending says CYFR is
+// running, then the next step: making its first person in the CYFR app,
+// with the setup link and its code; then, on this machine's own terminal
+// alone, its address on this computer and the setup link there, which
+// over SSH open nothing where the person sits; then the other ways in, one
+// short line each. So on a machine with a display or none.
 func TestTheFirstRunEndsOnTheWaysIn(t *testing.T) {
 	for _, display := range []bool{true, false} {
-		t.Run(fmt.Sprint("display ", display), func(t *testing.T) {
-			s := newFirstRunScenario(t)
-			l := serverLink(t)
-			s.answer("rpc.out", linkText(l))
-			stubLauncher(t, display, nil)
-			out, err := firstUp(t, true)
-			if err != nil {
-				t.Fatalf("cyfr up: %v\n%s", err, out)
-			}
-			l.Role, l.Secret = link.Setup, setupTokenOf(t)
-			want := "CYFR server started.\n" +
-				"From any other computer, with no account and no port opened, open CYFR in the CYFR app.\n" +
-				linkSaid(t, "To set up its first person from the CYFR app, scan this code there or paste this setup link: ", l.String()) +
-				"  Prism on this computer: " + projectPrivate(t) + "/\n" +
-				firstSetupLine(t, projectPrivate(t)) +
-				"To open CYFR in a browser on your other devices, run one of:\n" +
-				"  cyfr access browser tailnet: your devices on Tailscale. Needs a Tailscale account.\n" +
-				"  cyfr access browser domain --domain <domain>: anywhere on the internet. Needs the domain's DNS to name this computer, and its ports 80 and 443 open.\n" +
-				"  cyfr access browser proxy --domain <domain> --proxy-hops <count>: through a proxy of your own. Needs it to forward to 127.0.0.1:4001 on this computer.\n"
-			if !strings.HasSuffix(out, want) || strings.Contains(out, "ssh -L") {
-				t.Errorf("the first run ended:\n%s\nwant it to end:\n%s", out, want)
-			}
-		})
+		for _, remote := range []bool{false, true} {
+			t.Run(fmt.Sprintf("display %v, over SSH %v", display, remote), func(t *testing.T) {
+				s := newFirstRunScenario(t)
+				l := serverLink(t)
+				s.answer("rpc.out", linkText(l))
+				stubLauncher(t, display, nil)
+				saved := machine.remote
+				t.Cleanup(func() { machine.remote = saved })
+				machine.remote = func() bool { return remote }
+				out, err := firstUp(t, true)
+				if err != nil {
+					t.Fatalf("cyfr up: %v\n%s", err, out)
+				}
+				l.Role, l.Secret = link.Setup, setupTokenOf(t)
+				want := "CYFR is running.\n" +
+					"\nNext: make yourself its first person\n" +
+					"  1. On your own computer, open the CYFR app (cyfr.run)\n" +
+					"  2. " + linkSaid(t, linkLine, l.String())
+				if !remote {
+					want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
+				}
+				want += "\nOther ways in, any time:\n" +
+					"  cyfr access browser      use a web browser instead of the app\n" +
+					"  cyfr access link show    print the link again\n"
+				if !strings.HasSuffix(out, want) || remote && strings.Contains(out, ".localhost:") {
+					t.Errorf("the first run ended:\n%s\nwant it to end:\n%s", out, want)
+				}
+			})
+		}
 	}
 }
 

@@ -346,7 +346,7 @@ await "the stand-in to serve" 60 standin_serves
 # which carry the pre-shared key: a failure prints neither.
 cyfr_cli up </dev/null >"$WORK/up.log" 2>&1 ||
   fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
-grep -q "paste this setup link: cyfr://link/1/$PORT/tc" "$WORK/up.log" ||
+grep -A1 -xF "  2. Press Connect, then paste the link:" "$WORK/up.log" | grep -q "^cyfr://link/1/$PORT/tc[^ ]*/setup#" ||
   fail "cyfr up printed no setup link: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
 link_held() { [ -n "$(field LINK "$(rpc 'IO.puts("LINK=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))' 2>/dev/null)")" ]; }
 await "the endpoint to hold the link the link service sent" 90 link_held

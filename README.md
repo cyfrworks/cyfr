@@ -51,7 +51,7 @@ The script installs `cyfr` once cosign has verified the release's signature, and
 
 CYFR runs in Docker. On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs what the machine lacks, Docker and the AppArmor profile that Locus, CYFR's sandbox, runs under: it shows the commands, then runs them with `sudo`, which asks for your login password once for the install and `cyfr up` together. Ubuntu's universe archive must be on (`sudo add-apt-repository universe`). Elsewhere, install Docker first: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, or your distribution's packages on another Linux.
 
-`cyfr up` ends on the ways in, among them two setup links: one for the CYFR app, `cyfr://link/…/setup#…`, and one for a browser on the server, `http://h-….localhost:4000/setup#…`. Paste the first into the CYFR app on your computer (below) or open the second on the server. A browser on another computer is added with [`cyfr access browser`](#how-cyfr-is-reached).
+`cyfr up` ends on the next step: in the CYFR app on your computer (below), press Connect, then scan the code it prints or paste its setup link, `cyfr://link/…/setup#…`. On the server's own screen it also prints a setup link for a browser there, `http://h-….localhost:4000/setup#…`, which it leaves out over SSH. `cyfr access link show` prints the link again, and a browser on another computer is added with [`cyfr access browser`](#how-cyfr-is-reached).
 
 ### On a desktop
 
@@ -232,7 +232,7 @@ Where Locus can run virtual machines, each person's programs run in a small comp
 
 ### Reaching Prism on the server
 
-With no browser address, CYFR answers on the server's loopback alone. Forward it over SSH, then open on your computer the private address `cyfr up` printed (with another `CYFR_PORT`, change both 4000s):
+With no browser address, CYFR answers on the server's loopback alone. Forward it over SSH, then open on your computer the private address `cyfr access status` prints (with another `CYFR_PORT`, change both 4000s):
 
 ```bash
 SERVER=you@cyfr.example.com
