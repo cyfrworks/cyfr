@@ -1,6 +1,7 @@
 /* =============================================================
    Weather Lookup — app.js
-   Fetches weather from wttr.in (no API key required).
+   Asks wttr.in for the weather (no API key required) through the
+   http reagent the manifest depends on.
    ============================================================= */
 
 // ── DOM refs ────────────────────────────────────────────────
@@ -77,6 +78,36 @@ function setSearching(active) {
 }
 
 // ── Core fetch ───────────────────────────────────────────────
+function notFound() {
+  return new Error(`🌍 Could not find weather for "${lastCity}". Check the spelling and try again.`);
+}
+
+/**
+ * The forecast in the http reagent's answer to `api#fetch`, its result's
+ * JSON form: `{ok: response}`, the body as padded base64, or
+ * `{err: failure}`, one of `{status: n}`, `{refused: sentence}` and
+ * `{failed: sentence}`. Throws the sentence the page shows otherwise.
+ */
+function forecastOf(answer) {
+  if ('err' in answer) {
+    const failure = answer.err;
+    if (failure.status === 404) throw notFound();
+    if ('status' in failure) throw new Error(`HTTP ${failure.status}: Could not fetch weather data.`);
+    if ('failed' in failure) throw new Error('Unable to connect to the weather service. Check your internet connection.');
+    throw new Error(failure.refused);
+  }
+
+  const res = answer.ok;
+  if (res.status === 404) throw notFound();
+  if (res.status < 200 || res.status > 299) {
+    throw new Error(`HTTP ${res.status}: Could not fetch weather data.`);
+  }
+  if (res.truncated) throw new Error('The weather service answered more than could be read.');
+
+  const bytes = Uint8Array.from(atob(res.body), c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 async function fetchWeather(city) {
   if (!city || !city.trim()) {
     input.focus();
@@ -91,33 +122,21 @@ async function fetchWeather(city) {
     const encoded = encodeURIComponent(lastCity);
     const url = `https://wttr.in/${encoded}?format=j1`;
 
-    const res = await fetch(url);
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: Could not fetch weather data.`);
-    }
-
-    const data = await res.json();
+    const answer = await cyfr.invoke("r:local.http:2.0.4", "api#fetch", { url });
+    const data = forecastOf(answer);
 
     // Validate response shape
     if (!data || !data.current_condition || !data.current_condition[0]) {
-      throw new Error('City not found or no weather data available.');
+      throw notFound();
     }
 
     renderWeather(data);
     showOnly('weather-card');
 
   } catch (err) {
-    let msg = err.message || 'Something went wrong. Please try again.';
-
-    // Friendlier messages for common failures
-    if (msg.includes('404') || msg.includes('not found') || msg.toLowerCase().includes('city')) {
-      msg = `🌍 Could not find weather for "${lastCity}". Check the spelling and try again.`;
-    } else if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-      msg = 'Unable to connect to the weather service. Check your internet connection.';
-    }
-
-    errorMsg.textContent = msg;
+    // CYFR's own refusal (a CyfrError, the person's no among them) and
+    // forecastOf's failures carry the sentence to show.
+    errorMsg.textContent = err.message || 'Something went wrong. Please try again.';
     showOnly('error-state');
   } finally {
     setSearching(false);
