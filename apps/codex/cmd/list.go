@@ -56,7 +56,7 @@ var listCmd = &cobra.Command{
 				return nil
 			}
 			fmt.Println("Nothing is installed.")
-			fmt.Println("\nHint: use 'cyfr register' to index local entries or 'cyfr pull <ref>' to download from the registry.")
+			fmt.Println("\nHint: 'cyfr pull <ref>' downloads one from the registry.")
 			return nil
 		}
 

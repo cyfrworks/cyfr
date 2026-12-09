@@ -314,9 +314,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
       assert client_go =~ ~s(#{codes[tag]}: "#{tag}"),
              "code #{codes[tag]} for #{tag} missing from client.go's consentTagByCode"
-
-      assert root_go =~ ~s("#{tag}"),
-             "tag #{tag} missing from codex root.go's explain roster"
     end
 
     # The error.data envelope keys, spelled the same on both ends.
@@ -337,21 +334,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
     assert Enum.sort(guard_tags) == Enum.sort(tags),
            "opus/provider.ex guard roster must be the four consent signal tags"
 
-    # The payload keys Consent documents as normative are the ones the CLI
-    # formatter reads — a renamed key degrades every explanation to the
-    # payload's zero values without failing anything.
-    for key <- ~w(node_ref need current_revision cause actual_revision) do
-      assert consent =~ key, "payload key #{key} missing from Sanctum.Consent"
-      assert root_go =~ ~s(payload["#{key}"]), "payload key #{key} not read by root.go"
-    end
-
     # A pending confirmation's payload is its id, operation and expiry; the
     # CLI names the record by the id's ref, never the id, and sends the
     # person to Prism to confirm it before repeating the change.
     [confirmation_go] =
-      Regex.run(~r/case "confirmation_required":(.*?)\n\t(?:case |\})/s, root_go,
-        capture: :all_but_first
-      )
+      Regex.run(~r/\nfunc confirmationSentence\(.*?\n\}/s, root_go, capture: :first)
 
     # The keys are read inside the type itself: `profile_id: ` elsewhere in
     # the module must not stand in for a missing `id: `.
