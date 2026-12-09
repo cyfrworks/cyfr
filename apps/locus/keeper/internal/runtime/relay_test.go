@@ -453,6 +453,44 @@ func TestNeitherReportIsAnOperationOfTheRelay(t *testing.T) {
 	}
 }
 
+// A runner's secret_get crosses the relay as any host call: each of the
+// vectors' guarded secret_get rows is posted to CYFR as the runner sealed
+// it, its body the row's, and CYFR's answer, the secret, a guest error or
+// asked, is handed back to the runner as CYFR sealed it.
+func TestASecretGetCrossesTheRelayAsAnyHostCall(t *testing.T) {
+	var v struct {
+		Guarded struct {
+			Secret []struct {
+				Name   string `json:"name"`
+				Body   string `json:"body"`
+				Answer string `json:"answer"`
+			} `json:"secret"`
+		} `json:"guarded_cases"`
+	}
+	vector(t, "host_api.json", &v)
+	if len(v.Guarded.Secret) == 0 {
+		t.Fatal("guarded_cases has no secret_get row")
+	}
+	r := newRelayRig(t)
+	for i, c := range v.Guarded.Secret {
+		body, err := wirejson.Read([]byte(c.Body))
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		r.host.Answer("secret_get", runtimetest.Sealed([]byte(c.Answer)))
+		seq, fields := r.sendCall(call{op: "secret_get", args: body.(map[string]any)["args"]})
+		answer := r.until("the secret_get's answer", answerTo(seq))
+		plain, err := workerauth.OpenCall(r.attempt.Keys.Seal, workerauth.Answer, fields, string(answer.Body))
+		if answer.Status != 200 || err != nil || string(plain) != c.Answer {
+			t.Fatalf("%s: the runner heard %d %q", c.Name, answer.Status, plain)
+		}
+		posted := r.host.Requests("secret_get")
+		if len(posted) != i+1 || string(posted[i].Plain) != c.Body {
+			t.Fatalf("%s: CYFR opened %v", c.Name, posted)
+		}
+	}
+}
+
 // A poster holds its answer's grant until the relay has written the
 // answer, and gives it back then; one whose relay ends before it is
 // written gives it back too.
