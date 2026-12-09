@@ -186,7 +186,7 @@ defmodule PrismWeb.ShellProgramsTest do
        %{conn: conn, user: user, athanor: athanor} do
     # Opened on the Programs page, whose tab then closes.
     {page, _html} = mount_athanor(conn, "/programs", athanor)
-    page |> element("tr[phx-value-name=claude]") |> render_click()
+    page |> element(~s(tr[data-name="claude"] [data-test="settings"])) |> render_click()
     page |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
     render_async(page, @answered_ms)
     path = assert_patch(page, @answered_ms)
