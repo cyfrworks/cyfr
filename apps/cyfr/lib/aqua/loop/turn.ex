@@ -85,14 +85,17 @@ defmodule Aqua.Loop.Turn do
 
   @doc """
   Build the spec for `turn` as `ctx` (the actor's external-plane context).
-  `opts`: `:excerpt?` (read the room excerpt the turn's options name).
+  `opts`: `:excerpt?` (read the room excerpt the turn's options name) and
+  `:reading` (the list's servers as the turn's start read them,
+  `read_servers/2`).
 
   The turn's authority is its whole one (`authority/2`), built from the
   soul's list as the pinned agent holds it, every member's turn under the
-  soul's, and the list's servers read once here (`Sanctum.Proxy`'s
-  `list_external_tools/2`): what it reaches and what it hands are of that
-  one reading. A turn taken over or recovered is built again the same
-  way from its row.
+  soul's, and one reading of the list's servers: what it reaches and what
+  it hands are of that one reading. A turn's start reads them before it
+  pins the agent, so an edit made while they are read is refused here
+  (`:agent_moved`); a turn taken over or recovered is built without
+  `:reading` and reads them again here.
 
   A reagent brain's own grant is the one the turn's row pinned with its
   start (`brain_pin/5`), and nothing else: a turn whose row pins none
@@ -122,7 +125,7 @@ defmodule Aqua.Loop.Turn do
          {:ok, roster} <- Aqua.AgentConfig.roster(ctx),
          {:ok, agent} <- agent(ctx, turn),
          :ok <- held(agent),
-         reading = read_list(ctx, agent["tools"]),
+         reading = Keyword.get_lazy(opts, :reading, fn -> read_servers(ctx, agent["tools"]) end),
          authority = authority(agent["tools"], reading),
          soul? = Prima.AgentRef.soul?(agent["name"]),
          options = decode(turn.options),
@@ -229,11 +232,15 @@ defmodule Aqua.Loop.Turn do
     |> Enum.sort()
   end
 
-  # The list's servers as Sanctum's port reads them now, asking only those
-  # its entries name: each that answers with what it exposes and offers. A
-  # server that does not answer, or that the athanor no longer holds, is
-  # absent and exposes nothing. A list with no outside entry reads none.
-  defp read_list(ctx, tools) do
+  @doc """
+  The servers `tools`, the soul's list, names, as Sanctum's port reads
+  them now (`list_external_tools/2`), asking only those its outside
+  entries name: each that answers, with what it exposes and offers. A
+  server that does not answer, or that the athanor no longer holds, is
+  absent and exposes nothing. A list with no outside entry reads none.
+  """
+  @spec read_servers(Context.t(), [String.t()]) :: [Sanctum.Proxy.server_listing()]
+  def read_servers(%Context{} = ctx, tools) do
     case Enum.map(outside_entries(tools), &elem(&1, 0)) do
       [] -> []
       servers -> Sanctum.Proxy.impl!().list_external_tools(ctx, servers)
@@ -681,7 +688,7 @@ defmodule Aqua.Loop.Turn do
 
   # The brain's own answers about itself, started by the host in a
   # worker as a root of its own under the brain's pinned profile and
-  # consent, naming the turn. A completed run answers its result's JSON
+  # consent, naming the turn, seeded with what the turn read. A completed run answers its result's JSON
   # form; a run that broke answers CYFR's error.
   defp capability_probe(ctx, authority, release, turn) do
     fn call ->
@@ -690,6 +697,7 @@ defmodule Aqua.Loop.Turn do
           Opus.run_root(ctx, {:id, authority.profile_id}, release, call,
             consent_id: authority.consent_id,
             turn_id: turn.id,
+            read_threads: Arca.ThreadStorage.threads_of(turn.read_threads),
             retention_class: "chat_step"
           )
         end)

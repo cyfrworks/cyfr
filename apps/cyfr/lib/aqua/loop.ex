@@ -613,6 +613,11 @@ defmodule Aqua.Loop do
   defp claim_and_start(ctx, turn) do
     with {:ok, slot} <- Aqua.Slots.take(ctx) do
       with {:ok, snapshot} <- snapshot(ctx, turn),
+           # The list's servers read once for the turn's start, before its
+           # pins: what its authority reaches and what it hands are of that
+           # one reading, and an edit made while they are read moves the
+           # pinned digest, which the build refuses.
+           reading = Turn.read_servers(ctx, snapshot.agent.tools),
            # A server's line that no longer stands as its turn first starts
            # asks no model: the turn ends with nothing run. A store that
            # cannot say ends it as any store failure after the slot does.
@@ -639,7 +644,7 @@ defmodule Aqua.Loop do
                  })
                )
              end),
-           {:ok, spec} <- Turn.build(ctx, started, []) do
+           {:ok, spec} <- Turn.build(ctx, started, reading: reading) do
         {:ok,
          %State{
            facts: Aqua.Harness.facts(spec),
