@@ -131,15 +131,15 @@ export default function Village() {
     ...scene.things.flatMap((placed) => [...placed.crew.map(({ member }) => `member:${member.name}`), `thing:${placed.thing.card.id}`]),
     ...scene.camps.flatMap((camp) => camp.crew.map(({ member }) => `member:${member.name}`)),
   ];
+  // The focus moves with the act that closes a card, never a frame later
+  // from the page's top.
   const focusOn = (key: string | null) => {
-    requestAnimationFrame(() => {
-      const button = key ? sceneBox.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null;
-      (button ?? title.current)?.focus();
-    });
+    const button = key ? sceneBox.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null;
+    (button ?? title.current)?.focus();
   };
   const close = (refocus: string | null) => {
     setOpened(null);
-    if (refocus) focusOn(refocus);
+    focusOn(refocus);
   };
   // After a card leaves the village, the focus goes to what stood after it,
   // or before it when it stood last.
@@ -376,8 +376,9 @@ function AquaLabel({ at, g, S }: { at: Spot; g: number; S: number }) {
 
 // What is opened over the village, within the page: above what was
 // pressed when the window shows room for it there, below when it shows
-// room there, and brought into the window once placed, its top first when
-// it is taller. Escape or Close closes it; until then Tab keeps to it.
+// room there, and brought into the window once placed and as it grows,
+// its top first when it is taller. Escape or Close closes it; until then
+// Tab keeps to it.
 function Pop({
   anchor,
   top,
@@ -425,16 +426,19 @@ function Pop({
     const roomBelow = window.innerHeight - EDGE - (origin + low);
     setAbove(roomAbove >= height || (roomBelow < height && roomAbove > roomBelow && high - height >= 0));
   }, [height, above, high, low]);
-  // Then into the window.
+  // Then into the window, and again each time it grows (Edit opened, a
+  // refusal's words said).
+  const shown = useRef(0);
   useLayoutEffect(() => {
     const el = self.current;
-    if (!el || above === null) return;
+    if (!el || above === null || height <= shown.current) return;
+    shown.current = height;
     const box = el.getBoundingClientRect();
     const over = box.top - EDGE;
     const under = box.bottom - (window.innerHeight - EDGE);
     if (over < 0) window.scrollBy(0, over);
     else if (under > 0) window.scrollBy(0, Math.min(under, over));
-  }, [above]);
+  }, [above, height]);
   const y = above ? Math.max(0, high - height) : low;
   return (
     <div
@@ -446,8 +450,12 @@ function Pop({
       style={{ left: x, top: y, width: popWidth, opacity: above === null ? 0 : 1, ["--stem" as string]: `${centre - x}px` }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
+          // A card in Edit leaves the edit first, wherever the focus is in
+          // it; the next Escape closes it.
           event.stopPropagation();
-          close();
+          const leave = event.currentTarget.querySelector<HTMLButtonElement>("[data-leave-edit]");
+          if (leave) leave.click();
+          else close();
         } else if (event.key === "Tab") {
           const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("button, input, textarea")];
           const at = document.activeElement;
@@ -510,13 +518,16 @@ function CardBody({
     setValues(opening.read);
   };
   // Edit opened holds the focus on the title; Save or Cancel gives it back
-  // to Edit.
-  useEffect(() => {
+  // to Edit, as the edit leaves.
+  const leaving = useRef(false);
+  useLayoutEffect(() => {
     if (edit) titleInput.current?.focus();
+    else if (leaving.current) editButton.current?.focus();
+    leaving.current = false;
   }, [edit]);
   const stop = () => {
+    leaving.current = true;
     setEdit(null);
-    requestAnimationFrame(() => editButton.current?.focus());
   };
   const save = () =>
     edit &&
@@ -535,15 +546,7 @@ function CardBody({
         {card.within && <span className="in">{card.within}</span>}
       </div>
       {edit ? (
-        <div
-          className="edit"
-          onKeyDown={(event) => {
-            // Escape leaves the edit and keeps the card; a second closes it.
-            if (event.key !== "Escape") return;
-            event.stopPropagation();
-            stop();
-          }}
-        >
+        <div className="edit">
           <input ref={titleInput} aria-label="Title" value={values.title} onChange={(event) => setValues({ ...values, title: event.target.value })} />
           <textarea aria-label="Text" rows={3} value={values.text} onChange={(event) => setValues({ ...values, text: event.target.value })} />
           <div className="a">
@@ -552,7 +555,7 @@ function CardBody({
                 Save
               </button>
             )}
-            <button type="button" className="btn" onClick={stop}>
+            <button type="button" className="btn" data-leave-edit onClick={stop}>
               Cancel
             </button>
           </div>
