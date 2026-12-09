@@ -282,6 +282,9 @@ PY
   proposals() { local n; n=$(grep -c '^CYFR: home: http://h-xeypbemm44chehc5\.localhost:4321$' "$OUT/app.log" 2>/dev/null); echo "${n:-0}"; }
   BOX_AT="36 66" OTHER_AT="36 142"
   departures() { local n; n=$(grep -c '^CYFR: left: the person chose another$' "$OUT/app.log" 2>/dev/null); echo "${n:-0}"; }
+  # The shell's page up, its tiles aside: the rail's corner and the page's
+  # top right as painted reads them.
+  up() { painted; grep -q "^the rail's corner (15, 15, 26), the top right (11, 20, 24) " "$OUT/saw"; }
   ends() { local n; n=$(grep -c '^ended' "$OUT/launches" 2>/dev/null); echo "${n:-0}"; }
   # A departure on the box (switched): the CYFR elsewhere pressed while This
   # box shows, the window shown closes within HIDE_MS of the press,
@@ -289,6 +292,12 @@ PY
   # newer one shows the chooser, the CYFR elsewhere not answering; This
   # box pressed opens its page again, painted, with no departure (nothing
   # was open), so the next row starts from it; neither ends the app.
+  # The window This box opens can map after the press's pointer has left
+  # the rail, and knows the pointer only on This box's tile, lit as hovered,
+  # until a motion reaches it: once its page is up (the rail's corner and
+  # the page's top right painted), the pointer moves once more, to a place
+  # other than where it rests (labwc sends no motion for the same place),
+  # inside the page where nothing lights, and only then is it read.
   switched() {
     local was before ended opened
     was=$(shown | head -n 1) before=$(departures) ended=$(ends)
@@ -298,7 +307,9 @@ PY
     opened=$(proposals)
     press $BOX_AT
     within 30 sh -c "[ \$(grep -c '^CYFR: home: http://h-xeypbemm44chehc5\.localhost:4321\$' $OUT/app.log) -gt $opened ]" || { echo "This box was not proposed" >"$OUT/why"; return 1; }
-    within 30 painted || { echo "This box's page did not show again; the paint check last saw $(cat "$OUT/saw")" >"$OUT/why"; return 1; }
+    within 30 up || { echo "This box's page did not show again; the paint check last saw $(cat "$OUT/saw")" >"$OUT/why"; return 1; }
+    python3 -I /fixture/tap.py --move 1200 100 2>>"$OUT/tap.log"
+    within 30 painted || { echo "This box's page showed again, and once the pointer had moved the paint check last saw $(cat "$OUT/saw")" >"$OUT/why"; return 1; }
     [ "$(ends)" = "$ended" ] || { echo "the app ended" >"$OUT/why"; return 1; }
   }
   within 30 sh -c "[ \$(grep -c '^CYFR: home: http://h-xeypbemm44chehc5\.localhost:4321\$' $OUT/app.log) -ge 1 ]"

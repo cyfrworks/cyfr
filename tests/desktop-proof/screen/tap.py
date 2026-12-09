@@ -6,7 +6,11 @@ playback before it holds the screen awake. The pointer stays until the tap
 is taken, which wlrctl's does not, and then moves to the output's top
 right corner, where no page draws anything that lights: the cursor stays
 where this pointer leaves it after the pointer goes, and Chromium keeps
-what is under it lit as hovered, a rail's tile just pressed among them."""
+what is under it lit as hovered, a rail's tile just pressed among them.
+
+With --move it only moves the pointer to X Y: a window that maps after the
+pointer last moved knows it only where it was before, until a motion
+reaches that window."""
 
 import os
 import socket
@@ -18,7 +22,8 @@ DISPLAY, REGISTRY, LISTED, MANAGER, POINTER, MOVED = 1, 2, 3, 4, 5, 6
 MANAGER_NAME = "zwlr_virtual_pointer_manager_v1"
 LEFT_BUTTON = 272
 
-x, y = int(sys.argv[1]), int(sys.argv[2])
+moving = sys.argv[1] == "--move"
+x, y = int(sys.argv[-2]), int(sys.argv[-1])
 compositor = socket.socket(socket.AF_UNIX)
 compositor.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
 
@@ -47,6 +52,17 @@ def motion(at_x, at_y=y):
     send(POINTER, 4)
 
 
+def taken():
+    """labwc has taken what was sent once it answers a sync sent after it,
+    before the pointer goes with this connection."""
+    send(DISPLAY, 0, struct.pack("=I", MOVED))
+    while True:
+        target, sized = struct.unpack("=II", exactly(8))
+        exactly((sized >> 16) - 8)
+        if target == MOVED:
+            break
+
+
 send(DISPLAY, 1, struct.pack("=I", REGISTRY))
 send(DISPLAY, 0, struct.pack("=I", LISTED))
 name = None
@@ -65,6 +81,10 @@ if name is None:
 send(REGISTRY, 0, struct.pack("=I", name) + text(MANAGER_NAME) + struct.pack("=II", 1, MANAGER))
 send(MANAGER, 0, struct.pack("=II", 0, POINTER))
 time.sleep(1)  # sleep-ok: the seat tells its clients of a pointer, which answers nothing to wait on
+if moving:
+    motion(x)
+    taken()
+    sys.exit(0)
 motion(x + 2)
 motion(x)
 time.sleep(0.3)  # sleep-ok: the pointer enters the window before it presses
@@ -79,11 +99,4 @@ for pressed in (1, 0):
     time.sleep(0.1)  # sleep-ok: the length of a tap
 time.sleep(0.7)  # sleep-ok: the tap is taken before its pointer moves on
 motion(1279, 0)
-# labwc has taken the move once it answers a sync sent after it, before
-# the pointer goes with this connection.
-send(DISPLAY, 0, struct.pack("=I", MOVED))
-while True:
-    target, sized = struct.unpack("=II", exactly(8))
-    exactly((sized >> 16) - 8)
-    if target == MOVED:
-        break
+taken()
