@@ -86,11 +86,8 @@ defmodule Sanctum.Gate.TurnLineageTest do
     refute Map.has_key?(received, "attempt")
   end
 
-  test "a lineage a guest put in the arguments admits nothing", %{
-    ctx: ctx,
-    authority: authority,
-    lineage: lineage
-  } do
+  test "a lineage a guest put in the arguments admits nothing and never reaches the provider",
+       %{ctx: ctx, authority: authority, lineage: lineage} do
     guest = %{
       "action" => "empty",
       "turn_id" => lineage.turn_id,
@@ -99,9 +96,43 @@ defmodule Sanctum.Gate.TurnLineageTest do
       "thread_id" => lineage.thread_id
     }
 
-    # Refused at admission: no handler ran, so nothing reached the provider.
+    # With no host lineage it is refused at admission: no handler ran.
     assert {:error, %Refusal{stage: :admission, reason: {:invalid_argument, _}}} =
              chain(ctx, guest, authority, nil)
+
+    # A reagent run's call carrying it is admitted as the run's, and the
+    # provider is handed none of the turn's keys.
+    run_authority = run_authority()
+
+    run =
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: run_authority})
+      |> Map.take([:parent_execution_id, :attempt])
+
+    assert {:ok, received} = chain(ctx, guest, run_authority, run)
+    assert received["parent_execution_id"] == run.parent_execution_id
+    for key <- @turn_keys, do: refute(Map.has_key?(received, key), key)
+  end
+
+  # A reagent's root authority granting the probe, as a run's chain holds.
+  defp run_authority do
+    source = Prima.Test.AuthorityFixtures.caller_ref()
+
+    graph =
+      put_in(
+        Prima.Test.AuthorityFixtures.graph_map(),
+        ["nodes", source, "edges", "@ingress", "tools"],
+        ["typed_probe.empty"]
+      )
+
+    {:ok, blob} = Prima.Authority.Blob.parse(graph)
+
+    {:ok, authority} =
+      Prima.Authority.root(Prima.Test.AuthorityFixtures.profile(), blob,
+        ceiling: Prima.Test.AuthorityFixtures.ceiling()
+      )
+
+    authority
   end
 
   test "a turn that ended admits nothing", %{ctx: ctx, authority: authority, lineage: lineage} do
