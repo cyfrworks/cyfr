@@ -6,9 +6,10 @@
 // the road itself, then `remembered` and `changed`, which read the
 // account service this computer approved.
 
-import {app} from "electron"
+import {app, nativeImage} from "electron"
 
 import {atChooser} from "../../../apps/codex/desktop/src/states.js"
+import vector from "../../fixtures/link_code.json"
 import {fromCause, processLoss} from "../bound.mjs"
 import {DIRECTORY, HOME, LOOPBACK, NAME, appWindows, arm, rail, childOfFrame, atBootstrap, atDevice, atHome, bare, childOfThis, chooserWindow, content, contentAt, decided, decisions, fault, frontLength, afterLock, closedAtLock, harvest, history, historyAtLock, inputs, js, judged, literal, load, PHASE, lockDetail, lockedOut, log, machine, openCYFR, opens, pageKilled, processState, question, reachedSince, record, refused, reloaded, row, run, secondClient, section, seen, sessionCookie, shownAgain, signOutsSince, signedOutOnward, sleep, submit, submitConnect, text, throughComputerLock, toldUnanswered, unansweredLoad, undisturbed, waitFor} from "../lib.js"
 
@@ -47,6 +48,32 @@ app.on("web-contents-created", (_event, wc) => {
 const OTHER_DIRECTORY = "https://other.test"
 // How long a session may outlive its device's channel.
 const ONE_MINUTE = 60_000
+
+// A picture of `rows`, a QR code's modules (link_code.json), as a PNG
+// file's bytes in base64: four pixels a module, dark on light, in a quiet
+// zone of four modules.
+function codePicture(rows, scale = 4) {
+  const side = (rows.length + 8) * scale
+  const bgra = Buffer.alloc(side * side * 4, 0xff)
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      if (rows[Math.floor(y / scale) - 4]?.[Math.floor(x / scale) - 4] === "1") bgra.fill(0, (y * side + x) * 4, (y * side + x) * 4 + 3)
+    }
+  }
+  return nativeImage.createFromBitmap(bgra, {width: side, height: side}).toPNG().toString("base64")
+}
+
+// The picture `png` (base64) dropped on the chooser as a file is dropped:
+// what its reader then says, the field and how many Connects it made.
+async function dropped(wc, png) {
+  await js(wc, `(() => { const bytes = Uint8Array.from(atob(${literal(png)}), (c) => c.charCodeAt(0)), d = new DataTransfer()
+    d.items.add(new File([bytes], "code.png", {type: "image/png"}))
+    document.querySelector("#address").value = ""
+    document.body.dispatchEvent(new DragEvent("drop", {dataTransfer: d, bubbles: true, cancelable: true})); return 1 })()`)
+  return waitFor(() => js(wc, `(() => { const r = document.querySelector("#read")
+    return /^Reading/.test(r.textContent) ? null : {said: r.textContent, bad: r.className === "bad", field: document.querySelector("#address").value,
+      connects: performance.getEntriesByType("resource").filter((e) => e.name.endsWith("/bootstrap/connect")).length} })()`), "the picture read")
+}
 
 // The answer refusing session cookie `value`, or null while it still opens.
 async function refusalOf(value) {
@@ -104,11 +131,38 @@ async function connectPhase() {
     "the app opens at Connect to a CYFR, with nothing to tell, though its first request went before main heard of the page",
     {...chooser, reads: [...stateReads]})
 
+  // code_reader: a picture of a CYFR's code, a setup link as long as a
+  // real one, dropped on Connect puts the link in the field and connects
+  // nothing; one with no code is refused beside the reader.
+  const read = await dropped(w.webContents, codePicture(vector["codes"][0].rows))
+  const blank = await dropped(w.webContents, codePicture([]))
+  row("code_reader", read.field === vector["link"] && read.said === "The link from the code is in the field above. Press Connect." &&
+    !read.bad && read.connects === 0 && blank.field === "" && blank.bad && /^No code could be read/.test(blank.said),
+  "a picture of a CYFR's code dropped on Connect puts its link in the field and connects nothing; one with no code is refused beside the reader",
+  {read: {...read, field: read.field === vector["link"] ? "the link" : read.field.length}, blank})
+
+  // camera: Use the camera gets this run's camera, video alone, at
+  // Connect, whose microphone is refused; leaving Connect for the question
+  // below ends its tracks.
+  await js(w.webContents, `document.querySelector("#camera").click(); 1`)
+  const camera = await waitFor(() => js(w.webContents, `(() => { const v = document.querySelector("#seen")
+    if (v.hidden || !v.videoWidth) return null
+    window.proofTracks = v.srcObject.getTracks()
+    return {kinds: proofTracks.map((t) => t.kind), button: document.querySelector("#camera").textContent, said: document.querySelector("#read").textContent} })()`),
+  "the camera's picture at Connect")
+  const microphone = await js(w.webContents, `navigator.mediaDevices.getUserMedia({audio: true}).then((m) => { m.getTracks().forEach((t) => t.stop()); return "granted" }, (e) => e.name)`)
+
   // custom_directory: an account service other than cyfr.run is shown
   // whole and asked about.
   const dirBefore = (await seen("dir.test")).length
   await submitConnect(w.webContents)
   const asked = await question(w.webContents)
+  const ended = await waitFor(() => js(w.webContents, `(window.proofTracks.every((t) => t.readyState === "ended") &&
+    document.querySelector("#seen").hidden && document.querySelector("#seen").srcObject === null) || null`), "the camera to stop")
+  row("camera", camera.kinds.join() === "video" && camera.button === "Close the camera" && camera.said === "Hold the code up to the camera." &&
+    microphone === "NotAllowedError" && ended === true,
+  "Connect gets the camera, video alone, while the microphone is refused to it; once Connect is left the camera's tracks end",
+  {camera, microphone})
   row("custom_directory", asked.home === HOME && asked.service === DIRECTORY,
     "a CYFR on another account service than cyfr.run shows it whole and asks about it", asked)
   await js(w.webContents, `document.querySelector("#decline").click()`)

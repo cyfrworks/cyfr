@@ -194,22 +194,52 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, conn: log_in_user(conn, user), athanor: mine, ctx: ctx}
     end
 
-    # Tincture `name` of `publisher` installed in the athanor, with
-    # `block` beside its entry.
-    defp installed!(ctx, publisher, name, block) do
-      manifest = %{
-        "name" => name,
-        "version" => "1.0.0",
-        "publisher" => publisher,
-        "tincture" => Map.put(block, "entry", "index.html")
-      }
-
-      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, "1.0.0",
-        manifest: manifest,
+    # Tincture `name` of `publisher` installed in the athanor at `version`,
+    # with `block` beside its entry.
+    defp installed!(ctx, publisher, name, block, version \\ "1.0.0") do
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
+        manifest: tincture(publisher, name, version, block),
         files: [{"index.html", "<!doctype html><title>#{name}</title>"}]
       )
 
       Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+    end
+
+    defp tincture(publisher, name, version, block) do
+      %{
+        "name" => name,
+        "version" => version,
+        "publisher" => publisher,
+        "tincture" => Map.put(block, "entry", "index.html")
+      }
+    end
+
+    # A seed of the test's own, the suite's copied, shipping each local
+    # tincture `units` names, `{name, version, block}`.
+    defp shipped!(units) do
+      Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
+
+      for {name, version, block} <- units do
+        Arca.Test.UnitFixtures.seed_entry!("t", "local", name, version,
+          manifest: tincture("local", name, version, block),
+          files: [{"index.html", "<!doctype html><title>#{name}</title>"}]
+        )
+      end
+
+      :ok
+    end
+
+    # The athanor's registry rows of local tincture `name`, by version.
+    defp versions_held(ctx, name) do
+      {:ok, rows} =
+        Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
+          kind: "t",
+          publisher: "local",
+          name: name,
+          limit: :none
+        )
+
+      rows |> Enum.map(& &1.version) |> Enum.sort()
     end
 
     # The person's layout as the gate answers it to them.
@@ -334,6 +364,153 @@ defmodule PrismWeb.AquaLiveTest do
         assert {"t:bob.gone", "gone by bob, not installed"} in canvas_choices(view, key)
         refute has_element?(view, ~s(#aqua-canvas-#{other} [data-test="aqua-canvas-missing"]))
       end
+    end
+
+    test "a canvas CYFR ships and the athanor lacks has Install, whose press pulls it, and the settings then offer it with the person's picks left as they were",
+         %{conn: conn, athanor: athanor, ctx: ctx} do
+      shipped!([{"kanban", "1.0.0", %{"canvas" => %{}}}, {"notes", "1.0.0", %{}}])
+      picks = layout_keys(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+      offer = "#aqua-canvas-offer-kanban"
+      assert has_element?(view, offer, "kanban")
+      assert has_element?(view, offer <> ~s( [data-test="aqua-canvas-offer-version"]), "1.0.0")
+      assert has_element?(view, offer <> ~s( button[data-test="install"]), "Install")
+      # A shipped tincture that is no canvas is offered nothing here, nor is
+      # a canvas the athanor holds that CYFR does not ship.
+      refute has_element?(view, "#aqua-canvas-offer-notes")
+      refute has_element?(view, "#aqua-canvas-offer-garden")
+      refute {"t:local.kanban", "kanban"} in canvas_choices(view, "daily")
+
+      # While the pull runs the button says so, and no press is taken.
+      html = view |> element(offer <> " button") |> render_click()
+
+      assert html
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(offer <> " button[disabled]")
+             |> LazyHTML.text() =~ "Installing…"
+
+      render_async(view, 10_000)
+
+      assert versions_held(ctx, "kanban") == ["1.0.0"]
+      refute has_element?(view, offer)
+
+      for key <- ["daily", "workspace"],
+          do: assert({"t:local.kanban", "kanban"} in canvas_choices(view, key), key)
+
+      # Install switches no canvas: picking it is the person's own act.
+      assert layout_keys(ctx) == picks
+    end
+
+    test "a canvas installed older than CYFR ships has Update to the shipped version, and one of the athanor's own newer than it has none",
+         %{conn: conn, athanor: athanor, ctx: ctx} do
+      installed!(ctx, "local", "canvas", %{"canvas" => %{}}, "0.9.6")
+      shipped!([{"canvas", "0.10.0", %{"canvas" => %{}}}])
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+      offer = "#aqua-canvas-offer-canvas"
+
+      assert has_element?(
+               view,
+               offer <> ~s( [data-test="aqua-canvas-offer-version"]),
+               "0.9.6 → 0.10.0"
+             )
+
+      assert has_element?(view, offer <> ~s( button[data-test="update"]), "Update")
+
+      view |> element(offer <> " button") |> render_click()
+      render_async(view, 10_000)
+
+      assert "0.10.0" in versions_held(ctx, "canvas")
+      refute has_element?(view, offer)
+
+      # A version of the athanor's own above the shipped one sorts as the
+      # newest held: nothing offers to bring the shipped one over it.
+      installed!(ctx, "local", "canvas", %{"canvas" => %{}}, "0.10.1")
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+      refute has_element?(view, offer)
+    end
+
+    test "a pull refused says why beside its row and leaves the choice as it was",
+         %{conn: conn, athanor: athanor, ctx: ctx} do
+      shipped!([{"kanban", "1.0.0", %{"canvas" => %{}}}])
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+      # Another filler holds the athanor, so the copy is refused at once.
+      {:ok, _claim} =
+        Arca.ProvisioningClaims.claim(
+          Sanctum.Context.actor(ctx),
+          "boot_elsewhere/own_held",
+          "first_need",
+          60_000,
+          :none
+        )
+
+      offer = "#aqua-canvas-offer-kanban"
+      view |> element(offer <> " button") |> render_click()
+      render_async(view, 10_000)
+
+      assert has_element?(
+               view,
+               offer <> ~s( [data-test="notice"][role="alert"]),
+               "this athanor is being prepared right now"
+             )
+
+      assert has_element?(view, offer <> ~s{ button[data-test="install"]:not([disabled])})
+      refute {"t:local.kanban", "kanban"} in canvas_choices(view, "daily")
+      assert versions_held(ctx, "kanban") == []
+    end
+
+    test "a pushed pull of anything the settings do not offer pulls nothing",
+         %{conn: conn, athanor: athanor, ctx: ctx} do
+      shipped!([{"kanban", "1.0.0", %{"canvas" => %{}}}, {"notes", "1.0.0", %{}}])
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+      # A shipped tincture that is no canvas, a version CYFR does not ship,
+      # a reagent's letter, an installed canvas of another publisher, one
+      # of another person's and one of the athanor's own: none starts a
+      # pull, so Install stays pressable.
+      for ref <- [
+            "t:local.notes",
+            "t:local.notes:1.0.0",
+            "t:local.kanban:0.9.0",
+            "r:local.kanban",
+            "t:alice.garden",
+            "t:bob.gone",
+            "t:local.garden",
+            "t:local.kanban"
+          ] do
+        html = view |> with_target("#aqua-agents") |> render_click("canvas_pull", %{"ref" => ref})
+        refute html =~ "Installing…", ref
+        assert has_element?(view, "#aqua-canvas-offer-kanban button:not([disabled])"), ref
+      end
+
+      render_async(view, 10_000)
+      assert versions_held(ctx, "notes") == []
+      assert versions_held(ctx, "kanban") == []
+    end
+
+    test "a press on a row whose canvas landed another way since the page read it reads the settings again: the row goes and the canvas is a choice",
+         %{conn: conn, athanor: athanor, ctx: ctx} do
+      shipped!([{"kanban", "1.0.0", %{"canvas" => %{}}}])
+      {view, _html} = mount_athanor(conn, "/aqua", athanor)
+      offer = "#aqua-canvas-offer-kanban"
+      assert has_element?(view, offer <> ~s( button[data-test="install"]))
+
+      # Pulled as Aqua or the Compendium page pulls it, which the page
+      # does not hear.
+      {:ok, _pulled} =
+        PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => "t:local.kanban:1.0.0"})
+
+      html = view |> element(offer <> " button") |> render_click()
+
+      refute html =~ "Installing…"
+      refute has_element?(view, offer)
+
+      for key <- ["daily", "workspace"],
+          do: assert({"t:local.kanban", "kanban"} in canvas_choices(view, key), key)
+
+      assert versions_held(ctx, "kanban") == ["1.0.0"]
     end
 
     test "?canvases=1 opens the page at the settings", %{conn: conn, athanor: athanor} do

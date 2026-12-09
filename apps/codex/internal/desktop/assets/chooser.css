@@ -4,7 +4,10 @@ main:has(#choose[hidden]){grid-template-columns:minmax(0,1fr)}main:has(#choose[h
 h1{margin:0 0 12px;font-size:26px;line-height:1.2;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}#choose h1{font-size:30px}
 p{margin:12px 0}.mark{display:block;width:56px;height:56px;border-radius:14px;margin-bottom:22px}.lead{margin:8px 0 24px;color:var(--color-text-secondary);font-size:15px}
 label{display:block;margin:16px 0;color:var(--color-text-secondary);font-size:13px;font-weight:500}label input{margin-top:6px}#connect label{margin:0 0 6px}
-.line{display:flex;gap:8px}.line input{flex:1;min-width:0}section>button{margin:16px 8px 0 0}fieldset>button{margin-top:8px}
+.line{display:flex;gap:8px}.line input{flex:1;min-width:0}
+.reader{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px;padding:14px 16px;border:1px dashed var(--color-border-default);border-radius:8px;color:var(--color-text-secondary);font-size:13px}
+.reader p{flex:1 1 8rem;margin:0}.ways{display:flex;gap:10px}#seen{flex-basis:100%;width:100%;max-height:16rem;object-fit:contain;border-radius:8px;background:var(--color-surface-raised)}
+#read{flex-basis:100%}#read:empty{display:none}#read.bad{color:var(--color-status-warning)}section>button{margin:16px 8px 0 0}fieldset>button{margin-top:8px}
 .or{margin-top:24px;color:var(--color-text-secondary)}.link,.link:hover{background:none;padding:0 2px;border-radius:4px;color:var(--color-accent-hover);font-weight:600}.link:hover{color:var(--color-text-primary)}
 .code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}.lines{white-space:pre-line}
 pre.code{white-space:pre-wrap;padding:10px 12px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default);font-size:13px}

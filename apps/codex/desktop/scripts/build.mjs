@@ -147,7 +147,10 @@ const staged = {
 // signs from the owner's keychain, and signs a pull request's build only
 // when told to, as a distribution's is. The owner notarises the app
 // between the two phases.
-let mac = {identity: null, category: "public.app-category.productivity"}
+// The camera's sentence is what macOS shows when the Connect page's code
+// reader first asks for it, in place of Electron's own.
+let mac = {identity: null, category: "public.app-category.productivity",
+  extendInfo: {NSCameraUsageDescription: "CYFR uses the camera to read a CYFR's code when you connect to it, and keeps nothing it sees."}}
 const signed = {}
 if (signing) {
   Object.assign(process.env, {CSC_KEYCHAIN: signing.keychain, CSC_FOR_PULL_REQUEST: "true"})

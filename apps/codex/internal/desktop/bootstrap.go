@@ -41,17 +41,22 @@ import (
 //
 // The page, its style and its script are files of their own (assets/),
 // embedded: the vocabulary check reads them as a person reads them. Each
-// file's last newline is the file's, not the page's.
+// file's last newline is the file's, not the page's. The page's one script
+// is the QR code reader its Connect reads a picture or the camera with
+// (assets/jsqr.js, a third party's, its notice at its head), then the
+// chooser's own, so the page fetches nothing to read a code.
 var (
 	//go:embed assets/chooser.css
 	chooserStyle string
+	//go:embed assets/jsqr.js
+	readerScript string
 	//go:embed assets/chooser.js
 	chooserScript string
 	//go:embed assets/chooser.html
 	chooserMarkup string
 
 	bootstrapStyle  = style(chooserStyle)
-	bootstrapScript = strings.TrimSuffix(chooserScript, "\n")
+	bootstrapScript = strings.TrimSuffix(readerScript, "\n") + "\n" + strings.TrimSuffix(chooserScript, "\n")
 )
 
 // The console's look (assets/tokens.css), which each page of the app's own

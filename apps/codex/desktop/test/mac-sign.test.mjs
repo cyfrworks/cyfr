@@ -112,14 +112,15 @@ test("a wrong profile is refused", () => {
   assert.throws(() => checkProfile(undefined, {team, group, now}), Refused, "nothing decoded")
 })
 
-test("only the app holds the group; the helpers hold V8's JIT; nothing holds a device", () => {
+test("only the app holds the group and the camera; the helpers hold V8's JIT; nothing holds another device", () => {
   const want = entitlements(team, group)
   assert.deepEqual(want.main, {"com.apple.security.cs.allow-jit": true, "com.apple.application-identifier": `${team}.${APP_ID}`,
-    "com.apple.developer.team-identifier": team, "keychain-access-groups": [group]})
+    "com.apple.developer.team-identifier": team, "keychain-access-groups": [group], "com.apple.security.device.camera": true})
   assert.deepEqual(want.helper, {"com.apple.security.cs.allow-jit": true})
   assert.deepEqual(want.none, {})
   for (const dict of Object.values(want)) {
-    assert.ok(!Object.keys(dict).some((k) => /device|personal-information|disable-library-validation|unsigned-executable/.test(k)))
+    assert.ok(!Object.keys(dict).some((k) => k !== "com.apple.security.device.camera" &&
+      /device|personal-information|disable-library-validation|unsigned-executable/.test(k)))
   }
 })
 

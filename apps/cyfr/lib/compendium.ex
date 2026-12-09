@@ -387,6 +387,15 @@ defmodule Compendium do
           {:ok, [String.t()]} | {:error, term()}
   defdelegate shipped_versions(instance, kind, name), to: Compendium.Provenance
 
+  @doc """
+  The canvases this install's seed bundle ships, each local name with its
+  newest version (`Compendium.Provenance.shipped_canvases/1`): what the
+  canvas settings offer to install or update.
+  """
+  @spec shipped_canvases(Prima.Instance.t()) ::
+          {:ok, [%{name: String.t(), version: String.t()}]} | {:error, term()}
+  defdelegate shipped_canvases(instance), to: Compendium.Provenance
+
   # ---------------------------------------------------------------------------
   # The layout (`Compendium.Providers.Layout`)
   # ---------------------------------------------------------------------------

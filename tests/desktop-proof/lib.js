@@ -47,7 +47,7 @@ export const PROBE = "CYFR desktop proof probe"
 
 // Camera and microphone that a page granted them would get: the media rows
 // show the app's refusal, not a missing device (the second client's media
-// row is the control).
+// row is the control), and the connect proof's camera row the one grant.
 app.commandLine.appendSwitch("use-fake-device-for-media-stream")
 
 export const said = []
