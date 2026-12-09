@@ -337,9 +337,11 @@ func HostHeader(scheme, host, port string) string {
 
 // AttachedRequest is a guest's request that names a connection, as the
 // worker service posts it to CYFR in attached_fetch
-// (Prima.AttachedRequest).
+// (Prima.AttachedRequest). AskNo is its number, a guarded call's: the
+// same on its repeat after a question, where CallID is fresh.
 type AttachedRequest struct {
 	CallID, Connection, Method, URL string
+	AskNo                           uint64
 	Headers                         [][2]string
 	Body                            []byte
 	Purpose                         string
@@ -354,7 +356,7 @@ func (r AttachedRequest) Args() map[string]any {
 		headers[i] = []any{h[0], h[1]}
 	}
 	args := map[string]any{
-		"call_id": r.CallID, "connection": r.Connection, "method": r.Method, "url": r.URL,
+		"call_id": r.CallID, "ask_no": r.AskNo, "connection": r.Connection, "method": r.Method, "url": r.URL,
 		"headers": headers, "purpose": r.Purpose,
 	}
 	if len(r.Body) > 0 {
