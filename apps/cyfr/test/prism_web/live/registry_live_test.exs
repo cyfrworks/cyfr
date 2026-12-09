@@ -641,11 +641,19 @@ defmodule PrismWeb.RegistryLiveTest do
       end)
 
       view = manage!(conn, "acme.dev")
-      html = render_click(view, "ask-revoke", %{"id" => @token["id"]})
-      assert html =~ "Revoke this push token?"
+      render_click(view, "ask-revoke", %{"id" => @token["id"]})
+
+      assert ask_card(view) == %{
+               title: "Revoke this push token?",
+               sentence:
+                 "Anything publishing with it to acme.dev stops being able to. If it is the " <>
+                   "token this CYFR holds, sync your push tokens again afterwards.",
+               label: "Revoke token"
+             }
+
       refute_received {:registry_request, %{method: "DELETE"}}
 
-      render_click(view, "revoke-token", %{})
+      answer_ask(view)
       delete = sent("DELETE")
       assert delete.path == "/v1/namespaces/acme.dev/tokens/#{@token["id"]}"
       assert bearer?(delete, "cyfr_pt_acme")
@@ -656,16 +664,18 @@ defmodule PrismWeb.RegistryLiveTest do
         "the revoke's answer"
       )
 
-      assert :sys.get_state(view.pid).socket.assigns.revoke_pending == nil
+      assert ask_card(view) == nil
     end
 
     test "a revoke the person cancels sends nothing", %{conn: conn, user: user} do
       managed!(user, &no_change/1)
       view = manage!(conn, "acme.dev")
       render_click(view, "ask-revoke", %{"id" => @token["id"]})
-      render_click(view, "close-revoke", %{})
-      render_click(view, "revoke-token", %{})
 
+      assert %{title: "Revoke this push token?"} = ask_card(view)
+      view |> element(~s(#system-layer [data-test="prompt-dismiss"]), "Cancel") |> render_click()
+
+      assert ask_card(view) == nil
       refute_received {:registry_request, %{method: "DELETE"}}
     end
 
@@ -751,11 +761,19 @@ defmodule PrismWeb.RegistryLiveTest do
       end)
 
       view = manage!(conn, "acme.dev")
-      html = render_click(view, "ask-remove", %{"handle" => "bob"})
-      assert html =~ "every push token they made for it is revoked"
+      render_click(view, "ask-remove", %{"handle" => "bob"})
+
+      assert ask_card(view) == %{
+               title: "Remove bob?",
+               sentence:
+                 "They stop being a member of acme.dev, and every push token they made for it " <>
+                   "is revoked.",
+               label: "Remove member"
+             }
+
       refute_received {:registry_request, %{method: "DELETE"}}
 
-      render_click(view, "remove-member", %{})
+      answer_ask(view)
       assert sent("DELETE").path == "/v1/namespaces/acme.dev/members/bob"
       Prima.Test.Wait.wait_until(fn -> render(view) =~ "Removed bob." end, 5_000, "the removal")
     end

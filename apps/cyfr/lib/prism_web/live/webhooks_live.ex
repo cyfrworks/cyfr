@@ -215,6 +215,17 @@ defmodule PrismWeb.WebhooksLive do
     end
   end
 
+  def handle_event("ask_revoke", %{"id" => name}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Revoke the webhook #{name}?",
+       sentence: "Its address stops accepting POSTs.",
+       label: "Revoke webhook",
+       event: "revoke",
+       params: %{"id" => name}
+     })}
+  end
+
   def handle_event("revoke", %{"id" => name}, socket) do
     case call_tool(socket, "webhook/revoke", %{"name" => name}) do
       {:ok, _} ->
@@ -641,9 +652,8 @@ defmodule PrismWeb.WebhooksLive do
               </.button>
               <.button
                 variant="ghost"
-                phx-click="revoke"
+                phx-click="ask_revoke"
                 phx-value-id={hook[:name]}
-                data-confirm={"Revoke webhook '#{hook[:name]}'? The URL stops accepting POSTs."}
               >
                 Revoke
               </.button>

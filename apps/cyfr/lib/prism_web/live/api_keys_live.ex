@@ -102,6 +102,17 @@ defmodule PrismWeb.ApiKeysLive do
     create(socket, %{"name" => name, "scope" => scope, "tools" => tools(params["tools"])})
   end
 
+  def handle_event("ask_revoke", %{"id" => id}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Revoke the API key #{id}?",
+       sentence: "Anything that calls this CYFR with it is refused from now on.",
+       label: "Revoke key",
+       event: "revoke",
+       params: %{"id" => id}
+     })}
+  end
+
   def handle_event("revoke", %{"id" => id}, socket) do
     case call_tool(socket, "key/revoke", %{"name" => id}) do
       {:ok, _} ->
@@ -325,9 +336,8 @@ defmodule PrismWeb.ApiKeysLive do
               </.button>
               <.button
                 variant="ghost"
-                phx-click="revoke"
+                phx-click="ask_revoke"
                 phx-value-id={key.name}
-                data-confirm="Are you sure?"
               >
                 Revoke
               </.button>

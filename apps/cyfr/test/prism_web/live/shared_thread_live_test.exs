@@ -346,12 +346,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
       )
 
     {overlay, pane} = overlay!(conn, alice, thread.id)
+    bob_name = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
-    assert has_element?(
-             pane,
-             "#shared-people",
-             Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
-           )
+    assert has_element?(pane, "#shared-people", bob_name)
 
     assert has_element?(pane, "#shared-people", waiting)
 
@@ -360,8 +357,20 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id, carol.user_id])
 
     pane
-    |> element(~s(#shared-people button[phx-click=remove][phx-value-user-id="#{bob.user_id}"]))
+    |> element(
+      ~s(#shared-people button[phx-click=ask_remove][phx-value-user-id="#{bob.user_id}"])
+    )
     |> render_click()
+
+    assert ask_card(pane, "system-layer-shared") == %{
+             title: "Remove #{bob_name} from this thread?",
+             sentence: "They no longer read it or post in it.",
+             label: "Remove from thread"
+           }
+
+    assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id, carol.user_id])
+    answer_ask(pane, "system-layer-shared")
+    render(pane)
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
     assert has_element?(pane, "#shared-flash-info", "Removed.")
@@ -374,10 +383,18 @@ defmodule PrismWeb.SharedThreadLiveTest do
     {:ok, people} = SharedThreads.people(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id)
     refute Enum.any?(people, &(&1[:identifier] == waiting))
 
-    assert has_element?(
-             pane,
-             ~s(#shared-leave[data-confirm="Leave this thread? Your messages stay in it for the people who remain."])
-           )
+    pane |> element("#shared-leave") |> render_click()
+
+    assert ask_card(pane, "system-layer-shared") == %{
+             title: "Leave this thread?",
+             sentence: "Your messages stay in it for the people who remain.",
+             label: "Leave thread"
+           }
+
+    # Its Cancel closes it, and alice stays.
+    pane |> element("#system-layer-shared [data-test=prompt-dismiss]") |> render_click()
+    assert ask_card(pane, "system-layer-shared") == nil
+    assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
 
     pane |> element("#shared-rename") |> render_click()
     pane |> form("#shared-rename-form", %{"title" => "Renamed"}) |> render_submit()
@@ -419,11 +436,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
              Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
            )
 
-    assert has_element?(
-             pane,
-             ~s(#shared-leave[data-confirm="Leave? The thread of you two ends, and your messages stay with the other person."])
-           )
-
     for control <- ~w(#shared-rename #shared-invite #shared-archive #shared-add),
         do: refute(has_element?(pane, control), "a pair shows #{control}")
 
@@ -434,14 +446,24 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pair_id = pair.id
     pane |> element("#shared-leave") |> render_click()
 
+    assert ask_card(pane, "system-layer-shared") == %{
+             title: "Leave the thread of you two?",
+             sentence: "It ends, and your messages stay with the other person.",
+             label: "Leave thread"
+           }
+
+    assert {:ok, _} = SharedThreads.get(Arca.Test.SuiteBoot.instance(), alice.user_id, pair.id)
+    answer_ask(pane, "system-layer-shared")
+
+    # The yes runs once the card has closed; the person's list hears it.
+    assert_receive %SharedThreadChanged{kind: :changed, user_id: ^alice_id, thread_id: ^pair_id},
+                   5_000
+
     assert {:error, {:not_found, "Thread", _}} =
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), alice.user_id, pair.id)
 
     assert {:ok, %{status: "archived"}} =
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, pair.id)
-
-    assert_receive %SharedThreadChanged{kind: :changed, user_id: ^alice_id, thread_id: ^pair_id},
-                   5_000
 
     wait_until(
       fn -> render(overlay) =~ "You are no longer in that thread." end,
@@ -468,11 +490,25 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     alice_pane |> element("#shared-archive") |> render_click()
 
-    assert {:ok, %{status: "archived"}} =
-             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
+    assert ask_card(alice_pane, "system-layer-shared") == %{
+             title: "Archive this thread for everyone in it?",
+             sentence: "It is archived for every person in it, not only for you.",
+             label: "Archive thread"
+           }
 
+    refute match?(
+             {:ok, %{status: "archived"}},
+             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
+           )
+
+    answer_ask(alice_pane, "system-layer-shared")
+
+    # The yes runs once the card has closed; bob's list hears it.
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^bob_id, thread_id: ^thread_id},
                    5_000
+
+    assert {:ok, %{status: "archived"}} =
+             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
 
     wait_until(
       fn -> render(bob_overlay) =~ "That thread has been archived." end,
@@ -506,8 +542,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
       |> MapSet.new()
 
     allowed =
-      MapSet.new(~w(toggle_rename toggle_invite invite_link archive leave withdraw remove
-                    cancel_upload post validate update_input add rename))
+      MapSet.new(~w(toggle_rename toggle_invite invite_link ask_archive ask_leave withdraw
+                    ask_remove cancel_upload post validate update_input add rename))
 
     assert MapSet.subset?(events, allowed),
            "unexpected controls: #{inspect(MapSet.difference(events, allowed) |> MapSet.to_list())}"

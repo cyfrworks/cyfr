@@ -2630,7 +2630,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   describe "deleting a thread from its menu" do
-    @delete ~s([id$="-menu"] button[phx-click="delete"])
+    @delete ~s([id$="-menu"] button[phx-click="ask_delete"])
 
     test "work running in it is stopped first, the thread goes, and the panel and another " <>
            "screen on it land on the blank slate today's thread is made from, with no error",
@@ -2658,7 +2658,20 @@ defmodule PrismWeb.AquaPanelLiveTest do
       other_pane = on_thread!(child!(other, "aqua-panel-pane"), today.id)
       render(pane)
 
+      # Asked in the panel's own layer first, saying the work stops; the
+      # yes deletes it.
       pane |> element(@delete) |> render_click()
+      render(panel)
+
+      assert %{
+               title: "Delete this thread?",
+               sentence: "The work running in it stops. " <> _,
+               label: "Delete thread"
+             } = ask_card(panel, "system-layer-panel")
+
+      assert {:ok, _} = Threads.get(Sanctum.Context.actor(me), today.id)
+      answer_ask(panel, "system-layer-panel")
+      render(pane)
 
       assert {:error, :not_found} = Threads.get(Sanctum.Context.actor(me), today.id)
       assert {:ok, []} = Aqua.Tape.open_turns(me, today.id)
@@ -2687,6 +2700,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
       pane = show!(panel, explorer.id)
 
       pane |> element(@delete) |> render_click()
+      render(panel)
+
+      assert %{title: "Delete this thread?", label: "Delete thread"} =
+               ask_card(panel, "system-layer-panel")
+
+      assert {:ok, _} = Threads.get(actor, explorer.id)
+      answer_ask(panel, "system-layer-panel")
+      render(pane)
 
       assert {:error, :not_found} = Threads.get(actor, explorer.id)
       on_thread!(pane, today.id)

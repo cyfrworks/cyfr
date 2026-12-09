@@ -37,6 +37,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
   import CyfrWeb.ConnCase, only: [at: 2]
+  import PrismWeb.ConnCase, only: [answer_ask: 1]
   import Ecto.Query, only: [from: 2]
   import Emissary.Web.ConnCase, only: [mcp_post: 2]
 
@@ -471,11 +472,19 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
           )
         end)
 
-      changing_a |> element(~s([phx-click="revoke"][phx-value-id="#{key_a}"])) |> render_click()
+      changing_a
+      |> element(~s([phx-click="ask_revoke"][phx-value-id="#{key_a}"]))
+      |> render_click()
+
+      answer_ask(changing_a)
       shown!(render(hearing_a), key_a, false)
       shown!(render(hearing_b), quiet, false)
 
-      changing_b |> element(~s([phx-click="revoke"][phx-value-id="#{spend_b}"])) |> render_click()
+      changing_b
+      |> element(~s([phx-click="ask_revoke"][phx-value-id="#{spend_b}"]))
+      |> render_click()
+
+      answer_ask(changing_b)
       shown!(render(hearing_b), quiet, true)
     end
   end

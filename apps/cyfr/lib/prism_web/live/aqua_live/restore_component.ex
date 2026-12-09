@@ -19,13 +19,47 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   def mount(socket), do: {:ok, socket |> assign(:reset_result, nil) |> assign(:loaded, false)}
 
   @impl true
+  # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
+  def update(%{asked: {event, params}}, socket) do
+    {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
+  def update(assigns, socket), do: {:ok, assign(socket, assigns)}
+
+  @impl true
   def handle_event("dismiss_flash", _params, socket), do: {:noreply, clear_flash(socket)}
 
-  # Two restores, two confirms: the first reverts edited copies of what
+  # Two restores, each asked first: the first reverts edited copies of what
   # ships and keeps what the athanor made; the second also deletes every
   # crew member the athanor made, so Aqua's own files, its rules file among
   # them, are exactly the shipped set again. The tool answers what it reverted and what it kept, and
   # the page shows both lists rather than a bare "done".
+  def handle_event("ask_restore_shipped", _params, socket) do
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Restore the shipped files?",
+       sentence:
+         "An edited copy of Aqua's own file or of the athanor's rules file, aqua/rules.md, " <>
+           "goes back to what ships with the server. Crew members this athanor made and your " <>
+           "packs of scrolls are kept.",
+       label: "Restore shipped files",
+       event: "restore_shipped"
+     })}
+  end
+
+  def handle_event("ask_restore_all", _params, socket) do
+    {:noreply,
+     PrismWeb.SystemLayer.ask(socket, %{
+       title: "Remove everything this athanor made?",
+       sentence:
+         "Every edited copy goes back to what shipped, and every crew member this athanor " <>
+           "made is deleted. Your packs of scrolls are kept. This cannot be undone.",
+       label: "Remove everything",
+       event: "restore_all"
+     })}
+  end
+
   def handle_event("restore_shipped", _params, socket),
     do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, false) end)
 
@@ -67,9 +101,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
           </div>
           <button
             type="button"
-            phx-click="restore_shipped"
+            phx-click="ask_restore_shipped"
             phx-target={@myself}
-            data-confirm="Restore the shipped files? An edited copy of Aqua's own file or of the athanor's rules file, aqua/rules.md, goes back to what ships with the server. Crew members this athanor made and your packs of scrolls are kept."
             class="shrink-0 rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:bg-gray-800"
           >
             Restore shipped files
@@ -120,9 +153,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
           </p>
           <button
             type="button"
-            phx-click="restore_all"
+            phx-click="ask_restore_all"
             phx-target={@myself}
-            data-confirm="Remove everything this athanor made? Every edited copy reverts AND every crew member this athanor made is deleted. Your packs of scrolls are kept. This cannot be undone."
             class="shrink-0 rounded px-3 py-1 text-xs text-red-300 hover:bg-red-900/40"
           >
             Remove everything this athanor made too

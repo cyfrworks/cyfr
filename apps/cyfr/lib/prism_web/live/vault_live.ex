@@ -228,6 +228,17 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
+  def handle_event("ask_delete_client", %{"provider" => provider}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Remove the client credentials for #{provider}?",
+       sentence: "OAuth entries for #{provider} cannot refresh until new ones are stored.",
+       label: "Remove credentials",
+       event: "delete_client",
+       params: %{"provider" => provider}
+     })}
+  end
+
   def handle_event("delete_client", %{"provider" => provider}, socket) do
     case call_tool(socket, "oauth/delete_client", %{"provider" => provider}) do
       {:ok, _} ->
@@ -427,6 +438,32 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
+  def handle_event("ask_revoke", %{"id" => id}, socket) do
+    entry = Enum.find(socket.assigns.entries, &(&1.id == id))
+
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Revoke #{entry_name(entry)}?",
+       sentence: revoke_sentence(entry, socket.assigns.used_by),
+       label: "Revoke entry",
+       event: "revoke",
+       params: %{"id" => id}
+     })}
+  end
+
+  def handle_event("ask_delete", %{"id" => id}, socket) do
+    entry = Enum.find(socket.assigns.entries, &(&1.id == id))
+
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Delete #{entry_name(entry)}?",
+       sentence: "Its sealed value is erased. It cannot be brought back.",
+       label: "Delete entry",
+       event: "delete",
+       params: %{"id" => id}
+     })}
+  end
+
   def handle_event("revoke", %{"id" => id}, socket) do
     case call_tool(socket, "vault/revoke", %{"id" => id}) do
       {:ok, result} ->
@@ -476,6 +513,18 @@ defmodule PrismWeb.VaultLive do
       nil ->
         {:noreply, socket}
     end
+  end
+
+  def handle_event("ask_share_revoke", %{"id" => id}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Revoke this share?",
+       sentence:
+         "The next request through it is refused, and everyone who granted it must grant it again.",
+       label: "Revoke share",
+       event: "share_revoke",
+       params: %{"id" => id}
+     })}
   end
 
   def handle_event("share_revoke", %{"id" => id}, socket),
@@ -1388,17 +1437,15 @@ defmodule PrismWeb.VaultLive do
               </.button>
               <.button
                 variant="ghost"
-                phx-click="revoke"
+                phx-click="ask_revoke"
                 phx-value-id={entry.id}
-                data-confirm={revoke_confirm(entry, @used_by)}
               >
                 Revoke
               </.button>
               <.button
                 variant="ghost"
-                phx-click="delete"
+                phx-click="ask_delete"
                 phx-value-id={entry.id}
-                data-confirm="Delete this entry and erase its sealed material?"
               >
                 Delete
               </.button>
@@ -1444,10 +1491,9 @@ defmodule PrismWeb.VaultLive do
                 <.button
                   :if={share.status == "active"}
                   variant="ghost"
-                  phx-click="share_revoke"
+                  phx-click="ask_share_revoke"
                   phx-value-id={share.id}
                   data-test="share-revoke"
-                  data-confirm="Revoke this share? The next request through it is refused, and everyone who granted it must grant again."
                 >
                   Revoke
                 </.button>
@@ -1692,9 +1738,8 @@ defmodule PrismWeb.VaultLive do
             </span>
             <.button
               variant="ghost"
-              phx-click="delete_client"
+              phx-click="ask_delete_client"
               phx-value-provider={c[:provider]}
-              data-confirm="Remove these client credentials? OAuth entries for this provider cannot refresh until new ones are stored."
             >
               Remove
             </.button>
@@ -1839,21 +1884,26 @@ defmodule PrismWeb.VaultLive do
 
   defp used_by_line(readers), do: "used by " <> readers_words(readers)
 
-  defp revoke_confirm(entry, used_by) do
+  # An entry as its ask names it: by its name, or as "this entry" once it
+  # left the list.
+  defp entry_name(%{name: name}) when is_binary(name), do: name
+  defp entry_name(_gone), do: "this entry"
+
+  defp revoke_sentence(entry, used_by) do
     base = "Profiles bound to this entry stop receiving it at their next run."
 
-    case readers_named(used_by, entry.name) do
+    case readers_named(used_by, entry_name(entry)) do
       :unread ->
-        base <> " " <> readers_unknown() <> " Revoke?"
+        base <> " " <> readers_unknown()
 
       [] ->
-        base <> " Revoke?"
+        base
 
       [_one] = readers ->
-        base <> " " <> capitalize(readers_words(readers)) <> " reads it too. Revoke?"
+        base <> " " <> capitalize(readers_words(readers)) <> " reads it too."
 
       readers ->
-        base <> " " <> capitalize(readers_words(readers)) <> " read it too. Revoke?"
+        base <> " " <> capitalize(readers_words(readers)) <> " read it too."
     end
   end
 end

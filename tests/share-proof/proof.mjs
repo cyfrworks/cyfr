@@ -477,11 +477,22 @@ const words = (text) => String(text || "").replace(/\s+/g, " ").trim();
 
 // A context signed in with the session cookie `cookie`, at the run's
 // viewport.
+// A page asks its yes or no on the system layer's card, never in the
+// browser's own box: any box a page opens is kept here, and refused.
+const nativeBoxes = [];
+const refuseBoxes = (context) => context.on("page", (page) => page.on("dialog", (dialog) => {
+  nativeBoxes.push(dialog.message());
+  return dialog.dismiss();
+}));
+
+// The page's yes on the system layer's card it asked on.
+async function answerAsk(page) {
+  await page.locator(`${layer} [data-kind="ask"] [data-test="ask-act"]`).click({ timeout: 30_000 });
+}
+
 async function signedIn(browser, cookie) {
   const context = await browser.newContext({ viewport });
-  // The page's data-confirm controls ask the browser's native confirm; the
-  // proof agrees to each one as its page asks it.
-  context.on("page", (page) => page.on("dialog", (dialog) => dialog.accept()));
+  refuseBoxes(context);
   await context.addCookies([{
     name: "_cyfr_key", value: cookie, url: base, httpOnly: true, secure: true, sameSite: "Lax",
   }]);
@@ -614,7 +625,7 @@ async function proveOwn(page) {
 // Proven here, its tab closing itself as the system layer's confirmation
 // promises.
 const provenHere = (confirmation) =>
-  confirmation.confirmed && confirmation.by === "closed" && confirmation.what === `Confirm a change at ${base}`;
+  confirmation.confirmed && confirmation.by === "closed" && confirmation.what === "Confirm a change to your CYFR";
 
 // A key made on the Vault page: its name, kind, label and destination and
 // its one field typed in the create form, which the browser keeps and
@@ -693,9 +704,9 @@ async function door(page, settings, value, action) {
   const button = page.locator(`button[phx-click="door_${action}"][phx-value-door="${value}"]`);
   await button.waitFor({ timeout: 30_000 });
   await button.click();
-  // A deny asks in the page, naming whom, once the name is found; it is
-  // done only on the ask's own Deny.
-  if (action === "deny") await page.locator('[data-test="door-deny-confirm"]').click();
+  // A deny is asked on the system layer's card, naming whom, once the name
+  // is found; it is done only on the card's own Deny.
+  if (action === "deny") await answerAsk(page);
   return told(page, action === "allow" ? "Allowed." : "Denied.");
 }
 
@@ -704,7 +715,7 @@ async function main() {
   const browser = await launchBrowser("chromium", proxy, POPUPS_BLOCKED);
   record.browser = browser.version();
   const adminContext = await browser.newContext({ viewport });
-  adminContext.on("page", (page) => page.on("dialog", (dialog) => dialog.accept()));
+  refuseBoxes(adminContext);
   const admin = await adminContext.newPage();
   const frames = [];
   admin.on("websocket", (ws) => {
@@ -1091,7 +1102,8 @@ async function main() {
     await revoke.scrollIntoViewIfNeeded();
     const revokeMark = frames.length;
     await revoke.click();
-    const revoked = await told(admin, "Share revoked.");
+    await answerAsk(admin);
+    const revoked = await told(admin, "Share revoked.") && nativeBoxes.length === 0;
     const revokeShown = revoked ? [] :
       [...await diagnose(admin, "revoke"), { sent: frames.slice(revokeMark).filter((f) => f.includes("share_revoke")) }];
     const revokedLines = await sharedByYou(admin);

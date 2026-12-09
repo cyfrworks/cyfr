@@ -84,15 +84,13 @@ defmodule PrismWeb.RegistryLive do
   end
 
   # The namespace being managed: its tokens and members as last read
-  # (`nil` while read, `{:ok, rows}` or `{:error, message}`), the secret of
-  # a token just issued, and the revoke or removal waiting to be confirmed.
+  # (`nil` while read, `{:ok, rows}` or `{:error, message}`), and the
+  # secret of a token just issued.
   defp assign_managed_idle(socket) do
     socket
     |> assign(:tokens, nil)
     |> assign(:members, nil)
     |> assign(:issued, nil)
-    |> assign(:revoke_pending, nil)
-    |> assign(:remove_pending, nil)
   end
 
   defp assign_appeal_idle(socket) do
@@ -220,14 +218,20 @@ defmodule PrismWeb.RegistryLive do
   def handle_event("dismiss-issued", _params, socket),
     do: {:noreply, assign(socket, :issued, nil)}
 
-  def handle_event("ask-revoke", %{"id" => id}, socket),
-    do: {:noreply, assign(socket, :revoke_pending, id)}
+  def handle_event("ask-revoke", %{"id" => id}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Revoke this push token?",
+       sentence:
+         "Anything publishing with it to #{socket.assigns.managing} stops being able to. If " <>
+           "it is the token this CYFR holds, sync your push tokens again afterwards.",
+       label: "Revoke token",
+       event: "revoke-token",
+       params: %{"id" => id}
+     })}
+  end
 
-  def handle_event("close-revoke", _params, socket),
-    do: {:noreply, assign(socket, :revoke_pending, nil)}
-
-  def handle_event("revoke-token", _params, %{assigns: %{revoke_pending: id}} = socket)
-      when is_binary(id) do
+  def handle_event("revoke-token", %{"id" => id}, socket) when is_binary(id) do
     args = %{"slug" => socket.assigns.managing, "token_id" => id}
     {:noreply, act(socket, :revoke, id, "registry/tokens_revoke", args)}
   end
@@ -253,21 +257,23 @@ defmodule PrismWeb.RegistryLive do
     {:noreply, act(socket, :update_member, handle, "registry/members_update", args)}
   end
 
-  def handle_event("ask-remove", %{"handle" => handle}, socket),
-    do: {:noreply, assign(socket, :remove_pending, handle)}
+  def handle_event("ask-remove", %{"handle" => handle}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Remove #{handle}?",
+       sentence:
+         "They stop being a member of #{socket.assigns.managing}, and every push token they " <>
+           "made for it is revoked.",
+       label: "Remove member",
+       event: "remove-member",
+       params: %{"handle" => handle}
+     })}
+  end
 
-  def handle_event("close-remove", _params, socket),
-    do: {:noreply, assign(socket, :remove_pending, nil)}
-
-  def handle_event("remove-member", _params, %{assigns: %{remove_pending: handle}} = socket)
-      when is_binary(handle) do
+  def handle_event("remove-member", %{"handle" => handle}, socket) when is_binary(handle) do
     args = %{"slug" => socket.assigns.managing, "target_personal_slug" => handle}
     {:noreply, act(socket, :remove_member, handle, "registry/members_remove", args)}
   end
-
-  # A revoke or a removal with nothing waiting to be confirmed.
-  def handle_event(event, _params, socket) when event in ["revoke-token", "remove-member"],
-    do: {:noreply, socket}
 
   # ---- Reporting a namespace ----
   def handle_event("report-namespace", %{"slug" => slug}, socket) do
@@ -383,7 +389,6 @@ defmodule PrismWeb.RegistryLive do
   defp acted(socket, :revoke, _id, {:ok, _}) do
     socket
     |> put_flash(:info, "Push token revoked.")
-    |> assign(:revoke_pending, nil)
     |> load_managed()
   end
 
@@ -396,7 +401,6 @@ defmodule PrismWeb.RegistryLive do
   defp acted(socket, :remove_member, handle, {:ok, _}) do
     socket
     |> put_flash(:info, "Removed #{handle}.")
-    |> assign(:remove_pending, nil)
     |> load_managed()
   end
 
@@ -1183,65 +1187,6 @@ defmodule PrismWeb.RegistryLive do
               </button>
             </div>
           </form>
-        </div>
-      </.modal>
-
-      <.modal
-        id="revoke-modal"
-        show={@revoke_pending != nil}
-        on_cancel={JS.push("close-revoke")}
-      >
-        <div class="space-y-4">
-          <h3 class="text-base font-semibold text-white">Revoke this push token?</h3>
-          <p class="text-xs text-gray-400">
-            Anything publishing with it to <span class="font-mono">{@managing}</span>
-            stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.
-          </p>
-          <div class="flex justify-end gap-2">
-            <button
-              type="button"
-              phx-click="close-revoke"
-              class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
-            >Cancel</button>
-            <button
-              type="button"
-              phx-click="revoke-token"
-              disabled={@acting != nil}
-              class="px-3 py-1.5 text-xs rounded bg-red-900 text-red-100 border border-red-700 hover:bg-red-800 disabled:opacity-50"
-            >
-              {if @acting, do: "Revoking…", else: "Revoke"}
-            </button>
-          </div>
-        </div>
-      </.modal>
-
-      <.modal
-        id="remove-modal"
-        show={@remove_pending != nil}
-        on_cancel={JS.push("close-remove")}
-      >
-        <div class="space-y-4">
-          <h3 class="text-base font-semibold text-white">
-            Remove <span class="font-mono">{@remove_pending}</span>?
-          </h3>
-          <p class="text-xs text-gray-400">
-            They stop being a member of <span class="font-mono">{@managing}</span>, and every push token they made for it is revoked.
-          </p>
-          <div class="flex justify-end gap-2">
-            <button
-              type="button"
-              phx-click="close-remove"
-              class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
-            >Cancel</button>
-            <button
-              type="button"
-              phx-click="remove-member"
-              disabled={@acting != nil}
-              class="px-3 py-1.5 text-xs rounded bg-red-900 text-red-100 border border-red-700 hover:bg-red-800 disabled:opacity-50"
-            >
-              {if @acting, do: "Removing…", else: "Remove"}
-            </button>
-          </div>
         </div>
       </.modal>
 

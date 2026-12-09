@@ -816,9 +816,10 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, socket}
   end
 
-  # A grant the pane's turn needs: asked in the panel's own layer, under
-  # the panel's context; the outcome goes back to the pane.
-  def handle_info({:pane, _pane, {:grant, pid, prompt}}, socket) when is_pid(pid) do
+  # A grant the pane's turn needs, or a yes or no of the pane's: asked in
+  # the panel's own layer, under the panel's context; the outcome goes
+  # back to the pane.
+  def handle_info({:pane, _pane, {:prompt, pid, prompt}}, socket) when is_pid(pid) do
     {:noreply, SystemLayer.relay(socket, pid, prompt, layer_id())}
   end
 
