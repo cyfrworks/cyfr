@@ -934,16 +934,14 @@ export function createClient({
      * a kind that tincture declares in `tincture.subjects` (run, thread,
      * schedule, entry or file). The tincture is handed the subject at its
      * open (`cyfr.subject`); opening it does nothing more. From a canvas
-     * the shell acts on it only for an input of the person's, never from a
-     * script on its own. Answers what came of it: `{outcome: "opened"}`,
+     * the shell acts on it while the canvas is shown. Answers what came of
+     * it: `{outcome: "opened"}`,
      * `{outcome: "refused", reason}` with the refusal's class
      * (`invalid_argument`, on a canvas, for a subject the tincture does not
      * take when `installed` lists it; `not_found` for every other refusal,
      * so a tincture that is not a canvas learns nothing of what is
      * installed), or
-     * `{outcome: "cancelled"}` when the shell did not act on it, with
-     * `reason: "too_soon"` when it came within a few seconds of the last
-     * spend of the activation, for the person to tap again.
+     * `{outcome: "cancelled"}` when the shell did not act on it.
      * @returns {Promise<{outcome: string, reason?: string}>}
      */
     open(ref, on = null) {
@@ -959,8 +957,7 @@ export function createClient({
      * revision the canvas holds. Answers `{outcome, document, revision}`:
      * `saved`, `stale` (another write came first; the document is the
      * current one, to write over), `refused` with its `reason`, or
-     * `cancelled` when no input of the person's carried it, with `reason`
-     * `too_soon` when it came within a few seconds of the last spend.
+     * `cancelled` when the shell did not act on it.
      * @returns {Promise<{outcome: string, document: object, revision: number, reason?: string}>}
      */
     prefs(document) {
@@ -974,8 +971,7 @@ export function createClient({
     /**
      * On a canvas, ask Aqua about one of its widgets, by the widget's id:
      * Aqua's panel opens with a sentence CYFR writes naming the widget and
-     * the canvas, after the person's draft, and sends nothing. Only for
-     * an input of the person's.
+     * the canvas, after the person's draft, and sends nothing.
      */
     ask(widget) {
       verb("ask", {widget})
@@ -984,7 +980,7 @@ export function createClient({
     /**
      * On a canvas, open one of CYFR's own pages by its key, e.g.
      * "schedules" or "vault", and optionally at one record on it, by its
-     * id, e.g. a thread's. Only for an input of the person's.
+     * id, e.g. a thread's.
      */
     settings(page, ref = null) {
       verb("settings", ref === null ? {page} : {page, ref})
@@ -996,17 +992,17 @@ export function createClient({
      * entry's reference, e.g. "r:local.openai". The person decides in
      * CYFR's own prompt, never in the frame, and the frame performs
      * nothing: CYFR runs what they approve. Which operations a frame may
-     * ask for, and what the person is shown, are CYFR's. Only for an input
-     * of the person's, from an app's frame: a canvas asks for nothing, and
-     * its request settles `{outcome: "cancelled"}` at once.
+     * ask for, and what the person is shown, are CYFR's. Only from an
+     * app's frame the person can see: a canvas asks for nothing, and its
+     * request settles `{outcome: "cancelled"}` at once.
      * @param {string} operation - "tool.action", or "grant"
      * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
      * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
      *   the decision: `{outcome: "approved"}` once it ran, `{outcome:
      *   "refused", reason}` (`declined` when the person refused it, or a
      *   refusal's class when CYFR did), or `{outcome: "cancelled"}`, as
-     *   when no input of the person's carried it, with `reason`
-     *   `too_soon`, `busy`, `expired` or `dismissed` when CYFR says why.
+     *   when the frame was hidden, with `reason` `busy`, `expired` or
+     *   `dismissed` when CYFR says why.
      *   One that got no answer settles refused `uncertain`.
      *   `requested` resolves with the request's id once the person is
      *   asked, or with null when it was decided without asking them.
@@ -1026,7 +1022,7 @@ export function createClient({
     /**
      * On a canvas, show a file of a card of the thread it draws, by the
      * file item's id: CYFR opens it in its own large view, or downloads it.
-     * Only for an input of the person's; it answers nothing.
+     * It answers nothing.
      */
     show(file) {
       verb("show", {file})
@@ -1103,8 +1099,8 @@ export function createClient({
     /**
      * Ask the person for a secret through the shell's own prompt, stored in
      * the vault as the entry `name`. The frame never sees the value. Only
-     * for an input of the person's: an ask sent with none is dropped and
-     * resolves `{saved: false}` at once.
+     * from a frame the person can see: one sent from a frozen frame is
+     * dropped and resolves `{saved: false}` at once.
      * @param {string} name - the vault entry's name
      * @returns {Promise<{saved: boolean}>} once the prompt closes: whether an
      *   entry was saved, and nothing else. One prompt at a time: a second ask

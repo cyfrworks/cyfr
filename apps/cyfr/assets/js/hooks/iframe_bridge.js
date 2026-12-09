@@ -6,7 +6,6 @@ import {
   APP_ANSWERS,
   CREDENTIAL,
   HANDSHAKE,
-  PERSON_VERBS,
   TOLD_VERBS,
   VERSION,
   credentialClosed,
@@ -29,7 +28,7 @@ import {
 // What a canvas's frame may send the shell, by its open's mode: a
 // validation frame only whether it came up.
 const FROM_CANVAS = Object.freeze({
-  live: Object.freeze(["ready", "failed", "card", ...PERSON_VERBS]),
+  live: Object.freeze(["ready", "failed", "card", "open", "prefs", "ask", "settings", "show", "key"]),
   validation: Object.freeze(["ready", "failed"])
 })
 
@@ -37,9 +36,13 @@ const FROM_CANVAS = Object.freeze({
 // and posted again after its handshake, in this order.
 const TOLD = TOLD_VERBS
 
-// The person's verbs an app's frame sends, held to the person's input as a
-// canvas's are; an app's other verbs reach the view while it acts.
-const FROM_APP_PERSON = Object.freeze(["request", "key", "credential"])
+// The verbs the bridge answers when it drops one, by the frame's kind: a
+// canvas's open, write and send of acts; an app's open, request and
+// credential.
+const ANSWERED = Object.freeze({
+  canvas: Object.freeze(["open", "prefs", "card"]),
+  app: Object.freeze(["open", "request", "credential"])
+})
 
 /**
  * IframeBridge hook — the shell's end of a tincture frame's MessagePort.
@@ -73,65 +76,25 @@ const FROM_APP_PERSON = Object.freeze(["request", "key", "credential"])
  * (`subject`) before its credential, and a new one as the app is opened
  * again on it (`cyfr:to-canvas` with `subject`).
  *
- * From a canvas only `ready`, `failed`, `card` and the person's verbs
- * (`open`, `prefs`, `ask`, `settings`, `show`, `key`) reach the view, and
- * from a validation frame only `ready` and `failed`. A canvas's `ready` and
- * `failed` are forwarded whatever its shown state, needing no input. A
- * live canvas's `card` is forwarded while the frame is shown and acting,
- * needing no input: it carries no input's ordinal and spends nothing, so
- * the person's next verb is judged as if it had not been sent. One the bridge drops is answered `cancelled` at once,
- * never `too_soon`. From an app every verb but `card` reaches the view
- * while it acts, its `request`, `key` and `credential` held to the person's
- * input as a canvas's person's verb is. A `key` the bridge honours, from any frame,
- * goes to no view: it is the chord of its arrow on this page, handed to the
- * `Canvas` hook as `cyfr:frame-key` from the frame's element, so it does
- * what the same keys pressed on the shell's page do.
+ * From a canvas only `ready`, `failed`, `card`, `open`, `prefs`, `ask`,
+ * `settings`, `show` and `key` reach the view, and from a validation frame
+ * only `ready` and `failed`. A canvas's `ready` and `failed` are forwarded
+ * whatever its shown state; its other verbs while the frame is shown and
+ * acting. From an app every verb but `card` reaches the view while it
+ * acts; which of its requests and credentials the shell asks the person
+ * for is the shell's. No verb waits on an input of the person's. A `key`
+ * the bridge forwards, from any frame, goes to no view: it is the chord of
+ * its arrow on this page, handed to the `Canvas` hook as `cyfr:frame-key`
+ * from the frame's element, so it does what the same keys pressed on the
+ * shell's page do.
  *
- * A person's verb is forwarded once per input of the person's, never from
- * a script on its own. The bridge sees no input made inside a frame, and in
- * a browser that runs a frame in a process of its own it sees neither the
- * pointer entering it nor a click in it: only the shell document's
- * transient user activation, which an input anywhere on the page gives it
- * for a few seconds (`ACTIVATION_LIFESPAN_MS`), and every input the
- * shell's own page hears (a press, a touch, a key). So an input of the
- * person's carries a verb only while the shell document holds activation
- * that nothing has spent: an input the shell's page heard spends it, as
- * do the frame's opening (activation the page holds as the bridge mounts)
- * and each verb the bridge forwards. A verb is forwarded only while the
- * document holds activation, the frame is its active element and shown,
- * live and not inert, and the last spend is past the activation's
- * lifespan; one sent within that lifespan is dropped, never held for the
- * lifespan to pass,
- * and told to the view as `frame_too_soon` once for each spend, for the
- * shell to say "Tap again in a moment" whichever frame it came from; the
- * verb forwarded carries the ordinal of the input it came with
- * (`input`), by which the view honours one verb per input too. A person's
- * verb dropped is counted, and an open, a write of the preferences or an
- * app's request is answered `cancelled` over the port (as `opened`,
- * `prefs` or `decided`), under its call number, naming
- * `too_soon` when it came within that lifespan, and an app's credential as
- * its prompt closed with nothing saved; one whose call number is
- * no higher than the last the frame used is a replay or a forgery of
+ * A verb the bridge drops is counted. An open, a write of the preferences,
+ * a send of acts and an app's request are answered `cancelled` over the
+ * port (as `opened`, `prefs`, `card` or `decided`) under its call number,
+ * naming no reason, and an app's credential as its prompt closed with
+ * nothing saved. An open, a write, a send or a request whose call number
+ * is no higher than the last the frame used is a replay or a forgery of
  * another call's, and is dropped first, unanswered and never forwarded.
- * So a press in the chrome followed by the frame focusing itself passes
- * nothing, two verbs from one input pass one, and a person's press in the
- * frame within a few seconds of a press in the chrome or of the frame's
- * last verb is dropped, `too_soon`, for the person to press again. What
- * stays open: an input in another frame followed by this frame taking
- * focus within that input's activation counts as this frame's.
- *
- * The frame's verb and the frame's focus reach the shell by two ways: the
- * verb over the port, straight from the frame's process, and the focus a
- * press in the frame gives it by way of the browser's own process, which
- * can come after the verb when the button's press and release come
- * together. So a person's verb that finds the page holding activation,
- * the frame shown and live but another element the shell's active
- * element is held, never forwarded meanwhile, and judged
- * again on the shell's clock until the frame is the active element or
- * `FOCUS_WAIT_MS` has passed since it came; then it is forwarded or
- * dropped as above. Moving between two frames, the shell hears no event of
- * its own, so the hold reads the active element again rather than waiting
- * for one.
  *
  * A later load (a reload, or the frame navigating itself) gets no second
  * handshake: the port is closed and the frame is spent until the person
@@ -189,18 +152,6 @@ const IframeBridge = {
     this._onBearer = (event) => this._replace(event.detail && event.detail.credential)
     this.el.addEventListener(FRAME_BEARER_EVENT, this._onBearer)
 
-    // The person's input: the ordinal of the last verb forwarded and when
-    // the activation last was spent.
-    this.lifespan = ACTIVATION_LIFESPAN_MS
-    this._input = 0
-    // The timers of the person's verbs held for the frame's focus.
-    this._held = new Set()
-    // A frame opens on an input of the chrome's (a switch, an open) or with
-    // the page: activation the page holds as the bridge mounts was given by
-    // no input in this frame, so it starts spent.
-    this._spentAt = activated() ? now() : -Infinity
-    // The spend a too-soon drop was last told to the view for: once each.
-    this._toldSoon = null
     // The highest call number the frame has numbered an open, a write, a
     // send or a request with: a frame numbers its calls upward, so one not
     // above it was used already, pending or answered.
@@ -208,16 +159,6 @@ const IframeBridge = {
     // The preferences the frame holds as the shell last told it, for a
     // write the bridge answers itself.
     this._prefs = null
-    this._listen()
-  },
-
-  _listen() {
-    const win = typeof window === "undefined" ? null : window
-    if (!win || typeof win.addEventListener !== "function") return
-    // The activation an input the shell's own page heard gives is not the
-    // frame's: it is spent as it is given.
-    this._onChromeInput = () => (this._spentAt = now())
-    for (const type of CHROME_INPUTS) win.addEventListener(type, this._onChromeInput, true)
   },
 
   _replace(credential) {
@@ -267,18 +208,16 @@ const IframeBridge = {
 
   // A verb the bridge dropped that waits for an answer: an open, a write of
   // the preferences, a send of acts and an app's request are told they did
-  // not run, and why when `reason` names it (`too_soon`, which a send,
-  // needing no input, never is); an app's credential, as its prompt closed
-  // with nothing saved, so its page may ask again.
-  _cancelled(message, reason = null) {
+  // not run; an app's credential, as its prompt closed with nothing saved,
+  // so its page may ask again.
+  _cancelled(message) {
     const {verb, args} = message
-    const why = reason === null ? {} : {reason}
     if (verb === "open") {
-      this._tell("opened", {call: args.call, outcome: "cancelled", ...why})
+      this._tell("opened", {call: args.call, outcome: "cancelled"})
     } else if (verb === "request") {
-      this._tell("decided", {call: args.call, outcome: "cancelled", ...why})
+      this._tell("decided", {call: args.call, outcome: "cancelled"})
     } else if (verb === "prefs" && this._prefs) {
-      this._tell("prefs", {call: args.call, outcome: "cancelled", ...why, ...this._prefs})
+      this._tell("prefs", {call: args.call, outcome: "cancelled", ...this._prefs})
     } else if (verb === "card") {
       this._tell("card", {call: args.call, outcome: "cancelled"})
     } else if (verb === "credential") {
@@ -355,15 +294,11 @@ const IframeBridge = {
     }
 
     const {message} = decoded
-    const person = (this._canvas ? PERSON_VERBS : FROM_APP_PERSON).includes(message.verb)
-    // An open and a send of acts are answered however they are dropped.
-    const answered = person || message.verb === "open" || message.verb === "card"
+    const answered = ANSWERED[this._canvas ? "canvas" : "app"].includes(message.verb)
 
     // A call number used already is a replay or a forgery, and an answer
     // under it, the bridge's or the shell's, would settle the call that
-    // number belongs to: it is dropped and answered nothing. A person's
-    // verb, every open and every send are held to it, an app's open as a
-    // canvas's, whatever the person's input says about it.
+    // number belongs to: it is dropped and answered nothing.
     if (answered && "call" in message.args) {
       if (message.args.call <= this._lastCall) {
         this._drop()
@@ -372,46 +307,11 @@ const IframeBridge = {
       this._lastCall = message.args.call
     }
 
-    this._judge(message, person, answered, now())
-  },
-
-  // What the bridge does with a verb that came at `since`: held while it
-  // waits for the frame's focus, forwarded or dropped.
-  _judge(message, person, answered, since) {
-    if (!this._forwards(message.verb, person)) {
-      // The shell may not yet know that the input it came with focused the
-      // frame: it waits for that a moment, forwarding nothing meanwhile.
-      if (person && now() - since < FOCUS_WAIT_MS && this._forwards(message.verb, person, true)) {
-        const held = setTimeout(() => {
-          this._held.delete(held)
-          this._judge(message, person, answered, since)
-        }, FOCUS_POLL_MS)
-        this._held.add(held)
-        return
-      }
+    if (!this._forwards(message.verb)) {
       this._drop()
       if (answered) this._cancelled(message)
       return
     }
-
-    if (!person) {
-      this.pushEvent("frame_verb", {frame: this._frameId, message})
-      return
-    }
-
-    // The activation it came on was spent within its lifespan, by an
-    // input in the chrome, the frame's opening or an earlier verb, so no
-    // input of its own is proven: it is dropped at once.
-    if (now() - this._spentAt < this.lifespan) {
-      this._drop()
-      this._cancelled(message, "too_soon")
-      this._tooSoon()
-      return
-    }
-
-    // One input, one verb: forwarding spends the activation that carried it.
-    this._input += 1
-    this._spentAt = now()
 
     // The thread keys are the shell page's own chord, taken on this page.
     if (message.verb === "key") {
@@ -421,31 +321,19 @@ const IframeBridge = {
       return
     }
 
-    this.pushEvent("frame_verb", {frame: this._frameId, message, input: this._input})
-  },
-
-  // A person's press dropped as too soon is told to the view, which says
-  // so once for the person to press again: once for each spend, so no
-  // run of verbs from the frame tells it twice.
-  _tooSoon() {
-    if (this._toldSoon === this._spentAt) return
-    this._toldSoon = this._spentAt
-    this.pushEvent("frame_too_soon", {frame: this._frameId})
+    this.pushEvent("frame_verb", {frame: this._frameId, message})
   },
 
   // Whether a verb this frame posted reaches the view, which it can only
-  // while the socket is up: of a live tincture's frame, every verb but its
-  // request and a canvas's send; of a canvas's, those its mode sends,
-  // `ready` and `failed` whether it is shown or hidden, a send only on the
-  // shown, live frame with no input asked; and a person's verb, `person`,
-  // only for an input of the person's in it, on the shown, live frame.
-  // `focused` is whether the frame is the shell's active element.
-  _forwards(verb, person, focused = this._focused()) {
+  // while the socket is up: of an app's frame, every verb but a send of
+  // acts while it acts; of a canvas's, those its mode sends, `ready` and
+  // `failed` whether it is shown or hidden, and the rest only on the
+  // shown, acting frame.
+  _forwards(verb) {
     if (!this._standing.connected) return false
-    if (this._canvas && !(FROM_CANVAS[this._mode] || []).includes(verb)) return false
-    if (verb === "card") return this._canvas && acting(this._standing) && this._shown()
-    if (!person) return this._canvas || acting(this._standing)
-    return acting(this._standing) && this._shown() && activated() && focused
+    if (!this._canvas) return verb !== "card" && acting(this._standing)
+    if (!(FROM_CANVAS[this._mode] || []).includes(verb)) return false
+    return verb === "ready" || verb === "failed" || (acting(this._standing) && this._shown())
   },
 
   // The frame is drawn for the person: its wrapper shown, and neither it
@@ -457,15 +345,6 @@ const IframeBridge = {
     return wrapper !== null && wrapper.dataset.canvasShown === "true" && el.closest("[inert]") === null
   },
 
-  // The frame is the shell document's active element. With the document
-  // holding transient user activation, which no script can give it, the
-  // person gave input in the frame; whether that activation is the
-  // frame's own is `_receive`'s. Reading the activation consumes nothing.
-  _focused() {
-    const doc = typeof window === "undefined" ? null : window.document
-    return Boolean(doc) && doc.activeElement === this.el
-  },
-
   _drop() {
     this.dropped += 1
     this.el.dataset.dropped = String(this.dropped)
@@ -475,10 +354,8 @@ const IframeBridge = {
     if (this.dropped > 0) this.el.dataset.dropped = String(this.dropped)
   },
 
-  // A closed port ends the frame's verbs, the ones held for its focus too.
+  // A closed port ends the frame's verbs.
   _closePort() {
-    for (const held of this._held) clearTimeout(held)
-    this._held.clear()
     if (this._port) {
       this._port.onmessage = null
       this._port.close()
@@ -488,10 +365,6 @@ const IframeBridge = {
   },
 
   destroyed() {
-    const win = typeof window === "undefined" ? null : window
-    if (this._onChromeInput && win && typeof win.removeEventListener === "function") {
-      for (const type of CHROME_INPUTS) win.removeEventListener(type, this._onChromeInput, true)
-    }
     this.el.removeEventListener("load", this._onLoad)
     this.el.removeEventListener(FRAME_STATE_EVENT, this._onState)
     this.el.removeEventListener(CREDENTIAL_CLOSED_EVENT, this._onCredentialClosed)
@@ -499,34 +372,6 @@ const IframeBridge = {
     this.el.removeEventListener(FRAME_BEARER_EVENT, this._onBearer)
     this._closePort()
   }
-}
-
-// How long one input's transient user activation lasts: five seconds in
-// Chromium and Firefox, and a little more. A verb within it of the last
-// spend is dropped `too_soon`. The canvas proof waits it out before a
-// person's click in a frame (tests/canvas-proof/proof.mjs).
-export const ACTIVATION_LIFESPAN_MS = 5000 + 150
-
-// How long a person's verb waits for the shell to learn that the input it
-// came with focused its frame, and how often it looks. The focus comes a
-// moment after the verb, a millisecond or two on an idle Chromium; the
-// wait covers a loaded host.
-export const FOCUS_WAIT_MS = 300
-const FOCUS_POLL_MS = 10
-
-// The shell page's own inputs that give it activation: a press, a touch's
-// end, a key. Each spends the activation it gives.
-const CHROME_INPUTS = Object.freeze(["pointerdown", "pointerup", "touchend", "keydown"])
-
-const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now())
-
-// Whether the shell document holds transient user activation, which only
-// the person's input gives it. Where the browser has no activation API,
-// nothing counts.
-function activated() {
-  if (typeof window === "undefined") return false
-  const {navigator} = window
-  return Boolean(navigator && navigator.userActivation && navigator.userActivation.isActive === true)
 }
 
 export default IframeBridge

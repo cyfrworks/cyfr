@@ -132,9 +132,7 @@ names the canvas by its reference with no version, of any publisher:
   a tile beside the canvas narrows the page instead, and a full tincture hides
   it) and `state` (`live` or `frozen`). The latest value, when one came, is
   handed over first.
-- `cyfr.open(ref)` opens an installed tincture. The browser forwards it
-  only within moments of the person's own input, never from a script on
-  its own.
+- `cyfr.open(ref)` opens an installed tincture.
 - `cyfr.settings(page, ref)` opens one of CYFR's pages; an
   `attention.changes` item whose `destination` names a page (a run, a
   schedule or a file offer) opens with

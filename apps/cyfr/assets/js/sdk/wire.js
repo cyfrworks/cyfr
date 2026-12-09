@@ -47,11 +47,6 @@ export const VERBS = Object.freeze([
 // of them, and the shell drops them.
 export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "ask", "settings", "show", "card"])
 
-// The verbs a canvas sends for the person, which the shell honours only
-// within moments of the person's own input, one per input. Its `card` is
-// none of them: it needs no input of the person's.
-export const PERSON_VERBS = Object.freeze(["open", "prefs", "ask", "settings", "show", "key"])
-
 // Where a `key` moves: to the previous thread or the next.
 export const KEY_DIRECTIONS = Object.freeze(["previous", "next"])
 
@@ -69,15 +64,12 @@ export const CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"])
 export const CARD_SET_FIELDS = Object.freeze(["title", "text", "params"])
 // The kinds of thread a canvas frame is bound to.
 export const THREAD_KINDS = Object.freeze(["daily", "workspace"])
-// Why an open or a write was cancelled, when the answer says: `too_soon`,
-// sent while the activation its input gave was spent already.
-export const CANCEL_REASONS = Object.freeze(["too_soon"])
 // What a request comes to, as `decided` says: approved and run, refused
 // (`declined` by the person, or a refusal's class) or cancelled, perhaps
-// naming why: `too_soon`, `busy` (another request of the frame waited),
-// `expired` or `dismissed`.
+// naming why: `busy` (another request of the frame waited), `expired` or
+// `dismissed`.
 export const REQUEST_OUTCOMES = Object.freeze(["approved", "refused", "cancelled"])
-export const REQUEST_CANCEL_REASONS = Object.freeze(["too_soon", "busy", "expired", "dismissed"])
+export const REQUEST_CANCEL_REASONS = Object.freeze(["busy", "expired", "dismissed"])
 
 // Where a frame that posts `failed` failed: before its `ready`, or after.
 export const STAGES = Object.freeze(["load", "runtime"])
@@ -728,8 +720,8 @@ function canvasError(block, frame) {
 
 // An answer's outcome, with a reason exactly when it was refused (the
 // refusal's class, or a request's `declined`) and, when it was cancelled,
-// perhaps one of `cancelReasons`.
-const isOutcome = (args, outcomes, cancelReasons = CANCEL_REASONS) => {
+// perhaps one of `cancelReasons`: an open's and a write's name none.
+const isOutcome = (args, outcomes, cancelReasons = []) => {
   if (!outcomes.includes(args.outcome)) return false
   if (args.outcome === "refused") return typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason)
   if (args.outcome === "cancelled") return !("reason" in args) || cancelReasons.includes(args.reason)
@@ -746,7 +738,7 @@ function prefsAnswerError(args) {
     isRevision(args.revision) &&
     isOutcome(args, PREFS_OUTCOMES)
     ? null
-    : "prefs is exactly a call, an outcome, a document and its revision, with a reason when refused or cancelled too soon"
+    : "prefs is exactly a call, an outcome, a document and its revision, with a reason exactly when refused"
 }
 
 // A send's answer: its call and outcome, with the refusal's class and the
@@ -792,7 +784,7 @@ function toFrameArgsError(verb, args, frame) {
         isCall(args.call) &&
         isOutcome(args, OPEN_OUTCOMES)
         ? null
-        : "opened is exactly a call and its outcome, with a reason when refused or cancelled too soon"
+        : "opened is exactly a call and its outcome, with a reason exactly when refused"
     case "prefs":
       return prefsAnswerError(args)
     case "requested":

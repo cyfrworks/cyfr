@@ -311,7 +311,6 @@ defmodule PrismWeb.ShellPromptsTest do
         ref = "t:local.#{name}"
 
         render_hook(view, "frame_verb", %{
-          "input" => System.unique_integer([:positive, :monotonic]),
           "frame" => canvas.id,
           "message" =>
             Prima.TinctureWire.shell_message(:open, canvas.id, %{
@@ -328,7 +327,6 @@ defmodule PrismWeb.ShellPromptsTest do
   defp verb!(view, frame_id, verb, args),
     do:
       render_hook(view, "frame_verb", %{
-        "input" => System.unique_integer([:positive, :monotonic]),
         "frame" => frame_id,
         "message" => Prima.TinctureWire.shell_message(verb, frame_id, args)
       })
@@ -362,7 +360,7 @@ defmodule PrismWeb.ShellPromptsTest do
       refute render(view) =~ ~s(data-kind="credential_entry")
     end
 
-    test "with no input of the person's, or one already honoured, it asks nothing; on an input, the prompt names the tincture that asked",
+    test "naming no input of the person's it asks, the prompt naming the tincture that asked; one prompt a frame at a time",
          %{conn: conn} do
       view = shell!(conn)
       open!(view, "keeper-dash")
@@ -370,11 +368,12 @@ defmodule PrismWeb.ShellPromptsTest do
       message = Prima.TinctureWire.shell_message(:credential, keeper, %{"name" => "api"})
 
       render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
-      assert dropped(view) == 1
-      assert assigns(view).credential_prompts == %{}
-      refute render(view) =~ ~s(data-kind="credential_entry")
+      assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
+      assert dropped(view) == 0
 
-      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message, "input" => 1})
+      # A second while the first is open asks nothing more.
+      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
+      assert dropped(view) == 1
       assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
       html = render(view)
       assert html =~ "keeper-dash asks you to enter a credential for api"
@@ -385,9 +384,12 @@ defmodule PrismWeb.ShellPromptsTest do
       |> render_click()
 
       assert_push_event(view, "frame_credential", %{frame: ^keeper, saved: false})
-      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message, "input" => 1})
-      assert dropped(view) == 2
       assert assigns(view).credential_prompts == %{}
+
+      # Closed, the next asks again.
+      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
+      assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
+      assert dropped(view) == 1
     end
 
     test "a hidden frame with a background grant is not asked for either", %{conn: conn, ctx: ctx} do

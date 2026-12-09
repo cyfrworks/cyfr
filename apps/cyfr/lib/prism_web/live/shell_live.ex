@@ -230,14 +230,8 @@ defmodule PrismWeb.ShellLive do
   are. An open, a write and a send of acts on cards are answered over the frame's port
   (`canvas_answer`) with their typed outcome, `cancelled` when this view
   did not act on them (an app's open too, `opened`, and a `card` from any
-  frame but the canvas shown live). Its bridge (`iframe_bridge.js`)
-  forwards every verb of those but `card` only while the page holds
-  activation that no input in the shell's chrome and no earlier verb has
-  spent, and drops one sent within the activation's lifespan of the last
-  spend at once, an open or a write told `cancelled` naming
-  `too_soon`. Each but `card` carries the ordinal of the person's input
-  its bridge forwarded it with, and one input is honoured once: `card`
-  is the canvas's own, and no input of the person's is asked of it.
+  frame but the canvas shown live). No verb of a canvas's waits on an
+  input of the person's.
 
   A canvas frame's handshake carries the person's preferences for that
   canvas, reduced to the version's schema, with their revision; the
@@ -353,8 +347,7 @@ defmodule PrismWeb.ShellLive do
   ## Prompts
 
   A frame never asks for a secret. Its `credential` verb, honoured only
-  for an input of the person's in a live, visible frame whose version
-  declares `vault.create`, sends the system layer a credential-entry
+  from a live, visible frame whose version declares `vault.create`, sends the system layer a credential-entry
   prompt naming the tincture that asked; when the prompt closes the
   frame is told, through `frame_credential` and its bridge, whether an
   entry was saved and nothing else. A frame refused because the person
@@ -367,8 +360,7 @@ defmodule PrismWeb.ShellLive do
   ## Requests
 
   An app asks the person for one of their own acts with `request`, only
-  for an input of the person's in a frame they see; a canvas asks for
-  none. The Compendium
+  from a frame they see; a canvas asks for none. The Compendium
   reads it (`Compendium.desktop_request/3`): a grant of an installed
   entry, offered through the generic grant path as `grant` is, or a
   call with the preview CYFR built of exactly it, which the system
@@ -535,7 +527,6 @@ defmodule PrismWeb.ShellLive do
       |> assign(:appearance, Prism.Appearance.block(%{}))
       |> assign(:person, %{"name" => nil})
       |> assign(:prefs_held, %{})
-      |> assign(:inputs, %{})
       |> assign(:chrome, nil)
       |> assign(:aqua_ask, Cyfr.Bus.aqua_ask(socket.id))
       |> assign(:room_feed, PrismWeb.RoomFeed.topic(socket.id))
@@ -805,17 +796,17 @@ defmodule PrismWeb.ShellLive do
   # this view holds live, or, for a canvas's `ready` or `failed`, holds
   # live or frozen (`reporting/3`). A canvas or validation frame's verb is
   # a canvas's; any other frame's is a tincture's, its request and its
-  # credential the person's (`app_input/4`).
-  def handle_event("frame_verb", %{"frame" => frame_id, "message" => message} = params, socket)
+  # credential asked only from a frame the person sees (`app_ask/3`).
+  def handle_event("frame_verb", %{"frame" => frame_id, "message" => message}, socket)
       when is_binary(frame_id) do
     with {:ok, %{frame: ^frame_id} = decoded} <- Prima.TinctureWire.decode_shell_message(message),
          {:ok, %{key: key} = frame} <- reporting(socket.assigns.frames, frame_id, decoded.verb) do
       cond do
         Frames.canvas_key?(key) ->
-          {:noreply, canvas_input(socket, frame, decoded, Map.get(params, "input"))}
+          {:noreply, canvas_verb(socket, frame, decoded)}
 
         decoded.verb in [:request, :credential] ->
-          {:noreply, app_input(socket, frame, decoded, Map.get(params, "input"))}
+          {:noreply, app_ask(socket, frame, decoded)}
 
         true ->
           {:noreply, shell_verb(socket, frame, decoded)}
@@ -859,18 +850,6 @@ defmodule PrismWeb.ShellLive do
   end
 
   def handle_event("frame_gone", _params, socket), do: {:noreply, socket}
-
-  # A person's press in a frame came too soon after the last one spent the
-  # page's activation, and the bridge dropped it: the person is told to
-  # press again, whichever frame it was.
-  def handle_event("frame_too_soon", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
-    case Frames.find_frame(socket.assigns.frames, frame_id) do
-      nil -> {:noreply, socket}
-      _held -> {:noreply, put_flash(socket, :info, "Tap again in a moment")}
-    end
-  end
-
-  def handle_event("frame_too_soon", _params, socket), do: {:noreply, socket}
 
   # A frame refused for want of its grant offers the grant again on the
   # person's press, for the version whose refusal it shows and nothing
@@ -1185,7 +1164,7 @@ defmodule PrismWeb.ShellLive do
 
   # A secret is typed into the shell's own prompt, never into a frame, and
   # only for a frame the person can see whose version declares the vault
-  # write the prompt makes, on an input of the person's (`app_input/4`).
+  # write the prompt makes (`app_ask/3`).
   # The prompt names the frame that asked. One prompt per frame at a time.
   defp tincture_verb(socket, %{id: id, visible: true} = frame, %{
          verb: :credential,
@@ -1284,29 +1263,6 @@ defmodule PrismWeb.ShellLive do
         :error
     end
   end
-
-  # The verbs a canvas sends for the person, which its bridge forwards
-  # only on activation of the person's own input that nothing has spent
-  # (the moduledoc), each carrying the ordinal of the input it came with:
-  # one input carries one verb, so a verb whose input this view has
-  # already honoured, or that names none, is dropped (and an open or a
-  # write told it did not run). A send of acts on cards is the canvas's
-  # own, no verb of the person's: no input is asked of it.
-  @person_verbs [:open, :prefs, :ask, :settings, :show]
-
-  defp canvas_input(socket, frame, %{verb: verb} = decoded, input) when verb in @person_verbs do
-    honoured = Map.get(socket.assigns.inputs, frame.id, 0)
-
-    if is_integer(input) and input > honoured do
-      socket
-      |> update(:inputs, &Map.put(&1, frame.id, input))
-      |> canvas_verb(frame, decoded)
-    else
-      socket |> drop_message() |> not_run(frame, decoded)
-    end
-  end
-
-  defp canvas_input(socket, frame, decoded, _input), do: canvas_verb(socket, frame, decoded)
 
   # From a validation frame, only its `ready` and its failure act.
   defp canvas_verb(socket, %{key: {:validation, subject}}, %{verb: :ready}),
@@ -1571,26 +1527,15 @@ defmodule PrismWeb.ShellLive do
   # How long a request waits for the person before it ends undecided.
   @request_ttl_ms 300_000
 
-  # An app's request and its credential are the person's as a canvas's
-  # verbs are: only for an input of the person's that this view has not
-  # honoured, from a frame they see.
-  defp app_input(socket, %{visible: true} = frame, decoded, input) do
-    honoured = Map.get(socket.assigns.inputs, frame.id, 0)
+  # An app's request and its credential ask the person, so they are asked
+  # only from a frame the person sees.
+  defp app_ask(socket, %{visible: true} = frame, %{verb: :request, args: args}),
+    do: request(socket, frame, args)
 
-    if is_integer(input) and input > honoured do
-      socket = update(socket, :inputs, &Map.put(&1, frame.id, input))
+  defp app_ask(socket, %{visible: true} = frame, %{verb: :credential} = decoded),
+    do: shell_verb(socket, frame, decoded)
 
-      case decoded do
-        %{verb: :request} -> request(socket, frame, decoded.args)
-        %{verb: :credential} -> shell_verb(socket, frame, decoded)
-      end
-    else
-      socket |> drop_message() |> not_run(frame, decoded)
-    end
-  end
-
-  defp app_input(socket, frame, decoded, _input),
-    do: socket |> drop_message() |> not_run(frame, decoded)
+  defp app_ask(socket, frame, decoded), do: socket |> drop_message() |> not_run(frame, decoded)
 
   # A frame asked the person for one of their own acts: the Compendium
   # reads it as a grant of an installed entry or as a call

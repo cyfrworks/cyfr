@@ -193,9 +193,7 @@ defmodule Prima.TinctureWire do
   number: `opened` (`opened/3`), exactly `call` and `outcome`
   (`open_outcomes/0`), with `reason` exactly when the outcome names one:
   a refused open names a refusal's class (`Prima.Refusal.classes/0`); a
-  cancelled one may name `too_soon`, when the shell's end of the port
-  dropped it as a canvas's verb sent too soon after the last spend of the
-  person's activation (below).
+  cancelled one names no reason.
 
   ## A canvas
 
@@ -232,15 +230,10 @@ defmodule Prima.TinctureWire do
   the shell now holds it), with `reason` exactly when refused; `card`
   answers a `card` send, exactly its `call` and `outcome` (`accepted`,
   `refused` or `cancelled`), with `reason`, a refusal's class, and `at`, the
-  index of the entry refused, exactly when refused. A write, `cancelled`,
-  may name `too_soon` (`cancel_reasons/0`): the shell's end
-  of the port forwards a canvas's verb for the person only while the
-  shell's page holds activation that no input in its chrome and no
-  earlier verb has spent, and drops one sent within the activation's
-  lifespan of the last spend at once, never holding it. A `card` needs no
-  input of the person's and spends none: the shell's end of the port
-  forwards it from the shown, live canvas, and answers one it drops
-  `cancelled`, never naming a reason. A frame numbers its opens, its
+  index of the entry refused, exactly when refused. The shell's end of
+  the port forwards a canvas's verbs from the shown, live canvas, with no
+  input of the person's asked, and answers a write or a send it drops
+  `cancelled`, naming no reason. A frame numbers its opens, its
   writes and its sends upward, one count for all, and the
   shell's end of its port drops one numbered no higher than the last,
   unanswered; the frame matches each answer to the call it is still
@@ -306,9 +299,8 @@ defmodule Prima.TinctureWire do
   @card_outcomes ~w(accepted refused cancelled)
   @card_set_fields ~w(title text params)
   @thread_kinds ~w(daily workspace)
-  @cancel_reasons ~w(too_soon)
   @request_outcomes ~w(approved refused cancelled)
-  @request_cancel_reasons ~w(too_soon busy expired dismissed)
+  @request_cancel_reasons ~w(busy expired dismissed)
   @declined "declined"
   @grant_operation "grant"
   @ended_reasons ~w(frame_suspended)
@@ -485,8 +477,7 @@ defmodule Prima.TinctureWire do
   class: a subject the tincture does not take is `invalid_argument` only
   to a canvas whose `installed` names the tincture, and every other
   refusal is `not_found`, so a frame learns nothing of what is installed
-  that it could not list), or did not act on it (`cancelled`), naming
-  `too_soon` when it came too soon after the last spend of the activation.
+  that it could not list), or did not act on it (`cancelled`).
   """
   @spec open_outcomes() :: [String.t()]
   def open_outcomes, do: @open_outcomes
@@ -495,19 +486,10 @@ defmodule Prima.TinctureWire do
   What a `prefs` write comes to, as `prefs` tells the canvas: written
   (`saved`), not written because another write came first (`stale`, with
   the stored document), refused (`refused`, with the refusal's class), or
-  not written for want of the person's input (`cancelled`, naming
-  `too_soon` when it came too soon after the last spend of the
-  activation).
+  not acted on (`cancelled`).
   """
   @spec prefs_outcomes() :: [String.t()]
   def prefs_outcomes, do: @prefs_outcomes
-
-  @doc """
-  Why an open or a write was cancelled, when its answer says: `too_soon`,
-  sent while the activation its input gave was spent already.
-  """
-  @spec cancel_reasons() :: [String.t()]
-  def cancel_reasons, do: @cancel_reasons
 
   @doc """
   What a request comes to, as `decided` tells the frame: the person
@@ -520,10 +502,9 @@ defmodule Prima.TinctureWire do
   def request_outcomes, do: @request_outcomes
 
   @doc """
-  Why a request was cancelled, when `decided` says: sent while the
-  activation its input gave was spent already (`too_soon`), sent while
-  another request of the same frame waited (`busy`), left undecided until
-  it expired (`expired`), or dismissed by the person (`dismissed`).
+  Why a request was cancelled, when `decided` says: sent while another
+  request of the same frame waited (`busy`), left undecided until it
+  expired (`expired`), or dismissed by the person (`dismissed`).
   """
   @spec request_cancel_reasons() :: [String.t()]
   def request_cancel_reasons, do: @request_cancel_reasons
@@ -1121,8 +1102,8 @@ defmodule Prima.TinctureWire do
 
   @doc """
   The `opened` message's arguments: open `call` came to `outcome`, with the
-  refusal's class `reason` exactly when refused, or `too_soon` when
-  cancelled for it. A value outside the wire raises.
+  refusal's class `reason` exactly when refused. A value outside the wire
+  raises.
   """
   @spec opened(pos_integer(), String.t(), String.t() | nil) :: map()
   def opened(call, outcome, reason \\ nil) do
@@ -1133,8 +1114,7 @@ defmodule Prima.TinctureWire do
   @doc """
   The `prefs` message's arguments: write `call` came to `outcome`, and
   the shell now holds `document` at `revision`, with the refusal's class
-  `reason` exactly when refused, or `too_soon` when cancelled for it. A
-  value outside the wire raises.
+  `reason` exactly when refused. A value outside the wire raises.
   """
   @spec prefs_answer(pos_integer(), String.t(), map(), non_neg_integer(), String.t() | nil) ::
           map()
@@ -1253,14 +1233,11 @@ defmodule Prima.TinctureWire do
       outcome == "refused" ->
         raise ArgumentError, "a refused outcome names its refusal's class"
 
-      outcome == "cancelled" and reason in @cancel_reasons ->
-        Map.put(args, "reason", reason)
-
       is_nil(reason) ->
         args
 
       true ->
-        raise ArgumentError, "only a refused or a cancelled outcome names a reason"
+        raise ArgumentError, "only a refused outcome names a reason"
     end
   end
 

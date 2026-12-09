@@ -1758,17 +1758,14 @@ defmodule Cyfr.DocsDriftTest do
            "integration-guide.md's `press` row does not say the CLI and the API reach it"
   end
 
-  # The bridge forwards a canvas's `open` while the shell holds the
-  # person's activation and the canvas's frame is focused: it does not name
-  # the input as the canvas's, so a click elsewhere in the shell or in a
-  # sibling frame can precede it. What the canvas skill says of it is that
-  # much, and neither it, the guides nor the SDK say more; and no text of
-  # the canvas's rules says a canvas runs only while shown, since a hidden
-  # canvas's script runs on and only its reads and acts stop.
-  test "a canvas's open is said to pass only within moments of the person's own input" do
-    said = "within moments of the person's own input, never from a script on its own"
-
+  # The bridge forwards a canvas's `open` while the canvas is shown and
+  # live, with no input of the person's: neither the canvas skill, the
+  # guides nor the SDK say it waits on one or comes from a click; and no
+  # text of the canvas's rules says a canvas runs only while shown, since a
+  # hidden canvas's script runs on and only its reads and acts stop.
+  test "no text says a canvas's open waits on the person's input" do
     claims = [
+      "within moments of the person's own input",
       "click or key in the page",
       "click handler",
       "click or key press of theirs",
@@ -1792,9 +1789,6 @@ defmodule Cyfr.DocsDriftTest do
         Path.join(@repo_root, file)
         |> SourceTree.read()
         |> String.replace(~r/[ \t]*\n[ \t]*(\*[ \t]+)?/, " ")
-
-      if file == skill,
-        do: assert(text =~ said, "#{file} does not say a canvas's open passes only #{said}")
 
       for claim <- claims,
           do: refute(text =~ claim, "#{file} says a canvas's open comes from \"#{claim}\"")

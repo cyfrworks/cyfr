@@ -555,7 +555,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   defp canvas_verb!(view, frame_id, verb, args \\ %{}),
     do:
       render_hook(view, "frame_verb", %{
-        "input" => System.unique_integer([:positive, :monotonic]),
         "frame" => frame_id,
         "message" => Prima.TinctureWire.shell_message(verb, frame_id, with_call(verb, args))
       })

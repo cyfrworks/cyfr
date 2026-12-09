@@ -1680,17 +1680,17 @@ describe("a canvas's verbs and data", () => {
     const {api, heard} = client
 
     const opened = api.open("t:local.weather-lookup")
-    const tooSoon = api.open("t:local.vault", {kind: "run", id: "exec_1"})
+    const cancelled = api.open("t:local.vault", {kind: "run", id: "exec_1"})
     const refused = api.open("t:local.nobody")
     await eventually(() => sent(heard, "open").length === 3)
     const [first, second, third] = sent(heard, "open").map(({args}) => args)
     assert.deepEqual(second, {ref: "t:local.vault", subject: {kind: "run", id: "exec_1"}, call: first.call + 1})
 
-    answerOn(port, "opened", {call: second.call, outcome: "cancelled", reason: "too_soon"})
+    answerOn(port, "opened", {call: second.call, outcome: "cancelled"})
     answerOn(port, "opened", {call: first.call, outcome: "opened"})
     answerOn(port, "opened", {call: third.call, outcome: "refused", reason: "not_found"})
     assert.deepEqual({...(await opened)}, {outcome: "opened"})
-    assert.deepEqual({...(await tooSoon)}, {outcome: "cancelled", reason: "too_soon"})
+    assert.deepEqual({...(await cancelled)}, {outcome: "cancelled"})
     assert.deepEqual({...(await refused)}, {outcome: "refused", reason: "not_found"})
   })
 
