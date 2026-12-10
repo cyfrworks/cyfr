@@ -397,10 +397,8 @@ defmodule Cyfr.Boundaries do
           "decision of a schedule's fire Aqua runs. `Sanctum.ExecutionStanding` is the " <>
           "athanor standing a turn starts under (`Aqua.Loop`) and `Aqua.Tape`'s check " <>
           "over the stamp the turn stores, handed to the turn's writes. " <>
-          "`Sanctum.Consent` is the assistant's two reads of consent: what a source " <>
-          "declares, through consent's own derivation (`Aqua.ConsentStatus`), and which " <>
-          "named accounts an app's own ingress binds (`Sanctum.Consent.Accounts`); the " <>
-          "row below narrows it. " <>
+          "`Sanctum.Consent` is the assistant's read of what a source declares, through " <>
+          "consent's own derivation (`Aqua.ConsentStatus`); the row below narrows it. " <>
           "`Sanctum.Gate` is the gate a turn's tool calls pass. `Sanctum.Catalog` is the " <>
           "table's tool definitions, kinds and actions the assistant reads, and " <>
           "`Sanctum.Annotations` an action's declared kind and recovery. " <>
@@ -431,15 +429,12 @@ defmodule Cyfr.Boundaries do
       from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
       into: "Sanctum.Consent",
       depth: 3,
-      allow: ~w(Sanctum.Consent.Accounts Sanctum.Consent.ShapeDerivation),
+      allow: ~w(Sanctum.Consent.ShapeDerivation),
       reason:
         "the assistant reports whether a consent still covers its source and grants " <>
           "nothing: it reads what a source declares through " <>
           "`Sanctum.Consent.ShapeDerivation` and what was consented from the authority " <>
           "a turn would pin, and names nothing of the plane that writes a consent. " <>
-          "It reads which named accounts an app's own ingress binds and which entry a " <>
-          "name resolves to through `Sanctum.Consent.Accounts`, never a value, never a " <>
-          "write. " <>
           "`Sanctum.Consent` is no boundary of its own, and `Sanctum`'s exports, which are " <>
           "global, name more of it than this roster, so no declaration can say it."
     },
@@ -2028,9 +2023,6 @@ defmodule Cyfr.Boundaries do
       waiting_confirmations: 1,
       withdraw: 1
     ],
-    # The assistant reads which named accounts an app's own ingress binds
-    # and which entry a name resolves to, never a value, never a write.
-    "Sanctum.Consent.Accounts" => [list: 1, resolve: 4],
     "Sanctum.Consent.Entries" => [install!: 1],
     # Admission reads the loader's own-head damage through its one
     # definition, the family and the refusal each member answers, and
@@ -2155,10 +2147,18 @@ defmodule Cyfr.Boundaries do
     # A reagent's ask is decided and waited on for the host's side of the
     # call (`Opus.Host.Question`), and a run's end announces the questions
     # it closed (`Opus.Record`); a person's open questions are attention's
-    # refresh (`Cyfr.Providers.Attention`).
+    # refresh (`Cyfr.Providers.Attention`). Aqua reads the entries a
+    # person's standing answers allow a launch (`Aqua.Hands`), asks a
+    # manual turn's step and reads its decision (`Aqua.Loop`), and reads
+    # the entries a card would offer a brain's need, the card's own rule,
+    # for a model's row (`Aqua.Models`).
     "Sanctum.Questions" => [
+      allowed_entries: 3,
       ask: 4,
+      ask_step: 3,
+      decision: 2,
       ended: 4,
+      offered_entries: 3,
       recipient: 1,
       wait: 4,
       waiting: 1
