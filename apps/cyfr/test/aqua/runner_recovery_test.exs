@@ -30,7 +30,6 @@ defmodule Aqua.RunnerRecoveryTest do
 
   alias Aqua.{Runner, Tape}
   alias Cyfr.Test.ScriptedWorker
-  alias Sanctum.Consent.Bootstrap
 
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
@@ -69,10 +68,7 @@ defmodule Aqua.RunnerRecoveryTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @model in minted
-
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 

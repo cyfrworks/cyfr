@@ -4,16 +4,16 @@
 defmodule Aqua.Loop.ModelWaitTest do
   @moduledoc """
   The loop waits for a run it dispatched, a brain's answer or a hand's
-  tool step, until the run ends at the budget its reagent's node is
-  consented, which the worker service enforces, and keeps no clock of its
+  tool step, until the run ends at the budget its reagent's manifest
+  asks, which the worker service enforces, and keeps no clock of its
   own. A run still running at its budget is stopped by the worker service
   and closed uncertain, its kill counted against the athanor once: a
-  brain consented five seconds that never answers ends its turn on the
+  brain asking five seconds that never answers ends its turn on the
   timeout sentence, with no kill asked by the host, and the athanor's
   next root is still admitted; a hand's tool step that hangs to its
   budget pauses its turn uncertain, since what it did is not known, rather
   than hand the model an error it may answer by running it again (the
-  `:long` test consents its hand past the five minutes the loop once
+  `:long` test's hand asks past the five minutes the loop once
   kept over every tool step).
   """
   use ExUnit.Case, async: false
@@ -22,11 +22,10 @@ defmodule Aqua.Loop.ModelWaitTest do
 
   alias Aqua.Tape
   alias Cyfr.Test.ScriptedWorker
-  alias Sanctum.Consent.Bootstrap
 
   @model "r:local.openai"
   @hand "r:local.files"
-  @consented_ms 5_000
+  @budget_ms 5_000
 
   setup tags do
     Arca.Cache.init()
@@ -44,14 +43,14 @@ defmodule Aqua.Loop.ModelWaitTest do
         else: Application.delete_env(:cyfr, :locus_runtime_workers)
     end)
 
-    # A seed of this test's own, whose brain is consented the test's time
+    # A seed of this test's own, whose brain's manifest asks the test's time
     # for one answer and whose files hand the test's time for one run: the
     # shipped reagents, with those limits changed before anything reads
     # them.
     seed = Cyfr.Test.SeedBundle.lay!(~w(openai files http))
-    consented = "#{div(@consented_ms, 1000)}s"
-    consent_timeout!(seed, "openai", Map.get(tags, :consent, consented))
-    consent_timeout!(seed, "files", Map.get(tags, :hand_consent, consented))
+    budget = "#{div(@budget_ms, 1000)}s"
+    manifest_timeout!(seed, "openai", budget)
+    manifest_timeout!(seed, "files", Map.get(tags, :hand_budget, budget))
 
     # The loop's work stops before its tree is removed and the seed restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -62,8 +61,7 @@ defmodule Aqua.Loop.ModelWaitTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Bootstrap.run(ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -71,7 +69,7 @@ defmodule Aqua.Loop.ModelWaitTest do
     {:ok, ctx: ctx, thread: thread}
   end
 
-  test "a brain that never answers is abandoned at its consented time, and its turn fails on the timeout",
+  test "a brain that never answers is abandoned at its manifest's time, and its turn fails on the timeout",
        %{ctx: ctx, thread: thread} do
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
@@ -87,11 +85,11 @@ defmodule Aqua.Loop.ModelWaitTest do
     assert {:failed, _timeout} = Task.await(run(ctx, turn), 60_000)
     waited = System.monotonic_time(:millisecond) - started
 
-    # The worker service stopped the run at its consent, with the run's
+    # The worker service stopped the run at its budget, with the run's
     # start and its close around it: far under the ten minutes the loop
     # once gave every model call.
-    assert waited >= @consented_ms
-    assert waited < 3 * @consented_ms
+    assert waited >= @budget_ms
+    assert waited < 3 * @budget_ms
     {:ok, failed} = Tape.turn(ctx, turn.id)
     assert failed.error =~ ~r/^The model could not be reached: Execution timeout after \d+ms$/
 
@@ -130,31 +128,31 @@ defmodule Aqua.Loop.ModelWaitTest do
     assert :completed = Task.await(run(ctx, next), 30_000)
   end
 
-  # A clock of the loop's at or under the hand's consented deadline fails
-  # this test. One longer than the test's consent, as the five minutes the
+  # A clock of the loop's at or under the hand's deadline fails
+  # this test. One longer than the test's budget, as the five minutes the
   # loop once kept over every tool step, does not: the long test below
-  # consents its hand past those five minutes to fail on that one.
+  # asks its hand's budget past those five minutes to fail on that one.
   test "a hand's tool step that hangs to its budget pauses its turn uncertain, is counted once against the athanor, and its next root is admitted",
        %{ctx: ctx, thread: thread} do
-    hangs_to_its_deadline!(ctx, thread, @consented_ms)
+    hangs_to_its_deadline!(ctx, thread, @budget_ms)
   end
 
-  @consented_long_ms 6 * 60_000
+  @budget_long_ms 6 * 60_000
   @tag :long
-  @tag hand_consent: "6m"
+  @tag hand_budget: "6m"
   @tag timeout: 15 * 60_000
   @tag ownership_timeout: 15 * 60_000
-  test "a hand's tool step consented longer than five minutes is waited for to its budget",
+  test "a hand's tool step whose budget is longer than five minutes is waited for to its budget",
        %{ctx: ctx, thread: thread} do
-    hangs_to_its_deadline!(ctx, thread, @consented_long_ms)
+    hangs_to_its_deadline!(ctx, thread, @budget_long_ms)
   end
 
-  # A files hand consented `consented_ms` hangs: the worker service stops
+  # A files hand whose budget is `budget_ms` hangs: the worker service stops
   # its run at that budget and closes it abandoned. What the hand did is
   # unknown, so the turn pauses uncertain rather than hand the model an
   # error it may answer by running the write again; the stopped run is
   # noted against the athanor, under its cap, so its next root runs.
-  defp hangs_to_its_deadline!(ctx, thread, consented_ms) do
+  defp hangs_to_its_deadline!(ctx, thread, budget_ms) do
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
         Opus.Slots,
@@ -171,10 +169,10 @@ defmodule Aqua.Loop.ModelWaitTest do
     )
 
     started = System.monotonic_time(:millisecond)
-    assert {:paused, :uncertain} = Task.await(run(ctx, turn), consented_ms + 60_000)
+    assert {:paused, :uncertain} = Task.await(run(ctx, turn), budget_ms + 60_000)
     waited = System.monotonic_time(:millisecond) - started
 
-    assert waited >= consented_ms
+    assert waited >= budget_ms
     assert ScriptedWorker.expired() == []
     {:ok, steps} = Tape.steps(ctx, turn)
 
@@ -217,7 +215,7 @@ defmodule Aqua.Loop.ModelWaitTest do
     }
   end
 
-  defp consent_timeout!(seed, reagent, timeout) do
+  defp manifest_timeout!(seed, reagent, timeout) do
     [path] =
       Path.wildcard(
         Path.join([seed, "entries", "local", "r", reagent, "*", "cyfr-manifest.json"])

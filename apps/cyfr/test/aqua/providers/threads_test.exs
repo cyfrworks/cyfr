@@ -80,8 +80,8 @@ defmodule Aqua.Providers.ThreadsTest do
      }, %{turn_id: turn.id, fence: turn.fence, step_id: "step_read", thread_id: own.id}}
   end
 
-  # A chain authority granting the two reads, the shape the consent blob
-  # mints from a manifest's `caps.tools`.
+  # A chain authority granting the two reads, the shape a manifest's
+  # `caps.tools` builds (`Sanctum.Authority.Manifest`).
   defp granting do
     node = "r:local.reader"
 
@@ -106,11 +106,7 @@ defmodule Aqua.Providers.ThreadsTest do
     {:ok, auth} =
       Authority.root(
         %{
-          profile_id: "prof-threads",
-          consent_id: "consent-threads",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:threads"}
         },
         blob,
@@ -360,7 +356,12 @@ defmodule Aqua.Providers.ThreadsTest do
                "threads",
                Context.enter_guest(me),
                read,
-               Authority.turn(Prima.AgentRef.soul_ref(), ["threads.list", "threads.read"], []),
+               Authority.turn(
+                 Prima.AgentRef.soul_ref(),
+                 ["threads.list", "threads.read"],
+                 [],
+                 :automatic
+               ),
                lineage: turn_lineage
              )
 

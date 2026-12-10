@@ -44,7 +44,7 @@ defmodule Aqua.ProgramNameTest do
         "model" => "opus"
       })
 
-    # A member holds no consent of its own, and a turn needs none.
+    # A member is a file: making it asks nothing.
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     {:ok, thread} = Threads.crew_thread(Sanctum.Context.actor(ctx), room.id, "coder")

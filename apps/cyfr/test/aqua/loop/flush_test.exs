@@ -22,7 +22,6 @@ defmodule Aqua.Loop.FlushTest do
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.ScriptedWorker
   alias Cyfr.Test.StoreRefusal
-  alias Sanctum.Consent.{Bootstrap}
 
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
@@ -67,9 +66,8 @@ defmodule Aqua.Loop.FlushTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Bootstrap.run(ctx)
     # The brain unseals its key when its runner attaches.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -510,7 +508,12 @@ defmodule Aqua.Loop.FlushTest do
   # writes them before `adopt/2` continues it.
   defp interrupted!(ctx, thread) do
     turn = accept!(ctx, thread, "@aqua keep it")
-    start_supervised!({ScriptedWorker, ref: [@model], script: [{:probe, self()}]}, id: :died)
+
+    start_supervised!(
+      {ScriptedWorker, ref: [@model], script: [{:probe, self()}], window: @window},
+      id: :died
+    )
+
     loop = spawn(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
     assert_receive {:scripted_probe, _player, _}, 60_000
 

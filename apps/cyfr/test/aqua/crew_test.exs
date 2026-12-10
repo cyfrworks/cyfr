@@ -238,8 +238,7 @@ defmodule Aqua.CrewTest do
   end
 
   # A crew member the athanor made, on the scripted model: it is offered
-  # the soul's tools, has no prompt, and holds no consent of its own, so
-  # making it asks nothing.
+  # the soul's tools and has no prompt, so making it asks nothing.
   defp member!(ctx, name) do
     :ok =
       Arca.put(
@@ -283,7 +282,7 @@ defmodule Aqua.CrewTest do
              ~w(aqua claude claude-code explorer openai-codex planner)
 
     # Claude Code and Codex are program brains whose rows are not
-    # installed, and the explorer's key is not bound: none is told of.
+    # installed, and the explorer has no key: none is told of.
     status = Aqua.Models.model_status(ctx, roster)
     assert status["claude-code"] == {:program_missing, "claude"}
     assert status["openai-codex"] == {:program_missing, "openai-codex"}
@@ -306,8 +305,8 @@ defmodule Aqua.CrewTest do
                 }
               ]}
 
-    # Bound, the explorer joins.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+    # Its key entered, the explorer joins.
+    Sanctum.TestContext.key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
 
     assert {:ok, index} = Crew.index(ctx, roster)
     assert Enum.map(index, & &1["name"]) == ~w(claude explorer planner)
@@ -595,7 +594,7 @@ defmodule Aqua.CrewTest do
 
     assert {:error, {:crew_unready, "scout", :no_key}} = Crew.ready(ctx, "scout")
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+    Sanctum.TestContext.key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
 
     status = Aqua.Models.model_status(ctx, roster)
     assert {:ready, _resolved} = status["scout"]
@@ -609,27 +608,13 @@ defmodule Aqua.CrewTest do
          "job",
        %{ctx: ctx} do
     made = required_brain!(ctx, "made")
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, made, %{"MADE_API_KEY" => "m-1"})
+    Sanctum.TestContext.key!(ctx, made, %{"MADE_API_KEY" => "m-1"})
     keeper!(ctx, made)
 
     {:ok, roster} = Aqua.AgentConfig.roster(ctx)
     assert Aqua.Models.model_status(ctx, roster)["keeper"] == {:missing, made}
     assert {:error, {:crew_unready, "keeper", :not_installed}} = Crew.ready(ctx, "keeper")
     assert {:ready, _} = Aqua.Models.model_status(ctx, soul_on(@model))["aqua"]
-  end
-
-  # A reagent installed that nobody connected is granted by no machine
-  # walk, and a member on it, which is no brain of Aqua's, takes no job.
-  test "a reagent installed that nobody connected is made usable by no machine walk",
-       %{ctx: ctx} do
-    made = brain!(ctx, "drift", "0.1.0", %{})
-
-    {:ok, walk} = Sanctum.Consent.Bootstrap.run(ctx)
-    assert {made, :not_vouched} in walk.skipped
-    assert {:ok, []} = Arca.ConsentStorage.profiles(actor(ctx), made)
-
-    keeper!(ctx, made)
-    assert {:error, {:crew_unready, "keeper", :not_installed}} = Crew.ready(ctx, "keeper")
   end
 
   # A person takes a brain's key back (Revoke on its entry): the brain is
@@ -1199,12 +1184,12 @@ defmodule Aqua.CrewTest do
     await_status(ctx, delivered_turn(ctx, child, request.id), "completed")
 
     # The member's job, as the soul's turn, needs no grant; its model calls
-    # run, each a root of its own, under their brain's own grant, and it is
+    # run, each a root of its own, on their brain's own release, and it is
     # offered every tool the soul is: nothing narrows one job below another.
     chats = brain_chats()
     assert length(chats) >= 2
     assert Enum.all?(chats, &(&1.authority.chain == [@model]))
-    assert chats |> Enum.map(& &1.authority.consent_id) |> Enum.uniq() |> length() == 1
+    assert chats |> Enum.map(& &1.authority.activation) |> Enum.uniq() |> length() == 1
 
     offered =
       chats
@@ -1748,8 +1733,8 @@ defmodule Aqua.CrewTest do
     end
   end
 
-  # A reagent of the person's own with no exit at all, granted with nothing
-  # to bind: its grant covers whatever a turn has read.
+  # A reagent of the person's own with no exit at all: its manifest
+  # declares nothing, so its run reaches nothing and asks nothing.
   defp quiet_app!(ctx) do
     name = "crew-app-#{System.unique_integer([:positive])}"
 
@@ -1761,21 +1746,7 @@ defmodule Aqua.CrewTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    ref = "r:local." <> name
-    decisions = %{ref: ref, bindings: []}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    ref
+    "r:local." <> name
   end
 
   defp runs_of(ctx, ref) do
@@ -1790,7 +1761,7 @@ defmodule Aqua.CrewTest do
   # Toward CYFR the crew is one caller: the reagent a member's turn
   # launches records Aqua as its caller, and the member stays the turn's
   # worker.
-  test "a member's turn runs a granted reagent under the soul's tools, as Aqua",
+  test "a member's turn runs a reagent under the soul's tools, as Aqua",
        %{ctx: ctx, room: room} do
     app = quiet_app!(ctx)
 

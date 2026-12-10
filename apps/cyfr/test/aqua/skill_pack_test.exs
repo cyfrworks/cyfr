@@ -304,7 +304,7 @@ defmodule Aqua.SkillPackTest do
       "aqua",
       Sanctum.Context.enter_guest(ctx),
       Map.put(args, "action", "skill_pack"),
-      Prima.Authority.turn(Prima.AgentRef.ref("aqua"), ["aqua.skill_pack"], []),
+      Prima.Authority.turn(Prima.AgentRef.ref("aqua"), ["aqua.skill_pack"], [], :automatic),
       lineage: lineage
     )
   end

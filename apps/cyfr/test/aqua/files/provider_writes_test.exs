@@ -695,12 +695,13 @@ defmodule Aqua.Files.ProviderWritesTest do
     assert prompt.text =~ "- mine:zz-usable — the one that works"
   end
 
-  # A turn's authority reaching exactly `tools` (`Prima.Authority.turn/3`),
-  # what the soul's tool list names, with no consent behind it.
-  defp turn_authority(tools), do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [])
+  # A turn's authority reaching exactly `tools` (`Prima.Authority.turn/4`),
+  # what the soul's tool list names.
+  defp turn_authority(tools),
+    do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [], :automatic)
 
-  # A reagent's run's own grant reaching exactly `tools`, the shape the
-  # consent blob mints from a manifest's `caps.tools`.
+  # A reagent's run's own authority reaching exactly `tools`, the shape a
+  # manifest's `caps.tools` builds (`Sanctum.Authority.Manifest`).
   defp granting(tools) do
     node = "r:local.assistant"
 
@@ -725,11 +726,7 @@ defmodule Aqua.Files.ProviderWritesTest do
     {:ok, auth} =
       Prima.Authority.root(
         %{
-          profile_id: "prof-scrolls",
-          consent_id: "consent-scrolls",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:scrolls"}
         },
         blob,

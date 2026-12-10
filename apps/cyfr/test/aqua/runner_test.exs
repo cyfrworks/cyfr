@@ -1861,7 +1861,7 @@ defmodule Aqua.RunnerTest do
   end
 
   for loss <- [:lost, :expired],
-      operation <- [:send, :stop, :restart_for_consent] do
+      operation <- [:send, :stop] do
     @tag :stop_handoff
     test "a queued #{operation} call refuses without mutation after ownership is #{loss}", %{
       ctx: ctx,
@@ -1878,7 +1878,6 @@ defmodule Aqua.RunnerTest do
         case unquote(operation) do
           :send -> {:send, ctx, "@aqua late", []}
           :stop -> {:stop, ctx}
-          :restart_for_consent -> {:restart_for_consent, ctx, %{}}
         end
 
       before = tape_snapshot(ctx, thread.id, [first, queued])
@@ -2963,70 +2962,13 @@ defmodule Aqua.RunnerTest do
     Jason.decode!(line)
   end
 
-  # A workspace thread's turn that ends with no report of its own: the
-  # person's act stops its work, and Aqua that could not run there is the
-  # server's error, told in one report.
+  # A workspace thread's turn that ends with no report of its own: Aqua
+  # that could not run there is the server's error, told in one report.
   describe "a workspace thread's turn that ends without its report" do
     setup %{ctx: ctx} do
       workspace = workspace!(ctx)
       :ok = Runner.subscribe(Instances.a(), workspace.id, ctx.athanor_id)
       {:ok, workspace: workspace}
-    end
-
-    test "the consent restart is the person's act: the thread reads stopped, with no report",
-         %{ctx: ctx, workspace: ws} do
-      user = ctx.user_id
-      script!([{:probe, self()}, reply("never sent")])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go")
-      pids = running!(ws)
-
-      assert :ok = Runner.restart_for_consent(ctx, ws.id, %{})
-
-      # The person's own words, offered to them again.
-      assert_receive %ThreadEvent{
-                       kind: :restart_prompt,
-                       data: %{text: "@aqua go", user_id: ^user}
-                     },
-                     10_000
-
-      send(pids.call, :continue)
-
-      assert {:ok, %{status: "cancelled", error: "restart required"}} = Tape.turn(ctx, id)
-      assert thread_state(ctx, ws.id) == "stopped"
-      assert reports(ctx) == []
-    end
-
-    # The restart offers the cut turn's own line again only as every stored
-    # line is offered (`Aqua.Tape.again_text/2`): a workspace's opening,
-    # which names the person who asked as its author though Aqua wrote its
-    # words, is no line of theirs.
-    test "the consent restart offers a workspace's opening by nothing",
-         %{ctx: ctx, workspace: ws} do
-      {:ok, opening} =
-        Threads.append(Sanctum.Context.actor(ctx), ws.id, %{
-          kind: "opening",
-          author: ctx.user_id,
-          sent_by: "person",
-          content: "build a tip calculator",
-          payload: %{"ask" => "build a tip calculator", "asked_by" => ctx.user_id}
-        })
-
-      restarted_offering_nothing!(ctx, ws, fn ->
-        Runner.send_message(ctx, ws.id, opening.content, opening: opening)
-      end)
-    end
-
-    # A send again would carry the line's words alone, so a person's own
-    # line with files is not offered either.
-    test "the consent restart offers a person's line with files by nothing",
-         %{ctx: ctx, workspace: ws} do
-      id = Prima.UUID7.generate_id("msg")
-      file = %{"filename" => "notes.txt", "bytes" => "hello", "media_type" => "text/plain"}
-      {:ok, refs} = Aqua.Attachments.store(ctx, ws.id, id, [file])
-
-      restarted_offering_nothing!(ctx, ws, fn ->
-        Runner.send_message(ctx, ws.id, "@aqua read my note", id: id, attachments: refs)
-      end)
     end
 
     test "a turn that ends failed is Aqua that could not run there: the thread reads error, " <>
@@ -3094,25 +3036,6 @@ defmodule Aqua.RunnerTest do
       assert thread_state(ctx, ws.id) == "error"
       assert [%{"outcome" => "error", "turn_id" => ^id, "summary" => ^error}] = reports(ctx)
     end
-  end
-
-  # The turn `send` opens in the workspace thread `ws`, held at its model,
-  # cut by the consent restart: it ends cancelled, and nothing is offered
-  # to send again.
-  defp restarted_offering_nothing!(ctx, ws, send) do
-    script!([{:probe, self()}, reply("never sent")])
-    {:ok, %{turn_id: id}} = send.()
-    assert {:ok, %{message_id: message_id}} = Tape.turn(ctx, id)
-    assert {:ok, %{content: content}} = Tape.message(ctx, message_id)
-    assert is_binary(content) and content != ""
-    pids = running!(ws)
-
-    # The prompt is broadcast before the restart answers, or never.
-    assert :ok = Runner.restart_for_consent(ctx, ws.id, %{})
-    refute_received %ThreadEvent{kind: :restart_prompt}
-    send(pids.call, :continue)
-
-    assert {:ok, %{status: "cancelled", error: "restart required"}} = Tape.turn(ctx, id)
   end
 
   # A workspace thread of the person's, as a workspace's opening makes one.

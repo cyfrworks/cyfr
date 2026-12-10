@@ -25,7 +25,6 @@ defmodule Aqua.Loop.StreamOrderTest do
   alias Aqua.Tape
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
-  alias Sanctum.Consent.{Bootstrap}
 
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
@@ -61,7 +60,6 @@ defmodule Aqua.Loop.StreamOrderTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Bootstrap.run(ctx)
     # The person's key, which the brain's requests carry attached.
     Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
@@ -206,7 +204,12 @@ defmodule Aqua.Loop.StreamOrderTest do
     held = AttemptFixtures.current!(ctx.athanor_id, id)
 
     assert :ok =
-             Opus.Attempt.call(Instances.a(), id, AttemptFixtures.caller(held), {:attached, secret})
+             Opus.Attempt.call(
+               Instances.a(),
+               id,
+               AttemptFixtures.caller(held),
+               {:attached, secret}
+             )
 
     send(runner, :continue)
   end

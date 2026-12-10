@@ -8893,8 +8893,7 @@ defmodule Aqua.ProgramTest do
   end
 
   # A Claude Code crew member on the `claude` row, made as the setup makes
-  # it on the connected program: the seed ships no crew, and a member
-  # holds no grant of its own.
+  # it on the connected program: the seed ships no crew.
   defp claude_code!(ctx) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{
@@ -8991,8 +8990,8 @@ defmodule Aqua.ProgramTest do
     turn
   end
 
-  # A reagent of the person's own with no exit, granted with nothing to
-  # bind.
+  # A reagent of the person's own with no exit: its manifest declares
+  # nothing, so its run reaches nothing and asks nothing.
   defp quiet_app!(ctx) do
     name = "program-app-#{System.unique_integer([:positive])}"
 
@@ -9004,21 +9003,7 @@ defmodule Aqua.ProgramTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    ref = "r:local." <> name
-    decisions = %{ref: ref, bindings: []}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    ref
+    "r:local." <> name
   end
 
   # `act` runs once `reader`'s query `read?` holds, in that process and as

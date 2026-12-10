@@ -19,7 +19,6 @@ defmodule Aqua.Loop.ProgramAccessTest do
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Cyfr.Test.ScriptedWorker
-  alias Sanctum.Consent.Bootstrap
 
   @api "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
@@ -59,8 +58,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Bootstrap.run(ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @api, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @api, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@api])
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))

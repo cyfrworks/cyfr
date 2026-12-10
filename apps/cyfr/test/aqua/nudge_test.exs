@@ -55,7 +55,7 @@ defmodule Aqua.NudgeTest do
     # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
     :ok = Aqua.Files.Seed.ensure(ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, daily} = Arca.Test.Days.thread(actor(ctx))
@@ -186,8 +186,8 @@ defmodule Aqua.NudgeTest do
 
     # The opening's turn and the nudge's are Aqua's, on the brain and model
     # of the crew member Aqua runs on (`Cyfr.Test.SeedBundle.seat!/2`):
-    # Aqua's file names none of its own. Their model calls run under the
-    # brain's own grant.
+    # Aqua's file names none of its own. Their model calls run on the
+    # brain's own release.
     for id <- [opening, turn_id] do
       assert {:ok, %{agent: "aqua", brain_ref: @model <> ":" <> _}} = Tape.turn(ctx, id)
     end

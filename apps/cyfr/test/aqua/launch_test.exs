@@ -27,7 +27,6 @@ defmodule Aqua.LaunchTest do
   import Ecto.Query, only: [from: 2]
 
   alias Aqua.{Launch, Tape}
-  alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
   # The function a test reagent of the person's own is launched with: the
@@ -63,7 +62,6 @@ defmodule Aqua.LaunchTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Bootstrap.run(ctx)
 
     {:ok, %{revision_digest: revision, capability_digest: capability}} =
       Aqua.Files.Index.snapshot(ctx, "aqua")
