@@ -50,7 +50,8 @@ defmodule Aqua.Files.Agent do
   there is no wildcard, every action of a tool is listed by name; an
   absent list offers nothing), `tools_mode` (`automatic`, the default
   when absent, or `manual`, where every tool call asks its person first,
-  `Aqua.Loop.Policy`), `disabled`, and `member`, the name of the
+  `Aqua.Loop.Policy`; a switch, like an edit of `tools`, holds from the
+  next turn), `disabled`, and `member`, the name of the
   crew member that holds it, whose brain, model and options the soul
   runs with (`resolve/3`, `seated/2`). A soul file that names a brain, a
   model or options of its own is refused

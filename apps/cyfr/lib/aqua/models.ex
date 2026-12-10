@@ -300,50 +300,26 @@ defmodule Aqua.Models do
   end
 
   # A brain's read the console shows runs only when the person's standing
-  # answers already cover every line its run raises, for Aqua as the
-  # caller (`console_lines/2`): so it opens no card and waits on nobody,
-  # and a brain no answer covers yet is not asked until the person's first
-  # turn on it has asked and been answered. A credential or secret line is
-  # covered by an allow whose entry is still live
-  # (`Sanctum.Questions.allowed_entries/3`), an `http` line by a standing
-  # allow (`Sanctum.Questions.answers/3`).
+  # answers already allow every line its run raises, for Aqua as the
+  # caller (`console_lines/2`), as the host will decide each of them
+  # (`Sanctum.Questions.allows/4`): so it opens no card and waits on
+  # nobody, and a brain no answer covers yet is not asked until the
+  # person's first turn on it has asked and been answered.
   defp answered(ctx, resolved) do
     caller = Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()})
 
-    with {:ok, lines} <- console_lines(ctx, resolved),
-         {:ok, %Prima.EntryRef{namespace: publisher, name: name} = ref} <-
-           Prima.EntryRef.parse(resolved),
-         {:ok, covered} <-
-           covered(ctx, {publisher, name, Prima.EntryRef.to_name_ref(ref)}, caller, lines) do
-      if Enum.all?(lines, &(&1 in covered)), do: :ok, else: {:error, :unasked}
+    with {:ok, lines} <- console_lines(ctx, resolved) do
+      Enum.reduce_while(lines, :ok, fn line, :ok ->
+        case Sanctum.Questions.allows(ctx, resolved, caller, line) do
+          {:ok, true} -> {:cont, :ok}
+          {:error, :unavailable} -> {:halt, {:error, :unavailable}}
+          _asks_or_refused -> {:halt, {:error, :unasked}}
+        end
+      end)
     else
       {:error, :unavailable} -> {:error, :unavailable}
-      _uncovered -> {:error, :unasked}
+      _unread -> {:error, :unasked}
     end
-  end
-
-  defp covered(_ctx, _brain, _caller, []), do: {:ok, []}
-
-  defp covered(ctx, {publisher, name, name_ref}, caller, lines) do
-    now = DateTime.utc_now()
-
-    with {:ok, allowed} <- Sanctum.Questions.allowed_entries(ctx, name_ref, caller),
-         {:ok, %{answers: answers}} <- standing(ctx, publisher, name, lines) do
-      standing =
-        for %{line: line, effect: "allow", caller: ^caller} = row <- answers,
-            is_nil(row.until) or DateTime.compare(row.until, now) == :gt,
-            do: line
-
-      {:ok, Map.keys(allowed) ++ standing}
-    end
-  end
-
-  # The standing answers an `http` line needs read; none when every line
-  # names an entry.
-  defp standing(ctx, publisher, name, lines) do
-    if Enum.any?(lines, &String.starts_with?(&1, "http ")),
-      do: Sanctum.Questions.answers(ctx, publisher, name),
-      else: {:ok, %{answers: []}}
   end
 
   # The lines a brain's console read raises: the credential line of its
@@ -361,16 +337,15 @@ defmodule Aqua.Models do
 
   defp need_lines(need) do
     if Prima.Manifest.Needs.disclose_only?(need) or need.disclose,
-      do: [Prima.Question.Line.encode({:secret, need.name})],
-      else:
-        for(host <- need.hosts, do: Prima.Question.Line.encode({:credential, {need.name, host}}))
+      do: [{:secret, need.name}],
+      else: for(host <- need.hosts, do: {:credential, {need.name, host}})
   end
 
   defp egress_lines(ctx, resolved) do
     with {:ok, entry} <- Compendium.inspect_entry(ctx, resolved),
          {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]) do
       domains = get_in(manifest, ["caps", "egress", "domains"]) || []
-      {:ok, for(host <- domains, is_binary(host), do: Prima.Question.Line.encode({:http, host}))}
+      {:ok, for(host <- domains, is_binary(host), do: {:http, host})}
     else
       _unread -> {:error, :unavailable}
     end

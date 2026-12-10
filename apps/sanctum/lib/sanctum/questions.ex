@@ -461,6 +461,41 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
+  Whether the context's recipient's standing answers allow the line
+  `line` (`t:Prima.Question.Line.t/0`) of a run of the reagent at the
+  release `reagent_ref` for the caller `caller` (its text) with no
+  question: the first answer `ask/4` would give that line now, for a run
+  that names no entry. `{:ok, true}` when a standing answer allows it, a
+  `credential` or `secret` line's by the one allowed entry that is live
+  and fits the need; `{:ok, false}` when it would ask or be denied, or
+  the run would have no recipient. A reference that is no reagent's
+  release, a caller that is no caller's text, a turn's `tool` line or a
+  line the release does not declare is `{:error, :invalid}`, and a store
+  that cannot answer `{:error, :unavailable}`. What a reader asks before
+  it runs a reagent that must open no card.
+  """
+  @spec allows(Context.t(), String.t(), String.t(), Line.t()) ::
+          {:ok, boolean()} | {:error, :invalid | :unavailable}
+  def allows(%Context{} = ctx, reagent_ref, caller, line)
+      when is_binary(reagent_ref) and is_binary(caller) do
+    with true <- Line.line?(line) and not match?({:tool, _key}, line),
+         {:ok, _caller} <- Caller.decode(caller),
+         {:ok, %{version: version} = reagent} when is_binary(version) <- reagent(reagent_ref),
+         {:ok, recipient} <- asked(recipient(ctx)),
+         {:ok, %{manifest: manifest}} <- release_row(ctx, reagent),
+         {:ok, declared} <- declaration(manifest, line),
+         digest = declared.digest || line_digest(Line.encode(line)),
+         question = %{caller: caller, connection: nil},
+         {:ok, first} <- first_state(ctx, recipient, reagent, line, digest, question, declared) do
+      {:ok, match?(%{state: "allowed"}, first)}
+    else
+      {:error, :none} -> {:ok, false}
+      {:error, :unavailable} -> {:error, :unavailable}
+      _invalid -> {:error, :invalid}
+    end
+  end
+
+  @doc """
   The own entries and shares a card of a `credential` or `secret` line
   (`kind`) would offer the context's recipient for the declared need
   `need` (`Prima.Manifest.Needs.from_manifest/1`'s), ranked as the module
@@ -846,24 +881,20 @@ defmodule Sanctum.Questions do
   # from the reagent's row at the run's version, holding the run's release
   # digest; every other line its text.
   defp declared(ctx, reagent, %{release_digest: running}, line) do
-    case Entries.get_entry(
-           ctx,
-           reagent.name,
-           reagent.version,
-           reagent.namespace,
-           @reagent
-         ) do
-      {:ok, %{release_digest: ^running, manifest: manifest}} ->
-        declaration(manifest, line)
+    case release_row(ctx, reagent) do
+      {:ok, %{release_digest: ^running, manifest: manifest}} -> declaration(manifest, line)
+      {:ok, _another_release} -> {:error, :invalid}
+      {:error, _absent_or_unread} = refused -> refused
+    end
+  end
 
-      {:ok, _another_release} ->
-        {:error, :invalid}
-
-      {:error, outage} when Entries.is_outage(outage) ->
-        {:error, :unavailable}
-
-      {:error, _absent} ->
-        {:error, :invalid}
+  # The reagent's row at its version: none is `invalid`, a store that
+  # cannot answer `unavailable`.
+  defp release_row(ctx, reagent) do
+    case Entries.get_entry(ctx, reagent.name, reagent.version, reagent.namespace, @reagent) do
+      {:ok, row} -> {:ok, row}
+      {:error, outage} when Entries.is_outage(outage) -> {:error, :unavailable}
+      {:error, _absent} -> {:error, :invalid}
     end
   end
 

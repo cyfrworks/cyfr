@@ -11,9 +11,11 @@ defmodule Aqua.ToolsModeTest do
   again; "always" stands for the next turn; "no" refuses the call. An
   unwatched turn stops at the card, which stays `left`, and "always" lets
   the next fire through. The `ui` event and a program brain's own start
-  ask nothing, and a tool switched off is offered in neither mode. At the
-  gate, a turn's call of a listed tool under manual is refused without
-  its person's answer, whatever the loop decided.
+  ask nothing, and a tool switched off is offered in neither mode. A
+  switch holds from the next turn: a turn runs under the mode it began
+  with. Every call asks, whatever its arguments or its member's title
+  hold. At the gate, a turn's call of a listed tool under manual is
+  refused without its person's answer, whatever the loop decided.
   """
 
   use ExUnit.Case, async: false
@@ -160,6 +162,73 @@ defmodule Aqua.ToolsModeTest do
         do: assert({:deny, _turned_off} = Policy.decide(off, offered, tools_mode: mode))
   end
 
+  # A switch, like an edit of the tool list, holds from the next turn: a
+  # turn runs under the mode it began with.
+  test "a switch to manual while an automatic turn runs: that turn's listed call runs " <>
+         "unasked, and the next turn's asks",
+       %{ctx: ctx, thread: thread} do
+    me = self()
+
+    script!([
+      {:hold, me},
+      calls([{"c1", "notes", @keep}]),
+      reply("kept"),
+      calls([{"c2", "notes", @list}]),
+      reply("listed")
+    ])
+
+    turn = accept!(ctx, thread, "keep a note")
+    task = run(ctx, turn)
+
+    assert_receive {:scripted_probe, player, _execution_id}, 60_000
+    manual!(ctx)
+    assert {:ok, %{tools_mode: :manual}} = Aqua.Files.Agent.get(ctx, "aqua")
+    send(player, :continue)
+
+    assert :completed = Task.await(task, 60_000)
+    assert %{outcome: "ok"} = step(ctx, turn, "keep")
+    assert {:ok, %{content: "remember this"}} = Aqua.Notes.read(ctx, "kept")
+    assert questions(ctx) == []
+
+    next = accept!(ctx, thread, "list my notes")
+    task = run(ctx, next)
+    listed = card!(ctx, "tool notes.list")
+    assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, listed.ref, once("allow"))
+    assert :completed = Task.await(task, 60_000)
+  end
+
+  # Every call asks, whatever its arguments and the member's title hold:
+  # a card's words keep to what the question's rule takes, each character
+  # it refuses shown escaped and a summary too long shortened.
+  test "manual: a call whose arguments hold format characters, by a member whose title " <>
+         "holds one and runs long, asks on a card that shows each escaped",
+       %{ctx: ctx, thread: thread} do
+    zwj = <<0x200D::utf8>>
+    shy = <<0x00AD::utf8>>
+    bom = <<0xFEFF::utf8>>
+
+    content =
+      "remember " <>
+        <<0x1F469::utf8>> <> zwj <> <<0x1F4BB::utf8>> <> ", co" <> shy <> "op, " <> bom <> "this"
+
+    manual!(ctx, "Aqua" <> zwj <> String.duplicate("q", 220))
+
+    script!([calls([{"c1", "notes", %{@keep | "content" => content}}]), reply("kept")])
+    turn = accept!(ctx, thread, "keep a note")
+    task = run(ctx, turn)
+
+    card = card!(ctx, "tool notes.keep")
+
+    for unit <- ~w(200D 00AD FEFF), do: assert(card.operation =~ "\\" <> "u" <> unit)
+    refute card.operation =~ ~r/\p{Cf}/u
+    assert card.summary =~ ~r/\AAqua\\u200Dq+… asks to call notes\.keep\z/u
+    assert length(String.codepoints(card.summary)) == 200
+
+    assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, card.ref, once("allow"))
+    assert :completed = Task.await(task, 60_000)
+    assert %{outcome: "ok"} = step(ctx, turn, "keep")
+  end
+
   test "a switch of tools_mode moves the soul's capability digest, as an edit of its tools does",
        %{ctx: ctx} do
     {:ok, automatic} = Aqua.Files.Agent.get(ctx, "aqua")
@@ -208,11 +277,12 @@ defmodule Aqua.ToolsModeTest do
 
   # ---------------------------------------------------------------------------
 
-  # The soul's file with `tools_mode: manual` beside its tools.
-  defp manual!(ctx) do
+  # The soul's file with `tools_mode: manual` beside its tools, under
+  # `title`.
+  defp manual!(ctx, title \\ "Aqua") do
     actor = Sanctum.Context.actor(ctx)
     {:ok, bytes} = Arca.get(actor, Aqua.Files.Path.soul_file())
-    held = String.replace(bytes, "title: Aqua\n", "title: Aqua\ntools_mode: manual\n")
+    held = String.replace(bytes, "title: Aqua\n", "title: #{title}\ntools_mode: manual\n")
     refute held == bytes
     :ok = Arca.put(actor, Aqua.Files.Path.soul_file(), held)
   end
