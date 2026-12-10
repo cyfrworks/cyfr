@@ -1609,6 +1609,13 @@ defmodule Emissary.Web.FrameSocketTest do
     end
 
     test "eight streams share one connection, each opened", %{source: source, port: port} do
+      # The athanor holds the shipped Aqua and is filled, as a signed-in
+      # person's is: `system.changes` reads the roster as it opens, which on
+      # a bare athanor seeds Aqua under the athanor's claim in the
+      # connection's own task, still running as the test ends; the listener
+      # going kills it there, and the claim's keeper writes with no owner.
+      :ok = Sanctum.TestContext.shipped!(source.athanor_id)
+      Sanctum.TestContext.ready!(source.athanor_id)
       names = shaped_streams() |> Enum.map(& &1.name) |> Enum.sort() |> Enum.take(8)
       assert length(names) == 8
       frame = canvas_frame!(source, %{"data" => names})
