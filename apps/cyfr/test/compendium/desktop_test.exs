@@ -28,7 +28,6 @@ defmodule Compendium.DesktopTest do
         "name" => "digest",
         "cron_expression" => "0 8 * * *",
         "reference" => "r:local.digest",
-        "profile_id" => "prof-default",
         "input" => %{"b" => [1, 2], "a" => "x"}
       }
 
@@ -43,7 +42,6 @@ defmodule Compendium.DesktopTest do
          %{ctx: ctx} do
       for {operation, args} <- [
             {"schedule.pause", %{"schedule_id" => "s"}},
-            {"profile.grant", %{}},
             {"schedule.list", %{}},
             {"schedule.create", %{"name" => "x", "action" => "delete"}},
             {"schedule.create", %{"nme" => "x"}},
@@ -60,14 +58,14 @@ defmodule Compendium.DesktopTest do
   end
 
   describe "a canvas's acts on cards" do
-    test "a canvas bound to no thread is answered invalid_argument before its version and grant are read",
+    test "a canvas bound to no thread is answered invalid_argument before its version is read",
          %{ctx: ctx} do
       unbound = %{ctx | frame_thread: :unbound}
       acts = [%{"card" => "card_none", "act" => "answer"}]
 
-      # A standing that names no version and no grant: had either been
-      # read first, it would have been what refused.
-      standing = %{version_digest: "sha256:none", grant_revision: 0}
+      # A standing that names no installed release: had it been read
+      # first, it would have been what refused.
+      standing = %{version_digest: "sha256:none"}
 
       assert Compendium.Desktop.card(unbound, nil, acts, standing) ==
                {:error,

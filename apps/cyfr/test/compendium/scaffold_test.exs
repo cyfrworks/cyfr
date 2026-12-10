@@ -588,9 +588,7 @@ defmodule Compendium.ScaffoldTest do
       # Nothing to compile or register: the scaffold's write registers it.
       assert List.last(result.next_steps) ==
                "Nothing to compile or register: a vanilla tincture is registered as it is " <>
-                 "written, and so is each change saved through CYFR; a change made to its " <>
-                 "files outside CYFR is registered by cyfr register, or the entry tool's " <>
-                 "register action, which registers every local entry"
+                 "written, and so is each change of its files under entries/ as it lands"
     end
 
     # The frame draws nothing beneath a tincture, so a page that paints no

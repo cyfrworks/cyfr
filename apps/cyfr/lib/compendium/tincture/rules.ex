@@ -315,8 +315,9 @@ defmodule Compendium.Tincture.Rules do
   the network; `connect-src` the wire's routes on the endpoint
   (`Prima.TinctureWire.routes/0`), its stream connection on the
   endpoint's WebSocket origin (`ws` or `wss` as the endpoint is `http` or
-  `https`, `Prima.TinctureWire.socket_path/0`), `F`, and the manifest's
-  `tincture.connect` domains (over `https`); `base-uri` `F`;
+  `https`, `Prima.TinctureWire.socket_path/0`) and `F`, CYFR alone: a
+  page reaches another host only through a reagent's call, which the
+  host asks the person for; `base-uri` `F`;
   `frame-ancestors` the shell (the endpoint unless `shell:` says
   otherwise); and `form-action` is `'none'`. So no request of the frame
   reaches another path of the endpoint, where a browser may send the
@@ -354,7 +355,6 @@ defmodule Compendium.Tincture.Rules do
       Prima.TinctureWire.routes() |> Map.values() |> Enum.sort() |> Enum.map(&(endpoint <> &1))
 
     socket = socket_origin(endpoint) <> Prima.TinctureWire.socket_path()
-    connect = manifest |> connect_origins() |> Enum.map(&"https://#{&1}")
 
     [
       "default-src 'none'",
@@ -364,7 +364,7 @@ defmodule Compendium.Tincture.Rules do
       "img-src #{files} data: blob:",
       "font-src #{files}",
       "media-src #{files} blob:",
-      Enum.join(["connect-src" | routes] ++ [socket, files | connect], " "),
+      Enum.join(["connect-src" | routes] ++ [socket, files], " "),
       "object-src 'none'",
       "base-uri #{files}",
       "frame-ancestors #{shell}",
@@ -397,23 +397,6 @@ defmodule Compendium.Tincture.Rules do
 
     csp(manifest, opts) <> "; sandbox " <> Enum.join(tokens, " ")
   end
-
-  @doc """
-  The origins a frame's page may connect to beyond its endpoint: the
-  manifest's `tincture.connect` domains that hold to the connect grammar
-  (`Prima.Manifest.valid_connect_domain?/1`), spelled as declared, each
-  once, in declared order. `csp/2` admits exactly these, over `https`. A
-  manifest that declares none, a canvas always, has none.
-  """
-  @spec connect_origins(term()) :: [String.t()]
-  def connect_origins(%{"tincture" => %{"connect" => connect}}) do
-    connect
-    |> List.wrap()
-    |> Enum.filter(&Prima.Manifest.valid_connect_domain?/1)
-    |> Enum.uniq()
-  end
-
-  def connect_origins(_manifest), do: []
 
   # The endpoint's WebSocket origin, where a frame's stream connection is:
   # a host-source of `http` admits no `ws` URL, so it is named apart.
@@ -605,7 +588,7 @@ defmodule Compendium.Tincture.Rules do
   `tincture.build`, or `dist/index.html` with `tincture.build.tool`
   `vite`, whose version ships its lockfile (`lockfile_required?/1`). It
   reaches nothing of its own, and hidden it reads and acts on nothing: no
-  `tincture.connect` origin, no `caps.egress`, no dependency on an entry,
+  `caps.egress`, no dependency on an entry,
   static or dynamic, no frame capability, no background and no system
   action; it fills the screen, so it declares no size; and it is never
   opened with a subject, so it declares no `tincture.subjects`. One that
@@ -1067,9 +1050,6 @@ defmodule Compendium.Tincture.Rules do
           "a canvas declares " <>
             Enum.map_join(@canvas_templates, ", or ", &canvas_template_sentence/1)
         )
-
-      present?(Map.get(tincture, "connect")) ->
-        desktop_refuse("a canvas declares no tincture.connect origin")
 
       Map.has_key?(section(manifest, "caps"), "egress") ->
         desktop_refuse("a canvas declares no caps.egress")

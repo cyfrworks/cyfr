@@ -55,7 +55,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
              {:entries, nil, nil, nil, {Entry, :installed}}
 
     assert stream.projection ==
-             ~w(kind ref name icon version update_available grant_current revision at)
+             ~w(kind ref name icon version update_available revision at)
 
     # The kind of an entry is its reference's letter: no field repeats it.
     refute Map.has_key?(stream.shape["fields"], "type")
@@ -97,8 +97,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
              "name" => "fetch",
              "version" => "1.0.0",
              "icon" => nil,
-             "update_available" => false,
-             "grant_current" => nil
+             "update_available" => false
            } in read
 
     assert {:error, :no_athanor} = Entry.installed(%{ctx | athanor_id: nil}, nil)
@@ -149,29 +148,6 @@ defmodule Compendium.Providers.EntriesStreamTest do
 
     assert_receive %Entries{} = removed
     assert %{"kind" => "removed", "ref" => "r:local.fetch"} = read_as(removed)
-  end
-
-  test "grant revocation updates the entry stream" do
-    ctx = Sanctum.TestContext.local(:prism)
-    ref = "t:local.board"
-    profile_id = Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, ref)
-    refute_received %Entries{}
-
-    assert {:ok, %{status: "revoked"}} =
-             Sanctum.Provider.handle("profile", ctx, %{
-               "action" => "revoke",
-               "profile_id" => profile_id
-             })
-
-    assert_receive %Entries{kind: :changed} = payload
-
-    assert %{"kind" => "changed", "ref" => ^ref, "name" => "board"} =
-             read_as(payload)
-
-    # Revoking what a removal takes with it moves the stream the same way.
-    _ = Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.other")
-    assert {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "t:local.other")
-    assert_receive %Entries{kind: :changed, ref: "t:local.other"}
   end
 
   test "a bare change asks the reader to read again, and still fits the shape" do

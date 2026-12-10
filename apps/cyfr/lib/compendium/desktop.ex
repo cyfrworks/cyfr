@@ -142,8 +142,8 @@ defmodule Compendium.Desktop do
   `{:ok, acts}` to run as `card.act` under `ctx`, or the refusal, nothing
   run. `{:invalid_argument, sentence}` for a frame bound to no thread;
   then the refusal of a credential no longer standing on the release
-  digest and grant revision of `standing`, which it was minted under
-  (`Compendium.tincture_frame_version/4`); a refusal of the cards' stream
+  digest of `standing`, which it was minted for
+  (`Compendium.tincture_frame_version/3`); a refusal of the cards' stream
   as its open or its read answers it;
   `{:entry, index, {:invalid_argument, sentence}}` for the first entry
   whose act `desktop` does not declare, then whose card the stream does
@@ -151,17 +151,15 @@ defmodule Compendium.Desktop do
   """
   @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], %{
           required(:version_digest) => String.t(),
-          required(:grant_revision) => non_neg_integer(),
           optional(atom()) => term()
         }) ::
           {:ok, [map()]} | {:error, term()}
   def card(%Context{frame_thread: thread} = ctx, desktop, acts, standing)
       when is_binary(thread) and is_list(acts) do
-    %{version_digest: digest, grant_revision: revision} = standing
+    %{version_digest: digest} = standing
     declared = if desktop, do: desktop.acts, else: []
 
-    with {:ok, _manifest} <-
-           Compendium.tincture_frame_version(ctx, ctx.frame_ref, digest, revision),
+    with {:ok, _manifest} <- Compendium.tincture_frame_version(ctx, ctx.frame_ref, digest),
          :ok <- each_entry(acts, &act_declared(declared, &1)),
          {:ok, items} <- state(ctx, Tincture.cards_stream(), nil),
          cards = for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item}),
@@ -199,7 +197,7 @@ defmodule Compendium.Desktop do
   end
 
   # The wire's `answer` is declared `answer.words`: a canvas that answers
-  # may send its own words as the person's answer, and its grant says so.
+  # may send its own words as the person's answer, and its declaration says so.
   defp acts_wanted(%{"act" => "answer"}), do: ["answer.words"]
   defp acts_wanted(%{"act" => act}), do: [act]
 

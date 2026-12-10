@@ -949,7 +949,7 @@ defmodule Compendium.BuildsTest do
       ScriptedBuilder.await_builds()
     end
 
-    test "a vanilla one is told to register, which a compile would refuse, and the register succeeds",
+    test "a vanilla one is registered as it is written, which a compile would refuse",
          %{ctx: ctx} do
       published!(ctx, "plain", :vanilla)
       fork = forked!(ctx, "plain")
@@ -959,10 +959,8 @@ defmodule Compendium.BuildsTest do
       assert {:error, refusal} = Builds.compile(ctx, fork.reference)
       assert refusal =~ "Vanilla tinctures don't need compilation"
 
-      # The register the step names succeeds, and the forked tincture is
-      # then an entry inspect answers.
-      assert {:ok, _} = Sanctum.Gate.call_external("entry", ctx, %{"action" => "register"})
-
+      # No step registers it: the forked tincture is an entry inspect
+      # answers as it is written.
       assert {:ok, %{"entry_ref" => "t:local.plain:0.1.0", "kind" => "t"}} =
                Sanctum.Gate.call_external("entry", ctx, %{
                  "action" => "inspect",

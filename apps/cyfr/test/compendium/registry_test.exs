@@ -501,7 +501,7 @@ defmodule Compendium.RegistryTest do
       assert {:error, :not_found} = Registry.get(ctx, "delete-test", "1.0.0", nil, "r")
     end
 
-    # Delete cleanup for profiles and webhook registrations is covered by
+    # Delete cleanup for webhook and schedule registrations is covered by
     # the cascade test file; policy rows are unreferenced and drop with
     # their table.
     test "returns error for a non-existent entry", %{ctx: ctx} do
@@ -528,108 +528,6 @@ defmodule Compendium.RegistryTest do
                Sanctum.Context.actor(ctx),
                Compendium.EntryPath.manifest_path("t", "local", "weather", "1.0.0")
              )
-    end
-  end
-
-  describe "a published reagent's provides block" do
-    @attach %{"in" => "header", "name" => "apikey", "template" => "{value}"}
-    @provided %{
-      "destination" => %{"hosts" => ["abc.supabase.co"]},
-      "values" => %{"anon_key" => "eyJ-public"}
-    }
-
-    defp publish_db!(ctx) do
-      {:ok, _} =
-        publish(ctx, %{
-          name: "db",
-          version: "1.0.0",
-          manifest:
-            Jason.encode!(%{
-              "name" => "db",
-              "version" => "1.0.0",
-              "needs" => %{
-                "database" => %{
-                  "type" => "api_key:supabase.co",
-                  "reason" => "to reach the database",
-                  "fields" => ["anon_key"],
-                  "attach" => @attach,
-                  "hosts" => ["*.supabase.co"]
-                },
-                "signing" => %{
-                  "type" => "api_key:supabase.co",
-                  "reason" => "to sign",
-                  "fields" => ["secret"],
-                  "hosts" => ["*.supabase.co"]
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["*.supabase.co"]}}
-            })
-        })
-    end
-
-    defp publish_app(ctx, name, provides) do
-      publish(ctx, %{
-        name: name,
-        version: "1.0.0",
-        manifest:
-          Jason.encode!(%{
-            "name" => name,
-            "version" => "1.0.0",
-            "dependencies" => %{"static" => [%{"ref" => "r:local.db"}]},
-            "provides" => %{"r:local.db" => provides}
-          })
-      })
-    end
-
-    test "names a need the installed dependency declares with an attach rule, or is refused",
-         %{ctx: ctx} do
-      publish_db!(ctx)
-
-      assert {:ok, entry} = publish_app(ctx, "app-ok", %{"database" => @provided})
-      refute Map.has_key?(entry, :warnings)
-
-      assert {:error, absent} = publish_app(ctx, "app-absent", %{"absent" => @provided})
-
-      assert absent ==
-               {:invalid_manifest, [{:invalid_provides, {:undeclared, "r:local.db", "absent"}}]}
-
-      assert Sanctum.Refusals.render(absent) ==
-               "The manifest is refused: provides gives r:local.db the need absent, which " <>
-                 "r:local.db does not declare; remove it, or name a need r:local.db declares."
-
-      assert {:error, signing} = publish_app(ctx, "app-signing", %{"signing" => @provided})
-
-      assert signing ==
-               {:invalid_manifest, [{:invalid_provides, {:no_attach, "r:local.db", "signing"}}]}
-
-      assert Sanctum.Refusals.render(signing) ==
-               "The manifest is refused: provides gives r:local.db the need signing, which " <>
-                 "r:local.db only discloses and never attaches, so providing it does nothing; " <>
-                 "remove it."
-
-      assert {:error, :not_found} = Registry.get(ctx, "app-absent", "1.0.0", nil, "r")
-    end
-
-    test "a dependency that does not resolve at publish is not checked, and the publish says so",
-         %{ctx: ctx} do
-      assert {:ok, %{warnings: [warning]}} =
-               publish_app(ctx, "app-early", %{"absent" => @provided})
-
-      assert warning =~ "r:local.db"
-      assert warning =~ "not checked"
-    end
-
-    test "a value that reads like a key is published with a warning, and refuses nothing",
-         %{ctx: ctx} do
-      publish_db!(ctx)
-
-      key_like = Map.put(@provided, "values", %{"anon_key" => "eyJ", "private_key" => "-----"})
-
-      assert {:ok, %{warnings: [warning]}} =
-               publish_app(ctx, "app-keyed", %{"database" => key_like})
-
-      assert warning =~ "private_key"
-      refute warning =~ "-----"
     end
   end
 

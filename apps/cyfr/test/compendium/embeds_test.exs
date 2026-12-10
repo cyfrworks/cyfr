@@ -425,8 +425,6 @@ defmodule Compendium.EmbedsTest do
     assert {:ok, bare} = ReleaseDigest.compute(row.digest, Map.delete(stored, "embeds"))
     refute bare == row.release_digest
 
-    :ok = grant!(other, "r:local.embedder")
-
     # Three memories, one each: the run holds them because the count
     # reached its runner, signed.
     assert {:ok, mean} =
@@ -444,8 +442,6 @@ defmodule Compendium.EmbedsTest do
        %{other: other} do
     assert {:ok, row} = publish(other, "unpinned", bytes("embedder"), embedder_wit())
     assert Prima.Manifest.Embeds.from_manifest(Jason.decode!(row.manifest)) == []
-
-    :ok = grant!(other, "r:local.unpinned")
 
     assert {:error, reason} = run(other, "r:local.unpinned:0.1.0", "api#mean", %{"series" => [1]})
 
@@ -574,25 +570,6 @@ defmodule Compendium.EmbedsTest do
 
     for path <- Path.wildcard(Path.join(dir, "**/*.wit")),
         do: {["wit" | Path.split(Path.relative_to(path, dir))], File.read!(path)}
-  end
-
-  # `ref`'s owner grant through the consent walk, as a person makes it.
-  defp grant!(ctx, ref) do
-    person = %{Sanctum.TestContext.local(:prism) | athanor_id: ctx.athanor_id}
-    decisions = %{ref: ref}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(person, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    :ok
   end
 
   defp probe_imports(probe) do

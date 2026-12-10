@@ -485,9 +485,8 @@ defmodule Compendium.Scaffold do
   @doc false
   def registered_as_written,
     do:
-      "a vanilla tincture is registered as it is written, and so is each change saved " <>
-        "through CYFR; a change made to its files outside CYFR is registered by cyfr " <>
-        "register, or the entry tool's register action, which registers every local entry"
+      "a vanilla tincture is registered as it is written, and so is each change of its " <>
+        "files under entries/ as it lands"
 
   # ============================================================================
   # Tincture Templates
