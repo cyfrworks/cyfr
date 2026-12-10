@@ -95,6 +95,10 @@ defmodule Prima.TinctureWireTest do
 
     assert TinctureWire.request(kind, decoded) == body
 
+    # Its invoke hears its run's events under the token it carries.
+    assert decoded.ev == body["ev"]
+    assert TinctureWire.event_token?(body["ev"])
+
     public = body["public"]
 
     for bad <- [
@@ -110,6 +114,26 @@ defmodule Prima.TinctureWireTest do
     assert TinctureWire.public_identity?(%{athanor: "@home", publisher: "local", name: "w"})
     refute TinctureWire.public_identity?(%{athanor: "home", publisher: "local", name: "w"})
     refute TinctureWire.public_identity?(%{athanor: "@home", publisher: "local"})
+  end
+
+  test "an invoke's event token is 32 lowercase hexadecimal digits; an action carries none" do
+    [invoke, action] = vectors()["requests"] |> Enum.map(& &1["body"])
+    token = vectors()["public_request"]["body"]["ev"]
+
+    assert {:ok, %{ev: ^token} = decoded} =
+             TinctureWire.decode_request(:invoke, Map.put(invoke, "ev", token))
+
+    assert TinctureWire.request(:invoke, decoded) == Map.put(invoke, "ev", token)
+    assert {:ok, decoded} = TinctureWire.decode_request(:invoke, invoke)
+    refute Map.has_key?(decoded, :ev)
+
+    for bad <- [String.upcase(token), token <> "0", binary_part(token, 0, 31), "", 7, nil] do
+      assert {:error, "ev must be an event token" <> _} =
+               TinctureWire.decode_request(:invoke, Map.put(invoke, "ev", bad)),
+             inspect(bad)
+    end
+
+    assert {:error, _} = TinctureWire.decode_request(:action, Map.put(action, "ev", token))
   end
 
   describe "the stream connection" do

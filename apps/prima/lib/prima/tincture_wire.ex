@@ -28,6 +28,12 @@ defmodule Prima.TinctureWire do
   such a request only for a tincture that is public, under its public
   profile.
 
+  An `invoke` whose page hears its run's events may carry `ev`, the event
+  token the SDK mints for that invoke (`event_token?/1`). A page in Aqua's
+  browser is answered one object, so its run's events reach it apart from
+  the answer, each under that token (`Opus.Browser.event/6`), and the SDK
+  hands each to the invoke the token names.
+
   A body carries `v`, the wire version; one at no version or another is
   refused before anything else is read. An answer is
   `{"v", "ok": true, "result"}`, and for a refusal
@@ -337,6 +343,7 @@ defmodule Prima.TinctureWire do
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
   @subject_id ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@\/-]{0,255}\z/
   @request_id ~r/\Areq_[A-Za-z0-9_-]{16,64}\z/
+  @event_token ~r/\A[0-9a-f]{32}\z/
   @accent ~r/\A#[0-9a-f]{6}\z/
   @locale ~r/\A[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,7}\z/
   @time_zone ~r/\A[A-Za-z][A-Za-z0-9_+-]{0,31}(\/[A-Za-z0-9][A-Za-z0-9_+-]{0,31}){0,2}\z/
@@ -379,6 +386,7 @@ defmodule Prima.TinctureWire do
           required(:ref) => String.t(),
           required(:function) => String.t(),
           required(:args) => map(),
+          optional(:ev) => String.t(),
           optional(:public) => public_identity()
         }
 
@@ -645,6 +653,9 @@ defmodule Prima.TinctureWire do
     |> Map.put("public", %{"athanor" => athanor, "publisher" => publisher, "name" => name})
   end
 
+  def request(:invoke, %{ev: ev} = fields),
+    do: fields |> Map.delete(:ev) |> then(&request(:invoke, &1)) |> Map.put("ev", ev)
+
   def request(:invoke, %{ref: ref, function: function, args: args}),
     do: %{"v" => @version, "ref" => ref, "function" => function, "args" => args}
 
@@ -654,7 +665,8 @@ defmodule Prima.TinctureWire do
   @doc """
   A decoded `kind` request body, or `{:error, sentence}`: a body at no
   version or another, a missing or malformed field, a field the kind
-  does not carry, or a `public` that names no public tincture.
+  does not carry, an invoke's `ev` that is no event token, or a `public`
+  that names no public tincture.
   """
   @spec decode_request(kind(), term()) :: {:ok, request()} | {:error, String.t()}
   def decode_request(kind, %{"v" => @version} = body) when is_map_key(@routes, kind) do
@@ -670,14 +682,14 @@ defmodule Prima.TinctureWire do
   def decode_request(kind, _body) when is_map_key(@routes, kind),
     do: {:error, "the body must be an object"}
 
-  defp fields(:invoke), do: ~w(v ref function args)
+  defp fields(:invoke), do: ~w(v ref function args ev)
   defp fields(:action), do: ~w(v operation args)
 
   defp fields(:invoke, body) do
     with {:ok, ref} <- reagent_ref(body["ref"]),
          {:ok, function} <- function(body["function"]),
          {:ok, args} <- args(body) do
-      {:ok, %{ref: ref, function: function, args: args}}
+      ev(%{ref: ref, function: function, args: args}, body)
     end
   end
 
@@ -687,6 +699,22 @@ defmodule Prima.TinctureWire do
       {:ok, %{operation: operation, args: args}}
     end
   end
+
+  defp ev(fields, %{"ev" => ev}) do
+    if event_token?(ev),
+      do: {:ok, Map.put(fields, :ev, ev)},
+      else: {:error, "ev must be an event token: 32 lowercase hexadecimal digits"}
+  end
+
+  defp ev(fields, _body), do: {:ok, fields}
+
+  @doc """
+  Whether `value` is an event token: what the SDK mints for an invoke
+  whose page hears its run's events, 32 lowercase hexadecimal digits.
+  """
+  @spec event_token?(term()) :: boolean()
+  def event_token?(value) when is_binary(value), do: Regex.match?(@event_token, value)
+  def event_token?(_value), do: false
 
   @public_refusal "public must name a public tincture: athanor, publisher and name"
 
@@ -705,14 +733,12 @@ defmodule Prima.TinctureWire do
   defp public(_fields, %{"public" => _other}), do: {:error, @public_refusal}
   defp public(fields, _body), do: {:ok, fields}
 
-  defp reagent_ref(ref) when is_binary(ref) do
-    case Prima.EntryRef.parse(ref) do
+  defp reagent_ref(ref) do
+    case is_binary(ref) and Prima.EntryRef.parse(ref) do
       {:ok, %{kind: "r"}} -> {:ok, ref}
       _other -> {:error, "ref must be a reagent's reference"}
     end
   end
-
-  defp reagent_ref(_ref), do: {:error, "ref must be a reagent's reference"}
 
   defp function(function) do
     if function_name?(function),

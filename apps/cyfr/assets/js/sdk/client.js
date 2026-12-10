@@ -18,6 +18,7 @@ import {
   bearer,
   decodeConnectionMessage,
   decodeCredentialClosed,
+  decodePageEvent,
   decodeToFrame,
   isActs,
   isFrameId,
@@ -126,6 +127,14 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 // (`wire.publicIdentity/1`) and sends no bearer, and opens no stream; any
 // other page's data calls are refused here as `no_frame`.
 //
+// An invoke with `onEvent` carries an event token of its own, random, and
+// keeps its handler under it until it settles. A page in Aqua's browser is
+// answered one object, so its run's events are pushed to its window as
+// page events (`wire.PAGE_EVENT`, `onPageEvent`), each naming the token of
+// the invoke it belongs to: each goes to that invoke's handler alone, so
+// two invokes at once each hear only their own run, and one that settled
+// hears nothing more.
+//
 // A canvas's page learns it is one from the first message on its port,
 // `canvas`, which comes before its credential and names its open's mode,
 // data path and declared streams, and the canvas's preferences,
@@ -178,6 +187,9 @@ export function createClient({
   // The resolver of the one credential prompt this frame has asked for and
   // the shell has not yet closed.
   let prompt = null
+  // The handlers of the invokes with `onEvent` that have not settled, by
+  // their event token.
+  const pushed = new Map()
   const queued = []
   const latest = new Map()
   const handlers = new Map(CANVAS_EVENTS.map((event) => [event, new Set()]))
@@ -913,7 +925,10 @@ export function createClient({
       if (!isPlainObject(options)) return invalid("options must be an object")
       const {onEvent = null} = options
       if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function")
-      return call("invoke", {ref, function: fn, args}, onEvent)
+      if (onEvent === null) return call("invoke", {ref, function: fn, args})
+      const ev = eventToken()
+      pushed.set(ev, onEvent)
+      return call("invoke", {ref, function: fn, args, ev}, onEvent).finally(() => pushed.delete(ev))
     },
 
     /**
@@ -1156,5 +1171,24 @@ export function createClient({
     }
   }
 
-  return {api: Object.freeze(api), onWindowMessage, onPageError, onKeydown}
+  // A run's event pushed to the page: to the handler of the invoke whose
+  // token it names, if that invoke has not settled; any other is dropped.
+  function onPageEvent(event) {
+    const heard = decodePageEvent(event && event.detail)
+    const onEvent = heard && pushed.get(heard.ev)
+    if (!onEvent) return
+    try {
+      onEvent(heard.event)
+    } catch (_error) {
+      // The page's handler failing ends nothing: the next event still comes.
+    }
+  }
+
+  return {api: Object.freeze(api), onWindowMessage, onPageError, onKeydown, onPageEvent}
+}
+
+// A fresh event token: 16 random bytes as 32 lowercase hexadecimal digits.
+function eventToken() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
