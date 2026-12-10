@@ -683,6 +683,10 @@ defmodule PrismWeb.EntryLiveTest do
       |> Enum.map(& &1["answer"])
     end
 
+    # A choice the card offers, or its Don't allow, which is no, once.
+    defp choose(view, "dismiss"),
+      do: view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
+
     defp choose(view, choice),
       do:
         view
@@ -705,7 +709,7 @@ defmodule PrismWeb.EntryLiveTest do
       )
     end
 
-    for {choice, answer} <- [allow_once: "allowed", deny_always_this_caller: "denied"] do
+    for {choice, answer} <- [allow_once: "allowed", dismiss: "denied"] do
       test "the page stays live while its run waits on the card, draws the card itself, and " <>
              "shows the run's result once it is #{answer}",
            %{conn: conn} do
@@ -1115,7 +1119,7 @@ defmodule PrismWeb.EntryLiveTest do
         "the card"
       )
 
-      view |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      view |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       assert [_answer] = Q.standing(person)
 
       Prima.Test.Wait.wait_until(
@@ -1161,7 +1165,7 @@ defmodule PrismWeb.EntryLiveTest do
       card!(view, ref)
       card!(other, ref)
 
-      other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      other |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       assert [_answer] = Q.standing(person)
 
       Prima.Test.Wait.wait_until(
@@ -1181,7 +1185,7 @@ defmodule PrismWeb.EntryLiveTest do
       :ok = :sys.suspend(view.pid)
       {_run, ref} = Q.open!(person, reagent)
       card!(other, ref)
-      other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      other |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       assert [_answer] = Q.standing(person)
       :ok = :sys.resume(view.pid)
 
@@ -1225,7 +1229,7 @@ defmodule PrismWeb.EntryLiveTest do
       {_run, ref} = Q.open!(person, other_reagent)
       card!(view, ref)
 
-      other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      other |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       card_gone!(view, ref)
 
       assert [_answer] = Q.standing(person, "rows")

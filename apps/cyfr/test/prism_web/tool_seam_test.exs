@@ -295,8 +295,7 @@ defmodule PrismWeb.ToolSeamTest do
   # of the thread's.
   @chat_verbs %{
     "apps/cyfr/lib/prism_web/live/thread_pane_live.ex" =>
-      ~w(thread/today thread/attach thread/send thread/discard thread/stop
-         thread/restart_for_consent),
+      ~w(thread/today thread/attach thread/send thread/discard thread/stop),
     "apps/cyfr/lib/prism_web/live/aqua_panel_live.ex" =>
       ~w(thread/today shared_thread/create shared_thread/add shared_thread/pair),
     "apps/cyfr/lib/prism_web/live/shared_thread_live.ex" =>
