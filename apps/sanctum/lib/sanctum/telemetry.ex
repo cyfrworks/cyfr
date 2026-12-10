@@ -79,8 +79,8 @@ defmodule Sanctum.Telemetry do
     expired: [:cyfr, :sanctum, :confirmation, :expired]
   }
 
-  # A reagent's question's life, one event per fact, from `opened` to
-  # how it stopped waiting (`Sanctum.Questions`).
+  # A question's life, one event per fact, from `opened` to how it
+  # stopped waiting (`Sanctum.Questions`).
   @question_events %{
     opened: [:cyfr, :sanctum, :question, :opened],
     answered: [:cyfr, :sanctum, :question, :answered],
@@ -378,20 +378,21 @@ defmodule Sanctum.Telemetry do
     })
   end
 
-  @typedoc "What happened to a reagent's question."
+  @typedoc "What happened to a question."
   @type question_stage :: :opened | :answered | :expired | :withdrawn
 
   @doc """
-  A reagent's question's announcement, once the write that moved it
-  committed (`Sanctum.Questions`): the question `ref` of `user_id` in
-  `athanor_id` was opened for its person to answer, answered by them,
-  expired with its run's deadline, or withdrawn when its run ended any
-  other way. Emits `[:cyfr, :sanctum, :question, stage]` with the
-  athanor, the person, the ref and `expires_at`, the run's deadline;
-  `opened` also carries `opened_at` and `label`, the reagent's name
-  and the action's title, which a person's attention lists. Never the
-  summary or the operation, which a client reads under its own session.
-  The host's bridge carries it to the person's own clients.
+  A question's announcement, once the write that moved it committed
+  (`Sanctum.Questions`): the question `ref` of `user_id`, its recipient,
+  in `athanor_id` was opened for them to answer, `open` or `left`,
+  answered by them, expired with its run's deadline, or withdrawn when
+  its run ended any other way. Emits `[:cyfr, :sanctum, :question, stage]`
+  with the athanor, the recipient, the ref and `expires_at`, the run's
+  deadline; `opened` also carries `opened_at` and `label`, the asker's
+  name and the action's title or the line, which a person's attention
+  lists. Never the summary or the operation, which a client reads under
+  its own session. The host's bridge carries it to the recipient's own
+  clients.
   """
   @spec question(Prima.Instance.t(), question_stage(), String.t(), String.t(), map()) :: :ok
   def question(instance, :opened, athanor_id, user_id, %{

@@ -3,111 +3,140 @@
 
 defmodule Sanctum.Questions do
   @moduledoc """
-  A reagent's questions to its person, and the answers that stand.
+  The questions a run's host asks its person, and the answers that stand.
 
-  Any reagent asks before an action its manifest declares (`asks`,
-  `Prima.Manifest.Asks`, valid on a reagent's manifest alone), and waits. This module decides the ask, owns
-  the answer door and the standing answers, and announces what moves; the
-  rows are `Arca.Questions`'. The host's side of the call
-  (`Opus.Host.Question`) checks the attempt is live and paces the asks;
-  nothing here bounds them.
+  A question names the line a call would cross (`Prima.Question.Line`):
+  a guarded host call's `http`, `credential`, `storage` or `secret` line,
+  raised by the host for the call's number with its digest; a reagent's
+  declared `ask` (`Prima.Manifest.Asks`); or a turn's `tool` step. The
+  asker is the running reagent, or the soul for a `tool` line; the caller
+  is the root's (`Prima.Question.Caller`), the person's Aqua for a turn's
+  step. This module decides, owns the answer door and the standing
+  answers, picks and ranks the entries a credential line may use, and
+  announces what moves; the rows are `Arca.Questions`'. The host's side
+  of the call (`Opus.Host.Question`) checks the attempt is live and paces
+  the asks; nothing here bounds them.
+
+  ## The recipient
+
+  A question goes to its recipient (`recipient/1`), who alone answers it:
+  the run's person, which is a schedule's or a feed's creator for theirs;
+  for a webhook's run, `webhook:<slug>`, the creator of the webhook of
+  that slug in the run's athanor. The recipient is the question's
+  `user_id`, and every lookup, standing answer and announcement of an
+  ask is theirs. A run with none is `none(invalid)`, with no row.
 
   ## An ask
 
   `ask/4` decides in this order, and the first that answers ends it:
 
-    1. The request is well formed: a positive ask number, the action a
-       name, the summary one line of at most #{200} characters, with no
-       control or format character and no line or paragraph separator, so
-       nothing in it breaks a line; the operation any text but a control
-       or format character, keeping its line feeds, carriage returns and
-       tabs and its line and paragraph separators (U+2028, U+2029), since
-       it is shown whole with its lines; the run's caller a caller's text.
+    1. The request is well formed: a positive ask number, a line, the
+       summary one line of at most #{200} characters, with no control or
+       format character and no line or paragraph separator; the
+       operation any text but a control or format character, keeping its
+       line feeds, carriage returns and tabs and its line and paragraph
+       separators (U+2028, U+2029); the run's caller a caller's text.
        Otherwise `none(invalid)`.
-    2. The run acts as a person: the one its root acts as, never a
-       webhook's identity or a public tincture's anonymous one. Otherwise
-       `none(unattended)`: nobody can be asked and no permission is theirs.
+    2. The run has a recipient. Otherwise `none(invalid)`.
     3. The ask was already decided: its row, keyed by the attempt and the
        ask's number, answers what it holds, whatever changed since; the
        same number with other content is `none(invalid)`.
-    4. The run is a reagent's (an `r:` reference), and the action is
-       declared by the running release's manifest: the reagent's row at
-       the run's version, with the run's release digest. Otherwise
+    4. The run is a reagent's (an `r:` reference) at the running release:
+       the reagent's row at the run's version, with the run's release
+       digest; an `ask` line names an action its manifest declares, and a
+       `credential` or `secret` line a need it declares. Otherwise
        `none(invalid)`.
 
-  An ask that passes is admitted: decided by the first of a permission
-  that covers it (the row is written answered, naming it), a root whose
-  origin is not `interactive` (`none(unattended)`), or else the question
-  opens, its deadline the run's, and is announced. The row is inserted
-  with its decision in a transaction that checks the attempt is current
-  and the run open (`Arca.Questions.admit/2`); a run that ended leaves no
-  row. A refusal at 1, 2 or 4 leaves none, and a store that cannot answer is
-  `none(unavailable)`, with nothing recorded.
+  An ask that passes is admitted: decided by a standing answer that
+  covers it (the row is written answered, naming it), or else the
+  question opens. It opens `open`, waiting until the run's deadline, for
+  a watched run (a root of origin `interactive`, and its children); for
+  any other run it opens `left` and is answered `asked`: nobody watches,
+  and the run stops there while the question waits for its recipient.
+  The row is inserted with its decision in a transaction that checks the
+  attempt is current and the run open (`Arca.Questions.admit/2`); a run
+  that ended leaves no row. A refusal at 1, 2 or 4 leaves none, and a
+  store that cannot answer is `none(unavailable)`, with nothing
+  recorded.
 
-  ## Permissions
+  A turn's step asks through `ask_step/3`: the line `tool <key>`, the
+  soul as asker, the person's Aqua as caller, the turn's person the
+  recipient; it is watched as a run is, by its context's origin.
 
-  A standing answer covers an ask with the same athanor, person,
-  reagent and action, a deadline still to come, a caller that is any or
-  the run's own, and, for an allow, the digest of the declaration it was
-  given under equal to the running release's: a reworded title asks
-  again, and a deny stays. The one for this caller beats the one for any
-  caller; an unknown caller is covered only by an answer for any. A
-  person removes one (`forget/2`); a reagent's go in the transaction
-  that removes its last installed release (`Arca.EntryStorage`).
-  Standing answers are keyed by the entry's kind too, and every one here
-  is a reagent's (`r`), since only a reagent asks.
-  A permission answers its reagent's asks and nothing else: it adds no
-  reach to the grant the run stands on and satisfies no fresh
-  confirmation, and an allow answers the ask without the person, so it
-  removes the one check before that action.
+  ## Standing answers
+
+  A standing answer covers a line with the same athanor, recipient,
+  asker and line, a deadline still to come, and, for an allow, the digest
+  it was given under equal to the declaration's: an `ask` line's
+  `Prima.Manifest.Asks.digest/1`, every other line's `line_digest/1`. A
+  deny stays. A host line's, and a `tool` line's, covers its exact caller
+  alone, so no answer stands for every caller of one; a declared `ask`
+  keeps the fallback to an answer for any caller, this caller's first,
+  and an unknown caller is covered only by an answer for any.
+
+  A `credential` or `secret` line's allow names the one own entry or
+  share it allows, a row each; a deny names none and refuses the line.
+  Which entry a call uses: a run naming one of the recipient's own
+  entries that fits the line's need uses it when an answer allows it and
+  asks for it otherwise; unnamed, one allowed entry is used, and none or
+  several ask. An allowed entry counts while it is live: an own entry
+  still active, a share still offered to the recipient
+  (`Sanctum.Shares.offered_with_use/1`). The entries a card offers are
+  every fitting one, the allowed first, then ranked as the grant sheet
+  ranked them: the need's provider label, the fit, own before shared,
+  the name and the id; the athanor's default for the provider is marked
+  as a suggestion.
+
+  A person removes one (`forget/2`); a reagent's go in the transaction
+  that removes its last installed release (`Arca.EntryStorage`). A
+  permission answers its asker's lines and nothing else: it adds no reach
+  beyond the manifest and satisfies no fresh confirmation.
 
   ## The answer door
 
-  `answer/3`, `set/6` and `forget/2` are the person's, through their own
-  session or a paired device of theirs (`Sanctum.Pairing.can_confirm?/1`),
+  `answer/4`, `set/7` and `forget/2` are the recipient's, through their
+  own session or a paired device of theirs (`Sanctum.Pairing.can_confirm?/1`),
   never a key, a frame or a running chain, and reach only the context's
-  own person's rows in its own athanor. An answer counts only while the
-  question is open, its deadline to come, its attempt current and its run
+  own person's rows in its own athanor. An `open` question counts an
+  answer while its deadline is to come, its attempt current and its run
   open, read under the transaction's write lock, so of two at once one
-  wins. An allow
-  that lasts always and covers any caller is the widest answer there is:
-  its write is decided under `:question_always_any`, which needs a fresh
-  confirmation (`Sanctum.Pairing`), binding the answer as written and the
+  wins. A `left` question takes always or no alone, past its deadline and
+  its run's end; "this time only" on it is refused. An allow that lasts
+  always and covers any caller, which only a declared `ask` takes, is the
+  widest answer there is: its write is decided under
+  `:question_always_any`, which needs a fresh confirmation
+  (`Sanctum.Pairing`), binding the answer as written and the
   declaration's digest; the proof is checked first (`Authz.check/3`),
   consumed inside the write's transaction (`Authz.consume/2`) and
   announced after its commit (`Authz.consumed/1`). Every other answer
   needs the session alone.
 
-  A standing answer, from a card or set beforehand, is written only while,
-  inside its own write and before any proof is spent, an installed release
-  of the reagent is held that declares its action under the digest it
-  stores (`Arca.EntryStorage.hold_declaring/6`): a card's under its
-  question's own words, a set's under the words its person was shown. A
-  card whose reagent has left can still be answered once, which leaves
-  no permission; an answer that would last is refused, and the question
-  stays open. That holds whether the reagent has left or only reworded
-  the action in every version still installed.
+  A standing answer for a reagent is written only while, inside its own
+  write and before any proof is spent, an installed release of the
+  reagent is held: for an `ask` line, one that declares its action under
+  the digest it stores (`Arca.EntryStorage.hold_declaring/6`); for a host
+  line, any. A card whose reagent has left can still be answered once,
+  which leaves no permission; an answer that would last is refused, and
+  the question stays.
 
   ## What is announced
 
   After the commit, and only for the write that won:
-  `Sanctum.Telemetry.question/5`'s `opened` when a question opens,
-  `answered` when its person answers, and `expired` or `withdrawn` when
-  the write that ended its run closed it (`ended/4`). An ask a permission
-  answered, and one nobody could be asked, announce nothing.
+  `Sanctum.Telemetry.question/5`'s `opened` when a question opens or is
+  left, `answered` when its recipient answers, and `expired` or
+  `withdrawn` when the write that ended its run closed it (`ended/4`).
+  An ask a permission answered announces nothing.
   """
 
   alias Arca.Questions, as: Store
-  alias Prima.Manifest.Asks
-  alias Prima.Question.{Answer, Caller, Preview, Standing}
+  alias Prima.Manifest.{Asks, Needs}
+  alias Prima.Question.{Answer, Caller, Line, Preview, Standing}
   alias Sanctum.Consent.{Authz, Entries}
   alias Sanctum.{Context, Pairing, Telemetry}
 
   require Entries
 
-  # Only a reagent asks, so every question and standing answer here is a
-  # reagent's (`Prima.Manifest.Asks`).
-  @kind "r"
+  @reagent "r"
   @summary_max 200
   @wait_ceiling_ms 20_000
   @poll_ms 500
@@ -120,9 +149,23 @@ defmodule Sanctum.Questions do
   # A control or format character but a line feed, a carriage return and a
   # tab; an operation keeps those, and the line and paragraph separators.
   @unprintable_but_lines ~r/[^\P{Cc}\n\r\t]|\p{Cf}/u
+  # The lines whose allow names an entry: the need's material crosses.
+  @with_entry [:credential, :secret]
 
-  @typedoc "What the asking reagent is told."
-  @type answer :: :allowed | :denied | {:none, :unattended | :invalid | :unavailable}
+  @typedoc "An own entry or a share a credential line uses, by id."
+  @type entry :: %{vault_entry_id: String.t()} | %{share_id: String.t()}
+
+  @typedoc """
+  What the asking run is told: allowed (naming the entry a `credential`
+  or `secret` line uses), denied, asked (its question is `left`, nobody
+  watching), or none.
+  """
+  @type answer ::
+          :allowed
+          | {:allowed, entry()}
+          | :denied
+          | :asked
+          | {:none, :invalid | :unavailable}
 
   @typedoc """
   The run that asks: its execution, attempt and root, its reagent's
@@ -139,68 +182,142 @@ defmodule Sanctum.Questions do
           deadline: DateTime.t()
         }
 
+  @typedoc "A turn's step that asks: the turn, the step and the turn's deadline."
+  @type step :: %{turn_id: String.t(), step_id: String.t(), deadline: DateTime.t()}
+
   @typedoc """
-  The ask: the action, the summary and the operation as masked of the
+  The ask: the line, the summary and the operation as masked of the
   run's credentials, whether anything was masked, and the request's
-  digest, taken before masking.
+  digest, taken before masking; for a `credential` or `secret` line, the
+  run's `connection`, the name of an own entry it names, or nil.
   """
   @type request :: %{
-          action: String.t(),
-          summary: String.t(),
-          operation: String.t(),
-          masked: boolean(),
-          request_digest: String.t()
+          required(:line) => Line.t(),
+          required(:summary) => String.t(),
+          required(:operation) => String.t(),
+          required(:masked) => boolean(),
+          required(:request_digest) => String.t(),
+          optional(:connection) => String.t() | nil
         }
+
+  # ---------------------------------------------------------------------------
+  # The recipient
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  The person a question of the context's run goes to: the context's
+  person, or for a webhook's run (`webhook:<slug>`) the creator of the
+  webhook of that slug in the context's athanor. `:none` when there is
+  none; `{:error, :unavailable}` when the webhook's row cannot be read.
+  """
+  @spec recipient(Context.t()) :: {:ok, String.t()} | :none | {:error, :unavailable}
+  def recipient(%Context{athanor_id: athanor_id} = ctx)
+      when is_binary(athanor_id) and athanor_id != "" do
+    case ctx.user_id do
+      "webhook:" <> slug when slug != "" -> creator(ctx, slug)
+      user_id -> if Prima.PersonId.person?(user_id), do: {:ok, user_id}, else: :none
+    end
+  end
+
+  def recipient(%Context{}), do: :none
+
+  # The webhook's creator, read by its slug, and only a webhook of the
+  # run's own athanor: a slug names a row of any athanor, and another's
+  # creator is never asked here.
+  defp creator(ctx, slug) do
+    case Arca.WebhookStorage.get_by_slug(ctx.instance, slug) do
+      {:ok, %{athanor_id: athanor_id, created_by: creator}} ->
+        if athanor_id == ctx.athanor_id and Prima.PersonId.person?(creator),
+          do: {:ok, creator},
+          else: :none
+
+      {:error, :not_found} ->
+        :none
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # The asking run's side
   # ---------------------------------------------------------------------------
 
   @doc """
-  The ask `(attempt_id, ask_no)` already admitted: `{:answer, answer}` for
-  a decided one, `{:pending, ref}` for one still open, `{:error,
-  :changed}` when its row holds another request's digest, and `:none`
-  when it was never admitted. A store that cannot answer is
-  `{:answer, {:none, :unavailable}}`.
+  The ask `(attempt_id, ask_no)` already admitted for the context's
+  recipient: `{:answer, answer}` for a decided one, `{:pending, ref}` for
+  one still open, `{:error, :changed}` when its row holds another
+  request's digest, and `:none` when it was never admitted. A store that
+  cannot answer is `{:answer, {:none, :unavailable}}`.
   """
   @spec find(Context.t(), String.t(), pos_integer(), String.t()) ::
           {:answer, answer()} | {:pending, String.t()} | {:error, :changed} | :none
   def find(%Context{} = ctx, attempt_id, ask_no, request_digest)
       when is_binary(attempt_id) and is_integer(ask_no) and is_binary(request_digest) do
-    if person?(ctx) do
-      case Store.by_key(Context.actor(ctx), attempt_id, ask_no) do
-        {:ok, %{request_digest: ^request_digest} = row} -> held(row)
-        {:ok, _another} -> {:error, :changed}
-        {:error, :not_found} -> :none
-        {:error, _unanswered} -> unavailable()
-      end
-    else
-      :none
+    case recipient(ctx) do
+      {:ok, recipient} ->
+        case Store.by_key(Context.actor(ctx), recipient, attempt_id, ask_no) do
+          {:ok, %{request_digest: ^request_digest} = row} -> held(row)
+          {:ok, _another} -> {:error, :changed}
+          {:error, :not_found} -> :none
+          {:error, _unanswered} -> unavailable()
+        end
+
+      :none ->
+        :none
+
+      {:error, :unavailable} ->
+        unavailable()
     end
   end
 
   @doc """
   Decide the ask `ask_no` of `run` (`t:run/0`) for `request`
-  (`t:request/0`), as the module doc orders it, the person and the root's
-  origin being the context's: `{:answer, answer}`, or `{:pending, ref}`
-  when the question opened.
+  (`t:request/0`), as the module doc orders it, the recipient and the
+  root's origin being the context's: `{:answer, answer}`, or
+  `{:pending, ref}` when the question opened.
   """
   @spec ask(Context.t(), run(), pos_integer(), request()) ::
           {:answer, answer()} | {:pending, String.t()}
   def ask(%Context{} = ctx, run, ask_no, request) do
     with :ok <- well_formed(run, ask_no, request),
-         :ok <- if(person?(ctx), do: :ok, else: {:error, :unattended}),
+         {:ok, recipient} <- asked(recipient(ctx)),
          :none <- find(ctx, run.attempt_id, ask_no, request.request_digest),
          {:ok, reagent} <- reagent(run.reagent_ref),
-         {:ok, declaration} <- declared(ctx, reagent, run, request.action) do
-      admit(ctx, run, ask_no, request, reagent, declaration)
+         {:ok, declared} <- declared(ctx, reagent, run, request.line) do
+      admit(ctx, recipient, run_question(run, ask_no, request), request, reagent, declared)
     else
       {:answer, _answer} = held -> held
       {:pending, _ref} = held -> held
-      {:error, :changed} -> invalid()
-      {:error, :invalid} -> invalid()
-      {:error, :unattended} -> {:answer, {:none, :unattended}}
       {:error, :unavailable} -> unavailable()
+      {:error, _changed_or_invalid} -> invalid()
+    end
+  end
+
+  @doc """
+  Decide a turn's step `step` (`t:step/0`) that would call the tool of
+  `request`'s line `tool <key>`: the soul asks, the person's Aqua is the
+  caller and the turn's person the recipient, watched as the context's
+  origin says. `{:answer, answer}`, or `{:pending, ref}` when the
+  question opened.
+  """
+  @spec ask_step(Context.t(), step(), request()) :: {:answer, answer()} | {:pending, String.t()}
+  def ask_step(%Context{} = ctx, step, request) do
+    with :ok <- well_formed_step(step, request),
+         {:ok, recipient} <- asked(recipient(ctx)),
+         {:ok, soul} <- asker(Prima.AgentRef.soul_ref()) do
+      question = %{
+        turn_id: step.turn_id,
+        step_id: step.step_id,
+        reagent_ref: Prima.AgentRef.soul_ref(),
+        caller: soul_caller(),
+        deadline: step.deadline
+      }
+
+      admit(ctx, recipient, question, request, soul, %{title: "tool", digest: nil})
+    else
+      {:error, :unavailable} -> unavailable()
+      {:error, _invalid} -> invalid()
     end
   end
 
@@ -223,14 +340,19 @@ defmodule Sanctum.Questions do
 
   defp poll(ctx, attempt_id, ask_no, until) do
     answer =
-      if person?(ctx) do
-        case Store.by_key(Context.actor(ctx), attempt_id, ask_no) do
-          {:ok, row} -> held(row)
-          {:error, :not_found} -> invalid()
-          {:error, _unanswered} -> unavailable()
-        end
-      else
-        invalid()
+      case recipient(ctx) do
+        {:ok, recipient} ->
+          case Store.by_key(Context.actor(ctx), recipient, attempt_id, ask_no) do
+            {:ok, row} -> held(row)
+            {:error, :not_found} -> invalid()
+            {:error, _unanswered} -> unavailable()
+          end
+
+        :none ->
+          invalid()
+
+        {:error, :unavailable} ->
+          unavailable()
       end
 
     left = until - System.monotonic_time(:millisecond)
@@ -245,6 +367,21 @@ defmodule Sanctum.Questions do
 
       decided ->
         decided
+    end
+  end
+
+  @doc """
+  What the context's person's question `ref` answers now: `{:answer,
+  answer}` or `{:pending, ref}`, as an ask's row does. A question that is
+  not theirs is `none(invalid)`; a store that cannot answer
+  `none(unavailable)`.
+  """
+  @spec decision(Context.t(), String.t()) :: {:answer, answer()} | {:pending, String.t()}
+  def decision(%Context{} = ctx, ref) when is_binary(ref) do
+    case Store.get(Context.actor(ctx), ref) do
+      {:ok, row} -> held(row)
+      {:error, :not_found} -> invalid()
+      {:error, _unanswered} -> unavailable()
     end
   end
 
@@ -267,59 +404,127 @@ defmodule Sanctum.Questions do
     :ok
   end
 
+  @doc """
+  The own entries and shares the context's recipient's standing answers
+  allow the asker `asker_ref` (a reagent, or the soul) to use for the
+  caller `caller` (its text), by line: `{:ok, %{line => [entry]}}`, each
+  entry `%{vault_entry_id: id, name: name}` or `%{share_id: id, name:
+  name}`. An answer counts while it stands, for this caller exactly, and
+  its entry is live: an own entry still active, a share still offered to
+  the recipient. A run with no recipient is allowed none.
+  """
+  @spec allowed_entries(Context.t(), String.t(), String.t()) ::
+          {:ok, %{String.t() => [map()]}} | {:error, :unavailable | :invalid}
+  def allowed_entries(%Context{} = ctx, asker_ref, caller)
+      when is_binary(asker_ref) and is_binary(caller) do
+    with {:ok, asker} <- asker(asker_ref),
+         {:ok, recipient} <- asked(recipient(ctx)),
+         {:ok, rows} <- read(standing_rows(ctx, recipient, asker)),
+         {:ok, sources} <- sources(ctx, recipient) do
+      now = DateTime.utc_now()
+
+      {:ok,
+       rows
+       |> Enum.filter(&(&1.effect == "allow" and &1.caller == caller and standing?(&1, now)))
+       |> Enum.flat_map(fn row ->
+         case live_entry(row, sources) do
+           nil -> []
+           entry -> [{row.line, entry}]
+         end
+       end)
+       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))}
+    else
+      {:error, :none} -> {:ok, %{}}
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _invalid} -> {:error, :invalid}
+    end
+  end
+
+  @doc """
+  The digest a standing answer for a line other than `ask` is given
+  under: SHA-256 of the line's text, as lowercase hexadecimal.
+  """
+  @spec line_digest(String.t()) :: String.t()
+  def line_digest(line) when is_binary(line),
+    do: :sha256 |> :crypto.hash(line) |> Base.encode16(case: :lower)
+
   # ---------------------------------------------------------------------------
   # The person's side
   # ---------------------------------------------------------------------------
 
   @doc """
-  The context's person's open questions in its athanor, soonest deadline
-  first, each `%{ref, preview}` (`Prima.Question.Preview`); with `ref`,
-  the one it names, if it is theirs and open.
+  The context's person's questions waiting on them in its athanor,
+  `open` and `left`, soonest deadline first, each `%{ref, state, preview,
+  entries}` (`Prima.Question.Preview`); with `ref`, the one it names, if
+  it is theirs and waiting. `entries` are, for a `credential` or
+  `secret` line, the own entries and shares the card offers, ranked as
+  the module doc says, and `[]` for every other line.
   """
-  @spec pending(Context.t(), String.t() | nil) ::
-          {:ok, [%{ref: String.t(), preview: Preview.t()}]} | {:error, term()}
+  @spec pending(Context.t(), String.t() | nil) :: {:ok, [map()]} | {:error, term()}
   def pending(%Context{} = ctx, ref \\ nil) when is_nil(ref) or is_binary(ref) do
     with :ok <- answerer(ctx),
-         {:ok, rows} <- read(Store.list_open(Context.actor(ctx), ctx.user_id)) do
-      {:ok,
-       for(row <- rows, is_nil(ref) or row.ref == ref, do: %{ref: row.ref, preview: preview(row)})}
+         {:ok, rows} <- read(Store.list_open(Context.actor(ctx), ctx.user_id)),
+         {:ok, shown} <- shown(ctx, for(row <- rows, is_nil(ref) or row.ref == ref, do: row)) do
+      {:ok, shown}
     else
       {:error, reason} -> refusal(reason, ref)
     end
   end
 
+  defp shown(ctx, rows) do
+    Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
+      case offered(ctx, row) do
+        {:ok, entries} ->
+          {:cont,
+           {:ok, [%{ref: row.ref, state: row.state, preview: preview(row), entries: entries} | acc]}}
+
+        {:error, _} = refused ->
+          {:halt, refused}
+      end
+    end)
+    |> case do
+      {:ok, shown} -> {:ok, Enum.reverse(shown)}
+      refused -> refused
+    end
+  end
+
   @doc """
-  Answer the context's person's open question `ref` with `answer`
+  Answer the context's person's waiting question `ref` with `answer`
   (`Prima.Question.Answer`), writing the standing answer it lasts as in
-  the same transaction. `{:ok, row}`, the question as answered;
+  the same transaction. A `credential` or `secret` line's allow names the
+  entry it uses (`t:entry/0`), one the card offers; no other answer names
+  one. `{:ok, row}`, the question as answered;
   `{:error, {:confirmation_required, _}}` when the answer needs a fresh
   confirmation not yet given; or a refusal.
   """
-  @spec answer(Context.t(), String.t(), Answer.t()) :: {:ok, map()} | {:error, term()}
-  def answer(%Context{} = ctx, ref, %Answer{} = answer) when is_binary(ref) do
+  @spec answer(Context.t(), String.t(), Answer.t(), entry() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def answer(%Context{} = ctx, ref, %Answer{} = answer, entry \\ nil) when is_binary(ref) do
     actor = Context.actor(ctx)
 
     with :ok <- answerer(ctx),
          {:ok, row} <- own(Store.get(actor, ref), ref),
-         :ok <- open(row),
-         {:ok, reagent} <- reagent(row.reagent_ref),
-         {:ok, standing} <- lasting(row, reagent, answer) do
+         :ok <- answerable(row, answer),
+         {:ok, asker} <- asker(row.reagent_ref),
+         {:ok, line} <- line(row),
+         {:ok, chosen} <- chosen(ctx, row, line, answer, entry),
+         {:ok, standing} <- lasting(row, asker, line, answer, chosen) do
       change =
         if widest?(standing),
           do:
-            change("question.answer", reagent, row.title, %{
+            change("question.answer", asker, row.title, %{
               ref: ref,
               answer: Answer.to_json(answer),
               declaration_digest: standing.declaration_digest
             })
 
       # An answer that lasts is written only while a release of the
-      # reagent still declares the action in the question's own words,
-      # held inside the write before any proof is spent; one given once
-      # leaves no permission and needs none.
+      # reagent still stands for it, held inside the write before any
+      # proof is spent; one given once leaves no permission and needs none.
       confirmed(ctx, change, fn verify ->
         Store.answer(actor, ref, decision(answer.effect), standing,
-          verify: fn -> with :ok <- declared_still(ctx, standing, :removed), do: verify.() end
+          verify: fn -> with :ok <- declared_still(ctx, standing, :removed), do: verify.() end,
+          entry: chosen
         )
       end)
       |> case do
@@ -350,8 +555,8 @@ defmodule Sanctum.Questions do
     actor = Context.actor(ctx)
 
     with :ok <- answerer(ctx),
-         {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, @kind, name)),
-         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @kind, name)) do
+         {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, @reagent, name)),
+         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @reagent, name)) do
       {:ok, %{answers: answers, callers: callers}}
     else
       {:error, reason} -> refusal(reason, nil)
@@ -360,41 +565,64 @@ defmodule Sanctum.Questions do
 
   @doc """
   Set the context's person's standing answer `standing`
-  (`Prima.Question.Standing`) for the action `action` of the installed
-  reagent `publisher` and `name`, under `declaration_digest`, the digest
-  of the action's name and title the person was shown
-  (`Prima.Manifest.Asks.digest/1`), replacing the answer of the same
-  caller. The digest is stored only when an installed version of the
-  reagent declares the action with exactly those words, read through the
-  entry-facts port, and is refused otherwise, or when the port cannot
-  answer: an answer never binds words the person did not see, and no
-  other version's are put in their place. Inside the write, an installed
-  version declaring those words is held (`Arca.EntryStorage.hold_declaring/6`),
-  so a removal, or a republication in other words, either finds the
-  answer for its cleanup or refuses it. A caller of `unknown` is
-  refused: it is covered only by an answer for any caller. `{:ok, row}`;
+  (`Prima.Question.Standing`) for the line `line` (its text) of the
+  installed reagent `publisher` and `name`, under `declaration_digest`,
+  replacing the answer of the same caller and entry. For an `ask` line
+  the digest is that of the action's name and title the person was shown
+  (`Prima.Manifest.Asks.digest/1`), stored only when an installed version
+  of the reagent declares the action with exactly those words, read
+  through the entry-facts port, and refused otherwise, or when the port
+  cannot answer. For a host line it is `line_digest/1` of the line, an
+  installed version of the reagent must be held, and the answer stands
+  for one caller; a `credential` or `secret` line's allow names the own
+  entry or share it allows (`t:entry/0`), one fitting the need the
+  newest installed version declares. A caller of `unknown` is refused:
+  it is covered only by an answer for any caller. `{:ok, row}`;
   `{:error, {:confirmation_required, _}}` for an allow, always, for any
   caller not yet confirmed; or a refusal.
   """
-  @spec set(Context.t(), String.t(), String.t(), String.t(), String.t(), Standing.t()) ::
-          {:ok, map()} | {:error, term()}
-  def set(%Context{} = ctx, publisher, name, action, declaration_digest, %Standing{} = standing)
-      when is_binary(publisher) and is_binary(name) and is_binary(action) and
-             is_binary(declaration_digest) do
+  @spec set(
+          Context.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          Standing.t(),
+          entry() | nil
+        ) :: {:ok, map()} | {:error, term()}
+  def set(
+        %Context{} = ctx,
+        publisher,
+        name,
+        line_text,
+        declaration_digest,
+        %Standing{} = standing,
+        entry \\ nil
+      )
+      when is_binary(publisher) and is_binary(name) and is_binary(line_text) and
+           is_binary(declaration_digest) do
     with :ok <- answerer(ctx),
+         {:ok, line} <- reagent_line(line_text),
          :ok <- known_caller(standing.caller),
+         :ok <- caller_for(line, standing.caller),
          :ok <- to_come(standing.until),
-         {:ok, title} <- shown_declaration(ctx, publisher, name, action, declaration_digest) do
-      row = %{
-        publisher: publisher,
-        kind: @kind,
-        name: name,
-        action: action,
-        declaration_digest: declaration_digest,
-        caller: Standing.caller_text(standing.caller),
-        effect: Atom.to_string(standing.effect),
-        until: standing.until
-      }
+         {:ok, title, need} <-
+           shown_declaration(ctx, publisher, name, line, declaration_digest),
+         {:ok, chosen} <- set_entry(ctx, line, need, standing.effect, entry) do
+      row =
+        Map.merge(
+          %{
+            publisher: publisher,
+            kind: @reagent,
+            name: name,
+            line: line_text,
+            declaration_digest: declaration_digest,
+            caller: Standing.caller_text(standing.caller),
+            effect: Atom.to_string(standing.effect),
+            until: standing.until
+          },
+          entry_columns(chosen)
+        )
 
       change =
         if widest?(row),
@@ -402,15 +630,15 @@ defmodule Sanctum.Questions do
             change("question.set", %{namespace: publisher, name: name}, title, %{
               publisher: publisher,
               name: name,
-              action_name: action,
+              line: line_text,
               standing: Standing.to_json(standing),
               declaration_digest: row.declaration_digest
             })
 
-      # A release declaring the words shown is held inside the write,
-      # before any proof is spent: a removal or a republication in other
-      # words either waits and its cleanup finds this answer, or came
-      # first and refuses it.
+      # A release standing for the answer is held inside the write, before
+      # any proof is spent: a removal or a republication in other words
+      # either waits and its cleanup finds this answer, or came first and
+      # refuses it.
       confirmed(ctx, change, fn verify ->
         Store.put_standing(Context.actor(ctx), row,
           verify: fn -> with :ok <- declared_still(ctx, row, :undeclared), do: verify.() end
@@ -418,10 +646,10 @@ defmodule Sanctum.Questions do
       end)
       |> case do
         {:ok, stored} -> {:ok, stored}
-        {:error, reason} -> refusal(reason, action)
+        {:error, reason} -> refusal(reason, line_text)
       end
     else
-      {:error, reason} -> refusal(reason, action)
+      {:error, reason} -> refusal(reason, line_text)
     end
   end
 
@@ -442,9 +670,9 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
-  The context's person's open questions, for their attention's refresh:
-  each its `ref`, `label` and `opened_at`, as the `opened` announcement
-  names them.
+  The context's person's waiting questions, `open` and `left`, for their
+  attention's refresh: each its `ref`, `label` and `opened_at`, as the
+  `opened` announcement names them.
   """
   @spec waiting(Context.t()) ::
           {:ok, [%{ref: String.t(), label: String.t(), opened_at: DateTime.t()}]}
@@ -478,27 +706,54 @@ defmodule Sanctum.Questions do
            caller: caller,
            deadline: %DateTime{}
          } <- run,
-         %{
-           action: action,
-           summary: summary,
-           operation: operation,
-           masked: masked,
-           request_digest: request_digest
-         } <- request,
          true <- is_integer(ask_no) and ask_no > 0,
          true <- Enum.all?([execution_id, attempt_id, root_id, reagent_ref], &text?/1),
          true <- text?(release_digest) and Regex.match?(@release_digest, release_digest),
-         true <- text?(request_digest) and Regex.match?(@digest, request_digest),
-         true <- is_boolean(masked),
-         true <- text?(action) and Regex.match?(@action, action),
-         true <- summary?(summary),
-         true <- operation?(operation),
-         {:ok, _caller} <- Caller.decode(caller) do
+         {:ok, _caller} <- Caller.decode(caller),
+         :ok <- well_formed(request),
+         true <- not match?({:tool, _key}, request.line) do
       :ok
     else
       _malformed -> {:error, :invalid}
     end
   end
+
+  defp well_formed_step(step, request) do
+    with %{turn_id: turn_id, step_id: step_id, deadline: %DateTime{}} <- step,
+         true <- text?(turn_id) and text?(step_id),
+         :ok <- well_formed(request),
+         {:tool, _key} <- request.line do
+      :ok
+    else
+      _malformed -> {:error, :invalid}
+    end
+  end
+
+  defp well_formed(request) do
+    with %{
+           line: line,
+           summary: summary,
+           operation: operation,
+           masked: masked,
+           request_digest: request_digest
+         } <- request,
+         true <- Line.line?(line) and action?(line),
+         true <- text?(request_digest) and Regex.match?(@digest, request_digest),
+         true <- is_boolean(masked),
+         true <- summary?(summary),
+         true <- operation?(operation),
+         true <- connection?(Map.get(request, :connection)) do
+      :ok
+    else
+      _malformed -> {:error, :invalid}
+    end
+  end
+
+  defp action?({:ask, action}), do: Regex.match?(@action, action)
+  defp action?(_line), do: true
+
+  defp connection?(nil), do: true
+  defp connection?(name), do: text?(name)
 
   defp text?(value), do: is_binary(value) and value != "" and String.valid?(value)
 
@@ -513,33 +768,47 @@ defmodule Sanctum.Questions do
       not Regex.match?(@unprintable_but_lines, operation)
   end
 
-  # The run acts as a person: a person's own id, never a webhook's
-  # identity or a public tincture's anonymous one, in an athanor.
-  defp person?(%Context{anonymous: true}), do: false
+  # A run with no recipient asks nobody: its ask is refused with no row.
+  defp asked({:ok, recipient}), do: {:ok, recipient}
+  defp asked(:none), do: {:error, :none}
+  defp asked({:error, :unavailable}), do: {:error, :unavailable}
 
-  defp person?(%Context{user_id: user_id, athanor_id: athanor_id}),
-    do: Prima.PersonId.person?(user_id) and is_binary(athanor_id) and athanor_id != ""
-
-  # Only a reagent asks: an `r:` reference, pinned to the running version.
+  # A run's asker is a reagent: an `r:` reference, pinned to the running
+  # version.
   defp reagent(reagent_ref) do
     case Prima.EntryRef.parse(reagent_ref) do
-      {:ok, %Prima.EntryRef{kind: @kind} = parsed} -> {:ok, parsed}
+      {:ok, %Prima.EntryRef{kind: @reagent} = parsed} -> {:ok, parsed}
       _other -> {:error, :invalid}
     end
   end
 
-  # The action as the running release declares it: the reagent's row at
-  # the run's version, holding the run's release digest.
-  defp declared(ctx, reagent, %{release_digest: running}, action) do
+  # Any asker: a reagent, or the soul for a turn's step.
+  defp asker(ref) do
+    soul = Prima.AgentRef.soul_ref()
+
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{kind: @reagent} = parsed} -> {:ok, parsed}
+      {:ok, %Prima.EntryRef{} = parsed} when ref == soul -> {:ok, parsed}
+      _other -> {:error, :invalid}
+    end
+  end
+
+  defp soul_caller, do: Caller.encode({:agent, Prima.AgentRef.soul_name()})
+
+  # What the running release declares for the line: an `ask` line's
+  # action with its title, a `credential` or `secret` line's need, read
+  # from the reagent's row at the run's version, holding the run's release
+  # digest; every other line its text.
+  defp declared(ctx, reagent, %{release_digest: running}, line) do
     case Entries.get_entry(
            ctx,
            reagent.name,
            reagent.version,
            reagent.namespace,
-           @kind
+           @reagent
          ) do
       {:ok, %{release_digest: ^running, manifest: manifest}} ->
-        declaration(manifest, action)
+        declaration(manifest, line)
 
       {:ok, _another_release} ->
         {:error, :invalid}
@@ -552,55 +821,93 @@ defmodule Sanctum.Questions do
     end
   end
 
-  defp declaration(manifest, action) do
+  defp declaration(manifest, {:ask, action}) do
     with {:ok, decoded} <- Prima.Manifest.decode_strict(manifest),
-         %{} = declaration <- Enum.find(Asks.from_manifest(decoded), &(&1.name == action)) do
-      {:ok, declaration}
+         %{} = declared <- Enum.find(Asks.from_manifest(decoded), &(&1.name == action)) do
+      {:ok, %{title: declared.title, digest: Asks.digest(declared)}}
     else
       _undeclared -> {:error, :invalid}
     end
   end
 
-  defp admit(ctx, run, ask_no, request, reagent, declaration) do
-    actor = Context.actor(ctx)
+  defp declaration(manifest, {kind, _subject} = line) when kind in @with_entry do
+    with {:ok, need} <- need(manifest, line) do
+      {:ok, %{title: Atom.to_string(kind), digest: nil, need: need}}
+    end
+  end
 
-    with {:ok, first} <- first_state(ctx, run, reagent, declaration) do
-      question =
-        Map.merge(first, %{
+  defp declaration(_manifest, {kind, _subject}),
+    do: {:ok, %{title: Atom.to_string(kind), digest: nil}}
+
+  # The need a `credential` or `secret` line names, as the manifest
+  # declares it (`Prima.Manifest.Needs.from_manifest/1`).
+  defp need(manifest, line) do
+    name = need_name(line)
+
+    with {:ok, decoded} <- Prima.Manifest.decode_strict(manifest),
+         [_ | _] = needs <- Needs.from_manifest(decoded),
+         %{} = need <- Enum.find(needs, &(&1.name == name)) do
+      {:ok, need}
+    else
+      _undeclared -> {:error, :invalid}
+    end
+  end
+
+  defp need_name({:credential, {need, _target}}), do: need
+  defp need_name({:secret, need}), do: need
+
+  defp run_question(run, ask_no, request) do
+    %{
+      execution_id: run.execution_id,
+      attempt_id: run.attempt_id,
+      root_execution_id: run.root_execution_id,
+      ask_no: ask_no,
+      release_digest: run.release_digest,
+      reagent_ref: run.reagent_ref,
+      caller: run.caller,
+      deadline: run.deadline,
+      connection: Map.get(request, :connection)
+    }
+  end
+
+  defp admit(ctx, recipient, question, request, asker, declared) do
+    line = Line.encode(request.line)
+    digest = declared.digest || line_digest(line)
+
+    with {:ok, first} <-
+           first_state(ctx, recipient, asker, request.line, digest, question, declared) do
+      row =
+        question
+        |> Map.delete(:connection)
+        |> Map.merge(first)
+        |> Map.merge(%{
           ref: mint_ref(),
-          execution_id: run.execution_id,
-          attempt_id: run.attempt_id,
-          root_execution_id: run.root_execution_id,
-          ask_no: ask_no,
+          user_id: recipient,
           request_digest: request.request_digest,
-          reagent_ref: run.reagent_ref,
-          release_digest: run.release_digest,
-          action: declaration.name,
-          title: declaration.title,
+          line: line,
+          title: declared.title,
           summary: request.summary,
           operation: request.operation,
-          masked: request.masked,
-          caller: run.caller,
-          deadline: run.deadline
+          masked: request.masked
         })
 
-      case Store.admit(actor, question) do
-        {:ok, %{state: "open"} = row} ->
-          Telemetry.question(ctx.instance, :opened, ctx.athanor_id, ctx.user_id, %{
-            ref: row.ref,
-            expires_at: row.deadline,
-            opened_at: row.opened_at,
-            label: label(row)
+      case Store.admit(Context.actor(ctx), row) do
+        {:ok, %{state: state} = admitted} when state in ["open", "left"] ->
+          Telemetry.question(ctx.instance, :opened, ctx.athanor_id, recipient, %{
+            ref: admitted.ref,
+            expires_at: admitted.deadline,
+            opened_at: admitted.opened_at,
+            label: label(admitted)
           })
 
-          {:pending, row.ref}
+          held(admitted)
 
-        {:ok, row} ->
-          held(row)
+        {:ok, admitted} ->
+          with_entry(held(admitted), first)
 
         # A racing admission of the same key won: its row answers.
-        {:error, :exists} ->
-          case find(ctx, run.attempt_id, ask_no, request.request_digest) do
+        {:error, :exists} when is_map_key(question, :attempt_id) ->
+          case find(ctx, question.attempt_id, question.ask_no, request.request_digest) do
             {:error, :changed} -> invalid()
             :none -> unavailable()
             held -> held
@@ -614,73 +921,393 @@ defmodule Sanctum.Questions do
     end
   end
 
-  # The first that applies: a permission that covers the ask, nobody who
-  # can be asked, or the question opens.
-  defp first_state(ctx, run, reagent, declaration) do
-    case Store.standing(
-           Context.actor(ctx),
-           ctx.user_id,
-           reagent.namespace,
-           @kind,
-           reagent.name
-         ) do
-      {:ok, rows} ->
-        case covering(rows, declaration, run.caller) do
-          %{effect: effect, id: id} ->
-            {:ok, %{state: decided_state(effect), standing_answer_id: id}}
+  # The entry a covered `credential` or `secret` line uses is the one the
+  # decision chose, whatever the row's columns say.
+  defp with_entry({:answer, :allowed}, %{entry: entry}), do: {:answer, {:allowed, entry}}
+  defp with_entry(held, _first), do: held
 
-          nil ->
-            if ctx.origin == :interactive,
-              do: {:ok, %{state: "open"}},
-              else: {:ok, %{state: "none", none_reason: "unattended"}}
-        end
-
-      {:error, _unanswered} ->
-        {:error, :unavailable}
+  # The first that applies: a standing answer that covers the line, or
+  # the question opens, `open` for a watched run and `left` for any other.
+  defp first_state(ctx, recipient, asker, line, digest, question, declared) do
+    with {:ok, rows} <- read(standing_rows(ctx, recipient, asker)),
+         {:ok, covered} <- covered(ctx, recipient, rows, line, digest, question, declared) do
+      {:ok, first(covered, ctx)}
     end
   end
 
-  # The standing answer that covers an ask of `declaration` by `caller`:
-  # the same action, a deadline to come, for an allow the declaration it
-  # was given under; this caller's before any caller's, and an unknown
-  # caller only any caller's.
-  defp covering(rows, declaration, caller) do
-    digest = Asks.digest(declaration)
+  # A covered line is decided; an uncovered one opens, naming the entry a
+  # credential card is for when the run named one.
+  defp first(%{state: _decided} = covered, _ctx), do: covered
+  defp first(nil, ctx), do: unanswered(ctx)
+  defp first(%{} = columns, ctx), do: Map.merge(unanswered(ctx), columns)
+
+  defp unanswered(%Context{origin: :interactive}), do: %{state: "open"}
+  defp unanswered(%Context{}), do: %{state: "left"}
+
+  defp standing_rows(ctx, recipient, asker) do
+    Store.standing(Context.actor(ctx), recipient, asker.namespace, asker.kind, asker.name)
+  end
+
+  # A `credential` or `secret` line is covered by the pick; every other
+  # line by its one standing answer.
+  defp covered(ctx, recipient, rows, {kind, _subject} = line, digest, question, declared)
+       when kind in @with_entry do
+    with {:ok, sources} <- sources(ctx, recipient) do
+      candidates = candidates(sources, declared.need, kind)
+      {:ok, pick(rows, line, digest, question, candidates)}
+    end
+  end
+
+  defp covered(_ctx, _recipient, rows, line, digest, question, _declared) do
+    case covering(rows, line, digest, question.caller) do
+      %{effect: effect, id: id} -> {:ok, %{state: decided_state(effect), standing_answer_id: id}}
+      nil -> {:ok, nil}
+    end
+  end
+
+  # The standing answer that covers `line` for `caller`: the same line, a
+  # deadline to come, for an allow the digest of the declaration it was
+  # given under. A declared `ask`'s falls back to an answer for any
+  # caller, an unknown caller's only to that one; every other line's is
+  # its exact caller's alone.
+  defp covering(rows, line, digest, caller) do
+    live = live(rows, line, digest)
+    unknown? = caller == Caller.encode(:unknown)
+    own = if unknown?, do: nil, else: Enum.find(live, &(&1.caller == caller))
+
+    case line do
+      {:ask, _action} -> own || Enum.find(live, &(&1.caller == Caller.any()))
+      _host_or_tool -> own
+    end
+  end
+
+  defp live(rows, line, digest) do
+    text = Line.encode(line)
     now = DateTime.utc_now()
 
-    live =
-      Enum.filter(rows, fn row ->
-        row.action == declaration.name and
-          (is_nil(row.until) or DateTime.compare(row.until, now) == :gt) and
-          (row.effect == "deny" or row.declaration_digest == digest)
-      end)
-
-    own =
-      if caller == Caller.encode(:unknown),
-        do: nil,
-        else: Enum.find(live, &(&1.caller == caller))
-
-    own || Enum.find(live, &(&1.caller == Caller.any()))
+    Enum.filter(rows, fn row ->
+      row.line == text and standing?(row, now) and
+        (row.effect == "deny" or row.declaration_digest == digest)
+    end)
   end
+
+  defp standing?(row, now), do: is_nil(row.until) or DateTime.compare(row.until, now) == :gt
+
+  # Which entry a `credential` or `secret` line uses: this caller's deny
+  # refuses it; a named entry that fits is used when allowed and asked for
+  # otherwise; unnamed, the one allowed entry is used, and none or several
+  # ask. An allowed entry counts only while it fits and is live.
+  defp pick(rows, line, digest, question, candidates) do
+    own = Enum.filter(live(rows, line, digest), &(&1.caller == question.caller))
+    allowed = for row <- own, row.effect == "allow", c <- candidates, held?(row, c), do: {row, c}
+    named = Enum.find(candidates, &(&1.source == "own" and &1.name == question.connection))
+
+    cond do
+      deny = Enum.find(own, &(&1.effect == "deny")) ->
+        %{state: "denied", standing_answer_id: deny.id}
+
+      named ->
+        case Enum.find(allowed, fn {_row, c} -> c == named end) do
+          {row, c} -> allowed_state(row, c)
+          nil -> entry_columns(identity(named))
+        end
+
+      match?([_], allowed) ->
+        [{row, c}] = allowed
+        allowed_state(row, c)
+
+      true ->
+        nil
+    end
+  end
+
+  defp allowed_state(row, candidate) do
+    entry = identity(candidate)
+
+    Map.merge(%{state: "allowed", standing_answer_id: row.id, entry: entry}, entry_columns(entry))
+  end
+
+  # A standing row names the candidate's own entry or share.
+  defp held?(%{vault_entry_id: id}, %{source: "own", entry_id: id}) when is_binary(id), do: true
+  defp held?(%{share_id: id}, %{source: "share", share_id: id}) when is_binary(id), do: true
+  defp held?(_row, _candidate), do: false
 
   defp decided_state("allow"), do: "allowed"
   defp decided_state("deny"), do: "denied"
 
-  # What a row answers its asking run.
+  # What a row answers its asking run. A `left` question was asked of
+  # nobody watching; one its run's end closed is answered lost.
   defp held(%{state: "open", ref: ref}), do: {:pending, ref}
-  defp held(%{state: "allowed"}), do: {:answer, :allowed}
+  defp held(%{state: "left"}), do: {:answer, :asked}
+  defp held(%{state: "allowed"} = row), do: {:answer, allowed(row)}
   defp held(%{state: "denied"}), do: {:answer, :denied}
-  defp held(%{state: "none", none_reason: "unattended"}), do: {:answer, {:none, :unattended}}
   defp held(%{state: "none", none_reason: "invalid"}), do: invalid()
-  # A question its run's end closed: the attempt is no longer current, and
-  # the host answers it lost.
   defp held(_none_or_ended), do: unavailable()
+
+  defp allowed(row) do
+    case {Map.get(row, :vault_entry_id), Map.get(row, :share_id)} do
+      {id, _} when is_binary(id) -> {:allowed, %{vault_entry_id: id}}
+      {_, id} when is_binary(id) -> {:allowed, %{share_id: id}}
+      _none -> :allowed
+    end
+  end
 
   defp invalid, do: {:answer, {:none, :invalid}}
   defp unavailable, do: {:answer, {:none, :unavailable}}
 
   # 144 random bits, URL-safe: a question's public name.
   defp mint_ref, do: "q_" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
+
+  # ---------------------------------------------------------------------------
+  # Entries
+  # ---------------------------------------------------------------------------
+
+  # What a line's entries are read from: the athanor's active entries,
+  # the shares offered to the recipient (none for a recipient who does
+  # not stand) and the athanor's default per provider.
+  defp sources(ctx, recipient) do
+    with {:ok, own} <- read(Sanctum.Vault.list(ctx)),
+         {:ok, defaults} <- read(Sanctum.Vault.defaults(ctx)),
+         {:ok, shares} <- offered_shares(%{ctx | user_id: recipient}) do
+      {:ok, %{own: Enum.filter(own, &(&1.status == "active")), shares: shares, defaults: defaults}}
+    end
+  end
+
+  defp offered_shares(ctx) do
+    case Sanctum.Shares.offered_with_use(ctx) do
+      {:ok, shares} -> {:ok, shares}
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _no_standing} -> {:ok, []}
+    end
+  end
+
+  # A standing row's entry while it is live, with its name.
+  defp live_entry(%{vault_entry_id: id}, sources) when is_binary(id) do
+    case Enum.find(sources.own, &(&1.id == id)) do
+      nil -> nil
+      own -> %{vault_entry_id: id, name: own.name}
+    end
+  end
+
+  defp live_entry(%{share_id: id}, sources) when is_binary(id) do
+    case Enum.find(sources.shares, &(&1.id == id)) do
+      nil -> nil
+      share -> %{share_id: id, name: shared_name(share.owner)}
+    end
+  end
+
+  defp live_entry(_row, _sources), do: nil
+
+  # The entries a card offers for `need` (`Prima.Manifest.Needs.from_manifest/1`'s)
+  # on a line of `kind`, each marked `allowed` when one of `allowed` names
+  # it and `suggested` when it is the athanor's default for the need's
+  # provider: the allowed first, then the grant sheet's order, the need's
+  # own provider label first, an exact fit before a wildcard one, an own
+  # entry before a share, then name and id, so the order is total. A
+  # `secret` line, whose material the reagent reads itself, is met by a
+  # disclosed own entry alone.
+  defp ranked(sources, need, kind, allowed) do
+    default = Map.get(sources.defaults, need.qualifier)
+
+    sources
+    |> candidates(need, kind)
+    |> Enum.map(fn candidate ->
+      entry = identity(candidate)
+
+      candidate
+      |> Map.put(:allowed, entry in allowed)
+      |> Map.put(:suggested, suggested?(default, entry))
+    end)
+    |> Enum.sort_by(&{not &1.allowed, rank(&1)})
+  end
+
+  defp suggested?(%{vault_entry_id: id}, %{vault_entry_id: id}), do: true
+  defp suggested?(_default, _entry), do: false
+
+  defp candidates(sources, need, kind) do
+    reads_itself = kind == :secret or reads_itself?(need)
+
+    own = Enum.flat_map(sources.own, &own_candidate(&1, need, reads_itself))
+
+    shares =
+      if reads_itself, do: [], else: Enum.flat_map(sources.shares, &share_candidate(&1, need))
+
+    own ++ shares
+  end
+
+  # A need the reagent reads itself is met by a disclosed entry alone.
+  defp reads_itself?(need), do: Needs.disclose_only?(need) or Map.get(need, :disclose) == true
+
+  defp own_candidate(entry, need, reads_itself) do
+    candidate =
+      %{
+        source: "own",
+        entry_id: entry.id,
+        name: entry.name,
+        provider: entry.provider_hint,
+        fit: fit(need, entry),
+        label_match: entry.provider_hint != "" and entry.provider_hint == need.qualifier
+      }
+
+    if candidate.fit != nil and fields?(entry.field_names, need) and
+         scopes?(entry.kind, entry.oauth_scopes, need) and
+         (not entry.attach_only or not reads_itself),
+       do: [candidate],
+       else: []
+  end
+
+  # A share is attach-only: it meets any need it fits that the reagent
+  # does not read itself.
+  defp share_candidate(share, need) do
+    candidate =
+      %{
+        source: "share",
+        share_id: share.id,
+        name: shared_name(share.owner),
+        owner: share.owner,
+        provider: share.provider_hint,
+        fit: fit(need, share),
+        label_match: share.provider_hint != "" and share.provider_hint == need.qualifier,
+        used_today: Map.get(share, :used_today),
+        person_daily: Map.get(share, :person_daily)
+      }
+
+    if candidate.fit != nil and fields?(share.field_names, need) and
+         scopes?(share.kind, [], need),
+       do: [candidate],
+       else: []
+  end
+
+  # How an entry of the need's kind serves it by where it may go
+  # (`Prima.Manifest.Needs.fit/2`): "exact", "wildcard", or nil.
+  defp fit(%{kind: kind} = need, %{kind: kind, destination: %{} = map}) do
+    with {:ok, destination} <- Prima.Destination.from_map(map),
+         fit when fit in [:exact, :wildcard] <- Needs.fit(need, destination) do
+      Atom.to_string(fit)
+    else
+      _none -> nil
+    end
+  end
+
+  defp fit(_need, _entry), do: nil
+
+  # The entry holds every field the need reads, or the need reads one
+  # field and the entry holds one; an entry holding none meets no need
+  # that reads a field.
+  defp fields?(field_names, %{fields: fields}) do
+    names = Enum.uniq(field_names)
+
+    Enum.all?(fields, &(&1 in names)) or match?({[_], [_]}, {fields, names})
+  end
+
+  # An OAuth entry holds exactly the need's scopes: its token is dispensed
+  # for every scope it holds, never fewer.
+  defp scopes?("oauth", scopes, need),
+    do: Enum.sort(Enum.uniq(scopes)) == Enum.sort(Enum.uniq(need.scopes))
+
+  defp scopes?(_kind, _scopes, _need), do: true
+
+  defp rank(candidate) do
+    {not candidate.label_match, candidate.fit == "wildcard", source_rank(candidate.source),
+     candidate.name, candidate_id(candidate)}
+  end
+
+  defp source_rank("own"), do: 0
+  defp source_rank("share"), do: 1
+
+  defp candidate_id(candidate), do: Map.get(candidate, :entry_id) || Map.get(candidate, :share_id)
+
+  defp identity(%{source: "own", entry_id: id}), do: %{vault_entry_id: id}
+  defp identity(%{source: "share", share_id: id}), do: %{share_id: id}
+
+  defp entry_columns(nil), do: %{}
+  defp entry_columns(%{vault_entry_id: id}), do: %{vault_entry_id: id}
+  defp entry_columns(%{share_id: id}), do: %{share_id: id}
+
+  # What a person reads a key shared with them as: whose it is, never the
+  # owner's name for the entry.
+  defp shared_name(owner), do: "Shared by " <> owner
+
+  # The entries a waiting question's card offers: for a `credential` or
+  # `secret` line, every one fitting the need the asking release
+  # declares, ranked, the ones this caller's answers allow first; none
+  # when the release can no longer be read.
+  defp offered(ctx, row) do
+    with {:ok, {kind, _subject} = line} when kind in @with_entry <- line(row),
+         {:ok, reagent} <- reagent(row.reagent_ref),
+         {:ok, %{need: need}} <- declared(ctx, reagent, row, line),
+         {:ok, sources} <- sources(ctx, ctx.user_id),
+         {:ok, rows} <- read(standing_rows(ctx, ctx.user_id, reagent)) do
+      allowed =
+        for r <- live(rows, line, line_digest(row.line)),
+            r.effect == "allow" and r.caller == row.caller,
+            entry = allowed_identity(r),
+            do: entry
+
+      {:ok, Enum.map(ranked(sources, need, kind, allowed), &card_entry/1)}
+    else
+      {:error, :unavailable} -> {:error, :unavailable}
+      _no_entries -> {:ok, []}
+    end
+  end
+
+  defp allowed_identity(%{vault_entry_id: id}) when is_binary(id), do: %{vault_entry_id: id}
+  defp allowed_identity(%{share_id: id}) when is_binary(id), do: %{share_id: id}
+  defp allowed_identity(_row), do: nil
+
+  defp card_entry(candidate) do
+    candidate
+    |> Map.take([
+      :source,
+      :name,
+      :provider,
+      :fit,
+      :owner,
+      :used_today,
+      :person_daily,
+      :allowed,
+      :suggested
+    ])
+    |> Map.merge(identity(candidate))
+  end
+
+  # The entry a person's answer names: a `credential` or `secret` line's
+  # allow names one its card offers; no other answer names one.
+  defp chosen(_ctx, _row, {kind, _subject}, %Answer{effect: :allow}, nil)
+       when kind in @with_entry,
+       do: {:error, :entry_required}
+
+  defp chosen(ctx, row, {kind, _subject} = line, %Answer{effect: :allow}, entry)
+       when kind in @with_entry do
+    with {:ok, entry} <- entry(entry),
+         {:ok, reagent} <- reagent(row.reagent_ref),
+         {:ok, %{need: need}} <- fitting_declared(ctx, reagent, row, line),
+         {:ok, sources} <- sources(ctx, ctx.user_id) do
+      if Enum.any?(candidates(sources, need, kind), &(identity(&1) == entry)),
+        do: {:ok, entry},
+        else: {:error, :entry_not_offered}
+    end
+  end
+
+  defp chosen(_ctx, _row, _line, _answer, nil), do: {:ok, nil}
+  defp chosen(_ctx, _row, _line, _answer, _entry), do: {:error, :entry_not_offered}
+
+  # The asking release is gone: no entry can be checked against its need.
+  defp fitting_declared(ctx, reagent, row, line) do
+    case declared(ctx, reagent, row, line) do
+      {:ok, declared} -> {:ok, declared}
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _gone} -> {:error, :removed}
+    end
+  end
+
+  defp entry(%{vault_entry_id: id} = entry) when map_size(entry) == 1 and is_binary(id),
+    do: {:ok, entry}
+
+  defp entry(%{share_id: id} = entry) when map_size(entry) == 1 and is_binary(id),
+    do: {:ok, entry}
+
+  defp entry(_other), do: {:error, :entry_not_offered}
 
   # ---------------------------------------------------------------------------
   # The door
@@ -695,13 +1322,18 @@ defmodule Sanctum.Questions do
        else: {:error, :unauthenticated}
   end
 
-  # Open, and its deadline to come: the store reads both again under its
-  # lock, so a confirmation is never asked for a question past answering.
-  defp open(%{state: "open", deadline: deadline}) do
+  # An `open` question, its deadline to come, takes any answer; a `left`
+  # one, whatever its deadline, an allow always or a no. The store reads
+  # both again under its lock, so a confirmation is never asked for a
+  # question past answering.
+  defp answerable(%{state: "open", deadline: deadline}, _answer) do
     if DateTime.compare(deadline, DateTime.utc_now()) == :gt, do: :ok, else: {:error, :closed}
   end
 
-  defp open(_decided), do: {:error, :closed}
+  defp answerable(%{state: "left"}, %Answer{effect: :deny}), do: :ok
+  defp answerable(%{state: "left"}, %Answer{effect: :allow, lasts: :always}), do: :ok
+  defp answerable(%{state: "left"}, %Answer{}), do: {:error, :left_lasting}
+  defp answerable(_decided, _answer), do: {:error, :closed}
 
   defp own({:ok, row}, _ref), do: {:ok, row}
   defp own({:error, :not_found}, ref), do: {:error, {:not_found, "question", ref}}
@@ -710,34 +1342,59 @@ defmodule Sanctum.Questions do
   defp read({:ok, rows}), do: {:ok, rows}
   defp read({:error, _unanswered}), do: {:error, :unavailable}
 
+  defp line(%{line: text}) do
+    case Line.decode(text) do
+      {:ok, line} -> {:ok, line}
+      {:error, _unknown} -> {:error, :invalid}
+    end
+  end
+
+  # A line a reagent raises: any but a turn's `tool`.
+  defp reagent_line(text) do
+    case Line.decode(text) do
+      {:ok, {:tool, _key}} -> {:error, :unknown_line}
+      {:ok, {:ask, _action} = line} -> if action?(line), do: {:ok, line}, else: {:error, :undeclared}
+      {:ok, line} -> {:ok, line}
+      {:error, _unknown} -> {:error, :unknown_line}
+    end
+  end
+
   defp decision(:allow), do: "allowed"
   defp decision(:deny), do: "denied"
 
   # The standing answer a card's answer writes, or nil for one given once.
-  defp lasting(_row, _reagent, %Answer{lasts: :once}), do: {:ok, nil}
+  defp lasting(_row, _asker, _line, %Answer{lasts: :once}, _entry), do: {:ok, nil}
 
-  defp lasting(row, reagent, %Answer{effect: effect, lasts: lasts, covers: covers}) do
+  defp lasting(row, asker, line, %Answer{effect: effect, lasts: lasts, covers: covers}, entry) do
     until = with {:until, time} <- lasts, do: time
 
     with :ok <- to_come(if lasts == :always, do: nil, else: until),
-         {:ok, caller} <- covered(covers, row.caller) do
+         {:ok, caller} <- covered_caller(covers, line, row.caller) do
       {:ok,
-       %{
-         publisher: reagent.namespace,
-         kind: @kind,
-         name: reagent.name,
-         action: row.action,
-         declaration_digest: Asks.digest(%{name: row.action, title: row.title}),
-         caller: caller,
-         effect: Atom.to_string(effect),
-         until: if(lasts == :always, do: nil, else: until)
-       }}
+       Map.merge(
+         %{
+           publisher: asker.namespace,
+           kind: asker.kind,
+           name: asker.name,
+           line: row.line,
+           declaration_digest: standing_digest(line, row),
+           caller: caller,
+           effect: Atom.to_string(effect),
+           until: if(lasts == :always, do: nil, else: until)
+         },
+         entry_columns(entry)
+       )}
     end
   end
 
-  defp covered(:any_caller, _caller), do: {:ok, Caller.any()}
+  defp standing_digest({:ask, action}, row), do: Asks.digest(%{name: action, title: row.title})
+  defp standing_digest(_line, row), do: line_digest(row.line)
 
-  defp covered(:this_caller, caller) do
+  # A host or tool line's answer stands for its caller alone.
+  defp covered_caller(:any_caller, {:ask, _action}, _caller), do: {:ok, Caller.any()}
+  defp covered_caller(:any_caller, _line, _caller), do: {:error, :exact_caller}
+
+  defp covered_caller(:this_caller, _line, caller) do
     if caller == Caller.encode(:unknown),
       do: {:error, :unknown_caller},
       else: {:ok, caller}
@@ -746,29 +1403,74 @@ defmodule Sanctum.Questions do
   defp known_caller(:unknown), do: {:error, :unknown_caller}
   defp known_caller(_caller), do: :ok
 
+  defp caller_for({:ask, _action}, _caller), do: :ok
+  defp caller_for(_line, :any), do: {:error, :exact_caller}
+  defp caller_for(_line, _caller), do: :ok
+
   defp to_come(nil), do: :ok
 
   defp to_come(%DateTime{} = until) do
     if DateTime.compare(until, DateTime.utc_now()) == :gt, do: :ok, else: {:error, :until_passed}
   end
 
-  # The installed version of the reagent that declares `action` under
-  # exactly `digest`, the words the person was shown, and its title, read
-  # through the entry-facts port: the newest first, then each other
-  # installed version. None declaring it so is `:undeclared`, whatever
-  # another version says; a port that cannot answer refuses.
-  defp shown_declaration(ctx, publisher, name, action, digest) do
-    with {:ok, newest} <- facts(Entries.get_latest(ctx, name, publisher, @kind)) do
-      case shown_in(newest, action, digest) do
-        {:ok, shown} -> {:ok, shown}
-        :none -> shown_in_older(ctx, publisher, name, newest.version, action, digest)
+  # A set allow of a `credential` or `secret` line names the entry it
+  # allows, one fitting the need the newest installed version declares;
+  # no other answer names one.
+  defp set_entry(ctx, {kind, _subject}, need, :allow, entry) when kind in @with_entry do
+    with {:ok, entry} <- if(entry, do: entry(entry), else: {:error, :entry_required}),
+         {:ok, sources} <- sources(ctx, ctx.user_id) do
+      if Enum.any?(candidates(sources, need, kind), &(identity(&1) == entry)),
+        do: {:ok, entry},
+        else: {:error, :entry_not_offered}
+    end
+  end
+
+  defp set_entry(_ctx, _line, _need, _effect, nil), do: {:ok, nil}
+  defp set_entry(_ctx, _line, _need, _effect, _entry), do: {:error, :entry_not_offered}
+
+  # The installed version of the reagent that stands for the line under
+  # `digest`, and its title: for an `ask` line, one declaring the action
+  # in exactly the words the person was shown, read through the
+  # entry-facts port, the newest first, then each other installed
+  # version, none declaring it so being `:undeclared`, whatever another
+  # version says; for any other line, the newest installed version, and
+  # `digest` the line's own. A port that cannot answer refuses.
+  defp shown_declaration(ctx, publisher, name, line, digest) do
+    with {:ok, newest} <- facts(Entries.get_latest(ctx, name, publisher, @reagent)) do
+      case line do
+        {:ask, action} ->
+          case shown_in(newest, action, digest) do
+            {:ok, shown} -> {:ok, shown, nil}
+            :none -> shown_in_older(ctx, publisher, name, newest.version, action, digest)
+          end
+
+        _host ->
+          host_declaration(newest, line, digest)
       end
     else
       {:error, :not_found} ->
-        {:error, {:not_found, "reagent", Prima.EntryRef.build(@kind, publisher, name)}}
+        {:error, {:not_found, "reagent", Prima.EntryRef.build(@reagent, publisher, name)}}
 
       {:error, :unavailable} ->
         {:error, :unavailable}
+    end
+  end
+
+  defp host_declaration(newest, {kind, _subject} = line, digest) do
+    text = Line.encode(line)
+
+    cond do
+      digest != line_digest(text) ->
+        {:error, :undeclared}
+
+      kind in @with_entry ->
+        case need(newest.manifest, line) do
+          {:ok, need} -> {:ok, text, need}
+          {:error, _undeclared} -> {:error, :undeclared}
+        end
+
+      true ->
+        {:ok, text, nil}
     end
   end
 
@@ -778,7 +1480,7 @@ defmodule Sanctum.Questions do
     case Arca.EntryStorage.list_entries(Context.actor(ctx),
            name: name,
            publisher: publisher,
-           kind: @kind,
+           kind: @reagent,
            limit: :none
          ) do
       {:ok, rows} ->
@@ -787,10 +1489,10 @@ defmodule Sanctum.Questions do
         |> Enum.uniq()
         |> Enum.reject(&(&1 == newest))
         |> Enum.reduce_while({:error, :undeclared}, fn version, undeclared ->
-          case facts(Entries.get_entry(ctx, name, version, publisher, @kind)) do
+          case facts(Entries.get_entry(ctx, name, version, publisher, @reagent)) do
             {:ok, row} ->
               case shown_in(row, action, digest) do
-                {:ok, shown} -> {:halt, {:ok, shown}}
+                {:ok, shown} -> {:halt, {:ok, shown, nil}}
                 :none -> {:cont, undeclared}
               end
 
@@ -812,30 +1514,52 @@ defmodule Sanctum.Questions do
   defp facts({:error, _absent}), do: {:error, :not_found}
 
   defp shown_in(%{manifest: manifest}, action, digest) do
-    with {:ok, %{title: title} = declared} <- declaration(manifest, action),
-         true <- Asks.digest(declared) == digest do
+    with {:ok, %{title: title, digest: ^digest}} <- declaration(manifest, {:ask, action}) do
       {:ok, title}
     else
       _other -> :none
     end
   end
 
-  # The rule every standing answer is written under: inside its own
-  # write, an installed release of the reagent is held that declares its
-  # action under the digest it stores
-  # (`Arca.EntryStorage.hold_declaring/6`). None is `gone`, the door's
-  # own refusal.
+  # The rule every standing answer for a reagent is written under: inside
+  # its own write, an installed release of the reagent is held, for an
+  # `ask` line one declaring its action under the digest it stores
+  # (`Arca.EntryStorage.hold_declaring/6`), for any other line any. None
+  # is `gone`, the door's own refusal. The soul's answers rest on no
+  # release.
   defp declared_still(_ctx, nil, _gone), do: :ok
+  defp declared_still(_ctx, %{kind: kind}, _gone) when kind != @reagent, do: :ok
 
   defp declared_still(ctx, standing, gone) do
-    case Arca.EntryStorage.hold_declaring(
-           Context.actor(ctx),
-           standing.publisher,
-           standing.kind,
-           standing.name,
-           standing.action,
-           standing.declaration_digest
-         ) do
+    actor = Context.actor(ctx)
+
+    held =
+      case Line.decode(standing.line) do
+        {:ok, {:ask, action}} ->
+          Arca.EntryStorage.hold_declaring(
+            actor,
+            standing.publisher,
+            standing.kind,
+            standing.name,
+            action,
+            standing.declaration_digest
+          )
+
+        {:ok, _host} ->
+          if Arca.EntryStorage.has_remaining_versions?(
+               actor,
+               standing.name,
+               standing.publisher,
+               standing.kind
+             ),
+             do: :ok,
+             else: {:error, :not_found}
+
+        {:error, _unknown} ->
+          {:error, :not_found}
+      end
+
+    case held do
       :ok -> :ok
       {:error, :not_found} -> {:error, gone}
     end
@@ -875,13 +1599,13 @@ defmodule Sanctum.Questions do
   # ---------------------------------------------------------------------------
 
   defp preview(row) do
-    {:ok, reagent} = Prima.EntryRef.parse(row.reagent_ref)
+    {:ok, asker} = Prima.EntryRef.parse(row.reagent_ref)
 
     %Preview{
-      publisher: reagent.namespace,
-      name: reagent.name,
+      publisher: asker.namespace,
+      name: asker.name,
       release_digest: row.release_digest,
-      action: row.action,
+      line: row.line,
       title: row.title,
       summary: row.summary,
       operation: row.operation,
@@ -891,13 +1615,54 @@ defmodule Sanctum.Questions do
     }
   end
 
+  # What a person's attention lists: the asker's name, and an action's
+  # title or the line.
   defp label(row) do
-    {:ok, reagent} = Prima.EntryRef.parse(row.reagent_ref)
-    "#{reagent.name} wants to #{row.title}"
+    {:ok, asker} = Prima.EntryRef.parse(row.reagent_ref)
+
+    case Line.decode(row.line) do
+      {:ok, {:ask, _action}} -> "#{asker.name} wants to #{row.title}"
+      _line -> "#{asker.name}: #{row.line}"
+    end
   end
 
   defp refusal(:closed, _ref),
     do: refused(:conflict, :not_pending, "This question is no longer waiting for an answer")
+
+  defp refusal(:left_lasting, _ref),
+    do:
+      refused(
+        :conflict,
+        :left_lasting,
+        "The run that asked has stopped, so this question takes always or no"
+      )
+
+  defp refusal(:exact_caller, _ref),
+    do:
+      refused(
+        :invalid_argument,
+        :exact_caller,
+        "An answer for this line stands only for the caller that asked"
+      )
+
+  defp refusal(:entry_required, _ref),
+    do:
+      refused(
+        :invalid_argument,
+        :entry_required,
+        "Allowing this credential names the entry it uses"
+      )
+
+  defp refusal(:entry_not_offered, _ref),
+    do:
+      refused(
+        :invalid_argument,
+        :entry_not_offered,
+        "That entry is not one this question can use"
+      )
+
+  defp refusal(:unknown_line, _ref),
+    do: refused(:invalid_argument, :unknown_line, "That is not a line a reagent asks about")
 
   defp refusal(:unknown_caller, _ref),
     do:
@@ -910,13 +1675,12 @@ defmodule Sanctum.Questions do
   defp refusal(:until_passed, _ref),
     do: refused(:invalid_argument, :until_passed, "An answer can last only until a time to come")
 
-  defp refusal(:undeclared, action),
+  defp refusal(:undeclared, line),
     do:
       refused(
         :invalid_argument,
         :undeclared,
-        "No installed version of this reagent says it asks before " <>
-          "#{inspect(action)} in the words you were shown"
+        "No installed version of this reagent asks #{inspect(line)} in the words you were shown"
       )
 
   defp refusal(:removed, _ref),
