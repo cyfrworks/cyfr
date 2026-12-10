@@ -346,6 +346,43 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "taken out of the External thread picked, the next send from the Aqua tab reads nothing of it",
+       %{conn: conn, me: me, team: team, user: user, other: other} do
+    view = desktop!(conn)
+    panel = beside!(view, team)
+    pane = child!(panel, "aqua-panel-pane")
+    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+
+    :ok =
+      Sanctum.SharedThreads.remove(Arca.Test.SuiteBoot.instance(), other.user_id, team.id,
+        user_id: user.user_id
+      )
+
+    wait_until(
+      fn -> render(panel) =~ "You are no longer in that thread." end,
+      5_000,
+      "the thread the person was taken out of said"
+    )
+
+    wait_until(
+      fn -> not has_element?(pane, ~s(input[phx-click="toggle_read_room"])) end,
+      5_000,
+      "the pane beside no chat"
+    )
+
+    Cyfr.Test.ScriptedWorker.script([model_reply("Hello.")])
+    pane |> form("form", %{"message" => "hello"}) |> render_submit()
+
+    settled_today!(me)
+    [request] = model_requests()
+    text = request_text(request)
+    assert text =~ "hello"
+    refute text =~ "ship friday"
+    refute text =~ "Read from a shared thread"
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "beside an External thread the box starts ticked, and a send with it unticked reads nothing of the chat",
        %{conn: conn, me: me, team: team} do
     view = desktop!(conn)

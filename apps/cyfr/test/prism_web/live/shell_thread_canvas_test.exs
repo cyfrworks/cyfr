@@ -1357,6 +1357,27 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == "daily"
       refute open.id in subjects(view)
     end
+
+    test "an archived thread shown, which the shell holds beside its list, deleted, leaves the " <>
+           "shell: today's canvas is shown and the address follows it",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [shelved] = workspaces!(athanor.id, ["Shelved"], 1, archived: true)
+
+      today =
+        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), "daily")
+
+      view = shell!(conn)
+      show!(view, shelved.id)
+      assert shown(view) == shelved.id
+      refute shelved.id in listed(view)
+
+      {:ok, _} = Aqua.Tape.delete_thread(person, shelved.id)
+
+      assert_push_event(view, "navigate", %{to: ^today, replace: true}, 5_000)
+      assert shown(view) == "daily"
+      refute shelved.id in subjects(view)
+    end
   end
 
   describe "a thread Aqua's turn shows" do
