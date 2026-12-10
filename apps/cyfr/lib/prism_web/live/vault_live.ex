@@ -356,7 +356,7 @@ defmodule PrismWeb.VaultLive do
            socket
            |> fetch_entries()
            |> assign(:rotating, nil)
-           |> put_flash(:info, "Material rotated — no re-consent needed.")}
+           |> put_flash(:info, "Material rotated.")}
 
         {:asked, socket} ->
           {:noreply, socket}
@@ -1549,7 +1549,7 @@ defmodule PrismWeb.VaultLive do
             ></textarea>
           </div>
           <p class="text-xs text-gray-500">
-            Rotation replaces material only — bindings and consents are untouched.
+            Rotation replaces material only — what uses this entry goes on using it.
           </p>
           <.button type="submit">Rotate material</.button>
         </form>

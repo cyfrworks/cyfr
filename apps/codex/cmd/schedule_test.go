@@ -63,8 +63,8 @@ func TestScheduleMissedRunsFlags_UnsetSendsNothing(t *testing.T) {
 	}
 }
 
-// What a schedule runs and the profile it fires under are a person's to
-// bind, on the Schedules page: update offers no flag for either, and keeps
+// What a schedule runs is a person's to set, on the Schedules page: update
+// offers no flag for it, nor the profile a schedule no longer has, and keeps
 // the ones a key may use.
 func TestScheduleUpdate_NoRepointFlags(t *testing.T) {
 	for _, name := range []string{"ref", "profile"} {

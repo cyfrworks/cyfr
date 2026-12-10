@@ -97,7 +97,7 @@ defmodule Cyfr.ReagentCatalogCallsTest do
       assert {:error, "guest_error",
               %{
                 "type" => "dispatch_error",
-                "message" => "Denied by chain authority: tool not granted on this node's consent"
+                "message" => "Denied by chain authority: the tool is not among this node's tools"
               }} =
                call!(ctx, authority(tools: ["storage.read"]), "entry", "search", %{
                  "query" => "test"

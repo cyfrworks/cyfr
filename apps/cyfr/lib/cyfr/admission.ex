@@ -119,7 +119,7 @@ defmodule Cyfr.Admission do
                      "the console's LiveView socket dispatches, enters through the " <>
                      "gate's external heads, but at the entries that admit for " <>
                      "themselves and record their own decisions: a webhook's delivery, " <>
-                     "admitted under its row and run as its bound profile's root; a " <>
+                     "admitted under its row and run as a root of the reagent it targets; a " <>
                      "frame's stream connection, which admits each subscription under the " <>
                      "frame credential it carries before the gate's stream entry opens it; an " <>
                      "execution's event stream, read under the caller's own standing; " <>

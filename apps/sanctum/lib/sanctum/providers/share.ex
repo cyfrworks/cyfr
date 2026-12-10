@@ -164,8 +164,8 @@ defmodule Sanctum.Providers.Share do
         Operation.new(
           "share",
           "revoke",
-          "Revoke a share: the next request through it is refused, and every grant that " <>
-            "binds it must be given again",
+          "Revoke a share: the next request through it is refused, and a reagent that used " <>
+            "it asks again at its next use",
           [share_id],
           [kind: :destructive, reduces_authority: true] ++ owner
         ),

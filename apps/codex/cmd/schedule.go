@@ -70,7 +70,7 @@ var scheduleUpdateCmd = &cobra.Command{
 	Use:   "update <id|name>",
 	Short: "Update a cron schedule",
 	Long: "Update one or more fields of an existing schedule: its name, time, the call each fire runs and missed-run policy. Only explicitly set flags are sent. " +
-		"What a schedule runs and the profile it fires under change on CYFR's Schedules page, where a person binds them; no API key can.",
+		"What a schedule runs changes on CYFR's Schedules page, where a person sets it; no API key can.",
 	Example: `  cyfr schedule update my-schedule --cron "0 */2 * * *"
   cyfr schedule update my-schedule --name new-name
   cyfr schedule update my-schedule --input '{"function":"api#fetch","args":{"url":"https://example.com"}}'

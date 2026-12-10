@@ -720,9 +720,6 @@ defmodule Cyfr.Test.ScriptedWorker do
             {:shutdown, :attempt_open}
         end
 
-      %{"error" => "setup_required"} ->
-        :normal
-
       _refused ->
         {:shutdown, :attempt_open}
     end

@@ -145,9 +145,9 @@ defmodule Emissary.MCP.Router do
          "supportedVersions" => Protocol.supported(),
          "capabilities" => @server_capabilities,
          "instructions" =>
-           "CYFR runs reagents, small programs each in a sealed sandbox. A run stands on the " <>
-             "grant its person gave the reagent it starts from, and every reagent it calls is " <>
-             "held to that grant. Call tools/list for the catalogue; `execution.run` calls a " <>
+           "CYFR runs reagents, small programs each in a sealed sandbox. A run reaches what " <>
+             "the manifest of the reagent it starts from declares, and asks its person at each " <>
+             "guarded call. Call tools/list for the catalogue; `execution.run` calls a " <>
              "reagent's function, `entry.search` and `entry.inspect` describe what is installed."
        },
        @discover_ttl_ms,
