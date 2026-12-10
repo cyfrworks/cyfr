@@ -1576,6 +1576,56 @@ defmodule Aqua.RunnerTest do
     :ok
   end
 
+  # An archive of the athanor ends its runner, and the runner cuts its
+  # turns first, as a person's stop does: a turn running or paused ends
+  # cancelled, and every run that names it ends with it.
+  describe "the athanor archived" do
+    test "a running turn ends cancelled, its runs ended", %{ctx: ctx, thread: thread} do
+      script!([{:hold, self()}, reply("never read")])
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua hold on")
+      assert_receive {:scripted_probe, _model, _}, 60_000
+      assert [_ | _] = open_runs(id)
+
+      archived!(ctx, thread)
+
+      assert %{status: "cancelled"} = Arca.Repo.get(Arca.Schemas.Turn, id)
+      assert [] = open_runs(id)
+    end
+
+    test "a paused turn ends cancelled, its runs ended", %{ctx: ctx, thread: thread} do
+      script_http!([fetch("c1"), {:crash, :before_response}])
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua fetch it")
+      assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id}}, 60_000
+      assert %{status: "paused"} = Arca.Repo.get(Arca.Schemas.Turn, id)
+      assert [_ | _] = runs_named(id)
+
+      archived!(ctx, thread)
+
+      assert %{status: "cancelled"} = Arca.Repo.get(Arca.Schemas.Turn, id)
+      assert [] = open_runs(id)
+    end
+  end
+
+  # The athanor archived as a person's denial archives it, and the runner
+  # of `thread` gone once it heard so.
+  defp archived!(ctx, thread) do
+    runner = Runner.whereis(Instances.a(), thread.id)
+    assert is_pid(runner)
+    watched = Process.monitor(runner)
+    Sanctum.TestContext.archive!(ctx.athanor_id)
+    assert_receive {:DOWN, ^watched, :process, ^runner, _reason}, 30_000
+  end
+
+  # The runs that name the turn, and those of them still open.
+  defp runs_named(turn_id) do
+    Arca.Repo.all(
+      from(e in Arca.Schemas.Execution, where: e.turn_id == ^turn_id, select: e.status)
+    )
+  end
+
+  defp open_runs(turn_id),
+    do: Enum.filter(runs_named(turn_id), &(&1 in Prima.ExecutionState.open_statuses()))
+
   describe "an existing runner loses control-plane ownership" do
     for loss <- [:lost, :expired], event <- [:result, :down] do
       @tag :ownership_loss

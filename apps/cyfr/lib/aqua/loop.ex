@@ -566,8 +566,8 @@ defmodule Aqua.Loop do
         result =
           case Prima.TurnStep.unresolved(step) do
             :uncertain -> Tape.mark_uncertain(guest, turn, step, reason)
-            :unknown -> Tape.close_step(guest, turn, step, "uncertain", %{error: reason})
-            _ -> Tape.close_step(guest, turn, step, "error", %{error: reason})
+            :unknown -> Tape.close_aborted_step(guest, turn, step, "uncertain", %{error: reason})
+            _ -> Tape.close_aborted_step(guest, turn, step, "error", %{error: reason})
           end
 
         case result do
