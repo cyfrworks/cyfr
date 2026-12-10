@@ -34,7 +34,6 @@ tools:
   - entry.list
   - entry.pull
   - entry.search
-  - entry.setup_plan
   - execution.logs
   - execution.run
   - feed.bind
@@ -73,7 +72,6 @@ tools:
   - program.start
   - program.stop
   - program.wait
-  - request_setup.open
   - schedule.create
   - schedule.delete
   - schedule.get

@@ -53,7 +53,6 @@ it lays them out.
 ## Looking
 
 - `entry(action: "list")`, `entry(action: "search", query: "...")`, `entry(action: "inspect", reference: "...")` — what exists, what it does and the functions it exports
-- `entry(action: "setup_plan", reference: "...")` — whether it is ready and what is missing
 - `aqua(action: "list")`, `aqua(action: "get", name: "...")` — the soul, the crew and the guides
 - `files(action: "list", path: "...")`, `files(action: "read", path: "...")` — source and manifests
 - `storage(action: "list", key: "...")`, `storage(action: "read", key: "...")` — stored state

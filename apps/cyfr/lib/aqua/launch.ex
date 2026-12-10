@@ -40,6 +40,13 @@ defmodule Aqua.Launch do
   and the reagent's credential line uses it when the person's answer
   allows it, else asks.
 
+  A page in Aqua's browser launches as the tincture its manifest
+  declares, the version its page put (`Aqua.PageCalls`): the person's
+  context carries that tincture as the frame CYFR's own code makes the
+  call for (`Sanctum.Context`'s `frame_ref`), so the run's caller is the
+  tincture, never Aqua (`Opus.Record`), and the person's answers for
+  that tincture are the ones its lines meet.
+
   The launch's stamp rides the one call on the person's context
   (`Sanctum.Context`'s `launch`): the root is admitted under the step's
   pre-minted id, seeded with the turn's read threads as its row holds them
@@ -108,9 +115,23 @@ defmodule Aqua.Launch do
          :ok <- decided_on(recorded, handed),
          {:ok, person, turn} <- person(ctx, step),
          {:ok, args} <- launch_args(proposal(action, args)) do
-      {:ok, launching(person, step, turn), args}
+      {:ok, person |> for_page(recorded) |> launching(step, turn), args}
     end
   end
+
+  # A tincture's page calls as that tincture, at the version it put.
+  defp for_page(person, %{tincture: reference}) when is_binary(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %{kind: "t", namespace: publisher, name: name, version: version}}
+      when is_binary(version) ->
+        %{person | frame_ref: %{publisher: publisher, name: name, version: version}}
+
+      _not_a_pinned_tincture ->
+        person
+    end
+  end
+
+  defp for_page(person, _recorded), do: person
 
   defp launch(launcher, args) do
     case Aqua.Ops.call_tool("execution", launcher, args) do
@@ -131,10 +152,17 @@ defmodule Aqua.Launch do
        })
        when action in @launch_actions and is_binary(message_id) do
     with {:ok, row} <- Tape.message(ctx, message_id) do
-      case Arca.ThreadStorage.payload(row)["arguments"] do
-        %{} = args -> {:ok, %{action: action, args: args}}
-        _none -> {:ok, %{action: action, args: %{}}}
-      end
+      payload = Arca.ThreadStorage.payload(row)
+
+      args =
+        case payload["arguments"] do
+          %{} = args -> args
+          _none -> %{}
+        end
+
+      # A page's call names the tincture whose page made it.
+      tincture = if row.kind == "page_call", do: payload["tincture"]
+      {:ok, %{action: action, args: args, tincture: tincture}}
     end
   end
 

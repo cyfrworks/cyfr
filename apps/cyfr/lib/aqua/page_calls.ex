@@ -35,6 +35,15 @@ defmodule Aqua.PageCalls do
   no model's request or compaction carries. Its result row is the wire's
   answer (`answer/3`).
 
+  A tincture's page launches as the tincture its manifest declares: the
+  run's caller is that tincture, never Aqua (`Aqua.Launch`), so its
+  person's answers for the tincture are the ones that count. An invoke's
+  run is named here, as it is heard (`execution_id`, which its step
+  dispatches under), and an invoke that carries the page's event token
+  (`ev`, `Prima.TinctureWire.event_token?/1`) has each event of that run
+  handed to the page before its answer (`Opus.Browser.event/6`), by the
+  runner that answers it.
+
   ## Who holds a call
 
   This process holds it from the moment it is heard until its runner has
@@ -192,12 +201,14 @@ defmodule Aqua.PageCalls do
 
   # The call a model would make for it: a reagent's function run, or the
   # action.
-  defp call_of(call, :invoke, %{ref: ref, function: function, args: args}, browser) do
-    named(call, browser, "execution.run", %{
+  defp call_of(call, :invoke, %{ref: ref, function: function, args: args} = request, browser) do
+    call
+    |> named(browser, "execution.run", %{
       "reference" => ref,
       "function" => function,
       "args" => args
     })
+    |> Map.merge(%{execution_id: Prima.UUID7.execution_id(), ev: request[:ev]})
   end
 
   defp call_of(call, :action, %{operation: operation, args: args}, browser),
@@ -210,6 +221,7 @@ defmodule Aqua.PageCalls do
       arguments: arguments,
       user_id: call.user_id,
       put_turn_id: call.put.turn_id,
+      tincture: Map.get(call.put, :tincture),
       browser: browser
     }
   end
@@ -234,8 +246,9 @@ defmodule Aqua.PageCalls do
   @doc """
   The row a page's call is carried in: its request, its name and
   arguments as a model's call names them, what they bind to, the
-  browser's person, whom its answer goes back to, and the turn that put
-  the page.
+  browser's person, whom its answer goes back to, the turn that put the
+  page, the tincture whose page it is (nil for a plain page) and the run
+  an invoke is named for.
   """
   @spec row(map()) :: map()
   def row(%{request: request, name: name, arguments: arguments, user_id: user_id} = call) do
@@ -249,7 +262,9 @@ defmodule Aqua.PageCalls do
       "action" => recorded.action,
       "kind" => recorded.kind,
       "user_id" => user_id,
-      "put_turn" => call[:put_turn_id]
+      "put_turn" => call[:put_turn_id],
+      "tincture" => call[:tincture],
+      "execution_id" => call[:execution_id]
     }
   end
 
@@ -269,7 +284,9 @@ defmodule Aqua.PageCalls do
       tool: recorded.tool,
       action: recorded.action,
       recovery: recorded.recovery,
-      child_execution_id: recorded.child_execution_id,
+      # An invoke's run is the one named as it was heard, whose events
+      # its runner hands the page.
+      child_execution_id: payload["execution_id"] || recorded.child_execution_id,
       idempotency_key: "page_call:#{turn_id}:#{request}"
     }
 
@@ -327,8 +344,7 @@ defmodule Aqua.PageCalls do
     do: Sanctum.Refusals.classify(reason)
 
   # A launch that did not run (`Aqua.Loop`'s close of one) answers its own
-  # refusal: a reagent not granted is `consent_required`, as the
-  # endpoint answers a frame's call of one.
+  # refusal, as the endpoint answers a frame's call of one.
   defp refusal(_outcome, {:error, {:launch, reason}}, _text),
     do: Sanctum.Refusals.classify(reason)
 
