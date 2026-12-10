@@ -343,7 +343,11 @@ defmodule Aqua.SeatTest do
                )
 
     refute opening =~ "## Crew member"
-    refute params["system"] =~ "folder"
+    # CYFR tells a model's brain nothing of a folder; the scroll index is the
+    # athanor's scrolls' own descriptions.
+    refute String.replace(params["system"], ~r/## Scrolls\n.*?(?=\n\n---\n\n|\z)/s, "") =~
+             "folder"
+
     refute params["system"] =~ "say hello to the fern"
     assert context =~ "\n\n---\n\n## Scrolls\n\n"
 

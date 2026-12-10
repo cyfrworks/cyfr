@@ -13,6 +13,8 @@ defmodule Sanctum.SharedThreadsTest do
 
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Sanctum.SharedThreads
   alias Sanctum.Tenancy.Users
   alias Sanctum.Test.Settings
@@ -81,13 +83,67 @@ defmodule Sanctum.SharedThreadsTest do
     do: for(%{status: "active", user_id: id} <- people!(by, thread), do: id)
 
   defp status!(thread_id) do
-    {:ok, %{status: status}} = Arca.SharedThreads.get(Prima.Actor.system(instance()), thread_id)
-    status
+    {:ok, %{archived_at: archived_at}} =
+      Arca.SharedThreads.get(Prima.Actor.system(instance()), thread_id)
+
+    if archived_at, do: "archived", else: "active"
   end
 
   defp stored(thread_id) do
     {:ok, paths} = Arca.list_recursive(Prima.Actor.system(instance()), ["shared", thread_id])
     paths
+  end
+
+  # A person's own threads, their athanor's: a day and a workspace opened
+  # from it, each with a line of theirs. Answers each thread's id with its
+  # line's.
+  defp own_threads!(user_id) do
+    actor = %{
+      Prima.Actor.in_athanor(instance(), Sanctum.Test.People.athanor!(user_id).id)
+      | user_id: user_id,
+        authenticated: true
+    }
+
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Own work",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: user_id,
+          content: "own work",
+          payload: %{}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: "Own work", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: user_id,
+        origin: :interactive
+      })
+
+    for thread <- [daily, workspace] do
+      {:ok, line} =
+        Arca.ThreadStorage.append(actor, thread.id, %{
+          author: user_id,
+          sent_by: "person",
+          content: "OWN-LINE"
+        })
+
+      {thread.id, line.id}
+    end
+  end
+
+  # What the store holds of a thread: its row, its messages, its people
+  # and its shared files.
+  defp held(thread_id) do
+    {Arca.Repo.get(Arca.Schemas.Thread, thread_id),
+     Arca.Repo.all(
+       from(m in Arca.Schemas.Message, where: m.thread_id == ^thread_id, order_by: m.seq)
+     ),
+     Arca.Repo.all(from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread_id)),
+     stored(thread_id)}
   end
 
   # The people the next announcement of `kind` for the thread names.
@@ -296,6 +352,44 @@ defmodule Sanctum.SharedThreadsTest do
       assert Enum.sort(Enum.map(bobs, & &1.id)) == Enum.sort([plans.id, pair.id])
       assert %{with: %{user_id: ^alice}} = Enum.find(bobs, &(&1.id == pair.id))
     end
+
+    test "an athanor's daily and workspace thread, the caller's own or another person's, answer every operation as a missing thread and take nothing",
+         %{alice: alice, bob: bob, carol: carol} do
+      owned = own_threads!(alice) ++ own_threads!(bob)
+      before = for {id, _line} <- owned, do: held(id)
+      alice_athanor = Sanctum.Test.People.athanor!(alice).id
+      file = [%{filename: "x.txt", media_type: "text/plain", bytes: "x"}]
+      invited = identifier()
+
+      for {id, line} <- owned do
+        missing = {:error, {:not_found, "Thread", id}}
+
+        assert SharedThreads.get(instance(), alice, id) == missing
+        assert SharedThreads.people(instance(), alice, id) == missing
+        assert SharedThreads.messages(instance(), alice, id) == missing
+        assert SharedThreads.tail(instance(), alice, id, 10) == missing
+        assert SharedThreads.attachment(instance(), alice, id, line, "0-x.txt") == missing
+        assert SharedThreads.rename(instance(), alice, id, "Mine") == missing
+        assert SharedThreads.archive(instance(), alice, id) == missing
+        assert SharedThreads.unarchive(instance(), alice, id) == missing
+        assert SharedThreads.leave(instance(), alice, id) == missing
+        assert SharedThreads.add(instance(), alice, id, user_id: carol) == missing
+        assert SharedThreads.add(instance(), alice, id, identifier: invited) == missing
+        assert SharedThreads.remove(instance(), alice, id, user_id: bob) == missing
+        assert SharedThreads.remove(instance(), alice, id, user_id: alice) == missing
+        assert SharedThreads.withdraw(instance(), alice, id, invited) == missing
+        assert SharedThreads.post(instance(), alice, id, "words", file) == missing
+        assert SharedThreads.mark_read(instance(), alice, id) == missing
+
+        assert SharedThreads.seat_invited(instance(), id, carol, alice, fn -> :ok end) ==
+                 {:error, :not_found}
+
+        assert SharedThreads.listings(instance(), id, [alice]) ==
+                 [{alice, alice_athanor, :removed}]
+      end
+
+      assert for({id, _line} <- owned, do: held(id)) == before
+    end
   end
 
   describe "listed/2 and listings/3" do
@@ -398,8 +492,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert :ok = SharedThreads.mark_read(instance(), alice, thread.id)
       assert unread.() == [0, 1]
 
-      assert {:ok, %{read_seq: 3}} =
-               Arca.SharedThreadMembers.find(Prima.Actor.system(instance()), thread.id, alice)
+      assert {:ok, %{read_seq: 3}} = SharedThreads.tail(instance(), alice, thread.id, 1)
     end
 
     test "a person not seated marks nothing, and hears the thread missing",
@@ -675,7 +768,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert said.attachments == []
 
       assert {:ok, %{author: ^alice, payload: payload}} =
-               Arca.SharedMessages.get(Prima.Actor.system(instance()), thread.id, said.id)
+               Arca.SharedMessages.get(Prima.Actor.system(instance()), thread.id, alice, said.id)
 
       assert payload == %{"aloud_from" => from, "shared_agent" => true}
 
@@ -683,14 +776,19 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, posted} = SharedThreads.post(instance(), alice, thread.id, "plain", [file])
 
       assert {:ok, %{payload: payload}} =
-               Arca.SharedMessages.get(Prima.Actor.system(instance()), thread.id, posted.id)
+               Arca.SharedMessages.get(
+                 Prima.Actor.system(instance()),
+                 thread.id,
+                 alice,
+                 posted.id
+               )
 
       assert Map.keys(payload) == ["attachments"]
 
       assert {:ok, words} = SharedThreads.post(instance(), alice, thread.id, "words")
 
       assert {:ok, %{payload: payload}} =
-               Arca.SharedMessages.get(Prima.Actor.system(instance()), thread.id, words.id)
+               Arca.SharedMessages.get(Prima.Actor.system(instance()), thread.id, alice, words.id)
 
       assert payload == %{}
     end
@@ -753,6 +851,25 @@ defmodule Sanctum.SharedThreadsTest do
                SharedThreads.post(instance(), alice, thread.id, "many", many)
 
       assert length(refs) == 11
+    end
+
+    test "a line over 32 KiB is refused before its files are stored, and one of 32 KiB lands",
+         %{alice: alice} do
+      thread = thread!(alice)
+      assert SharedThreads.max_line_bytes() == 32 * 1024
+      over = String.duplicate("a", 32 * 1024 + 1)
+      file = %{filename: "with.txt", media_type: "text/plain", bytes: "with"}
+
+      for files <- [[], [file]] do
+        assert {:error, {:invalid_argument, "A message is at most 32 KiB"}} =
+                 SharedThreads.post(instance(), alice, thread.id, over, files)
+      end
+
+      assert {%{last_message_at: nil}, [], [_seat], []} = held(thread.id)
+
+      at = String.duplicate("a", 32 * 1024)
+      assert {:ok, %{seq: 1, content: ^at}} = SharedThreads.post(instance(), alice, thread.id, at)
+      assert {:ok, [%{content: ^at}]} = SharedThreads.messages(instance(), alice, thread.id)
     end
 
     test "a post to an archived thread is refused and leaves no file", %{alice: alice} do
@@ -861,8 +978,10 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
   outside any transaction; the case changes the thread meanwhile, and the
   write that follows answers what the store reads under its lock, in its
   own transaction: a person removed meanwhile changes nothing, and a pair
-  is made only while its two still share a thread. Also: a message's file
-  is found by its message, however many came before it.
+  is made only while its two still share a thread. A read reads through
+  the reader's seat in the statement it reads with, so a person removed
+  meanwhile is shown nothing posted after it. Also: a message's file is
+  found by its message, however many came before it.
   """
 
   use ExUnit.Case, async: false
@@ -947,6 +1066,73 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
     assert id == thread.id
   end
 
+  test "a member removed between the seat's read and the read is shown nothing posted after it",
+       %{alice: alice, bob: bob, carol: carol, thread: thread} do
+    file = %{filename: "early.txt", media_type: "text/plain", bytes: "early"}
+    {:ok, early} = SharedThreads.post(instance(), alice, thread.id, "EARLY", [file])
+    [%{"stored_name" => early_file}] = early.attachments
+
+    # Each read starts while bob sits there; meanwhile he is removed and
+    # carol posts a line with a file under the id `late`.
+    read = fn act ->
+      late = Prima.UUID7.generate_id("shm")
+      {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, user_id: bob)
+      posted = fn -> late!(thread.id, carol, late) end
+      {removed_meanwhile(fn -> act.(late) end, alice, thread, bob, posted), late}
+    end
+
+    assert {{:ok, []}, late} =
+             read.(fn _ -> SharedThreads.messages(instance(), bob, thread.id) end)
+
+    assert {:ok, lines} = SharedThreads.messages(instance(), carol, thread.id)
+    assert late in Enum.map(lines, & &1.id)
+
+    assert {{:ok, []}, _} = read.(fn _ -> SharedThreads.people(instance(), bob, thread.id) end)
+
+    assert {{:error, {:not_found, "Attachment", "0-late.txt"}}, late} =
+             read.(&SharedThreads.attachment(instance(), bob, thread.id, &1, "0-late.txt"))
+
+    assert {:ok, %{bytes: "late"}} =
+             SharedThreads.attachment(instance(), carol, thread.id, late, "0-late.txt")
+
+    assert {{:error, {:not_found, "Attachment", ^early_file}}, _} =
+             read.(fn _ ->
+               SharedThreads.attachment(instance(), bob, thread.id, early.id, early_file)
+             end)
+
+    assert {{:error, {:not_found, "Thread", _}}, _} =
+             read.(fn _ -> SharedThreads.mark_read(instance(), bob, thread.id) end)
+
+    # One statement: its pause follows its only read, so it answers the
+    # thread as it stood before the removal.
+    assert {{:ok, %{messages: tail}}, late} =
+             read.(fn _ -> SharedThreads.tail(instance(), bob, thread.id, 50) end)
+
+    assert "EARLY" in Enum.map(tail, & &1.content)
+    refute late in Enum.map(tail, & &1.id)
+  end
+
+  test "listed, paused after its one read, shows neither a newcomer nor a later count",
+       %{alice: alice, bob: bob, thread: thread} do
+    dave = person!("dave-#{System.unique_integer([:positive])}")
+    {:ok, _} = SharedThreads.post(instance(), alice, thread.id, "one")
+    {:ok, [before]} = SharedThreads.listed(instance(), bob)
+    assert before.unread == 1
+
+    meanwhile = fn ->
+      {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, user_id: dave)
+      {:ok, _} = SharedThreads.post(instance(), alice, thread.id, "two")
+    end
+
+    listing = fn -> SharedThreads.listed(instance(), bob) end
+    assert {:ok, [^before]} = removed_meanwhile(listing, alice, thread, bob, meanwhile)
+
+    newcomer = Sanctum.Tenancy.Users.public_name(instance(), dave)
+    refute newcomer in before.people
+    assert {:ok, [%{people: people}]} = SharedThreads.listed(instance(), alice)
+    assert newcomer in people
+  end
+
   test "a file on the 501st message is read back by its message", %{alice: alice, thread: thread} do
     for _ <- 1..500, do: {:ok, _} = SharedThreads.post(instance(), alice, thread.id, "words")
     file = %{filename: "proof.txt", media_type: "text/plain", bytes: "proof"}
@@ -965,11 +1151,35 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
              )
   end
 
-  # `act` runs in a task that pauses right after its first read of the
-  # thread's people; `by` removes `member` meanwhile; then `act` goes on
-  # and its answer is returned. The task shares the case's sandboxed
-  # connection, so the removal runs between its statements.
-  defp removed_meanwhile(act, by, thread, member) do
+  # A line with one file, stored as `post/6` stores them, the file first
+  # under the message's id, which the case drew so that a read started
+  # before the line lands can name it.
+  defp late!(thread_id, author, id) do
+    server = Prima.Actor.system(instance())
+    :ok = Arca.put_if_none_match(server, ["shared", thread_id, id, "0-late.txt"], "late")
+
+    ref = %{
+      "filename" => "late.txt",
+      "stored_name" => "0-late.txt",
+      "media_type" => "text/plain",
+      "size" => 4
+    }
+
+    {:ok, _line} =
+      Arca.SharedMessages.append(server, thread_id, %{
+        id: id,
+        author: author,
+        content: "LATE",
+        payload: %{"attachments" => [ref]}
+      })
+  end
+
+  # `act` runs in a task that pauses right after its first read naming
+  # the thread's people; `by` removes `member` meanwhile, then `meanwhile`
+  # runs; then `act` goes on and its answer is returned. The task shares
+  # the case's sandboxed connection, so the removal runs between its
+  # statements.
+  defp removed_meanwhile(act, by, thread, member, meanwhile \\ fn -> :ok end) do
     test = self()
 
     task =
@@ -981,6 +1191,7 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
     assert_receive {:paused, actor}, 5_000
 
     assert :ok = SharedThreads.remove(instance(), by, thread.id, user_id: member)
+    meanwhile.()
 
     send(actor, :continue)
     Task.await(task, 10_000)
@@ -990,7 +1201,7 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
   def pause(_event, _measurements, %{query: query}, _config) do
     with test when is_pid(test) <- Process.get(@pause),
          true <- String.starts_with?(query, "SELECT"),
-         true <- String.contains?(query, ~s("shared_thread_members")) do
+         true <- String.contains?(query, ~s("thread_members")) do
       Process.delete(@pause)
       send(test, {:paused, self()})
 

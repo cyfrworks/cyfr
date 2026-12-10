@@ -457,7 +457,9 @@ defmodule Sanctum.Invitations do
           :ok | {:error, :invitation_invalid | :unavailable}
   def issuer_seated(instance, %{issued_by: issuer, thread_id: thread_id} = invitation)
       when is_binary(thread_id) do
-    with {:ok, _user} <- issuer(instance, invitation), do: seated(instance, issuer, thread_id)
+    with {:ok, _user} <- issuer(instance, invitation),
+         {:ok, _thread} <- seated(instance, issuer, thread_id),
+         do: :ok
   end
 
   # A private invitation's installation, on the redeemer's device list in
@@ -695,20 +697,18 @@ defmodule Sanctum.Invitations do
   end
 
   defp named_place(instance, %{thread_id: thread_id, issued_by: issuer}) do
-    with :ok <- seated(instance, issuer, thread_id) do
-      case SharedThreads.title_of(instance, thread_id) do
-        {:ok, title} -> {:ok, title}
-        {:error, :not_found} -> invalid()
-        {:error, :unavailable} -> {:error, :unavailable}
-      end
-    end
+    with {:ok, thread} <- seated(instance, issuer, thread_id), do: {:ok, thread.title}
   end
 
-  defp seated(instance, user_id, thread_id) do
-    case SharedThreads.active_seat?(instance, user_id, thread_id) do
-      {:ok, true} -> :ok
-      {:ok, false} -> invalid()
-      {:error, :unavailable} -> {:error, :unavailable}
+  # The open thread the invitation names, read through its issuer's
+  # active seat in one statement, before anyone else sits there: the one
+  # thread and the one issuer it names (`Sanctum.SharedThreads.get/3`).
+  defp seated(instance, issuer, thread_id) do
+    case SharedThreads.get(instance, issuer, thread_id) do
+      {:ok, %{status: "active"} = thread} -> {:ok, thread}
+      {:ok, _closed} -> invalid()
+      {:error, {:not_found, _kind, _id}} -> invalid()
+      {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 

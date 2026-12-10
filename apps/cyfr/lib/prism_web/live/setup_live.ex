@@ -6,7 +6,8 @@ defmodule PrismWeb.SetupLive do
   `/setup`: the page the setup link opens (`<CYFR address>/setup#<token>`,
   which `cyfr up` prints and the CYFR app opens on macOS and Windows). Its
   holder, with a new account or an existing one, becomes the CYFR's
-  administrator, once: the first such opening sets the CYFR up.
+  administrator, once: the first such opening sets the CYFR up. It never
+  touches the machine.
 
   It is sessionless. The token travels in the address's fragment, which
   no server log records; the page's script hands it over

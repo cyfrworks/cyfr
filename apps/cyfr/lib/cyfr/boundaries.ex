@@ -382,9 +382,9 @@ defmodule Cyfr.Boundaries do
       into: "Sanctum",
       allow: ~w(
         Sanctum Sanctum.Annotations Sanctum.Catalog Sanctum.Consent Sanctum.Context
-        Sanctum.Decisions Sanctum.ExecutionStanding Sanctum.Gate Sanctum.Provisioning
-        Sanctum.Proxy Sanctum.Refusals Sanctum.RunningTasks Sanctum.SharedThreads
-        Sanctum.Tenancy Sanctum.VirtualTools
+        Sanctum.Decisions Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate
+        Sanctum.Provisioning Sanctum.Proxy Sanctum.Refusals Sanctum.RunningTasks
+        Sanctum.SharedThreads Sanctum.Tenancy Sanctum.VirtualTools
       ),
       reason:
         "`Sanctum.Provisioning` is `Aqua.AgentConfig`'s in-process agent read " <>
@@ -406,7 +406,10 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Annotations` an action's declared kind and recovery. " <>
           "`Sanctum.RunningTasks` cancels and releases a call a turn runs, and wakes " <>
           "a call that waits when a post arrives (`wake/1`), and " <>
-          "`Sanctum.Refusals` renders a refusal's one sentence. `Sanctum.VirtualTools` " <>
+          "`Sanctum.Refusals` renders a refusal's one sentence. `Sanctum.Egress` is the " <>
+          "control plane's pinned transport, which fetches the archive of a pack an Aqua " <>
+          "offered when the person opens its sheet (`Aqua.Files.Packs.fetch/2`): Aqua's " <>
+          "one call of it. `Sanctum.VirtualTools` " <>
           "declares the assistant's virtual tools, which its hands, kinds and policy read. " <>
           "`Sanctum.SharedThreads` is the one place the person's own assistant meets a " <>
           "shared thread, under the person's own seat: the excerpt a turn reads of the " <>
@@ -2204,6 +2207,7 @@ defmodule Cyfr.Boundaries do
       listed: 2,
       listings: 3,
       mark_read: 3,
+      max_line_bytes: 0,
       people_in_threads_with: 2,
       post: 6,
       tail: 4

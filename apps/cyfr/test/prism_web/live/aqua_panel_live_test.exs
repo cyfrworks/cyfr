@@ -460,6 +460,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Arca.SharedMessages.get(
         Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
         team.id,
+        user.user_id,
         copy.id
       )
 

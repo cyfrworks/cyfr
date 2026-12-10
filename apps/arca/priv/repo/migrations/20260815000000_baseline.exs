@@ -31,9 +31,11 @@ defmodule Arca.Repo.Migrations.Baseline do
   it, the cached heads of other people's logs and the pre-authentication
   rate windows are not an athanor's either (`people/0`), and neither is a
   command line's pending sign-in (`identity/0`), which no one owns until
-  the session its approval mints. A shared thread, its people and its
-  messages are no athanor's (`shared_threads/0`): a place several people
-  talk in, which none of their athanors holds.
+  the session its approval mints. A shared thread is a row of the one
+  store every thread uses, `threads`, with no athanor, its messages rows
+  of `messages` with none, and its people `thread_members`
+  (`thread_members/0`): a place several people talk in, which none of
+  their athanors holds.
 
   This file is the schema's single source: a change edits it, and
   `Arca.SchemaFingerprint` refuses a database built from a different
@@ -70,7 +72,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     outbox()
     threads()
     turns()
-    shared_threads()
+    thread_members()
     memory_record()
     record_fingerprint()
   end
@@ -2495,20 +2497,33 @@ defmodule Arca.Repo.Migrations.Baseline do
   # Threads
   # ==========================================================================
 
-  # A thread belongs to the athanor, and so to its person.
+  # A thread belongs to the athanor, and so to its person, except a
+  # shared thread or a pair, which belongs to no athanor and is reached
+  # through its people's seats (`thread_members/0`).
   # Rows are the shared, durable record — no browser session owns a turn.
   defp threads do
     # `Arca.Schemas.Thread.kinds/0`.
-    thread_kind = known("threads_kind_known", "kind", ~w(daily workspace crew))
+    thread_kind = known("threads_kind_known", "kind", ~w(daily workspace crew shared pair))
 
     # Each kind holds its own fields and no other's: a day names its date,
     # a workspace thread its state, the post that asked for it, the canvas
     # it names and its tags, a crew member's thread the room it works under
-    # and its retirement, and only a daily or a workspace thread is archived.
+    # and its retirement, and a crew thread is never archived. A shared
+    # thread or a pair has no athanor and every other kind one; a pair
+    # names its two people in `pair_of` and has no title, a shared thread a
+    # title; and neither holds a turn, an agent, a brain, an arrangement
+    # or a read mark, since its people's marks are their seats'.
     thread_whole = %{
       name: "threads_kind_whole",
       expr:
-        "(kind = 'daily') = (day IS NOT NULL) AND " <>
+        "(kind IN ('shared', 'pair')) = (athanor_id IS NULL) AND " <>
+          "(kind = 'pair') = (title IS NULL) AND " <>
+          "(kind = 'pair') = (pair_of IS NOT NULL) AND " <>
+          "(kind NOT IN ('shared', 'pair') OR (active_turn_id IS NULL AND " <>
+          "agent IS NULL AND brain_session IS NULL AND brain_progress IS NULL AND " <>
+          "arrangement IS NULL AND turn_seq = 0 AND brain_generation = 0 AND " <>
+          "read_seq = 0)) AND " <>
+          "(kind = 'daily') = (day IS NOT NULL) AND " <>
           "(kind = 'workspace') = (workspace_state IS NOT NULL) AND " <>
           "(kind = 'workspace' OR opened_from IS NULL) AND " <>
           "(kind = 'workspace' OR workspace_outcome IS NULL) AND " <>
@@ -2545,11 +2560,16 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create table(:threads, primary_key: false) do
       add :id, :string, primary_key: true, null: false
-      add :athanor_id, :string, null: false
+      # Null exactly for a shared thread and a pair, which no athanor holds.
+      add :athanor_id, :string
       # `daily` is the person's thread of one day, `workspace` one Aqua
-      # opens for a piece of work, and `crew` a child thread a crew member
-      # works in, under the room thread `parent_id` names.
+      # opens for a piece of work, `crew` a child thread a crew member
+      # works in, under the room thread `parent_id` names, `shared` a
+      # place people talk in and `pair` one of two people.
       add :kind, :string, null: false
+      # A pair's two people, their user ids sorted and joined with `:`,
+      # which no other open pair holds.
+      add :pair_of, :string
       # A plain string, like `active_turn_id`: this table references nothing.
       # `Arca.ThreadStorage` names a room of the same athanor only.
       add :parent_id, :string
@@ -2593,13 +2613,17 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :brain_progress, :text
       # When a daily or a workspace thread was archived: the person's list
       # shows it behind its Archived filter until new work takes it out,
-      # and nothing else about it changes.
+      # and nothing else about it changes. A shared thread or a pair is
+      # closed while it is set: it takes no line and no seat, and a pair
+      # frees its `pair_of`.
       add :archived_at, :utc_datetime_usec
       # When a crew member's thread was retired: it admits nothing more,
       # and the next request to its member opens a new one.
       add :retired_at, :utc_datetime_usec
-      add :title, :string, null: false
-      # Attribution: the person who opened it. The athanor owns it.
+      # Null exactly for a pair, whose people each see the other's name.
+      add :title, :string
+      # Attribution: the person who opened it. The athanor owns it, or,
+      # for a shared thread, its people alike.
       add :created_by, :string, null: false
       # The agent the last turn addressed.
       add :agent, :string
@@ -2632,6 +2656,10 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:threads, [:athanor_id, :last_message_at])
     create index(:threads, [:athanor_id, :parent_id])
 
+    # One open pair of two people: of two callers making it at once, one
+    # writes it and the other finds it. A closed pair frees the name.
+    create unique_index(:threads, [:pair_of], where: "kind = 'pair' AND archived_at IS NULL")
+
     # The workspace threads a quiet period or a wait can make due
     # (`Aqua.Nudge`): read across athanors a page at a time, never every
     # thread.
@@ -2650,7 +2678,10 @@ defmodule Arca.Repo.Migrations.Baseline do
           references(:threads, type: :string, on_delete: :delete_all),
           null: false
 
-      add :athanor_id, :string, null: false
+      # Null exactly when its thread's is: a shared thread's line, held so
+      # by each side's one writer (`Arca.ThreadStorage`,
+      # `Arca.SharedMessages`), since a composite key skips a null.
+      add :athanor_id, :string
       # Position in the thread; assigned by the runner, dense per thread.
       add :seq, :integer, null: false
       # Who wrote it: a user id, an agent, or "system".
@@ -2661,8 +2692,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :kind, :string, null: false, default: "text"
       add :content, :text, null: false, default: ""
       # Kind-specific JSON: a text message's attachment refs (bytes under
-      # data/athanors/{athanor_id}/threads/{thread}/{msg}/), an error's
-      # source.
+      # data/athanors/{athanor_id}/threads/{thread}/{msg}/, or a shared
+      # thread's under shared/{thread}/{msg}/, with a line said aloud's
+      # provenance), an error's source.
       add :payload, :text
       # A request to a crew member: pending | answered | expired. An
       # opening: none while it waits, then expired | error.
@@ -2867,80 +2899,35 @@ defmodule Arca.Repo.Migrations.Baseline do
   end
 
   # ==========================================================================
-  # Shared threads
+  # A shared thread's people
   # ==========================================================================
 
   # A shared thread is a place people talk in, no athanor's
-  # (`Arca.SharedThreads`): a title and its people, or a pair of two people,
-  # fixed at its birth and named by `pair_of`, the two user ids sorted and
-  # joined. Its people are `shared_thread_members`: a person's seat, with
-  # their read mark, or an identifier's invitation that becomes one at that
-  # person's sign-in (`Arca.SharedThreadMembers`). Its messages are
-  # `shared_messages`, in `seq` order (`Arca.SharedMessages`). Archiving or
-  # reopening one raises its `security_generation` by one, as an athanor's
-  # does.
-  defp shared_threads do
-    kind = known("shared_threads_kind_known", "kind", ~w(shared pair))
-    status = known("shared_threads_status_known", "status", ~w(active archived))
-
-    # A thread of people has a title and no pair; a pair has its pair and
-    # no title, since each of its two people sees the other's name.
-    whole = %{
-      name: "shared_threads_kind_whole",
-      expr:
-        "(kind <> 'shared' OR (pair_of IS NULL AND title IS NOT NULL)) AND " <>
-          "(kind <> 'pair' OR (pair_of IS NOT NULL AND title IS NULL))"
-    }
-
-    generation = %{
-      name: "shared_threads_security_generation_positive",
-      expr: "security_generation > 0"
-    }
-
-    create table(:shared_threads, primary_key: false) do
-      add :id, :string, primary_key: true, null: false
-      add :kind, :string, null: false
-      add :pair_of, :string
-      add :title, :text
-      add :status, :string, null: false, default: "active"
-      # Attribution: the person who made it. Its people hold it alike.
-      add :created_by, :string, null: false
-      add :created_at, :utc_datetime_usec, null: false
-      add :archived_at, :utc_datetime_usec
-      add :last_message_at, :utc_datetime_usec
-
-      add :security_generation, :bigint,
-        null: false,
-        default: 1
-    end
-
-    check(:shared_threads, kind)
-    check(:shared_threads, whole)
-    check(:shared_threads, status)
-    check(:shared_threads, generation)
-
-    # One active pair of two people: of two callers making it at once, one
-    # writes it and the other finds it. An archived pair frees the name.
-    create unique_index(:shared_threads, [:pair_of], where: "status = 'active'")
-
-    member_status = known("shared_thread_members_status_known", "status", ~w(active invited))
+  # (`Arca.SharedThreads`): a `shared` or `pair` row of `threads`, whose
+  # lines are its `text` rows of `messages` (`Arca.SharedMessages`). Its
+  # people are `thread_members`: a person's seat, with their read mark, or
+  # an identifier's invitation that becomes one at that person's sign-in
+  # (`Arca.SharedThreadMembers`). Only a shared thread or a pair has them;
+  # an athanor's own thread is its athanor's, and its read mark is its row's.
+  defp thread_members do
+    member_status = known("thread_members_status_known", "status", ~w(active invited))
 
     # A seat names its person and no identifier; an invitation names the
     # identifier it waits for and no person yet.
     seat_whole = %{
-      name: "shared_thread_members_seat_whole",
+      name: "thread_members_seat_whole",
       expr:
         "(status <> 'active' OR (user_id IS NOT NULL AND person_identifier IS NULL)) AND " <>
           "(status <> 'invited' OR (user_id IS NULL AND person_identifier IS NOT NULL))"
     }
 
-    read_counted = %{name: "shared_thread_members_read_seq_counted", expr: "read_seq >= 0"}
+    read_counted = %{name: "thread_members_read_seq_counted", expr: "read_seq >= 0"}
 
-    create table(:shared_thread_members, primary_key: false) do
+    create table(:thread_members, primary_key: false) do
       add :id, :string, primary_key: true, null: false
 
       add :thread_id,
-          references(:shared_threads, type: :string, on_delete: :delete_all),
+          references(:threads, type: :string, on_delete: :delete_all),
           null: false
 
       add :user_id, :string
@@ -2957,44 +2944,20 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :read_seq, :integer, null: false, default: 0
     end
 
-    check(:shared_thread_members, seat_whole)
-    check(:shared_thread_members, member_status)
-    check(:shared_thread_members, read_counted)
+    check(:thread_members, seat_whole)
+    check(:thread_members, member_status)
+    check(:thread_members, read_counted)
 
     # One seat per person per thread, and one invitation per identifier per
     # thread.
-    create unique_index(:shared_thread_members, [:thread_id, :user_id],
-             where: "status = 'active'"
-           )
+    create unique_index(:thread_members, [:thread_id, :user_id], where: "status = 'active'")
 
-    create unique_index(:shared_thread_members, [:thread_id, :person_identifier],
+    create unique_index(:thread_members, [:thread_id, :person_identifier],
              where: "status = 'invited'"
            )
 
-    create index(:shared_thread_members, [:user_id])
-    create index(:shared_thread_members, [:person_identifier])
-
-    create table(:shared_messages, primary_key: false) do
-      add :id, :string, primary_key: true, null: false
-
-      add :thread_id,
-          references(:shared_threads, type: :string, on_delete: :delete_all),
-          null: false
-
-      # Position in the thread, dense from 1.
-      add :seq, :integer, null: false
-      # The person who wrote it.
-      add :author, :string, null: false
-      add :content, :text, null: false, default: ""
-      # JSON: the attachment refs (bytes under shared/{thread_id}/) and the
-      # provenance of a line said aloud.
-      add :payload, :text
-      add :inserted_at, :utc_datetime_usec, null: false
-    end
-
-    # Two appenders that read the same last `seq` cannot both write the
-    # next one: the loser writes nothing and takes the one after.
-    create unique_index(:shared_messages, [:thread_id, :seq])
+    create index(:thread_members, [:user_id])
+    create index(:thread_members, [:person_identifier])
   end
 
   # ==========================================================================

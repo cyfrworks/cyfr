@@ -4,7 +4,9 @@
 defmodule Arca.SharedThreadMembersTest do
   @moduledoc """
   The people of a shared thread: a person seated once and an identifier
-  invited once, each only into an active thread, by someone seated there;
+  invited once, each only into an open shared thread, never an athanor's
+  own, by someone seated there; a new thread's and a new pair's first
+  seats, written only in the transaction that made it;
   the invitations an identifier holds turned into that person's seats at
   their sign-in, except where they sit already or the thread is archived;
   an invitation withdrawn and a seat removed,
@@ -45,11 +47,6 @@ defmodule Arca.SharedThreadMembersTest do
     people
   end
 
-  defp generation(thread) do
-    {:ok, %{security_generation: generation}} = SharedThreads.get(server(), thread.id)
-    generation
-  end
-
   defp posted!(thread, author) do
     {:ok, %{seq: seq}} =
       Arca.SharedMessages.append(server(), thread.id, %{author: author, content: "x"})
@@ -58,9 +55,24 @@ defmodule Arca.SharedThreadMembersTest do
   end
 
   defp mark!(thread, who) do
-    {:ok, %{read_seq: mark}} = SharedThreadMembers.find(server(), thread.id, who)
+    {:ok, people} = SharedThreadMembers.people(server(), thread.id, who)
+    [%{read_seq: mark}] = for %{user_id: ^who} = seat <- people, do: seat
     mark
   end
+
+  # An athanor's own thread: a daily thread of the suite's athanor.
+  defp own_thread! do
+    Arca.Test.Actor.athanor!()
+    {:ok, own} = Arca.Test.Days.thread(Arca.Test.Actor.local())
+    own
+  end
+
+  defp rows_of(thread_id),
+    do:
+      Arca.Repo.aggregate(
+        from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread_id),
+        :count
+      )
 
   describe "seat/5" do
     test "seats no one a denial took from this CYFR, read under their lock",
@@ -73,7 +85,7 @@ defmodule Arca.SharedThreadMembersTest do
         )
 
       assert {:error, :denied} = SharedThreadMembers.seat(server(), thread.id, user.id, by)
-      assert {:error, :not_found} = SharedThreadMembers.find(server(), thread.id, user.id)
+      assert {:error, :not_found} = SharedThreads.get(server(), thread.id, user.id)
     end
 
     test "seats a person once", %{by: by, thread: thread} do
@@ -91,7 +103,9 @@ defmodule Arca.SharedThreadMembersTest do
 
       assert thread_id == thread.id
       assert "stm_" <> _ = seat.id
-      assert {:ok, ^seat} = SharedThreadMembers.find(server(), thread.id, who)
+
+      assert {:ok, [%{user_id: ^by}, ^seat]} =
+               SharedThreadMembers.people(server(), thread.id, who)
 
       assert {:error, :conflict} = SharedThreadMembers.seat(server(), thread.id, who, by)
       assert {:ok, people} = SharedThreadMembers.list(server(), thread.id)
@@ -108,7 +122,7 @@ defmodule Arca.SharedThreadMembersTest do
       :ok = archived!(thread)
       who = person()
       assert {:error, :archived} = SharedThreadMembers.seat(server(), thread.id, who, by)
-      assert {:error, :not_found} = SharedThreadMembers.find(server(), thread.id, who)
+      assert {:error, :not_found} = SharedThreads.get(server(), thread.id, who)
     end
   end
 
@@ -142,10 +156,64 @@ defmodule Arca.SharedThreadMembersTest do
                )
 
       assert people(thread) == before
-      assert {:error, :not_found} = SharedThreadMembers.find(server(), thread.id, who)
+      assert {:error, :not_found} = SharedThreads.get(server(), thread.id, who)
 
       assert {:ok, %{user_id: ^who}} =
                SharedThreadMembers.seat(server(), thread.id, who, by, verify: fn -> :ok end)
+    end
+
+    test "refuse an athanor's own thread as one that is not there, writing nothing",
+         %{by: by} do
+      own = own_thread!()
+
+      assert {:error, :not_found} = SharedThreadMembers.seat(server(), own.id, person(), by)
+      assert {:error, :not_found} = SharedThreadMembers.invite(server(), own.id, identifier(), by)
+      assert rows_of(own.id) == 0
+    end
+  end
+
+  describe "seat!/4" do
+    # The step inside a caller's transaction, as a making runs it.
+    defp first_seats(thread_id, user_ids, added_by) do
+      {:ok, answer} =
+        Arca.Repo.transaction(fn ->
+          SharedThreadMembers.seat!(thread_id, user_ids, added_by, DateTime.utc_now())
+        end)
+
+      answer
+    end
+
+    test "seats no one in an athanor's own thread, a thread made before, a closed one or none",
+         %{by: by, thread: thread} do
+      own = own_thread!()
+      {:ok, closed} = SharedThreads.create(server(), %{title: "Closed", created_by: by})
+      :ok = archived!(closed)
+      before = Arca.Repo.aggregate(Arca.Schemas.SharedThreadMember, :count)
+
+      assert {:error, :not_found} = first_seats(own.id, [person()], by)
+      assert {:error, :conflict} = first_seats(thread.id, [person()], by)
+      assert {:error, :archived} = first_seats(closed.id, [person()], by)
+      assert {:error, :not_found} = first_seats("sth_nobody", [person()], by)
+
+      assert Arca.Repo.aggregate(Arca.Schemas.SharedThreadMember, :count) == before
+      assert rows_of(own.id) == 0
+      assert [%{user_id: ^by}] = people(thread)
+    end
+
+    test "writes a new thread's one first seat and a new pair's two" do
+      by = person()
+      other = person()
+      {:ok, thread} = SharedThreads.create(server(), %{title: "New", created_by: by})
+
+      assert [%{user_id: ^by, status: "active", added_by: ^by}] = people(thread)
+
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      {:ok, pair} = SharedThreads.pair(server(), other, by)
+
+      assert Enum.sort([by, other]) ==
+               pair |> people() |> Enum.map(& &1.user_id) |> Enum.sort()
+
+      assert Enum.all?(people(pair), &(&1.status == "active" and &1.added_by == other))
     end
   end
 
@@ -189,8 +257,10 @@ defmodule Arca.SharedThreadMembersTest do
       assert threads == Enum.sort([thread.id, other.id])
 
       for t <- [thread, other] do
-        assert {:ok, %{status: "active", person_identifier: nil, added_by: ^by}} =
-                 SharedThreadMembers.find(server(), t.id, who)
+        {:ok, people} = SharedThreadMembers.people(server(), t.id, who)
+
+        assert [%{status: "active", person_identifier: nil, added_by: ^by}] =
+                 for(%{user_id: ^who} = seat <- people, do: seat)
       end
 
       assert {:ok, []} = SharedThreadMembers.activate(server(), who, id)
@@ -198,7 +268,8 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:error, :not_found} =
                SharedThreadMembers.withdraw(server(), thread.id, id, thread.created_by)
 
-      assert {:ok, %{user_id: ^who}} = SharedThreadMembers.find(server(), thread.id, who)
+      assert {:ok, %{id: thread_id}} = SharedThreads.get(server(), thread.id, who)
+      assert thread_id == thread.id
     end
 
     test "drops an invitation where the person sits already, and keeps one in an archived thread",
@@ -252,7 +323,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:error, :not_found} =
                SharedThreadMembers.remove(server(), thread.id, who, thread.created_by)
 
-      assert {:error, :not_found} = SharedThreadMembers.find(server(), thread.id, who)
+      assert {:error, :not_found} = SharedThreads.get(server(), thread.id, who)
 
       assert {:ok, [%{user_id: ^by}]} = SharedThreadMembers.list(server(), thread.id)
     end
@@ -274,7 +345,7 @@ defmodule Arca.SharedThreadMembersTest do
   end
 
   describe "leave/3" do
-    test "removes the seat and leaves a thread others still sit in active",
+    test "removes the seat and leaves a thread others still sit in open",
          %{by: by, thread: thread} do
       who = person()
       {:ok, seat} = SharedThreadMembers.seat(server(), thread.id, who, by)
@@ -282,21 +353,18 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:ok, %{seat: ^seat, ended: false}} =
                SharedThreadMembers.leave(server(), thread.id, who)
 
-      assert {:error, :not_found} = SharedThreadMembers.find(server(), thread.id, who)
-
-      assert {:ok, %{status: "active", security_generation: 1}} =
-               SharedThreads.get(server(), thread.id)
+      assert {:error, :not_found} = SharedThreads.get(server(), thread.id, who)
+      assert {:ok, %{archived_at: nil}} = SharedThreads.get(server(), thread.id)
     end
 
-    test "archives the thread its last seat leaves, one generation up", %{by: by, thread: thread} do
+    test "closes the thread its last seat leaves", %{by: by, thread: thread} do
       id = identifier()
       {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
 
       assert {:ok, %{seat: %{user_id: ^by}, ended: true}} =
                SharedThreadMembers.leave(server(), thread.id, by)
 
-      assert {:ok, %{status: "archived", security_generation: 2, archived_at: %DateTime{}}} =
-               SharedThreads.get(server(), thread.id)
+      assert {:ok, %{archived_at: %DateTime{}}} = SharedThreads.get(server(), thread.id)
 
       # An invitation is no one seated: it stays, in an archived thread.
       assert people(thread) == [invitation]
@@ -310,19 +378,19 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:ok, %{seat: %{user_id: ^other}, ended: true}} =
                SharedThreadMembers.leave(server(), pair.id, other)
 
-      assert {:ok, %{status: "archived", security_generation: 2}} =
-               SharedThreads.get(server(), pair.id)
+      assert {:ok, %{archived_at: %DateTime{}}} = SharedThreads.get(server(), pair.id)
 
       assert [%{user_id: ^by}] = people(pair)
     end
 
-    test "leaves an archived thread archived, its generation unmoved", %{by: by, thread: thread} do
+    test "leaves a closed thread closed as it was", %{by: by, thread: thread} do
       :ok = archived!(thread)
+      {:ok, %{archived_at: %DateTime{} = closed}} = SharedThreads.get(server(), thread.id)
 
       assert {:ok, %{seat: %{user_id: ^by}, ended: false}} =
                SharedThreadMembers.leave(server(), thread.id, by)
 
-      assert generation(thread) == 2
+      assert {:ok, %{archived_at: ^closed}} = SharedThreads.get(server(), thread.id)
       assert people(thread) == []
     end
 
@@ -338,9 +406,7 @@ defmodule Arca.SharedThreadMembersTest do
 
       assert {:error, :not_found} = SharedThreadMembers.leave(server(), "sth_nobody", by)
       assert people(thread) == before
-
-      assert {:ok, %{status: "active", security_generation: 1}} =
-               SharedThreads.get(server(), thread.id)
+      assert {:ok, %{archived_at: nil}} = SharedThreads.get(server(), thread.id)
     end
   end
 
@@ -447,15 +513,16 @@ defmodule Arca.SharedThreadMembersTest do
         rows |> Enum.map(&{&1.thread_id, &1.user_id, &1.unread}) |> Enum.sort()
       end
 
-      assert unread.(user_id: who) == Enum.sort([{thread.id, who, 0}, {other.id, who, 0}])
+      assert unread.(thread_id: thread.id) == Enum.sort([{thread.id, by, 0}, {thread.id, who, 0}])
+      assert unread.(thread_id: other.id) == [{other.id, who, 0}]
 
       posted!(thread, by)
       posted!(thread, who)
       seq = posted!(thread, by)
       posted!(other, who)
 
-      assert unread.(user_id: who) == Enum.sort([{thread.id, who, 2}, {other.id, who, 0}])
       assert unread.(thread_id: thread.id) == Enum.sort([{thread.id, by, 1}, {thread.id, who, 2}])
+      assert unread.(thread_id: other.id) == [{other.id, who, 0}]
 
       {:ok, :moved} = SharedThreadMembers.mark_read(server(), thread.id, who, seq)
       posted!(thread, who)
@@ -464,10 +531,11 @@ defmodule Arca.SharedThreadMembersTest do
       posted!(thread, by)
       assert unread.(thread_id: thread.id) == Enum.sort([{thread.id, by, 2}, {thread.id, who, 1}])
 
-      # An invitation is no seat and has nothing unread; a stranger sits nowhere.
+      # An invitation is no seat and has nothing unread; a thread that is
+      # not there has no seat.
       {:ok, _} = SharedThreadMembers.invite(server(), thread.id, identifier(), by)
       assert length(unread.(thread_id: thread.id)) == 2
-      assert unread.(user_id: person()) == []
+      assert unread.(thread_id: "sth_nobody") == []
     end
   end
 
@@ -496,12 +564,12 @@ defmodule Arca.SharedThreadMembersTest do
           fn -> SharedThreadMembers.withdraw(actor, thread.id, id, thread.created_by) end,
           fn -> SharedThreadMembers.remove(actor, thread.id, by, thread.created_by) end,
           fn -> SharedThreadMembers.leave(actor, thread.id, by) end,
-          fn -> SharedThreadMembers.find(actor, thread.id, by) end,
+          fn -> SharedThreadMembers.people(actor, thread.id, by) end,
           fn -> SharedThreadMembers.together?(actor, by, by) end,
           fn -> SharedThreadMembers.people_with(actor, by) end,
           fn -> SharedThreadMembers.list(actor, thread.id) end,
           fn -> SharedThreadMembers.mark_read(actor, thread.id, by, 1) end,
-          fn -> SharedThreadMembers.unread(actor, user_id: by) end
+          fn -> SharedThreadMembers.unread(actor, thread_id: thread.id) end
         ] do
       assert {:error, :cross_tenant} = call.()
     end

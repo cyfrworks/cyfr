@@ -5,7 +5,10 @@ defmodule Arca.Schemas.Message do
   @moduledoc """
   Ecto schema for the `messages` table (backs `Arca.ThreadStorage`).
 
-  One row per thread entry, in `seq` order. `author` is a user id or one
+  One row per thread entry, in `seq` order. A shared thread's row carries
+  no `athanor_id`, as its thread does not (`Arca.SharedMessages`): its
+  lines are `text` rows sent by `person`, their writer's user id their
+  `author`. `author` is a user id or one
   of the two reserved authors below (`agent_author/0`, `system_author/0`);
   `kind` is one of `@kinds` below.
 

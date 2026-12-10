@@ -872,15 +872,10 @@ defmodule Arca.UnscopedQuerySeamTest do
     "Arca.Schemas.RequestRateWindow" =>
       "a pre-authentication limit, keyed by bucket and hashed key; no session, and so no " <>
         "athanor, stands behind the requests it bounds",
-    "Arca.Schemas.SharedThread" =>
-      "a place several people talk in, keyed by its id, or a pair by its two people; " <>
-        "no athanor holds it",
     "Arca.Schemas.SharedThreadMember" =>
-      "a person's seat or an identifier's invitation in a shared thread, keyed by the " <>
-        "thread and the person or identifier; deleted with the thread, never with an athanor",
-    "Arca.Schemas.SharedMessage" =>
-      "a message in a shared thread, keyed by the thread and its seq; deleted with the " <>
-        "thread, never with an athanor",
+      "a row of thread_members: a person's seat or an identifier's invitation in a " <>
+        "shared thread or a pair, keyed by the thread and the person or identifier; " <>
+        "deleted with the thread, never with an athanor",
     "Arca.Schemas.Invitation" =>
       "an invitation to this CYFR, keyed by its id and the hash of its code, listed by its " <>
         "issuer; it names at most a shared thread, which no athanor holds"
