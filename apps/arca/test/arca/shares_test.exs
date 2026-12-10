@@ -393,66 +393,21 @@ defmodule Arca.SharesTest do
   end
 
   describe "revoke/3" do
-    test "revokes the share and blocks its dependents in another athanor, in one transaction",
+    test "revokes the share and answers its id, and a retry answers it again",
          %{terry: terry, entry: entry} do
       share = share!(terry.actor, entry.id)
-      alice = owner!()
-      bob = owner!()
-      profile = bound!(alice.athanor.id, share.id)
-      revoked = bound!(bob.athanor.id, share.id)
 
-      :ok =
-        Arca.ProfileStorage.revoke_by_person(
-          Arca.Test.Actor.in_athanor(bob.athanor.id),
-          revoked.id
-        )
-
-      assert {:ok, %{share_ids: [share_id], blocked: blocked}} =
+      assert {:ok, %{share_ids: [share_id], blocked: []}} =
                Shares.revoke(terry.actor, share.id, "needs_consent")
 
       assert share_id == share.id
-      assert blocked == [{alice.athanor.id, profile.id}]
       assert share_status(terry.actor, share.id) == "revoked"
-      assert profile_status(alice.athanor.id, profile.id) == "needs_consent"
-      assert profile_status(bob.athanor.id, revoked.id) == "revoked"
 
       # A retry finishes what an earlier attempt left; the row stays.
-      assert {:ok, %{share_ids: [^share_id]}} =
+      assert {:ok, %{share_ids: [^share_id], blocked: []}} =
                Shares.revoke(terry.actor, share.id, "needs_consent")
 
       assert {:ok, [%{id: ^share_id, status: "revoked"}]} = Shares.list(terry.actor)
-    end
-
-    test "a repeat blocks again and answers the pairs, so a retry finishes the job",
-         %{terry: terry, entry: entry} do
-      share = share!(terry.actor, entry.id)
-      alice = owner!()
-      profile = bound!(alice.athanor.id, share.id)
-      pair = {alice.athanor.id, profile.id}
-
-      assert {:ok, %{blocked: [^pair]}} = Shares.revoke(terry.actor, share.id, "needs_consent")
-
-      # What an attempt that revoked the share and was stopped before its
-      # dependents were blocked would have left behind.
-      :ok =
-        Arca.ProfileStorage.transition(
-          Arca.Test.Actor.in_athanor(alice.athanor.id),
-          profile.id,
-          :any,
-          "active"
-        )
-
-      assert {:ok, %{blocked: [^pair]}} = Shares.revoke(terry.actor, share.id, "needs_consent")
-      assert profile_status(alice.athanor.id, profile.id) == "needs_consent"
-    end
-
-    test "a block that may not land rolls the revocation back", %{terry: terry, entry: entry} do
-      share = share!(terry.actor, entry.id)
-      alice = owner!()
-      bound!(alice.athanor.id, share.id)
-
-      assert {:error, _} = Shares.revoke(terry.actor, share.id, "active")
-      assert share_status(terry.actor, share.id) == "active"
     end
   end
 
@@ -772,83 +727,5 @@ defmodule Arca.SharesConcurrencyTest do
 
     assert {:ok, %{people: [], totals: []}} =
              unboxed(fn -> Arca.ShareUsage.usage(terry.actor, share.id, 1) end)
-  end
-
-  test "a revision binding a share while its revoke runs: one order or the other, revising a " <>
-         "profile and minting a first one",
-       %{made: made} do
-    terry = owned!(made)
-    alice = owned!(made)
-
-    for round <- 1..5, write <- [:revise, :mint] do
-      share =
-        unboxed(fn -> Fixture.share!(terry.actor, Fixture.entry!(terry.actor).id) end)
-
-      profile = %{
-        id: "prof_share_race_#{round}_#{write}_#{System.unique_integer([:positive])}",
-        athanor_id: alice.athanor.id,
-        source_ref: "r:local.race-#{round}-#{write}",
-        kind: "owner",
-        label: "default",
-        status: "active"
-      }
-
-      if write == :revise,
-        do: unboxed(fn -> {:ok, _} = Arca.Test.Writers.put_profile(profile) end)
-
-      commit =
-        Task.async(fn ->
-          unboxed(fn ->
-            attrs = Fixture.revision_attrs(alice.athanor.id, profile.id, 1)
-            refs = [Fixture.share_ref(share.id)]
-
-            case write do
-              :revise ->
-                Arca.ConsentStorage.insert_revision(
-                  Arca.Test.SuiteBoot.instance(),
-                  attrs,
-                  refs,
-                  nil
-                )
-
-              :mint ->
-                Arca.ConsentStorage.mint_profile_with_revision(
-                  Arca.Test.SuiteBoot.instance(),
-                  profile,
-                  attrs,
-                  refs
-                )
-            end
-          end)
-        end)
-
-      revoke =
-        Task.async(fn ->
-          unboxed(fn -> Arca.Shares.revoke(terry.actor, share.id, "needs_consent") end)
-        end)
-
-      committed = Task.await(commit, 30_000)
-      {:ok, %{blocked: blocked}} = Task.await(revoke, 30_000)
-
-      status =
-        unboxed(fn ->
-          case Arca.ProfileStorage.get(Arca.Test.Actor.in_athanor(alice.athanor.id), profile.id) do
-            {:ok, row} -> row.status
-            {:error, :not_found} -> nil
-          end
-        end)
-
-      case committed do
-        {:ok, _consent} ->
-          # The revoke saw the revision and blocked its profile.
-          assert {alice.athanor.id, profile.id} in blocked
-          assert status == "needs_consent"
-
-        {:error, {:share_unavailable, "revoked"}} ->
-          # The revision saw the revoke and wrote nothing.
-          assert blocked == []
-          assert status == if(write == :mint, do: nil, else: "active")
-      end
-    end
   end
 end

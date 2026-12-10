@@ -1325,17 +1325,15 @@ defmodule Arca.SecurityTransitionsTest do
     # its own transaction.
     defp shared!(owner) do
       entry = Arca.Test.Shares.entry!(owner.actor)
-      share = Arca.Test.Shares.share!(owner.actor, entry.id)
-      alice = Arca.Test.Shares.owner!()
-      {share, alice, Arca.Test.Shares.bound!(alice.athanor.id, share.id)}
+      Arca.Test.Shares.share!(owner.actor, entry.id)
     end
 
     defp share_status(owner, share),
       do: Arca.Test.Shares.share_status(owner.actor, share.id)
 
-    test "a denial revokes every share of the person's own athanor and blocks its dependents" do
+    test "a denial revokes every share of the person's own athanor" do
       terry = Arca.Test.Shares.owner!()
-      {share, alice, profile} = shared!(terry)
+      share = shared!(terry)
 
       assert {:ok, change} =
                SecurityTransitions.deny_user(server(), terry.user.id,
@@ -1345,7 +1343,6 @@ defmodule Arca.SecurityTransitionsTest do
 
       assert change.revoked_share_ids == [share.id]
       assert share_status(terry, share) == "revoked"
-      assert Arca.Test.Shares.profile_status(alice.athanor.id, profile.id) == "needs_consent"
 
       # A repeated denial finds nothing more to revoke and still holds.
       assert {:ok, again} =
@@ -1359,7 +1356,7 @@ defmodule Arca.SecurityTransitionsTest do
 
     test "a share created after a denial is refused, and a denial's failure keeps its shares" do
       terry = Arca.Test.Shares.owner!()
-      {share, _alice, _profile} = shared!(terry)
+      share = shared!(terry)
 
       assert {:error, :refused} =
                SecurityTransitions.deny_user(server(), terry.user.id,

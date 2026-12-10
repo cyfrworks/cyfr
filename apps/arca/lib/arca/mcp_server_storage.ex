@@ -69,9 +69,9 @@ defmodule Arca.McpServerStorage do
 
   `insert/2` stores the string verbatim; this is the other half of that, and
   the one place it is read. A row whose JSON is absent or malformed reads as
-  an empty config rather than raising: the consent digest, the header
-  resolver and the vault reconciler all have to agree about such a row, and
-  they can only agree if they decode it the same way.
+  an empty config rather than raising: the header resolver and the vault
+  reconciler both have to agree about such a row, and they can only agree
+  if they decode it the same way.
   """
   @spec config(map() | map()) :: map()
   def config(%{config_json: json}) when is_binary(json) do
@@ -235,10 +235,7 @@ defmodule Arca.McpServerStorage do
   Delete an MCP server config by name, scoped to the given tenant, and
   answer the row that was deleted.
 
-  In one locking transaction the row is read, every profile whose head stands
-  on it is blocked to ask again (`Arca.ConsentStorage.head_profiles_on_row/2`
-  through `block_dependents/4`, the order a revision binding the row
-  takes), and then the row is deleted.
+  In one locking transaction the row is read and then deleted.
 
   With `expected` (`%{id, epoch}`, the row a person confirmed removing),
   the row under `name` must still be that row at that epoch, compared
@@ -256,13 +253,6 @@ defmodule Arca.McpServerStorage do
       Arca.Repo.locking_transaction(fn ->
         with %McpServer{id: id} = row <- locked(actor, name) || {:error, :not_found},
              :ok <- as_expected(row, expected),
-             {:ok, _blocked} <-
-               Arca.ConsentStorage.block_dependents(
-                 actor,
-                 {athanor_id, %{id: id, name: row.name}},
-                 [],
-                 Arca.StatusTransitions.blocked_profile_status()
-               ),
              {1, [server]} <-
                Arca.Repo.delete_all(
                  from(s in McpServer, where: s.id == ^id, select: s)

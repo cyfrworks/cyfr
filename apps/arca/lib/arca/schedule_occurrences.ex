@@ -411,9 +411,8 @@ defmodule Arca.ScheduleOccurrences do
   §4.4), run in the same transaction once the statement moved the row,
   and handed what the finish read there: the occurrence as it now stands
   (`note_revision_read` among its fields, the revision its run first read
-  the schedule's note at), its schedule's `id`, `profile_id`, `metadata`
-  and `updated_at`, and `consent_revision`, the revision of that
-  profile's head consent (nil for none). It writes the outcome's record
+  the schedule's note at) and its schedule's `id`, `metadata` and
+  `updated_at`. It writes the outcome's record
   (`Arca.Outbox.put!/2`), so the occurrence ends and its record lands
   together or not at all. It answers `:ok`, or `{:error, reason}`, which
   rolls the finish back and is answered as it is; any other answer
@@ -525,15 +524,11 @@ defmodule Arca.ScheduleOccurrences do
       Arca.Repo.one!(
         from(s in CronSchedule,
           where: s.athanor_id == ^athanor_id and s.id == ^occurrence.schedule_id,
-          select: map(s, [:id, :profile_id, :metadata, :updated_at])
+          select: map(s, [:id, :metadata, :updated_at])
         )
       )
 
-    %{
-      occurrence: occurrence,
-      schedule: schedule,
-      consent_revision: consent_revision(athanor_id, schedule.profile_id)
-    }
+    %{occurrence: occurrence, schedule: schedule}
   end
 
   defp also_ran(:ok), do: :ok
@@ -543,22 +538,6 @@ defmodule Arca.ScheduleOccurrences do
     raise ArgumentError,
           "an also: closure answers :ok or {:error, reason}, got " <>
             Prima.LoggerContext.shape(other)
-  end
-
-  # The revision of the profile's head consent, or nil where it has none,
-  # as a schedule holding a line for Aqua binds no profile.
-  # arca:db-raise-ok inside the caller's transaction
-  defp consent_revision(_athanor_id, nil), do: nil
-
-  defp consent_revision(athanor_id, profile_id) do
-    Arca.Repo.one(
-      from(p in Arca.Schemas.Profile,
-        join: c in Arca.Schemas.Consent,
-        on: c.id == p.head_consent_id and c.athanor_id == p.athanor_id,
-        where: p.athanor_id == ^athanor_id and p.id == ^profile_id,
-        select: c.revision
-      )
-    )
   end
 
   @doc """
@@ -630,29 +609,18 @@ defmodule Arca.ScheduleOccurrences do
   @doc """
   Inside the caller's locking transaction: whether the authority a
   schedule's outcome was recorded under still stands — the athanor is
-  not archived, the schedule row exists, its bound profile `profile_id`
-  is active, and that profile's head consent is at `consent_revision`
-  (nil: it has none). The rows are read under the caller's write lock,
-  so an archive, a deletion, a revocation or a new head commits before
-  this read or waits for the caller's commit.
+  not archived and the schedule row exists. The rows are read under the
+  caller's write lock, so an archive or a deletion commits before this
+  read or waits for the caller's commit.
 
   Answers `:ok` or `{:error, :authority_gone}`. Raises outside a
   transaction and on a store that cannot answer, so the caller's
   transaction rolls back.
   """
-  @spec authority(Prima.Actor.t(), %{
-          schedule_id: String.t(),
-          profile_id: String.t(),
-          consent_revision: non_neg_integer() | nil
-        }) :: :ok | {:error, :authority_gone}
+  @spec authority(Prima.Actor.t(), %{schedule_id: String.t()}) :: :ok | {:error, :authority_gone}
   # arca:db-raise-ok a step inside the caller's locking transaction; a raise rolls it back.
-  def authority(%Prima.Actor{athanor_id: athanor_id} = actor, %{
-        schedule_id: schedule_id,
-        profile_id: profile_id,
-        consent_revision: revision
-      })
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) and
-             is_binary(profile_id) do
+  def authority(%Prima.Actor{athanor_id: athanor_id} = actor, %{schedule_id: schedule_id})
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
     Errors.bound!(actor)
 
     unless Arca.Repo.in_transaction?() do
@@ -670,17 +638,9 @@ defmodule Arca.ScheduleOccurrences do
       )
       |> Arca.Repo.one()
 
-    status =
-      from(p in Arca.Schemas.Profile,
-        where: p.athanor_id == ^athanor_id and p.id == ^profile_id,
-        select: p.status
-      )
-      |> Arca.Repo.one()
-
-    if (athanor not in [nil, "archived"] and schedule) && status == "active" &&
-         consent_revision(athanor_id, profile_id) == revision,
-       do: :ok,
-       else: {:error, :authority_gone}
+    if athanor not in [nil, "archived"] and schedule,
+      do: :ok,
+      else: {:error, :authority_gone}
   end
 
   def authority(%Prima.Actor{}, %{}),
