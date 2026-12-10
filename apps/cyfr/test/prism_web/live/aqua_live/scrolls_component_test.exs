@@ -290,6 +290,87 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     end
   end
 
+  # An Aqua's offer of a pack: its card's Read its sheet opens the page at
+  # `?pack_offer=<row>`. The archive is GitHub's: `codeload.github.com` is
+  # put in the resolver's own table at a public address, and the request
+  # is answered by a stub before anything is dialled.
+  test "the offer's link opens the sheet of the offered folder, and Bring in lands it",
+       %{conn: conn, actor: actor} do
+    lookup = :inet_db.res_option(:lookup)
+    address = {140, 82, 121, 10}
+    :inet_db.set_lookup([:file | lookup])
+    :inet_db.add_host(address, [~c"codeload.github.com"])
+    Req.default_options(plug: {Req.Test, :pack_offer})
+    Req.Test.set_req_test_to_shared()
+
+    on_exit(fn ->
+      Req.Test.set_req_test_to_private()
+      Req.default_options([])
+      :inet_db.del_host(address)
+      :inet_db.set_lookup(lookup)
+    end)
+
+    archive =
+      PackArchive.tar_gz([
+        {"plugins-main/advisor/SKILL.md", "---\nname: advisor\ndescription: d\n---\n\nA.\n",
+         false},
+        {"plugins-main/pstack/.cursor-plugin/plugin.json",
+         ~s({"name": "pstack", "version": "1.4.0"}), false},
+        {"plugins-main/pstack/skills/plan/SKILL.md",
+         "---\nname: plan\ndescription: d\n---\n\nPlan.\n", false},
+        {"plugins-main/pstack/scripts/check.sh", "#!/bin/sh\n", true}
+      ])
+
+    test = self()
+
+    Req.Test.stub(:pack_offer, fn conn ->
+      send(test, {:fetched, conn.method, conn.request_path})
+
+      if conn.request_path == "/cursor/plugins/tar.gz/main",
+        do: Plug.Conn.send_resp(conn, 200, archive),
+        else: Plug.Conn.send_resp(conn, 404, "Not Found")
+    end)
+
+    {:ok, thread} = Arca.Test.Days.thread(actor)
+
+    {:ok, row} =
+      Arca.ThreadStorage.append(actor, thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        kind: "tool_result",
+        status: "proposed",
+        content: "proposed",
+        payload: %{
+          "tool_call_id" => "c1",
+          "name" => "aqua",
+          "proposal" => %{
+            "pack" => "pstack",
+            "owner" => "cursor",
+            "repo" => "plugins",
+            "ref" => "main",
+            "folder" => "pstack"
+          }
+        }
+      })
+
+    {view, _html} = mount_athanor(conn, "/aqua?pack_offer=#{row.id}")
+    settled(fn -> has_element?(view, "#aqua-pack-sheet") end, "the offer's sheet")
+
+    assert_received {:fetched, "GET", "/cursor/plugins/tar.gz/main"}
+    assert has_element?(view, "#aqua-sheet-choose option[selected][value=pstack]")
+    assert view |> element("#aqua-pack-sheet") |> render() =~ "from cursor/plugins at main"
+
+    view |> element("#aqua-sheet-confirm") |> render_click()
+    settled(fn -> has_element?(view, "#aqua-pack-pstack") end, "the brought pack's card")
+
+    {:ok, raw} = Arca.get(actor, ~w(aqua scrolls pstack .cyfr-pack.json))
+
+    assert {:ok, %{origin: "brought", source: "cursor/plugins at main", folder: "pstack"}} =
+             Aqua.Files.Packs.decode_record(raw)
+
+    assert {:ok, "#!/bin/sh\n"} = Arca.get(actor, ~w(aqua scrolls pstack scripts check.sh))
+  end
+
   test "Download gives a pack as the archive it would be brought in by, and another athanor's is not found",
        %{conn: conn, actor: actor, athanor: athanor} do
     {:ok, _} =

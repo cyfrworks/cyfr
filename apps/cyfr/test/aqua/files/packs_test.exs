@@ -125,6 +125,86 @@ defmodule Aqua.Files.PacksTest do
     binary_part(bytes, at + 46, nlen) == name
   end
 
+  # A .tar.gz at the input cap whose entries' paths run to 1 MiB of
+  # two-letter segments, named by PAX `x` headers and GNU `L` names, each
+  # pair after a `g` header of the same size. Huffman coding alone, of
+  # random letters, inflates it to about twice its size, within the tar's
+  # bound (`PackArchive`).
+  defp deep_paths_archive do
+    letters =
+      for <<a, b <- :crypto.strong_rand_bytes(2 * div(1024 * 1024, 3))>>,
+        into: <<>>,
+        do: <<?a + rem(a, 26), ?a + rem(b, 26), ?/>>
+
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, 1, :deflated, 31, 8, :huffman_only)
+    room = PackArchive.max_input() - 3 * 1024 * 1024
+
+    chunks =
+      Enum.reduce_while(Stream.iterate(0, &(&1 + 1)), {[], 0}, fn i, {chunks, size} ->
+        if size > room do
+          {:halt, {chunks, size}}
+        else
+          path = "e#{i}/" <> letters <> "f"
+          long = "l#{i}/" <> letters <> "f"
+          global = tar_entry(raw_header("g#{i}", ?g, byte_size(pax_path(path))), pax_path(path))
+
+          group = [
+            global,
+            tar_entry(raw_header("x#{i}", ?x, byte_size(pax_path(path))), pax_path(path)),
+            tar_entry(raw_header("f", ?0, 0), ""),
+            tar_entry(raw_header("././@LongLink", ?L, byte_size(long) + 1), long <> <<0>>),
+            tar_entry(raw_header("f", ?0, 0), "")
+          ]
+
+          out = z |> :zlib.deflate(group) |> IO.iodata_to_binary()
+          {:cont, {[out | chunks], size + byte_size(out)}}
+        end
+      end)
+      |> elem(0)
+
+    last = z |> :zlib.deflate(<<0::size(8192)>>, :finish) |> IO.iodata_to_binary()
+    :zlib.close(z)
+    IO.iodata_to_binary(Enum.reverse([last | chunks]))
+  end
+
+  defp pax_path(path) do
+    body = " path=#{path}\n"
+    digits = body |> byte_size() |> Integer.to_string() |> byte_size()
+    total = byte_size(body) + digits
+    total = if byte_size(Integer.to_string(total)) > digits, do: total + 1, else: total
+    "#{total}#{body}"
+  end
+
+  defp tar_entry(header, data),
+    do: [header, data, :binary.copy(<<0>>, rem(512 - rem(byte_size(data), 512), 512))]
+
+  # A ustar header; the reader checks no checksum.
+  defp raw_header(name, type, size) do
+    octal = &(String.pad_leading(Integer.to_string(&1, 8), &2 - 1, "0") <> <<0>>)
+    field = &(&1 <> :binary.copy(<<0>>, &2 - byte_size(&1)))
+
+    IO.iodata_to_binary([
+      field.(name, 100),
+      octal.(0o644, 8),
+      octal.(0, 8),
+      octal.(0, 8),
+      octal.(size, 12),
+      octal.(0, 12),
+      "        ",
+      <<type>>,
+      field.("", 100),
+      "ustar\0",
+      "00",
+      field.("", 32),
+      field.("", 32),
+      octal.(0, 8),
+      octal.(0, 8),
+      field.("", 155),
+      field.("", 12)
+    ])
+  end
+
   defp bring_in!(ctx, archive, filename, opts \\ %{}) do
     {:ok, sheet} = Packs.sheet(ctx, archive, filename, opts)
 
@@ -316,6 +396,21 @@ defmodule Aqua.Files.PacksTest do
 
       assert {:error, {:invalid_argument, archive}} = Packs.sheet(ctx, past_archive, "p.zip")
       assert archive =~ "expands past #{PackArchive.max_expanded()} bytes"
+    end
+
+    # A path is held to a stored path's bounds before any folder of it is
+    # placed: placing every ancestor of a path grows with the square of its
+    # length, which at the input cap would hold the reader for hours.
+    test "an archive at the input cap of headers naming paths 1 MiB long is refused within 10 s" do
+      archive = deep_paths_archive()
+
+      assert byte_size(archive) in (PackArchive.max_input() - 4 * 1024 * 1024)..PackArchive.max_input()
+
+      reading = Task.async(fn -> PackArchive.read(archive) end)
+      answer = Task.yield(reading, 10_000) || Task.shutdown(reading, :brutal_kill)
+
+      assert {:ok, {:error, {:invalid_argument, sentence}}} = answer
+      assert sentence =~ "deeper than #{Prima.PathSafety.max_depth()} folders"
     end
 
     test "a pack past a pack's bounds, or carrying CYFR's record at its root, is refused, naming which",

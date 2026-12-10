@@ -38,6 +38,7 @@ defmodule Aqua.FacadeTest do
     models: 1,
     models: 2,
     note_pinned?: 1,
+    offered_pack_sheet: 2,
     offerings: 3,
     pack_archive_bound: 0,
     pack_dir: 1,
