@@ -393,7 +393,8 @@ defmodule Sanctum.SharedThreadsTest do
   end
 
   describe "listed/2 and listings/3" do
-    test "listed names the active threads by what their people are called, never an address",
+    test "listed names the active threads by what their people are called, never an address, " <>
+           "and a pair's other person as list does",
          %{alice: alice, bob: bob} do
       plans = thread!(alice, "Plans") |> seated!(alice, [bob])
       old = thread!(alice, "Old")
@@ -429,6 +430,12 @@ defmodule Sanctum.SharedThreadsTest do
       assert {alice_name, bob_name} ==
                {Users.public_name(instance(), alice), Users.public_name(instance(), bob)}
 
+      # A pair names the other person as `list/2` does; a thread with people
+      # names no one.
+      {:ok, threads} = SharedThreads.list(instance(), alice)
+      assert [%{with: nil}, %{with: %{user_id: ^bob} = other}] = listed
+      assert other == Enum.find(threads, &(&1.id == pair.id)).with
+
       assert Users.display_name(instance(), nameless.id) == "nameless@example.com"
       refute inspect(listed) =~ "@example.com"
       refute inspect(listed) =~ "SAID-IN-PLANS"
@@ -450,6 +457,17 @@ defmodule Sanctum.SharedThreadsTest do
              ] = SharedThreads.listings(instance(), thread.id, [alice, bob, outsider.id])
 
       assert id == thread.id
+
+      # The announcement's listing holds what the stream of a reader CYFR
+      # does not run declares, a pair's too, and names no one beside it.
+      {:ok, pair} = SharedThreads.pair(instance(), alice, bob)
+
+      for {_, _, listing} <-
+            SharedThreads.listings(instance(), thread.id, [alice]) ++
+              SharedThreads.listings(instance(), pair.id, [alice, bob]) do
+        assert Enum.sort(Map.keys(listing)) ==
+                 Enum.sort(~w(id title tags people last_activity waits_on_you unread)a)
+      end
 
       {:ok, _} = SharedThreads.leave(instance(), bob, thread.id)
 

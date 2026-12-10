@@ -4,8 +4,8 @@
 defmodule PrismWeb.DesktopArchiveTest do
   @moduledoc """
   Archiving a person's athanor sends every open desktop
-  (`PrismWeb.ShellLive`) away, the chat and Aqua's panel nested in it
-  with it, and a fresh open of the athanor is refused.
+  (`PrismWeb.ShellLive`) away, Aqua's panel nested in it with it, and a
+  fresh open of the athanor is refused.
   """
 
   use PrismWeb.ConnCase, async: false

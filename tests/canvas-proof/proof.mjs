@@ -603,7 +603,7 @@ const ACTIVE_APP = '[data-canvas-frame][data-canvas-active="true"]';
 const activeApp = (page) => page.$(ACTIVE_APP).then((el) => el !== null).catch(() => false);
 
 // A point of the shelf's own stretch, at its midline left of its right end
-// (#shelf-end, the gear, the chat and Aqua, the shell's own and no part of
+// (#shelf-end, the gear and Aqua's one button, the shell's own and no part of
 // the shelf), where no button or link is: a press there is the shelf's.
 const shelfStretch = (page) =>
   page.evaluate(() => {

@@ -15,11 +15,12 @@ defmodule Aqua.ThreadList do
   each as `Cyfr.Providers.Threads` derives its item, an archived one
   among them, which a canvas shows behind its Archived filter, and the
   active shared threads the person sits in (`shared`, as
-  `Sanctum.SharedThreads.listed/1` names them); a shared thread's
+  `Sanctum.SharedThreads.listed/2` names them); a shared thread's
   `unread` counts the messages unread to the person. A title asked for
   is matched as `thread.search` folds text (`Arca.ThreadStorage.list/2`'s
   `:title`), over every thread of the athanor before the list's window,
-  and a shared thread's title the same way; a tag asked for is matched
+  and a shared thread's title the same way, a pair's by the other
+  person's name (`with`); a tag asked for is matched
   whole by the store the same way (`:tag`), and the shared threads, which
   carry none, are not read for it.
 
@@ -36,7 +37,8 @@ defmodule Aqua.ThreadList do
   whole, in no pages: a page's edge would miss a thread whose activity
   moved it across between two reads. A thread the screen is asked to show
   by its id is looked up (`workspace_thread/2`), never searched for in a
-  list. Which canvas draws a thread has one rule (`canvas/2`), read by the
+  list, an archived one of the athanor's among them, which answers
+  `archived`. Which canvas draws a thread has one rule (`canvas/2`), read by the
   shell, `card.read` and `workspace.open`'s answer: the layout's `daily`
   for the daily thread; for a workspace thread the canvas its own row
   names, else the layout's `workspace`. The layout is the person's own,
@@ -56,7 +58,9 @@ defmodule Aqua.ThreadList do
   its date), a workspace thread's tags (none for the others) and its
   `state` (nil for the others), its last
   activity, whether it waits on the person, how many of its posts they
-  have not seen and whether it is archived.
+  have not seen, whether it is archived and, for a pair, the other person
+  (`with`, as `Sanctum.SharedThreads.listed/2` names them; nil for every
+  other thread).
   """
   @type entry :: %{
           id: String.t(),
@@ -67,14 +71,21 @@ defmodule Aqua.ThreadList do
           last_activity: DateTime.t(),
           waits_on_you: boolean(),
           unread: non_neg_integer(),
-          archived: boolean()
+          archived: boolean(),
+          with: %{user_id: String.t(), name: String.t()} | nil
         }
 
   @typedoc """
-  A workspace thread as the screen shows it: its id, its title and the
-  canvas that draws it (`canvas/2`), a versionless tincture reference.
+  A workspace thread as the screen shows it: its id, its title, the
+  canvas that draws it (`canvas/2`), a versionless tincture reference,
+  and whether it is archived.
   """
-  @type shown :: %{id: String.t(), title: String.t() | nil, canvas: Prima.Layout.ref()}
+  @type shown :: %{
+          id: String.t(),
+          title: String.t() | nil,
+          canvas: Prima.Layout.ref(),
+          archived: boolean()
+        }
 
   # The most characters of a title asked for that a search reads; the
   # rest is dropped where the text enters.
@@ -113,7 +124,7 @@ defmodule Aqua.ThreadList do
   @spec listed(Context.t(), String.t()) :: {:ok, [ThreadListed.t()]} | {:error, term()}
   def listed(%Context{} = ctx, _subject) do
     with {:ok, listed} <- read(ctx, []) do
-      {:ok, Enum.map(listed, fn {item, _state} -> item end)}
+      {:ok, Enum.map(listed, fn {item, _state, _other} -> item end)}
     end
   end
 
@@ -133,20 +144,16 @@ defmodule Aqua.ThreadList do
 
   @doc """
   The workspace thread `thread_id` as `workspace_threads/1` lists it, read
-  by its id under the caller's context. `{:error, :not_found}` for a thread
-  that is archived, of another kind, of another athanor or of another
-  CYFR, or for no thread.
+  by its id under the caller's context, archived or not (`archived`).
+  `{:error, :not_found}` for a thread of another kind, of another athanor
+  or of another CYFR, or for no thread.
   """
   @spec workspace_thread(Context.t(), String.t()) ::
           {:ok, shown()} | {:error, :not_found | term()}
   def workspace_thread(%Context{} = ctx, thread_id) when is_binary(thread_id) do
     with {:ok, thread} <- workspace_row(ctx, thread_id),
-         false <- Threads.archived?(thread),
          {:ok, layout} <- layout(ctx) do
       {:ok, shown(thread, layout)}
-    else
-      true -> {:error, :not_found}
-      {:error, _} = refused -> refused
     end
   end
 
@@ -183,8 +190,14 @@ defmodule Aqua.ThreadList do
     end
   end
 
-  defp shown(thread, layout),
-    do: %{id: thread.id, title: thread.title, canvas: drawn(thread, layout)}
+  defp shown(thread, layout) do
+    %{
+      id: thread.id,
+      title: thread.title,
+      canvas: drawn(thread, layout),
+      archived: Threads.archived?(thread)
+    }
+  end
 
   # The one rule of which canvas draws a thread.
   defp drawn(%{kind: "daily"}, %{daily: daily}), do: daily
@@ -197,7 +210,7 @@ defmodule Aqua.ThreadList do
   end
 
   # The one query: each thread as its live payload reads, with a
-  # workspace thread's state beside it.
+  # workspace thread's state and a pair's other person beside it.
   defp read(%Context{athanor_id: athanor_id, user_id: user_id} = ctx, opts)
        when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) do
     actor = Context.actor(ctx)
@@ -213,9 +226,9 @@ defmodule Aqua.ThreadList do
          {:ok, shared} <- shared(ctx.instance, user_id, kind, tag),
          {:ok, items} <- items(actor, Users.public_name(ctx.instance, person), threads) do
       shared =
-        for listing <- shared,
-            titled?(listing.title, title),
-            do: {ThreadListed.new(actor, :shared, listing), nil}
+        for %{with: other} = listing <- shared,
+            titled?(listing, title),
+            do: {ThreadListed.new(actor, :shared, Map.delete(listing, :with)), nil, other}
 
       {:ok, Enum.sort_by(items ++ shared, &elem(&1, 0).last_activity, {:desc, DateTime})}
     end
@@ -245,16 +258,18 @@ defmodule Aqua.ThreadList do
   defp bounded(nil), do: nil
   defp bounded(title) when is_binary(title), do: String.slice(title, 0, @title_max)
 
-  # A shared thread's title, folded as the store folds a title: ASCII
-  # letters to lower case, every other character as itself. A pair has
-  # none, and matches only when no title is asked for.
-  defp titled?(_title, nil), do: true
-  defp titled?(nil, _asked), do: false
+  # A shared thread's title, or a pair's other person's name, since a pair
+  # has no title, folded as the store folds a title: ASCII letters to
+  # lower case, every other character as itself.
+  defp titled?(_listing, nil), do: true
+  defp titled?(%{with: %{name: name}}, asked), do: holds?(name, asked)
+  defp titled?(%{title: title}, asked) when is_binary(title), do: holds?(title, asked)
+  defp titled?(_listing, _asked), do: false
 
-  defp titled?(title, asked),
-    do: String.contains?(String.downcase(title, :ascii), String.downcase(asked, :ascii))
+  defp holds?(text, asked),
+    do: String.contains?(String.downcase(text, :ascii), String.downcase(asked, :ascii))
 
-  defp entry({%ThreadListed{} = item, state}) do
+  defp entry({%ThreadListed{} = item, state, other}) do
     %{
       id: item.id,
       kind: item.kind,
@@ -264,7 +279,8 @@ defmodule Aqua.ThreadList do
       last_activity: item.last_activity,
       waits_on_you: item.waits_on_you,
       unread: item.unread,
-      archived: item.archived == true
+      archived: item.archived == true,
+      with: other
     }
   end
 
@@ -294,7 +310,7 @@ defmodule Aqua.ThreadList do
   defp items(actor, name, threads) do
     Enum.reduce_while(threads, {:ok, []}, fn thread, {:ok, acc} ->
       case Listing.item(actor, name, thread) do
-        {:ok, item} -> {:cont, {:ok, [{item, state(thread)} | acc]}}
+        {:ok, item} -> {:cont, {:ok, [{item, state(thread), nil} | acc]}}
         {:error, _} = unread -> {:halt, unread}
       end
     end)

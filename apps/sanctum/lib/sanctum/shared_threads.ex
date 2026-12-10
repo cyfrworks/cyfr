@@ -90,8 +90,15 @@ defmodule Sanctum.SharedThreads do
           optional(atom()) => term()
         }
 
-  @typedoc "A thread as a person's list of threads names it to a reader CYFR does not run (`listed/2`)."
+  @typedoc """
+  A thread as a person's list of threads names it, its people by what
+  they are called, never an address or an id. `listed/2`'s carries
+  `with` too, a pair's other person as `list/2` names them (nil for every
+  other thread); `listings/3`'s, which a reader CYFR does not run is
+  handed, carries none.
+  """
   @type listing :: %{
+          optional(:with) => %{user_id: String.t(), name: String.t()} | nil,
           id: String.t(),
           title: String.t() | nil,
           tags: [],
@@ -156,14 +163,16 @@ defmodule Sanctum.SharedThreads do
 
   @doc """
   The active threads `user_id` sits in as their list of threads names
-  them to a reader CYFR does not run, such as a canvas, the latest
-  first: each one's id, its title (a pair has none), what its people
-  are called (`Sanctum.Tenancy.Users.public_name/2`, never an address or
-  an id), oldest seat first, when it last moved, that it waits on no
-  one, since nothing in a shared thread asks one person to decide, and
-  how many of its messages are unread to the person (`unread`). The
-  threads, their people and the counts are one read of the store, so a
-  seat removed or added meanwhile shows in all of it or none.
+  them, the latest first: each one's id, its title (a pair has none),
+  what its people are called (`Sanctum.Tenancy.Users.public_name/2`,
+  never an address or an id), oldest seat first, when it last moved,
+  that it waits on no one, since nothing in a shared thread asks one
+  person to decide, how many of its messages are unread to the person
+  (`unread`), and, for a pair, the other person as `list/2` names them
+  (`with`, nil for every other thread), which a reader CYFR does not run
+  is never handed (`listings/3` carries none). The threads, their people
+  and the counts are one read of the store, so a seat removed or added
+  meanwhile shows in all of it or none.
   """
   @spec listed(Prima.Instance.t(), String.t()) :: {:ok, [listing()]} | {:error, term()}
   def listed(instance, user_id) when is_binary(user_id) do
@@ -173,7 +182,10 @@ defmodule Sanctum.SharedThreads do
          for(
            thread <- rows,
            listed?(thread),
-           do: listing(instance, thread, seated(thread.people), thread.unread)
+           do:
+             instance
+             |> listing(thread, seated(thread.people), thread.unread)
+             |> Map.put(:with, pair_with(instance, thread, user_id))
          )}
 
       {:error, reason} ->
@@ -995,15 +1007,20 @@ defmodule Sanctum.SharedThreads do
       last_message_at: thread.last_message_at
     }
 
-    case thread do
-      %{kind: "pair", pair_of: pair_of} when is_binary(pair_of) ->
-        other = pair_of |> String.split(":") |> Enum.find(&(&1 != user_id))
-        Map.put(base, :with, %{user_id: other, name: Users.display_name(instance, other)})
-
-      _shared ->
-        base
+    case pair_with(instance, thread, user_id) do
+      nil -> base
+      other -> Map.put(base, :with, other)
     end
   end
+
+  # A pair's other person, as `user_id` reads the pair; nil for a thread
+  # with people.
+  defp pair_with(instance, %{kind: "pair", pair_of: pair_of}, user_id) when is_binary(pair_of) do
+    other = pair_of |> String.split(":") |> Enum.find(&(&1 != user_id))
+    %{user_id: other, name: Users.display_name(instance, other)}
+  end
+
+  defp pair_with(_instance, _thread, _user_id), do: nil
 
   defp person(instance, %{status: "active", user_id: user_id} = row) do
     handle =

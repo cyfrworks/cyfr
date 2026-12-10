@@ -582,22 +582,29 @@ defmodule CyfrWeb.ContextGuardTest do
     {conn, token, _hash} = signed_in(conn, user)
     {view, _html} = mount_athanor(conn, "/settings")
 
-    # The desktop beside the page, with the chat showing a thread: every
-    # view of the document, the desktop's nested ones included.
+    # The desktop beside the page, with the panel's chat tab showing a
+    # thread: every view of the document, the desktop's nested ones
+    # included.
     {:ok, thread} = Sanctum.SharedThreads.create(instance(), user.user_id, "Seam")
     {desktop, _html} = mount_desktop(conn)
-    chat = find_live_child(desktop, "chat-overlay")
-    chat |> element("#chat-button") |> render_click()
-    render_click(chat, "open_shared", %{"id" => thread.id})
+    panel = find_live_child(desktop, "aqua-panel")
+    render(panel)
+    _ = render(desktop)
+    send(panel.pid, {:open, :chat, thread.id})
 
-    pids = [
-      view.pid,
-      find_live_child(view, "topbar").pid,
-      desktop.pid,
-      find_live_child(desktop, "aqua-panel").pid,
-      chat.pid,
-      find_live_child(chat, "chat-thread-" <> thread.id).pid
-    ]
+    Prima.Test.Wait.wait_until(
+      fn ->
+        render(desktop)
+        render(panel)
+        Enum.any?(nested(panel), &(&1.module == PrismWeb.SharedThreadLive))
+      end,
+      5_000,
+      "the panel's chat tab"
+    )
+
+    pids =
+      [view.pid, find_live_child(view, "topbar").pid, desktop.pid] ++
+        Enum.map([panel | nested(panel)], & &1.pid)
 
     for pid <- pids do
       state = :sys.get_state(pid)
@@ -605,6 +612,9 @@ defmodule CyfrWeb.ContextGuardTest do
       refute inspect(state, limit: :infinity, printable_limit: :infinity) =~ token
     end
   end
+
+  # Every view nested under `view`, however deep.
+  defp nested(view), do: Enum.flat_map(live_children(view), &[&1 | nested(&1)])
 
   describe "deferred results" do
     defp socket_with(ctx),

@@ -2,10 +2,11 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule PrismWeb.SharedThreadLiveTest do
-  # A shared thread's pane, as the chat overlay opens it: what its people
-  # said, the composer, and the header's controls, each through the gate's
-  # `shared_thread` tool under the person's own seat; and the overlay moving
-  # on once the thread is no longer the person's.
+  # A shared thread's pane, as the panel's chat tab opens it: what its
+  # people said, the composer, and the header's controls, each through the
+  # gate's `shared_thread` tool under the person's own seat, its asks on
+  # the panel's layer; and the panel moving on once the thread is no longer
+  # the person's.
   use PrismWeb.ConnCase, async: false
 
   import Prima.Test.Wait
@@ -53,24 +54,42 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane
   end
 
-  # The chat overlay opened on the thread: answers the overlay and the
-  # thread's pane inside it.
-  defp overlay!(conn, user, thread_id) do
-    conn = log_in_user(conn, user)
-    feed = PrismWeb.RoomFeed.topic("shared-thread-test-#{System.unique_integer([:positive])}")
+  # The thread's row in the panel's list, and the chat its pick mounts on
+  # the panel's chat tab.
+  defp row(thread_id), do: "#aqua-panel-list #shared-thread-#{thread_id}"
+  defp chat_id(thread_id), do: "chat-thread-" <> thread_id
 
-    {:ok, overlay, _html} =
-      live_isolated(conn, PrismWeb.ChatOverlayLive, session: view_session(%{"room_feed" => feed}))
+  # The person's desktop, its panel open and the thread picked from its
+  # External list: answers the panel, whose layer the chat asks on, and the
+  # thread's pane on its chat tab.
+  defp panel!(conn, user, thread_id) do
+    {desktop, _html} = mount_desktop(log_in_user(conn, user))
+    panel = child!(desktop, "aqua-panel")
+    panel |> element("#aqua-panel-button") |> render_click()
+    panel |> element(row(thread_id) <> " button") |> render_click()
+    {panel, child!(panel, chat_id(thread_id))}
+  end
 
-    overlay |> element("#chat-button") |> render_click()
-    overlay |> element("#shared-thread-#{thread_id} button") |> render_click()
-    pane = find_live_child(overlay, "chat-thread-" <> thread_id)
-    assert pane, "the chat opened no pane for #{thread_id}"
-    {overlay, pane}
+  # A nested view mounts after its host renders; look again until it has.
+  defp child!(parent, id, tries \\ 50) do
+    render(parent)
+
+    case find_live_child(parent, id) do
+      nil when tries > 0 ->
+        # sleep-ok: poll interval of child!'s bounded wait (50 tries) for the nested view to mount
+        Process.sleep(20)
+        child!(parent, id, tries - 1)
+
+      nil ->
+        flunk("no child #{id} under #{parent.id}")
+
+      child ->
+        child
+    end
   end
 
   # What a person is told of their threads, heard by the test as the
-  # overlay and the pane hear it.
+  # panel and the pane hear it.
   defp listen!(user),
     do:
       :ok =
@@ -345,7 +364,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
         identifier: waiting
       )
 
-    {overlay, pane} = overlay!(conn, alice, thread.id)
+    {panel, pane} = panel!(conn, alice, thread.id)
     bob_name = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(pane, "#shared-people", bob_name)
@@ -362,14 +381,17 @@ defmodule PrismWeb.SharedThreadLiveTest do
     )
     |> render_click()
 
-    assert ask_card(pane, "system-layer-shared") == %{
+    # The chat's ask reaches the panel's layer a round trip after the press.
+    render(panel)
+
+    assert ask_card(panel, "system-layer-panel") == %{
              title: "Remove #{bob_name} from this thread?",
              sentence: "They no longer read it or post in it.",
              label: "Remove from thread"
            }
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id, carol.user_id])
-    answer_ask(pane, "system-layer-shared")
+    answer_ask(panel, "system-layer-panel")
     render(pane)
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
@@ -384,16 +406,17 @@ defmodule PrismWeb.SharedThreadLiveTest do
     refute Enum.any?(people, &(&1[:identifier] == waiting))
 
     pane |> element("#shared-leave") |> render_click()
+    render(panel)
 
-    assert ask_card(pane, "system-layer-shared") == %{
+    assert ask_card(panel, "system-layer-panel") == %{
              title: "Leave this thread?",
              sentence: "Your messages stay in it for the people who remain.",
              label: "Leave thread"
            }
 
     # Its Cancel closes it, and alice stays.
-    pane |> element("#system-layer-shared [data-test=prompt-dismiss]") |> render_click()
-    assert ask_card(pane, "system-layer-shared") == nil
+    panel |> element("#system-layer-panel [data-test=prompt-dismiss]") |> render_click()
+    assert ask_card(panel, "system-layer-panel") == nil
     assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
 
     pane |> element("#shared-rename") |> render_click()
@@ -404,9 +427,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), carol.user_id, thread.id)
 
     wait_until(
-      fn -> has_element?(overlay, "#shared-thread-#{thread.id}", "Renamed") end,
+      fn -> has_element?(panel, row(thread.id), "Renamed") end,
       5_000,
-      "the renamed thread in the overlay's list"
+      "the renamed thread in the panel's list"
     )
 
     pane |> element("#shared-invite") |> render_click()
@@ -428,7 +451,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   test "a pair offers leave alone, and leaving ends it", %{conn: conn, alice: alice, bob: bob} do
     {:ok, pair} = SharedThreads.pair(Arca.Test.SuiteBoot.instance(), alice.user_id, bob.user_id)
-    {overlay, pane} = overlay!(conn, alice, pair.id)
+    {panel, pane} = panel!(conn, alice, pair.id)
 
     assert has_element?(
              pane,
@@ -445,15 +468,16 @@ defmodule PrismWeb.SharedThreadLiveTest do
     alice_id = alice.user_id
     pair_id = pair.id
     pane |> element("#shared-leave") |> render_click()
+    render(panel)
 
-    assert ask_card(pane, "system-layer-shared") == %{
+    assert ask_card(panel, "system-layer-panel") == %{
              title: "Leave the thread of you two?",
              sentence: "It ends, and your messages stay with the other person.",
              label: "Leave thread"
            }
 
     assert {:ok, _} = SharedThreads.get(Arca.Test.SuiteBoot.instance(), alice.user_id, pair.id)
-    answer_ask(pane, "system-layer-shared")
+    answer_ask(panel, "system-layer-panel")
 
     # The yes runs once the card has closed; the person's list hears it.
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^alice_id, thread_id: ^pair_id},
@@ -466,12 +490,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, pair.id)
 
     wait_until(
-      fn -> render(overlay) =~ "You are no longer in that thread." end,
+      fn -> render(panel) =~ "You are no longer in that thread." end,
       5_000,
-      "the overlay letting the pair go"
+      "the panel letting the pair go"
     )
 
-    refute find_live_child(overlay, "chat-thread-" <> pair.id)
+    refute find_live_child(panel, chat_id(pair.id))
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -482,15 +506,16 @@ defmodule PrismWeb.SharedThreadLiveTest do
     bob: bob,
     thread: thread
   } do
-    alice_pane = open!(conn, alice, thread.id)
-    {bob_overlay, _bob_pane} = overlay!(build_conn(), bob, thread.id)
+    {alice_panel, alice_pane} = panel!(conn, alice, thread.id)
+    {bob_panel, _bob_pane} = panel!(build_conn(), bob, thread.id)
     listen!(bob)
     bob_id = bob.user_id
     thread_id = thread.id
 
     alice_pane |> element("#shared-archive") |> render_click()
+    render(alice_panel)
 
-    assert ask_card(alice_pane, "system-layer-shared") == %{
+    assert ask_card(alice_panel, "system-layer-panel") == %{
              title: "Archive this thread for everyone in it?",
              sentence: "It is archived for every person in it, not only for you.",
              label: "Archive thread"
@@ -501,7 +526,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
            )
 
-    answer_ask(alice_pane, "system-layer-shared")
+    answer_ask(alice_panel, "system-layer-panel")
 
     # The yes runs once the card has closed; bob's list hears it.
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^bob_id, thread_id: ^thread_id},
@@ -511,13 +536,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
 
     wait_until(
-      fn -> render(bob_overlay) =~ "That thread has been archived." end,
+      fn -> render(bob_panel) =~ "That thread has been archived." end,
       5_000,
-      "bob's overlay letting the thread go"
+      "bob's panel letting the thread go"
     )
 
-    refute has_element?(bob_overlay, "#shared-thread-" <> thread.id)
-    refute find_live_child(bob_overlay, "chat-thread-" <> thread.id)
+    refute has_element?(bob_panel, row(thread.id))
+    refute find_live_child(bob_panel, chat_id(thread.id))
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -550,6 +575,31 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     refute html =~ ~r/approv|@aqua|follow/i
     refute html =~ ~r/\b(workspace|group|room)s?\b/i
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "the box is labelled with its words, Write to the thread, and a chat with no host asks nothing",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    words = "Write to " <> thread.title
+    assert has_element?(pane, ~s(#shared-input[aria-label="#{words}"][placeholder="#{words}"]))
+
+    # Mounted on its own there is no panel to ask on: a press asks nothing
+    # and changes nothing.
+    pane |> element("#shared-archive") |> render_click()
+    refute has_element?(pane, "[data-kind=ask]")
+
+    pane
+    |> element(
+      ~s(#shared-people button[phx-click=ask_remove][phx-value-user-id="#{bob.user_id}"])
+    )
+    |> render_click()
+
+    refute has_element?(pane, "[data-kind=ask]")
+
+    assert {:ok, %{status: "active"}} =
+             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
 
     Cyfr.Test.Sandbox.end_views()
   end

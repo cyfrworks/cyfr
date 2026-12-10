@@ -96,7 +96,6 @@ defmodule Cyfr.Bus do
     Progress,
     Prompt,
     Request,
-    RoomInView,
     ScheduleCompleted,
     ScheduleTurnDue,
     ScheduleRun,
@@ -545,7 +544,12 @@ defmodule Cyfr.Bus do
       match: {:prefix, "sanctum:shared_threads:"},
       template: "sanctum:shared_threads:<user_id>",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.VaultLive"],
+      consumers: [
+        "PrismWeb.AquaPanelLive",
+        "PrismWeb.SharedThreadLive",
+        "PrismWeb.ShellLive",
+        "PrismWeb.VaultLive"
+      ],
       reason:
         "the subject is the person: a shared thread is no athanor's, so its change is told " <>
           "to each of its people on their own topic"
@@ -682,16 +686,6 @@ defmodule Cyfr.Bus do
           "the offers again under its own session"
     },
     # --- page: one page instance and the views beside it ---
-    %{
-      key: :room_feed,
-      scope: :page,
-      struct: RoomInView,
-      match: {:prefix, "page:room_feed:"},
-      template: "page:room_feed:<socket_id>",
-      producers: ["PrismWeb.RoomFeed"],
-      consumers: ["PrismWeb.AquaPanelLive", "PrismWeb.ThreadPaneLive"],
-      reason: "a page tells the assistant beside it which room it has open"
-    },
     %{
       key: :aqua_ask,
       scope: :page,
@@ -1047,11 +1041,6 @@ defmodule Cyfr.Bus do
   # ---------------------------------------------------------------------------
   # Page topics
   # ---------------------------------------------------------------------------
-
-  @doc "The room the page `socket_id` has open (`Cyfr.Bus.RoomInView`)."
-  @spec room_feed(String.t()) :: String.t()
-  def room_feed(socket_id) when is_binary(socket_id) and socket_id != "",
-    do: "page:room_feed:" <> socket_id
 
   @doc "What the page `socket_id` asks the assistant beside it (`Cyfr.Bus.AquaAsk`)."
   @spec aqua_ask(String.t()) :: String.t()
