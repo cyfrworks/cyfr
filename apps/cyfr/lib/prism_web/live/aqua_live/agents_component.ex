@@ -490,6 +490,23 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
+  # The soul's tools mode, set to what the person chose: automatic, or
+  # manual, which asks the person before each tool call.
+  def handle_event("tools_mode_set", %{"mode" => mode}, socket)
+      when mode in ["automatic", "manual"] do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case socket.assigns.soul do
+        %{"name" => name} ->
+          update_agent(socket, name, %{"tools_mode" => mode}, fn socket ->
+            update(socket, :soul, &Map.put(&1, "tools_mode", mode))
+          end)
+
+        nil ->
+          {:noreply, socket}
+      end
+    end)
+  end
+
   # Read the servers' rows again and ask each MCP server that is on and
   # has not answered, the ones that were silent among them; one already
   # being asked is not asked twice.
@@ -848,6 +865,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           "program" => g[:program],
           "options" => g[:options] || %{},
           "tools" => g[:tools] || [],
+          "tools_mode" => g[:tools_mode],
           "disabled" => g.disabled == true,
           "member" => g[:member],
           "member_refusal" => g[:member_refusal],
@@ -978,13 +996,21 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # switch shows the write before it takes another press; the section is
   # read again after.
   defp write_tools(socket, name, on, keys) do
-    ctx = socket.assigns.context
     edit = if on == "true", do: "tools_add", else: "tools_remove"
+    update_agent(socket, name, %{edit => keys}, &written(&1, socket.assigns.context))
+  end
 
-    case call_aqua(ctx, %{"action" => "update", "name" => name, edit => keys}) do
+  # One `aqua` `update` of the agent `name` from what Aqua may use:
+  # written, `shown` draws it in the reply to the press and the section is
+  # read again after; refused, the group says why.
+  defp update_agent(socket, name, change, shown) do
+    case call_aqua(
+           socket.assigns.context,
+           Map.merge(change, %{"action" => "update", "name" => name})
+         ) do
       {:ok, _} ->
         send(self(), {:refresh, :agents})
-        {:noreply, written(socket, ctx)}
+        {:noreply, shown.(socket)}
 
       {:error, reason} ->
         {:noreply, say(socket, :may_use, :error, "Update failed: #{error_message(reason)}")}
@@ -2207,9 +2233,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   @doc """
   The sentence for a state of a brain's own grant (`Aqua.Models.t:status/0`):
-  damaged or unread; nil for any other state. The one wording of these
-  states, on a card and in a thread's pane, since neither is a key to
-  connect.
+  damaged or unread; nil for any other state, as a thread's pane words
+  them, since neither is a key to connect.
   """
   @spec grant_sentence(atom()) :: String.t() | nil
   def grant_sentence(:consent_damaged),
@@ -2625,24 +2650,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         Try again
       </button>
-      <%!-- A member's brain's own grant damaged or unread; Aqua runs on a
-            member, whose card says it. --%>
-      <span
-        :if={(not @is_soul and @status) && grant_sentence(elem(@status, 0))}
-        data-test="brain-grant"
-        data-state={elem(@status, 0)}
-        class={if elem(@status, 0) == :consent_damaged, do: "text-red-300", else: "text-amber-300"}
-      >
-        {grant_sentence(elem(@status, 0))}
-      </span>
       <span :if={match?({:needs_key, _}, @status)} class="text-amber-300">
         Not connected — the model has no key yet
       </span>
-      <span :if={match?({:needs_grant, _}, @status)} class="text-amber-300">
-        Not connected — it needs only your grant
-      </span>
       <.link
-        :if={match?({state, _} when state in [:needs_key, :needs_grant], @status)}
+        :if={match?({:needs_key, _}, @status)}
         href="#aqua-keys"
         data-test="connect"
         class="text-blue-400 hover:underline"
@@ -2754,6 +2766,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <.notice said={@said} />
       </div>
 
+      <.tools_mode mode={@agent["tools_mode"]} target={@myself} />
+
       <div class="space-y-1.5">
         <h5 class="text-xs font-medium text-gray-300">Your MCP servers</h5>
         <p
@@ -2850,6 +2864,53 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         said={@canvas_said}
         target={@myself}
       />
+    </div>
+    """
+  end
+
+  attr :mode, :string, default: nil
+  attr :target, :any, required: true
+
+  # The soul's tools mode, at the head of what Aqua may use: automatic,
+  # the mode when none is set, uses what is switched on below without
+  # asking; manual asks the person before each tool call.
+  defp tools_mode(assigns) do
+    assigns = assign(assigns, :manual, assigns.mode == "manual")
+
+    ~H"""
+    <div
+      id="aqua-tools-mode"
+      data-mode={if @manual, do: "manual", else: "automatic"}
+      class="flex items-center justify-between gap-3 rounded border border-gray-800 px-3 py-2"
+    >
+      <div>
+        <p class="text-xs font-medium text-gray-200">Ask before each tool call</p>
+        <p class="text-[11px] text-gray-400">
+          {if @manual,
+            do: "Manual: Aqua asks you before it uses any tool.",
+            else: "Automatic: Aqua uses what is switched on below without asking."}
+        </p>
+      </div>
+      <button
+        id="aqua-tools-mode-switch"
+        type="button"
+        role="switch"
+        aria-checked={to_string(@manual)}
+        aria-label="Ask before each tool call"
+        phx-click="tools_mode_set"
+        phx-disable-with="Saving…"
+        phx-value-mode={if @manual, do: "automatic", else: "manual"}
+        phx-target={@target}
+        class={[
+          "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium [&.phx-click-loading]:animate-pulse",
+          if(@manual,
+            do: "bg-emerald-700 text-white hover:bg-emerald-600",
+            else: "bg-gray-800 text-gray-300 hover:bg-gray-700"
+          )
+        ]}
+      >
+        {if @manual, do: "Manual", else: "Automatic"}
+      </button>
     </div>
     """
   end

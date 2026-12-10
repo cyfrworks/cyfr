@@ -89,7 +89,7 @@ defmodule PrismWeb.ProgramsLive do
   one are each confirmed by the person (`program_definition`): the system
   layer shows the whole definition, and the page repeats the change once
   it is confirmed (`system_layer_repeat/4`). A removal's confirmation says that
-  its folder goes with it and which grants that use it will ask again.
+  its folder goes with it.
 
   An expanded row's details are read again after it is enabled or
   disabled, and when the list says it is disabled, so a disabled program
@@ -378,7 +378,7 @@ defmodule PrismWeb.ProgramsLive do
     {:noreply,
      SystemLayer.ask(socket, %{
        title: "Delete the tool server #{name}?",
-       sentence: delete_sentence(socket.assigns.detail),
+       sentence: "It is removed from this athanor.",
        label: "Delete tool server",
        event: "delete",
        params: %{"name" => name}
@@ -2017,14 +2017,6 @@ defmodule PrismWeb.ProgramsLive do
     </form>
     """
   end
-
-  # A tool server elsewhere is deleted on the card's question, which
-  # names the grants that stand on it and will ask again
-  # (`mcp_servers.get`'s `grants`), as a program's confirmation does.
-  defp delete_sentence(%{grants: grants}) when is_list(grants),
-    do: SystemLayer.grants_asking_again(grants)
-
-  defp delete_sentence(_detail), do: "It is removed from this athanor."
 
   attr :prefill, :map, required: true
 
