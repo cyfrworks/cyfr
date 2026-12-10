@@ -14,6 +14,7 @@
 // the page is heard, and the person's thread keys reach the shell.
 
 import {createClient} from "./client.js"
+import {PAGE_EVENT} from "./wire.js"
 
 const Socket = window.WebSocket
 const client = createClient({
@@ -28,4 +29,6 @@ window.addEventListener("error", client.onPageError)
 window.addEventListener("unhandledrejection", client.onPageError)
 // In the capture phase, so no handler of the page's stops the key first.
 window.addEventListener("keydown", client.onKeydown, true)
+// A run's events Aqua's browser pushes to its page.
+window.addEventListener(PAGE_EVENT, client.onPageEvent)
 window.cyfr = client.api

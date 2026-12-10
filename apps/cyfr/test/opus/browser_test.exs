@@ -1833,6 +1833,62 @@ defmodule Opus.BrowserTest do
       refute_received %PageCall{kind: :ended}
     end
 
+    test "hands its run's events to the driver under its token, in order and before its answer; " <>
+           "one of a call not held, answered or past one frame writes nothing",
+         %{driver: driver, ctx: ctx, lineage: lineage} do
+      win = lineage["thread_id"]
+      put = put!(ctx, lineage, %{"html" => "<p>hello</p>"})
+      :ok = Driver.call(driver, 3, win, put, "invoke", ~s({"v":1}))
+      assert_receive %PageCall{kind: :call, request: request}, 5_000
+
+      # The event as the vectors spell it, which the driver reads.
+      %{"fields" => fields, "example" => %{"ev" => ev, "event" => event}} =
+        @vectors
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.fetch!("messages")
+        |> Map.fetch!("event")
+
+      hand = fn request, event ->
+        Opus.Browser.event(ctx.instance, ctx.athanor_id, ctx.user_id, request, ev, event)
+      end
+
+      assert :ok = hand.(request, event)
+      assert :ok = hand.(request, %{"sequence" => "2"})
+      answer = Jason.encode!(Prima.TinctureWire.result(%{"n" => 1}))
+
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 request,
+                 200,
+                 answer
+               )
+
+      assert_receive {:driver, :event, _s, 3, ^ev, ^event}, 5_000
+      assert_receive {:driver, :event, _s, 3, ^ev, %{"sequence" => "2"}}, 5_000
+      assert_receive {:driver, :answer, _s, 3, 200, ^answer}, 5_000
+      assert Enum.sort(~w(t id ev event)) == Enum.sort(fields)
+
+      # An answered call's run, a request never held, another person's
+      # browser and an event past one frame reach nothing.
+      :ok = Driver.call(driver, 4, win, put, "invoke", ~s({"v":1}))
+      assert_receive %PageCall{kind: :call, request: held}, 5_000
+      huge = %{"data" => :binary.copy("a", Opus.Browser.Frame.max_to_driver())}
+      assert :ok = hand.(request, %{"sequence" => "3"})
+      assert :ok = hand.("pgc_unknown", %{"sequence" => "4"})
+
+      assert :ok =
+               Opus.Browser.event(ctx.instance, ctx.athanor_id, "usr_another", held, ev, event)
+
+      assert :ok = hand.(held, huge)
+      assert :ok = hand.(held, %{"sequence" => "5"})
+      assert_receive {:driver, :event, _s, 4, ^ev, %{"sequence" => "5"}}, 5_000
+      refute_received {:driver, :event, _s, _id, _ev, _event}
+    end
+
     test "held by a process that dies is answered unavailable and its end announced; a later answer writes nothing",
          %{driver: driver, ctx: ctx, lineage: lineage} do
       win = lineage["thread_id"]

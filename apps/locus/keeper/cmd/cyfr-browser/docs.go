@@ -439,6 +439,6 @@ func (b *browser) deliver(w *window, a answered) {
 		go b.answerPaused(r.session, r.request, 413, nil, nil)
 	default:
 		b.pages <- pageEvent{call: &heldCall{win: w, gen: a.gen, put: a.p.id, session: r.session, request: r.request,
-			frame: r.frame, op: r.call.op, body: body}}
+			frame: r.frame, loader: r.loader, op: r.call.op, body: body}}
 	}
 }

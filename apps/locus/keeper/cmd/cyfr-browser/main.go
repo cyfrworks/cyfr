@@ -33,7 +33,8 @@
 // of op `page` is a put, which runs once the `part`s that follow it have
 // brought its files; the window's page is answered from them, and the
 // calls it makes go up as `call`s, each fulfilled by the host's `answer`
-// or ended by the driver's `callend` (page.go). Chrome
+// or ended by the driver's `callend`, and the host's `event`s of a call's
+// run reach the document that made it before its answer (page.go). Chrome
 // exiting ends the driver with 1; its input ending, a hangup or a TERM
 // closes Chrome, which then writes its profile, and ends it with 0.
 package main
@@ -502,7 +503,7 @@ func (p *chromeProcess) kill() {
 // event is what the serve loop acts on: a host message, a request's
 // response made ready, a cast's start, frame or end, or the end of the
 // host's input. A part's bytes are its text; an answer's status and body
-// are its own.
+// are its own; an event's token is its ev and its event's JSON its text.
 type event struct {
 	kind    string
 	id      int64
@@ -515,6 +516,7 @@ type event struct {
 	input   []inputEvent
 	status  int
 	body    string
+	ev      string
 }
 
 // serve answers the host until its input ends (nil), Chrome exits
@@ -560,6 +562,8 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				err = ps.part(e.id, e.seq, e.text, e.failed)
 			case "answer":
 				cl.answer(e.id, e.status, e.body)
+			case "event":
+				cl.event(e.id, e.ev, e.text)
 			case "ack":
 				err = s.ack(e.id, int(e.seq))
 			case "again":
@@ -616,6 +620,8 @@ func parse(body []byte) (event, bool) {
 		Part   *string         `json:"part"`
 		Status *int            `json:"status"`
 		Body   *string         `json:"body"`
+		Ev     *string         `json:"ev"`
+		Event  json.RawMessage `json:"event"`
 	}
 	if json.Unmarshal(body, &m) != nil || m.ID == nil {
 		return event{}, false
@@ -634,6 +640,11 @@ func parse(body []byte) (event, bool) {
 			return event{}, false
 		}
 		return event{kind: "answer", id: *m.ID, status: *m.Status, body: *m.Body}, true
+	case "event":
+		if m.Ev == nil || len(m.Event) == 0 || m.Event[0] != '{' {
+			return event{}, false
+		}
+		return event{kind: "event", id: *m.ID, ev: *m.Ev, text: m.Event}, true
 	case "ack", "again", "seen":
 		if m.Seq == nil {
 			return event{}, false

@@ -288,13 +288,15 @@ export function bearer(credential) {
   return "Bearer " + credential
 }
 
-// The JSON body of a `kind` request, from the kind's fields; a public page's
-// request also names the tincture (`publicIdentity/1`) as `public`.
+// The JSON body of a `kind` request, from the kind's fields; an invoke whose
+// page hears its run's events carries its event token as `ev`; a public
+// page's request also names the tincture (`publicIdentity/1`) as `public`.
 export function request(kind, fields, publicIdentity = null) {
   let body
   switch (kind) {
     case "invoke":
       body = {v: VERSION, ref: fields.ref, function: fields.function, args: fields.args}
+      if (fields.ev !== undefined) body.ev = fields.ev
       break
     case "action":
       body = {v: VERSION, operation: fields.operation, args: fields.args}
@@ -399,6 +401,36 @@ export function answerLines(kind) {
       return line === "" ? [] : [take(line)]
     }
   }
+}
+
+// ---- a run's events pushed to a page ---------------------------------------
+
+// An invoke's event token (`Prima.TinctureWire.event_token?/1`): what the
+// SDK mints for an invoke whose page hears its run's events, 32 lowercase
+// hexadecimal digits.
+const EVENT_TOKEN = /^[0-9a-f]{32}$/
+export const isEventToken = (token) => typeof token === "string" && EVENT_TOKEN.test(token)
+
+// A page in Aqua's browser is answered one object, so its run's events
+// reach it apart from the answer: Aqua's browser dispatches each on the
+// window of the document that made the invoke as a DOM event of this type
+// (`tests/fixtures/browser_frames.json`'s `page_event`), whose detail is the
+// JSON text of `{ev, event}`, the invoke's token and one event of its run.
+export const PAGE_EVENT = "cyfr:event"
+
+// A page event's detail read back: `{ev, event}`, or null for a detail that
+// is no such text.
+export function decodePageEvent(detail) {
+  if (typeof detail !== "string") return null
+  let pushed
+  try {
+    pushed = JSON.parse(detail)
+  } catch (_error) {
+    return null
+  }
+  return isObject(pushed) && sameKeys(pushed, ["ev", "event"]) && isEventToken(pushed.ev) && isObject(pushed.event)
+    ? pushed
+    : null
 }
 
 // ---- the stream connection ---------------------------------------------------

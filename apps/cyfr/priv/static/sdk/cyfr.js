@@ -145,6 +145,7 @@
     switch (kind) {
       case "invoke":
         body = { v: VERSION, ref: fields.ref, function: fields.function, args: fields.args };
+        if (fields.ev !== void 0) body.ev = fields.ev;
         break;
       case "action":
         body = { v: VERSION, operation: fields.operation, args: fields.args };
@@ -211,6 +212,19 @@
         return line === "" ? [] : [take(line)];
       }
     };
+  }
+  var EVENT_TOKEN = /^[0-9a-f]{32}$/;
+  var isEventToken = (token) => typeof token === "string" && EVENT_TOKEN.test(token);
+  var PAGE_EVENT = "cyfr:event";
+  function decodePageEvent(detail) {
+    if (typeof detail !== "string") return null;
+    let pushed;
+    try {
+      pushed = JSON.parse(detail);
+    } catch (_error) {
+      return null;
+    }
+    return isObject(pushed) && sameKeys(pushed, ["ev", "event"]) && isEventToken(pushed.ev) && isObject(pushed.event) ? pushed : null;
   }
   var SOCKET_PATH = "/_f/v1/socket";
   var CLOSE_CODES = Object.freeze({ unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1e3, closing: 1001 });
@@ -447,6 +461,7 @@
     let readyCalled = false;
     let failure = null;
     let prompt = null;
+    const pushed = /* @__PURE__ */ new Map();
     const queued = [];
     const latest = /* @__PURE__ */ new Map();
     const handlers = new Map(CANVAS_EVENTS.map((event) => [event, /* @__PURE__ */ new Set()]));
@@ -997,7 +1012,10 @@
         if (!isPlainObject(options)) return invalid("options must be an object");
         const { onEvent = null } = options;
         if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function");
-        return call("invoke", { ref, function: fn, args }, onEvent);
+        if (onEvent === null) return call("invoke", { ref, function: fn, args });
+        const ev = eventToken();
+        pushed.set(ev, onEvent);
+        return call("invoke", { ref, function: fn, args, ev }, onEvent).finally(() => pushed.delete(ev));
       },
       /**
        * Run a system action the tincture declares.
@@ -1225,7 +1243,20 @@
         });
       }
     };
-    return { api: Object.freeze(api), onWindowMessage, onPageError, onKeydown };
+    function onPageEvent(event) {
+      const heard2 = decodePageEvent(event && event.detail);
+      const onEvent = heard2 && pushed.get(heard2.ev);
+      if (!onEvent) return;
+      try {
+        onEvent(heard2.event);
+      } catch (_error) {
+      }
+    }
+    return { api: Object.freeze(api), onWindowMessage, onPageError, onKeydown, onPageEvent };
+  }
+  function eventToken() {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
   // js/sdk/index.js
@@ -1240,5 +1271,6 @@
   window.addEventListener("error", client.onPageError);
   window.addEventListener("unhandledrejection", client.onPageError);
   window.addEventListener("keydown", client.onKeydown, true);
+  window.addEventListener(PAGE_EVENT, client.onPageEvent);
   window.cyfr = client.api;
 })();

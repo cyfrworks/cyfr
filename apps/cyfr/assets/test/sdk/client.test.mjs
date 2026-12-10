@@ -11,6 +11,7 @@ import {
   CANVAS_VERBS,
   CREDENTIAL,
   HANDSHAKE,
+  PAGE_EVENT,
   SOCKET_PATH,
   credentialClosed,
   toFrameMessage
@@ -20,6 +21,10 @@ import {credentialOf, eventually, fixture, frameWindow, nextMessage, stubServer,
 // The JSON form of a reagent's functions, which Prima, the runner and the
 // CLI read too: what the page sends and reads back follows its cases.
 const jsonForm = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/json_form.json", import.meta.url), "utf8"))
+
+// How Aqua's browser hands a page its run's events, which its driver's
+// tests read too.
+const frames = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/browser_frames.json", import.meta.url), "utf8"))
 
 const GRANT = fixture.shell.find(({verb, message}) => verb === "request" && message.args.operation === "grant").message.args.args.ref
 
@@ -50,7 +55,7 @@ async function frameClient({
   cleanups.push(server.close)
   const endpoint = stubSockets({answer: streams, opens})
   const win = frameWindow({framed, pathname})
-  const {api, onWindowMessage, onPageError, onKeydown} = createClient({
+  const {api, onWindowMessage, onPageError, onKeydown, onPageEvent} = createClient({
     win,
     fetchFn,
     socketFn: socketFn || endpoint.socketFn,
@@ -66,7 +71,7 @@ async function frameClient({
     return channel.port1
   }
 
-  return {api, onWindowMessage, onPageError, onKeydown, handshake, server, win, sockets: endpoint.sockets, sent: endpoint.sent}
+  return {api, onWindowMessage, onPageError, onKeydown, onPageEvent, handshake, server, win, sockets: endpoint.sockets, sent: endpoint.sent}
 }
 
 const route = (url) => Object.entries(fixture.routes).find(([, path]) => path === url)?.[0]
@@ -305,6 +310,96 @@ describe("an invoke hears its run as it happens", () => {
     const heard = []
     assert.deepEqual(await api.invoke(invoke.ref, invoke.function, invoke.args, {onEvent: (event) => heard.push(event)}), {temperature: 21})
     assert.deepEqual(heard, [])
+  })
+})
+
+// A page in Aqua's browser is a public page answered one object: its run's
+// events are pushed to its window as page events, each naming its invoke's
+// token (`tests/fixtures/browser_frames.json`'s `page_event`).
+describe("a page in Aqua's browser hears its run's events pushed to it", () => {
+  const {type, detail} = frames.page_event
+  const {body: posted} = fixture.public_request
+
+  // A page at the public request's tincture whose fetches wait for the test
+  // to answer them: each held with its body.
+  async function pageClient() {
+    const held = []
+    const fetchFn = (_url, init) =>
+      new Promise((resolve) => held.push({body: JSON.parse(init.body), answer: (body) => resolve(new Response(JSON.stringify(body)))}))
+    const client = await frameClient({framed: false, pathname: "/t/@alice/local/weather-lookup/", fetchFn})
+    const push = (ev, event) => client.onPageEvent({type, detail: JSON.stringify({ev, event})})
+    return {...client, held, push}
+  }
+
+  test("two invokes at once in one document each hear only their own run's events", async () => {
+    assert.equal(PAGE_EVENT, type)
+    const {api, held, push, onPageEvent} = await pageClient()
+    const first = []
+    const second = []
+    const one = api.invoke(posted.ref, posted.function, posted.args, {onEvent: (event) => first.push(event)})
+    const two = api.invoke(posted.ref, posted.function, posted.args, {onEvent: (event) => second.push(event)})
+    await eventually(() => held.length === 2)
+
+    // Each carries a token of its own, as the public request does.
+    const [a, b] = held.map(({body}) => body.ev)
+    assert.match(a, /^[0-9a-f]{32}$/)
+    assert.notEqual(a, b)
+    for (const {body} of held) assert.deepEqual(body, {...posted, ev: body.ev})
+
+    // The vector's page event, for the second: the second hears its event.
+    onPageEvent({type, detail: JSON.stringify({...detail, ev: b})})
+    assert.deepEqual(second, [detail.event])
+    assert.deepEqual(first, [])
+
+    push(a, {sequence: "1"})
+    push(b, {sequence: "2"})
+    push(a, {sequence: "3"})
+    assert.deepEqual(first, [{sequence: "1"}, {sequence: "3"}])
+    assert.deepEqual(second, [detail.event, {sequence: "2"}])
+
+    // A token no invoke holds, and a detail that is no page event's, are
+    // heard by none.
+    push("c".repeat(32), {sequence: "4"})
+    for (const bad of [undefined, "not json", JSON.stringify({ev: a}), JSON.stringify({ev: a, event: [1]}), JSON.stringify({ev: a, event: {}, x: 1})]) {
+      onPageEvent({type, detail: bad})
+    }
+    onPageEvent(null)
+    assert.equal(first.length, 2)
+    assert.equal(second.length, 2)
+
+    // A settled invoke hears nothing more; the other still does.
+    held[0].answer(fixture.answers[0].body)
+    assert.deepEqual(await one, fixture.answers[0].body.result)
+    push(a, {sequence: "5"})
+    push(b, {sequence: "6"})
+    assert.deepEqual(first, [{sequence: "1"}, {sequence: "3"}])
+    assert.deepEqual(second, [detail.event, {sequence: "2"}, {sequence: "6"}])
+
+    held[1].answer(fixture.refusal.body)
+    await assert.rejects(two, {code: fixture.refusal.body.error.class})
+    push(b, {sequence: "7"})
+    assert.equal(second.length, 3)
+  })
+
+  test("an invoke without onEvent carries no token, and a handler that fails ends nothing", async () => {
+    const {api, held, push} = await pageClient()
+    const plain = api.invoke(posted.ref, posted.function, posted.args)
+    let calls = 0
+    const failing = api.invoke(posted.ref, posted.function, posted.args, {
+      onEvent: () => {
+        calls += 1
+        throw new Error("the page's own")
+      }
+    })
+    await eventually(() => held.length === 2)
+    assert.equal("ev" in held[0].body, false)
+
+    push(held[1].body.ev, {sequence: "1"})
+    push(held[1].body.ev, {sequence: "2"})
+    assert.equal(calls, 2)
+    for (const {answer} of held) answer(fixture.answers[0].body)
+    assert.deepEqual(await plain, fixture.answers[0].body.result)
+    assert.deepEqual(await failing, fixture.answers[0].body.result)
   })
 })
 

@@ -36,7 +36,8 @@ defmodule Cyfr.Test.ScriptedDriver do
   call is the test's to write (`call/6`, naming the put it belongs to by
   its request's id, its body's bytes carried in base64 as the driver
   carries them), and the host's `answer` is reported
-  as `{:driver, :answer, session, id, status, body}`.
+  as `{:driver, :answer, session, id, status, body}`, and each `event`
+  of a call's run as `{:driver, :event, session, id, ev, event}`.
   """
 
   use GenServer
@@ -219,6 +220,11 @@ defmodule Cyfr.Test.ScriptedDriver do
 
   defp message(state, session, %{"t" => "answer", "id" => id, "status" => status, "body" => body}) do
     send(state.test, {:driver, :answer, session, id, status, body})
+    state
+  end
+
+  defp message(state, session, %{"t" => "event", "id" => id, "ev" => ev, "event" => event}) do
+    send(state.test, {:driver, :event, session, id, ev, event})
     state
   end
 

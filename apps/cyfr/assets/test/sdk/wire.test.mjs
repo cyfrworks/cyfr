@@ -26,8 +26,10 @@ import {
   decodeAnswer,
   decodeCanvasHandshake,
   decodeConnectionMessage,
+  decodePageEvent,
   decodeShellMessage,
   decodeToFrame,
+  isEventToken,
   isFunctionName,
   isReagentRef,
   isRequest,
@@ -69,6 +71,34 @@ describe("the wire agrees with the fixture", () => {
 
       assert.deepEqual(request(kind, fields), body, kind)
       assert.equal(bearer(credentialOf(headers.authorization)), headers.authorization)
+    }
+  })
+
+  test("a public page's invoke that hears its run is the one the SDK builds, its token as ev", () => {
+    const {kind, headers, body} = fixture.public_request
+    const {ref, function: fn, args, ev, public: identity} = body
+    assert.deepEqual(headers, {})
+    assert.ok(isEventToken(ev))
+    assert.deepEqual(request(kind, {ref, function: fn, args, ev}, identity), body)
+    assert.equal("ev" in request(kind, {ref, function: fn, args}, identity), false)
+    for (const bad of [ev.toUpperCase(), ev + "0", ev.slice(1), "", 7, null]) assert.equal(isEventToken(bad), false, String(bad))
+  })
+
+  test("a page event's detail reads back as its token and its event, and nothing else does", () => {
+    const ev = fixture.public_request.body.ev
+    const event = fixture.streams[0].events[1]
+    assert.deepEqual(decodePageEvent(JSON.stringify({ev, event})), {ev, event})
+    for (const bad of [
+      {ev, event},
+      "not json",
+      JSON.stringify([ev, event]),
+      JSON.stringify({ev}),
+      JSON.stringify({ev, event, more: 1}),
+      JSON.stringify({ev: "x", event}),
+      JSON.stringify({ev, event: [event]}),
+      JSON.stringify({ev, event: null})
+    ]) {
+      assert.equal(decodePageEvent(bad), null, JSON.stringify(bad))
     }
   })
 
