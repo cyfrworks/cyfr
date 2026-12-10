@@ -15,10 +15,10 @@ defmodule Prima.Authority do
 
   `{:bound, node_ref}` — the execution is a node of the consented graph;
   its consumable resources are exactly the edge it was reached through.
-  `:unbound` — the execution fell off the graph (dynamic dispatch to an
-  unconsented reagent). Unbound is structural: `policy` and `resources`
-  become `:none` and the identity fields nil, so no descendant *can*
-  consult a consent node. Boundness is never regained.
+  `:unbound` — the zero authority's (`zero/0`): no graph. Unbound is
+  structural: `policy` and `resources` are `:none` and the identity
+  fields nil, and an unbound authority's every invoke is refused
+  (`Prima.Authority.Transition`), so it has no descendant.
 
   ## ZeroAuthority
 
@@ -68,6 +68,7 @@ defmodule Prima.Authority do
 
   @type root_error ::
           {:invalid_profile, atom()}
+          | {:invalid_root, :source_ref | :activation}
           | {:unknown_source_node, String.t()}
           | {:missing_ingress, String.t()}
           | :connection_not_granted
@@ -84,8 +85,22 @@ defmodule Prima.Authority do
           resources: Blob.Edge.t() | :none,
           chain: [String.t()],
           depth: non_neg_integer(),
-          budget: Budget.t()
+          budget: Budget.t(),
+          ask: boolean()
         }
+
+  @typedoc """
+  What a root is built for: the node it stands on and the code identity
+  of every node of its graph (`Prima.Authority.Blob` keys to release
+  digests).
+  """
+  @type root_spec :: %{
+          required(:source_ref) => String.t(),
+          required(:activation) => %{optional(String.t()) => String.t()}
+        }
+
+  @typedoc "A soul's `tools_mode`: `:manual` asks before each tool call."
+  @type tools_mode :: :automatic | :manual
 
   defstruct [
     :profile_id,
@@ -99,7 +114,8 @@ defmodule Prima.Authority do
     :resources,
     :chain,
     :depth,
-    :budget
+    :budget,
+    ask: false
   ]
 
   # Chain depth bound. Must sit strictly below the per-tenant execution
@@ -147,6 +163,10 @@ defmodule Prima.Authority do
     }
   end
 
+  @doc "A turn's authority under `tools_mode: :automatic` (`turn/4`)."
+  @spec turn(String.t(), [String.t()], [Blob.Edge.tool_server()]) :: t()
+  def turn(agent_ref, tools, tool_servers), do: turn(agent_ref, tools, tool_servers, :automatic)
+
   @doc """
   A turn's whole authority: the soul's tool list and nothing else.
 
@@ -156,12 +176,14 @@ defmodule Prima.Authority do
   policy node (`policy: :none`): no consent stands behind a turn. Its
   budget is an unreserved one of `Prima.Limits`' default
   `max_concurrent_tasks`. A turn is no execution, so this authority is
-  never asked its limits (`limits/1`) nor carried on the wire.
+  never asked its limits (`limits/1`) nor carried on the wire. `ask` is
+  true when the soul's `tools_mode` is `:manual`: each tool call it makes
+  then asks its person first.
   """
-  @spec turn(String.t(), [String.t()], [Blob.Edge.tool_server()]) :: t()
-  def turn(agent_ref, tools, tool_servers)
+  @spec turn(String.t(), [String.t()], [Blob.Edge.tool_server()], tools_mode()) :: t()
+  def turn(agent_ref, tools, tool_servers, tools_mode)
       when is_binary(agent_ref) and agent_ref != "" and is_list(tools) and
-             is_list(tool_servers) do
+             is_list(tool_servers) and tools_mode in [:automatic, :manual] do
     %__MODULE__{
       profile_id: nil,
       consent_id: nil,
@@ -174,7 +196,8 @@ defmodule Prima.Authority do
       resources: %Blob.Edge{tools: tools, tool_servers: tool_servers},
       chain: [agent_ref],
       depth: 0,
-      budget: Budget.new(Limits.defaults().max_concurrent_tasks)
+      budget: Budget.new(Limits.defaults().max_concurrent_tasks),
+      ask: tools_mode == :manual
     }
   end
 
@@ -185,7 +208,12 @@ defmodule Prima.Authority do
   def zero_limits, do: @zero_limits
 
   @doc """
-  Build the root Authority for a profile from its consent's resolved blob.
+  Build the root Authority for `spec`, a `t:root_spec/0`, from the graph
+  its manifests build (`Sanctum.Authority.Manifest`), or for a profile
+  from its consent's resolved blob. A root built from a spec names no
+  profile or consent and binds no account: its edges' credential needs
+  are unbound (`Prima.Authority.Blob.Edge`), and `:connection` is not
+  read.
 
   The blob is ceiling-clamped here — an Authority is clamped by
   construction, never at use time. Fails closed when the blob has no node
@@ -208,7 +236,31 @@ defmodule Prima.Authority do
       place. Absent or nil, the root holds the ingress as it stands, its
       default with the named bindings beside it.
   """
-  @spec root(profile(), Blob.t(), keyword()) :: {:ok, t()} | {:error, root_error()}
+  @spec root(profile() | root_spec(), Blob.t(), keyword()) :: {:ok, t()} | {:error, root_error()}
+  def root(spec, %Blob{} = blob, opts)
+      when is_map(spec) and not is_map_key(spec, :profile_id) and is_list(opts) do
+    ceiling = Keyword.fetch!(opts, :ceiling)
+
+    with :ok <- validate_spec(spec),
+         clamped = Blob.clamp(blob, ceiling),
+         {:ok, source_node} <- fetch_source_node(clamped, spec.source_ref),
+         {:ok, ingress} <- fetch_ingress(clamped, spec.source_ref) do
+      {:ok,
+       %__MODULE__{
+         source_ref: spec.source_ref,
+         policy: clamped,
+         activation: spec.activation,
+         invoke_mode: :edge_only,
+         cursor: {:bound, spec.source_ref},
+         resources: ingress,
+         chain: [spec.source_ref],
+         depth: 0,
+         budget:
+           Budget.new(source_node.limits.max_concurrent_tasks, Keyword.get(opts, :budget_id))
+       }}
+    end
+  end
+
   def root(profile, %Blob{} = blob, opts) when is_list(opts) do
     ceiling = Keyword.fetch!(opts, :ceiling)
 
@@ -265,29 +317,6 @@ defmodule Prima.Authority do
       | cursor: {:bound, dep_ref},
         resources: %{edge | vault: vault},
         chain: auth.chain ++ [dep_ref],
-        depth: auth.depth + 1
-    }
-  end
-
-  @doc """
-  The Authority a child receives with no matching edge: ZeroAuthority state
-  with the parent's chain, depth and root budget. Structural — the blob and
-  identity fields are gone, so unboundness is absorbing by construction.
-  """
-  @spec unbound_child(t(), String.t()) :: t()
-  def unbound_child(%__MODULE__{} = auth, target_ref) do
-    %{
-      auth
-      | profile_id: nil,
-        consent_id: nil,
-        source_ref: nil,
-        profile_kind: nil,
-        policy: :none,
-        activation: %{},
-        invoke_mode: :open_inert,
-        cursor: :unbound,
-        resources: :none,
-        chain: auth.chain ++ [target_ref],
         depth: auth.depth + 1
     }
   end
@@ -372,18 +401,25 @@ defmodule Prima.Authority do
   def attached_fields(nil), do: MapSet.new()
 
   @doc """
-  Whether a run under `authority` holds a readable credential: its edge
-  binds a vault entry, and `disclosed` says a credential reached it — the
-  entry was disclosed by Sanctum's word when its runner attached, an OAuth
-  one naming only scopes included, or a token has been dispensed to it
-  since. The run's attempt keeps that word, and once true it stays true
-  for the run's life. Such a run's guest runs no reagent, itself
-  included, and calls no tool: every child it asks for, a call of itself
-  and an edge-less one included, and every tool call it makes are refused
-  `credential_holder`. An attach-only entry, a share, a publisher's
-  provided values (public by its declaration) and an edge with no vault
-  hold none. Calls CYFR itself starts with that authority, such as an
-  assistant's model step, are not the run's own and are not decided here.
+  Whether a run holds a readable credential: `disclosed`, its attempt's
+  word that a credential reached it — an entry disclosed to it, an OAuth
+  one naming only scopes included, or a token dispensed to it. The
+  attempt keeps that word, and once true it stays true for the run's
+  life. Such a run's guest runs no reagent, itself included, and calls
+  no tool: every child it asks for, a call of itself and an edge-less
+  one included, and every tool call it makes are refused
+  `credential_holder`. An attached credential the reagent never reads is
+  no disclosure. Calls CYFR itself starts with that authority, such as
+  an assistant's model step, are not the run's own and are not decided
+  here.
+  """
+  @spec credential_holder?(boolean()) :: boolean()
+  def credential_holder?(disclosed) when is_boolean(disclosed), do: disclosed
+
+  @doc """
+  `credential_holder?/1` read through an edge that binds a vault entry,
+  the consent's binding: a run under an edge with no bound entry holds
+  none, whatever its attempt's word.
   """
   @spec credential_holder?(t(), boolean()) :: boolean()
   def credential_holder?(%__MODULE__{resources: %Blob.Edge{vault: %{entry_id: _}}}, true),
@@ -502,6 +538,19 @@ defmodule Prima.Authority do
 
   defp validate_profile(_), do: {:error, {:invalid_profile, :not_a_map}}
 
+  defp validate_spec(spec) do
+    cond do
+      not (is_binary(spec[:source_ref]) and spec[:source_ref] != "") ->
+        {:error, {:invalid_root, :source_ref}}
+
+      not valid_activation?(spec[:activation]) ->
+        {:error, {:invalid_root, :activation}}
+
+      true ->
+        :ok
+    end
+  end
+
   defp valid_activation?(%{} = activation) when not is_struct(activation) do
     Enum.all?(activation, fn {k, v} -> is_binary(k) and is_binary(v) end)
   end
@@ -585,7 +634,7 @@ defmodule Prima.Authority do
   # what the wire handed back. Only a turn's authority (`turn/3`) is bound
   # with no policy, and a turn is no execution, so no assignment carries
   # one; the other constructors build neither shape — a root fetches its
-  # source node from the blob, an unbound child drops the cursor with the
+  # source node from the blob, and the zero authority is unbound with no
   # policy — so nothing is lost by refusing them.
   defp wire_bound_node(:unbound, _policy), do: :ok
 

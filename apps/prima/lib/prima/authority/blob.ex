@@ -58,6 +58,15 @@ defmodule Prima.Authority.Blob do
       * **provided** — a publisher's public configuration
         (`Prima.Manifest.Provides`): its destination, its values and the
         rule they are attached by.
+
+    `needs` holds the edge's credential needs, each unbound, by the name
+    its manifest declares it under: the `provider` its type names (the
+    qualifier of `kind:provider`, `Prima.Manifest.Needs`), the `fields`
+    the reagent reads it by, the OAuth `scopes` it is dispensed for
+    (empty for any other kind) and its `attach` rule (nil for a need that
+    is never attached). No entry is bound here: the entry a call uses is
+    the one the person's answer to its credential line names
+    (`Prima.Question.Line`).
     """
 
     @typedoc """
@@ -104,6 +113,14 @@ defmodule Prima.Authority.Blob do
             private_ips: [String.t()]
           }
     @type storage :: %{paths: [String.t()], actions: [String.t()]}
+
+    @typedoc "One unbound credential need of an edge, by its declared name."
+    @type need :: %{
+            provider: String.t(),
+            fields: [String.t()],
+            scopes: [String.t()],
+            attach: attach()
+          }
     @typedoc """
     A tool server a grant names: the digest it is pinned to, its name,
     the patterns granted, an advisory description baseline and the
@@ -122,10 +139,11 @@ defmodule Prima.Authority.Blob do
             egress: egress() | nil,
             storage: storage() | nil,
             tools: [String.t()],
-            tool_servers: [tool_server()]
+            tool_servers: [tool_server()],
+            needs: %{optional(String.t()) => need()}
           }
 
-    defstruct vault: nil, egress: nil, storage: nil, tools: [], tool_servers: []
+    defstruct vault: nil, egress: nil, storage: nil, tools: [], tool_servers: [], needs: %{}
 
     # A nil edge (an authority with `resources: :none`) and a nil resource
     # group read as empty lists, and an empty list grants nothing.
@@ -146,6 +164,11 @@ defmodule Prima.Authority.Blob do
     @spec tools(t() | nil) :: [String.t()]
     def tools(nil), do: []
     def tools(%__MODULE__{tools: tools}), do: tools
+
+    @doc "The credential need the edge declares under `name`; `:error` for a nil edge."
+    @spec need(t() | nil, String.t()) :: {:ok, need()} | :error
+    def need(nil, _name), do: :error
+    def need(%__MODULE__{needs: needs}, name), do: Map.fetch(needs, name)
 
     defp egress(nil, _key), do: []
     defp egress(%__MODULE__{egress: nil}, _key), do: []
@@ -292,6 +315,18 @@ defmodule Prima.Authority.Blob do
         else: Enum.map(edge.tool_servers, &tool_server_to_map/1)
       )
     )
+    |> put_resource("needs", if(edge.needs == %{}, do: nil, else: needs_to_map(edge.needs)))
+  end
+
+  defp needs_to_map(needs) do
+    Map.new(needs, fn {name, need} ->
+      map =
+        %{"provider" => need.provider, "fields" => need.fields}
+        |> put_resource("scopes", if(need.scopes == [], do: nil, else: need.scopes))
+        |> put_resource("attach", need.attach && Needs.attach_to_map(need.attach))
+
+      {name, map}
+    end)
   end
 
   defp put_resource(map, _key, nil), do: map
@@ -687,7 +722,8 @@ defmodule Prima.Authority.Blob do
     "egress" => :egress,
     "storage" => :storage,
     "tools" => :tools,
-    "tool_servers" => :tool_servers
+    "tool_servers" => :tool_servers,
+    "needs" => :needs
   }
 
   # `placement` is `:placed` for an edge of a parsed graph, whose node and
@@ -926,7 +962,32 @@ defmodule Prima.Authority.Blob do
     end
   end
 
+  defp validate_resource(:needs, raw) when is_map(raw) and map_size(raw) > 0 do
+    Enum.reduce_while(raw, {:ok, %{}}, fn {name, need_raw}, {:ok, acc} ->
+      case validate_need(name, need_raw) do
+        {:ok, need} -> {:cont, {:ok, Map.put(acc, name, need)}}
+        {:error, reason} -> {:halt, {:error, "need #{inspect(name)}: #{reason}"}}
+      end
+    end)
+  end
+
   defp validate_resource(_kind, _raw), do: {:error, "unexpected shape"}
+
+  # A need's name is the manifest's (`Prima.Manifest.Needs`); written
+  # absent, its scopes read back empty and its attach rule nil.
+  defp validate_need(name, raw) when is_map(raw) and not is_struct(raw) do
+    with true <- Needs.valid_name?(name) || {:error, "is not a need name"},
+         :ok <- keys_or_reason(raw, ["provider", "fields", "scopes", "attach"]),
+         {:ok, provider} <- required_string(raw, "provider"),
+         {:ok, fields} <- required_string_list(raw, "fields"),
+         true <- Enum.all?(fields, &non_empty_string?/1) || {:error, "fields must be non-empty"},
+         {:ok, scopes} <- optional_string_list(raw, "scopes"),
+         {:ok, attach} <- optional_attach(raw) do
+      {:ok, %{provider: provider, fields: fields, scopes: scopes, attach: attach}}
+    end
+  end
+
+  defp validate_need(_name, _raw), do: {:error, "must be an object"}
 
   defp validate_lender(nil), do: {:ok, nil}
 

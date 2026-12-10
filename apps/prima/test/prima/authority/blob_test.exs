@@ -174,6 +174,65 @@ defmodule Prima.Authority.BlobTest do
   # Lookup
   # ============================================================================
 
+  describe "an edge's unbound credential needs" do
+    test "read back as written, each need's provider, fields, scopes and attach rule" do
+      map = Fixtures.manifest_graph_map()
+      {:ok, blob} = Blob.parse(map)
+
+      assert {:ok, ^blob} = blob |> Blob.to_map() |> Jason.encode!() |> Blob.parse()
+
+      for key <- ["#{@callee}|source", "#{@callee}|dest"] do
+        assert get_in(Blob.to_map(blob), ["nodes", @caller, "edges", key, "needs"]) ==
+                 get_in(map, ["nodes", @caller, "edges", key, "needs"])
+      end
+
+      {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, "source")
+
+      assert edge.needs == %{
+               "key" => %{
+                 provider: "supabase.com",
+                 fields: ["anon_key", "url"],
+                 scopes: [],
+                 attach: %{in: "header", name: "Authorization", template: "Bearer {value}"}
+               }
+             }
+
+      oauth = %{"provider" => "google", "fields" => [], "scopes" => ["calendar.readonly"]}
+
+      assert {:ok, %Edge{needs: %{"calendar" => need}} = alone} =
+               Blob.parse_edge(%{"needs" => %{"calendar" => oauth}})
+
+      assert need == %{provider: "google", fields: [], scopes: ["calendar.readonly"], attach: nil}
+      assert Blob.edge_to_map(alone) == %{"needs" => %{"calendar" => oauth}}
+
+      # An edge with no need writes none.
+      refute Map.has_key?(Blob.edge_to_map(%Edge{}), "needs")
+    end
+
+    test "a need outside its shape is refused, never read looser" do
+      good = %{"provider" => "supabase.com", "fields" => ["url"]}
+
+      for needs <- [
+            %{},
+            [],
+            %{"Key" => good},
+            %{"key" => "supabase.com"},
+            %{"key" => Map.delete(good, "provider")},
+            %{"key" => Map.put(good, "provider", "")},
+            %{"key" => Map.delete(good, "fields")},
+            %{"key" => Map.put(good, "fields", [""])},
+            %{"key" => Map.put(good, "scopes", "all")},
+            %{"key" => Map.put(good, "attach", %{"in" => "header"})},
+            %{"key" => Map.put(good, "entry_id", "vault-1")},
+            %{"key" => Map.put(good, "values", %{"url" => "x"})}
+          ] do
+        assert {:error, {:invalid_resource, "<wire>", "<wire>", :needs, _reason}} =
+                 Blob.parse_edge(%{"needs" => needs}),
+               inspect(needs)
+      end
+    end
+  end
+
   describe "entry_digest_conflicts/1" do
     test "the same entry with two binding digests is listed" do
       blob = parse!(golden())

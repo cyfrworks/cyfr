@@ -104,6 +104,17 @@ defmodule Prima.ManifestTinctureTest do
     refused(%{"subjects" => "run"})
   end
 
+  test "a page talks to CYFR alone: a manifest that declares connect is refused at every write" do
+    for connect <- [["api.example.com"], [], "api.example.com"] do
+      assert {:error, {:invalid_manifest, [{:invalid_tincture, sentence}]}} =
+               Manifest.validate(manifest(%{"connect" => connect}), fn _path -> true end)
+
+      assert sentence =~ "tincture.connect is not a key a tincture declares"
+    end
+
+    assert :ok = Manifest.validate(manifest(%{"entry" => "index.html"}), fn _path -> true end)
+  end
+
   test "frame.placement is no part of the grammar: a declaration naming it is refused" do
     for placement <- ["canvas", "desktop", nil] do
       assert refused(%{"frame" => %{"placement" => placement}}) ==

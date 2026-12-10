@@ -95,6 +95,13 @@ defmodule Prima.Manifest.Needs do
   @type error :: {:invalid_needs, term()}
 
   @doc """
+  Whether `name` is a need's name: lowercase, at most 32 characters, a
+  letter first, then letters, digits, `_` and `-`.
+  """
+  @spec valid_name?(term()) :: boolean()
+  def valid_name?(name), do: is_binary(name) and Regex.match?(@name_re, name)
+
+  @doc """
   Validate a decoded manifest's `needs` block. Absent is valid.
   """
   @spec validate(map() | nil) :: :ok | {:error, error()}
@@ -358,7 +365,7 @@ defmodule Prima.Manifest.Needs do
 
   defp validate_need(name, entry) do
     cond do
-      not is_binary(name) or not Regex.match?(@name_re, name) ->
+      not valid_name?(name) ->
         {:error, {:invalid_needs, {:invalid_name, name}}}
 
       not is_map(entry) ->

@@ -185,8 +185,6 @@ defmodule Prima.RefusalTest do
     {{:invalid_manifest,
       [{:invalid_kind, "it declares both a tincture block and an agent block"}]},
      :invalid_argument},
-    {{:invalid_manifest, [{:invalid_provides, {:no_attach, "r:local.db", "signing"}}]},
-     :invalid_argument},
     {{:invalid_manifest, "manifest.json is not valid JSON"}, :invalid_argument},
     {{:invalid_manifest,
       {:invalid_value, ["dependencies", "dynamic", "x"], :float_not_permitted}},

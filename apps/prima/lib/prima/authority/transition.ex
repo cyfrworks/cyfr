@@ -41,8 +41,8 @@ defmodule Prima.Authority.Transition do
   ## Root budget
 
   `step/3` is the decision alone and charges nothing. Where work is
-  dispatched, every outcome that starts work — a bound child, a zero
-  child, or an allowed tool call — also takes one
+  dispatched, every outcome that starts work — a child or an allowed
+  tool call — also takes one
   slot of the root-keyed invoke budget until it settles, and exhaustion
   turns the outcome into `{:deny, :invoke_budget_exhausted}`
   (`Sanctum.Authority.step/4`). A denied or malformed step consumes
@@ -91,7 +91,6 @@ defmodule Prima.Authority.Transition do
 
   @type outcome ::
           {:child, Authority.t()}
-          | {:child_zero, Authority.t()}
           | {:deny, deny_reason()}
           | {:allow_tool, {:tools, String.t()} | {:tool_server, String.t()}}
           | {:allow_emit, {:attributed, String.t()} | :untrusted}
@@ -117,7 +116,7 @@ defmodule Prima.Authority.Transition do
   @spec deny_message(refusal()) :: String.t()
   def deny_message(:depth_cap), do: "invocation depth cap reached"
   def deny_message(:invoke_budget_exhausted), do: "invoke budget exhausted"
-  def deny_message(:edge_only), do: "this need is edge-only and cannot be invoked"
+  def deny_message(:edge_only), do: "no edge of this node's manifest declares the reagent"
   def deny_message({:need, :required}), do: "a declared need is required for this invocation"
   def deny_message({:need, :undeclared}), do: "the named need is not declared by this node"
   def deny_message(:tool_not_granted), do: "tool not granted on this node's consent"
@@ -163,7 +162,7 @@ defmodule Prima.Authority.Transition do
   def refusal?({:invalid_need, _need}), do: true
   def refusal?(_reason), do: false
 
-  @outcome_tags [:child, :child_zero, :deny, :allow_tool, :allow_emit, :invalid]
+  @outcome_tags [:child, :deny, :allow_tool, :allow_emit, :invalid]
 
   # ============================================================================
   # The relation — every combination, written out
@@ -259,7 +258,9 @@ defmodule Prima.Authority.Transition do
   defp apply_handler(:reject_malformed, _auth, fun, target),
     do: {:invalid, {:malformed_target, fun, target_tag(target)}}
 
-  # Bound invocation checks depth, self-invocation, needs, then the consent edge.
+  # Bound invocation checks depth, self-invocation, needs, then the edge:
+  # an invoke no edge declares is refused, never run inert (the manifest
+  # is the ceiling).
 
   defp invoke_bound(auth, inv) do
     {:ok, node} = Authority.current_node(auth)
@@ -293,33 +294,24 @@ defmodule Prima.Authority.Transition do
         end
 
       {:error, :no_edge} ->
-        cond do
-          # No edge binds an account to pick.
-          connection(inv) ->
-            {:deny, :connection_not_granted}
-
-          # Dynamic dispatch is normal; it just carries nothing.
-          auth.invoke_mode == :open_inert ->
-            {:child_zero, Authority.unbound_child(auth, inv.reference)}
-
-          # Containment: a public profile cannot even trampoline inertly.
-          auth.invoke_mode == :edge_only ->
-            {:deny, :edge_only}
-        end
+        # No edge binds an account to pick.
+        if connection(inv),
+          do: {:deny, :connection_not_granted},
+          else: {:deny, :edge_only}
     end
   end
 
   defp connection(inv), do: Map.get(inv, :connection)
 
   # Unbound invoke consults no blob node — the Authority has none to
-  # consult (policy is :none, structurally). Only the universal bounds
-  # apply; the outcome is a zero child, and a named account, which no
-  # binding of an unbound cursor holds, is refused.
+  # consult (policy is :none, structurally), so no edge declares any
+  # target: after the universal bounds, every invoke is refused, and a
+  # named account, which no binding of an unbound cursor holds, too.
   defp invoke_unbound(auth, inv) do
     with :ok <- check_depth(auth) do
       if connection(inv),
         do: {:deny, :connection_not_granted},
-        else: {:child_zero, Authority.unbound_child(auth, inv.reference)}
+        else: {:deny, :edge_only}
     end
   end
 

@@ -91,6 +91,34 @@ defmodule Prima.EntryPathTest do
     end
   end
 
+  describe "covering_grant/2" do
+    test "the exact entry, else the longest folder, else the wildcard" do
+      grants = ["*", "data/", "data/notes/", "data/notes/today.md"]
+
+      assert EntryPath.covering_grant("data/notes/today.md", grants) ==
+               {:ok, "data/notes/today.md"}
+
+      assert EntryPath.covering_grant("data/notes/tomorrow.md", grants) == {:ok, "data/notes/"}
+      assert EntryPath.covering_grant("data/notes", grants) == {:ok, "data/notes/"}
+      assert EntryPath.covering_grant("data/other.md", grants) == {:ok, "data/"}
+      assert EntryPath.covering_grant("logs/today.txt", grants) == {:ok, "*"}
+    end
+
+    test "it answers only an entry path_granted?/2 reads as admitting" do
+      grants = ["data/notes/", "data/report.md"]
+
+      for path <- ["data/notesheet.md", "data/report.md/x", "data/", "logs/a"] do
+        refute EntryPath.path_granted?(path, grants), path
+        assert EntryPath.covering_grant(path, grants) == :none, path
+      end
+
+      assert EntryPath.covering_grant("data/a", []) == :none
+      assert EntryPath.covering_grant("data/a", ["data/*"]) == :none
+      assert EntryPath.covering_grant(nil, ["*"]) == :none
+      assert EntryPath.covering_grant("data/a", nil) == :none
+    end
+  end
+
   describe "door_path/1" do
     test "a folder keeps its trailing slash" do
       assert EntryPath.door_path("data/notes/") == "data/notes/"

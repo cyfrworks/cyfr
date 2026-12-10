@@ -139,6 +139,47 @@ defmodule Prima.Test.AuthorityFixtures do
     blob
   end
 
+  @doc """
+  The fixture graph as its manifests build it (`Sanctum.Authority.Manifest`):
+  the same nodes and edges, the callee's credential need `key` unbound on
+  both of its edges (`needs`) where `graph_map/0` binds an entry, attached
+  on the source edge and never on the destination edge.
+  """
+  def manifest_graph_map do
+    need = %{"provider" => "supabase.com", "fields" => ["anon_key", "url"]}
+
+    update_in(graph_map(), ["nodes", @caller, "edges"], fn edges ->
+      edges
+      |> Map.update!("#{@callee}|source", fn edge ->
+        edge
+        |> Map.delete("vault")
+        |> Map.put("needs", %{"key" => Map.put(need, "attach", attach_map())})
+      end)
+      |> Map.update!("#{@callee}|dest", fn edge ->
+        edge |> Map.delete("vault") |> Map.put("needs", %{"key" => need})
+      end)
+    end)
+  end
+
+  def manifest_blob! do
+    {:ok, blob} = Blob.parse(manifest_graph_map())
+    blob
+  end
+
+  @doc "What a root is built for (`Prima.Authority.root/3`): the caller and the activation."
+  def spec(overrides \\ %{}),
+    do: Map.merge(%{source_ref: @caller, activation: activation()}, overrides)
+
+  @doc """
+  A root built from `spec/1` over `manifest_blob!/0`. Opts pass through to
+  root/3, with `:ceiling` defaulting to `ceiling/0`.
+  """
+  def spec_root!(overrides \\ %{}, opts \\ []) do
+    opts = Keyword.put_new_lazy(opts, :ceiling, &ceiling/0)
+    {:ok, auth} = Authority.root(spec(overrides), manifest_blob!(), opts)
+    auth
+  end
+
   def activation do
     %{
       @caller => "sha256:act-caller",

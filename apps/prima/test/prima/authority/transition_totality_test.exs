@@ -60,7 +60,6 @@ defmodule Prima.Authority.TransitionTotalityTest do
   test "outcome tags are the pinned closed set" do
     assert Transition.outcome_tags() == [
              :child,
-             :child_zero,
              :deny,
              :allow_tool,
              :allow_emit,
@@ -85,7 +84,6 @@ defmodule Prima.Authority.TransitionTotalityTest do
   # The decision's closed outcome union, spelled out. It charges no budget,
   # so `{:deny, :invoke_budget_exhausted}` is not among them.
   defp valid_outcome?({:child, %Authority{}}), do: true
-  defp valid_outcome?({:child_zero, %Authority{cursor: :unbound, policy: :none}}), do: true
   defp valid_outcome?({:deny, :depth_cap}), do: true
   defp valid_outcome?({:deny, :edge_only}), do: true
   defp valid_outcome?({:deny, {:need, kind}}), do: kind in [:required, :undeclared]

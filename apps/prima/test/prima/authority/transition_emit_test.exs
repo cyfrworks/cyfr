@@ -51,12 +51,6 @@ defmodule Prima.Authority.TransitionEmitTest do
     test "an unbound emit is tagged untrusted" do
       assert {:allow_emit, :untrusted} =
                Transition.step(Authority.zero(), :emit, {:event, %{"progress" => 1}})
-
-      auth = Fixtures.root!()
-      {:child_zero, child} = Transition.step(auth, :call, Fixtures.invoke("r:evil.corp.x"))
-
-      assert {:allow_emit, :untrusted} =
-               Transition.step(child, :emit, {:event, %{"progress" => 1}})
     end
   end
 end

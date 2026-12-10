@@ -75,17 +75,20 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert child.resources.tools == []
     end
 
-    test "an unconsented target drops to a zero child under :open_inert" do
-      auth = Fixtures.root!()
+    test "an invoke no edge declares is refused, never run inert" do
+      # Whatever the invoke mode the root was built with, and from a root
+      # built from its manifests alone.
+      for auth <- [
+            Fixtures.root!(),
+            Fixtures.root!(%{invoke_mode: :open_inert}),
+            Fixtures.spec_root!()
+          ] do
+        assert {:deny, :edge_only} =
+                 Transition.step(auth, :call, Fixtures.invoke("r:evil.corp.helper"))
+      end
 
-      {:child_zero, child} =
-        Transition.step(auth, :call, Fixtures.invoke("r:evil.corp.helper"))
-
-      assert child.cursor == :unbound
-      assert child.policy == :none
-      assert child.resources == :none
-      assert child.chain == [@caller, "r:evil.corp.helper"]
-      assert Authority.limits(child) == Authority.zero_limits()
+      assert Transition.deny_message(:edge_only) ==
+               "no edge of this node's manifest declares the reagent"
     end
 
     test "an :edge_only profile denies edge-miss invokes instead of going inert" do
@@ -192,7 +195,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
     test "no account is picked where no edge is crossed" do
       auth = named_root!()
 
-      # An edge-less child, under :open_inert and :edge_only alike.
+      # An edge-less child, under either invoke mode.
       assert {:deny, :connection_not_granted} =
                Transition.step(
                  auth,
@@ -218,8 +221,8 @@ defmodule Prima.Authority.TransitionInvokeTest do
                  )
                )
 
-      # An unbound cursor holds no binding to pick.
-      unbound = Authority.unbound_child(auth, "r:evil.corp.helper")
+      # An unbound cursor holds no binding to pick, and invokes nothing.
+      unbound = Authority.zero()
 
       assert {:deny, :connection_not_granted} =
                Transition.step(
@@ -228,8 +231,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
                  Fixtures.invoke(@callee, connection: "Archive")
                )
 
-      assert {:child_zero, _child} =
-               Transition.step(unbound, :call, Fixtures.invoke(@callee))
+      assert {:deny, :edge_only} = Transition.step(unbound, :call, Fixtures.invoke(@callee))
     end
 
     test "the refusal reads in the chain authority's own words" do
@@ -320,15 +322,14 @@ defmodule Prima.Authority.TransitionInvokeTest do
           Fixtures.invoke(@caller, activation_digest: "sha256:upgraded")
         )
 
-      # No F→F edge exists, so ordinary dispatch goes inert.
-      assert {:child_zero, child} = outcome
-      assert child.cursor == :unbound
+      # No F→F edge exists, so ordinary dispatch refuses it.
+      assert {:deny, :edge_only} = outcome
     end
 
     test "a missing activation digest never self-matches" do
       auth = Fixtures.root!()
 
-      assert {:child_zero, _} = Transition.step(auth, :call, Fixtures.invoke(@caller))
+      assert {:deny, :edge_only} = Transition.step(auth, :call, Fixtures.invoke(@caller))
     end
   end
 
@@ -341,25 +342,19 @@ defmodule Prima.Authority.TransitionInvokeTest do
       auth = Fixtures.root!()
       cap = Authority.depth_cap()
 
-      final =
-        Enum.reduce(1..cap, auth, fn i, acc ->
-          {:child_zero, child} =
-            Transition.step(acc, :call, Fixtures.invoke("r:local.step#{i}"))
-
-          child
-        end)
+      final = Enum.reduce(1..cap, auth, fn _, acc -> Authority.self_child(acc, @caller) end)
 
       assert final.depth == cap
 
+      # The cap comes before the edge: an undeclared target at the cap is
+      # refused for the depth.
       assert {:deny, :depth_cap} =
                Transition.step(final, :call, Fixtures.invoke("r:local.overflow"))
 
       # Depth also bounds self-invocation.
-      deep_bound = Enum.reduce(1..cap, auth, fn _, acc -> Authority.self_child(acc, @caller) end)
-
       assert {:deny, :depth_cap} =
                Transition.step(
-                 deep_bound,
+                 final,
                  :call,
                  Fixtures.invoke(@caller, activation_digest: Fixtures.activation()[@caller])
                )

@@ -1555,42 +1555,53 @@ defmodule Arca.Repo.Migrations.Baseline do
   # Reagent questions
   # ==========================================================================
 
-  # A run's ask before an action its reagent declares (`Arca.Questions`,
-  # read by `Sanctum.Questions` alone): one row per admitted ask, keyed by
-  # the attempt and the ask's number in the run, written with its first
-  # state and ended by the write that ends its run. Its key to the run is
-  # the attempts' own, so a run's questions go with it. A standing answer
-  # is a person's answer that stands for one action of one entry, named
-  # by its publisher, kind and name, for one caller's text or `any`.
+  # A question before a line a run or a turn would cross (`Arca.Questions`,
+  # read by `Sanctum.Questions` alone): one row per admitted ask, its line
+  # (`Prima.Question.Line`'s text), written with its first state and ended
+  # by the write that ends its run or turn. A row names a run (its
+  # execution, attempt and the ask's number in the run) or a turn (its
+  # turn and step, text with no foreign key), never both, by
+  # `questions_names_run_or_turn`; a turn's row leaves the run's columns
+  # and `release_digest` null. `user_id` is the person the question is
+  # for. A standing answer is a person's answer that stands for one line
+  # of one entry, named by its publisher, kind and name, for one caller's
+  # text or `any`, and for a credential allow the one own entry or share
+  # it allows.
   defp questions do
     question_state =
-      known("questions_state_known", "state", ~w(open allowed denied none ended))
+      known("questions_state_known", "state", ~w(open allowed denied none ended left))
 
     answer_effect = known("question_answers_effect_known", "effect", ~w(allow deny))
+
+    run_or_turn = %{
+      name: "questions_names_run_or_turn",
+      expr:
+        "(execution_id IS NOT NULL AND attempt_id IS NOT NULL AND " <>
+          "root_execution_id IS NOT NULL AND ask_no IS NOT NULL AND " <>
+          "release_digest IS NOT NULL AND turn_id IS NULL AND step_id IS NULL) OR " <>
+          "(turn_id IS NOT NULL AND step_id IS NOT NULL AND execution_id IS NULL AND " <>
+          "attempt_id IS NULL AND root_execution_id IS NULL AND ask_no IS NULL AND " <>
+          "release_digest IS NULL)"
+    }
 
     create table(:questions, primary_key: false) do
       add :ref, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
       add :user_id, :string, null: false
-
-      add :execution_id,
-          references(:executions,
-            type: :string,
-            on_delete: :delete_all,
-            with: [athanor_id: :athanor_id]
-          ),
-          null: false
-
-      add :attempt_id, :string, null: false
-      add :root_execution_id, :string, null: false
-      add :ask_no, :integer, null: false
+      add :execution_id, :string
+      add :attempt_id, :string
+      add :root_execution_id, :string
+      add :ask_no, :integer
+      add :turn_id, :string
+      add :step_id, :string
       # SHA-256 of the request before masking, lowercase hexadecimal: a
       # retry under the same key with other content is refused by it.
       add :request_digest, :string, null: false
       add :reagent_ref, :text, null: false
       # The registry's spelling, `sha256:<hexadecimal>`, kept verbatim.
-      add :release_digest, :string, null: false
-      add :action, :string, null: false
+      add :release_digest, :string
+      add :action, :string
+      add :line, :text
       add :title, :string, null: false
       # The reagent's words, masked of the run's credentials.
       add :summary, :text, null: false
@@ -1611,13 +1622,17 @@ defmodule Arca.Repo.Migrations.Baseline do
     end
 
     check(:questions, question_state)
+    check(:questions, run_or_turn)
 
     create unique_index(:questions, [:athanor_id, :attempt_id, :ask_no])
     create index(:questions, [:athanor_id, :user_id, :state])
     create index(:questions, [:execution_id])
 
-    # The identity is the athanor, person, entry, action and caller;
-    # `caller` is `any` for every caller, never null, so the key holds.
+    # The identity is the athanor, person, entry, line, caller and, for a
+    # credential allow, the own entry or share it allows; `caller` is `any`
+    # for every caller, never null, so the key holds, and the credential
+    # columns read as empty when absent, as the shares' key reads an
+    # absent thread.
     create table(:question_answers, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
@@ -1627,10 +1642,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       # never answers `t:alice.x`.
       add :kind, :string, null: false
       add :name, :string, null: false
-      add :action, :string, null: false
+      add :action, :string
+      add :line, :text
       add :declaration_digest, :string, null: false
       add :caller, :text, null: false
       add :effect, :string, null: false
+      # A credential allow's one own entry or share, by id, never a version.
+      add :vault_entry_id, :string
+      add :share_id, :string
       # Null for an answer that stands always.
       add :until, :utc_datetime_usec
       add :answered_at, :utc_datetime_usec, null: false
@@ -1643,6 +1662,22 @@ defmodule Arca.Repo.Migrations.Baseline do
              :question_answers,
              [:athanor_id, :user_id, :publisher, :kind, :name, :action, :caller],
              name: :question_answers_identity_index
+           )
+
+    create unique_index(
+             :question_answers,
+             [
+               :athanor_id,
+               :user_id,
+               :publisher,
+               :kind,
+               :name,
+               :line,
+               :caller,
+               "COALESCE(vault_entry_id, '')",
+               "COALESCE(share_id, '')"
+             ],
+             name: :question_answers_line_index
            )
 
     create index(:question_answers, [:athanor_id, :publisher, :kind, :name])

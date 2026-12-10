@@ -233,6 +233,50 @@ defmodule Prima.AuthorityTest do
     end
   end
 
+  describe "root/3 from what its manifests build" do
+    test "binds at the source with its ingress, naming no profile, consent or account" do
+      auth = Prima.Test.AuthorityFixtures.spec_root!()
+
+      assert auth.cursor == {:bound, @caller}
+      assert auth.chain == [@caller]
+      assert auth.activation == Prima.Test.AuthorityFixtures.activation()
+      assert %{profile_id: nil, consent_id: nil, profile_kind: nil} = auth
+      assert auth.source_ref == @caller
+      assert {:ok, ingress} = Blob.ingress(auth.policy, @caller)
+      assert auth.resources == ingress
+      assert auth.budget.cap == 30
+
+      # A credential need rides its edge unbound, attached or not.
+      {:ok, edge} = Blob.lookup_edge(auth.policy, @caller, @callee, "source")
+      assert edge.vault == nil
+
+      assert {:ok, %{provider: "supabase.com", fields: ["anon_key", "url"], attach: %{}}} =
+               Edge.need(edge, "key")
+
+      {:ok, dest} = Blob.lookup_edge(auth.policy, @caller, @callee, "dest")
+      assert {:ok, %{attach: nil, scopes: []}} = Edge.need(dest, "key")
+      assert Edge.need(dest, "other") == :error
+    end
+
+    test "fails closed on a spec without its source or activation, or off the graph" do
+      blob = Prima.Test.AuthorityFixtures.manifest_blob!()
+      activation = Prima.Test.AuthorityFixtures.activation()
+
+      assert {:error, {:invalid_root, :source_ref}} =
+               Authority.root(%{source_ref: "", activation: activation}, blob, ceiling: @ceiling)
+
+      assert {:error, {:invalid_root, :activation}} =
+               Authority.root(%{source_ref: @caller, activation: %{@caller => 1}}, blob,
+                 ceiling: @ceiling
+               )
+
+      assert {:error, {:unknown_source_node, "r:local.absent"}} =
+               Authority.root(%{source_ref: "r:local.absent", activation: activation}, blob,
+                 ceiling: @ceiling
+               )
+    end
+  end
+
   # ============================================================================
   # A turn's authority
   # ============================================================================
@@ -256,6 +300,26 @@ defmodule Prima.AuthorityTest do
       plain = Authority.turn("agent:local.aqua", ["notes.keep"], [])
       refute "native_search" in plain.resources.tools
     end
+
+    test "carries ask when the soul's tools_mode is manual, and only then" do
+      manual = Authority.turn("agent:local.aqua", ["notes.keep"], [], :manual)
+      automatic = Authority.turn("agent:local.aqua", ["notes.keep"], [], :automatic)
+
+      assert manual.ask
+      refute automatic.ask
+      refute Authority.turn("agent:local.aqua", ["notes.keep"], []).ask
+      # A fresh budget each, and nothing else apart.
+      assert %{manual | ask: false, budget: nil} == %{automatic | budget: nil}
+
+      # Every other authority asks nothing of its person for a tool call.
+      refute Authority.zero().ask
+      refute Prima.Test.AuthorityFixtures.spec_root!().ask
+
+      # apply/3 keeps the deliberately-invalid mode out of the type checker.
+      assert_raise FunctionClauseError, fn ->
+        apply(Authority, :turn, ["agent:local.aqua", [], [], :sometimes])
+      end
+    end
   end
 
   # ============================================================================
@@ -266,35 +330,6 @@ defmodule Prima.AuthorityTest do
     setup do
       {:ok, auth} = Authority.root(profile(), blob(), ceiling: @ceiling)
       %{auth: auth}
-    end
-
-    test "unbound_child is structurally zero", %{auth: auth} do
-      child = Authority.unbound_child(auth, "r:evil.corp.tool")
-
-      assert child.policy == :none
-      assert child.resources == :none
-      assert child.cursor == :unbound
-      assert child.profile_id == nil
-      assert child.consent_id == nil
-      assert child.source_ref == nil
-      assert child.profile_kind == nil
-      assert child.activation == %{}
-      assert child.invoke_mode == :open_inert
-      assert child.chain == [@caller, "r:evil.corp.tool"]
-      assert child.depth == 1
-      assert Authority.limits(child) == Authority.zero_limits()
-      # Still spends the root's budget.
-      assert child.budget == auth.budget
-    end
-
-    test "unbound is absorbing", %{auth: auth} do
-      child = Authority.unbound_child(auth, "r:evil.corp.tool")
-      grandchild = Authority.unbound_child(child, "r:local.http")
-
-      assert grandchild.policy == :none
-      assert grandchild.cursor == :unbound
-      assert grandchild.chain == [@caller, "r:evil.corp.tool", "r:local.http"]
-      assert grandchild.depth == 2
     end
 
     test "a bound child holds the edge's default binding, without its named ones", %{
@@ -335,6 +370,13 @@ defmodule Prima.AuthorityTest do
     end
   end
 
+  describe "credential_holder?/1" do
+    test "a run holds a readable credential exactly when its attempt's word says one reached it" do
+      assert Authority.credential_holder?(true)
+      refute Authority.credential_holder?(false)
+    end
+  end
+
   describe "credential_holder?/2" do
     setup do
       {:ok, auth} = Authority.root(profile(), blob(), ceiling: @ceiling)
@@ -368,7 +410,6 @@ defmodule Prima.AuthorityTest do
       for authority <- [
             auth,
             Authority.zero(),
-            Authority.unbound_child(auth, "r:evil.corp.tool"),
             %{auth | resources: provided}
           ] do
         refute Authority.credential_holder?(authority, true)
@@ -424,9 +465,10 @@ defmodule Prima.AuthorityTest do
       %{root: root, child: Authority.bound_child(root, @callee, edge)}
     end
 
-    test "reads back a root, a bound child, an unbound child and the zero authority",
+    test "reads back a root, a bound child, a root built from its manifests and the zero " <>
+           "authority",
          %{root: root, child: child} do
-      for auth <- [root, child, Authority.unbound_child(child, "r:evil.corp.tool")] do
+      for auth <- [root, child, Prima.Test.AuthorityFixtures.spec_root!()] do
         wire = Authority.to_wire(auth)
         assert {:ok, back} = Authority.from_wire(wire)
         assert back == decoded(auth)
@@ -439,8 +481,8 @@ defmodule Prima.AuthorityTest do
       assert back == decoded(zero)
     end
 
-    test "reads an absent member as nil, as an assignment carries the map", %{child: child} do
-      unbound = Authority.unbound_child(child, "r:evil.corp.tool")
+    test "reads an absent member as nil, as an assignment carries the map" do
+      unbound = Authority.zero()
       sparse = unbound |> Authority.to_wire() |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
       refute Map.has_key?(sparse, "profile_id")
