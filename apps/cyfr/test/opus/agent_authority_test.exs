@@ -5,8 +5,8 @@ defmodule Opus.AgentAuthorityTest do
   @moduledoc """
   A turn's model call is a root of its own on the brain's own manifest,
   naming its turn, with no parent: the authority built for one brain holds
-  that brain's graph and destination alone, and binds no key. A crew
-  member is no source of its own.
+  that brain's graph and destination alone. A crew member is no source of
+  its own.
   """
 
   use ExUnit.Case, async: false
@@ -61,7 +61,6 @@ defmodule Opus.AgentAuthorityTest do
   } do
     {:ok, %{authority: authority}} = Admission.root(ctx, @openai)
     assert authority.source_ref == @openai
-    assert authority.resources.vault == nil
 
     # The call roots on the brain's own manifest, with no parent, and names
     # its turn: its own answers about itself need no key.
@@ -98,7 +97,6 @@ defmodule Opus.AgentAuthorityTest do
     for {brain, host} <- [{@openai, "api.openai.com"}, {@openrouter, "openrouter.ai"}] do
       {:ok, %{authority: authority}} = Admission.root(ctx, brain)
       assert Map.keys(authority.policy.nodes) == [brain]
-      assert authority.resources.vault == nil
       assert authority.resources.egress.domains == [host]
     end
   end
