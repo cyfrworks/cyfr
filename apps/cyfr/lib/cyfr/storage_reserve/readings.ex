@@ -19,12 +19,11 @@ defmodule Cyfr.StorageReserve.Readings do
   (`Cyfr.StorageReserve.Disk.free_bytes/1`), failed or not, and every
   later one in that interval answers it, so a hung filesystem holds up
   one reader an interval, not each monitor in turn. A path whose identity
-  cannot be read is read on its own. Readings of an earlier interval are
-  dropped when a later one is kept. The identity and the reserve file's
-  allocation are the filesystem's own, unshared.
-
-  A reading that cannot be had from this process, gone, restarting or
-  late, is an error, which the monitor takes as unread.
+  cannot be read is a filesystem of its own. Readings of an earlier
+  interval are dropped when a later one is kept. The identity and the
+  reserve file's allocation are the filesystem's own, unshared. A reading
+  this process cannot answer, gone, restarting or late, is an exit, which
+  the monitor takes as unread.
   """
 
   @behaviour Cyfr.StorageReserve.Disk
@@ -60,11 +59,8 @@ defmodule Cyfr.StorageReserve.Readings do
 
   @doc "As `free_bytes/1`, from the readings `server`."
   @spec free_bytes(GenServer.server(), Path.t()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def free_bytes(server, path) when is_binary(path) do
-    GenServer.call(server, {:free_bytes, path}, @call_ms)
-  catch
-    :exit, _gone_or_late -> {:error, :unread}
-  end
+  def free_bytes(server, path) when is_binary(path),
+    do: GenServer.call(server, {:free_bytes, path}, @call_ms)
 
   @impl Disk
   defdelegate device(path), to: Disk
@@ -84,22 +80,17 @@ defmodule Cyfr.StorageReserve.Readings do
 
   @impl GenServer
   def handle_call({:free_bytes, path}, _from, %{disk: disk} = state) do
-    now = state.interval.()
+    key = {state.interval.(), filesystem(disk, path)}
 
-    case filesystem(disk, path) do
-      {:ok, filesystem} ->
-        case Map.fetch(state.readings, {now, filesystem}) do
-          {:ok, reading} ->
-            {:reply, reading, state}
+    case Map.fetch(state.readings, key) do
+      {:ok, reading} ->
+        {:reply, reading, state}
 
-          :error ->
-            reading = read(disk, path)
-            readings = for {{^now, _}, _} = kept <- state.readings, into: %{}, do: kept
-            {:reply, reading, %{state | readings: Map.put(readings, {now, filesystem}, reading)}}
-        end
-
-      :unread ->
-        {:reply, read(disk, path), state}
+      :error ->
+        reading = disk.free_bytes(path)
+        {now, _filesystem} = key
+        readings = for {{^now, _}, _} = kept <- state.readings, into: %{}, do: kept
+        {:reply, reading, %{state | readings: Map.put(readings, key, reading)}}
     end
   end
 
@@ -113,22 +104,11 @@ defmodule Cyfr.StorageReserve.Readings do
 
   defp interval, do: Integer.floor_div(System.monotonic_time(:millisecond), @interval_ms)
 
+  # A path whose filesystem cannot be told is a filesystem of its own.
   defp filesystem(disk, path) do
     case disk.device(path) do
-      {:ok, device} -> {:ok, device}
-      _unread -> :unread
+      {:ok, device} -> {:device, device}
+      _unread -> {:path, path}
     end
-  rescue
-    _ -> :unread
-  catch
-    _kind, _reason -> :unread
-  end
-
-  defp read(disk, path) do
-    disk.free_bytes(path)
-  rescue
-    _ -> {:error, :unread}
-  catch
-    _kind, _reason -> {:error, :unread}
   end
 end

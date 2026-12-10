@@ -946,16 +946,21 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
 
   defmodule CountedDisk do
     @moduledoc false
-    # The test's Disk, counting every free-space reading made of it.
-    def start_link, do: Agent.start_link(fn -> 0 end, name: __MODULE__)
-    def reads, do: Agent.get(__MODULE__, & &1)
+    # The test's Disk, counting every free-space reading made of it, whose
+    # filesystems the test may make unknown.
+    def start_link, do: Agent.start_link(fn -> %{reads: 0, known: true} end, name: __MODULE__)
+    def reads, do: Agent.get(__MODULE__, & &1.reads)
+    def unknown!, do: Agent.update(__MODULE__, &%{&1 | known: false})
 
     def free_bytes(path) do
-      Agent.update(__MODULE__, &(&1 + 1))
+      Agent.update(__MODULE__, &%{&1 | reads: &1.reads + 1})
       Disk.free_bytes(path)
     end
 
-    defdelegate device(path), to: Disk
+    def device(path) do
+      if Agent.get(__MODULE__, & &1.known), do: Disk.device(path), else: {:error, :unread}
+    end
+
     defdelegate allocate(file, bytes), to: Disk
   end
 
@@ -1023,6 +1028,41 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
 
       next!(clock)
       assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 4}
+    end
+
+    test "a reading that fails is answered for its interval, and both gates close",
+         %{a: a, b: b, clock: clock} do
+      # No free space set: every reading of the one filesystem fails.
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+
+      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:depleted, :depleted}, 1}
+
+      next!(clock)
+      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:depleted, :depleted}, 2}
+    end
+
+    test "a path whose filesystem cannot be told is read on its own", %{a: a, b: b} do
+      Disk.set_free(10 * @bytes)
+      CountedDisk.unknown!()
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+
+      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 2}
+    end
+
+    test "only the interval's readings are kept", %{a: a, b: b, clock: clock} do
+      Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes})
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+
+      for _interval <- 1..3 do
+        next!(clock)
+        poll_both(by_a, by_b)
+      end
+
+      assert %{readings: readings} = :sys.get_state(SharedDisk.server())
+      assert readings |> Map.keys() |> Enum.map(&elem(&1, 0)) == [3, 3]
     end
 
     test "below the reserve each CYFR's gate closes, and above it opens again",

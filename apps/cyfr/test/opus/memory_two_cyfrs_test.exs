@@ -141,7 +141,8 @@ defmodule Opus.MemoryTwoCyfrsTest do
   test "one poll asks an endpoint once for both CYFRs, and each file keeps its own counters",
        %{a: a, b: b} do
     name = "wrk_once_#{System.unique_integer([:positive])}"
-    asked = counted([counter(1, a, 40), counter(2, b, 900), counter(3, a, 60, "build")])
+    keeper = keeper([counter(1, a, 40), counter(2, b, 900), counter(3, a, 60, "build")])
+    asked = counted(keeper)
     poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
 
     # Both files at one cursor, from 0: one ask after it, read by both.
@@ -153,11 +154,26 @@ defmodule Opus.MemoryTwoCyfrsTest do
     assert [%{rev: 2, kind: "run", bytes: 900}] = stored(b, name)
     assert {cursors(a)[name], cursors(b)[name]} == {3, 3}
 
-    # The answer lives one poll: the next asks again, once, after the
-    # cursor both files moved to.
+    # The answer lives one poll: each next poll asks again, once, after the
+    # cursor both files moved to, and hears what the keeper counted since.
     send(poller, :poll)
     _state = :sys.get_state(poller)
-    assert asked.revs.() == [0, 3]
+    Agent.update(keeper, fn _pages -> pages([counter(4, a, 80, "build")]) end)
+    send(poller, :poll)
+    _state = :sys.get_state(poller)
+
+    assert asked.revs.() == [0, 3, 3]
+    assert [%{rev: 4, kind: "build", bytes: 80}, %{rev: 1}] = stored(a, name)
+    assert {cursors(a)[name], cursors(b)[name]} == {4, 4}
+  end
+
+  test "an endpoint that does not answer is asked once a poll for both CYFRs" do
+    asked = counted(fn _after -> {:error, :unreachable} end)
+    poller = poller([%{name: "wrk_down", service: :runtime, ask: asked.ask}])
+    send(poller, :poll)
+    _state = :sys.get_state(poller)
+
+    assert asked.revs.() == [0, 0]
   end
 
   test "a closing CYFR is not asked for and its file is not written", %{a: a, b: b} do
@@ -168,7 +184,7 @@ defmodule Opus.MemoryTwoCyfrsTest do
     assert c.id in Enum.map(Cyfr.Instances.open_instances(), & &1.id)
 
     name = "wrk_closing_#{System.unique_integer([:positive])}"
-    asked = counted([counter(1, a, 40), counter(2, b, 900), counter(3, c, 70)])
+    asked = counted(keeper([counter(1, a, 40), counter(2, b, 900), counter(3, c, 70)]))
     _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
 
     assert asked.revs.() == [0]
@@ -180,15 +196,19 @@ defmodule Opus.MemoryTwoCyfrsTest do
     assert Instances.sql!(description.database, "SELECT count(*) FROM memory_counters") == [[0]]
   end
 
-  # An endpoint of fixed counters that records each rev it was asked after.
-  defp counted(counters) do
+  # An endpoint asking `keeper` (or answering as a function does) that
+  # records each rev it was asked after.
+  defp counted(keeper) do
     id = {:counted, System.unique_integer([:positive])}
     revs = start_supervised!(Supervisor.child_spec({Agent, fn -> [] end}, id: id))
+
+    answer =
+      if is_function(keeper, 1), do: keeper, else: &Agent.get(keeper, fn pages -> pages end).(&1)
 
     %{
       ask: fn after_rev ->
         Agent.update(revs, &[after_rev | &1])
-        pages(counters).(after_rev)
+        answer.(after_rev)
       end,
       revs: fn -> revs |> Agent.get(& &1) |> Enum.reverse() end
     }
