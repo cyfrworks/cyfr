@@ -3,9 +3,9 @@
 
 defmodule Opus.AttemptMaskingTest do
   @moduledoc """
-  A run's attempt is the one place its credentials are masked: the vault
-  field it discloses through `secret_get` and every OAuth token it
-  dispenses, each after its line, are
+  A run's attempt is the one place its credentials are masked: a vault
+  field it attached to a request and every OAuth token it dispenses after
+  its line are
   masked in the events its guest emits, in the text its emitter still holds
   when the run closes — which goes out before the terminal row — and in the
   output, the result payload, a failure message, the lifecycle events and
@@ -42,7 +42,7 @@ defmodule Opus.AttemptMaskingTest do
     fixture = attached!(ctx)
     :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
     assert fixture.secrets == %{}
-    assert %{"ok" => @field} = secret(fixture)
+    masking!(fixture, @field)
 
     {:ok, ctx: ctx, fixture: fixture, id: fixture.execution_id}
   end
@@ -127,21 +127,23 @@ defmodule Opus.AttemptMaskingTest do
     refute_unmasked(live_events())
   end
 
-  test "a token asked for while the run closes is masked, and one asked for after it is never dispensed",
+  test "a token dispensed before the run closes is masked, and one asked for after it is never dispensed",
        %{fixture: fixture, id: id} do
     attempt = fixture.pid
+    # A token's call is three steps of the attempt's (its chain, its line,
+    # its dispense): one dispensed before the close is in the set it masks
+    # with, and one whose first step reaches the attempt after the close
+    # is answered ended.
+    assert %{"ok" => @token} = token(fixture)
     :sys.suspend(attempt)
 
-    during = Task.async(fn -> token(fixture) end)
-    wait_until(fn -> queued(attempt) == 1 end)
     closing = Task.async(fn -> complete(fixture, %{"said" => @token}) end)
-    wait_until(fn -> queued(attempt) == 2 end)
+    wait_until(fn -> queued(attempt) == 1 end)
     after_close = Task.async(fn -> token(fixture) end)
-    wait_until(fn -> queued(attempt) == 3 end)
+    wait_until(fn -> queued(attempt) == 2 end)
 
     :sys.resume(attempt)
 
-    assert %{"ok" => @token} = Task.await(during)
     assert %{"ok" => %{"said" => @redacted}} = Task.await(closing)
     # The close ended the row under this runner's claim: a call after it
     # is answered ended, and nothing is dispensed.
@@ -185,6 +187,7 @@ defmodule Opus.AttemptMaskingTest do
       spawn_monitor(fn ->
         Arca.Instance.bind(instance(), fn ->
           fixture = attached!(ctx)
+          masking!(fixture, @field)
           :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
           emit!(fixture, %{"type" => "text.delta", "text" => "held " <> @token})
           send(test, {:opened, fixture})
@@ -225,7 +228,7 @@ defmodule Opus.AttemptMaskingTest do
 
     state = :sys.get_state(fixture.pid)
     assert state.secrets == %{}
-    assert length(state.dispensed) == 2
+    assert length(state.dispensed) == 1
     assert map_size(state.emit.held) == 1
     refute_unmasked(state)
     refute_unmasked(state.emit)
@@ -289,11 +292,10 @@ defmodule Opus.AttemptMaskingTest do
     assert :binary.match(:erlang.term_to_binary(status), attached) == :nomatch
   end
 
-  # A run of a reagent declaring the disclosed need `api` (its field `KEY`)
-  # and the OAuth need `gh` (Google), shipped into the person's athanor:
-  # the person's entry holding the field and their OAuth entry whose access
-  # token is the token, each line standing allowed always for the run's
-  # caller with its entry.
+  # A run of a reagent declaring the OAuth need `gh` (Google), shipped
+  # into the person's athanor, and the person's OAuth entry whose access
+  # token is the token, its line standing allowed always for the run's
+  # caller with that entry.
   defp attached!(ctx) do
     name = "masking-#{System.unique_integer([:positive])}"
 
@@ -301,14 +303,14 @@ defmodule Opus.AttemptMaskingTest do
       "name" => name,
       "version" => "1.0.0",
       "publisher" => "local",
+      "caps" => %{
+        "egress" => %{
+          "domains" => ["www.googleapis.com"],
+          "methods" => ["GET"],
+          "schemes" => ["https"]
+        }
+      },
       "needs" => %{
-        "api" => %{
-          "type" => "api_key:upstream.test",
-          "reason" => "to sign the upstream's requests",
-          "fields" => ["KEY"],
-          "hosts" => ["upstream.test"],
-          "disclose" => true
-        },
         "gh" => %{
           "type" => "oauth:google",
           "reason" => "to read your calendar",
@@ -346,16 +348,6 @@ defmodule Opus.AttemptMaskingTest do
         release_digest: reagent.release_digest
       )
 
-    {:ok, key} =
-      Sanctum.TestContext.create_vault(ctx, %{
-        name: "#{name} key",
-        kind: "api_key",
-        provider_hint: "upstream.test",
-        fields: %{"KEY" => @field},
-        disclose: true,
-        destination: %{"hosts" => ["upstream.test"], "scheme" => "https"}
-      })
-
     {:ok, oauth} =
       Sanctum.TestContext.create_vault(ctx, %{
         name: "#{name} calendar",
@@ -369,20 +361,30 @@ defmodule Opus.AttemptMaskingTest do
 
     {:ok, caller} = Opus.Record.caller(fixture.record)
 
-    for {line, entry} <- [{"secret api", key}, {"credential gh google", oauth}] do
-      {:ok, _standing} =
-        Sanctum.Questions.set(
-          ctx,
-          "local",
-          name,
-          line,
-          Sanctum.Questions.line_digest(line),
-          %Prima.Question.Standing{effect: :allow, caller: caller},
-          %{vault_entry_id: entry.id}
-        )
-    end
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        name,
+        "credential gh google",
+        Sanctum.Questions.line_digest("credential gh google"),
+        %Prima.Question.Standing{effect: :allow, caller: caller},
+        %{vault_entry_id: oauth.id}
+      )
 
     fixture
+  end
+
+  # `value` in the attempt's masking set, as an attached request's value
+  # joins it (`Opus.Host.AttachedFetch`).
+  defp masking!(fixture, value) do
+    assert :ok =
+             Opus.Attempt.call(
+               instance(),
+               fixture.execution_id,
+               AttemptFixtures.caller(fixture),
+               {:attached, value}
+             )
   end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
@@ -393,13 +395,6 @@ defmodule Opus.AttemptMaskingTest do
       AttemptFixtures.call(fixture, "oauth_token", %{
         "ask_no" => System.unique_integer([:positive]),
         "provider" => "google"
-      })
-
-  defp secret(fixture),
-    do:
-      AttemptFixtures.call(fixture, "secret_get", %{
-        "ask_no" => System.unique_integer([:positive]),
-        "field" => "KEY"
       })
 
   defp push(fixture, event) do

@@ -62,6 +62,13 @@ defmodule Opus.Host.SecretTest do
       "name" => name,
       "version" => "1.0.0",
       "publisher" => "local",
+      "caps" => %{
+        "egress" => %{
+          "domains" => ["upstream.test", "www.googleapis.com"],
+          "methods" => ["GET"],
+          "schemes" => ["https"]
+        }
+      },
       "needs" => @needs
     }
 
@@ -204,7 +211,6 @@ defmodule Opus.Host.SecretTest do
   test "a field no declared need holds and a field of an attached need are refused before any card",
        %{ctx: ctx} do
     fixture = run!(ctx)
-    always!(fixture, entry!(ctx))
     audits!()
 
     assert %{"error" => "guest_error", "type" => "secret_denied", "message" => "NOPE"} =
@@ -218,8 +224,9 @@ defmodule Opus.Host.SecretTest do
     assert_received {:secret, :denied, %{field: "HOOK", reason: "disclosure_refused"}}
     refute_received {:secret, :dispensed, _}
 
-    # Neither refusal bound its number: the get the line covers passes.
-    assert get(fixture, 1, "KEY") == %{"v" => 4, "ok" => @secret}
+    # Neither refusal bound its number: a get of a declared field under
+    # it asks its line.
+    assert get(fixture, 1, "KEY") == %{"v" => 4, "error" => "asked", "ask_no" => 1}
   end
 
   test "a run that got a secret calls no reagent and no tool, and its output is masked", %{

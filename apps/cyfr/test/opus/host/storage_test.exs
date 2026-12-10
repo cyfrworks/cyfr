@@ -386,7 +386,9 @@ defmodule Opus.Host.StorageTest do
               assert [%{state: "confirmed"}] = intents(fixture)
               :landed
 
-            %{"error" => refused} when refused in ["lost", "ended"] ->
+            # A cancel that ended the run before the write's line was
+            # decided leaves its question unrecorded: unavailable.
+            %{"error" => refused} when refused in ["lost", "ended", "unavailable"] ->
               refute existed_at_cancel
               refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), path)
               assert [] = intents(fixture)

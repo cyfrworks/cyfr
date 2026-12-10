@@ -1223,7 +1223,7 @@ defmodule Opus.HostTest do
 
   describe "an attached request" do
     @tag :capture_log
-    test "a connection the node's edge does not bind is refused before admission, naming its call id" do
+    test "a need the node's manifest does not declare is refused before admission, naming its call id" do
       [vector] = Enum.filter(@vectors["calls"], &(&1["callback"] == "attached_fetch"))
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       %{"v" => 4, "op" => "attached_fetch", "args" => args} = Jason.decode!(vector["body"])
@@ -1246,10 +1246,7 @@ defmodule Opus.HostTest do
                "call_id" => args["call_id"]
              }
 
-      # The vector's refusal is the one the host answers, and no attached
-      # request is refused as anything not yet built.
-      [listed] = Enum.filter(vector["refusals"], &(&1["answer"] =~ "connection_not_granted"))
-      assert Jason.decode!(listed["answer"]) == answer
+      # No attached request is refused as anything not yet built.
       refute Enum.any?(vector["refusals"], &(&1["answer"] =~ "attach_unavailable"))
 
       {:ok, request} = Prima.AttachedRequest.read(args)

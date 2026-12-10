@@ -1427,7 +1427,10 @@ defmodule Opus.Host.AttachedFetchTest do
       ctx: ctx,
       port: port
     } do
-      %{fixture: fixture} = scenario!(ctx, port)
+      # The grant's egress takes both schemes, so the entry's destination
+      # decides each.
+      %{fixture: fixture} =
+        scenario!(ctx, port, egress: egress(%{"schemes" => ["http", "https"]}))
 
       for {url, method} <- [
             {"http://127.0.0.1:#{port + 1}/x", "GET"},
