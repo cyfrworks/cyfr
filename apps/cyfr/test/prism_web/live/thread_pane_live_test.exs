@@ -1476,8 +1476,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       })
     end
 
-    # A turn running for this person with a message queued behind it, its
-    # tools at work and the prompt to send again.
+    # A turn running for this person with a message queued behind it and
+    # its tools at work.
     event.(:turn_starting, user.user_id)
     event.(:turn_started, "trn_drawn")
     event.(:turn_fence, %{turn_id: "trn_drawn", fence: 1})
@@ -1491,8 +1491,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       ]
     })
 
-    event.(:restart_prompt, %{text: "two files", user_id: user.user_id})
-
     # A file on its way up.
     pane
     |> file_input("form[phx-submit=submit]", :attachments, [
@@ -1505,7 +1503,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     for drawn <- [
           "2 queued",
           "Read a file",
-          "send it again",
           "draft.txt",
           "kept-elsewhere.txt"
         ],
@@ -1515,8 +1512,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute html =~ @inline_style
 
     assert has_element?(pane, ~s(button.min-h-6.min-w-6[phx-click="cancel_upload"]))
-    assert has_element?(pane, ~s(button.min-h-6[phx-click="restart_send"]))
-    assert has_element?(pane, ~s(button.min-h-6[phx-click="dismiss_restart"]))
     assert has_element?(pane, "a.min-h-6.text-xs[download]", "notes.md")
     assert has_element?(pane, "span.text-xs", "kept-elsewhere.txt")
   end
@@ -1967,10 +1962,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     pane
   end
 
-  describe "the pane's empty state over the model's consent" do
-    # The athanor is ready, and its soul's model is installed with an owner
-    # profile whose head exists: the empty state reads the model through
-    # `Aqua.model_status/2`. Aqua runs on a crew member on that model.
+  describe "the pane's empty state over the model's key" do
+    # The athanor is ready, and its soul's model is installed: the empty
+    # state reads the model through `Aqua.model_status/2`. Aqua runs on a
+    # crew member on that model.
     setup %{athanor: athanor, here: here} do
       {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
       :ok = soul_on_claude!(here)
@@ -1984,28 +1979,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           "hosts" => ["api.openai.com"]
         }
       })
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          here,
-          %{
-            id: "prof_soul_claude",
-            source_ref: "r:local.openai",
-            kind: :owner,
-            label: "default",
-            status: :active
-          },
-          %{
-            id: "cons_soul_claude",
-            revision: 1,
-            scope: :versionless,
-            shape_digest: "sha256:shape",
-            commit_digest: "sha256:commit",
-            resolved_policy: "{}",
-            activation: %{"r:local.openai" => "sha256:act"},
-            vault_refs: []
-          }
-        )
 
       :ok
     end
@@ -2088,7 +2061,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a model whose head binds no key is still one to connect", %{
+    test "a model with no key fitting its need is still one to connect", %{
       conn: conn,
       athanor: athanor
     } do
@@ -2281,8 +2254,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # The athanor as a fill leaves it, its soul's model connected
   # (`ready_athanor!/2`): the shipped Aqua tree and the entries the
   # soul depends on (the suite's own seed tree ships the Aqua template
-  # alone), the soul's consent selecting its model's default
-  # profile, and a key bound to that profile. The seed path it moves is
+  # alone), and a key entered for its model. The seed path it moves is
   # restored only once the work the test's views started has stopped.
   defp connected!(athanor, user) do
     {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)

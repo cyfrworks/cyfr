@@ -410,7 +410,6 @@ defmodule PrismWeb.ShellPromptsTest do
           cron_expression: "0 3 * * *",
           reference: "r:local.digest",
           resolved_reference: "r:local.digest:1.0.0",
-          profile_id: "prof-digest",
           next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
           cap: 0
         })

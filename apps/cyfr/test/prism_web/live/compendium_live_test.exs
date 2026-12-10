@@ -12,8 +12,6 @@ defmodule PrismWeb.CompendiumLiveTest do
 
   use PrismWeb.ConnCase, async: false
 
-  @ref "r:local.shelf-tool"
-
   @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   @version_dir ["entries", "local", "r", "shelf-tool", "1.0.0"]
@@ -279,27 +277,6 @@ defmodule PrismWeb.CompendiumLiveTest do
         wasm: @valid_wasm,
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-  end
-
-  test "a grant announced on the registry's topic leaves the expanded row as it reads",
-       %{conn: conn, ctx: ctx} do
-    {view, _html} = expanded_html(conn)
-    assert has_element?(view, @reset, "Reset")
-
-    actor = Sanctum.Context.actor(ctx)
-
-    :ok =
-      Cyfr.Bus.broadcast(
-        actor,
-        Cyfr.Bus.entries(actor),
-        Cyfr.Bus.Entries.new(actor, :changed, ref: @ref, name: "shelf-tool")
-      )
-
-    # Heard and handled before the render below answers.
-    _ = :sys.get_state(view.pid)
-    assert has_element?(view, @reset, "Reset")
-
-    Cyfr.Test.Sandbox.end_views()
   end
 
   test "an expanded entry shows its description and tags", %{conn: conn} do

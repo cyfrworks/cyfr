@@ -42,10 +42,8 @@ defmodule Arca.OutboxTest do
       occurrence: occurrence,
       schedule: %{
         id: "sched_1",
-        profile_id: "prof_1",
         updated_at: ~U[2026-10-16 12:00:01.000001Z]
       },
-      consent_revision: 3,
       keep: {true, "nightly"},
       output: %{"rows" => 42}
     })

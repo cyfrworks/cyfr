@@ -12,10 +12,7 @@ defmodule Arca.Test.WritersTest do
   use ExUnit.Case, async: false
 
   alias Arca.Execution
-  alias Arca.ProfileStorage
   alias Arca.Test.Writers
-
-  import Ecto.Query, only: [from: 2]
 
   @athanor Arca.Test.Actor.athanor_id()
 
@@ -24,101 +21,8 @@ defmodule Arca.Test.WritersTest do
     :ok
   end
 
-  defp profile_attrs(source_ref, over \\ %{}) do
-    Map.merge(
-      %{
-        athanor_id: @athanor,
-        source_ref: source_ref,
-        kind: "owner",
-        label: "default",
-        status: "active"
-      },
-      over
-    )
-  end
-
   # Every column of the row, nil where the writer was given nothing.
   defp blank(schema), do: Map.new(schema.__schema__(:fields), &{&1, nil})
-
-  defp no_profiles?(actor, source_ref),
-    do: ProfileStorage.list_for_source(actor, source_ref) == {:ok, []}
-
-  describe "put_profile/1" do
-    test "writes the row its attrs name under a fresh prof_ id, or the id given" do
-      suffix = System.unique_integer([:positive])
-      actor = Arca.Test.Actor.in_athanor(@athanor)
-      before = DateTime.utc_now()
-      source_ref = "r:local.writers-#{suffix}"
-
-      assert {:ok, written} = Writers.put_profile(profile_attrs(source_ref))
-      assert "prof_" <> _ = written.id
-      assert {:ok, read} = ProfileStorage.get(actor, written.id)
-      assert read == written
-
-      assert read ==
-               Map.merge(blank(Arca.Schemas.Profile), %{
-                 id: written.id,
-                 athanor_id: @athanor,
-                 source_ref: source_ref,
-                 kind: "owner",
-                 label: "default",
-                 status: "active",
-                 inserted_at: read.inserted_at,
-                 updated_at: read.inserted_at
-               })
-
-      assert DateTime.compare(read.inserted_at, before) != :lt
-      assert DateTime.compare(read.inserted_at, DateTime.utc_now()) != :gt
-
-      given = "prof_writers_given_#{suffix}"
-      public_ref = "r:local.writers-given-#{suffix}"
-
-      assert {:ok, %{id: ^given}} =
-               Writers.put_profile(profile_attrs(public_ref, %{id: given, kind: "public"}))
-
-      assert {:ok, given_read} = ProfileStorage.get(actor, given)
-
-      assert given_read ==
-               Map.merge(blank(Arca.Schemas.Profile), %{
-                 id: given,
-                 athanor_id: @athanor,
-                 source_ref: public_ref,
-                 kind: "public",
-                 label: "default",
-                 status: "active",
-                 inserted_at: given_read.inserted_at,
-                 updated_at: given_read.inserted_at
-               })
-    end
-
-    test "refuses a label shaped like an id or empty, and a kind or status outside the vocabulary, writing nothing" do
-      suffix = System.unique_integer([:positive])
-      actor = Arca.Test.Actor.in_athanor(@athanor)
-
-      for {over, refusal} <- [
-            {%{label: "prof_sneaky"}, {:invalid_label, "prof_sneaky"}},
-            {%{label: ""}, {:invalid_label, ""}},
-            {%{kind: "guest"}, {:invalid, %{kind: ["is invalid"]}}},
-            {%{status: "sleeping"}, {:invalid, %{status: ["is invalid"]}}}
-          ] do
-        source_ref = "r:local.refused-#{suffix}"
-        assert Writers.put_profile(profile_attrs(source_ref, over)) == {:error, refusal}
-        assert no_profiles?(actor, source_ref)
-      end
-
-      missing = "r:local.no-athanor-#{suffix}"
-      no_athanor = Map.delete(profile_attrs(missing), :athanor_id)
-      assert_raise KeyError, fn -> Writers.put_profile(no_athanor) end
-
-      # Read across every athanor: a row written before the refusal could
-      # sit under any of them, and a scoped read sees only one.
-      # arca:unscoped-ok the check is that no athanor holds the row
-      assert Arca.Repo.aggregate(
-               from(p in Arca.Schemas.Profile, where: p.source_ref == ^missing),
-               :count
-             ) == 0
-    end
-  end
 
   defp execution_attrs(id, over \\ %{}) do
     Map.merge(

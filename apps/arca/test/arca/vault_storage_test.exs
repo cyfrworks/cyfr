@@ -7,8 +7,6 @@ defmodule Arca.VaultStorageTest do
   alias Arca.VaultStorage
   alias Arca.Test.QueryCounter
 
-  @blocked "needs_consent"
-
   # Where an entry's material may go, as the canonical text a row holds.
   @destination ~s({"hosts":["api.example.com"],"scheme":"https"})
   @moved ~s({"hosts":["api.example.com"],"paths":["/v1/"],"scheme":"https"})
@@ -97,7 +95,7 @@ defmodule Arca.VaultStorageTest do
                  VaultStorage.rotate_payload(nil_athanor, "vlt_x", 0, "sealed")
 
         assert {:error, :no_athanor} =
-                 VaultStorage.move_binding(nil_athanor, "vlt_x", nil, %{}, @blocked)
+                 VaultStorage.move_binding(nil_athanor, "vlt_x", nil, %{})
 
         assert {:error, :no_athanor} =
                  VaultStorage.commit_payload(nil_athanor, "vlt_x", %{
@@ -133,7 +131,7 @@ defmodule Arca.VaultStorageTest do
                  VaultStorage.rotate_payload(empty, entry.id, 0, "sealed")
 
         assert {:error, :no_athanor} =
-                 VaultStorage.move_binding(empty, entry.id, nil, %{}, @blocked)
+                 VaultStorage.move_binding(empty, entry.id, nil, %{})
 
         assert {:error, :no_athanor} =
                  VaultStorage.commit_payload(empty, entry.id, %{
@@ -201,8 +199,7 @@ defmodule Arca.VaultStorageTest do
                  other,
                  entry.id,
                  nil,
-                 %{oauth_scopes: ~s(["x"])},
-                 @blocked
+                 %{oauth_scopes: ~s(["x"])}
                )
 
       plan = %{expected_rev: 0, sealed_payload: "sealed-x", status: "active", rebind: nil}
@@ -364,17 +361,16 @@ defmodule Arca.VaultStorageTest do
     end
   end
 
-  describe "move_binding/5 — the binding compare-and-set" do
+  describe "move_binding/4 — the binding compare-and-set" do
     test "the binding moves from the digest it was read at", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
 
-      assert {:ok, %{affected: [], rebound_share_ids: []}} =
+      assert {:ok, %{rebound_share_ids: []}} =
                VaultStorage.move_binding(
                  actor,
                  entry.id,
                  "sha256:d0",
-                 %{oauth_scopes: ~s(["a"]), binding_digest: "sha256:d1"},
-                 @blocked
+                 %{oauth_scopes: ~s(["a"]), binding_digest: "sha256:d1"}
                )
 
       row = status_of(actor, entry.id)
@@ -389,8 +385,8 @@ defmodule Arca.VaultStorageTest do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
 
       for {from, to} <- [{"sha256:d0", "sha256:d1"}, {"sha256:d1", "sha256:d2"}] do
-        assert {:ok, %{affected: [], rebound_share_ids: []}} =
-                 VaultStorage.move_binding(actor, entry.id, from, %{binding_digest: to}, @blocked)
+        assert {:ok, %{rebound_share_ids: []}} =
+                 VaultStorage.move_binding(actor, entry.id, from, %{binding_digest: to})
 
         assert status_of(actor, entry.id).binding_digest == to
       end
@@ -403,13 +399,12 @@ defmodule Arca.VaultStorageTest do
       # Both readers hold "sha256:d0" — what a concurrent pair would.
       read_by_both = entry.binding_digest
 
-      assert {:ok, %{affected: [], rebound_share_ids: []}} =
+      assert {:ok, %{rebound_share_ids: []}} =
                VaultStorage.move_binding(
                  actor,
                  entry.id,
                  read_by_both,
-                 %{oauth_scopes: ~s(["winner"]), binding_digest: "sha256:winner"},
-                 @blocked
+                 %{oauth_scopes: ~s(["winner"]), binding_digest: "sha256:winner"}
                )
 
       assert {:error, :binding_moved} =
@@ -417,8 +412,7 @@ defmodule Arca.VaultStorageTest do
                  actor,
                  entry.id,
                  read_by_both,
-                 %{oauth_scopes: ~s(["loser"]), binding_digest: "sha256:loser"},
-                 @blocked
+                 %{oauth_scopes: ~s(["loser"]), binding_digest: "sha256:loser"}
                )
 
       row = status_of(actor, entry.id)
@@ -429,13 +423,12 @@ defmodule Arca.VaultStorageTest do
     test "the destination and the disclosure move as binding columns", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
 
-      assert {:ok, %{affected: [], rebound_share_ids: []}} =
+      assert {:ok, %{rebound_share_ids: []}} =
                VaultStorage.move_binding(
                  actor,
                  entry.id,
                  "sha256:d0",
-                 %{destination: @moved, attach_only: false, binding_digest: "sha256:d1"},
-                 @blocked
+                 %{destination: @moved, attach_only: false, binding_digest: "sha256:d1"}
                )
 
       row = status_of(actor, entry.id)
@@ -454,8 +447,7 @@ defmodule Arca.VaultStorageTest do
                    actor,
                    entry.id,
                    "sha256:d0",
-                   %{oauth_endpoints: ~s({"token_url":"https://elsewhere.test/t"})},
-                   @blocked
+                   %{oauth_endpoints: ~s({"token_url":"https://elsewhere.test/t"})}
                  )
 
         assert {:error, :endpoints_immutable} =
@@ -465,8 +457,7 @@ defmodule Arca.VaultStorageTest do
                    status: nil,
                    rebind: %{
                      from_digest: "sha256:d0",
-                     changes: %{oauth_endpoints: ~s({"a":"c"}), binding_digest: "sha256:d1"},
-                     blocked_status: @blocked
+                     changes: %{oauth_endpoints: ~s({"a":"c"}), binding_digest: "sha256:d1"}
                    }
                  })
 
@@ -475,8 +466,7 @@ defmodule Arca.VaultStorageTest do
                    actor,
                    entry.id,
                    "sha256:d0",
-                   %{destination: ~s({"hosts":[]}), binding_digest: "sha256:d1"},
-                   @blocked
+                   %{destination: ~s({"hosts":[]}), binding_digest: "sha256:d1"}
                  )
       end)
 
@@ -491,7 +481,7 @@ defmodule Arca.VaultStorageTest do
       {:ok, %{revoked_share_ids: []}} = VaultStorage.tombstone(actor, entry.id)
 
       assert {:error, :binding_moved} =
-               VaultStorage.move_binding(actor, entry.id, "sha256:d0", %{}, @blocked)
+               VaultStorage.move_binding(actor, entry.id, "sha256:d0", %{})
     end
   end
 
@@ -540,15 +530,14 @@ defmodule Arca.VaultStorageTest do
     test "the payload, the status and the binding move land together", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0", status: "needs_reauth"})
 
-      assert {:ok, %{payload_rev: 1, affected: [], rebound_share_ids: []}} =
+      assert {:ok, %{payload_rev: 1, rebound_share_ids: []}} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
                  sealed_payload: "sealed-next",
                  status: "active",
                  rebind: %{
                    from_digest: "sha256:d0",
-                   changes: %{oauth_scopes: ~s(["b"]), binding_digest: "sha256:d1"},
-                   blocked_status: @blocked
+                   changes: %{oauth_scopes: ~s(["b"]), binding_digest: "sha256:d1"}
                  }
                })
 
@@ -574,8 +563,7 @@ defmodule Arca.VaultStorageTest do
 
         moves = %{
           from_digest: "sha256:d0",
-          changes: %{oauth_scopes: ~s(["b"]), binding_digest: "sha256:d1"},
-          blocked_status: @blocked
+          changes: %{oauth_scopes: ~s(["b"]), binding_digest: "sha256:d1"}
         }
 
         for rebind <- [nil, moves] do
@@ -628,7 +616,7 @@ defmodule Arca.VaultStorageTest do
          %{actor: actor} do
       entry = put!(actor, %{status: "needs_reauth"})
 
-      assert {:ok, %{payload_rev: 1, affected: [], rebound_share_ids: []}} =
+      assert {:ok, %{payload_rev: 1, rebound_share_ids: []}} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
                  sealed_payload: "sealed-next",
@@ -660,8 +648,7 @@ defmodule Arca.VaultStorageTest do
                  status: "active",
                  rebind: %{
                    from_digest: "sha256:d0",
-                   changes: %{oauth_scopes: ~s(["after"]), binding_digest: "sha256:d1"},
-                   blocked_status: @blocked
+                   changes: %{oauth_scopes: ~s(["after"]), binding_digest: "sha256:d1"}
                  }
                })
 
@@ -683,8 +670,7 @@ defmodule Arca.VaultStorageTest do
                  status: nil,
                  rebind: %{
                    from_digest: "sha256:stale",
-                   changes: %{binding_digest: "sha256:d1"},
-                   blocked_status: @blocked
+                   changes: %{binding_digest: "sha256:d1"}
                  }
                })
 
@@ -707,8 +693,7 @@ defmodule Arca.VaultStorageTest do
           status: "active",
           rebind: %{
             from_digest: "sha256:d0",
-            changes: %{oauth_scopes: 12_345},
-            blocked_status: @blocked
+            changes: %{oauth_scopes: 12_345}
           }
         })
       end
@@ -787,9 +772,9 @@ defmodule Arca.VaultStorageTest do
           thread_id: traders.id
         })
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id, @blocked)
+      {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id)
 
-      assert {:ok, %{affected: [], rebound_share_ids: rebound}} =
+      assert {:ok, %{rebound_share_ids: rebound}} =
                VaultStorage.move_binding(
                  terry.actor,
                  entry.id,
@@ -797,8 +782,7 @@ defmodule Arca.VaultStorageTest do
                  %{
                    destination: Arca.Test.Shares.destination(),
                    binding_digest: "sha256:d1"
-                 },
-                 @blocked
+                 }
                )
 
       # The active shares the move carried, which the caller announces; a
@@ -818,14 +802,13 @@ defmodule Arca.VaultStorageTest do
                  %{
                    attach_only: false,
                    binding_digest: "sha256:d1"
-                 },
-                 @blocked
+                 }
                )
 
       assert id == entry.id
       assert status_of(terry.actor, entry.id).attach_only == true
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id, @blocked)
+      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id)
 
       assert {:ok, %{rebound_share_ids: []}} =
                VaultStorage.move_binding(
@@ -835,8 +818,7 @@ defmodule Arca.VaultStorageTest do
                  %{
                    attach_only: false,
                    binding_digest: "sha256:d1"
-                 },
-                 @blocked
+                 }
                )
     end
 
@@ -859,8 +841,7 @@ defmodule Arca.VaultStorageTest do
                    %{
                      destination: Prima.Destination.canonical(parsed),
                      binding_digest: "sha256:d1"
-                   },
-                   @blocked
+                   }
                  )
 
         assert id == entry.id
@@ -869,7 +850,7 @@ defmodule Arca.VaultStorageTest do
       end
 
       # Once no active share names the entry, the same move lands.
-      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id, @blocked)
+      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id)
       {:ok, parsed} = Prima.Destination.from_map(%{"hosts" => ["api.openai.com"]})
 
       assert {:ok, %{rebound_share_ids: []}} =
@@ -880,8 +861,7 @@ defmodule Arca.VaultStorageTest do
                  %{
                    destination: Prima.Destination.canonical(parsed),
                    binding_digest: "sha256:d1"
-                 },
-                 @blocked
+                 }
                )
     end
 
@@ -917,7 +897,7 @@ defmodule Arca.VaultStorageTest do
 
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "active"
 
-      assert {:ok, %{payload_rev: 1, affected: [], rebound_share_ids: []}} =
+      assert {:ok, %{payload_rev: 1, rebound_share_ids: []}} =
                VaultStorage.commit_payload(terry.actor, entry.id, %{
                  expected_rev: 0,
                  sealed_payload: "rotated",
@@ -931,15 +911,14 @@ defmodule Arca.VaultStorageTest do
 
     test "a material write that moves the binding answers the shares it carried",
          %{terry: terry, entry: entry, share: share} do
-      assert {:ok, %{payload_rev: 1, affected: [], rebound_share_ids: rebound}} =
+      assert {:ok, %{payload_rev: 1, rebound_share_ids: rebound}} =
                VaultStorage.commit_payload(terry.actor, entry.id, %{
                  expected_rev: 0,
                  sealed_payload: "rotated",
                  status: nil,
                  rebind: %{
                    from_digest: "sha256:d0",
-                   changes: %{binding_digest: "sha256:d1"},
-                   blocked_status: @blocked
+                   changes: %{binding_digest: "sha256:d1"}
                  }
                })
 

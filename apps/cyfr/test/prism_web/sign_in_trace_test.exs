@@ -138,11 +138,6 @@ defmodule PrismWeb.SignInTraceTest do
              "r:local.#{name} is not registered after the fill"
     end
 
-    # Aqua is no consent source: a turn stands on its athanor's standing,
-    # so the fill mints it no profile.
-    assert {:ok, []} =
-             Arca.ConsentStorage.profiles(Sanctum.Context.actor(reader), "agent:local.aqua")
-
     # `/` lands the person on their own desktop, which is not the
     # preparing state.
     Process.put(:prism_test_athanor_id, athanor_id)

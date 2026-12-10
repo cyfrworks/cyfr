@@ -136,7 +136,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     id
   end
 
-  defp webhook!(athanor_id, user_id, profile_id, suspended \\ false) do
+  defp webhook!(athanor_id, user_id, suspended \\ false) do
     id = Prima.UUID7.generate_id("whk")
 
     insert!(Schemas.Webhook, %{
@@ -147,7 +147,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       function: "api#handle",
       secret_encrypted: "sealed",
       athanor_id: athanor_id,
-      profile_id: profile_id,
       created_by: user_id,
       suspended: suspended,
       inserted_at: now(),
@@ -481,7 +480,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       sessions: [session!(alice.id), session!(bob.id), session!(carol.id)],
       key: key!(own.id, alice.id),
       revoked_key: key!(own.id, alice.id, %{revoked: true}),
-      webhook: webhook!(own.id, alice.id, "prf_restore"),
+      webhook: webhook!(own.id, alice.id),
       paired: paired,
       revoked_paired: paired!(own.id, alice.id, "revoked"),
       removed_paired: removed_device!(own.id, alice.id),
@@ -871,9 +870,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       %{fixture: fixture}
     end
 
-    test "names what the person must re-enable, re-consent and rotate", %{fixture: f} do
+    test "names what the person must re-enable and rotate", %{fixture: f} do
       assert {:ok, list} = SecurityTransitions.restore_checklist(server(), f.alice.id)
-      assert Enum.sort(Map.keys(list)) == [:api_keys, :profiles, :vault_entries, :webhooks]
+      assert Enum.sort(Map.keys(list)) == [:api_keys, :vault_entries, :webhooks]
       assert Enum.map(list.api_keys, & &1.id) == [f.key]
       assert Enum.map(list.webhooks, & &1.id) == [f.webhook]
       assert f.vault in Enum.map(list.vault_entries, & &1.id)

@@ -102,7 +102,6 @@ defmodule PrismWeb.TopbarLiveTest do
           resolved_reference: "r:local.test:1.0.0",
           input: "{}",
           next_run_at: DateTime.add(DateTime.utc_now(), ahead, :second),
-          profile_id: "prof-cron",
           cap: 0
         })
     end

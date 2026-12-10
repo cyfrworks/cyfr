@@ -799,8 +799,8 @@ defmodule Prism.FramesTest do
             &1,
             moon.id,
             board,
-            fn ctx, ref, digest, revision, frame_id ->
-              TinctureAuth.mint_validation_credential(ctx, ref, digest, revision, frame_id)
+            fn ctx, ref, digest, frame_id ->
+              TinctureAuth.mint_validation_credential(ctx, ref, digest, frame_id)
             end
           )
         )

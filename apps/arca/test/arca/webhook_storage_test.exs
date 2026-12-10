@@ -24,8 +24,7 @@ defmodule Arca.WebhookStorageTest do
         signature_header: "x-cyfr-signature",
         args_template: "{}",
         athanor_id: athanor_id,
-        created_by: "test_user",
-        profile_id: "prof_test"
+        created_by: "test_user"
       },
       overrides
     )
