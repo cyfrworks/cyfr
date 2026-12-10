@@ -57,14 +57,13 @@ end
 
 defmodule PrismWeb.SystemLayerQuestionTest do
   @moduledoc """
-  A reagent's question as the page's layer draws it: on every open
-  screen of the person's, one card per question however the read and the
-  fact race; CYFR's frame around the reagent's words, which stay inside
-  their block; each choice sending the answer it names, and a closed card
-  "Don't allow", once; the card leaving when its question stops waiting;
-  and "Always allow" for any caller through its fresh confirmation, drawn
-  inside the card on the screen that asked and in front of the card on
-  the others, the answer repeated exactly once.
+  A question as the page's layer draws it: on every open screen of the
+  person's, one card per question however the read and the fact race;
+  CYFR's frame around the reagent's words, which stay inside their block;
+  each line kind's sentence, and a credential line's fitting entries to
+  choose from; each choice sending the answer it names, and a closed card
+  "Don't allow", once; a question its run left taking always or no alone;
+  and the card leaving when its question stops waiting.
 
   Questions are opened with no runner (`Cyfr.Test.QuestionFixtures`).
   """
@@ -77,7 +76,6 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   alias PrismWeb.SystemLayer.Prompt
   alias PrismWeb.SystemLayerQuestionTest.{GuestHost, Host}
   alias Sanctum.Context
-  alias Sanctum.TestContext.Authenticator
 
   @answered [:cyfr, :sanctum, :question, :answered]
 
@@ -184,36 +182,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
   defp row_offered(view), do: offered(view, ~s([data-test="question-caller-row"] ))
 
-  # A passkey's proof given from `view`: the layer opens the account pages
-  # with the record's request, and the person's passkey answers it there.
-  defp prove_here!(view, ref, authenticator) do
-    view |> element(~s([data-test="confirm-passkey"][phx-value-ref="#{ref}"])) |> render_click()
-    assert_push_event(view, "system_layer:hop", %{layer: "system-layer", url: url})
-    [_page, fragment] = String.split(url, "#", parts: 2)
-    {:ok, request} = fragment |> Prima.SignIn.parse_fragment() |> elem(1) |> Prima.SignIn.decode()
-    ctx = view_context(view)
-    account = Sanctum.TestContext.account!(ctx.user_id)
-    answer = Authenticator.answer(authenticator, request, account.identifier)
-
-    assert {:ok, %{purpose: :confirm, ref: ^ref}} =
-             Sanctum.SignIn.answer(
-               Arca.Test.SuiteBoot.instance(),
-               answer,
-               {:session, ctx.session_token_hash},
-               entry: :loopback
-             )
-  end
-
   # The open card's heading as a person reads it.
   defp heading(view) do
     [title] = find(render(view), "#system-layer-title")
     title |> LazyHTML.text() |> String.split() |> Enum.join(" ")
-  end
-
-  # The ref of the confirmation the screen's card waits on.
-  defp waited_ref(view) do
-    [ref] = Map.keys(layer_assigns(view).panels)
-    ref
   end
 
   defp end_views, do: Cyfr.Test.Sandbox.end_views()
@@ -303,7 +275,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                )
 
         assert has_element?(view, ~s([data-test="question-operation"]), "DROP TABLE users;")
-        assert length(find(render(view), ~s([data-test="question-choice"]))) == 5
+        assert length(find(render(view), ~s([data-test="question-choice"]))) == 2
       end
 
       # A screen opened while it waits reads it at its first open.
@@ -327,8 +299,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "asks Allow this? over two named groups, draws every answer alike, the caller's " <>
-           "four on one line wide and two by two narrow, and wraps its line at a word",
+    test "asks Allow this? in one group named for the caller, this time only or always, " <>
+           "draws every answer alike, side by side, and wraps its line at a word",
          setup do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
@@ -340,28 +312,21 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # Each group named by its heading, and its buttons in the person's words.
       label = fn el -> el |> LazyHTML.text() |> String.split() |> Enum.join(" ") end
 
-      for {group, name, labels} <- [
-            {"question-caller-row", "For you", ["Never", "Just once", "For an hour", "Always"]},
-            {"question-any-caller", "For everyone", ["Always"]}
-          ] do
-        [fieldset] = find(html, ~s(fieldset[data-test="#{group}"]))
-        assert fieldset |> find("legend") |> hd() |> label.() == name
-        assert fieldset |> find("button") |> Enum.map(label) == labels
-      end
+      [fieldset] = find(html, ~s(fieldset[data-test="question-caller-row"]))
+      assert fieldset |> find("legend") |> hd() |> label.() == "For you"
+      assert fieldset |> find("button") |> Enum.map(label) == ["This time only", "Always"]
 
-      # Its passkey said beside the button for everyone, and read with it.
-      [everyone] = find(html, ~s([data-test="question-any-caller"] button))
-      [said] = LazyHTML.attribute(everyone, "aria-describedby")
-      assert has_element?(view, "##{said}", "asks for your passkey")
+      # No card offers an answer for every caller.
+      refute has_element?(view, ~s([data-test="question-any-caller"]))
+      refute render(view) =~ "allow_always_any_caller"
 
-      # No answer is the filled one: the most lasting is no default.
+      # No answer is the filled one: the lasting one is no default.
       buttons = find(html, ~s([data-test="question-choice"]))
       classes = Enum.map(buttons, &hd(LazyHTML.attribute(&1, "class")))
-      assert length(classes) == 5
+      assert length(classes) == 2
       refute Enum.any?(classes, &(&1 =~ "bg-blue-600"))
-      row_classes = Enum.take(classes, 4)
-      assert row_classes |> Enum.uniq() |> length() == 1
-      assert hd(row_classes) =~ "min-h-11"
+      assert classes |> Enum.uniq() |> length() == 1
+      assert hd(classes) =~ "min-h-11"
 
       [row] = find(html, ~s([data-test="question-caller-row"] > div))
       row = row |> LazyHTML.attribute("class") |> hd() |> String.split()
@@ -512,12 +477,11 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
 
     test "is headed with who started the run in a person's words, as that caller's row is, " <>
-           "and offers one unknown no answer that lasts for it",
+           "and offers one unknown no answer that lasts",
          setup do
       view = screen!(setup)
 
-      known =
-        ~w(deny_always_this_caller allow_once allow_hour_this_caller allow_always_this_caller)
+      known = ~w(allow_once allow_always_this_caller)
 
       # Each caller: its full words (Details), its name in the sentence and
       # in its group (italic), the sentence, and its row.
@@ -593,16 +557,13 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
         assert Enum.map(find(group, "button"), &hd(LazyHTML.attribute(&1, "data-choice"))) == row
         assert row_offered(view) == row
-        assert offered(view) == row ++ ["allow_always_any_caller"]
-
-        assert has_element?(
-                 view,
-                 ~s([data-test="question-any-caller"] [data-choice="allow_always_any_caller"])
-               )
+        assert offered(view) == row
 
         if caller == "unknown",
           do:
-            assert(has_element?(view, ~s([data-test="question-caller-row"] button), "Just once"))
+            assert(
+              has_element?(view, ~s([data-test="question-caller-row"] button), "This time only")
+            )
 
         Q.end!(setup.ctx, run, :withdrawn)
         wait_until(fn -> open_prompt(view) == nil end, 2_000, "the card gone")
@@ -962,7 +923,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, Prompt.question_id(ref))
       html = render(view)
       assert html =~ "&lt;button data-test=&quot;question-choice&quot;"
-      assert length(find(html, ~s([data-test="question-choice"]))) == 5
+      assert length(find(html, ~s([data-test="question-choice"]))) == 2
       assert length(find(html, ~s([data-test="question-choices"]))) == 1
       [block] = find(html, ~s([data-test="question-block"]))
       assert LazyHTML.text(block) =~ ~s(<button data-test="question-choice")
@@ -976,18 +937,15 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   # ---------------------------------------------------------------------------
 
   describe "each choice" do
-    # The caller's row: each answer lands without a fresh confirmation, and
-    # the three that last cover this caller alone. The answer for any
-    # caller, which needs one, is under "always allow for any caller".
+    # The caller's row: each answer lands without a fresh confirmation;
+    # this time only keeps nothing, and always covers this caller alone.
     test "in the caller's row sends the answer it names with no confirmation, and the card leaves",
          setup do
       view = screen!(setup)
 
       cases = [
-        {"deny_always_this_caller", "denied", {"deny", nil, "agent:aqua"}},
         {"allow_once", "allowed", nil},
-        {"allow_hour_this_caller", "allowed", {"allow", :hour, "agent:aqua"}},
-        {"allow_always_this_caller", "allowed", {"allow", nil, "agent:aqua"}}
+        {"allow_always_this_caller", "allowed", {"allow", "agent:aqua"}}
       ]
 
       for {choice, state, standing} <- cases do
@@ -1011,18 +969,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           nil ->
             assert Enum.all?(Q.standing(setup.ctx), &(&1.question_ref != ref))
 
-          {effect, lasts, caller} ->
+          {effect, caller} ->
             assert [answer] = Enum.filter(Q.standing(setup.ctx), &(&1.question_ref == ref))
-            assert %{effect: ^effect, caller: ^caller, action: "delete_table"} = answer
-
-            case lasts do
-              nil ->
-                assert answer.until == nil
-
-              :hour ->
-                left = DateTime.diff(answer.until, DateTime.utc_now(), :second)
-                assert left in 3500..3600
-            end
+            assert %{effect: ^effect, caller: ^caller, line: "ask delete_table"} = answer
+            assert answer.until == nil
         end
 
         # Each answer stands in the next ask's way: removed, so the next
@@ -1045,7 +995,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
 
-      choose(view, "allow_hour_this_caller")
+      choose(view, "allow_always_this_caller")
       assert_receive {:answered, ^ref}
 
       assert [%{declaration_digest: digest}] = Q.standing(setup.ctx)
@@ -1085,14 +1035,14 @@ defmodule PrismWeb.SystemLayerQuestionTest do
             "r"
           )
 
-        choose(view, "allow_hour_this_caller")
+        choose(view, "allow_always_this_caller")
         assert open_prompt(view) == id
 
         assert has_element?(
                  view,
                  ~s([role="alert"]),
                  "No installed version asks for this permission in these words, so this answer " <>
-                   "cannot be kept: you can still allow it just once, or not allow it."
+                   "cannot be kept: you can still allow it this time only, or not allow it."
                )
 
         refute render(view) =~ "no longer installed"
@@ -1102,8 +1052,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
         # Only the answers given once are offered from then on.
         assert offered(view) == ["allow_once"]
-        refute has_element?(view, ~s([data-test="question-any-caller"]))
-        assert has_element?(view, ~s([data-test="question-caller-row"] button), "Just once")
+        assert has_element?(view, ~s([data-test="question-caller-row"] button), "This time only")
 
         choose(view, "allow_once")
         assert_receive {:answered, ^ref}
@@ -1122,7 +1071,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, id)
 
       for choice <-
-            ~w(allow_hour_this_caller allow_always_this_caller deny_always_this_caller deny_once) do
+            ~w(allow_hour_this_caller allow_always_this_caller deny_always_this_caller deny_once
+               allow_always_any_caller) do
         view
         |> with_target("#system-layer")
         |> render_click("question_answer", %{"id" => id, "choice" => choice})
@@ -1201,7 +1151,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         live_isolated(setup.conn, GuestHost, session: view_session(%{"context" => guest}))
 
       {_run, unconfirmable} =
-        Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
+        Q.open!(setup.ctx, setup.reagent, request: %{line: {:ask, "delete_rows"}})
 
       unconfirmable_id = Prompt.question_id(unconfirmable)
 
@@ -1270,7 +1220,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           "r"
         )
 
-      choose(view, "allow_hour_this_caller")
+      choose(view, "allow_always_this_caller")
       assert offered(view) == ["allow_once"]
       close.(once_only)
 
@@ -1471,424 +1421,301 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Always allow, for any caller
+  # Each line
   # ---------------------------------------------------------------------------
 
-  describe "always allow for any caller" do
-    test "is confirmed inside the card that asked, and the answer is repeated once", setup do
-      authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
+  describe "each line" do
+    # A reagent that needs an API key for api.example.com, attached to its
+    # requests: its registry row.
+    defp mailer!(ctx) do
+      manifest = %{
+        "name" => "mailer",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "caps" => %{"egress" => %{"domains" => ["api.example.com"]}},
+        "needs" => %{
+          "key" => %{
+            "type" => "api_key:example.com",
+            "reason" => "to send mail",
+            "hosts" => ["api.example.com"],
+            "fields" => ["key"],
+            "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+          }
+        }
+      }
+
+      {:ok, reagent} =
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "mailer", "1.0.0",
+          manifest: manifest
+        )
+
+      reagent
+    end
+
+    # An own API key entry for api.example.com, holding `key`, labelled
+    # for the provider example.com.
+    defp key_entry!(ctx, name) do
+      {:ok, entry} =
+        Arca.VaultStorage.put(Context.actor(ctx), %{
+          name: name,
+          kind: "api_key",
+          provider_hint: "example.com",
+          sealed_payload: "sealed-bytes",
+          binding_digest: "sha256:d0",
+          field_names: ~s(["key"]),
+          destination: Arca.Test.Shares.destination()
+        })
+
+      entry
+    end
+
+    defp entry_value(entry), do: "vault_entry_id:" <> entry.id
+
+    test "a host line reads who wants the reagent to reach the host", setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
-      id = Prompt.question_id(ref)
-      shows!(view, id)
+
+      {_run, ref} =
+        Q.open!(setup.ctx, setup.reagent,
+          request: %{
+            line: {:http, "api.example.com"},
+            summary: "http api.example.com",
+            operation: "https://api.example.com:443"
+          }
+        )
+
+      shows!(view, Prompt.question_id(ref))
+      assert heading(view) == "You want tables to reach api.example.com."
+      assert has_element?(view, ~s([data-test="question"][data-line="http"][data-state="open"]))
 
       assert has_element?(
                view,
-               ~s([data-test="question-any-caller"] [data-choice="allow_always_any_caller"]),
-               "Always"
+               ~s(#system-layer-title [data-test="question-host"]),
+               "api.example.com"
              )
 
-      assert has_element?(view, ~s([data-test="question-any-caller"]), "asks for your passkey")
-
-      choose(view, "allow_always_any_caller")
-      assert_received :answer_dispatched
-
-      # The confirmation is drawn in the card, whose choices step aside.
-      assert open_prompt(view) == id
-      assert has_element?(view, ~s([data-test="question"]))
-      assert has_element?(view, ~s([data-test="confirmation"][data-own="true"]))
-      refute has_element?(view, ~s([data-test="question-choices"]))
-      assert Q.row(setup.ctx, ref).state == "open"
-      assert Q.standing(setup.ctx) == []
-
-      prove_here!(view, waited_ref(view), authenticator)
-
-      assert_receive {:answered, ^ref}, 2_000
-      wait_until(fn -> open_prompt(view) == nil end, 2_000, "the card gone")
-      assert Q.row(setup.ctx, ref).state == "allowed"
-      assert [%{effect: "allow", caller: "any", until: nil}] = Q.standing(setup.ctx)
-      refute_receive {:answered, ^ref}, 300
-
-      # The answer was sent twice in all: asked, then repeated once.
-      assert_received :answer_dispatched
-      refute_received :answer_dispatched
+      assert offered(view) == ["allow_once", "allow_always_this_caller"]
+      refute has_element?(view, ~s([data-test="question-entries"]))
       end_views()
     end
 
-    test "the left button while its confirmation waits cancels that confirmation alone: the " <>
-           "choices return and nothing is answered",
+    test "a storage line reads the act, the actual path and the declared path an always covers",
          setup do
-      Sanctum.TestContext.passkey!(setup.user.user_id)
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+
+      {_run, ref} =
+        Q.open!(setup.ctx, setup.reagent,
+          caller: "agent:aqua",
+          request: %{
+            line: {:storage, {"write", "notes/"}},
+            summary: "storage write notes/",
+            operation: "write notes/today.md"
+          }
+        )
+
+      shows!(view, Prompt.question_id(ref))
+      assert heading(view) == "aqua wants tables to write notes/today.md, under notes/."
+      assert has_element?(view, ~s([data-test="question-act"]), "write")
+      assert has_element?(view, ~s([data-test="question-path"]), "notes/today.md")
+      assert has_element?(view, ~s([data-test="question-pattern"]), "notes/")
+      end_views()
+    end
+
+    test "a credential line lists its fitting entries, the allowed first and the default " <>
+           "marked, and an allow names the entry chosen",
+         setup do
+      reagent = mailer!(setup.ctx)
+      # The provider's first entry is the athanor's default for it.
+      default = key_entry!(setup.ctx, "first")
+      allowed = key_entry!(setup.ctx, "second")
+      line = "credential key api.example.com"
+
+      {:ok, _standing} =
+        Sanctum.Questions.set(
+          setup.ctx,
+          "local",
+          "mailer",
+          line,
+          Sanctum.Questions.line_digest(line),
+          %Prima.Question.Standing{effect: :allow, caller: :person},
+          %{vault_entry_id: allowed.id}
+        )
+
+      view = screen!(setup)
+
+      # The run names the default, which no answer allows: the card asks.
+      {_run, ref} =
+        Q.open!(setup.ctx, reagent,
+          request: %{
+            line: {:credential, {"key", "api.example.com"}},
+            summary: line,
+            operation: line,
+            connection: "first"
+          }
+        )
+
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+      assert heading(view) == "You want mailer to use key at api.example.com."
+
+      entries =
+        view
+        |> render()
+        |> find(~s([data-test="question-entries"] [data-test="question-entry"]))
+
+      assert Enum.map(entries, &hd(LazyHTML.attribute(&1, "data-entry"))) ==
+               [entry_value(allowed), entry_value(default)]
+
+      [first, second] = entries
+      assert LazyHTML.attribute(first, "data-allowed") != []
+      assert LazyHTML.attribute(first, "data-suggested") == []
+      assert LazyHTML.attribute(second, "data-allowed") == []
+      assert LazyHTML.attribute(second, "data-suggested") != []
+      # The allowed one is chosen as the card opens.
+      assert LazyHTML.attribute(first, "aria-checked") == ["true"]
+      assert LazyHTML.attribute(second, "aria-checked") == ["false"]
+
+      # The person chooses the default, then answers always: the answer
+      # names it.
+      view
+      |> element(~s([data-test="question-entry"][data-entry="#{entry_value(default)}"]))
+      |> render_click()
+
+      assert has_element?(
+               view,
+               ~s([data-test="question-entry"][data-entry="#{entry_value(default)}"][aria-checked="true"])
+             )
+
+      choose(view, "allow_always_this_caller")
+      assert_receive {:answered, ^ref}
+      assert Q.row(setup.ctx, ref).state == "allowed"
+
+      assert Enum.sort(Enum.map(Q.standing(setup.ctx, "mailer"), & &1.vault_entry_id)) ==
+               Enum.sort([allowed.id, default.id])
+
+      end_views()
+    end
+
+    test "an entry the card does not offer is never chosen", setup do
+      reagent = mailer!(setup.ctx)
+      entry = key_entry!(setup.ctx, "only")
+      view = screen!(setup)
+      line = {:credential, {"key", "api.example.com"}}
+
+      {_run, ref} =
+        Q.open!(setup.ctx, reagent, request: %{line: line, summary: "s", operation: "o"})
+
       id = Prompt.question_id(ref)
       shows!(view, id)
 
-      choose(view, "allow_always_any_caller")
-      record = waited_ref(view)
-      refute has_element?(view, ~s([data-test="question-choices"]))
-      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Cancel")
-      refute has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+      view
+      |> with_target("#system-layer")
+      |> render_click("question_entry", %{"id" => id, "entry" => "vault_entry_id:elsewhere"})
 
-      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      assert has_element?(
+               view,
+               ~s([data-test="question-entry"][data-entry="#{entry_value(entry)}"][aria-checked="true"])
+             )
 
-      assert open_prompt(view) == id
-      assert has_element?(view, ~s([data-test="question-choices"]))
+      choose(view, "allow_once")
+      assert_receive {:answered, ^ref}
+      assert Q.row(setup.ctx, ref).vault_entry_id == entry.id
+      end_views()
+    end
+
+    test "a credential line no entry fits offers no allow, only no", setup do
+      reagent = mailer!(setup.ctx)
+      view = screen!(setup)
+
+      {_run, ref} =
+        Q.open!(setup.ctx, reagent,
+          request: %{
+            line: {:credential, {"key", "api.example.com"}},
+            summary: "s",
+            operation: "o"
+          }
+        )
+
+      shows!(view, Prompt.question_id(ref))
+      assert has_element?(view, ~s([data-test="question-no-entries"]))
+      assert offered(view) == []
       assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
-      assert has_element?(view, ~s([data-test="question-said"]), "still unanswered")
-      refute_received {:answered, ^ref}
-      assert Q.row(setup.ctx, ref).state == "open"
-
-      assert {:ok, %{state: "cancelled"}} =
-               Arca.PendingConfirmations.get(Context.actor(setup.ctx), record)
-
       end_views()
     end
 
-    test "a proof given while another question's confirmation stands in front of the card is repeated",
-         setup do
-      authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
-      asking = screen!(setup)
-      proving = screen!(setup)
-      {_run, first} = Q.open!(setup.ctx, setup.reagent)
-      shows!(asking, Prompt.question_id(first))
-      choose(asking, "allow_always_any_caller")
-      original = waited_ref(asking)
-      shows!(proving, Prompt.confirmation_id(original), "the first confirmation")
+    test "a secret line says in the strongest words that the reagent holds the value", setup do
+      reagent = mailer!(setup.ctx)
+      view = screen!(setup)
 
-      # A second question, answered "Always allow" from the other screen:
-      # its confirmation steps in front of the first card on the asking
-      # screen, whose own confirmation still waits.
-      {_run, second} =
-        Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
-
-      assert {:error, {:confirmation_required, %{id: second_id}}} =
-               PrismWeb.Ops.call_tool(view_context(proving), "question/answer", %{
-                 "ref" => second,
-                 "answer" => %{"effect" => "allow", "lasts" => "always", "covers" => "any_caller"}
-               })
-
-      shows!(asking, Prompt.confirmation_id(Prima.Confirmation.ref(second_id)), "in front")
-      assert Enum.any?(layer_assigns(asking).queue, &(&1.id == Prompt.question_id(first)))
-
-      prove_here!(proving, original, authenticator)
-
-      assert_receive {:answered, ^first}, 2_000
-      assert Q.row(setup.ctx, first).state == "allowed"
-      assert [%{action: "delete_table", caller: "any", until: nil}] = Q.standing(setup.ctx)
-      assert Q.row(setup.ctx, second).state == "open"
-      end_views()
-    end
-
-    test "an answer refused while another's confirmation stands in front keeps its words and " <>
-           "the answers given once on its card",
-         setup do
-      authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
-      asking = screen!(setup)
-      proving = screen!(setup)
-      {_run, first} = Q.open!(setup.ctx, setup.reagent)
-      first_card = Prompt.question_id(first)
-      shows!(asking, first_card)
-      choose(asking, "allow_always_any_caller")
-      original = waited_ref(asking)
-      shows!(proving, Prompt.confirmation_id(original), "the first confirmation")
-
-      {_run, second} =
-        Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
-
-      assert {:error, {:confirmation_required, %{id: second_id}}} =
-               PrismWeb.Ops.call_tool(view_context(proving), "question/answer", %{
-                 "ref" => second,
-                 "answer" => %{"effect" => "allow", "lasts" => "always", "covers" => "any_caller"}
-               })
-
-      in_front = Prompt.confirmation_id(Prima.Confirmation.ref(second_id))
-      shows!(asking, in_front, "in front")
-
-      # The release that declares the action leaves while the first card
-      # waits behind: its answer, repeated once proved, is refused there.
-      :ok =
-        Arca.EntryStorage.delete_entry(
-          Context.actor(setup.ctx),
-          "tables",
-          "1.0.0",
-          "local",
-          "r"
+      {_run, ref} =
+        Q.open!(setup.ctx, reagent,
+          request: %{line: {:secret, "key"}, summary: "secret key", operation: "secret key"}
         )
 
-      prove_here!(proving, original, authenticator)
-
-      wait_until(
-        fn ->
-          Enum.any?(layer_assigns(asking).queue, &(&1.id == first_card and &1[:said] != nil))
-        end,
-        2_000,
-        "the refusal kept on the waiting card"
-      )
-
-      asking
-      |> with_target("#system-layer")
-      |> render_click("put_away", %{"id" => in_front})
-
-      shows!(asking, first_card, "the first card again")
+      shows!(view, Prompt.question_id(ref))
+      assert heading(view) == "You want mailer to read the secret key itself."
+      assert has_element?(view, ~s([data-test="question"][data-line="secret"]))
 
       assert has_element?(
-               asking,
-               ~s([data-test="question-said"]),
-               "No installed version asks for this permission in these words"
+               view,
+               ~s([data-test="question-secret-warning"]),
+               "mailer would hold this secret's value itself"
              )
 
-      assert offered(asking) == ["allow_once"]
-      refute has_element?(asking, ~s([data-test="question-any-caller"]))
-      assert Q.row(setup.ctx, first).state == "open"
-      assert Q.standing(setup.ctx) == []
       end_views()
     end
 
-    for {fact, words} <- [
-          voided: "The confirmation was withdrawn.",
-          cancelled: "The confirmation was cancelled.",
-          expired: "The confirmation expired."
-        ] do
-      test "a card's confirmation #{fact} while another's stands in front says so on that card alone",
-           setup do
-        asking = screen!(setup)
-        proving = screen!(setup)
-        {_run, first} = Q.open!(setup.ctx, setup.reagent)
-        first_card = Prompt.question_id(first)
-        shows!(asking, first_card)
-        choose(asking, "allow_always_any_caller")
-        original = waited_ref(asking)
+    test "a turn's tool line names the tool its Aqua wants to use" do
+      subject = %{
+        ref: "q_tool",
+        state: "open",
+        entries: [],
+        publisher: "local",
+        name: "aqua",
+        line: "tool notes.keep",
+        title: "tool",
+        summary: "tool notes.keep",
+        operation: "notes.keep",
+        caller: "agent:aqua",
+        deadline: DateTime.utc_now(),
+        masked: false
+      }
 
-        # A second question's confirmation, asked from the other screen,
-        # steps in front of the first card on the asking screen.
-        {_run, second} =
-          Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
+      html = render_component(&PrismWeb.SystemLayer.Question.headline/1, subject: subject)
 
-        assert {:error, {:confirmation_required, %{id: second_id}}} =
-                 PrismWeb.Ops.call_tool(view_context(proving), "question/answer", %{
-                   "ref" => second,
-                   "answer" => %{
-                     "effect" => "allow",
-                     "lasts" => "always",
-                     "covers" => "any_caller"
-                   }
-                 })
+      text =
+        html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.split() |> Enum.join(" ")
 
-        in_front = Prompt.confirmation_id(Prima.Confirmation.ref(second_id))
-        shows!(asking, in_front, "in front")
-
-        ctx = view_context(asking)
-        actor = Context.actor(ctx)
-
-        :ok =
-          Cyfr.Bus.broadcast(
-            actor,
-            Cyfr.Bus.prompts(actor, ctx.user_id),
-            Cyfr.Bus.Prompt.new(actor, :confirmation, unquote(fact), ref: original)
-          )
-
-        wait_until(
-          fn -> not Map.has_key?(layer_assigns(asking).held, original) end,
-          2_000,
-          "the first confirmation's end"
-        )
-
-        # The confirmation in front, whose own record still waits, says
-        # nothing of the first card's.
-        assert open_prompt(asking) == in_front
-        refute has_element?(asking, ~s([role="alert"]), unquote(words))
-
-        # The first card, back once the one in front is closed, says it.
-        asking |> with_target("#system-layer") |> render_click("put_away", %{"id" => in_front})
-        assert open_prompt(asking) == first_card
-        assert has_element?(asking, ~s([data-test="question-said"]), unquote(words))
-        assert has_element?(asking, ~s([data-test="question-choices"]))
-        assert Q.row(setup.ctx, first).state == "open"
-        end_views()
-      end
+      assert text == "aqua wants to use the tool notes.keep."
+      assert [_tool] = find(html, ~s([data-test="question-tool"]))
     end
 
-    test "withdrawn, the confirmation leaves the card and its choices come back unanswered",
-         setup do
+    test "a question its run left offers always and no alone; always answers it", setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
-      shows!(view, Prompt.question_id(ref))
-      choose(view, "allow_always_any_caller")
-      confirmation = waited_ref(view)
-      ctx = view_context(view)
-      actor = Context.actor(ctx)
+      run = Q.run!(setup.ctx, setup.reagent)
 
-      :ok =
-        Cyfr.Bus.broadcast(
-          actor,
-          Cyfr.Bus.prompts(actor, ctx.user_id),
-          Cyfr.Bus.Prompt.new(actor, :confirmation, :voided, ref: confirmation)
-        )
+      # Nobody watches a scheduled run: its line is left, the run told
+      # `asked`.
+      assert {:answer, :asked} =
+               Sanctum.Questions.ask(%{setup.ctx | origin: :schedule}, run, 1, Q.request())
 
-      wait_until(
-        fn -> has_element?(view, ~s([data-test="question-choices"])) end,
-        2_000,
-        "the choices back"
-      )
-
-      assert has_element?(view, ~s([role="alert"]), "The confirmation was withdrawn.")
-      assert layer_assigns(view).held == %{}
-      assert Q.row(setup.ctx, ref).state == "open"
-      refute_received {:answered, ^ref}
-      end_views()
-    end
-
-    test "a run that ends while the confirmation waits clears both screens and leaves nothing standing",
-         setup do
-      asking = screen!(setup)
-      other = screen!(setup)
-      {run, ref} = Q.open!(setup.ctx, setup.reagent)
-      shows!(asking, Prompt.question_id(ref))
-      choose(asking, "allow_always_any_caller")
-      confirmation = waited_ref(asking)
-      shows!(other, Prompt.confirmation_id(confirmation), "the confirmation in front")
-
-      Q.end!(setup.ctx, run, :withdrawn)
-
-      wait_until(
-        fn -> is_nil(open_prompt(asking)) and is_nil(open_prompt(other)) end,
-        2_000,
-        "both screens clear"
-      )
-
-      assert Q.standing(setup.ctx) == []
-
-      assert {:ok, %{state: "cancelled"}} =
-               Arca.PendingConfirmations.get(Context.actor(setup.ctx), confirmation)
-
-      end_views()
-    end
-
-    test "is confirmed on a second screen, where it goes in front of the card; the asking card repeats once",
-         setup do
-      authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
-      asking = screen!(setup)
-      other = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(setup.ctx)
       id = Prompt.question_id(ref)
-      shows!(asking, id)
-      shows!(other, id)
+      shows!(view, id)
 
-      choose(asking, "allow_always_any_caller")
-      confirmation = waited_ref(asking)
-      shows!(other, Prompt.confirmation_id(confirmation), "the confirmation in front")
-      assert [%{id: ^id}] = layer_assigns(other).queue
+      assert has_element?(view, ~s([data-test="question"][data-state="left"]))
+      assert offered(view) == ["allow_always_this_caller"]
+      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
 
-      # Titled by what it allows, not by the operation that carries it.
-      assert has_element?(
-               other,
-               "#system-layer-title",
-               "Always allow tables to delete a table, for everyone"
-             )
-
-      prove_here!(other, confirmation, authenticator)
-
-      assert_receive {:answered, ^ref}, 2_000
-      wait_until(fn -> open_prompt(asking) == nil end, 2_000, "the asking card gone")
-      wait_until(fn -> open_prompt(other) == nil end, 2_000, "the other screen's card gone")
-      assert [%{effect: "allow", caller: "any", until: nil}] = Q.standing(setup.ctx)
-      refute_receive {:answered, ^ref}, 300
-      end_views()
-    end
-
-    test "putting the confirmation away on the second screen answers nothing, and the card comes back",
-         setup do
-      asking = screen!(setup)
-      other = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
-      id = Prompt.question_id(ref)
-      shows!(asking, id)
-      shows!(other, id)
-
-      choose(asking, "allow_always_any_caller")
-      confirmation = waited_ref(asking)
-      shows!(other, Prompt.confirmation_id(confirmation), "the confirmation in front")
-
-      other
+      # This time only is not offered, so its event sends nothing.
+      view
       |> with_target("#system-layer")
-      |> render_click("put_away", %{"id" => Prompt.confirmation_id(confirmation)})
+      |> render_click("question_answer", %{"id" => id, "choice" => "allow_once"})
 
-      assert open_prompt(other) == id
-      assert has_element?(other, ~s([data-test="question-choices"]))
-      refute_received {:answered, ^ref}
-      assert Q.row(setup.ctx, ref).state == "open"
+      refute_received :answer_dispatched
 
-      # The asking screen still waits on the confirmation, untouched.
-      assert has_element?(asking, ~s([data-test="confirmation"][data-ref="#{confirmation}"]))
-
-      assert {:ok, %{state: "pending"}} =
-               Arca.PendingConfirmations.get(Context.actor(setup.ctx), confirmation)
-
-      end_views()
-    end
-
-    test "cancelled, the confirmation leaves the card and its choices come back unanswered, on both screens",
-         setup do
-      asking = screen!(setup)
-      other = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
-      id = Prompt.question_id(ref)
-      shows!(asking, id)
-      shows!(other, id)
-
-      choose(asking, "allow_always_any_caller")
-      confirmation = waited_ref(asking)
-      shows!(other, Prompt.confirmation_id(confirmation), "the confirmation in front")
-
-      # Its footer's Cancel on the second screen, where it waits in front.
-      other |> element(~s([data-test="prompt-dismiss"]), "Cancel") |> render_click()
-
-      wait_until(
-        fn -> has_element?(asking, ~s([data-test="question-choices"])) end,
-        2_000,
-        "the asking card's choices back"
-      )
-
-      refute has_element?(asking, ~s([data-test="confirmation"]))
-      assert has_element?(asking, ~s([role="alert"]), "still unanswered")
-      shows!(other, id, "the other screen's card back")
-      assert Q.row(setup.ctx, ref).state == "open"
-      refute_received {:answered, ^ref}
-
-      # Asked again, it asks for a new confirmation and repeats only that.
-      choose(asking, "allow_always_any_caller")
-      refute waited_ref(asking) == confirmation
-      end_views()
-    end
-
-    test "expired, the confirmation leaves the card and its choices come back unanswered",
-         setup do
-      view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
-      shows!(view, Prompt.question_id(ref))
-      choose(view, "allow_always_any_caller")
-      confirmation = waited_ref(view)
-
-      ctx = view_context(view)
-      actor = Context.actor(ctx)
-
-      :ok =
-        Cyfr.Bus.broadcast(
-          actor,
-          Cyfr.Bus.prompts(actor, ctx.user_id),
-          Cyfr.Bus.Prompt.new(actor, :confirmation, :expired, ref: confirmation)
-        )
-
-      wait_until(
-        fn -> has_element?(view, ~s([data-test="question-choices"])) end,
-        2_000,
-        "the choices back"
-      )
-
-      assert layer_assigns(view).held == %{}
-      assert Q.row(setup.ctx, ref).state == "open"
-      refute_received {:answered, ^ref}
+      choose(view, "allow_always_this_caller")
+      assert_receive {:answered, ^ref}
+      assert [%{effect: "allow", until: nil, line: "ask delete_table"}] = Q.standing(setup.ctx)
       end_views()
     end
   end

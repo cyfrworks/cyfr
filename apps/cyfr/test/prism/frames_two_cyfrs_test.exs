@@ -50,7 +50,7 @@ defmodule Prism.FramesTwoCyfrsTest do
 
   # A shell of the test athanor's owner in `instance`, signed in at
   # `address` (the CYFR's private address for nil) and reached by `entry`:
-  # their session, the canvas installed and granted, the workspace thread
+  # their session, the canvas installed, the workspace thread
   # `thread_id` and its frame opened and shown, run bound to that CYFR as
   # the shell's view is.
   defp shell!(instance, entry, address, thread_id) do
@@ -161,17 +161,13 @@ defmodule Prism.FramesTwoCyfrsTest do
         updated_at: now
       })
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.board")
-
     %{
       id: "t:local.board",
       publisher: "local",
       name: "board",
       version: "1.0.0",
       manifest: manifest,
-      entry: "index.html",
-      athanor_segment: nil,
-      public: false
+      entry: "index.html"
     }
   end
 

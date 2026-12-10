@@ -3,21 +3,18 @@
 
 defmodule PrismWeb.ShellTinctureUrlTest do
   @moduledoc """
-  The address the console gives a tincture's frame. A private tincture's
-  page is served under the person's asset credential, in the path
+  The address the console gives a tincture's frame. A tincture's page is
+  served under the person's asset credential, in the path
   (`/_s/<credential>/<publisher>/<name>/<version>/<entry>`), bound to the
-  version's release digest; a public one's is its `/t/` address. No URL
-  the shell builds carries a query token. An open that cannot happen
+  version's release digest, with no grant held: there is no public
+  tincture. No URL the shell builds carries a query token. An open that cannot happen
   renders a named state — unavailable, or refused — and never a URL with
   anything else in it.
   """
 
   use PrismWeb.ConnCase, async: false
 
-  alias Sanctum.Test.ConsentFixtures
-
   @tincture "url-dash"
-  @source "t:local.url-dash"
   @window_id "t:local.url-dash"
 
   setup %{conn: conn} do
@@ -58,13 +55,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     # registry reloads under it (on_exit runs last registered first).
     Cyfr.Test.Lease.keep!()
 
-    {:ok,
-     conn: conn,
-     user: user,
-     athanor: athanor,
-     ctx: ctx,
-     release_digest: release_digest,
-     segment: Sanctum.Tenancy.Athanors.route_slug(athanor)}
+    {:ok, conn: conn, user: user, athanor: athanor, ctx: ctx, release_digest: release_digest}
   end
 
   # The version's entry row, as registration writes it: what the
@@ -96,9 +87,6 @@ defmodule PrismWeb.ShellTinctureUrlTest do
       })
 
     acknowledged!(ctx)
-    # A version opens only under a grant naming what it reads: the person's
-    # grant of this version, as a commit made now records it.
-    ConsentFixtures.grant_tincture!(ctx, @source)
     release_digest
   end
 
@@ -116,34 +104,6 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     :ok
   end
 
-  defp public_profile!(ctx) do
-    policy = ConsentFixtures.empty_policy(@source)
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof_url_public",
-          kind: :public,
-          source_ref: @source,
-          label: "public",
-          status: :active
-        },
-        %{
-          id: "cons_url_public",
-          revision: 1,
-          scope: :pinned,
-          pinned_version: "1.0.0",
-          invoke_mode: :open_inert,
-          shape_digest: :live,
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256(policy),
-          resolved_policy: policy,
-          activation: %{@source => "sha256:act"}
-        }
-      )
-  end
-
   defp frame_src(html) do
     case Regex.run(~r/<iframe[^>]*src="([^"]+)"/, html) do
       [_, src] -> src
@@ -151,11 +111,12 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     end
   end
 
-  test "a private tincture's page is served under the person's asset credential, in the path", %{
-    conn: conn,
-    athanor: athanor,
-    release_digest: release_digest
-  } do
+  test "a tincture's page, with no grant held, is served under the person's asset credential, in the path",
+       %{
+         conn: conn,
+         athanor: athanor,
+         release_digest: release_digest
+       } do
     {view, _html} = mount_desktop(conn)
     picker = render(view)
     html = render_click(view, "select_tincture", %{"tincture" => @window_id})
@@ -179,25 +140,6 @@ defmodule PrismWeb.ShellTinctureUrlTest do
 
     refute picker =~ "_t="
     refute html =~ "_t="
-  end
-
-  test "a public tincture's page is its public address", %{
-    conn: conn,
-    ctx: ctx,
-    segment: segment
-  } do
-    public_profile!(ctx)
-    {view, _html} = mount_desktop(conn)
-    picker = render(view)
-    html = render_click(view, "select_tincture", %{"tincture" => @window_id})
-
-    assert frame_src(html) == Prima.TinctureUrl.path(segment, "local", @tincture)
-    assert picker =~ Prima.TinctureUrl.path(segment, "local", @tincture) <> "/icon.svg"
-
-    for page <- [picker, html] do
-      refute page =~ "/_s/"
-      refute page =~ "_t="
-    end
   end
 
   test "an open the store or the control plane cannot serve renders unavailable", %{conn: conn} do

@@ -26,8 +26,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   archive. A canvas shows only its own
   thread's files. A frame that dies and a canvas not installed each stay
   on their thread. A canvas somebody else published draws a thread as the
-  person's own does: its versions, its trials, its grant and its
-  fallback are its own, and nothing it may do depends on its publisher.
+  person's own does: its versions, its trials and its fallback are its
+  own, and nothing it may do depends on its publisher.
   The chooser of canvases takes no event.
 
   Opens a second CYFR beside the suite's for the module
@@ -83,8 +83,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
   # ---- what the athanor holds -----------------------------------------------
 
-  # A tincture version laid in the athanor's tree with its entry row and
-  # granted, unless `granted: false` leaves the grant as it was:
+  # A tincture version laid in the athanor's tree with its entry row:
   # `tincture` its manifest's block, `files` its files, under `publisher`
   # (`local` unless named).
   defp lay!(ctx, name, version, tincture, files, opts \\ []) do
@@ -129,35 +128,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
     acknowledged!(ctx)
 
-    if Keyword.get(opts, :granted, true), do: granted!(ctx, "t:#{publisher}.#{name}")
-
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     :ok
-  end
-
-  # The person's grant of `ref`, as `Sanctum.Test.ConsentFixtures.grant_tincture!/2`
-  # seeds one, under ids that carry the publisher, so two publishers'
-  # tinctures of one name hold two grants.
-  defp granted!(ctx, ref) do
-    {:ok, %{namespace: publisher, name: name}} = Prima.EntryRef.parse(ref)
-    id = String.replace("#{publisher}_#{name}", ["-", "."], "_")
-
-    :ok =
-      Sanctum.Test.ConsentFixtures.seed_head!(
-        ctx,
-        %{id: "prof_" <> id, kind: :owner, source_ref: ref, label: "default", status: :active},
-        %{
-          id: "cons_" <> id,
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: :live,
-          commit_digest: "sha256:commit",
-          resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy(ref),
-          activation: %{ref => "sha256:act"}
-        }
-      )
   end
 
   # The rows these fixtures write are the registry's, as a commit would
@@ -233,40 +205,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
   end
 
-  # A canvas version installed as a pull installs it, through the
-  # registry's archive path, which commits the unit: `block` its canvas
-  # block. The projection of the athanor's entries then reflects it and
-  # announces the athanor's tinctures changed, as the reconciler, which
-  # the suite runs on demand, does after a commit. Nothing else is told
-  # of it.
-  defp pulled!(ctx, publisher, name, version, block) do
-    manifest = %{
-      "publisher" => publisher,
-      "name" => name,
-      "version" => version,
-      "tincture" => %{"entry" => "index.html", "canvas" => block}
-    }
-
-    tar = Path.join(System.tmp_dir!(), "pulled_#{System.unique_integer([:positive])}.tar")
-    on_exit(fn -> File.rm(tar) end)
-    :ok = :erl_tar.create(String.to_charlist(tar), [{~c"index.html", "<html></html>"}])
-
-    assert {:ok, _} =
-             Compendium.Registry.publish_tincture_archive(
-               ctx,
-               :zlib.gzip(File.read!(tar)),
-               %{
-                 publisher: publisher,
-                 name: name,
-                 version: version,
-                 manifest: Jason.encode!(manifest)
-               }
-             )
-
-    :ok = Compendium.ProjectionReconciler.await(ctx, "entries")
-  end
-
-  # An app: a tincture that is no canvas, installed and granted.
+  # An app: a tincture that is no canvas, installed.
   defp app!(ctx, name) do
     lay!(ctx, name, "1.0.0", %{"entry" => "index.html", "frame" => %{}}, [
       {"index.html", "<html><head></head><body>#{name}</body></html>"}
@@ -689,33 +628,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       else: told_until!(socket, sub, title, told)
   end
 
-  # The canvas's grant prompts, each by the pinned reference it asks for.
-  defp asked(view),
-    do:
-      for(
-        {id, {{:activation, subject}, pinned}} <- assigns(view).grant_prompts,
-        do: {id, subject, pinned}
-      )
-
-  defp confirm!(view) do
-    view
-    |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-    |> render_click()
-
-    wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-  end
-
-  defp dismiss!(view) do
-    view
-    |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
-    |> render_click()
-  end
-
   defp notice(view, offer),
     do: element(view, ~s(#system-layer-desktop-notice button[phx-value-offer="#{offer}"]))
-
-  # The person holds a grant of `ref`.
-  defp granted?(actor, ref), do: match?({:ok, [_ | _]}, Arca.ConsentStorage.profiles(actor, ref))
 
   describe "the threads a person moves between" do
     test "are the daily thread and every workspace thread not archived, none left out past the store's 200: the swipe reaches the oldest, and the oldest is shown when named",
@@ -1937,54 +1851,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
         )
     end
 
-    test "a pending grant is the pinned reference's: another publisher's or a newer version replaces its sheet",
-         %{conn: conn, ctx: ctx, athanor: athanor, person: person, actor: actor, user: user} do
-      canvas!(ctx, "board")
-      canvas!(ctx, "garden", publisher: "alice", working: nil, granted: false)
-      canvas!(ctx, "garden", publisher: "bob", working: nil, granted: false)
-      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
-      [garden] = workspaces!(athanor.id, [{"Garden", "t:alice.garden"}], 1)
-      subject = garden.id
-
-      view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => subject})
-      settle!(view, fn -> asked(view) != [] end)
-      assert [{alice, ^subject, "t:alice.garden:1.0.0"}] = asked(view)
-
-      named!(actor, user, subject, "t:bob.garden")
-      settle!(view, fn -> match?([{_, _, "t:bob.garden:1.0.0"}], asked(view)) end)
-
-      [{bob, ^subject, _pinned}] = asked(view)
-      html = render(view)
-      refute html =~ ~s(data-prompt-id="#{alice}")
-      assert html =~ ~s(data-prompt-id="#{bob}")
-      assert html =~ "t:bob.garden:1.0.0"
-      refute html =~ "t:alice.garden"
-
-      confirm!(view)
-      assert granted?(actor, "t:bob.garden")
-      refute granted?(actor, "t:alice.garden")
-
-      # A newer version installed while the sheet for the one before is
-      # open, and nothing else: the shell hears the install, decides
-      # again and asks for the newer one's grant.
-      canvas!(ctx, "plot", publisher: "carol", working: nil, granted: false)
-      edit!(person, %{"daily" => "t:carol.plot", "workspace" => "t:local.board"})
-      show!(view, "daily")
-      settle!(view, fn -> match?([{_, "daily", "t:carol.plot:1.0.0"}], asked(view)) end)
-      [{older, "daily", _pinned}] = asked(view)
-
-      pulled!(ctx, "carol", "plot", "1.0.1", %{"data" => ["runs.changes", "schedules.changes"]})
-      settle!(view, fn -> match?([{_, "daily", "t:carol.plot:1.0.1"}], asked(view)) end)
-
-      [{newer, "daily", _pinned}] = asked(view)
-      refute newer == older
-      refute render(view) =~ ~s(data-prompt-id="#{older}")
-
-      confirm!(view)
-      assert {:ok, _revision} = Compendium.tincture_grant_revision(person, "t:carol.plot:1.0.1")
-    end
-
     test "a namesake left installed does not keep a removed canvas: its frame goes with it",
          %{conn: conn, ctx: ctx, person: person, actor: actor} do
       canvas!(ctx, "garden")
@@ -2006,193 +1872,14 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert canvas(view, "daily") == nil
     end
-
-    test "an app and a thread's canvas waiting for one grant draw one sheet",
-         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
-      app!(ctx, "notes")
-      canvas!(ctx, "garden", publisher: "alice", granted: false, working: nil)
-      [garden] = workspaces!(athanor.id, [{"Garden", "t:alice.garden"}], 1)
-      arranged!(person, garden.id, ["notes"])
-
-      view = shell!(conn)
-      show!(view, garden.id)
-      settle!(view, fn -> match?([{_, _, "t:alice.garden:1.0.0"}], asked(view)) end)
-      assert %{state: :live, visible: true} = notes = app(view, garden.id, "notes")
-
-      canvas_verb!(view, notes.id, :request, %{
-        "operation" => "grant",
-        "args" => %{"ref" => "t:alice.garden"},
-        "call" => 42
-      })
-
-      assert [{_prompt, _subject, "t:alice.garden:1.0.0"}] = asked(view)
-      assert map_size(assigns(view).grant_prompts) == 1
-    end
-
-    test "an app's grant request put away decides nothing: the frame is told nothing and the " <>
-           "sheet still waits",
-         %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
-      app!(ctx, "notes")
-      canvas!(ctx, "board")
-      canvas!(ctx, "garden", publisher: "alice", granted: false, working: nil)
-      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
-      [thread] = workspaces!(athanor.id, ["Garden"], 1)
-      arranged!(person, thread.id, ["notes"])
-
-      view = shell!(conn)
-      show!(view, thread.id)
-      notes = app(view, thread.id, "notes")
-
-      canvas_verb!(view, notes.id, :request, %{
-        "operation" => "grant",
-        "args" => %{"ref" => "t:alice.garden"},
-        "call" => 43
-      })
-
-      settle!(view, fn -> map_size(assigns(view).grant_prompts) == 1 end)
-      assert has_element?(view, "#system-layer-desktop-dialog [data-kind=grant]")
-
-      view
-      |> element(~s(#system-layer-desktop-dialog [data-test="prompt-close"]))
-      |> render_click()
-
-      _ = render(view)
-      refute has_element?(view, "#system-layer-desktop-dialog [data-kind=grant]")
-      refute_push_event(view, "canvas_answer", %{verb: "decided"})
-      assert map_size(assigns(view).grant_prompts) == 1
-      assert map_size(assigns(view).requests) == 1
-    end
-
-    for answer <- [:confirm, :dismiss] do
-      @tag answer: answer
-      test "an app's sheet that asked first is the one sheet for a canvas then named waiting on the same grant: #{answer}",
-           %{
-             conn: conn,
-             ctx: ctx,
-             athanor: athanor,
-             person: person,
-             actor: actor,
-             user: user,
-             answer: answer
-           } do
-        app!(ctx, "notes")
-        canvas!(ctx, "board")
-        canvas!(ctx, "garden", publisher: "alice", granted: false, working: nil)
-        edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
-        [thread] = workspaces!(athanor.id, ["Garden"], 1)
-        arranged!(person, thread.id, ["notes"])
-
-        view = shell!(conn)
-        show!(view, thread.id)
-        notes = app(view, thread.id, "notes")
-
-        canvas_verb!(view, notes.id, :request, %{
-          "operation" => "grant",
-          "args" => %{"ref" => "t:alice.garden"},
-          "call" => 42
-        })
-
-        settle!(view, fn -> map_size(assigns(view).grant_prompts) == 1 end)
-
-        named!(actor, user, thread.id, "t:alice.garden")
-        settle!(view, fn -> match?(%{state: :refused}, canvas(view, thread.id)) end)
-
-        assert [{_prompt, {{:entry, "t:alice.garden"}, nil}}] =
-                 Map.to_list(assigns(view).grant_prompts)
-
-        assert %{refusal: :ungranted} = canvas(view, thread.id)
-
-        case answer do
-          :confirm ->
-            confirm!(view)
-            settle!(view, fn -> match?(%{state: :live}, trial(view, thread.id)) end)
-
-            assert {:ok, _revision} =
-                     Compendium.tincture_grant_revision(person, "t:alice.garden:1.0.0")
-
-            assert canvas(view, thread.id) == nil
-            assert asked(view) == []
-
-          :dismiss ->
-            dismiss!(view)
-            _ = render(view)
-            assert %{state: :refused, refusal: :ungranted} = canvas(view, thread.id)
-            assert trial(view, thread.id) == nil
-            assert assigns(view).grant_prompts == %{}
-        end
-      end
-    end
   end
 
-  describe "a shared canvas not granted or not started" do
+  describe "a shared canvas not started" do
     setup %{ctx: ctx, athanor: athanor, person: person} do
       canvas!(ctx, "board")
       edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
       [garden] = workspaces!(athanor.id, [{"Garden", "t:alice.garden"}], 1)
       {:ok, garden: garden.id}
-    end
-
-    test "a first version not granted draws no canvas under its sheet; dismissed, its refusal stands, asking nothing until shown again",
-         %{conn: conn, ctx: ctx, garden: garden} do
-      canvas!(ctx, "garden", publisher: "alice", working: nil, granted: false)
-      view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
-      settle!(view, fn -> asked(view) != [] end)
-
-      assert [{_prompt, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
-      assert canvas(view, garden) == nil
-      assert trial(view, garden) == nil
-      assert assigns(view).fallbacks == %{}
-      assert versions(ctx, "alice", "garden") == Arca.CanvasVersions.empty()
-
-      dismiss!(view)
-
-      assert %{state: :refused, refusal: :ungranted} = canvas(view, garden)
-      _ = render(view)
-      assert asked(view) == []
-      assert assigns(view).fallbacks == %{}
-
-      show!(view, "daily")
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
-      settle!(view, fn -> asked(view) != [] end)
-      assert [{_again, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
-    end
-
-    test "a dismissed sheet stands through another tincture's install, update and removal, and is asked again for a newer version of its own canvas",
-         %{conn: conn, ctx: ctx, garden: garden} do
-      canvas!(ctx, "garden", publisher: "alice", working: nil, granted: false)
-      view = shell!(conn)
-      show!(view, garden)
-      settle!(view, fn -> asked(view) != [] end)
-      dismiss!(view)
-      assert %{state: :refused, refusal: :ungranted} = refused = canvas(view, garden)
-
-      listed = fn version ->
-        settle!(view, fn ->
-          Enum.any?(assigns(view).canvases, &(&1.name == "unrelated" and &1.version == version))
-        end)
-      end
-
-      pulled!(ctx, "bob", "unrelated", "1.0.0", %{})
-      listed.("1.0.0")
-      assert {asked(view), canvas(view, garden)} == {[], refused}
-
-      pulled!(ctx, "bob", "unrelated", "1.1.0", %{})
-      listed.("1.1.0")
-      assert {asked(view), canvas(view, garden)} == {[], refused}
-
-      assert {:ok, %{status: "deleted"}} =
-               Compendium.Providers.Entry.handle(ctx, %{
-                 "action" => "delete",
-                 "reference" => "t:bob.unrelated:1.1.0"
-               })
-
-      :ok = Compendium.ProjectionReconciler.await(ctx, "entries")
-      listed.("1.0.0")
-      assert {asked(view), canvas(view, garden)} == {[], refused}
-
-      pulled!(ctx, "alice", "garden", "1.0.1", %{"data" => ["runs.changes"]})
-      settle!(view, fn -> match?([{_, ^garden, "t:alice.garden:1.0.1"}], asked(view)) end)
     end
 
     test "a trial past its deadline before the handshake records nothing; with a working version it is trialled again when shown",
@@ -2266,7 +1953,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       end
     end
 
-    test "a failed update of the same shape is trialled with no sheet and leaves the working version open",
+    test "a failed update is trialled and leaves the working version open",
          %{conn: conn, ctx: ctx, garden: garden} do
       canvas!(ctx, "garden", publisher: "alice")
       canvas!(ctx, "garden", publisher: "alice", version: "1.0.1", working: nil)
@@ -2274,129 +1961,11 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       render_hook(view, "switch_canvas", %{"canvas" => garden})
 
       assert %{state: :live} = started = trial(view, garden)
-      assert asked(view) == []
       canvas_verb!(view, started.id, :failed, %{"stage" => "load"})
       settle!(view, fn -> match?(%{state: :live}, canvas(view, garden)) end)
 
       assert %{reference: %{publisher: "alice", version: "1.0.0"}} = canvas(view, garden)
       assert %{working: "1.0.0", failed: %{version: "1.0.1"}} = versions(ctx, "alice", "garden")
-      assert asked(view) == []
-    end
-
-    for answer <- [:confirm, :dismiss] do
-      @tag answer: answer
-      test "a failed update of a changed shape leaves the working version refused with its own sheet: #{answer}",
-           %{conn: conn, ctx: ctx, garden: garden, answer: answer} do
-        canvas!(ctx, "garden", publisher: "alice")
-
-        canvas!(ctx, "garden",
-          publisher: "alice",
-          version: "1.0.1",
-          working: nil,
-          granted: false,
-          data: ["runs.changes", "schedules.changes"]
-        )
-
-        view = shell!(conn)
-        render_hook(view, "switch_canvas", %{"canvas" => garden})
-        settle!(view, fn -> asked(view) != [] end)
-        assert [{_prompt, ^garden, "t:alice.garden:1.0.1"}] = asked(view)
-
-        confirm!(view)
-        settle!(view, fn -> match?(%{state: :live}, trial(view, garden)) end)
-        canvas_verb!(view, trial(view, garden).id, :failed, %{"stage" => "load"})
-        settle!(view, fn -> asked(view) != [] end)
-
-        assert [{_prompt, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
-        assert %{state: :refused, refusal: :ungranted} = canvas(view, garden)
-        assert %{working: "1.0.0", failed: %{version: "1.0.1"}} = versions(ctx, "alice", "garden")
-
-        case answer do
-          :confirm ->
-            confirm!(view)
-            settle!(view, fn -> match?(%{state: :live}, canvas(view, garden)) end)
-            assert %{reference: %{publisher: "alice", version: "1.0.0"}} = canvas(view, garden)
-
-          :dismiss ->
-            dismiss!(view)
-            assert %{state: :refused, refusal: :ungranted} = canvas(view, garden)
-            assert asked(view) == []
-        end
-
-        assert assigns(view).fallbacks == %{}
-      end
-    end
-
-    for answer <- [:confirm, :dismiss] do
-      @tag answer: answer
-      test "a layout publication that changes nothing keeps the working version's standing sheet, and its press acts: #{answer}",
-           %{conn: conn, ctx: ctx, person: person, garden: garden, answer: answer} do
-        canvas!(ctx, "garden", publisher: "alice")
-
-        canvas!(ctx, "garden",
-          publisher: "alice",
-          version: "1.0.1",
-          working: nil,
-          granted: false,
-          data: ["runs.changes", "schedules.changes"]
-        )
-
-        view = shell!(conn)
-        render_hook(view, "switch_canvas", %{"canvas" => garden})
-        settle!(view, fn -> asked(view) != [] end)
-        confirm!(view)
-        settle!(view, fn -> match?(%{state: :live}, trial(view, garden)) end)
-        canvas_verb!(view, trial(view, garden).id, :failed, %{"stage" => "load"})
-        settle!(view, fn -> asked(view) != [] end)
-        assert [{standing, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
-
-        # The same settings published again: the thread is decided again
-        # and asks for the same version's grant, so the sheet stands.
-        decisions = Map.fetch!(assigns(view).decisions, garden)
-        edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
-        settle!(view, fn -> Map.fetch!(assigns(view).decisions, garden) > decisions end)
-
-        assert [{^standing, ^garden, "t:alice.garden:1.0.0"}] = asked(view)
-        assert render(view) =~ ~s(data-prompt-id="#{standing}")
-
-        case answer do
-          :confirm ->
-            confirm!(view)
-            settle!(view, fn -> match?(%{state: :live}, canvas(view, garden)) end)
-            assert %{reference: %{publisher: "alice", version: "1.0.0"}} = canvas(view, garden)
-
-          :dismiss ->
-            dismiss!(view)
-            assert %{state: :refused, refusal: :ungranted} = canvas(view, garden)
-            assert asked(view) == []
-        end
-      end
-    end
-
-    test "a newer version of a changed shape whose sheet is dismissed leaves the working version open",
-         %{conn: conn, ctx: ctx, garden: garden} do
-      canvas!(ctx, "garden", publisher: "alice")
-
-      canvas!(ctx, "garden",
-        publisher: "alice",
-        version: "1.0.1",
-        working: nil,
-        granted: false,
-        data: ["runs.changes", "schedules.changes"]
-      )
-
-      view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
-      settle!(view, fn -> asked(view) != [] end)
-      assert [{_prompt, ^garden, "t:alice.garden:1.0.1"}] = asked(view)
-
-      dismiss!(view)
-      settle!(view, fn -> match?(%{state: :live}, canvas(view, garden)) end)
-
-      assert %{reference: %{publisher: "alice", version: "1.0.0"}} = canvas(view, garden)
-      assert trial(view, garden) == nil
-      assert asked(view) == []
-      assert %{working: "1.0.0"} = versions(ctx, "alice", "garden")
     end
 
     test "a live frame that dies falls back on its thread alone, and its kept version, restored, opens",

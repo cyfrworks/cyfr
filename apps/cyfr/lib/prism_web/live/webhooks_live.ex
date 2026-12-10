@@ -19,19 +19,13 @@ defmodule PrismWeb.WebhooksLive do
   own, and the page repeats the change once its record is confirmed,
   wherever the person proved it.
 
-  The form picks that profile from the target reagent's own grants
-  (`PrismWeb.ProfileSelect`), so the person never types an id.
-
   A webhook calls one function of its target reagent: the form names the
   function and the arguments template, a JSON object read strictly as the
   text first enters CYFR (`PrismWeb.Ops.read_call/2`). A function with a
   parameter named `webhook` receives the delivery there, so the template
   may not name it; one that names it is refused here and saves nothing.
 
-  A delivery's run stands on the grant of the profile the webhook names:
-  creating the webhook on this page is the person's decision that
-  deliveries start it, so no grant asks again who may start it. The run
-  records the `webhook` origin.
+  A delivery's run records the `webhook` origin.
   """
 
   use PrismWeb, :live_view
@@ -40,7 +34,6 @@ defmodule PrismWeb.WebhooksLive do
   on_mount PrismWeb.SystemLayer.Hook
 
   alias Phoenix.LiveView.JS
-  alias PrismWeb.ProfileSelect
   alias PrismWeb.SystemLayer
   require Logger
 
@@ -67,8 +60,6 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:editing_name, nil)
      |> assign(:form_name, "")
      |> assign(:form_target_ref, "")
-     |> assign(:form_profile_id, "")
-     |> assign(:profiles, [])
      |> assign(:form_signature_header, @default_signature_header)
      |> assign(:form_timestamp_header, "")
      |> assign(:form_idempotency_key_header, "")
@@ -91,9 +82,7 @@ defmodule PrismWeb.WebhooksLive do
     end
   end
 
-  # The grant prompt a webhook waited for. A refused commit leaves the
-  # prompt open for the person to try again or dismiss; any other end
-  # makes no webhook.
+  # A create or a rotate this page asked for was confirmed: made again, once.
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_repeat(:webhook_create, _tool, args, socket), do: create(socket, args)
   def system_layer_repeat({:webhook_rotate, name}, _tool, _args, socket), do: rotate(socket, name)
@@ -142,8 +131,6 @@ defmodule PrismWeb.WebhooksLive do
          |> assign(:editing_name, name)
          |> assign(:form_name, hook[:name] || "")
          |> assign(:form_target_ref, hook[:target_ref] || "")
-         |> assign(:form_profile_id, hook[:profile_id] || "")
-         |> load_profiles(hook[:target_ref])
          |> assign(:form_signature_header, hook.signature_header)
          |> assign(:form_timestamp_header, hook[:timestamp_header] || "")
          |> assign(:form_idempotency_key_header, hook[:idempotency_key_header] || "")
@@ -164,18 +151,10 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   def handle_event("form_changed", params, socket) do
-    target_ref = params["target_ref"] || socket.assigns.form_target_ref
-
-    socket =
-      if target_ref == socket.assigns.form_target_ref,
-        do: socket,
-        else: load_profiles(socket, target_ref)
-
     {:noreply,
      socket
      |> assign(:form_name, params["name"] || socket.assigns.form_name)
-     |> assign(:form_target_ref, target_ref)
-     |> assign(:form_profile_id, params["profile_id"] || socket.assigns.form_profile_id)
+     |> assign(:form_target_ref, params["target_ref"] || socket.assigns.form_target_ref)
      |> assign(
        :form_signature_header,
        params["signature_header"] || socket.assigns.form_signature_header
@@ -203,15 +182,16 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   def handle_event("submit", params, socket) do
-    with {:ok, template_map} <- args_template(params),
-         :ok <- offered_profile(socket, params) do
-      if socket.assigns.editing_name do
-        submit_update(socket, params, template_map)
-      else
-        submit_create(socket, params, template_map)
-      end
-    else
-      {:error, msg} -> {:noreply, assign(socket, :form_error, msg)}
+    case args_template(params) do
+      {:ok, template_map} ->
+        if socket.assigns.editing_name do
+          submit_update(socket, params, template_map)
+        else
+          submit_create(socket, params, template_map)
+        end
+
+      {:error, msg} ->
+        {:noreply, assign(socket, :form_error, msg)}
     end
   end
 
@@ -317,7 +297,6 @@ defmodule PrismWeb.WebhooksLive do
       "name" => params["name"],
       "target_ref" => params["target_ref"],
       "function" => params["function"],
-      "profile_id" => default_or_value(params["profile_id"]),
       "args_template" => template_map,
       "signature_header" => default_or_value(params["signature_header"]),
       "timestamp_header" => default_or_value(params["timestamp_header"]),
@@ -344,8 +323,6 @@ defmodule PrismWeb.WebhooksLive do
     |> assign(:editing_name, nil)
     |> assign(:form_name, "")
     |> assign(:form_target_ref, "")
-    |> assign(:form_profile_id, "")
-    |> assign(:profiles, [])
     |> assign(:form_signature_header, @default_signature_header)
     # These two were missing from the reset, so a webhook edited with e.g.
     # x-github-delivery left its header names pre-filled in the next
@@ -384,22 +361,6 @@ defmodule PrismWeb.WebhooksLive do
   defp encode_template_for_form(%{} = map), do: Jason.encode!(map, pretty: true)
   defp encode_template_for_form(other) when is_binary(other), do: other
   defp encode_template_for_form(_), do: "{}"
-
-  # The target reagent's grants a delivery can stand on: its active
-  # profiles, read when the target is named. A target that names no
-  # reagent, or one never granted, offers none.
-  defp load_profiles(socket, target_ref),
-    do: assign(socket, :profiles, ProfileSelect.offered(socket, target_ref))
-
-  # A submit names a grant the form offers for its target, read again as
-  # the select is filled: one it never offered is refused, nothing made.
-  defp offered_profile(socket, params) do
-    offered = Enum.map(ProfileSelect.offered(socket, params["target_ref"]), & &1.id)
-
-    if params["profile_id"] in offered,
-      do: :ok,
-      else: {:error, "Choose one of the target reagent's grants."}
-  end
 
   defp fetch_webhooks(socket) do
     list =
@@ -512,15 +473,6 @@ defmodule PrismWeb.WebhooksLive do
               placeholder="api#on-push"
               class="font-mono"
             />
-          </div>
-
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Profile</label>
-            <ProfileSelect.profile_select profiles={@profiles} selected={@form_profile_id} />
-            <p class="text-xs text-gray-600 mt-1">
-              Deliveries run under this grant of the target reagent. Name the target first;
-              a reagent never granted has none, so grant it from its page.
-            </p>
           </div>
 
           <div class="grid grid-cols-2 gap-4">

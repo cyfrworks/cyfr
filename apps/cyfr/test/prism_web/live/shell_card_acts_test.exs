@@ -86,7 +86,6 @@ defmodule PrismWeb.ShellCardActsTest do
     {:ok, :acknowledged} =
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:#{publisher}.#{name}")
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
@@ -111,35 +110,6 @@ defmodule PrismWeb.ShellCardActsTest do
 
     ref = "t:#{publisher}.#{name}"
     layout!(user, athanor, Keyword.get(opts, :layout, {ref, ref}))
-  end
-
-  # The shape a grant of a canvas declaring `block` recorded before
-  # answer.words, when the parser read the act answer: the shape a twin
-  # declaring answer.words derives, its declaration's acts read as
-  # `block`'s.
-  defp old_shape!(ctx, %{"acts" => acts} = block) do
-    twin =
-      Map.put(block, "acts", Enum.map(acts, &if(&1 == "answer", do: "answer.words", else: &1)))
-
-    lay!(ctx, "oldtwin", %{"canvas" => twin})
-    {:ok, input} = Sanctum.Consent.ShapeDerivation.shape_input(ctx, "t:local.oldtwin")
-
-    {:ok, declaration} =
-      Prima.Manifest.Tincture.from_manifest(%{
-        "tincture" => %{"canvas" => twin, "entry" => "index.html"}
-      })
-
-    assert input.tincture_digest == Prima.Manifest.Tincture.digest(declaration)
-    old = %{declaration | desktop: %{declaration.desktop | acts: acts}}
-
-    {:ok, shape} =
-      Sanctum.Consent.ShapeDigest.compute(%{
-        input
-        | source_ref: "t:local.oldboard",
-          tincture_digest: Prima.Manifest.Tincture.digest(old)
-      })
-
-    shape
   end
 
   # The person's layout: the daily thread's canvas and a workspace thread's,
@@ -486,28 +456,12 @@ defmodule PrismWeb.ShellCardActsTest do
   end
 
   describe "a canvas kept live across a change of what its frame was opened on" do
-    # A changed grant revision, a withdrawn grant, and another release of
-    # the version the frame runs, each made after the frame opened, each
-    # answered as the frame's admission answers it: a withdrawn grant asks
-    # for consent, a moved frame is forbidden.
+    # Another release of the version the frame runs, made after the frame
+    # opened, answered as the frame's admission answers it: a frame opens
+    # on its release alone, and a moved frame is forbidden.
     @changes [
-      {"rev-board", :revision, "forbidden"},
-      {"gone-board", :withdrawn, "consent_required"},
       {"moved-board", :release, "forbidden"}
     ]
-
-    defp change!(ctx, name, :revision),
-      do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}", 2)
-
-    defp change!(ctx, name, :withdrawn) do
-      profile = "prof_" <> String.replace(name, "-", "_")
-
-      assert {:ok, %{status: "revoked"}} =
-               Sanctum.Providers.Profile.handle(ctx, %{
-                 "action" => "revoke",
-                 "profile_id" => profile
-               })
-    end
 
     # The one entry `lay!/3` installed, by its whole installed-version key.
     defp change!(ctx, name, :release) do
@@ -827,47 +781,12 @@ defmodule PrismWeb.ShellCardActsTest do
   end
 
   describe "a canvas whose version declares answer, the act answer.words replaced" do
-    test "reads as no canvas: the shell opens no frame of it and draws the picker, and the " <>
-           "grant the person made for it before answer.words confers nothing",
+    test "reads as no canvas: the shell opens no frame of it and draws the picker",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       made = cards!(user, athanor)
       before = cards(made)
       block = %{"data" => ["cards.changes"], "acts" => ["answer", "dismiss"]}
-      shape = old_shape!(ctx, block)
       canvas!(ctx, user, athanor, "oldboard", block)
-
-      # The person's grant as it was made before answer.words: its head's
-      # shape the old declaration's own, the act answer in it.
-      ref = "t:local.oldboard"
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          ctx,
-          %{
-            id: "prof_oldboard",
-            kind: :owner,
-            source_ref: ref,
-            label: "default",
-            status: :active
-          },
-          %{
-            id: "cons_oldboard",
-            revision: 2,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: shape,
-            commit_digest: "sha256:commit",
-            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy(ref),
-            activation: %{ref => "sha256:act"}
-          }
-        )
-
-      assert {:ok, %{shape_digest: ^shape, revision: 2}} =
-               Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), "prof_oldboard")
-
-      assert {:error, _confers_nothing} =
-               Sanctum.Consent.TinctureGrant.fetch(person(user, athanor), "#{ref}:1.0.0")
 
       assert {:error, %Prima.Refusal{}} =
                Emissary.Web.FrameAdmission.declaration(%{
@@ -886,8 +805,7 @@ defmodule PrismWeb.ShellCardActsTest do
   end
 
   describe "no rule by publisher" do
-    # Each canvas in turn, installed, granted and drawing the daily thread
-    # alone: two publishers' grants of one name are never held at once.
+    # Each canvas in turn, installed and drawing the daily thread alone.
     test "another publisher's canvas sends acts with no input as the person's own does, and Aqua is told the same but for the canvas",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       # The turns the canvases' messages open stop before the test's paths go.
@@ -910,7 +828,6 @@ defmodule PrismWeb.ShellCardActsTest do
           ]
 
           assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
-          assert assigns(view).grant_prompts == %{}
           assert assigns(view).requests == %{}
           refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="request"]))
           assert %{card: %{answer: %{picked: [0]}}} = card(made, first)

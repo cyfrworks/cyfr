@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.SystemLayer do
   @moduledoc """
-  The system layer: what Prism alone draws above every frame — grant,
+  The system layer: what Prism alone draws above every frame —
   credential-entry, sharing, pairing, request, confirmation and question
   prompts, a page's own yes or no, the fallback's notice, and the restore
   checklist. It presents a prompt
@@ -12,7 +12,7 @@ defmodule PrismWeb.SystemLayer do
   the change is, in Sanctum, which checks the caller's standing and any
   fresh confirmation the change needs.
 
-  Each view that asks for a grant or a sensitive change mounts it once,
+  Each view that asks for a sensitive change mounts it once,
   with the view's `context`, beside its `PrismWeb.SystemLayer.Hook`,
   and acts under that context alone: the
   page that asks, as `id: "system-layer"` (`layer_id/0`); the desktop
@@ -33,12 +33,11 @@ defmodule PrismWeb.SystemLayer do
   the desktop's own changes waits on is therefore drawn twice in that
   document, in the desktop's prompt and in the page's as another client's
   request (`shows_others?/1`); both follow the one record, so a decision
-  in either clears both. `athanor_route` and
-  `athanor_name` name the athanor a grant lands in. `covered` (false by
+  in either clears both. `covered` (false by
   default) is the desktop's while a Dashboard page covers it: the layer
   then draws none of the prompts a frame can raise and nothing of them is
-  modal, while each keeps its place and what it holds (a grant's walk, a
-  credential entry's waiting record) and the facts of its records are
+  modal, while each keeps its place and what it holds (a credential
+  entry's waiting record) and the facts of its records are
   still taken, so it is drawn again as it stands once the layer is
   uncovered. The pairing prompt alone is drawn over the page: only the
   person's press on the desktop's own chrome raises it, never a frame.
@@ -90,12 +89,12 @@ defmodule PrismWeb.SystemLayer do
   it cancels a confirmation still waiting for its proof
   (`confirmation.cancel`, whichever of the person's clients asked for
   it), refuses a frame's request, answers a question "Don't allow", once,
-  and ends a grant, a credential entry or a share unmade; once nothing is
+  and ends a credential entry or a share unmade; once nothing is
   left to say no to, it closes the card. Its right button is the card's
   one act, and while a record waits for a proof this client can give,
   that proof. The card's × and Escape put it away when what it asks
-  still waits (a question, a frame's request or the grant a frame asked
-  for, any card whose record waits for its proof): that decides nothing
+  still waits (a question, a frame's request, any card whose record waits
+  for its proof): that decides nothing
   and reports nothing, and the card keeps what it holds (its record, a
   secret the layer or the page keeps), so a proof given elsewhere still
   completes the change, drawing the card again to finish, and a fact
@@ -117,29 +116,6 @@ defmodule PrismWeb.SystemLayer do
 
   What a confirmation dispatches, through `PrismWeb.Ops.call_tool/3`:
 
-    * a grant — the prompt's body is the consent sheet
-      (`PrismWeb.ConsentSheetComponent`), which walks the grant from the
-      plan and preview the prompt arrived with (`grant_prompt/4`, which
-      opens it with the plan's suggestions bound for the required needs)
-      and draws the preview's typed rows itself: the vault entry each need
-      of the app and of its dependencies is bound to, the named accounts
-      beside each edge's default, how long each binding lives and the
-      narrowing the person chooses, each previewed again after each choice, the warnings and what
-      changed. It hands the layer the walk as it stands. Confirming asks
-      the sheet for its walk at that moment, after every choice that came
-      before the confirm, and commits exactly that walk, its decisions,
-      through `profile.commit`. A commit that is refused consumed the
-      plan's token, so the sheet plans again. A plan whose closure is
-      unresolved has no preview and nothing to confirm. A grant is planned
-      in one athanor: a prompt whose athanor is no longer the layer's
-      context's ends dismissed and commits nothing. The sheet's "Connect
-      your <provider> account" places a credential-entry prompt in front
-      of the grant, which waits first in line and comes back when that
-      prompt ends; an entry made there comes back bound to the need it was
-      made for, and the grant plans again, since its plan was read before
-      the entry existed. That prompt belongs to its grant's athanor: it
-      ends dismissed with its grant, or when the layer's context moves to
-      another athanor, and an entry is never sent for it from elsewhere;
     * a credential entry — `vault.create`, an `api_key` entry under the
       subject's name holding the one value typed, which travels on the
       shell's LiveView socket, is never assigned, rendered or logged, and
@@ -147,14 +123,9 @@ defmodule PrismWeb.SystemLayer do
       roster, `Prima.Sanitizer`). The person also names where the value
       may go — the destination's hosts, and optionally its scheme, port,
       methods and paths — and whether the app may read it
-      (`destination_params/1`, `disclose_param/1`). A prompt a grant raised
-      for a need is prefilled from it: the entry's name (the provider,
-      editable, since names are unique in an athanor), the hosts and paths
-      the need declares, and disclosure turned on where the reagent
-      reads the value itself; its provider is the entry's
-      `provider_hint`. Any other prompt prefills nothing, and disclosure is
-      off until the person turns it on. A value left undisclosed is never
-      handed to the app: CYFR attaches it to the requests bound for the
+      (`destination_params/1`, `disclose_param/1`); nothing is prefilled,
+      and disclosure is off until the person turns it on. A value left
+      undisclosed is never handed to the app: CYFR attaches it to the requests bound for the
       entry's destination;
     * a share — `share.create` of the entry the sharing sheet names
       (`PrismWeb.SystemLayer.Share`), with the audience and the caps
@@ -185,9 +156,7 @@ defmodule PrismWeb.SystemLayer do
       call the gate refuses reports its refusal and stays open, saying
       it, with nothing left to approve, so a decided request is never
       run again from it;
-    * the fallback notice's kept version — `canvas.restore` of the canvas,
-      under today's grant: a grant that waits for the person raises the
-      grant prompt, and once that is confirmed the restore is asked again;
+    * the fallback notice's kept version — `canvas.restore` of the canvas;
       versions published since the canvas fell back are reported and
       nothing is merged. Trying again dispatches nothing;
     * a re-enable from the restore checklist — `key.reenable` or
@@ -274,21 +243,24 @@ defmodule PrismWeb.SystemLayer do
   shows the refusal; a `voided`, `expired` or `cancelled` fact for the
   ref ends the wait and says so.
 
-  ## A reagent's question
+  ## A question
 
-  A reagent asks its person before an action it cannot undo
-  (`Sanctum.Questions`), and the page's listening layer draws its card
-  (`PrismWeb.SystemLayer.Question`) on every open screen of the person's:
+  A run's host asks its person at each guarded call no answer covers, a
+  reagent before an action it declares it asks about, and a turn before
+  a tool when its soul asks first (`Sanctum.Questions`), and the page's
+  listening layer draws its card (`PrismWeb.SystemLayer.Question`) on
+  every open screen of the question's recipient:
   on a question's `opened` fact it reads that ref through
   `question.pending` under its own session and draws it, and each open of
   the stream reads every question waiting, so a screen opened while one
   waits shows it. There is one card per question (`Prompt.question_id/1`),
   so a read that races its fact draws one. It leaves on the question's
-  `answered`, `expired` or `withdrawn` fact, letting go of any
-  confirmation it waited on. The desktop's layer and the panel's draw
-  none. A choice sends its answer through `question.answer`; the card's
-  "Don't allow" is "Don't allow", once, and its × or Escape puts it away,
-  answering nothing. A card reports to the page
+  `answered`, `expired` or `withdrawn` fact. The desktop's layer and the
+  panel's draw none. A choice sends its answer through `question.answer`,
+  a `credential` or `secret` line's allow naming the entry chosen on the
+  card (`question_entry`); the card's "Don't allow" is "Don't allow",
+  once, and its × or Escape puts it away, deciding nothing. No answer the
+  card offers needs a fresh confirmation. A card reports to the page
   `:confirmed` once its answer is kept, and `:dismissed` on its "Don't
   allow", so a page that lists permissions reads them again; every other
   answer the layer hears of, given on another of the person's screens, is
@@ -296,27 +268,17 @@ defmodule PrismWeb.SystemLayer do
   that card, once for each question. A question's expiry or withdrawal
   reports nothing.
 
-  "Always allow" for any caller needs a fresh confirmation. It is the
-  layer's own change: its confirmation is drawn inside the card, which
-  hides its choices, keeps the answer and repeats it once on `confirmed`,
-  wherever the card then stands, open or behind another's confirmation;
-  cancelled, voided or expired, the confirmation leaves the card and its
-  choices show again, unanswered. On every other screen of the person's
-  that confirmation arrives from the stream, and goes in front of an open
-  question card, which waits first in line and comes back when the
-  confirmation leaves: cancelling the confirmation there answers nothing.
-  Drawn as its own prompt, that confirmation, and the one the reagent's
-  page asks for when its form sets the same answer, is titled by what it
-  allows: the reagent, the action's title and everyone.
+  The confirmation a reagent's page asks for when its form sets an
+  answer for every caller, the one answer that needs a fresh
+  confirmation, is titled by what it allows: the reagent, the action's
+  title and everyone.
 
   The browser half (`assets/js/system_layer/`) draws the prompt in the
   top layer after leaving fullscreen and pointer lock, moves focus into it
   and returns focus on close; Escape puts every prompt away. Focus enters
-  at the prompt's first control, except on a question's card and a grant's
-  sheet, where it enters at the heading (`data-focus-first`), so that
-  Enter answers nothing, no choice or scrolling block is ringed as the
-  card opens, and a sheet opens at its top, not scrolled to its first
-  control.
+  at the prompt's first control, except on a question's card, where it
+  enters at the heading (`data-focus-first`), so that Enter answers
+  nothing, and no choice or scrolling block is ringed as the card opens.
   While a modal prompt is open on any layer of the page, every frame is
   hidden and inert, so no frame holds the pointer or the screen over it.
   Every event the layer pushes names it (`layer`, its id), because a page
@@ -332,8 +294,8 @@ defmodule PrismWeb.SystemLayer do
   names the fallback's reason: the canvas did not start (`:not_ready`), its
   new version could not be used (`:not_validated`), or it stopped
   (`:gone`); then what its place holds, as the view tells it (`standard`):
-  the standard canvas showing (`:showing`), waiting for its grant
-  (`:ungranted`), or none that could be opened (`:none`). It is no prompt: it waits in no
+  the standard canvas showing (`:showing`), or none that could be opened
+  (`:none`). It is no prompt: it waits in no
   queue, holds no focus and hides no frame, so the windows, the tiles and
   the assistant stay usable beside it, and a prompt that arrives meanwhile
   opens at once. Its offers are the fallback's: trying again reports
@@ -414,170 +376,6 @@ defmodule PrismWeb.SystemLayer do
     show(id, prompt)
     socket
   end
-
-  # ---------------------------------------------------------------------------
-  # A view asking for a grant
-  # ---------------------------------------------------------------------------
-
-  @doc """
-  The `:grant` prompt `id` for the entry `ref`, read under `ctx` (a
-  context, or a socket holding one, as `PrismWeb.Ops.call_tool/3` takes
-  it): the consent walk's plan as `profile.plan` answers it, with what its
-  head holds (`head_bindings`, and `shape_diff` when the
-  shape moved), its preview of what the grant opens with
-  (`Prism.ConsentChoices.initial_choices/2`: on a re-grant, what
-  the head binds with its lifetime, never wider, and elsewhere the plan's
-  suggestions bound for the required needs of the app and of each
-  dependency) under the narrowing it holds (`head_narrowing`: a method the head narrowed off,
-  or one newly asked for, opens off; a first grant opens on the ask),
-  when the
-  person's session ends (`session.whoami`'s `session_expires_at`, which
-  a "this session" lifetime is held to), and the athanor they were read
-  in. A suggestion the home refuses to preview opens the grant with
-  nothing bound, for the person to choose, and carries the home's
-  sentence for the refusal (`suggestion_refused`), which the sheet shows
-  until the person's next choice previews. `opts[:label]` names the
-  profile label the grant is for (the `"default"` profile when absent).
-  `opts[:account]` names the account the grant is opened for, `%{name,
-  dep, from, need}` (`dep` nil for the app's own calls, `from` nil for the
-  grant's source, `need` nil for the edge's one credential need; an absent
-  key is nil), carried on the subject as `account`: the grant opens with
-  that account's row (`Prism.ConsentChoices.open_account/3`), a
-  dependency's default a profile lends switched first to the entry it
-  lends, so the preview is of that default; an account the plan has no
-  edge for opens the grant without it, saying why.
-  The sheet the prompt shows takes the walk on from there. A plan whose
-  closure is unresolved opens with no preview, naming what is missing,
-  and offers nothing to commit. `{:error, reason}` when the plan or the
-  preview cannot be read, which the asker shows instead of a prompt.
-  """
-  @spec grant_prompt(
-          Context.t() | Phoenix.LiveView.Socket.t(),
-          String.t(),
-          String.t(),
-          keyword()
-        ) :: {:ok, Prompt.t()} | {:error, term()}
-  def grant_prompt(ctx_or_socket, id, ref, opts \\ []) when is_binary(id) and is_binary(ref) do
-    label = Keyword.get(opts, :label)
-    account = account_of(Keyword.get(opts, :account))
-    plan_args = Prima.MapUtil.put_present(%{"ref" => ref}, "label", label)
-
-    with %Context{athanor_id: athanor_id} when is_binary(athanor_id) <-
-           context_of(ctx_or_socket),
-         {:ok, plan} <- Ops.call_tool(ctx_or_socket, "profile/plan", plan_args),
-         {:ok, decisions, preview, refused} <-
-           first_walk(ctx_or_socket, {ref, label, account}, plan) do
-      {:ok,
-       %{
-         id: id,
-         kind: :grant,
-         action: :grant,
-         subject:
-           %{
-             ref: ref,
-             athanor_id: athanor_id,
-             plan: plan,
-             preview: preview,
-             decisions: decisions
-           }
-           |> Prima.MapUtil.put_present(:session_expires_at, session_end(ctx_or_socket))
-           |> Prima.MapUtil.put_present(:suggestion_refused, refused)
-           |> Prima.MapUtil.put_present(:account, account)
-       }}
-    else
-      {:error, reason} -> {:error, reason}
-      _no_athanor -> {:error, :no_athanor}
-    end
-  end
-
-  # The account a grant is opened for with each of its places named, an
-  # absent one nil; the prompt holds it to its shape (`Prompt`).
-  defp account_of(nil), do: nil
-
-  defp account_of(%{} = account),
-    do: Map.merge(%{name: nil, dep: nil, from: nil, need: nil}, account)
-
-  # The decisions the grant opens with, their preview, and why the
-  # suggestions were not bound, if they were not: the plan's suggestions
-  # bound for the required needs, and the account it is opened for beside
-  # its edge's default; with nothing bound when the home
-  # refuses to preview the suggestions, so the person chooses, and the
-  # home's sentence for that refusal, which the sheet shows.
-  defp first_walk(_ctx_or_socket, {ref, label, _account}, %{unresolved: %{}} = plan),
-    do: {:ok, first_decisions(ref, label, plan, %{}), nil, nil}
-
-  defp first_walk(ctx_or_socket, {ref, label, account}, plan) do
-    initial = Prism.ConsentChoices.initial_choices(plan, DateTime.utc_now())
-    suggested = with_account(plan, initial, account)
-    decisions = first_decisions(ref, label, plan, suggested)
-
-    case first_preview(ctx_or_socket, decisions) do
-      {:ok, preview} ->
-        {:ok, decisions, preview, nil}
-
-      {:error, refused} when suggested != %{} ->
-        bare = first_decisions(ref, label, plan, %{})
-
-        with {:ok, preview} <- first_preview(ctx_or_socket, bare),
-             do: {:ok, bare, preview, Ops.error_message(refused)}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  # The choices with the account placed, a lent default switched to the
-  # entry its profile lends; an account the plan has no edge for leaves
-  # them as they are, and the sheet says why.
-  defp with_account(_plan, choices, nil), do: choices
-
-  defp with_account(plan, choices, %{name: name} = account) when is_binary(name) do
-    case Prism.ConsentChoices.open_account(plan, choices, account) do
-      {:ok, placed} -> placed
-      {:error, _sentence} -> choices
-    end
-  end
-
-  defp with_account(_plan, choices, _malformed), do: choices
-
-  # A re-grant opens on the narrowing its head holds against the ask
-  # (`profile.plan`'s `head_narrowing`), never wider: a method the grant
-  # narrowed off opens off, and so does one newly asked for, which the
-  # grant never covered. A first grant has none, and opens on the ask.
-  defp first_decisions(ref, label, plan, choices) do
-    Prism.ConsentChoices.decisions(
-      ref,
-      label,
-      head_narrowing(plan),
-      choices,
-      head_decisions(plan)
-    )
-  end
-
-  defp head_narrowing(%{head_narrowing: %{} = narrowing}), do: narrowing
-  defp head_narrowing(_first_grant), do: %{}
-
-  # What the head decided that the walk offers no choice of: its invoke
-  # mode and an entry's tool servers (`profile.plan`'s
-  # `head_decisions`), so the re-grant renews them as they were.
-  defp head_decisions(%{head_decisions: %{} = held}), do: held
-  defp head_decisions(_first_grant), do: %{}
-
-  defp first_preview(ctx_or_socket, decisions),
-    do: Ops.call_tool(ctx_or_socket, "profile/preview", %{"decisions" => decisions})
-
-  # When the person's session ends, as `session.whoami` answers it: none
-  # for a credential that is no session, or when it cannot be read.
-  defp session_end(ctx_or_socket) do
-    case Ops.call_tool(ctx_or_socket, "session/whoami", %{}) do
-      {:ok, %{session_expires_at: at}} when is_binary(at) -> at
-      _none -> nil
-    end
-  end
-
-  defp context_of(%Context{} = ctx), do: ctx
-  defp context_of(%Phoenix.LiveView.Socket{assigns: %{context: ctx}}), do: ctx
-  defp context_of(_other), do: nil
 
   @doc """
   Place a nested view's prompt in this view's layer `id`, under this
@@ -884,11 +682,8 @@ defmodule PrismWeb.SystemLayer do
        panels: %{},
        held: %{},
        pairing: nil,
-       restoring: %{},
        notice: nil,
        notice_error: nil,
-       athanor_route: nil,
-       athanor_name: nil,
        restore_checklist: :unread,
        restore_places: %{},
        restore_notice: nil,
@@ -951,53 +746,27 @@ defmodule PrismWeb.SystemLayer do
   # in the CYFR the request was held in (`confirmation_ended/3`).
   def update(%{expire: ref}, socket), do: {:ok, expire(socket, ref)}
 
-  # The grant's walk as the sheet holds it now (`walk/2`).
-  def update(%{walk: walk}, socket), do: {:ok, walk(socket, walk)}
-
-  # The sheet's "Paste your <provider> API key": a credential entry in
-  # front of the grant that asked for it (`connect/2`).
-  def update(%{connect: request}, socket) do
-    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, connect(&1, request)})
-    {:ok, socket}
-  end
-
-  # The sheet's walk at the moment the person confirmed, which the layer
-  # commits (`commit_walk/2`).
-  def update(%{commit: walk}, socket) do
-    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &commit_walk(&1, walk))
-    {:ok, socket}
-  end
-
   def update(%{listen: :ended}, socket) do
     socket = assign(socket, :listening, nil)
     {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, listen(&1)})
     {:ok, socket}
   end
 
-  # The fallback's notice placed, replaced or taken away: a restore that
-  # waited on a grant for a notice no longer shown is let go.
+  # The fallback's notice placed, replaced or taken away.
   def update(%{notice: notice}, socket) do
     case {socket.assigns.notice, notice} do
-      {%{id: id}, %{id: id}} ->
-        {:ok, assign(socket, :notice, notice)}
-
-      {shown, notice} ->
-        socket = if shown, do: drop_restoring(socket, shown.id), else: socket
-        {:ok, assign(socket, notice: notice, notice_error: nil)}
+      {%{id: id}, %{id: id}} -> {:ok, assign(socket, :notice, notice)}
+      {_shown, notice} -> {:ok, assign(socket, notice: notice, notice_error: nil)}
     end
   end
 
   # The view's own assigns: its context, which may have moved to another
-  # athanor (a page focused on another), so a grant planned in the one
-  # it left ends here.
+  # athanor (a page focused on another).
   def update(assigns, socket) do
     socket = assign(socket, assigns)
 
     {:noreply, socket} =
-      CyfrWeb.ContextGuard.guard(
-        socket,
-        &{:noreply, &1 |> end_moved_grants() |> listen() |> read_checklist()}
-      )
+      CyfrWeb.ContextGuard.guard(socket, &{:noreply, &1 |> listen() |> read_checklist()})
 
     {:ok, socket}
   end
@@ -1496,14 +1265,12 @@ defmodule PrismWeb.SystemLayer do
 
   # The choices the shown question's card draws, by the names its buttons
   # carry (`Question.offered/1`): none while they are not drawn, under a
-  # covered layer, on a client that cannot confirm, or while a
-  # confirmation of an earlier choice waits in the card. The drawing and
-  # the `question_answer` event both ask here, so no answer is sent that
-  # the card does not show.
+  # covered layer or on a client that cannot confirm. The drawing and the
+  # `question_answer` event both ask here, so no answer is sent that the
+  # card does not show.
   defp question_offered(assigns) do
     with %{kind: :question} = prompt <- shown(assigns),
-         true <- may_confirm?(assigns[:context], prompt),
-         nil <- panel_of(assigns.panels, prompt) do
+         true <- may_confirm?(assigns[:context], prompt) do
       Question.offered(prompt)
     else
       _not_drawn -> []
@@ -1567,15 +1334,6 @@ defmodule PrismWeb.SystemLayer do
           is_nil(socket.assigns.current) ->
             socket |> assign(current: prompt, error: nil) |> mark_shown()
 
-          in_front?(prompt, socket.assigns.current) ->
-            socket
-            |> assign(
-              current: prompt,
-              queue: [socket.assigns.current | socket.assigns.queue],
-              error: nil
-            )
-            |> mark_shown()
-
           true ->
             assign(socket, queue: socket.assigns.queue ++ [prompt])
         end
@@ -1603,17 +1361,6 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp panel_for(socket, _prompt), do: socket
-
-  # A confirmation of a question's answer, asked on another screen of the
-  # person's, goes in front of an open question card, which waits first
-  # in line: the card could otherwise be passed only by closing it, which
-  # answers it.
-  defp in_front?(%{kind: :confirmation, subject: %{operation: "question.answer"}}, %{
-         kind: :question
-       }),
-       do: true
-
-  defp in_front?(_prompt, _current), do: false
 
   defp known?(%{assigns: %{current: current, queue: queue}}, id) do
     match?(%{id: ^id}, current) or Enum.any?(queue, &(&1.id == id))
@@ -1661,7 +1408,6 @@ defmodule PrismWeb.SystemLayer do
     socket
     |> drop_prompt_asks(prompt.id)
     |> advance()
-    |> restore_after_grant(prompt.id, :confirmed)
   end
 
   defp refuse(socket, prompt, reason, sentence) do
@@ -1679,22 +1425,6 @@ defmodule PrismWeb.SystemLayer do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case socket.assigns.current do
         %{id: ^id} = prompt -> {:noreply, dismiss(socket, prompt)}
-        _other -> {:noreply, socket}
-      end
-    end)
-  end
-
-  # A question's left button while the confirmation of an answer waits in
-  # its card: that confirmation is what the card asks now, so it alone is
-  # cancelled and the choices return, the question unanswered.
-  def handle_event("cancel_answer", %{"id" => id}, socket) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      with %{id: ^id, kind: :question} = prompt <- socket.assigns.current,
-           {ref, %{status: status}} when status in [:pending, :waiting] <-
-             panel_of(socket.assigns.panels, prompt) do
-        Ops.call_tool(socket.assigns.context, "confirmation/cancel", %{"ref" => ref})
-        {:noreply, confirmation_ended(socket, ref, :cancelled)}
-      else
         _other -> {:noreply, socket}
       end
     end)
@@ -1730,8 +1460,23 @@ defmodule PrismWeb.SystemLayer do
     CyfrWeb.ContextGuard.guard(socket, &{:noreply, hold_away(&1, MapSet.new(refs))})
   end
 
+  # An entry a credential or secret line's card offers, pressed: the
+  # one its allow names from then on.
+  def handle_event("question_entry", %{"id" => id, "entry" => value}, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      with {:ok, prompt} <- open(socket, id, [:question]),
+           {:ok, entry} <- Question.offered_entry(prompt, value) do
+        choice = Map.put(Question.choice(prompt), :entry, entry)
+        {:noreply, assign(socket, :current, Map.put(prompt, :choice, choice))}
+      else
+        _unoffered -> {:noreply, socket}
+      end
+    end)
+  end
+
   # A question's choice its card draws (`question_offered/1`), sent as its
-  # answer (`Question.answer/1`).
+  # answer (`Question.answer/1`), naming the chosen entry on a line that
+  # names one.
   def handle_event("question_answer", %{"id" => id, "choice" => choice}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:question]),
@@ -1748,7 +1493,7 @@ defmodule PrismWeb.SystemLayer do
 
   def handle_event("confirm", %{"id" => id}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open(socket, id, [:grant, :ask]) do
+      case open(socket, id, [:ask]) do
         {:ok, prompt} -> confirm(socket, prompt)
         :none -> {:noreply, socket}
       end
@@ -1806,7 +1551,7 @@ defmodule PrismWeb.SystemLayer do
     case socket.assigns.notice do
       %{id: ^id, fallback: fallback} ->
         if Fallback.choose(fallback, :retry) == :retry, do: report(id, {:confirmed, :retry})
-        {:noreply, socket |> drop_restoring(id) |> assign(:notice_error, nil)}
+        {:noreply, assign(socket, :notice_error, nil)}
 
       _gone ->
         {:noreply, socket}
@@ -1937,187 +1682,33 @@ defmodule PrismWeb.SystemLayer do
     {:noreply, socket}
   end
 
-  # A grant commits the walk the sheet holds at the moment of the confirm,
-  # never one the sheet has moved past: the confirm asks the sheet, which
-  # answers after every pick that came before it (`commit_walk/2`). A grant
-  # planned in another athanor than the context's commits nothing.
-  defp confirm(socket, %{kind: :grant, subject: subject} = prompt) do
-    if subject.athanor_id != context_athanor(socket) do
-      {:noreply, end_grant(socket, prompt)}
-    else
-      send_update(PrismWeb.ConsentSheetComponent,
-        id: sheet_id(socket.assigns.id, prompt.id),
-        confirm: prompt.id
-      )
-
-      {:noreply, socket}
-    end
-  end
-
-  # The walk the sheet answered the confirm with, for the grant prompt it
-  # names while that prompt is still the open one: its decisions and
-  # bindings, under the plan and the preview of exactly those. While the
-  # sheet reads a new preview there is nothing to commit yet.
-  defp commit_walk(socket, %{prompt: prompt_id} = walk) do
-    case open(socket, prompt_id, [:grant]) do
-      {:ok, _prompt} ->
-        socket = walk(socket, walk)
-        %{subject: subject} = prompt = socket.assigns.current
-
-        cond do
-          subject.athanor_id != context_athanor(socket) ->
-            {:noreply, end_grant(socket, prompt)}
-
-          is_nil(subject.preview) ->
-            {:noreply,
-             assign(socket, :error, "Nothing to grant yet: the choices are being previewed.")}
-
-          decided?(socket, subject) ->
-            {:noreply, end_grant(socket, prompt)}
-
-          true ->
-            # A frame's request is decided by this commit: a refused one
-            # leaves the grant open as the person's own, no longer the
-            # frame's.
-            prompt = %{prompt | subject: Map.delete(subject, :request)}
-
-            args = %{
-              "decisions" => subject.decisions,
-              "plan_token" => subject.plan.plan_token,
-              "proof" => subject.preview.proof,
-              "commit_digest" => subject.preview.commit_digest,
-              "expected_consent_revision" => Map.get(subject.plan, :expected_consent_revision)
-            }
-
-            {:noreply,
-             socket
-             |> assign(:current, prompt)
-             |> dispatched(prompt, Ops.call_tool(socket, "profile/commit", args))}
-        end
-
-      :none ->
-        {:noreply, socket}
-    end
-  end
-
   defp enter_credential(socket, %{subject: subject} = prompt, params) do
     secret = Map.get(params, "secret")
     destination = destination_params(params)
-    name = entry_name(subject, params)
 
     cond do
-      not belongs_here?(socket, subject) ->
-        end_grant(socket, prompt)
-
       present(secret) == :blank ->
         assign(socket, :error, "Enter the credential to save it.")
 
       destination["hosts"] == [] ->
         assign(socket, :error, "Name the host the credential may be sent to.")
 
-      name == :blank ->
-        assign(socket, :error, "Name the entry to save it under.")
-
       true ->
         args =
           %{
-            "name" => name,
+            "name" => subject.name,
             "kind" => "api_key",
             "fields" => %{subject.field => secret},
             "destination" => destination,
             "disclose" => disclose_param(params)
           }
-          |> Prima.MapUtil.put_present("provider_hint", subject[:provider])
 
         case layer_call(socket, prompt, :resubmit, "vault/create", args) do
           {:asked, socket} -> socket
-          {:done, result, socket} -> entered(socket, prompt, result)
+          {:done, result, socket} -> dispatched(socket, prompt, result)
         end
     end
   end
-
-  # The name an entry is saved under: the subject's, or, for an entry a
-  # grant asked for, the one the person left in the form's name field.
-  defp entry_name(%{return: _return}, params) do
-    case String.trim(to_string(Map.get(params, "name", ""))) do
-      "" -> :blank
-      name -> name
-    end
-  end
-
-  defp entry_name(subject, _params), do: subject.name
-
-  # An entry a grant asked for goes back to that grant, bound to the need
-  # it was made for; the grant plans again before anything is confirmed.
-  defp entered(
-         socket,
-         %{subject: %{return: return} = subject} = prompt,
-         {:ok, %{entry: %{id: id}}}
-       )
-       when is_binary(id) do
-    if belongs_here?(socket, subject),
-      do: socket |> bind_entered(return, id) |> settle(prompt, :confirmed),
-      else: end_grant(socket, prompt)
-  end
-
-  defp entered(socket, prompt, result), do: dispatched(socket, prompt, result)
-
-  defp bind_entered(socket, %{prompt: grant_id} = return, entry_id) do
-    queue =
-      Enum.map(socket.assigns.queue, fn
-        %{id: ^grant_id, kind: :grant, subject: subject} = grant ->
-          decisions =
-            Prism.ConsentChoices.bind_entered(subject.decisions, return, entry_id)
-
-          subject = %{subject | decisions: decisions, preview: nil} |> Map.put(:replan, true)
-          %{grant | subject: subject}
-
-        prompt ->
-          prompt
-      end)
-
-    assign(socket, :queue, queue)
-  end
-
-  # The credential entry the open grant's sheet asked for, for the need
-  # `request` names: shown now, in front of the grant, which waits first
-  # in line and is shown again when the entry's prompt ends. A request for
-  # a grant no longer open is late, and shows nothing.
-  defp connect(socket, %{return: %{prompt: grant_id}} = request) do
-    case socket.assigns.current do
-      %{id: ^grant_id, kind: :grant} = grant ->
-        prompt = %{
-          id: "connect-#{System.unique_integer([:positive])}",
-          kind: :credential_entry,
-          action: :credential_entry,
-          subject: %{
-            name: request.provider,
-            field: request.field,
-            athanor_id: grant.subject.athanor_id,
-            provider: request.provider,
-            hosts: request.hosts,
-            paths: request.paths,
-            disclose_needed: request.disclose_needed,
-            return: request.return
-          }
-        }
-
-        case Prompt.validate(prompt) do
-          {:ok, prompt} ->
-            socket
-            |> assign(current: prompt, queue: [grant | socket.assigns.queue], error: nil)
-            |> mark_shown()
-
-          {:error, :invalid_prompt} ->
-            assign(socket, :error, "This account cannot be entered here.")
-        end
-
-      _gone ->
-        socket
-    end
-  end
-
-  defp connect(socket, _request), do: socket
 
   @doc """
   The destination a credential form names (`vault.create`'s
@@ -2125,7 +1716,7 @@ defmodule PrismWeb.SystemLayer do
   space or line separated, lower-cased), `scheme` from
   `destination_scheme` (`https` unless `http` is chosen), and `port`,
   `methods` and `paths` only when their fields name them. It is what the
-  form submitted, prefilled or typed; the vault holds the result to
+  form submitted, as typed; the vault holds the result to
   `Prima.Destination`'s grammar.
   """
   @spec destination_params(map()) :: %{String.t() => term()}
@@ -2191,16 +1782,14 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
-  # The kept version restored is a way back. A grant that waits for the
-  # person comes first, and the restore is asked again once it is
-  # confirmed; versions published since the canvas fell back are reported,
-  # and nothing is merged.
+  # The kept version restored is a way back; versions published since the
+  # canvas fell back are reported, and nothing is merged.
   defp restored(socket, notice, {:ok, _restored}) do
     report(notice.id, {:confirmed, :kept})
-    socket |> drop_restoring(notice.id) |> assign(:notice_error, nil)
+    assign(socket, :notice_error, nil)
   end
 
-  defp restored(socket, notice, {:error, reason}) do
+  defp restored(socket, _notice, {:error, reason}) do
     case Prima.Refusal.classify(reason).class do
       :conflict ->
         assign(
@@ -2210,185 +1799,31 @@ defmodule PrismWeb.SystemLayer do
             "Try again to load it as it is now."
         )
 
-      :consent_required ->
-        restore_grant(socket, notice, reason)
-
       _other ->
         assign(socket, :notice_error, Ops.error_message(reason))
     end
-  end
-
-  # The grant is asked for the kept version itself, so the head it writes
-  # records what that version reads, whatever the newest reads.
-  defp restore_grant(socket, %{fallback: %Fallback{tincture: ref, kept: kept}} = notice, reason) do
-    grant_id = "restore-grant-#{System.unique_integer([:positive])}"
-
-    case grant_prompt(socket, grant_id, kept_ref(ref, kept)) do
-      {:ok, grant} ->
-        socket
-        |> assign(:notice_error, nil)
-        |> update(:restoring, &Map.put(&1, grant_id, notice.id))
-        |> place(grant)
-
-      _unread ->
-        assign(socket, :notice_error, Ops.error_message(reason))
-    end
-  end
-
-  defp kept_ref(ref, kept) when is_binary(kept) do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, parsed} -> Prima.EntryRef.to_string(%{parsed | version: kept})
-      {:error, _unparsed} -> ref
-    end
-  end
-
-  defp kept_ref(ref, _no_kept), do: ref
-
-  # A grant raised for a restore ended: confirmed, the restore is asked
-  # again while its notice still stands; dismissed, the notice stays as it
-  # was.
-  defp restore_after_grant(socket, grant_id, outcome) do
-    case Map.pop(socket.assigns.restoring, grant_id) do
-      {nil, _restoring} ->
-        socket
-
-      {notice_id, restoring} ->
-        socket = assign(socket, :restoring, restoring)
-
-        case {outcome, socket.assigns.notice} do
-          {:confirmed, %{id: ^notice_id} = notice} -> restore(socket, notice)
-          _dismissed_or_gone -> socket
-        end
-    end
-  end
-
-  defp drop_restoring(socket, notice_id) do
-    update(socket, :restoring, fn restoring ->
-      restoring |> Enum.reject(fn {_grant, notice} -> notice == notice_id end) |> Map.new()
-    end)
   end
 
   defp dispatched(socket, prompt, {:ok, _result}), do: settle(socket, prompt, :confirmed)
 
-  # A refused commit consumed the walk's plan token whatever it answered:
-  # the sheet plans again (the same choices over the same ask, or the grant
-  # as it stands over an ask that moved), and the person may try again once
-  # it has.
-  defp dispatched(socket, %{kind: :grant} = prompt, {:error, reason}) do
-    send_update(PrismWeb.ConsentSheetComponent,
-      id: sheet_id(socket.assigns.id, prompt.id),
-      replan: true
-    )
-
-    socket
-    |> walk(%{prompt: prompt.id, plan: nil, preview: nil, decisions: prompt.subject.decisions})
-    |> refuse(prompt, reason, Ops.error_message(reason))
-  end
-
   defp dispatched(socket, prompt, {:error, reason}),
     do: refuse(socket, prompt, reason, Ops.error_message(reason))
 
-  # ---------------------------------------------------------------------------
-  # Grants
-  # ---------------------------------------------------------------------------
-
-  # The id of the sheet a grant prompt shows, in this layer.
-  defp sheet_id(layer, prompt_id), do: "#{layer}-grant-#{prompt_id}"
-
-  # The sheet's walk, taken into the open grant prompt it was drawn for:
-  # the decisions it holds, and the plan and preview of exactly those, the
-  # preview `nil` while the sheet reads one, and what the sheet held beside
-  # them (`held`), which a sheet drawn again starts from. A walk for a
-  # prompt no longer open is late and is dropped. Reads nothing.
-  defp walk(
-         socket,
-         %{prompt: prompt_id, plan: plan, preview: preview, decisions: decisions} = walk
-       ) do
-    case socket.assigns.current do
-      %{id: ^prompt_id, kind: :grant, subject: subject} = prompt ->
-        subject =
-          %{subject | plan: plan || subject.plan, preview: preview, decisions: decisions}
-          |> Map.drop([:replan, :suggestion_refused])
-          |> Prima.MapUtil.put_present(:held, Map.get(walk, :held))
-
-        assign(socket, :current, %{prompt | subject: subject})
-
-      _other ->
-        socket
-    end
-  end
-
-  # Every grant prompt planned in another athanor than the context's, and
-  # every credential entry a grant raised there, open or waiting, ends
-  # unconfirmed, as does a credential entry whose grant is gone: a key
-  # typed for one athanor is never stored in another. The layer lets go of
-  # what such an entry held, so a request it was waiting on is never made
-  # again; the request is cancelled where the context reaches it, and a
-  # record left in the athanor it was opened in lapses at its expiry.
-  defp end_moved_grants(%{assigns: %{context: %Context{athanor_id: athanor_id}}} = socket) do
-    socket |> end_prompts(&moved?(&1, athanor_id)) |> end_orphans()
-  end
-
-  defp end_moved_grants(socket), do: socket
-
-  # A prompt the view withdrew, open or waiting, ends unconfirmed, as does
-  # a credential entry it raised, and none of them is reported; the others
-  # keep their places.
+  # A prompt the view withdrew, open or waiting, ends unconfirmed and is
+  # not reported; the others keep their places.
   defp withdraw(socket, prompt_id) do
-    socket
-    |> end_prompts(&match?(%{id: ^prompt_id}, &1), false)
-    |> end_orphans(false)
-  end
-
-  # Every credential entry whose grant is no longer open or waiting ends.
-  defp end_orphans(socket, report? \\ true) do
-    grants =
-      for %{kind: :grant, id: id} <- [socket.assigns.current | socket.assigns.queue], do: id
-
-    end_prompts(socket, &orphaned?(&1, grants), report?)
-  end
-
-  defp moved?(%{kind: kind, subject: %{athanor_id: id}}, athanor_id)
-       when kind in [:grant, :credential_entry],
-       do: id != athanor_id
-
-  defp moved?(_prompt, _athanor_id), do: false
-
-  defp orphaned?(%{kind: :credential_entry, subject: %{return: %{prompt: grant}}}, grants),
-    do: grant not in grants
-
-  defp orphaned?(_prompt, _grants), do: false
-
-  # Each prompt `ends?` names ends unconfirmed, reported `:dismissed`
-  # unless `report?` is false.
-  defp end_prompts(socket, ends?, report? \\ true) do
-    {gone, kept} = Enum.split_with(socket.assigns.queue, ends?)
+    {gone, kept} = Enum.split_with(socket.assigns.queue, &match?(%{id: ^prompt_id}, &1))
 
     socket =
       Enum.reduce(gone, assign(socket, :queue, kept), fn prompt, socket ->
-        if report?, do: report(prompt.id, :dismissed)
         drop_prompt_asks(socket, prompt.id, cancel: true)
       end)
 
-    if ends?.(socket.assigns.current),
-      do: end_grant(socket, socket.assigns.current, report?),
-      else: socket
+    case socket.assigns.current do
+      %{id: ^prompt_id} -> socket |> drop_prompt_asks(prompt_id, cancel: true) |> advance()
+      _other -> socket
+    end
   end
-
-  defp end_grant(socket, prompt, report? \\ true) do
-    if report?, do: report(prompt.id, :dismissed)
-    socket |> drop_prompt_asks(prompt.id, cancel: true) |> advance()
-  end
-
-  # Whether a credential entry a grant raised still belongs to this
-  # layer's context: the athanor its grant was planned in, and its grant
-  # still waiting behind it. An entry no grant raised names neither.
-  defp belongs_here?(socket, %{athanor_id: athanor_id, return: %{prompt: grant}}) do
-    athanor_id == context_athanor(socket) and
-      Enum.any?(socket.assigns.queue, &match?(%{id: ^grant, kind: :grant}, &1))
-  end
-
-  defp belongs_here?(_socket, _subject), do: true
 
   defp context_athanor(%{assigns: %{context: %Context{athanor_id: athanor_id}}}), do: athanor_id
   defp context_athanor(_socket), do: nil
@@ -2470,14 +1905,6 @@ defmodule PrismWeb.SystemLayer do
     case Map.get(socket.assigns.held, ref) do
       %{repeat: :resubmit} ->
         push_resubmit(socket, "#{socket.assigns.id}-credential")
-
-      # A question's card may have stepped behind another's confirmation
-      # while its own waited: it is found wherever it stands.
-      %{prompt_id: prompt_id, repeat: {:question_answer, answer}} ->
-        case prompt_of(socket, prompt_id) do
-          %{kind: :question} = prompt -> question_answer(socket, prompt, answer)
-          _gone -> socket
-        end
 
       # A card put away while its proof waited is drawn again to finish:
       # the proof given elsewhere was the person's moment to choose it.
@@ -2568,7 +1995,6 @@ defmodule PrismWeb.SystemLayer do
     |> drop_prompt_asks(id)
     |> forget_reenable(id)
     |> advance()
-    |> restore_after_grant(id, :dismissed)
   end
 
   # Saying no to a record still waiting for its proof cancels it,
@@ -2591,7 +2017,7 @@ defmodule PrismWeb.SystemLayer do
 
   # Whether a card asks something that still waits, which × puts away
   # rather than ends: a question; any card whose record waits for its
-  # proof; a frame's request not yet decided; a grant a frame asked for.
+  # proof; a frame's request not yet decided.
   #
   # A credential entry is the one exception: the value the person typed
   # lives only in the browser's form, which a card put away no longer
@@ -2611,7 +2037,6 @@ defmodule PrismWeb.SystemLayer do
   defp asked_by_frame?(%{kind: :request, subject: subject}),
     do: not Map.has_key?(subject, :refused)
 
-  defp asked_by_frame?(%{kind: :grant, subject: %{request: request}}), do: is_binary(request)
   defp asked_by_frame?(_prompt), do: false
 
   # A card put away keeps its place at the end of the line and all it
@@ -2638,7 +2063,7 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # The record a card asks about: a question's own, or the confirmation a
-  # card waits on. A frame's request or grant that waits on no record yet
+  # card waits on. A frame's request that waits on no record yet
   # has none, and ends with its page.
   defp record_ref(_panels, %{kind: :question, subject: %{ref: ref}}), do: ref
 
@@ -2748,7 +2173,7 @@ defmodule PrismWeb.SystemLayer do
   # Whether a frame's request the prompt carries was decided before this
   # decision: `false` once this one ends it at the registry, so it acts;
   # `true` when something came first. A prompt that carries no request
-  # (a grant no frame asked for) decides nothing there.
+  # decides nothing there.
   defp decided?(socket, %{request: request}),
     do: Cyfr.Requests.decide(socket.assigns.context.instance, request, :resolved) == :decided
 
@@ -2802,22 +2227,6 @@ defmodule PrismWeb.SystemLayer do
     {held, kept} = Map.pop(socket.assigns.held, ref)
     socket = assign(socket, :held, kept)
 
-    # A question's card shows its choices again, the question unanswered,
-    # and says why: on that card, wherever it stands, and on no other.
-    socket =
-      case held do
-        %{repeat: {:question_answer, _answer}, prompt_id: prompt_id} ->
-          socket
-          |> drop_panel(ref)
-          |> update_prompt(
-            prompt_id,
-            &Map.put(&1, :said, "#{ended_words(kind)} The question is still unanswered.")
-          )
-
-        _other ->
-          socket
-      end
-
     with %{repeat: :request, prompt_id: prompt_id, instance: instance} <- held,
          %{subject: subject} <- prompt_of(socket, prompt_id),
          :ok <-
@@ -2853,7 +2262,12 @@ defmodule PrismWeb.SystemLayer do
   # repeats the same answer once it is given (`repeat_held/2`); a question
   # no longer waiting takes its card away; any other refusal is said on it.
   defp question_answer(socket, prompt, answer) do
-    args = %{"ref" => prompt.subject.ref, "answer" => answer}
+    args =
+      Prima.MapUtil.put_present(
+        %{"ref" => prompt.subject.ref, "answer" => answer},
+        "entry",
+        Question.entry_arg(prompt)
+      )
 
     case layer_call(socket, prompt, {:question_answer, answer}, "question/answer", args) do
       {:asked, socket} ->
@@ -2888,10 +2302,6 @@ defmodule PrismWeb.SystemLayer do
         else: prompt
     end)
   end
-
-  defp ended_words(:cancelled), do: "The confirmation was cancelled."
-  defp ended_words(:voided), do: "The confirmation was withdrawn."
-  defp ended_words(:expired), do: "The confirmation expired."
 
   defp no_longer_waiting?(%Prima.Refusal{reason: :not_pending}), do: true
   defp no_longer_waiting?({:not_found, "question", _ref}), do: true
@@ -3293,8 +2703,8 @@ defmodule PrismWeb.SystemLayer do
           <div class="flex items-start justify-between gap-3">
             <h2
               id={"#{@id}-title"}
-              tabindex={if @shown.kind in [:question, :grant], do: "-1"}
-              data-focus-first={@shown.kind in [:question, :grant]}
+              tabindex={if @shown.kind == :question, do: "-1"}
+              data-focus-first={@shown.kind == :question}
               class={
                 if @shown.kind == :question,
                   # A sentence of up to some four hundred characters, which a
@@ -3341,8 +2751,6 @@ defmodule PrismWeb.SystemLayer do
             pairing={@pairing}
             shell={@shell}
             context={assigns[:context]}
-            athanor_route={@athanor_route}
-            athanor_name={@athanor_name}
           />
 
           <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
@@ -3482,9 +2890,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp standard_sentence(:showing), do: "Showing the standard one."
 
-  defp standard_sentence(:ungranted),
-    do: "The standard one asks for what you have not granted it yet."
-
   defp standard_sentence(:none), do: "The standard one cannot be opened."
 
   attr :prompt, :map, required: true
@@ -3511,31 +2916,6 @@ defmodule PrismWeb.SystemLayer do
   attr :pairing, :map, default: nil
   attr :shell, :boolean, default: false
   attr :context, :any, default: nil
-  attr :athanor_route, :any, default: nil
-  attr :athanor_name, :any, default: nil
-
-  # The consent walk: the sheet starts from the plan and preview the
-  # prompt arrived with and hands each walk it makes back to this layer.
-  defp body(%{prompt: %{kind: :grant}} = assigns) do
-    ~H"""
-    <p :if={@prompt.subject[:asker]} class="text-sm" data-test="request-asker">
-      Asked by {@prompt.subject.asker.name} ({@prompt.subject.asker.ref}).
-    </p>
-    <div class="max-h-[60vh] overflow-y-auto" data-test="grant-sheet">
-      <.live_component
-        module={PrismWeb.ConsentSheetComponent}
-        id={sheet_id(@id, @prompt.id)}
-        ref={@prompt.subject.ref}
-        walk={@prompt.subject}
-        context={@context}
-        athanor_route={@athanor_route}
-        athanor_name={grant_place(@athanor_name, @context)}
-        layer={@id}
-        prompt_id={@prompt.id}
-      />
-    </div>
-    """
-  end
 
   # The form is the browser's: kept as typed across every update, so the
   # value can be submitted again once its record is confirmed, and gone
@@ -3550,25 +2930,8 @@ defmodule PrismWeb.SystemLayer do
         class="space-y-2"
       >
         <input type="hidden" name="prompt_id" value={@prompt.id} />
-        <div :if={@prompt.subject[:return]} class="space-y-1">
-          <label for={"#{@id}-entry-name"} class="block text-sm font-medium">
-            Save it as
-          </label>
-          <input
-            id={"#{@id}-entry-name"}
-            name="name"
-            type="text"
-            value={@prompt.subject.name}
-            autocomplete="off"
-            required
-            data-test="credential-name"
-            class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-          />
-        </div>
         <label for={"#{@id}-secret"} class="block text-sm font-medium">
-          {@prompt.subject.field} for {if @prompt.subject[:return],
-            do: "your #{@prompt.subject.provider} account",
-            else: @prompt.subject.name}
+          {@prompt.subject.field} for {@prompt.subject.name}
         </label>
         <input
           id={"#{@id}-secret"}
@@ -3588,7 +2951,6 @@ defmodule PrismWeb.SystemLayer do
             id={"#{@id}-destination-hosts"}
             name="destination_hosts"
             type="text"
-            value={prefilled(@prompt.subject[:hosts])}
             autocomplete="off"
             required
             data-test="credential-destination-hosts"
@@ -3639,7 +3001,6 @@ defmodule PrismWeb.SystemLayer do
             id={"#{@id}-destination-paths"}
             name="destination_paths"
             type="text"
-            value={prefilled(@prompt.subject[:paths])}
             autocomplete="off"
             class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm"
           />
@@ -3649,17 +3010,13 @@ defmodule PrismWeb.SystemLayer do
             type="checkbox"
             name="disclose"
             value="true"
-            checked={@prompt.subject[:disclose_needed] == true}
             data-test="credential-disclose"
             class="mt-1"
           />
           <span>
-            Let what you grant it to read the value itself. Left off, the value is never handed
+            Let what you allow it to read the value itself. Left off, the value is never handed
             over: CYFR attaches it to requests bound for the entry's destination, and a request
             for the value itself is refused.
-            <span :if={@prompt.subject[:disclose_needed] == true}>
-              What asks for this account reads the value itself, so this is on.
-            </span>
           </span>
         </label>
       </form>
@@ -3712,6 +3069,7 @@ defmodule PrismWeb.SystemLayer do
   defp body(%{prompt: %{kind: :question}} = assigns) do
     ~H"""
     <Question.card prompt={@prompt} />
+    <Question.entries id={@id} prompt={@prompt} myself={@myself} />
     """
   end
 
@@ -3885,18 +3243,6 @@ defmodule PrismWeb.SystemLayer do
         Approve
       </button>
       <button
-        :if={match?({:grant, _ready}, @act)}
-        type="button"
-        phx-click="confirm"
-        phx-target={@myself}
-        phx-value-id={@prompt.id}
-        disabled={@act == {:grant, false}}
-        data-test="prompt-confirm"
-        class={[button_class(true), "disabled:opacity-50"]}
-      >
-        Grant
-      </button>
-      <button
         :if={@act == :ask}
         type="button"
         phx-click="confirm"
@@ -3929,14 +3275,9 @@ defmodule PrismWeb.SystemLayer do
     """
   end
 
-  # The card's no, on its footer's left: a question is not allowed, once,
-  # unless an answer's confirmation waits in it, which alone is cancelled;
+  # The card's no, on its footer's left: a question is not allowed, once;
   # a record waiting for its proof is cancelled; a frame's request not
-  # yet decided is refused; a grant, a credential and a share are not
-  # made. Once nothing is left to say no to, it closes the card.
-  defp no(%{kind: :question}, %{status: status}) when status in [:pending, :waiting],
-    do: no_button("cancel_answer", "Cancel")
-
+  # yet decided is refused; a credential and a share are not made. Once nothing is left to say no to, it closes the card.
   defp no(%{kind: :question}, _panel), do: no_button("dismiss", "Don't allow")
 
   defp no(_prompt, %{status: status}) when status in [:pending, :waiting],
@@ -3945,7 +3286,7 @@ defmodule PrismWeb.SystemLayer do
   defp no(%{kind: :request, subject: subject}, nil) when not is_map_key(subject, :refused),
     do: no_button("request_refuse", "Refuse")
 
-  defp no(%{kind: kind}, _panel) when kind in [:grant, :credential_entry, :share, :ask],
+  defp no(%{kind: kind}, _panel) when kind in [:credential_entry, :share, :ask],
     do: no_button("dismiss", "Cancel")
 
   defp no(_prompt, _panel), do: no_button("dismiss", "Close")
@@ -3974,9 +3315,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp act(%{kind: :request, subject: subject}, nil, true, _proves, _shell),
     do: if(Map.has_key?(subject, :refused), do: nil, else: :approve)
-
-  defp act(%{kind: :grant, subject: subject}, _panel, true, _proves, _shell),
-    do: {:grant, not is_nil(subject.preview)}
 
   defp act(%{kind: :credential_entry}, _panel, may, _proves, _shell), do: {:save, may}
   defp act(%{kind: :share}, _panel, may, _proves, _shell), do: {:share, may}
@@ -4008,11 +3346,6 @@ defmodule PrismWeb.SystemLayer do
   defp away_label(prompt, panels),
     do: if(waits?(panels, prompt), do: "Put away, and decide later", else: "Close")
 
-  # A list a credential form is prefilled with, as its field spells one;
-  # nothing when there is none, so the field starts empty.
-  defp prefilled([_ | _] = words), do: Enum.join(words, " ")
-  defp prefilled(_none), do: nil
-
   # A button of the card: its act (`true`), an act that cannot be undone
   # (`:danger`, a page's yes), or any other.
   defp button_class(kind) do
@@ -4026,11 +3359,6 @@ defmodule PrismWeb.SystemLayer do
       end
     ]
   end
-
-  defp title(%{kind: :grant, subject: %{ref: ref}}), do: "Grant #{reference_name(ref)}"
-
-  defp title(%{kind: :credential_entry, subject: %{return: _return, provider: provider}}),
-    do: "Paste your #{provider} API key"
 
   defp title(%{kind: :credential_entry, subject: %{asker: %{name: asker}, name: name}}),
     do: "#{asker} asks you to enter a credential for #{name}"
@@ -4060,23 +3388,6 @@ defmodule PrismWeb.SystemLayer do
 
       _none ->
         "#{name} asks you to approve #{subject.operation}"
-    end
-  end
-
-  # Where a grant lands, as the person reads it: their own athanor as
-  # theirs, any other by its name.
-  defp grant_place(name, %Sanctum.Context{athanor_id: id} = ctx) when is_binary(name) do
-    if PrismWeb.Athanors.own?(%{id: id}, ctx), do: "your athanor", else: name
-  end
-
-  defp grant_place(name, _context), do: name
-
-  # An entry by its name, as a person calls it; the sheet below names
-  # its whole reference.
-  defp reference_name(ref) do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, %{name: name}} -> name
-      {:error, _unparsed} -> ref
     end
   end
 
@@ -4114,11 +3425,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp always_any_title(_preview), do: "Always allow a reagent's action, for everyone"
 
-  defp description(%{kind: :grant, subject: %{ref: ref}}),
-    do:
-      "Approve what this #{PrismWeb.ConsentSheetComponent.word(ref)} may use and reach, as " <>
-        "listed below. Nothing is granted until you do."
-
   defp description(%{kind: :credential_entry, subject: %{asker: %{name: asker}}}),
     do:
       "The value goes straight to your vault, sealed at rest. No tincture sees it, #{asker} " <>
@@ -4131,7 +3437,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp description(%{kind: :share}),
     do:
-      "Offer this key to everyone on this CYFR or to one of your threads. They grant it to " <>
+      "Offer this key to everyone on this CYFR or to one of your threads. They allow it to " <>
         "what they run, and confirming it here is a fresh confirmation."
 
   defp description(%{kind: :pairing}),
@@ -4170,9 +3476,7 @@ defmodule PrismWeb.SystemLayer do
 
   # What a program's change does beyond its row, said before it is
   # confirmed: a removal, by a delete or by making the row a tool server
-  # elsewhere (`becomes`), ends its sessions and its folder; and every
-  # change to a stored row makes the grants that stand on it, which its
-  # confirmation names, ask again.
+  # elsewhere (`becomes`), ends its sessions and its folder.
   defp consequence(%{
          action: "program_definition",
          preview: %{"operation" => operation, "details" => details}
@@ -4198,33 +3502,13 @@ defmodule PrismWeb.SystemLayer do
           ["Removing it ends its sessions and removes its folder with everything kept there."]
       end
 
-    grants =
-      case details["grants_asking_again"] do
-        "none" -> [grants_asking_again([])]
-        [_ | _] = all -> [grants_asking_again(all)]
-        _no_stored_row -> []
-      end
-
-    case becomes ++ ends ++ grants do
+    case becomes ++ ends do
       [] -> nil
       said -> Enum.join(said, " ")
     end
   end
 
   defp consequence(_entry), do: nil
-
-  @doc """
-  The sentence that names the grants, by their entries, that a change
-  to a program row or tool server makes ask again
-  (`Sanctum.Mount.granted_to/2`): what a confirmation of the change and
-  a tool server's delete say alike.
-  """
-  @spec grants_asking_again([String.t()]) :: String.t()
-  def grants_asking_again([]), do: "No grant uses it."
-  def grants_asking_again([one]), do: "The one grant that uses it will ask again: #{one}."
-
-  def grants_asking_again(all) when is_list(all),
-    do: "The #{length(all)} grants that use it will ask again: #{Enum.join(all, ", ")}."
 
   defp status_name({:refused, _reason}), do: "refused"
   defp status_name({:uncertain, _reason}), do: "uncertain"
