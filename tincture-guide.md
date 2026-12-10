@@ -402,7 +402,7 @@ data/athanors/{athanor_id}/entries/local/t/my-game/0.1.0/
 | `canvas.chrome` | a relative path to a `.css` file in the version |
 | `canvas.params` | a shape, as a stream's shape is written: what the canvas reads of a card's `params` |
 | `canvas.acts[]` | one of `answer.words`, `dismiss`, `change.words`, `change.params`, each once |
-| `canvas.playground` | where the thread's playground window first opens: `x`, `y`, `w`, `h` in hundredths of a percent, as a layout window's; it reaches nothing |
+| `canvas.playground` | where the thread's playground window first opens: `x`, `y`, `w`, `h` in hundredths of a percent, as a layout window's; it grants nothing |
 <!-- /tincture:declaration -->
 
 - `frame.capabilities` names capabilities from the table below; `frame.background: true` keeps the frame active while hidden; `frame.size` is the size hint, which declares nothing ([Sizes and placements](#sizes-and-placements)).
