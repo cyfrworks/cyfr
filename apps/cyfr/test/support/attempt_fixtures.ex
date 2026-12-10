@@ -16,7 +16,7 @@ defmodule Cyfr.Test.AttemptFixtures do
   its `call_key`)
   together with the row's `record`, its `close` state, the attempt `pid`,
   the `ctx`, `authority` and `entry_ref` it runs under, its `input`,
-  the signed `assignment`, the `secrets` attach answered and the `grant`
+  the signed `assignment` and the `grant`
   the row was admitted under (`Sanctum.ExecutionStanding.capture/1` of
   `ctx`, as a root's admission reads it).
 
@@ -172,16 +172,16 @@ defmodule Cyfr.Test.AttemptFixtures do
         entry_ref: entry_ref,
         entry: entry,
         input: input,
-        grant: grant,
-        secrets: nil
+        grant: grant
       })
 
+    # An attach hands no credential over: its answer is an empty object.
     if Keyword.get(opts, :attach, true) do
-      assert %{"ok" => secrets} = call(fixture, "attach", %{"assignment" => fixture.assignment})
-      %{fixture | secrets: secrets}
-    else
-      fixture
+      assert call(fixture, "attach", %{"assignment" => fixture.assignment}) ==
+               %{"v" => 4, "ok" => %{}}
     end
+
+    fixture
   end
 
   @doc """

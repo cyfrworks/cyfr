@@ -278,7 +278,6 @@ defmodule Opus.Attempt do
                 held_invoke: nil,
                 runner_killed: false,
                 ended_seen: false,
-                secrets: %{},
                 disclosed: false,
                 dispensed: [],
                 attached: [],
@@ -561,7 +560,7 @@ defmodule Opus.Attempt do
   that is not open, is `:lost`.
   """
   @spec attach(Prima.Instance.t(), String.t(), caller()) ::
-          {:ok, %{optional(String.t()) => String.t()}} | {:error, :lost | :replayed}
+          {:ok, %{}} | {:error, :lost | :replayed}
   def attach(%Prima.Instance{} = instance, execution_id, caller)
       when is_binary(execution_id) and is_map(caller) do
     call(instance, execution_id, {:attach, caller})
@@ -723,7 +722,7 @@ defmodule Opus.Attempt do
   What the attempt of `execution_id` in `instance` was admitted with, for the runner
   that holds its claim to be handed it again: what its assignment is
   signed from (`t:Opus.Assignments.admitted/0`, the `:assignment`
-  it was opened with) and the secrets its attach unsealed. `holder` must
+  it was opened with). `holder` must
   name the runner that attached on the service and boot the attempt was
   dispatched to, and the row must still be live under it
   (`Arca.ExecutionAttempts.live?/4`): a child that ended, or one another
@@ -731,7 +730,7 @@ defmodule Opus.Attempt do
   `{:error, :unavailable}`.
   """
   @spec admitted(Prima.Instance.t(), String.t(), holder()) ::
-          {:ok, %{assignment: Opus.Assignments.admitted(), secrets: map()}}
+          {:ok, %{assignment: Opus.Assignments.admitted()}}
           | {:error, :lost | :unavailable}
   def admitted(%Prima.Instance{} = instance, execution_id, %{runner: runner} = holder)
       when is_binary(execution_id) and is_binary(runner) do
@@ -978,7 +977,7 @@ defmodule Opus.Attempt do
              holder.runner,
              standing(state)
            ) do
-      {:reply, {:ok, %{assignment: state.assignment, secrets: state.secrets}}, state}
+      {:reply, {:ok, %{assignment: state.assignment}}, state}
     else
       false ->
         {:reply, {:error, :lost}, state}
@@ -1052,10 +1051,10 @@ defmodule Opus.Attempt do
       true ->
         case held(state, caller, :attach) do
           :ok when state.claimed_by == caller.runner ->
-            {:reply, {:ok, state.secrets}, state}
+            {:reply, {:ok, %{}}, state}
 
           :ok ->
-            unseal(state, caller)
+            first_attach(state, caller)
 
           :unavailable ->
             {:reply, {:error, :unavailable}, state}
@@ -1194,8 +1193,7 @@ defmodule Opus.Attempt do
   defp redact(state) do
     %{
       state
-      | secrets: @redacted,
-        dispensed: @redacted,
+      | dispensed: @redacted,
         attached: @redacted,
         nonces: @redacted,
         emit: %{state.emit | held: @redacted}
@@ -1461,7 +1459,7 @@ defmodule Opus.Attempt do
   # A run is handed no credential at attach: a field of an entry reaches
   # its guest only through `secret_get`, once its line is answered
   # (`{:secret, ...}`), and a token through `oauth_token`.
-  defp unseal(state, caller) do
+  defp first_attach(state, caller) do
     StepSpans.guest_started(state.close.step_spans)
 
     {:reply, {:ok, %{}}, %{state | claimed_by: caller.runner, run_deadline: run_deadline(state)}}
@@ -1898,7 +1896,7 @@ defmodule Opus.Attempt do
 
   defp emit_failed, do: Prima.WitResponse.encode_error(:dispatch_error, "The emit call failed.")
 
-  defp masking_set(state), do: Map.values(state.secrets) ++ state.dispensed ++ state.attached
+  defp masking_set(state), do: state.dispensed ++ state.attached
 
   # What a run's ask and a guarded call's line are decided under.
   defp question(state) do

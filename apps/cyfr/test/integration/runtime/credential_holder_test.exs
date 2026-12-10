@@ -230,8 +230,9 @@ defmodule Cyfr.CredentialHolderTest do
     do: CallerHost.call(host, :oauth_token, %{"ask_no" => ask_no, "provider" => "google"})
 
   # Everything that crossed to the hosts' runners in this test's one
-  # recording: their attach, every answer on the wire, and every
-  # assignment, each host's own and each child's, read open.
+  # recording: every answer on the wire, and every assignment, each
+  # host's own and each child's, read open. Their attach answered an empty
+  # object (`Cyfr.Test.AttemptFixtures.attached!/1`).
   defp crossed(hosts) do
     answers = Enum.map(TwoServices.calls(), & &1.answer)
 
@@ -244,7 +245,7 @@ defmodule Cyfr.CredentialHolderTest do
         assignment
       end)
 
-    inspect([Enum.map(hosts, & &1.secrets), answers, assignments],
+    inspect([answers, assignments],
       limit: :infinity,
       printable_limit: :infinity
     )
@@ -258,7 +259,6 @@ defmodule Cyfr.CredentialHolderTest do
          "and holds nothing for them",
        %{ctx: ctx} do
     host = host!(ctx)
-    assert host.secrets == %{}
     always!(host, "secret api", key_entry!(ctx))
 
     assert {:ok, @secret} = secret(host, 1)
@@ -330,7 +330,6 @@ defmodule Cyfr.CredentialHolderTest do
     attached_entry = token_entry!(ctx, "calendar attach-only", @attached_token, false)
 
     host = host!(ctx, connection: attached_entry.name)
-    assert host.secrets == %{}
 
     # A call of itself keeps its cursor; the declared dependency is
     # admitted on its edge, bound to its node.
