@@ -6,7 +6,7 @@ This document outlines CYFR's architecture in the present tense of its end state
 
 ### 1.1 What CYFR is for
 
-CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation, admitted by one gate under a consent for exactly that action and those resources, carries an action out. No model sees a credential.
+CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation admitted by one gate carries an action out, and a run's guarded call only within what its manifest declares and, where a line asks, its person's answer. No model sees a credential.
 
 ### 1.2 Principles
 
