@@ -1946,11 +1946,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the desktop's first paint carries the button alone; a session that no longer establishes is sent to sign in",
+  test "the desktop's first paint carries the button and the list's box, with no row and no sheet; a session that no longer establishes is sent to sign in",
        %{conn: conn, mine: mine} do
     html = conn |> get(athanor_path("", mine)) |> html_response(200)
     assert html =~ ~s(id="aqua-panel-button")
     refute html =~ "aqua-panel-sheet"
+
+    # The list's box stands from the first paint, so the column it takes
+    # is there before the panel connects; its rows come once connected.
+    assert html =~ ~s(id="aqua-panel-list")
+    refute html =~ "aqua-panel-search"
+    refute html =~ "aqua-panel-daily-row"
 
     # Admitted for the suite's CYFR, as a request reaching it is.
     stale =
@@ -3027,6 +3033,77 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert :sys.get_state(pane.pid).socket.assigns.input == "to Aqua"
       assert find_live_child(panel, "chat-thread-" <> team.id).pid == chat.pid
 
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a pick the shell refuses leaves nothing waiting: the thread shown later opens no closed panel",
+         %{conn: conn, user: user, other: other, team: team} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), other.user_id, "Second thread")
+
+      {:ok, _added} =
+        Sanctum.SharedThreads.add(instance(), other.user_id, second.id, user_id: user.user_id)
+
+      view = desktop!(conn)
+      panel = child!(view, "aqua-panel")
+
+      # The team's chat on screen, the panel closed over it.
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      panel |> element("#aqua-panel-button") |> render_click()
+      refute has_element?(panel, "#aqua-panel-sheet")
+
+      # The second picked; the person is taken out of it before the shell
+      # reads the pick, which it refuses.
+      :ok = :sys.suspend(view.pid)
+      panel |> element("#shared-thread-#{second.id} button") |> render_click()
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, second.id, user_id: user.user_id)
+
+      :ok = :sys.resume(view.pid)
+      render(view)
+      render(panel)
+
+      # Seated again, the screen comes to show it another way: the closed
+      # panel stays closed.
+      {:ok, _added} =
+        Sanctum.SharedThreads.add(instance(), other.user_id, second.id, user_id: user.user_id)
+
+      send(view.pid, {:show_thread, second.id})
+
+      wait_until(
+        fn ->
+          render(panel) &&
+            has_element?(panel, ~s(#shared-thread-#{second.id} button[aria-current="true"]))
+        end,
+        5_000,
+        "the second shown"
+      )
+
+      refute has_element?(panel, "#aqua-panel-sheet")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "closed while its pick waits on the shell, the panel stays closed when the shell shows it",
+         %{conn: conn, team: team} do
+      view = desktop!(conn)
+      {panel, _html} = open_panel(view)
+
+      :ok = :sys.suspend(view.pid)
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      panel |> element("#aqua-panel-close") |> render_click()
+      :ok = :sys.resume(view.pid)
+
+      wait_until(
+        fn ->
+          render(panel) &&
+            has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"]))
+        end,
+        5_000,
+        "the pick shown"
+      )
+
+      refute has_element?(panel, "#aqua-panel-sheet")
       Cyfr.Test.Sandbox.end_views()
     end
 

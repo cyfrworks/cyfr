@@ -760,6 +760,9 @@ defmodule PrismWeb.AquaPanelLive do
   defp drop_external(socket),
     do: socket |> assign(:external, nil) |> assign(:to, "aqua") |> assign(:pending, nil)
 
+  defp drop_other_pick(%{assigns: %{pending: {subject, _to}}} = socket, subject), do: socket
+  defp drop_other_pick(socket, _subject), do: assign(socket, :pending, nil)
+
   # The tab a pick waiting on the shell asks for, else `default`.
   defp pending_tab(%{pending: {_id, to}}, _default), do: to
   defp pending_tab(_assigns, default), do: default
@@ -922,8 +925,11 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, socket |> open_on(nil) |> remember()}
   end
 
+  # Closed, the panel lets go of a pick still waiting on the shell, which
+  # would open it again.
   def handle_event("close", _params, socket) do
-    {:noreply, socket |> assign(:open, false) |> assign(:pane, nil) |> remember()}
+    {:noreply,
+     socket |> assign(:open, false) |> assign(:pane, nil) |> assign(:pending, nil) |> remember()}
   end
 
   def handle_event("toggle", params, %{assigns: %{open: true}} = socket),
@@ -1251,8 +1257,10 @@ defmodule PrismWeb.AquaPanelLive do
   # The screen shows another subject: the list marks it, and an open panel
   # turns to it unless the thread it shows belongs there; a closed one
   # opens on the External thread it picked, and on any other subject next.
+  # A pick waiting on the shell goes when the shell shows another thread,
+  # which is how it answers a pick it refuses.
   def handle_info({:shown, subject}, socket) when is_binary(subject) do
-    socket = assign(socket, :screen, subject)
+    socket = socket |> assign(:screen, subject) |> drop_other_pick(subject)
     socket = if shared?(subject), do: assign(socket, :last_external, subject), else: socket
 
     case socket.assigns do
@@ -1487,17 +1495,19 @@ defmodule PrismWeb.AquaPanelLive do
         </span>
       </button>
 
-      <%!-- In the hand, the sheet's while it shows the list: the focus
-            comes here from the way back, and its × and Escape close the
-            panel, giving the focus to the one button (the root's hook). --%>
+      <%!-- Its box is drawn from the first paint, so the column it takes
+            (aqua_panel.css) stands before the panel connects and nothing
+            beside it moves then; its rows come once connected. In the
+            hand, the sheet's while it shows the list: the focus comes here
+            from the way back, and its × and Escape close the panel, giving
+            the focus to the one button (the root's hook). --%>
       <nav
-        :if={@phase == :ready}
         id="aqua-panel-list"
         aria-label="Your threads"
         tabindex="-1"
         class="aqua-panel-list flex flex-col text-text-primary focus:outline-none"
       >
-        <div class="flex shrink-0 items-center">
+        <div :if={@phase == :ready} class="flex shrink-0 items-center">
           <form
             id="aqua-panel-threads-search"
             phx-change="search_threads"
@@ -1551,7 +1561,7 @@ defmodule PrismWeb.AquaPanelLive do
           {[@error, not_added(@unadded)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
         </p>
 
-        <div class="min-h-0 flex-1 overflow-y-auto">
+        <div :if={@phase == :ready} class="min-h-0 flex-1 overflow-y-auto">
           <%!-- What the search found, or every thread: the athanor's daily
                 and workspace threads, an archived one marked, and the
                 shared threads the person sits in. --%>
@@ -1804,6 +1814,7 @@ defmodule PrismWeb.AquaPanelLive do
         </div>
 
         <button
+          :if={@phase == :ready}
           id="aqua-panel-all-threads"
           type="button"
           phx-click="all_threads"

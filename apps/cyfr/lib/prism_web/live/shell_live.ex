@@ -2792,6 +2792,16 @@ defmodule PrismWeb.ShellLive do
 
   defp tell_panel(socket, subject), do: now_shown(socket, subject)
 
+  # The panel's pick this screen did not show: the panel is told the
+  # thread it shows instead.
+  defp answer_unshown(%{assigns: %{shown: shown, aqua_panel: pid}} = socket, subject)
+       when is_binary(shown) and shown != subject and is_pid(pid) do
+    send(pid, {:shown, shown})
+    socket
+  end
+
+  defp answer_unshown(socket, _subject), do: socket
+
   defp now_shown(socket, subject) do
     socket
     |> assign(shown: subject, previous: socket.assigns.shown)
@@ -4352,7 +4362,9 @@ defmodule PrismWeb.ShellLive do
   # canvas, moves the page to its address too, which closes the page
   # (`shown_asked/2`). Aqua may also name `previous`, the pick before the
   # one shown, held in this view alone and picked as the lookup still
-  # admits it; a screen that showed none stays.
+  # admits it; a screen that showed none stays. A pick the lookup refuses
+  # is answered with the thread this screen shows (`{:shown, subject}`),
+  # so the panel lets go of the pick it held waiting.
   def handle_info({:show_thread, "previous"}, socket) do
     case socket.assigns.previous do
       nil -> {:noreply, socket}
@@ -4361,7 +4373,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   def handle_info({:show_thread, subject}, socket) when is_binary(subject),
-    do: {:noreply, shown_asked(socket, subject)}
+    do: {:noreply, socket |> shown_asked(subject) |> answer_unshown(subject)}
 
   # A page a turn of Aqua's opened for the person through the pane and
   # Aqua's panel (`{:open_page, href}`, the Schedules form it filled): it

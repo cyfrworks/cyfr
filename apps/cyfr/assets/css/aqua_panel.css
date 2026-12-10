@@ -5,8 +5,9 @@
  * threads and the one panel. On the desk the list (`#aqua-panel-list`)
  * stands at the screen's left edge from the top bar down, whether or not
  * the panel is open, its width the one custom property --thread-list, set
- * only where the list is drawn (none before the panel connects, none for a
- * person whose panel has no athanor of their own, none in the hand); the
+ * only where the list is drawn: its box from the first paint, its rows once
+ * the panel connects; none for a person whose panel has no athanor of their
+ * own, whose column goes at connect, and none in the hand. The
  * desktop's area, a Dashboard page, the shelf and the fallback's line
  * begin after it (canvas_chrome.css), and so does the room the panel's
  * hook gives a docked panel, read from the list's own box. The panel
