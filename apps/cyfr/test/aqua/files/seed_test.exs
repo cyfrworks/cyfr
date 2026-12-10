@@ -76,6 +76,34 @@ defmodule Aqua.Files.SeedTest do
     assert {:ok, %{entry_kind: "aqua_seed", fence: ^fence}} = Claims.current(actor)
   end
 
+  # The pane's roster and the `aqua` tool's list are reads of the agents
+  # too: on a fresh athanor each names the soul first, so the panel's
+  # message box is open, not an empty roster's.
+  test "a fresh athanor's roster read seeds Aqua: the soul heads it, its crew after", %{
+    ctx: ctx,
+    actor: actor
+  } do
+    # Filled, so the read asks for no fill of its own.
+    Sanctum.TestContext.ready!(ctx.athanor_id)
+    assert {:ok, []} = Arca.AgentStorage.list(actor)
+
+    assert [%{"name" => "aqua", "title" => "A.Q.U.A."}, %{"name" => "scribe"}] =
+             Aqua.roster(ctx)
+  end
+
+  test "a fresh athanor's list through the aqua tool seeds Aqua and names its soul", %{
+    ctx: ctx,
+    actor: actor
+  } do
+    Sanctum.TestContext.ready!(ctx.athanor_id)
+    assert {:ok, []} = Arca.AgentStorage.list(actor)
+
+    assert {:ok, %{guides: guides}} =
+             Aqua.Providers.Aqua.handle("aqua", ctx, %{"action" => "list"})
+
+    assert ["aqua", "scribe" | _guides] = Enum.map(guides, & &1.name)
+  end
+
   test "a shipped soul that is not well-formed seeds nothing and says so", %{
     ctx: ctx,
     actor: actor,

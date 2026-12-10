@@ -1533,15 +1533,18 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
-  # First need: an athanor whose fill has not completed is filled the first
-  # time something reads its bundle.
+  # First need: an athanor's Aqua is seeded the first time something reads
+  # its agents (`Aqua.Files.Seed.ensure/1`), and only then is a fill asked
+  # for, so the two never race for the athanor's claim.
   #
   # This tool is where every agent read from outside lands — the roster
   # and one agent's detail, for the console and any MCP client. The turn
   # reads the same tree in-process (`Aqua.AgentConfig.roster/1`) and hooks
-  # itself the same way, so whichever reader comes first, the bundle is
-  # there before anything roots an authority in it.
-  defp ensure_bundle(%Context{} = ctx), do: Sanctum.Provisioning.start_provisioning(ctx)
+  # itself the same way, so whichever reader comes first finds Aqua there.
+  defp ensure_bundle(%Context{} = ctx) do
+    _seeded = Aqua.Files.Seed.ensure(ctx)
+    Sanctum.Provisioning.start_provisioning(ctx)
+  end
 
   defp validate_name(name) do
     if AquaPath.valid_name?(name),

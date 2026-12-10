@@ -37,10 +37,13 @@ defmodule Aqua.AgentConfig do
   and logged — one broken crew member must not take the soul down
   (`Aqua.Files.Agent.list/1`).
 
-  The read is also where an athanor gets its bundle on first need
-  (`Sanctum.Provisioning.start_provisioning/1`): an athanor whose fill has
-  not completed is filled the first time something reads it. The `aqua`
-  tool hooks its own reads the same way for callers outside the harness.
+  The read is also where an athanor gets its Aqua and its bundle on first
+  need: Aqua's own files are seeded first (`Aqua.Files.Seed.ensure/1`,
+  which answers at once once made, and leaves the read to what the
+  athanor holds while the fill's claim keeps it out), and only then is a
+  fill asked for (`Sanctum.Provisioning.start_provisioning/1`), so the two
+  never race for the athanor's claim. The `aqua` tool hooks its own reads
+  the same way for callers outside the harness.
   """
   @spec roster(Context.t()) :: {:ok, [map()]} | {:error, {:unavailable, String.t()}}
   def roster(%Context{} = ctx) do
@@ -56,6 +59,7 @@ defmodule Aqua.AgentConfig do
   @spec roster_and_soul(Context.t()) ::
           {:ok, [map()], term() | nil} | {:error, {:unavailable, String.t()}}
   def roster_and_soul(%Context{} = ctx) do
+    _seeded = Aqua.Files.Seed.ensure(ctx)
     Sanctum.Provisioning.start_provisioning(ctx)
 
     case Aqua.Files.Agent.list(ctx) do
