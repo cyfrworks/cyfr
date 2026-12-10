@@ -1502,6 +1502,7 @@ defmodule PrismWeb.SettingsLiveTest do
         bytes: Keyword.get(opts, :mib, 0) * @mib,
         mib_ms: Keyword.get(opts, :mib_ms, 0),
         measured_ms: Keyword.get(opts, :measured_ms, 0),
+        cpu_ms: Keyword.get(opts, :cpu_ms, 0),
         peak_bytes: Keyword.get(opts, :peak, 0) * @mib,
         cap: Keyword.get(opts, :cap, 0),
         machine: Keyword.get(opts, :machine, 0),

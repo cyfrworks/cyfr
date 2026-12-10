@@ -372,6 +372,7 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
       bytes: bytes,
       mib_ms: mib_ms,
       measured_ms: 0,
+      cpu_ms: 0,
       peak_bytes: 4_096,
       cap: 0,
       machine: 0,

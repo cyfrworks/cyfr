@@ -680,6 +680,9 @@ type Use struct {
 	// Lesser says that the kernel counts no `kernel` line and Bytes is the
 	// lesser sum, of the parts of it that kernel names.
 	Lesser bool
+	// CPUUsec is the processor time the group's processes have used since
+	// the group was made, its cpu.stat's usage_usec, which only grows.
+	CPUUsec uint64
 }
 
 // Used is the memory the group uses that cannot be given back, from one read
@@ -689,7 +692,8 @@ type Use struct {
 // must refuse no other while that memory is free. A tmpfs's pages are shmem.
 // Without a `kernel` line it is anon + shmem + kernelParts and says Lesser. A
 // stat that does not read, or that leaves nothing in use, is an error, never
-// a zero.
+// a zero. Beside it, the processor time from the group's cpu.stat, which
+// the kernel keeps whether or not the cpu controller is enabled.
 //
 // The kernel writes the one snapshot from counts it folds in batches of 64
 // pages a CPU, or every two seconds: a reading may trail the charges by
@@ -717,7 +721,11 @@ func (g *Group) Used() (Use, error) {
 	if held <= givenBack {
 		return Use{}, errors.New("memory.stat counts nothing in use")
 	}
-	return Use{Bytes: held - givenBack, Lesser: !whole}, nil
+	cpu, err := counters(filepath.Join(g.path, "cpu.stat"), "usage_usec")
+	if err != nil {
+		return Use{}, err
+	}
+	return Use{Bytes: held - givenBack, Lesser: !whole, CPUUsec: cpu["usage_usec"]}, nil
 }
 
 // counters reads a cgroup file of `name count` lines that holds every name

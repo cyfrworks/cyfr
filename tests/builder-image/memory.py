@@ -1061,9 +1061,9 @@ def test_pool_report(stack):
     expect(1 <= len(mine) <= 2
            and all(c["kind"] == "build" and "subject" not in c and c["bytes"] == 0 and c["measured_ms"] > 0
                    and c["mib_ms"] > 0 for c in mine)
-           and max(c["peak_bytes"] for c in mine) >= 64 * MIB,
-           "the build is counted once a day under its athanor, with no subject, its 64 MiB at its peak and its time "
-           "measured, its bytes 0 once it ended", mine)
+           and max(c["peak_bytes"] for c in mine) >= 64 * MIB and sum(c["cpu_ms"] for c in mine) > 0,
+           "the build is counted once a day under its athanor, with no subject, its 64 MiB at its peak, its time "
+           "measured and its processor time counted, its bytes 0 once it ended", mine)
     imagesuite.pool_refuses_others(stack.base, "builds", key)
     print("ok: the builds service reports its builds alone, each once, under its own pool key alone", flush=True)
 

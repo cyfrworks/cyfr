@@ -111,7 +111,14 @@ defmodule Prima.LocusPool do
   Each successful reading adds the time since that place's previous one,
   at most `reading_gap_ms/0`, to `measured_ms`, and that time multiplied
   by the reading's bytes to `mib_ms`; the first reading adds nothing and a
-  longer gap goes uncounted. A counter's `bytes` is the sum of its places'
+  longer gap goes uncounted. Each reading also adds to `cpu_ms` the
+  processor time the place's group used since its previous reading, the
+  first all it used since its spawn, whatever the gap; what a place uses
+  after its last reading, under a second, is counted to no one, and a run
+  shorter than one reading is counted nothing. A person's VM's processor
+  time is its VMM's, counted once among that person's counters: each
+  session the time its guest reads, held to what of the VMM's no one was
+  counted yet, and the computer the rest, at the latest at the VM's end. A counter's `bytes` is the sum of its places'
   latest readings, real use and not a charge, so during a start's first
   `allowance_ms/0` it shows less than the start is charged, and a reading
   gone stale shows its last; `peak_bytes` is the most it held. An
@@ -234,7 +241,8 @@ defmodule Prima.LocusPool do
   One counter of who used what: its role's `rev` at its last change, its
   UTC `day`, its athanor and subject or nil, its kind, the sum of its
   places' latest readings, its MiB-milliseconds and measured
-  milliseconds, the most bytes it held, and its kills for memory by cause.
+  milliseconds, its milliseconds of processor time, the most bytes it
+  held, and its kills for memory by cause.
   """
   @type counter :: %{
           rev: pos_integer(),
@@ -245,6 +253,7 @@ defmodule Prima.LocusPool do
           bytes: non_neg_integer(),
           mib_ms: non_neg_integer(),
           measured_ms: non_neg_integer(),
+          cpu_ms: non_neg_integer(),
           peak_bytes: non_neg_integer(),
           cap: non_neg_integer(),
           machine: non_neg_integer(),
@@ -571,7 +580,7 @@ defmodule Prima.LocusPool do
     |> put_present("next", next)
   end
 
-  @counter_numbers ~w(rev bytes mib_ms measured_ms peak_bytes cap machine either)a
+  @counter_numbers ~w(rev bytes mib_ms measured_ms cpu_ms peak_bytes cap machine either)a
 
   defp counter_wire(counter) do
     counter

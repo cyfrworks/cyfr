@@ -1563,14 +1563,15 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 		return
 	}
 	// The guest's word is held to its own memory: no number it sends
-	// enters the ledger, a counter or a report beyond what it holds.
+	// enters the ledger, a counter or a report beyond what it holds. Its
+	// processor time is held to its VMM's by the ledger (Ledger.Read).
 	bytes := min(answer.Bytes, s.machineGuest())
 	at := clock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
-		p.reading, p.readAt = protocol.Reading{Bytes: bytes, Lesser: answer.Lesser}, at
-		s.ledger.Read(p.entry, bytes, answer.Lesser, at)
+		p.reading, p.readAt = protocol.Reading{Bytes: bytes, Lesser: answer.Lesser, CPUUs: answer.CPUUs}, at
+		s.ledger.Read(p.entry, bytes, answer.Lesser, answer.CPUUs, at)
 	}
 }
 
@@ -1611,6 +1612,7 @@ type guestAnswer struct {
 	State   string          `json:"state"`
 	Bytes   uint64          `json:"bytes"`
 	Lesser  bool            `json:"lesser"`
+	CPUUs   uint64          `json:"cpu_us"`
 	// Code is a refusal's word, read from Raw.
 	Code string `json:"-"`
 }

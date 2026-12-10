@@ -400,8 +400,8 @@ def last_rev(counters):
     return max((c["rev"] for c in counters), default=0)
 
 
-# What a counter only gains: its time, its use, its peak and its kills.
-GAINED = ("mib_ms", "measured_ms", "peak_bytes", "cap", "machine", "either")
+# What a counter only gains: its time, its use, its processor time, its peak and its kills.
+GAINED = ("mib_ms", "measured_ms", "cpu_ms", "peak_bytes", "cap", "machine", "either")
 
 
 def kept_on(before, after, role):

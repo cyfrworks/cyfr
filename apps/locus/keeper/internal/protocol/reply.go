@@ -69,7 +69,7 @@ var replyMembers = map[string][]replyMember{
 	TypeExited:   {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}},
 	TypeReleased: {{name: "spawn_id", kind: kSpawnID}},
 	TypeMeasured: {{name: "id", kind: kID}, {name: "kind", kind: kKind}, {name: "athanor", kind: kAthanor, optional: true}, {name: "subject", kind: kID, optional: true},
-		{name: "bytes", kind: kUsedBytes}, {name: "lesser", kind: kBool}, {name: "age_ms", kind: kMeasuredBytes}},
+		{name: "bytes", kind: kUsedBytes}, {name: "lesser", kind: kBool}, {name: "cpu_us", kind: kMeasuredBytes}, {name: "age_ms", kind: kMeasuredBytes}},
 	TypePool:         {{name: "id", kind: kID}, {name: "pool", kind: kPool}, {name: "size", kind: kCount}, {name: "free", kind: kCount}, {name: "quarantined", kind: kCount}},
 	TypeHomeMade:     {{name: "id", kind: kID}, {name: "uid", kind: kCount}},
 	TypeHomeMeasured: {{name: "id", kind: kID}, {name: "bytes", kind: kMeasuredBytes}},
@@ -355,7 +355,7 @@ func reply(typ string, read map[string]any) (any, error) {
 	case TypeMeasured:
 		lesser, _ := read["lesser"].(bool)
 		whose := Whose{Kind: text("kind"), Athanor: text("athanor"), Subject: text("subject")}
-		return NewMeasured(text("id"), whose, Reading{Bytes: bytes("bytes"), Lesser: lesser}, bytes("age_ms")), nil
+		return NewMeasured(text("id"), whose, Reading{Bytes: bytes("bytes"), Lesser: lesser, CPUUs: bytes("cpu_us")}, bytes("age_ms")), nil
 	case TypePool:
 		return NewPoolReply(text("id"), text("pool"), count("size"), count("free"), count("quarantined")), nil
 	case TypeHomeMade:
@@ -383,7 +383,7 @@ func reportOf(r locuspool.Report) Report {
 	out := Report{Boot: r.Boot, Budget: r.Budget, Work: r.Work, Floor: r.Floor, Used: r.Used, Wall: r.Wall, Next: r.Next, Counters: []Counter{}}
 	for _, c := range r.Counters {
 		out.Counters = append(out.Counters, Counter{Rev: c.Rev, Day: c.Day, Athanor: c.Athanor, Kind: c.Kind, Subject: c.Subject,
-			Bytes: c.Bytes, MiBMs: c.MibMs, MeasuredMs: c.MeasuredMs, PeakBytes: c.PeakBytes, Cap: c.Cap, Machine: c.Machine, Either: c.Either})
+			Bytes: c.Bytes, MiBMs: c.MibMs, MeasuredMs: c.MeasuredMs, CPUMs: c.CPUMs, PeakBytes: c.PeakBytes, Cap: c.Cap, Machine: c.Machine, Either: c.Either})
 	}
 	return out
 }

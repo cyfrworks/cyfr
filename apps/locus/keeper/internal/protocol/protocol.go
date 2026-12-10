@@ -43,7 +43,7 @@
 //	{"v":13,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
 //	{"v":13,"type":"give_way","place":…}
 //	{"v":13,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":13,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
+//	{"v":13,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
 //	{"v":13,"type":"released","spawn_id":…}
 //	{"v":13,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
 //	{"v":13,"type":"home_made","id":…,"uid":…}
@@ -153,7 +153,8 @@
 // The keeper counts who used what (package admission's counters): for each
 // role, UTC day, athanor, kind and subject, a `counter` of the bytes its
 // places' latest readings hold now, the `mib_ms` and `measured_ms` its
-// readings measured, its `peak_bytes`, and the kills for memory at its
+// readings measured, the `cpu_ms` of processor time they used, its
+// `peak_bytes`, and the kills for memory at its
 // places' releases, each `cap`, `machine` or `either` as the `exited`
 // said. A counter's `athanor` and `subject` are absent where its places had
 // none. A `report` has an id of its own and an `after`, a whole number
@@ -1454,11 +1455,13 @@ type Whose struct {
 }
 
 // Reading is one reading of a group: the bytes it uses that cannot be
-// given back, and whether they are the lesser sum of a kernel with no
-// `kernel` count.
+// given back, whether they are the lesser sum of a kernel with no
+// `kernel` count, and the processor time its processes used since the
+// group was made, in microseconds.
 type Reading struct {
 	Bytes  uint64 `json:"bytes"`
 	Lesser bool   `json:"lesser"`
+	CPUUs  uint64 `json:"cpu_us"`
 }
 
 // Measured answers the `measure` named by ID: whose the place is, its last
@@ -1605,6 +1608,7 @@ type Counter struct {
 	Bytes      uint64 `json:"bytes"`
 	MiBMs      uint64 `json:"mib_ms"`
 	MeasuredMs uint64 `json:"measured_ms"`
+	CPUMs      uint64 `json:"cpu_ms"`
 	PeakBytes  uint64 `json:"peak_bytes"`
 	Cap        uint64 `json:"cap"`
 	Machine    uint64 `json:"machine"`

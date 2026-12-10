@@ -65,7 +65,7 @@ defmodule PrismWeb.SettingsLive do
       less, and what holds it now, in order of person,
       kind and name, then each UTC day's use by person, kind and name, as
       its average over the time measured, its most at once and that time,
-      and how often it was ended for memory (`PrismWeb.MemoryWords.used/1`,
+      its processor time, and how often it was ended for memory (`PrismWeb.MemoryWords.used/1`,
       `ended/1`), the newest seven days first and seven more at a time,
       never a thread or content; a narrow window stacks each day's row.
       It is read again every poll

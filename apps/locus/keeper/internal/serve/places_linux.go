@@ -383,7 +383,7 @@ func (s *server) handleReport(c *client, req *protocol.Request) {
 		Counters: make([]protocol.Counter, 0, len(r.Counters))}
 	for _, k := range r.Counters {
 		report.Counters = append(report.Counters, protocol.Counter{Rev: k.Rev, Day: k.Day, Athanor: k.Athanor, Kind: k.Kind,
-			Subject: k.Subject, Bytes: k.Bytes, MiBMs: k.MiBMs, MeasuredMs: k.MeasuredMs, PeakBytes: k.PeakBytes,
+			Subject: k.Subject, Bytes: k.Bytes, MiBMs: k.MiBMs, MeasuredMs: k.MeasuredMs, CPUMs: k.CPUMs, PeakBytes: k.PeakBytes,
 			Cap: k.Cap, Machine: k.Machine, Either: k.Either})
 	}
 	s.send(c, protocol.NewReported(req.ID, report))
@@ -460,7 +460,7 @@ func (s *server) read() (wait func()) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if !m.ending {
-				s.ledger.Read(m.entry, got.Bytes, got.Lesser, at)
+				s.ledger.Read(m.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
 			}
 		}()
 	}
@@ -488,8 +488,8 @@ func (s *server) read() (wait func()) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
-				p.reading, p.readAt = protocol.Reading{Bytes: got.Bytes, Lesser: got.Lesser}, at
-				s.ledger.Read(p.entry, got.Bytes, got.Lesser, at)
+				p.reading, p.readAt = protocol.Reading{Bytes: got.Bytes, Lesser: got.Lesser, CPUUs: got.CPUUsec}, at
+				s.ledger.Read(p.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
 			}
 		}()
 	}

@@ -3,9 +3,9 @@
 
 defmodule Opus.Memory do
   @moduledoc """
-  Who used what: CYFR's record of the memory each person's work used on
-  each machine, asked of every Locus endpoint it reaches, and its one read
-  (`read/2`).
+  Who used what: CYFR's record of the memory and processor time each
+  person's work used on each machine, asked of every Locus endpoint it
+  reaches, and its one read (`read/2`).
 
   ## The endpoints
 
@@ -175,6 +175,7 @@ defmodule Opus.Memory do
           name: String.t() | nil,
           mib_ms: non_neg_integer(),
           measured_ms: non_neg_integer(),
+          cpu_ms: non_neg_integer(),
           peak_bytes: non_neg_integer(),
           ended: %{cap: non_neg_integer(), machine: non_neg_integer(), either: non_neg_integer()}
         }
@@ -321,8 +322,8 @@ defmodule Opus.Memory do
   end
 
   # A day's counters of one person, kind and subject, across machines and
-  # boots, as one: what they used and were measured summed, the most any
-  # one held, and the kills for memory by cause.
+  # boots, as one: what they used, were measured and ran summed, the most
+  # any one held, and the kills for memory by cause.
   defp days(counters, people) do
     counters
     |> Enum.group_by(&{&1.day, &1.athanor_id, &1.shown, &1.subject})
@@ -334,6 +335,7 @@ defmodule Opus.Memory do
         name: Enum.find_value(Enum.sort_by(group, & &1.rev, :desc), & &1.name),
         mib_ms: sum(group, :mib_ms),
         measured_ms: sum(group, :measured_ms),
+        cpu_ms: sum(group, :cpu_ms),
         peak_bytes: group |> Enum.map(& &1.peak_bytes) |> Enum.max(),
         ended: %{
           cap: sum(group, :cap),

@@ -67,6 +67,7 @@ defmodule Opus.MemoryTest do
       bytes: Keyword.get(opts, :bytes, 0),
       mib_ms: Keyword.get(opts, :mib_ms, 0),
       measured_ms: Keyword.get(opts, :measured_ms, 0),
+      cpu_ms: Keyword.get(opts, :cpu_ms, 0),
       peak_bytes: Keyword.get(opts, :peak_bytes, 0),
       cap: Keyword.get(opts, :cap, 0),
       machine: 0,
@@ -362,7 +363,7 @@ defmodule Opus.MemoryTest do
       assert {:error, :forbidden} = Opus.Memory.read(terry.ctx, :everyone)
     end
 
-    test "a day sums one program's use across machines and boots, and keeps the most it held",
+    test "a day sums one program's use and processor time across machines and boots, and keeps the most it held",
          %{alice: alice, claim: claim} do
       tool = row!(alice, "github", "mcp")
       athanor = alice.actor.athanor_id
@@ -375,6 +376,7 @@ defmodule Opus.MemoryTest do
             bytes: bytes,
             mib_ms: 10,
             measured_ms: 4,
+            cpu_ms: 1_500,
             peak_bytes: peak,
             cap: 1
           )
@@ -401,6 +403,7 @@ defmodule Opus.MemoryTest do
                name: "github",
                mib_ms: 20,
                measured_ms: 8,
+               cpu_ms: 3_000,
                peak_bytes: 70,
                ended: %{cap: 2, machine: 0, either: 0}
              }
