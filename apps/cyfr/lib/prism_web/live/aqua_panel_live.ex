@@ -1521,7 +1521,7 @@ defmodule PrismWeb.AquaPanelLive do
         {:posted, %{external: %{id: ^id}}} -> socket |> mark_read() |> float_chat(id)
         {:posted, _assigns} -> float_chat(socket, id)
         {:changed, %{external: %{id: ^id}}} -> reread(socket, id)
-        {:changed, %{afloat_chat: %{id: ^id}}} -> reread(socket, id)
+        {:changed, %{open: false, afloat_chat: %{id: ^id}}} -> reread(socket, id)
         _other -> socket
       end
 
