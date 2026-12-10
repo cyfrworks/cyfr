@@ -565,14 +565,14 @@ defmodule Aqua.Loop.Turn do
   end
 
   # The request size the brain's manifest caps it at, under the platform's
-  # ceiling (`Opus.authority_for/4`, the root a run of it stands on), or
+  # ceiling (`Opus.authority_for/3`, the root a run of it stands on), or
   # nil. Read by name, without the version: the spec carries a versioned
   # ref because that is what resolved, but the graph keys every node by
   # name (`Opus.Admission` steps by name), so a versioned key finds nothing
   # and a cap of nil is a check that never fires.
   defp request_cap(ctx, release) do
     with {:ok, name_ref} <- Prima.EntryRef.to_name_ref(release),
-         {:ok, authority} <- Opus.authority_for(ctx, nil, release),
+         {:ok, authority} <- Opus.authority_for(ctx, release),
          {:ok, %Prima.Limits{max_request_size: cap}} <-
            Prima.Authority.node_limits(authority, name_ref) do
       cap

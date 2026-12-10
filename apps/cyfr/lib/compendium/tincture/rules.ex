@@ -153,9 +153,6 @@ defmodule Compendium.Tincture.Rules do
   @feed_press "feed.press"
   @persons_actions Enum.uniq(Caps.agent_only_tools() ++ [@feed_press])
 
-  # The consent walk's own tool, whose operations a grant's prompt takes.
-  @consent_tool "profile."
-
   # The one operation on a card a frame reaches, and only through
   # `cyfr.card`, which the shell checks against the canvas's declared
   # acts and the stream of its thread's cards before it runs: no request
@@ -767,11 +764,10 @@ defmodule Compendium.Tincture.Rules do
   (`Prima.TinctureWire`'s `request`): one of the person's own acts, a tool
   only an agent asks for (`#{Enum.join(@persons_acts, "`, `")}`) or
   an operation that asks for the person's own confirmation, which is
-  neither a read, a step of a grant's consent walk, one no frame asks
-  for (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's nor
+  neither a read, one no frame asks for
+  (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's nor
   reachable only inside a run. Refused, naming which, otherwise, and
-  `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`. A
-  grant is asked for as `grant`, never by an operation of its walk.
+  `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`.
   """
   @spec request_operation(String.t()) :: :ok | {:error, refusal()}
   def request_operation(operation) when is_binary(operation) do
@@ -791,7 +787,7 @@ defmodule Compendium.Tincture.Rules do
             else:
               refuse(
                 "#{where} names an operation that is not the person's own act: an app asks " <>
-                  "for #{Enum.join(@persons_acts, ", ")}, a grant, or an operation that " <>
+                  "for #{Enum.join(@persons_acts, ", ")} or an operation that " <>
                   "asks for the person's confirmation"
               )
         end
@@ -799,20 +795,10 @@ defmodule Compendium.Tincture.Rules do
   end
 
   # What the person may be asked for at all: an operation of their own,
-  # outside a run, that changes something, not one of `@frames_refused`,
-  # and not a step of the walk a grant's own prompt takes. The consent
-  # tool's operations are that walk whatever their class: a grant is
-  # previewed as Sanctum's typed rows in the grant prompt, and a frame
-  # naming a grant's bindings would show the person less than the grant
-  # it makes.
+  # outside a run, that changes something and is not one of
+  # `@frames_refused`.
   defp askable(declared, operation, where) do
     cond do
-      declared.consent == :staging or String.starts_with?(operation, @consent_tool) ->
-        refuse(
-          "#{where}, a step of a grant's consent walk: an app requests the grant itself, " <>
-            "and the person grants in CYFR's grant prompt"
-        )
-
       operation in @frames_refused ->
         refuse(
           "#{where}, which no frame asks for: a reagent's questions and standing answers, " <>

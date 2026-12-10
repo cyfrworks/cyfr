@@ -120,13 +120,10 @@ defmodule Opus.Admission do
     end
   end
 
-  @doc """
-  The root authority a run of `reference` stands on (`root/3`). The
-  selector is not read: a run names no profile.
-  """
-  @spec authority_for(Context.t(), term(), String.t(), keyword()) ::
+  @doc "The root authority a run of `reference` stands on (`root/3`)."
+  @spec authority_for(Context.t(), String.t(), keyword()) ::
           {:ok, Authority.t()} | {:error, term()}
-  def authority_for(%Context{} = ctx, _selector, reference, opts \\ []) do
+  def authority_for(%Context{} = ctx, reference, opts \\ []) do
     with {:ok, %{authority: authority}} <- root(ctx, reference, opts), do: {:ok, authority}
   end
 
@@ -1206,27 +1203,6 @@ defmodule Opus.Admission do
 
       {:error, _damaged_or_incomplete} ->
         {:error, {:corrupt, {:entry_graph, entry_ref}}}
-    end
-  end
-
-  @doc """
-  The head of the grant `profile_id` held against what `source_ref` asks
-  for as its closure resolves now (`Sanctum.Consent.ShapeDiff.compute/3`):
-  the diff a refusal for re-consent carries, read for a grant that still
-  loads too. A head the store cannot give is `{:error, {:head, reason}}`
-  (`Sanctum.Consent.head_consent/2`'s reason); a side that cannot be read
-  is the diff's own refusal.
-  """
-  @spec held_diff(Context.t(), String.t(), String.t()) ::
-          {:ok, [Sanctum.Consent.ShapeDiff.entry()]} | {:error, term()}
-  def held_diff(%Context{} = ctx, profile_id, source_ref)
-      when is_binary(profile_id) and is_binary(source_ref) do
-    case Sanctum.Consent.head_consent(ctx, profile_id) do
-      {:ok, consent} ->
-        Sanctum.Consent.ShapeDiff.compute(ctx, source_ref, consent.resolved_policy)
-
-      {:error, reason} ->
-        {:error, {:head, reason}}
     end
   end
 

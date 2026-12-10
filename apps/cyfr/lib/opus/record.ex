@@ -193,7 +193,7 @@ defmodule Opus.Record do
   (`:launch`, `%{read_threads}`, which `Opus.Admission` takes off the
   context `Aqua.Launch` builds alone), or, for a run a turn starts, the
   turn's read threads its host caller names with the turn
-  (`:read_threads` beside `:turn_id`, `Opus.run_root/5`); any other root
+  (`:read_threads` beside `:turn_id`, `Opus.run_root/4`); any other root
   starts with none until it reads. A child's are its parent's.
 
   A root's caller (`Prima.Question.Caller`) is derived here, once, from

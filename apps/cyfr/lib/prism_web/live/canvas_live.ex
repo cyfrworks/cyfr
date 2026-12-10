@@ -371,15 +371,7 @@ defmodule PrismWeb.CanvasLive do
             ]}
           >
             <div class="space-y-3">
-              <p>{refusal_sentence(frame.refusal, Frames.canvas_key?(frame.key))}</p>
-              <button
-                :if={frame.refusal == :ungranted}
-                type="button"
-                phx-click={JS.push("grant_again", value: %{frame: frame.id})}
-                class="rounded-md border border-white/10 px-3 py-1.5 text-text-secondary hover:bg-white/5 hover:text-text-primary"
-              >
-                See what it asks
-              </button>
+              <p>{refusal_sentence(frame.refusal)}</p>
             </div>
           </div>
           <p
@@ -1264,11 +1256,6 @@ defmodule PrismWeb.CanvasLive do
 
   defp percent(hundredths), do: :erlang.float_to_binary(hundredths / 100, decimals: 2) <> "%"
 
-  defp refusal_sentence(:ungranted, true),
-    do: "This canvas asks for what you have not granted it yet, so it is not shown."
-
-  defp refusal_sentence(refusal, _canvas?), do: refusal_sentence(refusal)
-
   defp refusal_sentence(:unavailable),
     do: "This tincture can't be opened right now. Try again shortly."
 
@@ -1277,9 +1264,6 @@ defmodule PrismWeb.CanvasLive do
 
   defp refusal_sentence(:unregistered),
     do: "This tincture's version is not registered. Refresh the tinctures and try again."
-
-  defp refusal_sentence(:ungranted),
-    do: "This tincture asks for what you have not granted it yet, so it is not opened."
 
   defp refusal_sentence(:refused),
     do: "Your session can no longer open this tincture. Sign in again."

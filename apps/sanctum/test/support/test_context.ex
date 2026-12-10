@@ -154,7 +154,7 @@ defmodule Sanctum.TestContext do
 
   @doc """
   Mark `athanor_id` filled, as a fill's last write marks it, and nothing
-  more — what a test says when it roots a run, which `Opus.run_root/5`
+  more — what a test says when it roots a run, which `Opus.run_root/4`
   admits only in a ready athanor (`Sanctum.Provisioning.ready/1`). The
   row is made first when the test named an athanor no fixture made.
   It copies no shipped tree in.

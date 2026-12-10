@@ -17,8 +17,6 @@ defmodule Prism do
   - `Prism.Mode` — a person's UI mode.
   - `Prism.Fallback` — the shipped canvas shown in the place of one that
     did not start or stopped, and the ways back the system layer offers.
-  - `Prism.ConsentChoices` — the consent sheet's choices, pure over the
-    plan's typed rows.
   - `Prism.Appearance` — how the screen looks to a desktop, and the chrome
     a desktop restyles it with.
 
@@ -31,7 +29,6 @@ defmodule Prism do
       Appearance,
       Arrangement,
       CanvasValidation,
-      ConsentChoices,
       Fallback,
       Frames,
       Mode,

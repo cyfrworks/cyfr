@@ -387,8 +387,7 @@ defmodule PrismWeb.ShellLive do
   the system layer a credential-entry prompt naming the tincture that
   asked; when the prompt closes the
   frame is told, through `frame_credential` and its bridge, whether an
-  entry was saved and nothing else. A frame opens with no grant, so none
-  is ever asked for. The shell's `Devices` control opens the
+  entry was saved and nothing else. The shell's `Devices` control opens the
   pairing prompt, where the person pairs or revokes a device, drawn over a
   Dashboard page that covers the desktop as well.
 
@@ -1542,20 +1541,18 @@ defmodule PrismWeb.ShellLive do
   # asks the person above every frame, naming the frame. Nothing runs here
   # until they decide. One request of a frame waits at a time; another
   # meanwhile is cancelled `busy`, and one the domain refuses is refused
-  # with its class, the person never asked. A frame opens with no grant,
-  # so a grant it asks for has nothing to ask: it is refused `conflict`.
+  # with its class, the person never asked.
   defp request(socket, frame, %{"operation" => operation, "args" => args} = request) do
     call = request["call"]
 
     if waiting?(socket, frame) do
       unasked(socket, frame, call, "cancelled", "busy")
     else
-      with {:ok, read} <- Compendium.desktop_request(socket.assigns.context, operation, args),
-           {:asks, ask} <- read,
+      with {:ok, {:asks, ask}} <-
+             Compendium.desktop_request(socket.assigns.context, operation, args),
            {:ok, ctx} <- framed(socket.assigns.context, frame) do
         ask_person(socket, frame, call, ask, ctx)
       else
-        {:grant, _entry} -> unasked(socket, frame, call, "refused", "conflict")
         {:error, reason} -> unasked(socket, frame, call, "refused", refusal_class(reason))
       end
     end

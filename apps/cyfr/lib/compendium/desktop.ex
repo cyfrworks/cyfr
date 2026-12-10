@@ -31,8 +31,7 @@ defmodule Compendium.Desktop do
   ## Requests
 
   `request/3` reads an app's request (`Prima.TinctureWire`'s `request`):
-  a grant of an entry the athanor has installed, or one of the
-  person's own acts the request rule admits
+  one of the person's own acts the request rule admits
   (`Compendium.Tincture.Rules.request_operation/1`) with arguments its
   declaration takes. An act the person approves comes with the preview
   the system layer shows them
@@ -225,26 +224,13 @@ defmodule Compendium.Desktop do
 
   @doc """
   What an app's request of `operation` with `args` asks the person for:
-  `{:grant, ref}`, a grant of the installed entry `args`' `ref`
-  names, versionless as a grant names it; or `{:asks, ask}`, one of the
-  person's own acts, run once they approve it on `ask`'s preview. Refused
-  `{:invalid_argument, sentence}` for an operation the request rule does
-  not admit, arguments its declaration does not take (an `action` among
-  them: the operation names its action) or a call the preview cannot
-  show in full, and `{:not_found, …}` for a grant of an entry the
-  athanor has not installed.
+  `{:asks, ask}`, one of the person's own acts, run once they approve it
+  on `ask`'s preview. Refused `{:invalid_argument, sentence}` for an
+  operation the request rule does not admit, arguments its declaration
+  does not take (an `action` among them: the operation names its action)
+  or a call the preview cannot show in full.
   """
-  @spec request(Context.t(), String.t(), map()) ::
-          {:ok, {:grant, String.t()} | {:asks, ask()}} | {:error, term()}
-  def request(%Context{} = ctx, "grant", %{"ref" => ref}) when is_binary(ref) do
-    with {:ok, %{"entry_ref" => canonical}} <- Compendium.inspect_entry(ctx, ref),
-         {:ok, parsed} <- Prima.EntryRef.parse(canonical) do
-      {:ok, {:grant, Prima.EntryRef.to_string(%{parsed | version: nil})}}
-    else
-      _not_installed -> {:error, {:not_found, "Entry", ref}}
-    end
-  end
-
+  @spec request(Context.t(), String.t(), map()) :: {:ok, {:asks, ask()}} | {:error, term()}
   def request(%Context{} = ctx, operation, args)
       when is_binary(operation) and is_map(args) and not is_struct(args) do
     case Compendium.tincture_request_operation(operation) do

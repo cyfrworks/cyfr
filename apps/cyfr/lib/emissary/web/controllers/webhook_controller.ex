@@ -310,7 +310,7 @@ defmodule Emissary.Web.WebhookController do
 
   # Task body. Wrapped in try/rescue so the audit trail (the decision's
   # completion + `:invoke, :stop` telemetry) closes whether reading the
-  # target's functions or `Opus.run_root/5` answers `{:ok, _}` or
+  # target's functions or `Opus.run_root/4` answers `{:ok, _}` or
   # `{:error, _}`, or raises. The supervisor would log a crash otherwise,
   # but the decision would stay without a completion.
   defp run_in_task(ctx, webhook, request, telemetry_meta, start_time, claim) do

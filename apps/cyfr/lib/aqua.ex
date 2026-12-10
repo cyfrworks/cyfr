@@ -32,8 +32,7 @@ defmodule Aqua do
     read; a program session mounts the packs through `Opus.Packs`.
   - `Aqua.Models` — what a model can do, the model listing, an agent's
     brain options, whether each agent's brain is ready and what is known
-    of its program; `Aqua.ConsentStatus` — whether what the
-    athanor consented to still covers its sources.
+    of its program.
   - `Aqua.ScheduleNotes` — a schedule's outcome kept as a note when the
     schedule asked for it; `Aqua.ScheduleTurns` — a schedule's line for
     Aqua, each fire a turn of the daily thread current when it fires.
@@ -70,7 +69,7 @@ defmodule Aqua do
     ],
     check: [aliases: true]
 
-  alias Aqua.{Attachments, ConsentStatus, Models, Notes}
+  alias Aqua.{Attachments, Models, Notes}
   alias Sanctum.Context
 
   @doc """
@@ -179,13 +178,6 @@ defmodule Aqua do
   @spec offerings(Context.t(), [String.t()], [String.t()]) :: Aqua.Loop.Turn.offerings()
   defdelegate offerings(ctx, tools, servers), to: Aqua.Loop.Turn
 
-  @doc "Every local source whose consent no longer answers. See `Aqua.ConsentStatus.stale_refs/1`."
-  @spec stale_consent_refs(Context.t()) ::
-          {:ok, [ConsentStatus.row()]}
-          | {:error, ConsentStatus.refusal(), [ConsentStatus.row()]}
-          | {:error, ConsentStatus.refusal()}
-  defdelegate stale_consent_refs(ctx), to: ConsentStatus, as: :stale_refs
-
   @doc "The storage path of one message attachment's blob (`Aqua.Attachments.blob_path/3`)."
   @spec attachment_blob_path(String.t(), String.t(), Attachments.ref()) ::
           {:ok, [String.t()]} | :error
@@ -201,10 +193,6 @@ defmodule Aqua do
   """
   @spec attachments_as_kept(Sanctum.Context.t(), Aqua.Tape.row()) :: [Attachments.ref()]
   defdelegate attachments_as_kept(ctx, message), to: Attachments, as: :as_kept
-
-  @doc "The words a stored line offers its viewer to send again, or nil (`Aqua.Tape.again_text/2`)."
-  @spec again_text(Aqua.Tape.row(), String.t() | nil) :: String.t() | nil
-  defdelegate again_text(row, viewer), to: Aqua.Tape
 
   @doc "The attachment refs a message row carries (`Aqua.Attachments.refs_of/1`)."
   @spec attachment_refs(Aqua.Tape.row()) :: [Attachments.ref()]

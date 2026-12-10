@@ -45,8 +45,7 @@ defmodule PrismWeb.ThreadPaneLive do
   to the view that renders the pane, never past it: `{:prompt, pid,
   prompt}`. That view places it in its own system layer, under its own
   context in the same athanor (`PrismWeb.SystemLayer.relay/4`), and the
-  yes comes back as its act's event, for the thread it was asked of. No
-  turn asks the pane for a grant.
+  yes comes back as its act's event, for the thread it was asked of.
 
   Every line is named by who sent it (`sent_by`): a person as the console
   names them, the soul as Aqua, a crew member by its name. A schedule's
@@ -675,7 +674,6 @@ defmodule PrismWeb.ThreadPaneLive do
     # Whether the running turn wrote a reply: its end is announced as one
     # only then.
     |> assign(:turn_replied, false)
-    |> assign(:restart_prompt, nil)
     |> assign(:cancel_requested, false)
   end
 
@@ -739,16 +737,6 @@ defmodule PrismWeb.ThreadPaneLive do
         end
     end
   end
-
-  def handle_event("restart_send", _params, %{assigns: %{restart_prompt: text}} = socket)
-      when is_binary(text) do
-    send_message(assign(socket, :restart_prompt, nil), text, [])
-  end
-
-  def handle_event("restart_send", _params, socket), do: {:noreply, socket}
-
-  def handle_event("dismiss_restart", _params, socket),
-    do: {:noreply, assign(socket, :restart_prompt, nil)}
 
   def handle_event("retry_send", _params, %{assigns: %{held_send: %{} = held}} = socket),
     do: deliver(socket, held)
@@ -1265,16 +1253,6 @@ defmodule PrismWeb.ThreadPaneLive do
     if user_id == socket.assigns.context.user_id, do: push_intents(socket, intents), else: socket
   end
 
-  defp handle_thread_event(socket, :restart_prompt, %{text: text, user_id: user_id}) do
-    if user_id == socket.assigns.context.user_id do
-      socket
-      |> assign(:restart_prompt, text)
-      |> put_flash(:info, "Approved — re-send to continue.")
-    else
-      socket
-    end
-  end
-
   defp handle_thread_event(socket, :error, text), do: put_flash(socket, :error, text)
   defp handle_thread_event(socket, _kind, _data), do: socket
 
@@ -1658,11 +1636,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # Whether this athanor's Aqua can answer at all: a soul, and a model
   # with a key behind it. A fresh furnace has neither, and the pane's empty
-  # state is where someone finds that out. A model whose consent
-  # exists but is damaged, could not be read, or no longer covers what the
-  # soul runs on, is said as such: no model is offered to connect over a
-  # consent that exists. One that waits on the person's grant alone says
-  # so. A soul on a program the athanor has no row of, or whose row is
+  # state is where someone finds that out. A soul on a program the
+  # athanor has no row of, or whose row is
   # disabled or no brain's, says which, as a turn on it is refused
   # (`Prima.Refusal`), naming whose brain it is: the crew member Aqua runs
   # on, whose card installs or opens it. Aqua whose crew member does not
@@ -2170,29 +2145,6 @@ defmodule PrismWeb.ThreadPaneLive do
             A message from you waits behind this turn.
           </span>
         </div>
-      </div>
-
-      <div
-        :if={@restart_prompt}
-        class="flex items-center gap-2 border-t border-blue-900/60 bg-blue-900/10 px-3 py-2 text-xs text-blue-200"
-      >
-        <span class="truncate">
-          The turn was cut for the new consent — send it again?
-        </span>
-        <button
-          type="button"
-          phx-click="restart_send"
-          class="ml-auto min-h-6 rounded bg-blue-700 px-2 py-0.5 text-white hover:bg-blue-600"
-        >
-          Re-send
-        </button>
-        <button
-          type="button"
-          phx-click="dismiss_restart"
-          class="min-h-6 rounded px-2 py-0.5 text-gray-400 hover:text-gray-200"
-        >
-          Dismiss
-        </button>
       </div>
 
       <div

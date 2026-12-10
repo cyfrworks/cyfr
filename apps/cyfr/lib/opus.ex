@@ -155,15 +155,6 @@ defmodule Opus do
     end
   end
 
-  @doc """
-  `run_root/4`, for a caller that still names a selector: the selector is
-  not read, since a run names no profile.
-  """
-  @spec run_root(Context.t(), term(), String.t(), map(), keyword()) ::
-          {:ok, map()} | {:error, term()}
-  def run_root(%Context{} = ctx, _selector, reference, input, opts),
-    do: run_root(ctx, reference, input, opts)
-
   defp run_root_now(ctx, reference, input, opts) do
     with {:ok, admitted, _execution_id} <- admit_root(ctx, reference, input, opts),
          do: Dispatch.dispatch(admitted)
@@ -287,19 +278,11 @@ defmodule Opus do
 
   @doc """
   The root authority a run of `reference` stands on
-  (`Opus.Admission.authority_for/4`): the selector is not read.
+  (`Opus.Admission.authority_for/3`).
   """
-  @spec authority_for(Context.t(), term(), String.t(), keyword()) ::
+  @spec authority_for(Context.t(), String.t(), keyword()) ::
           {:ok, Authority.t()} | {:error, term()}
-  defdelegate authority_for(ctx, selector, reference, opts \\ []), to: Admission
-
-  @doc """
-  What the grant `profile_id` of `source_ref` leaves against what the
-  source asks for now. See `Opus.Admission.held_diff/3`.
-  """
-  @spec held_diff(Context.t(), String.t(), String.t()) ::
-          {:ok, [Sanctum.Consent.ShapeDiff.entry()]} | {:error, term()}
-  defdelegate held_diff(ctx, profile_id, source_ref), to: Admission
+  defdelegate authority_for(ctx, reference, opts \\ []), to: Admission
 
   @doc """
   Subscribe the calling process to an execution's event stream. Pass the

@@ -381,7 +381,7 @@ defmodule Cyfr.Boundaries do
       from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
       into: "Sanctum",
       allow: ~w(
-        Sanctum Sanctum.Annotations Sanctum.Catalog Sanctum.Consent Sanctum.Context
+        Sanctum Sanctum.Annotations Sanctum.Catalog Sanctum.Context
         Sanctum.Decisions Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate
         Sanctum.Provisioning Sanctum.Proxy Sanctum.Questions Sanctum.Refusals
         Sanctum.RunningTasks Sanctum.SharedThreads Sanctum.Tenancy Sanctum.Vault
@@ -398,8 +398,6 @@ defmodule Cyfr.Boundaries do
           "decision of a schedule's fire Aqua runs. `Sanctum.ExecutionStanding` is the " <>
           "athanor standing a turn starts under (`Aqua.Loop`) and `Aqua.Tape`'s check " <>
           "over the stamp the turn stores, handed to the turn's writes. " <>
-          "`Sanctum.Consent` is the assistant's read of what a source declares, through " <>
-          "consent's own derivation (`Aqua.ConsentStatus`); the row below narrows it. " <>
           "`Sanctum.Questions` asks a manual turn's step and reads its decision " <>
           "(`Aqua.Loop`), and reads the entries a person's standing answers allow a " <>
           "launch (`Aqua.Hands`) and those a card would offer a brain's need " <>
@@ -432,19 +430,6 @@ defmodule Cyfr.Boundaries do
           "every boundary that lists it, so no declaration can say it."
     },
     %{
-      from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
-      into: "Sanctum.Consent",
-      depth: 3,
-      allow: ~w(Sanctum.Consent.ShapeDerivation),
-      reason:
-        "the assistant reports whether a consent still covers its source and grants " <>
-          "nothing: it reads what a source declares through " <>
-          "`Sanctum.Consent.ShapeDerivation` and what was consented from the authority " <>
-          "a turn would pin, and names nothing of the plane that writes a consent. " <>
-          "`Sanctum.Consent` is no boundary of its own, and `Sanctum`'s exports, which are " <>
-          "global, name more of it than this roster, so no declaration can say it."
-    },
-    %{
       from: ["apps/cyfr/lib/compendium/**/*.ex", "apps/cyfr/lib/compendium.ex"],
       into: "Sanctum",
       allow: ~w(
@@ -471,8 +456,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
           "credential its trial ran under (`consume_validation/3`, from " <>
           "`Compendium.Canvas`), and nothing else of the frame credentials: the shell " <>
-          "mints them. A frame's grant revision is read through `Sanctum.Consent`'s own " <>
-          "entries (`profiles/2`, `head_consent/2`). `Compendium` never names " <>
+          "mints them. `Sanctum.Consent` is the preview an app's request is shown on " <>
+          "(`request_preview/4`, from `Compendium.Desktop`) and the entry-facts port the " <>
+          "Compendium implements (`Sanctum.Consent.Entries`). `Compendium` never names " <>
           "`Sanctum.Tenancy`. " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
           "checks read, and " <>
@@ -536,7 +522,7 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.ApiKey` is the root admission's one question of the key a run is " <>
           "started with (`admit_tool/2`): a key narrowed to named tools starts no other " <>
           "root, a run's or a tincture route's. " <>
-          "`Sanctum.Provisioning` is the run gate's readiness question: `Opus.run_root/5` " <>
+          "`Sanctum.Provisioning` is the run gate's readiness question: `Opus.run_root/4` " <>
           "asks whether the athanor is filled before it admits a run, as a turn does, " <>
           "and the fill is asked for when it is not. The settings roster reads the " <>
           "mint rate's bounds there (`mint_per_hour_range/0`), the one definition its " <>
@@ -551,7 +537,7 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Network` is `Opus.Host.Egress`'s one resolution of a guest's " <>
           "outbound host, which it pins under the attempt's authority. " <>
           "`Sanctum.TinctureAccess` is that invocation's reread of the tincture it " <>
-          "roots at: its public-profile and private-access policy. " <>
+          "roots at: its private-access policy. " <>
           "`Sanctum.IdentityFreshness` is `Cyfr.RetentionScheduler`'s periodic sweep of " <>
           "the account heads a sign-in read for no one here (`sweep/1`), which names no " <>
           "store. " <>
@@ -566,8 +552,8 @@ defmodule Cyfr.Boundaries do
           "that decides on its own records: a schedule's fire and an in-chain child " <>
           "refused before the gate (`open/2,3`, `close/3`, `refused/3`). " <>
           "`Sanctum.Attach` is `Opus.Host.AttachedFetch`'s one resolution of the value " <>
-          "an attached request carries (`resolve/5`): the vault decides, and the control " <>
-          "plane attaches and performs. " <>
+          "an attached request carries (`check/4`, `attach/5`): the vault decides, and " <>
+          "the control plane attaches and performs. " <>
           "`Sanctum.Questions` is attention's refresh of the person's open questions " <>
           "(`waiting/1`, from `Cyfr.Providers.Attention`), as " <>
           "`Sanctum.Consent.waiting_confirmations/1` is of their confirmations. " <>
@@ -600,17 +586,14 @@ defmodule Cyfr.Boundaries do
           "unsealing any: a header's entry's destination covers the server's URL " <>
           "(`destination_matches?/3`) and a backend env's entry is disclosed " <>
           "(`disclosed?/2`). A program's definition is a fresh confirmation, decided " <>
-          "through `Sanctum.Consent.confirm_program_definition/2`, and its removal " <>
-          "names the grants that bind its row (`Sanctum.Mount.granted_to/3`). " <>
+          "through `Sanctum.Consent.confirm_program_definition/2`, and the reconciler " <>
+          "reads the homes no program row holds any more (`Sanctum.Mount.orphaned_homes/2`). " <>
           "An outbound call's row runs under its caller's grant, checked through " <>
           "Sanctum.ExecutionStanding as it is admitted and closed, and the MCP " <>
           "controller answers a `Sanctum.UnauthorizedError` raised in the request " <>
           "process as a JSON-RPC refusal. The HTTP adapters read the bearer token, " <>
           "the caller and the session, the tincture credentials and access policy, the " <>
-          "vault's OAuth grant and a webhook's row. `Sanctum.Consent` is the tincture " <>
-          "data routes' read of the grant revision a frame credential names " <>
-          "(`Sanctum.Consent.tincture_grant/2`), read as the shell reads it when it " <>
-          "mints. A device's hello and " <>
+          "vault's OAuth grant and a webhook's row. A device's hello and " <>
           "its admission are `Sanctum.DeviceUnlock`'s, and the device channel checks each " <>
           "certificate and proof through `Sanctum.DeviceCerts` and slides, and at its end " <>
           "retires, the sessions its unlocks reserved and holds its device's storage report " <>
@@ -643,8 +626,7 @@ defmodule Cyfr.Boundaries do
           "suspend, resume and revoke each frame credential through " <>
           "`Sanctum.TinctureAuth`, and a canvas's validation " <>
           "(`Prism.CanvasValidation`) mints its validation credential there " <>
-          "(`mint_validation_credential/5`); the grant revision a credential binds is " <>
-          "read through the Compendium (`Compendium.tincture_grant_revision/2`). " <>
+          "(`mint_validation_credential/5`). " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -693,8 +675,8 @@ defmodule Cyfr.Boundaries do
           "whether this client has a person behind it who can confirm, which hides a " <>
           "control and never decides: the operation a confirmation dispatches decides; " <>
           "and its read of the person's checklist after a declared restore " <>
-          "(`restore_checklist/1`), what it lists for them to re-enable, re-consent and " <>
-          "rotate; each re-enable it offers is an operation, decided there. " <>
+          "(`restore_checklist/1`), what it lists for them to re-enable and rotate; each " <>
+          "re-enable it offers is an operation, decided there. " <>
           "`Sanctum.DeviceUnlock` is a protected device's unlock page: the ticket its " <>
           "shell's channel was answered, spent once, at its own listener, for the " <>
           "session (`redeem/2`), which " <>
@@ -733,14 +715,11 @@ defmodule Cyfr.Boundaries do
       from: ["apps/cyfr/lib/compendium/**/*.ex", "apps/cyfr/lib/compendium.ex"],
       into: "Sanctum.Consent",
       depth: 3,
-      allow: ~w(Sanctum.Consent Sanctum.Consent.Entries Sanctum.Consent.ShapeDerivation),
+      allow: ~w(Sanctum.Consent Sanctum.Consent.Entries),
       reason:
-        "the consent WRITE plane stays behind Sanctum's own surface: the athanor " <>
-          "filler mints its baseline consents through `Sanctum.Provisioning`, never " <>
-          "`Sanctum.Consent.Bootstrap`. `Sanctum.Consent.Entries` is the " <>
-          "entry-facts port — naming a behaviour one implements is the opposite " <>
-          "of reaching into the write plane. `Sanctum.Consent` itself is the read " <>
-          "and revoke entries the setup plan and the removal cascade call. " <>
+        "the Compendium names two things of consent: `Sanctum.Consent.Entries`, the " <>
+          "entry-facts port it implements, and `Sanctum.Consent` itself, the preview an " <>
+          "app's request is shown on (`request_preview/4`). " <>
           "`Sanctum.Consent` is no boundary of its own, and `Sanctum`'s exports, which are " <>
           "global, name more of it than this roster, so no declaration can say it."
     },
@@ -797,9 +776,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the assistant runs what it runs through the execution domain's root facade " <>
           "alone: a turn's runs root there, each under its own grant, and are cancelled " <>
-          "and settled there, and a " <>
-          "model listing or a consent status derives an authority there, and a consent " <>
-          "status reads what a grant leaves out there (`Opus.held_diff/3`); nothing of " <>
+          "and settled there, and a turn reads the root authority a brain's run stands " <>
+          "on there (`Opus.authority_for/3`); nothing of " <>
           "admission, dispatch or the attempt's rows is the assistant's to name. " <>
           "Its packs implement the port a program session mounts them through " <>
           "(`Opus.Packs`). " <>
@@ -1988,17 +1966,10 @@ defmodule Cyfr.Boundaries do
       put_peer: 1,
       resolve: 1
     ],
-    # A tincture version's frame opens, and its data routes answer, under
-    # the grant held to that version by the decision a run is held to.
-    # An entry's setup plan reads whether each binding its grant carries
-    # is still live, as a run's attach reads its lifetime, without using it.
     # A person's attention stream lists their open confirmations by ref,
     # operation and opening alone. A frame's request is shown the person
     # on the preview the identity domain builds of exactly the call that
-    # runs once they approve it (`request_preview/4`). A run with no grant
-    # to stand on, and a setup plan, say why: never granted or revoked
-    # (`ungranted/2`), and a setup plan reads ready only where the head
-    # stands for the release a run would start (`head_stands/4`).
+    # runs once they approve it (`request_preview/4`).
     # Every other confirmed operation is decided inside the Sanctum module
     # that owns its data (vault, shares, api keys, pairing),
     # while a program row is written by Emissary's provider through Arca,
@@ -2016,26 +1987,16 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Consent" => [
       authorize_interactive: 1,
       authorize_interactive_in_chain: 1,
-      binding_live: 4,
       confirm_disk_removal: 2,
       confirm_program_definition: 2,
-      head_consent: 2,
-      head_stands: 4,
-      profiles: 2,
       request_preview: 4,
-      row_binding: 3,
-      tincture_grant: 2,
-      ungranted: 2,
       waiting_confirmations: 1,
       withdraw: 1
     ],
     "Sanctum.Consent.Entries" => [install!: 1],
-    # Admission reads the loader's own-head damage through its one
-    # definition, the family and the refusal each member answers, and
-    # raises a dynamic child's integrity alarm through the root's.
+    # Admission raises a run's integrity alarm, for a release that does
+    # not re-derive from its row, through the loader's one definition.
     "Sanctum.Consent.Loader" => [integrity_alarm: 2],
-    "Sanctum.Consent.ShapeDerivation" => [live_digest: 2, manifest_blocks: 2],
-    "Sanctum.Consent.ShapeDiff" => [compute: 3],
     "Sanctum.Context" => [
       actor: 1,
       athanor!: 1,
@@ -2256,8 +2217,7 @@ defmodule Cyfr.Boundaries do
       secret: 3,
       token: 3,
       unseal_disclosed: 3,
-      unseal_for: 4,
-      usable: 4
+      unseal_for: 4
     ],
     "Sanctum.VirtualTools" => [
       action: 2,
@@ -2340,10 +2300,9 @@ defmodule Cyfr.Boundaries do
     tincture_handler_auth: %{
       admits: :credential,
       why:
-        "resolved in the tincture controllers: a public tincture's address admits " <>
-          "anyone to its files, and the SDK a canvas page loads (`/_c/v1/sdk/`) " <>
-          "anyone to it; a private tincture version's files (`/_s/`) and a " <>
-          "canvas's page (`/_c/v1/`) admit the asset credential in their path, " <>
+        "resolved in the tincture controllers: the SDK a canvas page loads " <>
+          "(`/_c/v1/sdk/`) admits anyone to it; a private tincture version's files " <>
+          "(`/_s/`) and a canvas's page (`/_c/v1/`) admit the asset credential in their path, " <>
           "verified on every request (`Sanctum.TinctureAuth.verify_asset_credential/2`), " <>
           "and a thread's playground page (`/_p/v1/`) its playground credential " <>
           "(`Sanctum.TinctureAuth.verify_playground_credential/3`), " <>
@@ -2360,10 +2319,9 @@ defmodule Cyfr.Boundaries do
         "the tincture data routes: a frame's per-open credential as a bearer, established " <>
           "at every request in the request's CYFR " <>
           "(`Sanctum.Caller.establish(instance, {:frame_credential, bearer}, …)`) " <>
-          "and held to the tincture version and grant it names, or a public tincture's " <>
-          "page naming a tincture whose public profile admits it. A canvas reads on its " <>
+          "and held to the tincture version it names. A canvas reads on its " <>
           "own open's path alone (`/_f/v1/o/<frame>/socket`), whose frame id the bearer " <>
-          "must name before anything else of it is read, and takes no public page there. " <>
+          "must name before anything else of it is read. " <>
           "No session cookie and " <>
           "no CSRF token: the bearer is the only credential, and the `null` origin of a " <>
           "sandboxed frame is answered on these routes alone"

@@ -3,14 +3,12 @@
 
 defmodule CyfrWeb.Plugs.TinctureRateLimit do
   @moduledoc """
-  Transport-level rate limiting for the public tincture surface.
+  Transport-level rate limiting for the tincture surface.
 
-  Keys buckets per (CYFR, bucket, client IP, athanor, publisher,
-  tincture_name) so one hot dashboard can't starve another, one hostile IP
-  can't exhaust a shared budget, and two athanors hosting the same
-  publisher/name never share a counter, nor two CYFRs that hold the same
-  athanor id. The IP comes from `Sanctum.ClientIp.resolve/1`,
-  honoring the same X-Forwarded-For trust boundary as the other limiters.
+  Keys buckets per (CYFR, bucket, client IP) so one hostile IP can't
+  exhaust a shared budget, and two CYFRs never share a counter. The IP
+  comes from `Sanctum.ClientIp.resolve/1`, honoring the same
+  X-Forwarded-For trust boundary as the other limiters.
   Configured per pipeline via `init/1` opts:
 
       plug CyfrWeb.Plugs.TinctureRateLimit,
@@ -22,10 +20,9 @@ defmodule CyfrWeb.Plugs.TinctureRateLimit do
   credential instead: the credential is the whole of what such a request
   presents, so one person's version window is one budget whatever address
   it is fetched from. The key holds the credential's SHA-256, never the
-  credential. Routes without the tincture route's params (the tincture
-  data routes, `/_f/v1/*`) key as `{"unknown", "unknown", "unknown"}`, making
-  their limit effectively per-IP — a transport back-stop under the
-  per-frame limits the data routes hold themselves.
+  credential. The tincture data routes (`/_f/v1/*`) key per address — a
+  transport back-stop under the per-frame limits the data routes hold
+  themselves.
 
   `:errors` names the `CyfrWeb.ErrorRenderer` a refusal is rendered with
   (`CyfrWeb.ApiError` unless the pipeline speaks another wire).
@@ -85,21 +82,11 @@ defmodule CyfrWeb.Plugs.TinctureRateLimit do
 
   # Within the request's CYFR, whose id leads every key (`call/2`): a
   # served private file is its asset credential's; everything else is
-  # its address's, per tincture where the route names one.
+  # its address's.
   defp key(%Plug.Conn{path_info: [@asset_prefix, credential | _]}, bucket)
        when is_binary(credential) do
     {:rate_limit, bucket, :asset_credential, :crypto.hash(:sha256, credential)}
   end
 
-  defp key(conn, bucket) do
-    ip = Sanctum.ClientIp.resolve(conn)
-
-    case conn.path_params do
-      %{"athanor" => athanor, "publisher" => publisher, "tincture_name" => name} ->
-        {:rate_limit, bucket, ip, athanor, publisher, name}
-
-      _ ->
-        {:rate_limit, bucket, ip, "unknown", "unknown", "unknown"}
-    end
-  end
+  defp key(conn, bucket), do: {:rate_limit, bucket, Sanctum.ClientIp.resolve(conn)}
 end

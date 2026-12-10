@@ -398,21 +398,16 @@ defmodule Aqua.Crew do
   defp ready_brain?(status), do: match?({:ready, _}, status)
 
   @typedoc """
-  Why a crew member cannot take a job, all of it its brain's, since a
-  member holds no consent of its own: no brain named, its reagent not
-  installed, no key bound, only the person's grant of the brain to give,
-  no model chosen on a key,
-  the brain's own grant damaged, for a brain that is a program its row
-  gone, disabled or not a program a brain runs in, or the reads that
-  would tell unavailable.
+  Why a crew member cannot take a job, all of it its brain's: no brain
+  named, its reagent not installed, no key bound, no model chosen on a
+  key, for a brain that is a program its row gone, disabled or not a
+  program a brain runs in, or the reads that would tell unavailable.
   """
   @type unready ::
           :no_brain
           | :not_installed
           | :no_key
-          | :no_grant
           | :no_model
-          | :consent_damaged
           | :program_missing
           | :program_disabled
           | :program_unfit
@@ -472,9 +467,7 @@ defmodule Aqua.Crew do
   def unready(nil), do: :no_brain
   def unready({:missing, _}), do: :not_installed
   def unready({:needs_key, _}), do: :no_key
-  def unready({:needs_grant, _}), do: :no_grant
   def unready({:needs_model, _}), do: :no_model
-  def unready({:consent_damaged, _}), do: :consent_damaged
   def unready({:program_missing, _}), do: :program_missing
   def unready({:program_disabled, _}), do: :program_disabled
   def unready({:program_unfit, _}), do: :program_unfit

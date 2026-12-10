@@ -14,8 +14,8 @@ defmodule Cyfr.Test.StepBench do
   provider's. Each
   step is one turn run by `Aqua.Loop` on a thread of its own: the loop
   takes the turn's slot, records and dispatches the chat step, and runs
-  the stub as a run of its own under the brain's grant
-  (`Opus.run_root/5`) — admission with its hold and step barriers, the
+  the stub as a run of its own on its manifest
+  (`Opus.run_root/4`) — admission with its hold and step barriers, the
   slot, the WASM runtime, the emit path and the terminal write.
 
   Before its first delta every chat step makes one request: a `GET` the

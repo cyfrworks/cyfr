@@ -128,9 +128,8 @@ defmodule Aqua.Runner do
   ## Broadcasts — `Cyfr.Bus.ThreadEvent` on `Cyfr.Bus.thread/2`
 
   The rows from the tape (`:message`, `:turn_finished`), and from here
-  `:turn_starting`, `:turn_started`, `:turn_paused`, `:queued` and
-  `:restart_prompt`; the loop
-  announces `:usage`, `:tool_activity`, `:intents`, `:consent_required`,
+  `:turn_starting`, `:turn_started`, `:turn_paused` and `:queued`; the
+  loop announces `:usage`, `:tool_activity`, `:intents`,
   the running loop's `:turn_fence`, a chat step's streamed text as
   `:delta` and its withdrawal as `:delta_abandoned` (`Aqua.Loop.Stream`),
   which the runner keeps for the running turn's current fence until each
@@ -663,11 +662,6 @@ defmodule Aqua.Runner do
   defp descendants_settled(instance, cancelled),
     do: Opus.descendants_settled(instance, Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
 
-  @doc "A consent granted mid-turn applies to future roots: the turn is cut and the sender asked to re-send."
-  @spec restart_for_consent(Context.t(), String.t(), map()) :: :ok | {:error, term()}
-  def restart_for_consent(%Context{} = ctx, thread_id, result) when is_map(result),
-    do: call(ctx, thread_id, {:restart_for_consent, ctx, result})
-
   @doc """
   Start a runner for every thread holding an open turn that moves without
   its sender's line, for `instance`'s opening, while it is the one that
@@ -896,36 +890,6 @@ defmodule Aqua.Runner do
 
       {:error, reason, state} ->
         {:stop, :normal, {:error, reason}, retire_runtime(state)}
-    end
-  end
-
-  defp handle_owned_call({:restart_for_consent, ctx, _result}, _from, state) do
-    case Admission.standing(ctx, state.athanor_id) do
-      :ok ->
-        # The cut turn's own line is offered to the person who granted only
-        # as the pane offers any stored line again (`Aqua.Tape.again_text/2`).
-        prompt =
-          with %{turn_id: turn_id} <- state.live || state.paused,
-               {:ok, turn} <- Tape.turn(state.ctx, turn_id),
-               {:ok, row} <- Tape.message(state.ctx, turn.message_id) do
-            Tape.again_text(row, ctx.user_id)
-          else
-            _ -> nil
-          end
-
-        case cancel_work(state, "restart required", :person) do
-          {:ok, state} ->
-            if prompt,
-              do: broadcast(state, :restart_prompt, %{text: prompt, user_id: ctx.user_id})
-
-            {:reply, :ok, state}
-
-          {:error, reason, state} ->
-            {:stop, :normal, {:error, reason}, retire_runtime(state)}
-        end
-
-      refusal ->
-        {:reply, refusal, state}
     end
   end
 

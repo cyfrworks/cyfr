@@ -186,11 +186,10 @@ defmodule PrismWeb.SystemLayer do
   the person's restore checklist (`Sanctum.Pairing.restore_checklist/1`)
   once per page and draws it while it lists anything
   (`PrismWeb.SystemLayer.RestoreChecklist`): the API keys and webhooks
-  the restore suspended, the profiles to consent to again and the
-  entries to rotate. A layer that does not listen draws none, since it
-  hears no record's confirmation. A re-enable (`restore_reenable`) names
-  one of the two operations and an item the checklist lists for the
-  page's athanor, and is dispatched as
+  the restore suspended and the entries to rotate. A layer that does not
+  listen draws none, since it hears no record's confirmation. A
+  re-enable (`restore_reenable`) names one of the two operations and an
+  item the checklist lists for the page's athanor, and is dispatched as
   the layer's own sensitive change: its `confirmation_required` opens
   that record's confirmation prompt, marked as this client's, which
   reports nothing to the page. Once the record reads confirmed the layer
@@ -2452,7 +2451,7 @@ defmodule PrismWeb.SystemLayer do
 
   # Each athanor the checklist's items sit in, and the page's own, by its
   # route and the name the person knows it by: where an item is
-  # re-enabled, consented to again or rotated.
+  # re-enabled or rotated.
   defp restore_places(checklist, %Context{} = context) do
     ids = Enum.uniq([context.athanor_id | RestoreChecklist.athanor_ids(checklist)])
 

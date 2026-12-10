@@ -63,11 +63,10 @@ defmodule Aqua.Loop do
 
   ## A schedule of a reagent
 
-  A turn cannot bind a profile to a timer: the binding is the person's
-  consent, which nothing on the guest plane gives. So a turn's own
-  `schedule.create` of a reagent is answered here, never dispatched: the
-  Schedules page's New Schedule form, filled in with what the call asked
-  (`PrismWeb.SchedulesLive`'s `?new`), is offered to the turn's sender as
+  A turn's own `schedule.create` of a reagent is answered here, never
+  dispatched: the Schedules page's New Schedule form, filled in with what
+  the call asked (`PrismWeb.SchedulesLive`'s `?new`), is offered to the
+  turn's sender as
   a `navigate` intent: the link every `ui.navigate` makes under their
   chat. It is marked `open`, which their screen follows at once, only in a
   turn that may move the screen as `ui.thread.show` may: Aqua's own,
@@ -139,9 +138,9 @@ defmodule Aqua.Loop do
   # A turn's schedule of a reagent: what the Schedules form holds, and the
   # answer once it is offered (`schedule_form/2`).
   @aqua_line Arca.CronSchedule.aqua_line()
-  @schedule_form_args ~w(name cron_expression reference profile_id input missed_runs catch_up_limit)
+  @schedule_form_args ~w(name cron_expression reference input missed_runs catch_up_limit)
   @schedule_form_holds "The person's Schedules form holds name, cron_expression, reference, " <>
-                         "profile_id, input {\"function\": name, \"args\": {…}}, and missed_runs " <>
+                         "input {\"function\": name, \"args\": {…}}, and missed_runs " <>
                          "(skip, or catch_up with a whole catch_up_limit)"
   @schedule_form_once "A reagent's schedule made through the person's Schedules form recurs by " <>
                         "cron_expression: a run at one time (at) is not on the form"
@@ -1857,7 +1856,6 @@ defmodule Aqua.Loop do
       {"name", args["name"]},
       {"cron_expression", args["cron_expression"]},
       {"reference", args["reference"]},
-      {"profile_id", args["profile_id"]},
       {"function", input["function"]},
       {"args", input["args"] && Jason.encode!(input["args"])},
       {"missed_runs", args["missed_runs"]},
