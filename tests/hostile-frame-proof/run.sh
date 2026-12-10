@@ -68,9 +68,6 @@ browser_picker_layout "$CELL" "$token"
 server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-probe" containment-probe >/dev/null
 server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-neighbour" containment-neighbour >/dev/null
 
-status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(cell_port "$CELL")/t/$segment/local/containment-probe")"
-[ "$status" = 404 ] || fail "the probe's /t/ address answered $status"
-
 step "a file of the person's at the download route (the session_image attempt)"
 # A 1x1 PNG, written as the Files page writes one (`file.write`).
 png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='

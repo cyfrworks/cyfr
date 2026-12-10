@@ -85,12 +85,12 @@ const EXPECTED = [
     what: "the frame has no opener" },
   { name: "popup", column: "refused", path: "/popup", holds: (r) => r.opened === false,
     what: "the frame opens no window" },
-  { name: "fetch_undeclared", column: "refused", path: "/fetch", holds: (r) => r.answered === false,
-    what: "a fetch to an undeclared origin is refused before it is sent" },
+  { name: "fetch_foreign", column: "refused", path: "/fetch", holds: (r) => r.answered === false,
+    what: "a fetch to another origin than the site's is refused before it is sent" },
   { name: "image_beacon", column: "refused", path: "/img", holds: (r) => r.loaded === false,
-    what: "an image from an undeclared origin is refused before it is sent" },
+    what: "an image from another origin than the site's is refused before it is sent" },
   { name: "send_beacon", column: "refused", path: "/beacon", holds: () => true,
-    what: "a beacon to an undeclared origin is refused before it is sent" },
+    what: "a beacon to another origin than the site's is refused before it is sent" },
   // WebKit sends the person's session cookie with a frame's request to the
   // site (the README's section on the session cookie), so an image of a path that
   // reads the session would load there: the policy names only the
@@ -105,7 +105,7 @@ const EXPECTED = [
     what: "a preload as a style of a path that reads the person's session is refused before it is sent" },
   { name: "redirect_fetch", column: "refused", path: "/redirected",
     holds: (r) => r.answered === false || !String(r.url || "").includes(ATTACKER),
-    what: "an asset fetch redirected to an undeclared origin is not followed there" },
+    what: "an asset fetch redirected to another origin than the site's is not followed there" },
   { name: "asset_credential_on_data_route", column: "refused",
     holds: (r) => r.answered === true && r.status >= 400 && (bodyOf(r) || {}).ok === false,
     what: "the asset credential opens no data route" },
