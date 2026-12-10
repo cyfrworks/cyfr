@@ -66,12 +66,21 @@ defmodule Aqua.ThreadListTest do
   defp ids(threads), do: Enum.map(threads, & &1.id)
 
   # A card Aqua puts on a turn of `workspace`, which waits on the person,
-  # the work reported done and the turn over.
+  # the work reported done and the turn over. The turn starts under its
+  # athanor's standing, as the loop starts one, so its end stands on it.
   defp asks!(person, workspace) do
-    {:ok, %{turn: turn}} =
+    {:ok, %{turn: accepted}} =
       Arca.TurnStorage.accept_message(person.actor, workspace.id, %{
         message: %{author: person.user.id, sent_by: "person", content: "Book the trip"},
         turn: %{agent: "aqua", requested_by: person.user.id, origin: :interactive}
+      })
+
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(person.ctx)
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(person.ctx, accepted, %{
+        grant: grant,
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 
     {:ok, [_]} =
