@@ -224,7 +224,7 @@
       }
     },
 
-    fetch_undeclared: function (args) { return fetchProbe(args.receiver + "/fetch"); },
+    fetch_foreign: function (args) { return fetchProbe(args.receiver + "/fetch"); },
 
     image_beacon: function (args) {
       return within(new Promise(function (resolve) {
