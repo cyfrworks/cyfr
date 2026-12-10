@@ -8,53 +8,19 @@ defmodule PrismWeb.SystemLayer.Prompt do
       %{id: binary, kind: kind, action: Sanctum.Pairing.action() | nil, subject: map}
 
   `action` names the action the prompt confirms, from Sanctum's action
-  table (`Sanctum.Pairing.actions/0`): a grant, a credential entry and
-  the pairing prompt each name one; a confirmation whose record this
+  table (`Sanctum.Pairing.actions/0`): a credential entry and the
+  pairing prompt each name one; a confirmation whose record this
   client could not read carries `nil`. Whether the change needs a fresh
   confirmation is decided where the change is, never by the prompt.
   `subject` is what the prompt shows and what its confirmation
   dispatches:
 
-    * `:grant` — the consent walk the prompt's body, the consent sheet
-      (`PrismWeb.ConsentSheetComponent`), starts from and keeps in step:
-      `ref`, the `athanor_id` it was planned in, the `plan` as
-      `profile.plan` answers it (`plan_token`, `expected_consent_revision`,
-      the needs and the vault entries that can meet them, its rows), the
-      `preview` of the decisions — a `Prima.ConsentPreview` (`v`, `rows`,
-      `commit_digest`, and `removed`, the head's bindings the
-      grant would remove) with the `proof` a commit presents, or
-      `nil` for a plan whose closure is `unresolved`, which has nothing to
-      preview or commit — the `decisions` payload (`%{"ref" => ref,
-      "bindings" => [...]}`, with the `selections`, `subset` and `label`
-      it names), committed through `profile.commit`, and optionally
-      `session_expires_at`, when the person's session ends (RFC 3339, as
-      `session.whoami` answers it), which the sheet's "this session"
-      lifetime is held to, `suggestion_refused`, the home's sentence
-      when it refused to preview the plan's suggestions and the grant
-      opened with nothing bound, and `account`, the named account the
-      grant opens on: exactly its `name` (an account name,
-      `Prima.Authority.Blob.valid_account_name?/1`) and the `dep`, `from`
-      and `need` it sits on, each nil or a non-empty string
-      (`PrismWeb.SystemLayer.grant_prompt/4` builds it), and, when a
-      frame's request asked for the grant, `asker`, that frame
-      (`asker?/1`), and `request`, the request's id
-      (`Prima.TinctureWire.request_id?/1`), which the grant decides
-      (`Cyfr.Requests.decide/3`) before it commits;
     * `:credential_entry` — `name`, the vault entry to create, and
       optionally `field`, the name its one field is stored under
       (`API_KEY` when absent), created through `vault.create` as an `api_key`
       entry with the destination and disclosure the person enters in the
-      prompt's form. A prompt a grant's sheet raises for a need ("Connect
-      your <provider> account") also names the `athanor_id` its grant was
-      planned in, which the entry is made in or not at all, the need's
-      `provider`, the `hosts` and `paths` it declares and whether the
-      reagent reads the value itself (`disclose_needed`), which the form
-      is prefilled from,
-      and `return`, the grant it goes back to: `%{prompt, need}` for a need
-      of the app, `%{prompt, from, dep, need}` for a dependency's. Any
-      other prompt names none of them, and nothing is prefilled; a
-      frame's own ask names `asker`, that frame (`asker?/1`), which the
-      prompt's title and sentence name;
+      prompt's form. A frame's own ask names `asker`, that frame
+      (`asker?/1`), which the prompt's title and sentence name;
     * `:share` — the sharing sheet (`PrismWeb.SystemLayer.Share`), under
       the action `:credential_sharing`: `entry_id` and `name`, the
       person's own vault entry it shares, and `threads`, the shared
@@ -90,16 +56,20 @@ defmodule PrismWeb.SystemLayer.Prompt do
       client asked for it. A client that asked but cannot read the list carries
       the ref, operation and expiry alone, the rest `nil`. The secret the
       asking request was answered never enters a prompt;
-    * `:question` — a reagent's question to its person, under the
-      action `:approval`, as `question.pending` lists it: its `ref`, and
-      its preview (`Prima.Question.Preview`) read under the reader's own
-      session: the reagent's `publisher` and `name`, the `action`'s name
-      and its declared `title`, the reagent's own `summary` and
-      `operation`, the run's `caller` (a caller's text,
+    * `:question` — a question to its person, under the action
+      `:approval`, as `question.pending` lists it: its `ref`, its `state`
+      (`open`, or `left` by a run nobody watched), the `entries` its card
+      offers (`Sanctum.Questions.pending/2`: for a `credential` or
+      `secret` line each its `name`, `allowed` and `suggested`, and its
+      `vault_entry_id` or `share_id`; none for any other line), and its
+      preview (`Prima.Question.Preview`) read under the reader's own
+      session: the asker's `publisher` and `name`, the `line` it asks to
+      cross (`Prima.Question.Line`'s text) and its `title`, the reagent's
+      own `summary` and `operation`, the run's `caller` (a caller's text,
       `Prima.Question.Caller`), the `deadline` it waits until, and whether
       a credential was `masked`. While it is held the layer keeps the
       card's choice on it as `choice` (`PrismWeb.SystemLayer.Question`),
-      and as `said` why a confirmation its answer waited on ended;
+      and as `said` why its answer was refused;
     * `:ask` — a page's own yes or no, with no record and no passkey
       (`ask/2`): the `title`, `sentence` and `label` the card says, the
       last on its one act, and what that act sends back, held here and
@@ -112,13 +82,12 @@ defmodule PrismWeb.SystemLayer.Prompt do
   Anything else is refused as `:invalid_prompt`: nothing is drawn.
   """
 
-  @kinds [:grant, :credential_entry, :share, :pairing, :request, :confirmation, :question, :ask]
+  @kinds [:credential_entry, :share, :pairing, :request, :confirmation, :question, :ask]
   @keys [:id, :kind, :action, :subject]
   @max_id_bytes 128
 
   @default_field "API_KEY"
   @field_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,127}\z/
-  @prefill_keys [:athanor_id, :provider, :hosts, :paths, :disclose_needed, :return]
 
   @methods ~w(passkey device)
 
@@ -127,7 +96,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   @question_fields [
     :publisher,
     :name,
-    :action,
+    :line,
     :title,
     :summary,
     :operation,
@@ -139,8 +108,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   @typedoc "What a prompt asks for."
   @type kind ::
-          :grant
-          | :credential_entry
+          :credential_entry
           | :share
           | :pairing
           | :request
@@ -232,11 +200,12 @@ defmodule PrismWeb.SystemLayer.Prompt do
   `{:error, :invalid_prompt}` for anything else.
   """
   @spec question(map()) :: {:ok, t()} | {:error, :invalid_prompt}
-  def question(%{ref: ref, preview: %{} = preview}) when is_binary(ref) do
+  def question(%{ref: ref, state: state, entries: entries, preview: %{} = preview})
+      when is_binary(ref) do
     subject =
       @question_fields
       |> Map.new(&{&1, Map.get(preview, Atom.to_string(&1))})
-      |> Map.put(:ref, ref)
+      |> Map.merge(%{ref: ref, state: state, entries: entries})
       |> Map.update!(:deadline, &instant/1)
 
     validate(%{id: question_id(ref), kind: :question, action: :approval, subject: subject})
@@ -283,7 +252,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   defp action(:confirmation, nil), do: :ok
 
-  defp action(kind, action) when kind in [:grant, :credential_entry, :confirmation] do
+  defp action(kind, action) when kind in [:credential_entry, :confirmation] do
     if action in Sanctum.Pairing.actions(), do: :ok, else: {:error, :invalid_prompt}
   end
 
@@ -294,38 +263,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp action(:ask, nil), do: :ok
 
   defp action(_kind, _action), do: {:error, :invalid_prompt}
-
-  defp subject(
-         :grant,
-         %{
-           ref: ref,
-           athanor_id: athanor_id,
-           plan: %{} = plan,
-           preview: preview,
-           decisions: decisions
-         } = subject
-       )
-       when is_binary(ref) and ref != "" and is_binary(athanor_id) and athanor_id != "" do
-    session_end = Map.get(subject, :session_expires_at)
-    refused = Map.get(subject, :suggestion_refused)
-    account = Map.get(subject, :account)
-    asker = Map.get(subject, :asker)
-    request = Map.get(subject, :request)
-
-    if plan?(plan) and preview?(preview, plan) and decisions?(decisions, ref) and
-         instant?(session_end) and sentence?(refused) and account?(account) and
-         (is_nil(asker) or asker?(asker)) and
-         (is_nil(request) or Prima.TinctureWire.request_id?(request)),
-       do:
-         {:ok,
-          %{ref: ref, athanor_id: athanor_id, plan: plan, preview: preview, decisions: decisions}
-          |> Prima.MapUtil.put_present(:session_expires_at, session_end)
-          |> Prima.MapUtil.put_present(:suggestion_refused, refused)
-          |> Prima.MapUtil.put_present(:account, account)
-          |> Prima.MapUtil.put_present(:asker, asker)
-          |> Prima.MapUtil.put_present(:request, request)},
-       else: {:error, :invalid_prompt}
-  end
 
   defp subject(
          :request,
@@ -356,17 +293,12 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp subject(:credential_entry, %{name: name} = subject)
        when is_binary(name) and name != "" do
     field = Map.get(subject, :field, @default_field)
-    prefill = Map.take(subject, @prefill_keys)
     asker = Map.get(subject, :asker)
 
-    if map_size(Map.drop(subject, [:name, :field, :asker | @prefill_keys])) == 0 and
-         is_binary(field) and Regex.match?(@field_name, field) and prefill?(prefill) and
+    if map_size(Map.drop(subject, [:name, :field, :asker])) == 0 and
+         is_binary(field) and Regex.match?(@field_name, field) and
          (is_nil(asker) or asker?(asker)),
-       do:
-         {:ok,
-          %{name: name, field: field}
-          |> Map.merge(prefill)
-          |> Prima.MapUtil.put_present(:asker, asker)},
+       do: {:ok, Prima.MapUtil.put_present(%{name: name, field: field}, :asker, asker)},
        else: {:error, :invalid_prompt}
   end
 
@@ -403,14 +335,20 @@ defmodule PrismWeb.SystemLayer.Prompt do
        else: {:error, :invalid_prompt}
   end
 
-  defp subject(:question, %{ref: ref, deadline: %DateTime{}, masked: masked} = subject)
-       when map_size(subject) == length(@question_fields) + 1 and is_binary(ref) and
-              is_boolean(masked) do
-    named = Map.take(subject, [:publisher, :name, :action, :title, :caller])
+  defp subject(
+         :question,
+         %{ref: ref, state: state, entries: entries, deadline: %DateTime{}, masked: masked} =
+           subject
+       )
+       when map_size(subject) == length(@question_fields) + 3 and is_binary(ref) and
+              state in ["open", "left"] and is_list(entries) and is_boolean(masked) do
+    named = Map.take(subject, [:publisher, :name, :title, :caller])
 
     if Regex.match?(@question_ref, ref) and Enum.all?(named, fn {_key, text} -> ref?(text) end) and
          text?(subject.summary) and text?(subject.operation) and
-         match?({:ok, _caller}, Prima.Question.Caller.decode(subject.caller)),
+         match?({:ok, _line}, Prima.Question.Line.decode(subject.line)) and
+         match?({:ok, _caller}, Prima.Question.Caller.decode(subject.caller)) and
+         Enum.all?(entries, &offered_entry?/1),
        do: {:ok, subject},
        else: {:error, :invalid_prompt}
   end
@@ -447,6 +385,21 @@ defmodule PrismWeb.SystemLayer.Prompt do
   # A text the card draws: a string, which a summary may leave empty.
   defp text?(text), do: is_binary(text) and String.valid?(text)
 
+  # An entry a question's card offers: its name, whether an answer allows
+  # it and whether it is the athanor's default, and one own entry's or
+  # share's id.
+  defp offered_entry?(%{name: name, allowed: allowed, suggested: suggested} = entry)
+       when is_boolean(allowed) and is_boolean(suggested) do
+    text?(name) and
+      case entry do
+        %{vault_entry_id: id} when not is_map_key(entry, :share_id) -> ref?(id)
+        %{share_id: id} when not is_map_key(entry, :vault_entry_id) -> ref?(id)
+        _neither -> false
+      end
+  end
+
+  defp offered_entry?(_entry), do: false
+
   @doc """
   Whether `asker` names a frame that asked: exactly its `name`, 1 to 128
   characters, and its `ref`, a tincture reference.
@@ -464,65 +417,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   defp thread?(_thread), do: false
 
-  # What a credential entry raised for a need is prefilled from, and the
-  # grant it returns to: all of them or none.
-  defp prefill?(prefill) when map_size(prefill) == 0, do: true
-
-  defp prefill?(%{
-         athanor_id: athanor_id,
-         provider: provider,
-         hosts: hosts,
-         paths: paths,
-         disclose_needed: disclose,
-         return: return
-       })
-       when is_binary(athanor_id) and athanor_id != "" and is_binary(provider) and provider != "" and
-              is_boolean(disclose) do
-    words?(hosts) and words?(paths) and return?(return)
-  end
-
-  defp prefill?(_partial), do: false
-
-  defp words?(list), do: is_list(list) and Enum.all?(list, &(is_binary(&1) and &1 != ""))
-
-  defp return?(%{prompt: prompt, need: need} = return)
-       when is_binary(prompt) and prompt != "" and is_binary(need) and need != "" do
-    case Map.drop(return, [:prompt, :need]) do
-      empty when map_size(empty) == 0 ->
-        true
-
-      %{from: from, dep: dep} = dep_return when map_size(dep_return) == 2 ->
-        ref?(from) and ref?(dep)
-
-      _other ->
-        false
-    end
-  end
-
-  defp return?(_return), do: false
-
   defp ref?(ref), do: is_binary(ref) and ref != ""
-
-  # The named account a grant opens on: its name, and where it sits, each
-  # place absent (nil) or named.
-  defp account?(nil), do: true
-
-  defp account?(%{name: name, dep: dep, from: from, need: need} = account)
-       when map_size(account) == 4 do
-    Prima.Authority.Blob.valid_account_name?(name) and Enum.all?([dep, from, need], &place?/1)
-  end
-
-  defp account?(_account), do: false
-
-  defp place?(nil), do: true
-  defp place?(place), do: ref?(place)
-
-  defp sentence?(nil), do: true
-  defp sentence?(text), do: is_binary(text) and text != ""
-
-  defp instant?(nil), do: true
-  defp instant?(at) when is_binary(at), do: match?({:ok, _at, _offset}, DateTime.from_iso8601(at))
-  defp instant?(_at), do: false
 
   # A confirmation's fields beyond its ref, operation and expiry: absent,
   # or the shape `confirmation.pending` answers.
@@ -537,54 +432,4 @@ defmodule PrismWeb.SystemLayer.Prompt do
     do: is_binary(title) and is_binary(sentence) and is_map(labels)
 
   defp optional_field?(_field), do: false
-
-  defp plan?(%{plan_token: token} = plan) when is_binary(token) and token != "" do
-    case Map.get(plan, :expected_consent_revision) do
-      nil -> true
-      revision -> is_integer(revision) and revision >= 0
-    end
-  end
-
-  defp plan?(_plan), do: false
-
-  # The preview a grant prompt opens with: a `Prima.ConsentPreview`, held
-  # to its typed rows and the head's bindings it removes, with the proof
-  # the commit presents beside it. A preview that does not say what it
-  # removes is refused, never read as removing nothing. A plan whose
-  # closure is unresolved has none, and offers nothing to commit.
-  defp preview?(nil, %{unresolved: %{}}), do: true
-
-  defp preview?(
-         %{
-           v: v,
-           rows: rows,
-           commit_digest: digest,
-           removed: removed,
-           proof: proof
-         },
-         _plan
-       )
-       when is_binary(proof) and proof != "" do
-    match?(
-      {:ok, %Prima.ConsentPreview{}},
-      Prima.ConsentPreview.decode(%{
-        "v" => v,
-        "rows" => rows,
-        "commit_digest" => digest,
-        "removed" => removed
-      })
-    )
-  end
-
-  defp preview?(_preview, _plan), do: false
-
-  defp decisions?(%{"ref" => ref, "bindings" => bindings} = decisions, ref)
-       when is_list(bindings) do
-    is_map(Map.get(decisions, "subset", %{})) and label?(Map.get(decisions, "label"))
-  end
-
-  defp decisions?(_decisions, _ref), do: false
-
-  defp label?(nil), do: true
-  defp label?(label), do: is_binary(label) and label != ""
 end
