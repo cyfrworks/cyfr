@@ -67,14 +67,11 @@ defmodule Prism.CanvasValidation do
     * `{:show_working, {:else_refuse, refusal}}` — the same, with the
       canvas's refusal, as a refused frame shows it, in place of the
       fallback;
-    * `:ask_grant` — the grant prompt for the canvas's tincture, and a
-      new validation once it is confirmed;
     * `{:refuse, refusal}` — nothing more: the canvas shows its refusal,
       never the fallback, since the version did not fail.
   """
   @type next ::
           {:show_working, :else_fallback | {:else_refuse, Frames.refusal()}}
-          | :ask_grant
           | {:refuse, Frames.refusal()}
 
   @typedoc "The shell's tool call: a `tool/action` name and its arguments, under its context."
@@ -204,8 +201,8 @@ defmodule Prism.CanvasValidation do
   again and open the working version, unless a newer version written
   meanwhile needs validating, which the shell validates in its turn, once
   per version and never the one just tried; any of them falls back
-  (`not_validated`) without a working version. `consent_required` asks
-  for the grant. `not_owner` is the canvas's refusal and nothing more.
+  (`not_validated`) without a working version. `not_owner` is the
+  canvas's refusal and nothing more.
   Anything else is the same, with the canvas's refusal in place of the
   fallback.
   """
@@ -215,7 +212,6 @@ defmodule Prism.CanvasValidation do
   def next({:error, reason}) do
     case Prima.Refusal.classify(reason).class do
       :conflict -> {:show_working, :else_fallback}
-      :consent_required -> :ask_grant
       :not_owner -> {:refuse, Frames.refusal(:not_owner)}
       :unavailable -> {:show_working, {:else_refuse, Frames.refusal(:unavailable)}}
       :not_found -> {:show_working, {:else_refuse, Frames.refusal(:unregistered)}}

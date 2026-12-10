@@ -6,9 +6,10 @@ defmodule PrismWeb.ShellFrameTest do
   The shell creates every tincture frame. Its `sandbox` and `allow` are the
   rules' derivation for the capabilities the version declares — never
   `allow-same-origin`, never a token written by hand — and a frame asking
-  for a capability it does not declare is not created. Each open mints a
+  for a capability it does not declare is not created. A tincture opens
+  with no grant. Each open mints a
   frame credential bound to the frame id, handed to the frame's bridge
-  once; a hidden frame without a background grant is suspended and
+  once; a hidden frame that does not declare `background` is suspended and
   resumed when shown, a discarded one is revoked, and every path that ends
   the view revokes every credential it minted. A suspension that fails
   discards the frame; a resume that fails revokes the credential and shows
@@ -24,8 +25,6 @@ defmodule PrismWeb.ShellFrameTest do
   use PrismWeb.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
-
-  alias Sanctum.Test.ConsentFixtures
 
   setup %{conn: conn} do
     user = test_user()
@@ -47,10 +46,9 @@ defmodule PrismWeb.ShellFrameTest do
   end
 
   # A tincture version in the athanor's tree and its entry row, with
-  # `frame` as its `tincture.frame` block, granted at revision 1 as the
-  # person would grant it (`owner_profile!/3`) unless `granted: false`.
-  # Answers the row's release digest.
-  defp tincture!(ctx, name, frame \\ %{}, opts \\ []) do
+  # `frame` as its `tincture.frame` block. Answers the row's release
+  # digest.
+  defp tincture!(ctx, name, frame \\ %{}) do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
@@ -89,7 +87,6 @@ defmodule PrismWeb.ShellFrameTest do
       })
 
     acknowledged!(ctx)
-    if Keyword.get(opts, :granted, true), do: owner_profile!(ctx, name, 1)
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
@@ -106,34 +103,6 @@ defmodule PrismWeb.ShellFrameTest do
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
-  end
-
-  defp owner_profile!(ctx, name, revision) do
-    policy = ConsentFixtures.empty_policy("t:local.#{name}")
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof_frame_#{name}",
-          kind: :owner,
-          source_ref: "t:local.#{name}",
-          label: "owner",
-          status: :active
-        },
-        %{
-          id: "cons_frame_#{name}",
-          revision: revision,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: :live,
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256(policy),
-          resolved_policy: policy,
-          activation: %{"t:local.#{name}" => "sha256:act"}
-        }
-      )
   end
 
   defp open!(view, name),
@@ -324,7 +293,6 @@ defmodule PrismWeb.ShellFrameTest do
     test "is minted per open with the frame id, handed to the bridge once, and revoked at the end",
          %{conn: conn, ctx: ctx, user: user} do
       release_digest = tincture!(ctx, "cred-dash")
-      owner_profile!(ctx, "cred-dash", 3)
       view = shell!(conn)
 
       html = open!(view, "cred-dash")
@@ -337,7 +305,6 @@ defmodule PrismWeb.ShellFrameTest do
       assert row.user_id == user.user_id
       assert row.version_digest == release_digest
       assert {row.publisher, row.name, row.version} == {"local", "cred-dash", "1.0.0"}
-      assert row.grant_revision == 3
 
       # The bearer is in no URL and nowhere in the page.
       render_hook(view, "frame_handshake", %{"frame" => frame_id})
@@ -418,18 +385,22 @@ defmodule PrismWeb.ShellFrameTest do
       assert {:error, :revoked} = verify(bearer)
     end
 
-    test "a tincture with no grant opens nothing and is asked for its grant", %{
+    # D16: no grant is held for it, and none is asked for.
+    test "a tincture with no grant opens live under its credential and asks for nothing", %{
       conn: conn,
       ctx: ctx
     } do
-      tincture!(ctx, "plain-dash", %{}, granted: false)
+      tincture!(ctx, "plain-dash")
       view = shell!(conn)
       html = open!(view, "plain-dash")
 
-      assert html =~ ~s(data-tincture-state="ungranted")
-      refute html =~ "<iframe"
-      assert rows() == []
-      assert render(view) =~ "Grant plain-dash"
+      assert attribute(iframe(html, "plain-dash"), "data-frame-id") ==
+               frame_id(view, "plain-dash")
+
+      assert frame(view, "plain-dash").state == :live
+      assert row(frame_id(view, "plain-dash")).state == "active"
+      refute html =~ "data-tincture-state"
+      refute render(view) =~ "Grant plain-dash"
     end
 
     test "closing a frame revokes it, and reopening mints a new frame and credential",
@@ -454,7 +425,7 @@ defmodule PrismWeb.ShellFrameTest do
       Cyfr.Test.Lease.keep!()
     end
 
-    test "a hidden frame without a background grant is suspended, and resumed when shown",
+    test "a hidden frame that does not declare background is suspended, and resumed when shown",
          %{conn: conn, ctx: ctx} do
       tincture!(ctx, "front-dash")
       tincture!(ctx, "other-dash")
@@ -484,7 +455,7 @@ defmodule PrismWeb.ShellFrameTest do
       assert row(frame_id(view, "other-dash")).state == "suspended"
     end
 
-    test "a frame with a background grant keeps running hidden", %{conn: conn, ctx: ctx} do
+    test "a frame that declares background keeps running hidden", %{conn: conn, ctx: ctx} do
       tincture!(ctx, "radio-dash", %{"background" => true})
       tincture!(ctx, "other-dash")
       view = shell!(conn)
@@ -676,7 +647,7 @@ defmodule PrismWeb.ShellFrameTest do
       refute_push_event(view, "frame_bearer", %{frame: ^front})
     end
 
-    test "a frame running hidden under a background grant keeps its renewal",
+    test "a frame running hidden as it declares background keeps its renewal",
          %{conn: conn, ctx: ctx} do
       tincture!(ctx, "radio-dash", %{"background" => true})
       tincture!(ctx, "other-dash")

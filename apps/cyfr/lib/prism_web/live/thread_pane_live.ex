@@ -41,21 +41,12 @@ defmodule PrismWeb.ThreadPaneLive do
   and `{:in_sight, boolean}` after; out of sight the mark holds, and it
   moves to the newest row shown once the pane shows again.
 
-  A turn that needs a grant asks for it as a `:grant` prompt read under
-  the pane's own context and sent to the view that renders the pane,
-  never past it: `{:prompt, pid, prompt}`, as the pane's own yes or no
-  (`PrismWeb.SystemLayer.Prompt.ask/2`), which comes back as its act's
-  event, for the thread it was asked of. That view places it in its own
-  system layer, under its own context in the same athanor, and hands the
-  outcome back as `{:system_layer, id, outcome}`
-  (`PrismWeb.SystemLayer.relay/4`). Granted, the running turn is cut for
-  the new consent and the sender re-sends. A grant asked for an account a
-  launch named (`account` on the turn's `:consent_required`) opens on that
-  account, on the launched app's own profile; the turn that asked has
-  already ended, so once it is granted nothing is cut, and the pane
-  offers to send that turn's own message (`message_id` on the event,
-  read by its id from this thread) again, as a new turn, or says that
-  the turn ended when it has no such message to offer.
+  The pane's own yes or no (`PrismWeb.SystemLayer.Prompt.ask/2`) is sent
+  to the view that renders the pane, never past it: `{:prompt, pid,
+  prompt}`. That view places it in its own system layer, under its own
+  context in the same athanor (`PrismWeb.SystemLayer.relay/4`), and the
+  yes comes back as its act's event, for the thread it was asked of. No
+  turn asks the pane for a grant.
 
   Every line is named by who sent it (`sent_by`): a person as the console
   names them, the soul as Aqua, a crew member by its name. A schedule's
@@ -667,10 +658,7 @@ defmodule PrismWeb.ThreadPaneLive do
     # Whether the running turn wrote a reply: its end is announced as one
     # only then.
     |> assign(:turn_replied, false)
-    |> assign(:grant_prompt, nil)
-    |> assign(:grant_retry, nil)
     |> assign(:restart_prompt, nil)
-    |> assign(:restart_note, nil)
     |> assign(:cancel_requested, false)
   end
 
@@ -978,7 +966,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # ============================================================================
-  # The pane's mailbox: runner broadcasts, the grant's outcome
+  # The pane's mailbox: runner broadcasts, the layer's reports
   # ============================================================================
 
   @impl true
@@ -1037,25 +1025,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
 
-  # The grant this pane asked for, as the host's layer reported it.
-  # Granted, the running turn is cut for the new consent and the sender
-  # re-sends; granted for a launch's account, whose turn already ended,
-  # nothing is cut and the pane offers that turn's message again as a new
-  # turn; a refused commit leaves the prompt open; anything else ended it.
-  def handle_info({:system_layer, id, outcome}, %{assigns: %{grant_prompt: id}} = socket)
-      when is_binary(id) do
-    case outcome do
-      :confirmed ->
-        {:noreply, socket |> assign(:grant_prompt, nil) |> after_grant()}
-
-      {:refused, reason} when reason != :invalid_prompt ->
-        {:noreply, socket}
-
-      _ended ->
-        {:noreply, socket |> assign(:grant_prompt, nil) |> assign(:grant_retry, nil)}
-    end
-  end
-
+  # The host's layer reporting how a yes or no of the pane's ended: its
+  # yes reached the pane as its act's event, so the report says nothing
+  # more.
   def handle_info({:system_layer, _id, _outcome}, socket), do: {:noreply, socket}
 
   # The yes of an ask of the pane's, as it named its act.
@@ -1312,26 +1284,16 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp handle_thread_event(socket, :usage, usage), do: assign(socket, :token_usage, usage)
 
-  # Client intents and the grant prompt are the sender's alone: another
-  # member's browser must not navigate or be asked because this one asked.
+  # Client intents are the sender's alone: another member's browser must
+  # not navigate because this one asked.
   defp handle_thread_event(socket, :intents, %{intents: intents, user_id: user_id}) do
     if user_id == socket.assigns.context.user_id, do: push_intents(socket, intents), else: socket
-  end
-
-  # One grant asked at a time: the turn says it again while the prompt is
-  # open, and the open prompt already asks it. A launch naming an account
-  # its app does not bind asks for that account.
-  defp handle_thread_event(socket, :consent_required, %{ref: ref, user_id: user_id} = data) do
-    if user_id == socket.assigns.context.user_id and is_nil(socket.assigns.grant_prompt),
-      do: ask_grant(socket, ref, Map.get(data, :account), Map.get(data, :message_id)),
-      else: socket
   end
 
   defp handle_thread_event(socket, :restart_prompt, %{text: text, user_id: user_id}) do
     if user_id == socket.assigns.context.user_id do
       socket
       |> assign(:restart_prompt, text)
-      |> assign(:restart_note, nil)
       |> put_flash(:info, "Approved — re-send to continue.")
     else
       socket
@@ -1669,94 +1631,7 @@ defmodule PrismWeb.ThreadPaneLive do
       {:error, :attachments_unreadable}
   end
 
-  # The grant for `ref`, read under the pane's context and asked in the
-  # system layer of the view that renders the pane: opened on `account`,
-  # the account a launch named, on the app's own calls, when the turn
-  # names one, remembering the message of the turn that asked
-  # (`message_id`).
-  defp ask_grant(socket, ref, account, message_id) do
-    id = "grant-#{socket.id}-#{System.unique_integer([:positive])}"
-
-    case PrismWeb.SystemLayer.grant_prompt(socket, id, ref, account_opts(account)) do
-      {:ok, prompt} ->
-        tell_host(socket, {:prompt, self(), prompt})
-
-        socket
-        |> assign(:grant_prompt, id)
-        |> assign(:grant_retry, retry_of(account, message_id))
-
-      {:error, reason} ->
-        put_flash(socket, :error, "Cannot ask for this grant: #{error_message(reason)}")
-    end
-  end
-
-  # What the pane offers once the grant is given: a launch's account
-  # offers that turn's message again.
-  defp retry_of(nil, _message_id), do: nil
-  defp retry_of(_account, message_id), do: {:account, message_id}
-
-  defp account_opts(%{name: name} = account) when is_binary(name),
-    do: [account: %{name: name, dep: nil, need: Map.get(account, :need)}]
-
-  defp account_opts(_none), do: []
-
-  # The text of the ended turn's own message, read by its id from this
-  # thread: never a scan of the rows around it, which may hold a line
-  # queued while the turn ran, or not reach back to it at all. It is
-  # offered as every stored line is (`Aqua.again_text/2`): this person's
-  # own words with no files; its thread's line says to send it again.
-  defp retry_text(%{assigns: %{thread: %{id: thread_id}, context: ctx}}, message_id)
-       when is_binary(message_id) do
-    case Threads.get_message(Sanctum.Context.actor(ctx), message_id) do
-      {:ok, %{thread_id: ^thread_id} = row} -> Aqua.again_text(row, ctx.user_id)
-      _none -> nil
-    end
-  end
-
-  defp retry_text(_socket, _message_id), do: nil
-
-  # A grant opened for a launch's account offers its turn's message
-  # again, as a new turn: that turn ended, so nothing is cut, and with no
-  # message of that turn to offer the pane only says so. Any other grant
-  # cuts the running turn for the new consent.
-  defp after_grant(%{assigns: %{grant_retry: {kind, message_id}}} = socket) do
-    socket = assign(socket, :grant_retry, nil)
-
-    case retry_text(socket, message_id) do
-      text when is_binary(text) ->
-        socket
-        |> assign(:restart_prompt, text)
-        |> assign(:restart_note, retry_note(kind))
-        |> put_flash(:info, "Granted — re-send to continue.")
-
-      nil ->
-        put_flash(
-          socket,
-          :info,
-          "Granted. The turn that asked has ended — send your message again to run it."
-        )
-    end
-  end
-
-  defp after_grant(socket), do: socket |> assign(:grant_retry, nil) |> restart_for_consent()
-
-  defp retry_note(:account),
-    do: "The account is granted — send that message again, as a new turn?"
-
-  defp restart_for_consent(socket) do
-    case socket.assigns.thread do
-      nil ->
-        socket
-
-      thread ->
-        run(
-          socket,
-          &PrismWeb.Ops.call_tool(&1, "thread/restart_for_consent", %{"thread" => thread.id})
-        )
-    end
-  end
-
-  # A yes or no of the pane's, asked on its host's layer as a grant is.
+  # A yes or no of the pane's, asked on its host's layer.
   defp ask(socket, ask) do
     {:ok, prompt} = PrismWeb.SystemLayer.Prompt.ask(ask, self())
     tell_host(socket, {:prompt, self(), prompt})
@@ -2425,7 +2300,7 @@ defmodule PrismWeb.ThreadPaneLive do
         class="flex items-center gap-2 border-t border-blue-900/60 bg-blue-900/10 px-3 py-2 text-xs text-blue-200"
       >
         <span class="truncate">
-          {@restart_note || "The turn was cut for the new consent — send it again?"}
+          The turn was cut for the new consent — send it again?
         </span>
         <button
           type="button"

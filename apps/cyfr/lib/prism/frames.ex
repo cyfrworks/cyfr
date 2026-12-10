@@ -51,15 +51,13 @@ defmodule Prism.Frames do
 
   An open reads the version's declaration through `Compendium`, and mints
   the frame's credential bound to the person, the tincture version and its
-  release digest, the grant revision of the tincture's owner profile held
-  to that version (`Compendium.tincture_grant_revision/2`) and a fresh
-  frame id. No URL carries the frame credential.
+  release digest and a fresh frame id: a frame opens with no grant, on its
+  release alone. No URL carries the frame credential.
 
   A frame's sandbox isolates the tincture's code, not what it is handed:
   whatever a frame is given, its bearer included, is disclosed to the
   tincture, so what a frame may be given is bounded where it is handed
-  out — by its grant, its declaration and its credential — never by the
-  sandbox.
+  out — by its declaration and its credential — never by the sandbox.
 
     * A canvas or validation frame opens only a version that declares the
       canvas block (`Prima.Manifest.Tincture.canvas?/1`), and an app or a
@@ -79,17 +77,14 @@ defmodule Prism.Frames do
       credential its page is served under (`asset`), which the shell names
       the chrome's files with.
     * Any other frame takes its `sandbox` and `allow` from the rules for
-      the capabilities it declares (`frame_attributes/2`), and a private
-      tincture's page is served under an asset credential
-      (`Prima.TinctureUrl`'s `/_s/` path), a public one's at its `/t/`
-      address.
+      the capabilities it declares (`frame_attributes/2`), and its page is
+      served under an asset credential (`Prima.TinctureUrl`'s `/_s/`
+      path).
 
   A step that refuses leaves a frame in state `:refused` that renders its
-  refusal and holds no credential. A tincture whose one owner profile waits
-  for the person to consent again, that holds no grant, or whose version
-  reads more than its grant's shape is refused as `:ungranted`. A frame
-  remembers the actions its version declares (`actions`), which is what the
-  shell reads before it honours a verb that needs one.
+  refusal and holds no credential. A frame remembers the actions its
+  version declares (`actions`), which is what the shell reads before it
+  honours a verb that needs one.
 
   ## Placements
 
@@ -117,7 +112,7 @@ defmodule Prism.Frames do
   Every other canvas and its apps are hidden, a minimised app is hidden,
   and a validation frame is never visible.
 
-  A hidden frame without a declared `background` grant is frozen: its
+  A hidden frame that does not declare `background` is frozen: its
   credential is suspended through Sanctum before the view signals it to
   stop, and a suspension that cannot be recorded discards the frame. A
   hidden canvas is frozen whatever its declaration says. A shown frame's
@@ -169,6 +164,10 @@ defmodule Prism.Frames do
   alias Sanctum.Context
   alias Sanctum.TinctureAuth
 
+  # A frame opens under no grant. The frame credential's mint still takes
+  # a grant revision, which nothing compares, so every frame is minted at 0.
+  @no_grant 0
+
   @typedoc "Where an app stands over its canvas."
   @type app_placement ::
           :full
@@ -198,12 +197,11 @@ defmodule Prism.Frames do
   @type state :: :live | :frozen | :refused
 
   @typedoc "Why a frame renders a refusal instead of a page."
-  @type refusal :: :unavailable | :undeclared | :unregistered | :ungranted | :refused
+  @type refusal :: :unavailable | :undeclared | :unregistered | :refused
 
   @typedoc """
   A tincture as the shell lists it: its card id, which is its versionless
-  reference (`ref_of/1`), publisher, name, version, manifest, entry,
-  athanor segment and whether it is public.
+  reference (`ref_of/1`), publisher, name, version, manifest and entry.
   """
   @type card :: %{
           required(:id) => String.t(),
@@ -212,8 +210,6 @@ defmodule Prism.Frames do
           required(:version) => String.t(),
           required(:manifest) => map() | nil,
           required(:entry) => String.t() | nil,
-          required(:athanor_segment) => String.t() | nil,
-          required(:public) => boolean() | :unknown,
           optional(atom()) => term()
         }
 
@@ -422,8 +418,7 @@ defmodule Prism.Frames do
 
   @doc """
   The reference pinned to the version a card, or a frame's `reference`,
-  names: what its frame opens and what the grant it waits for is planned
-  for.
+  names: what its frame opens.
   """
   @spec version_ref(%{
           required(:publisher) => String.t(),
@@ -707,7 +702,7 @@ defmodule Prism.Frames do
 
   @doc """
   The credential transitions visibility asks for, in frame order: a
-  hidden live frame without a background grant is to freeze — a canvas
+  hidden live frame that does not declare `background` is to freeze — a canvas
   whatever it declares — and a visible frozen frame to thaw. A validation
   frame is left as it is.
   """
@@ -771,7 +766,6 @@ defmodule Prism.Frames do
   def refusal({:invalid_tincture, _sentence}), do: :undeclared
   def refusal({:canvas, _wanted}), do: :undeclared
   def refusal(:unregistered), do: :unregistered
-  def refusal(:ungranted), do: :ungranted
   def refusal(_standing), do: :refused
 
   # ============================================================================
@@ -871,7 +865,7 @@ defmodule Prism.Frames do
   thread's id) in `posture`: it becomes the visible canvas, the apps its
   `arrangement` (`Prima.Layout.thread_arrangement/0`) places in that
   posture are held under the subject, and every other thread's canvas
-  and its apps are hidden — frozen, apps with a background grant
+  and its apps are hidden — frozen, apps that declare `background`
   excepted. The canvas frame itself is opened by `open_thread/4`.
 
   Of the subject's apps (`placements/3`), one the arrangement no longer
@@ -1295,9 +1289,8 @@ defmodule Prism.Frames do
          {:ok, attributes} <- frame_attributes(declaration, declaration.frame.capabilities),
          {:ok, digest} <- version_digest(ctx, card),
          {:ok, src} <- frame_src(ctx, card, digest),
-         {:ok, revision} <- Compendium.tincture_grant_revision(ctx, version_ref(card)),
          {:ok, minted} <-
-           TinctureAuth.mint_frame_credential(ctx, base.reference, digest, revision, frame_id) do
+           TinctureAuth.mint_frame_credential(ctx, base.reference, digest, @no_grant, frame_id) do
       %{
         base
         | src: src,
@@ -1328,8 +1321,7 @@ defmodule Prism.Frames do
          :ok <- opened_as_declared(declaration, key),
          {:ok, digest} <- version_digest(ctx, card),
          {:ok, %{credential: asset}} <- TinctureAuth.mint_asset_credential(ctx, digest),
-         {:ok, revision} <- Compendium.tincture_grant_revision(ctx, version_ref(card)),
-         {:ok, minted} <- mint.(ctx, base.reference, digest, revision, frame_id) do
+         {:ok, minted} <- mint.(ctx, base.reference, digest, @no_grant, frame_id) do
       %{
         base
         | src: Prima.TinctureWire.page_path(asset, frame_id),
@@ -1364,12 +1356,8 @@ defmodule Prism.Frames do
     end
   end
 
-  # A private tincture's page, under an asset credential in its path; a
-  # public one's, at its public address. Neither URL carries a credential
-  # that opens anything but the version's files.
-  defp frame_src(_ctx, %{public: true} = card, _digest),
-    do: {:ok, Prima.TinctureUrl.path(card.athanor_segment, card.publisher, card.name)}
-
+  # A tincture's page, under an asset credential in its path, which opens
+  # nothing but the version's files.
   defp frame_src(ctx, card, digest) do
     with {:ok, %{credential: credential}} <- TinctureAuth.mint_asset_credential(ctx, digest) do
       {:ok, asset_path(credential, card, String.split(card.entry, "/"))}

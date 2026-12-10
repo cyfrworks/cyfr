@@ -42,9 +42,9 @@ defmodule PrismWeb.ShellDesktopTest do
 
   # ---- what the athanor holds -----------------------------------------------
 
-  # A tincture version laid in the athanor with its entry row, granted
-  # unless `granted: false`. Answers its release digest.
-  defp lay!(ctx, name, version, tincture, files, opts \\ []) do
+  # A tincture version laid in the athanor with its entry row. Answers its
+  # release digest.
+  defp lay!(ctx, name, version, tincture, files) do
     manifest = %{
       "name" => name,
       "version" => version,
@@ -88,9 +88,6 @@ defmodule PrismWeb.ShellDesktopTest do
     {:ok, :acknowledged} =
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
-    if Keyword.get(opts, :granted, true),
-      do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
@@ -107,14 +104,13 @@ defmodule PrismWeb.ShellDesktopTest do
     versions!(ctx, name, %{working: "1.0.0"})
   end
 
-  defp app!(ctx, name, tincture \\ %{}, opts \\ []) do
+  defp app!(ctx, name, tincture \\ %{}) do
     lay!(
       ctx,
       name,
       "1.0.0",
       Map.merge(%{"entry" => "index.html"}, tincture),
-      [{"index.html", "<html><head></head><body>#{name}</body></html>"}],
-      opts
+      [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
   end
 
@@ -999,9 +995,10 @@ defmodule PrismWeb.ShellDesktopTest do
     end
 
     test "a canvas's request, for an operation or a grant, runs nothing, raises no card and is " <>
-           "answered nothing, and its press and grant are no verbs; an app's is asked",
+           "answered nothing, and its press and grant are no verbs; an app's operation is asked, " <>
+           "and its grant refused with nothing to ask",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
-      app!(ctx, "atlas", %{}, granted: false)
+      app!(ctx, "atlas")
       grant = &%{"operation" => "grant", "args" => %{"ref" => "t:local.atlas"}, "call" => &1}
       view = shell!(conn)
       main = canvas(view).id
@@ -1023,14 +1020,13 @@ defmodule PrismWeb.ShellDesktopTest do
       assert dropped(view) == 5
       refute_push_event(view, "canvas_answer", %{frame: ^main})
       refute has_element?(view, prompt())
-      refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
       assert assigns(view).requests == %{}
-      assert assigns(view).grant_prompts == %{}
       assert waiting(ctx, user) == []
       assert name_of(ctx, digest.id) == "digest"
       assert %{state: :live} = canvas(view)
 
-      # The same two from an app the person sees are asked.
+      # The same two from an app the person sees: the operation is asked;
+      # the grant, there being none to give, is refused and asks nothing.
       app = planner!(view)
       verb!(view, app, :request, rename(digest, "from-the-app", 29))
       assert %{"call" => 29} = answer!(view, app, "requested")
@@ -1039,9 +1035,12 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{"call" => 29, "outcome" => "refused"} = answer!(view, app, "decided")
 
       verb!(view, app, :request, grant.(30))
-      assert %{"call" => 30} = answer!(view, app, "requested")
-      assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-      assert [%{kind: :grant_request}] = waiting(ctx, user)
+
+      assert answer!(view, app, "decided") ==
+               %{"call" => 30, "outcome" => "refused", "reason" => "conflict"}
+
+      refute has_element?(view, prompt())
+      assert waiting(ctx, user) == []
     end
 
     test "approved, runs under the asking app's thread and tincture, so the run it starts is the app's",
