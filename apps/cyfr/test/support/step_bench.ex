@@ -44,7 +44,6 @@ defmodule Cyfr.Test.StepBench do
   """
 
   alias Aqua.Tape
-  alias Sanctum.Consent.Bootstrap
 
   # The model the stub answers as.
   @stub_name "step-stub"
@@ -400,10 +399,6 @@ defmodule Cyfr.Test.StepBench do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-
-    if @stub not in minted, do: raise("the bench athanor minted #{inspect(minted)}, not #{@stub}")
-
     bind_key!(ctx, port)
     ctx
   end

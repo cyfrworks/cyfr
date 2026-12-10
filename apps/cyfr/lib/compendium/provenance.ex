@@ -328,59 +328,6 @@ defmodule Compendium.Provenance do
     end
   end
 
-  @doc """
-  The release digest of the reagent the seed ships at this atom-keyed
-  registry row's path — the install media's component and manifest, not
-  the athanor's copy. A tincture's row is `{:error, :not_wasm_unit}`.
-  A version the seed does not hold is `{:error, :not_shipped}`. Cached
-  under a seed-only key: a version directory is immutable.
-  """
-  @spec shipped_release_digest(Prima.Instance.t(), map()) :: {:ok, String.t()} | {:error, term()}
-  def shipped_release_digest(%Prima.Instance{} = instance, entry) when is_map(entry) do
-    publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
-    name = Map.get(entry, :name)
-    version = Map.get(entry, :version)
-
-    cond do
-      Map.get(entry, :kind) != "r" ->
-        {:error, :not_wasm_unit}
-
-      not (is_binary(name) and name != "" and is_binary(version) and version != "") ->
-        {:error, :invalid_row}
-
-      true ->
-        key =
-          {:seed_release_digest, Application.get_env(:arca, :seed_path), "r", publisher, name,
-           version}
-
-        case Arca.Cache.get(key) do
-          {:ok, digest} when is_binary(digest) ->
-            {:ok, digest}
-
-          :miss ->
-            with {:ok, digest} <- compute_seed_release(instance, publisher, name, version) do
-              Arca.Cache.put(key, digest, :timer.hours(24))
-              {:ok, digest}
-            end
-        end
-    end
-  end
-
-  defp compute_seed_release(instance, publisher, name, version) do
-    prefix = seed_path(EntryPath.version_dir("r", publisher, name, version))
-
-    with {:ok, manifest} <-
-           Arca.get_json(Prima.Actor.system(instance), prefix ++ [EntryPath.manifest_name()]),
-         {:ok, manifest} <- Prima.Manifest.decode_strict(manifest),
-         {:ok, bytes} <- Arca.get(Prima.Actor.system(instance), prefix ++ [EntryPath.wasm_name()]) do
-      digest = Prima.Digest.sha256(bytes)
-      Compendium.ReleaseDigest.compute(digest, manifest)
-    else
-      {:error, :not_found} -> {:error, :not_shipped}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
   @doc false
   @spec version_dir(map()) :: [String.t()]
   def version_dir(entry) do

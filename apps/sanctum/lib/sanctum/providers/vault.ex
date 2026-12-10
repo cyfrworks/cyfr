@@ -12,7 +12,7 @@ defmodule Sanctum.Providers.Vault do
   default per provider, an object keyed by provider hint naming one entry
   by id, and
   `set_default` makes one of the athanor's entries a provider's default:
-  what a consent suggests, binding nothing. `status`
+  what a credential card suggests, binding nothing. `status`
   answers each living entry's name, kind, status, created and updated
   times and whether a standing answer names it, under no consent class,
   and never
@@ -392,9 +392,9 @@ defmodule Sanctum.Providers.Vault do
   end
 
   def handle(%Context{} = ctx, %{"action" => "list"}) do
-    # Enumeration is operator data: the same surfaces that can walk the
-    # consent flow may see each living entry's metadata (`entry_view`,
-    # never material) and the athanor's default per provider. The registry gate already applies consent:
+    # Enumeration is operator data: a person's own surfaces may see each
+    # living entry's metadata (`entry_view`, never material) and the
+    # athanor's default per provider. The registry gate already applies consent:
     # :staging from the annotation — this arm is deliberate defense in
     # depth for direct callers of the handler. The entries and their
     # defaults answer together or not at all.
@@ -417,8 +417,8 @@ defmodule Sanctum.Providers.Vault do
     end
   end
 
-  # The default a consent suggests for a provider: one of the athanor's
-  # entries. It binds nothing.
+  # The default a credential card suggests for a provider: one of the
+  # athanor's entries. It binds nothing.
   def handle(%Context{} = ctx, %{"action" => "set_default"} = args) do
     params =
       %{provider_hint: args["provider_hint"]}

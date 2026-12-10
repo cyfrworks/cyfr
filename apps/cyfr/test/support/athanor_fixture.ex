@@ -60,7 +60,7 @@ defmodule Cyfr.Test.AthanorFixture do
       `Cyfr.Test.SeedBundle.member!/3` before filling (default `[]`).
     * `:mode` is `:provision` (`Sanctum.Provisioning.provision/3` and
       `Aqua.Files.Seed.ensure/1`, default) or `:ready` (`shipped!`,
-      `AutoIndexer.scan`, `Aqua.Files.Index.sync` and `Bootstrap.run`).
+      `AutoIndexer.scan` and `Aqua.Files.Index.sync`).
     * `:person` is `:local` (`Sanctum.TestContext.person!/1`, default),
       `:prism` (`PrismWeb.ConnCase.test_user/0`), or `:loop` (the linked
       GitHub person `Aqua.LoopTest` uses).
@@ -68,8 +68,8 @@ defmodule Cyfr.Test.AthanorFixture do
       before filling (default `false`).
     * `:claim_namespace` records the user's claimed namespace with `:prism`
       (default `false`).
-    * `:bind_keys` lists `{reagent_ref, secrets}` pairs bound via
-      `Sanctum.Test.ConsentFixtures.bind_key!/3` (default binds openai).
+    * `:bind_keys` lists `{reagent_ref, secrets}` pairs entered via
+      `Sanctum.TestContext.key!/3` (default enters openai's).
     * `:after_build` is an optional 1-arity `fn ctx -> ... end` run before
       snapshotting the storage tree.
   """
@@ -125,7 +125,7 @@ defmodule Cyfr.Test.AthanorFixture do
         athanor = fill!(opts[:mode], ctx, athanor, opts[:mark_provisioned])
 
         for {ref, secrets} <- opts[:bind_keys] do
-          Sanctum.Test.ConsentFixtures.bind_key!(ctx, ref, secrets)
+          Sanctum.TestContext.key!(ctx, ref, secrets)
         end
 
         if is_function(opts[:after_build], 1) do
@@ -326,7 +326,6 @@ defmodule Cyfr.Test.AthanorFixture do
 
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _bootstrap} = Sanctum.Consent.Bootstrap.run(ctx)
     athanor
   end
 

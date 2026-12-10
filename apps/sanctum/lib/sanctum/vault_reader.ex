@@ -26,29 +26,24 @@ defmodule Sanctum.VaultReader do
 
   An attached request's value is decided by `Sanctum.Attach`, which reads
   an own entry through `chosen/3` and `open/2`, and a share through
-  `Sanctum.Shares`.
-
-  ## The consent edge
-
-  `fetch/3`, `oauth_token/4`, `disclosed?/2`, `load_and_unseal/2` and
-  `usable/4` read an entry a consent edge binds: at the binding digest the
-  consent approved, and held to its binding's lifetime
-  (`Sanctum.Attach.lifetime/3`).
+  `Sanctum.Shares`, which unseals its source at the digest it read
+  (`load_and_unseal/2`).
 
   ## By name
 
-  An external MCP server's credentials have no consent edge. An http
-  server's header entry is read with `unseal_for/4`, held to the entry's
-  destination, and a stdio backend's env entry with `unseal_disclosed/3`,
-  held to its disclosure; each refuses before anything is unsealed.
+  An external MCP server's credentials are named by its definition. An
+  http server's header entry is read with `unseal_for/4`, held to the
+  entry's destination, and a stdio backend's env entry with
+  `unseal_disclosed/3`, held to its disclosure; each refuses before
+  anything is unsealed.
 
   Both read only the athanor's own entries by name
   (`Arca.VaultStorage.get_by_name/2`): a name resolves an entry of the
   athanor the definition is in, and no other. A share's source is never
   named by a definition: it is another athanor's entry, reached only
-  through the share a consent names, so a name only another athanor's
-  entry carries is not found, and that entry is neither unsealed nor
-  used.
+  through the share a person's answer chose, so a name only another
+  athanor's entry carries is not found, and that entry is neither
+  unsealed nor used.
 
   ## The payload
 
@@ -66,29 +61,6 @@ defmodule Sanctum.VaultReader do
   alias Sanctum.CipherAAD
   alias Sanctum.Context
   alias Prima.JCS
-
-  # An edge's vault resource as the authority carries it. The reader reads
-  # these keys; `fetch/3` and `oauth_token/4` hand the whole resource to
-  # `Sanctum.Attach.lifetime/3`, which reads its binding key and lender; the
-  # rest (the attach rule, the scope) is its caller's.
-  @type vault_resource :: %{
-          required(:entry_id) => String.t(),
-          required(:binding_digest) => String.t(),
-          optional(:projection) =>
-            %{fields: %{optional(String.t()) => String.t()}, scopes: [String.t()]} | nil,
-          optional(atom()) => term()
-        }
-
-  @typedoc """
-  What a dispense is made for, taken from the attempt that asks, never
-  from a guest's request: the root execution a `once` binding is consumed
-  by, and the profile and consent the run is pinned to.
-  """
-  @type use :: %{
-          required(:root_execution_id) => String.t() | nil,
-          required(:profile_id) => String.t() | nil,
-          required(:consent_id) => String.t() | nil
-        }
 
   @typedoc """
   What `revisions/3` answers for an active entry: the payload revision a
@@ -113,86 +85,6 @@ defmodule Sanctum.VaultReader do
           | :corrupt
           | {:missing_field, String.t()}
           | term()
-
-  @doc """
-  Resolve the entry's secret material as a name → value map, projected,
-  for `use` (`t:use/0`), keyed by the fields the reagent reads.
-
-  The edge's `projection.fields` is required: an edge without a non-empty
-  field map answers `{:error, :corrupt}` before the entry is read, and a
-  mapped entry field the material lacks answers
-  `{:error, {:missing_field, name}}`, naming the reagent's field. An attach-only entry answers
-  `{:error, :disclosure_refused}` before it is unsealed. A resource
-  carrying a `binding_key` is then held to its binding's lifetime under
-  `use` (`Sanctum.Attach.lifetime/3`): an expired one, or a `once` another
-  root consumed, answers `{:error, :grant_expired}` before it is
-  unsealed, and a `once` is consumed by this dispense. Either way nothing
-  is dispensed.
-  """
-  @spec fetch(Context.t(), vault_resource(), use()) ::
-          {:ok, %{String.t() => String.t()}} | {:error, error()}
-  def fetch(%Context{} = ctx, resource, %{} = use) do
-    with {:ok, fields} <- projection_fields(resource),
-         {:ok, entry, payload} <-
-           load_and_unseal(ctx, resource, &disclosed_use(ctx, &1, resource, use)) do
-      resolve_secrets(ctx, entry, payload, fields)
-    end
-  end
-
-  @doc """
-  Resolve an OAuth access token for `provider` from the entry, for `use`
-  (`t:use/0`).
-
-  The edge's projection is its `scopes`: an edge naming none is corrupt
-  (`{:error, :corrupt}`) unless it names fields, which makes it a key or
-  bundle edge that carries no OAuth grant (`{:error, :no_oauth_material}`);
-  either way the entry is not read. The requested provider must be
-  exactly the entry's provider hint, and an entry naming none dispenses
-  for no provider (`{:provider_mismatch, provider}`) — a consent for one
-  provider can never dispense another's token. Scopes the
-  entry lacks are refused `{:scope_projection_unsatisfiable, missing}`,
-  and fewer than it holds `:scope_not_attenuable`. A token is
-  dispensed only from a disclosed entry: an attach-only one answers
-  `{:error, :disclosure_refused}` before it is unsealed. The binding's
-  lifetime is held as `fetch/3` holds it, after every other check, so a
-  `once` is consumed only by a dispense that is made.
-  """
-  @spec oauth_token(Context.t(), vault_resource(), String.t(), use()) ::
-          {:ok, String.t()} | {:error, error()}
-  def oauth_token(%Context{} = ctx, resource, provider, %{} = use) when is_binary(provider) do
-    admit = fn entry ->
-      with :ok <- check_disclosed(entry),
-           :ok <- check_provider_hint(entry, provider),
-           :ok <- check_scope_projection(entry, resource) do
-        Sanctum.Attach.lifetime(ctx, resource, use)
-      end
-    end
-
-    with :ok <- oauth_projection(resource),
-         {:ok, entry, payload} <- load_and_unseal(ctx, resource, admit) do
-      resolve_oauth(ctx, entry, payload, resource, provider)
-    end
-  end
-
-  @doc """
-  Whether a reagent under the consent edge's vault resource `resource`
-  could be handed the bound entry's material: true when the entry reads
-  as a consent read reads it (`load_and_unseal/2`: under the context's
-  actor, active, at the binding digest the consent approved) and is
-  disclosed. Every other answer is false, each a binding that hands
-  nothing over: an entry that is missing, not active
-  or rebound, and an attach-only one. Metadata only: nothing is unsealed,
-  no token is dispensed, no use is recorded and no binding lifetime is
-  spent, so a key edge and an OAuth edge that names only scopes are
-  answered alike.
-  """
-  @spec disclosed?(Context.t(), vault_resource()) :: boolean()
-  def disclosed?(%Context{} = ctx, %{entry_id: _} = resource) do
-    case bound_entry(ctx, resource) do
-      {:ok, entry} -> check_disclosed(entry) == :ok
-      {:error, _hands_nothing} -> false
-    end
-  end
 
   # ---------------------------------------------------------------------------
   # The chosen entry
@@ -359,32 +251,22 @@ defmodule Sanctum.VaultReader do
     end
   end
 
-  # A reagent is handed material only from a disclosed entry, and only
-  # while the binding that names it is live for this use; both are decided
-  # before the material is unsealed.
-  defp disclosed_use(ctx, entry, resource, use) do
-    with :ok <- check_disclosed(entry) do
-      Sanctum.Attach.lifetime(ctx, resource, use)
-    end
-  end
-
   @doc """
   Unseal by name the entry an http server's header sends to `url`,
   returning `%{field => value}`.
 
-  For the external MCP servers' credentials, which have **no consent edge**:
-  a `vault:<name>` template in an http server's headers maps to a
-  single-field entry, and the binding is the server definition itself,
-  which only an interactive session writes (`mcp_servers.create` and
-  `update` declare `consent: :interactive`). No binding-digest check (there
-  is no consent digest to compare against) and no projection; the caller
+  For the external MCP servers' credentials: a `vault:<name>` template in
+  an http server's headers maps to a single-field entry, and the binding
+  is the server definition itself, which only an interactive session
+  writes (`mcp_servers.create` and `update` declare `consent:
+  :interactive`). No binding-digest check and no projection; the caller
   enforces its own single-value policy. This is host code, not guest code.
 
-  Fails closed on a missing, non-`active` or unreadable entry, as the
-  consent path does, and answers `{:error, :destination_mismatch}` before
-  anything is unsealed when the entry's destination does not admit a
-  `POST` to `url` (`destination_admits?/2`), so a definition edited to
-  point elsewhere carries nothing there.
+  Fails closed on a missing, non-`active` or unreadable entry, and
+  answers `{:error, :destination_mismatch}` before anything is unsealed
+  when the entry's destination does not admit a `POST` to `url`
+  (`destination_admits?/2`), so a definition edited to point elsewhere
+  carries nothing there.
   """
   @spec unseal_for(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
           {:ok, %{String.t() => String.t()}} | {:error, error()}
@@ -508,7 +390,7 @@ defmodule Sanctum.VaultReader do
   `JCS` over the provider hint, sorted field names, endpoints, scopes, the
   destination (`Prima.Destination`'s canonical map) and whether the entry
   is attach-only — the identity of *what this credential talks to and how
-  it leaves*, excluding the material (rotation must not re-consent) and
+  it leaves*, excluding the material (a rotation moves no digest) and
   including everything a rebind edit would change. An entry whose
   destination is absent or outside the grammar, or whose disclosure is not
   a boolean, derives no digest (`{:error, :invalid_binding}`): there is no
@@ -548,82 +430,30 @@ defmodule Sanctum.VaultReader do
   defp binding_destination(_absent), do: {:error, :invalid_binding}
 
   @doc false
-  # The consent read of an athanor's entry `resource` binds, shared with
-  # `Sanctum.Attach` and `Sanctum.Shares`: the entry under the context's
-  # actor (the caller's, or a share's owner's), active, at the binding
-  # digest the consent approved, unsealed under its AEAD. Whether
-  # its material may leave, and to whom, is the caller's to decide first.
-  @spec load_and_unseal(Context.t(), vault_resource()) ::
+  # The read of a share's source, for `Sanctum.Shares`: the entry
+  # `entry_id` under the context's actor (the share's owner's), active, at
+  # `binding_digest`, the digest the share's checks just read, unsealed
+  # under its AEAD and its use recorded. Whether its material may leave,
+  # and to whom, is the caller's to decide first.
+  @spec load_and_unseal(Context.t(), %{entry_id: String.t(), binding_digest: String.t()}) ::
           {:ok, Arca.VaultStorage.entry(), map()} | {:error, error()}
-  def load_and_unseal(%Context{} = ctx, resource),
-    do: load_and_unseal(ctx, resource, fn _entry -> :ok end)
-
-  # `admit` decides, on the entry's metadata alone, whether its material
-  # may be unsealed for this read; nothing is unsealed when it refuses.
-  defp load_and_unseal(%Context{} = ctx, resource, admit) do
+  def load_and_unseal(%Context{} = ctx, %{entry_id: entry_id} = resource) do
     actor = Context.actor(ctx)
 
-    with {:ok, entry} <- bound_entry(ctx, resource),
-         :ok <- admit.(entry),
+    with {:ok, entry} <- Arca.VaultStorage.get(actor, entry_id),
+         :ok <- check_status(entry),
+         :ok <- check_binding(entry, resource),
          {:ok, payload} <- unseal_material(actor, entry) do
       Arca.VaultStorage.touch_last_used(actor, entry.id)
       {:ok, entry, payload}
     end
   end
 
-  # The entry `resource` binds, under the context's actor, active and at
-  # the binding digest the consent approved.
-  defp bound_entry(%Context{} = ctx, %{entry_id: entry_id} = resource) do
-    with {:ok, entry} <- Arca.VaultStorage.get(Context.actor(ctx), entry_id),
-         :ok <- check_status(entry),
-         :ok <- check_binding(entry, resource) do
-      {:ok, entry}
-    end
-  end
-
-  # A consent read hands material to a reagent and a by-name env read to
-  # a backend's process; an attach-only entry's material never leaves
+  # A secret or token handed to a reagent and a by-name env read handed to
+  # a backend's process: an attach-only entry's material never leaves
   # either way, so it is refused before it is unsealed.
   defp check_disclosed(%{attach_only: false}), do: :ok
   defp check_disclosed(_entry), do: {:error, :disclosure_refused}
-
-  @doc """
-  Checks whether an active vault entry’s binding digest matches the
-  consent binding, using the same read checks as `load_and_unseal/2`.
-
-  An entry the athanor's store does not hold is `{:error, :not_found}`;
-  one it holds that is not active, or no longer at that digest, is
-  `{:entry_unavailable, name, status}` or `{:binding_mismatch, name}`.
-  A store that could not answer is `{:error, {:unavailable, "Vault"}}`,
-  never an entry that does not exist.
-  """
-  @spec usable(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
-          {:ok, map()}
-          | {:error, :not_found}
-          | {:error, {:entry_unavailable, name :: String.t() | nil, status :: String.t()}}
-          | {:error, {:binding_mismatch, name :: String.t() | nil}}
-          | {:error, {:unavailable, String.t()}}
-  def usable(instance, athanor_id, entry_id, binding_digest) when is_binary(binding_digest) do
-    case Arca.VaultStorage.get(tenant_actor(instance, athanor_id), entry_id) do
-      {:ok, entry} ->
-        with :ok <- check_status(entry),
-             :ok <- check_binding(entry, %{binding_digest: binding_digest}) do
-          {:ok, entry}
-        else
-          {:error, {:entry_unavailable, status}} ->
-            {:error, {:entry_unavailable, entry.name, status}}
-
-          {:error, :binding_mismatch} ->
-            {:error, {:binding_mismatch, entry.name}}
-        end
-
-      {:error, :not_found} ->
-        {:error, :not_found}
-
-      {:error, _unanswered} ->
-        {:error, {:unavailable, "Vault"}}
-    end
-  end
 
   defp check_status(%{status: "active"}), do: :ok
   defp check_status(%{status: status}), do: {:error, {:entry_unavailable, status}}
@@ -636,7 +466,7 @@ defmodule Sanctum.VaultReader do
         else
           Logger.warning(
             "[Sanctum.VaultReader] binding digest mismatch for entry #{entry.id} — " <>
-              "the entry was rebound after this consent"
+              "the entry was rebound since its digest was read"
           )
 
           {:error, :binding_mismatch}
@@ -652,7 +482,7 @@ defmodule Sanctum.VaultReader do
   # The AAD's athanor is the context actor's, taken from the actor that
   # read the row and never from the row itself: the caller's own, or the
   # owner's for a share, whose context `Sanctum.Shares` derives from the
-  # share the caller's consent names. The facade has already refused any
+  # share the caller's answer chose. The facade has already refused any
   # row outside that athanor, and binding the ciphertext to the reader's
   # tenant means a row that reached a foreign context by any path fails to
   # unseal instead of decrypting under the tenant it brought with it.
@@ -672,13 +502,12 @@ defmodule Sanctum.VaultReader do
   defp unseal_material(%Prima.Actor{}, _entry), do: {:error, :unseal_failed}
 
   # The one place a bare athanor becomes an actor, and it is inside the
-  # layer that owns tenancy. `usable/4`, `unseal_for/4` and
-  # `unseal_disclosed/3` are reached by host-side callers that hold a
-  # resolved tenant and no context — an external MCP server resolving a
-  # `vault:<name>` template, the consent planner checking an edge — so what
-  # they get is the narrowest actor there is: this athanor, no person,
-  # athanor scope, no system authority. Nothing here widens a caller; it
-  # names the tenant it was already given.
+  # layer that owns tenancy. `unseal_for/4`, `unseal_disclosed/3` and
+  # `revisions/3` are reached by host-side callers that hold a resolved
+  # tenant and no context — an external MCP server resolving a
+  # `vault:<name>` template — so what they get is the narrowest actor
+  # there is: this athanor, no person, athanor scope, no system authority.
+  # Nothing here widens a caller; it names the tenant it was already given.
   defp tenant_actor(%Prima.Instance{} = instance, athanor_id)
        when is_binary(athanor_id) and athanor_id != "" do
     %Prima.Actor{instance: instance, athanor_id: athanor_id}
@@ -689,9 +518,9 @@ defmodule Sanctum.VaultReader do
   # ---------------------------------------------------------------------------
 
   # Every mapped entry field must be in the material: a partial projection
-  # would hand the guest less than the operator consented to without saying
-  # so, so the first absent one (by the reagent's field, in sorted order)
-  # refuses the whole read.
+  # would hand the guest less than its need reads without saying so, so
+  # the first absent one (by the reagent's field, in sorted order) refuses
+  # the whole read.
   defp resolve_secrets(_ctx, _entry, %{"fields" => material}, fields) do
     fields
     |> Enum.sort()
@@ -707,34 +536,10 @@ defmodule Sanctum.VaultReader do
   # OAuth
   # ---------------------------------------------------------------------------
 
-  # An OAuth entry serves exactly the provider it names. An entry naming
-  # none serves none: otherwise one created with its own endpoints could
-  # stand in for a preset provider's, and a refresh would carry that
-  # provider's client credentials to the entry's token URL.
-  defp check_provider_hint(%{provider_hint: hint}, provider)
-       when is_binary(hint) and hint != "" and hint == provider,
-       do: :ok
-
-  defp check_provider_hint(_entry, provider), do: {:error, {:provider_mismatch, provider}}
-
-  # An OAuth edge names its scopes; a token is never dispensed under an
-  # edge that names none, which would be the whole grant the entry holds.
-  defp oauth_projection(%{projection: %{scopes: [_ | _] = scopes}} = resource) do
-    if Enum.all?(scopes, &(is_binary(&1) and &1 != "")),
-      do: :ok,
-      else: corrupt_projection(resource)
-  end
-
-  defp oauth_projection(%{projection: %{fields: fields}}) when map_size(fields) > 0,
-    do: {:error, :no_oauth_material}
-
-  defp oauth_projection(resource), do: corrupt_projection(resource)
-
   # A projection asking for scopes the entry was never authorized for is
   # unsatisfiable and refused, never silently served with a broader token.
   # One asking for fewer than the entry holds is the dispense's to refuse
-  # (`Sanctum.Vault.OAuth.dispense/5`). `oauth_projection/1` has already
-  # refused an edge that names no scopes.
+  # (`Sanctum.Vault.OAuth.dispense/5`).
   defp check_scope_projection(entry, %{projection: %{scopes: scopes}}) do
     case scopes -- decode_list(entry.oauth_scopes, "oauth_scopes") do
       [] -> :ok
@@ -761,34 +566,6 @@ defmodule Sanctum.VaultReader do
   # ---------------------------------------------------------------------------
   # Helpers
   # ---------------------------------------------------------------------------
-
-  # A key or bundle projection maps its fields. An absent projection, an
-  # absent or empty field map, or a name that is not a non-empty string is
-  # a corrupt edge — never "every field" — and the refusal names its
-  # remedy.
-  defp projection_fields(%{projection: %{fields: fields}} = resource)
-       when is_map(fields) and map_size(fields) > 0 do
-    if Enum.all?(fields, fn {name, entry_field} -> name?(name) and name?(entry_field) end),
-      do: {:ok, fields},
-      else: corrupt_projection(resource)
-  end
-
-  defp projection_fields(resource), do: corrupt_projection(resource)
-
-  defp name?(value), do: is_binary(value) and value != ""
-
-  defp corrupt_projection(resource) do
-    Logger.warning(
-      "[Sanctum.VaultReader] the consent edge for vault entry #{entry_label(resource)} " <>
-        "names no projection and dispenses nothing; " <>
-        "consent to the reagent again to write one"
-    )
-
-    {:error, :corrupt}
-  end
-
-  defp entry_label(%{entry_id: entry_id}) when is_binary(entry_id), do: entry_id
-  defp entry_label(_resource), do: "(unnamed)"
 
   defp decode_list(nil, _field), do: []
 

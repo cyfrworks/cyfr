@@ -27,15 +27,7 @@ defmodule Sanctum.Test.Entries do
   end
 
   @impl true
-  def resolve(_ctx, _entry), do: unavailable()
-  @impl true
-  def resolve_verified(_ctx, _entry), do: unavailable()
-  @impl true
   def get_entry(_ctx, _name, _version, _publisher, _type), do: unavailable()
-  @impl true
-  def shipped_nodes(_ctx, _rows), do: unavailable()
-  @impl true
-  def newer_shipped(_ctx, _row), do: unavailable()
   @impl true
   def tincture_kind(_ctx, _row), do: unavailable()
 

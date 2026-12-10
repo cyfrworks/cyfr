@@ -66,26 +66,10 @@ defmodule Arca.Cache.Keys do
     do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.match_activation/1")
 
   @doc """
-  The live shape digest of a source within an athanor: a versionless
-  ref's for its newest release, or `{pinned_ref, release_digest}`'s for
-  one installed version as its row holds it now.
-  """
-  def live_shape(
-        %Prima.Actor{instance: %Prima.Instance{id: id}, athanor_id: athanor_id},
-        source_ref
-      )
-      when is_binary(athanor_id) and athanor_id != "",
-      do: {id, {:live_shape, athanor_id, source_ref}}
-
-  def live_shape(%Prima.Actor{}, _source_ref),
-    do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.live_shape/2")
-
-  @doc """
   The epoch of what one athanor's registry derives (`Arca.Cache.Epoch`):
   the registry's sweep advances it before it drops the resolved
-  activations and the live shape digests, each stored under the epoch it
-  was derived in and read only under that epoch
-  (`Compendium.Activation`, `Sanctum.Consent.ShapeDerivation`).
+  activations, each stored under the epoch it was derived in and read
+  only under that epoch (`Compendium.Activation`).
   """
   def registry_epoch(%Prima.Actor{instance: %Prima.Instance{id: id}, athanor_id: athanor_id})
       when is_binary(athanor_id) and athanor_id != "",
@@ -93,14 +77,6 @@ defmodule Arca.Cache.Keys do
 
   def registry_epoch(%Prima.Actor{}),
     do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.registry_epoch/1")
-
-  @doc "Match spec shape for every live shape digest of one athanor."
-  def match_live_shape(%Prima.Actor{instance: %Prima.Instance{id: id}, athanor_id: athanor_id})
-      when is_binary(athanor_id) and athanor_id != "",
-      do: {id, {:live_shape, athanor_id, :_}}
-
-  def match_live_shape(%Prima.Actor{}),
-    do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.match_live_shape/1")
 
   @doc "An entry's row for a reference within an athanor."
   def entry_meta(
@@ -291,7 +267,6 @@ defmodule Arca.Cache.Keys do
   # Each athanor-keyed kind beside its inner key's arity, kind included.
   @athanor_kinds %{
     activation: 4,
-    live_shape: 3,
     registry_epoch: 2,
     entry_meta: 3,
     exec_events: 3,

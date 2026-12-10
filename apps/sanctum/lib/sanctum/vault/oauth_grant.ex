@@ -617,8 +617,7 @@ defmodule Sanctum.Vault.OAuthGrant do
         {:ok,
          %{
            from_digest: entry.binding_digest,
-           changes: Map.put(changes, :binding_digest, digest),
-           blocked_status: Sanctum.Vault.blocked_profile_status()
+           changes: Map.put(changes, :binding_digest, digest)
          }}
       end
     end

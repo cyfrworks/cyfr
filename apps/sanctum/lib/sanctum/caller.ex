@@ -30,7 +30,7 @@ defmodule Sanctum.Caller do
       source pauses it as the session is paused (`:identity_stale`,
       `derived_standing/3`). The context acts as the person
       in the row's athanor, bound to the frame (`Sanctum.Context`'s
-      `frame`: the tincture version and its digest, the grant revision,
+      `frame`: the tincture version and its digest,
       the frame id, the row's id and its mode, `:live` or `:validation`
       for a candidate version's trial), carrying the row's thread as its
       `frame_thread` (`:unbound` for a row of no thread) and the frame's
@@ -260,7 +260,6 @@ defmodule Sanctum.Caller do
               frame_id: authority.frame_id,
               reference: authority.reference,
               version_digest: authority.version_digest,
-              grant_revision: authority.grant_revision,
               mode: authority.mode
             },
             # The opening's thread is the row's, so a renewal or a resume

@@ -848,7 +848,7 @@ defmodule Sanctum.TestContext do
   # authenticated context that asked: where a confirmation is proven,
   # whatever surface asked for it.
   defp interactive(%Context{} = ctx),
-    do: %{ctx | auth_method: :session, client_id: nil, plane: :external, anonymous: false}
+    do: %{ctx | auth_method: :session, client_id: nil, plane: :external}
 
   @doc """
   The person `user_id`'s account, made once and the same in every process

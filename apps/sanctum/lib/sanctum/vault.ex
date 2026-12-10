@@ -78,11 +78,6 @@ defmodule Sanctum.Vault do
   @kinds Prima.CredentialKinds.all()
   @rebind_attempts 3
 
-  # The status a profile takes when the binding under its head consent
-  # moves. One word, written in one place: the operator's rebind and the
-  # OAuth grant's rebind block dependents identically.
-  @needs_consent "needs_consent"
-
   @type entry_view :: %{
           id: String.t(),
           name: String.t(),
@@ -552,7 +547,6 @@ defmodule Sanctum.Vault do
              entry.id,
              entry.binding_digest,
              Map.put(changes, :binding_digest, digest),
-             @needs_consent,
              confirmation
            ) do
       if confirmation != [], do: Authz.consumed(ctx)
@@ -563,7 +557,7 @@ defmodule Sanctum.Vault do
 
   # The confirmation a rebind of `entry` to `rebound`, whose binding digest
   # is `digest`, needs, as the options of its binding move
-  # (`Arca.VaultStorage.move_binding/6`): none when it narrows or keeps
+  # (`Arca.VaultStorage.move_binding/5`): none when it narrows or keeps
   # what the entry admits (`rebind_widens?/2`); when it widens, the
   # `credential_entry` confirmation of `operation`, asked here
   # (`Authz.check/3`) and spent as the move's `verify:` step
@@ -674,13 +668,6 @@ defmodule Sanctum.Vault do
   end
 
   defp read_destination(_absent), do: :error
-
-  @doc false
-  # What a profile's status becomes when the binding under its head consent
-  # moves. `Sanctum.Vault.OAuthGrant` blocks dependents with the same word
-  # and reads it from here rather than spelling it a second time.
-  @spec blocked_profile_status() :: String.t()
-  def blocked_profile_status, do: @needs_consent
 
   # ---------------------------------------------------------------------------
   # Revoke / delete

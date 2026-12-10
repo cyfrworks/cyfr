@@ -12,9 +12,8 @@ defmodule Cyfr.Bus.Entries do
   `update_available` are what the listing reads for a version, carried
   only where a reader of the listing built the payload
   (`entries.changes`' refresh), and nil on the bridge's live events.
-  `changed` asks a reader to read again: after a grant of an entry moved
-  it names that entry (`ref`, `name`), and after any other registry
-  change it names none.
+  `changed` asks a reader to read again after any other registry change,
+  and names no entry.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.

@@ -104,8 +104,7 @@ defmodule Cyfr.Test.ShareFixtures do
         actor,
         entry.id,
         row.binding_digest,
-        %{destination: @moved, binding_digest: digest},
-        Sanctum.Vault.blocked_profile_status()
+        %{destination: @moved, binding_digest: digest}
       )
 
     digest

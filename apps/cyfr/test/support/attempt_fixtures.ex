@@ -456,9 +456,9 @@ defmodule Cyfr.Test.AttemptFixtures do
   @doc """
   `authority` with its edge bound to a new vault entry made from `attrs` in
   `ctx`'s athanor, and pinned to an active profile at its head consent, so
-  an attach unseals the entry. The entry is created disclosed, to the
-  consent fixture's destination (`Sanctum.Test.ConsentFixtures`), unless
-  `attrs` name `:disclose` and `:destination`; the bound resource carries
+  an attach unseals the entry. The entry is created disclosed, to
+  `fixture.test` over https, unless `attrs` name `:disclose` and
+  `:destination`; the bound resource carries
   the entry's scope, destination and the binding's key, as a consent's
   does. The head is a revision written through
   `Arca.ConsentStorage.insert_revision/4` with the binding's
@@ -501,7 +501,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     params =
       attrs
       |> Map.put_new(:name, "attempt-fixture-#{System.unique_integer([:positive])}")
-      |> Map.put_new(:destination, Sanctum.Test.ConsentFixtures.fixture_destination())
+      |> Map.put_new(:destination, %{"hosts" => ["fixture.test"], "scheme" => "https"})
       |> Map.put_new(:disclose, true)
 
     # Entering the credential is a sensitive change, confirmed as its

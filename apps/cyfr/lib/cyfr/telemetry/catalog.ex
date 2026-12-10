@@ -163,12 +163,6 @@ defmodule Cyfr.Telemetry.Catalog do
         "a person's own read mark in a shared thread moved: told to that person alone, and " <>
           "what is unread to them to the list of threads in their athanor"
     },
-    [:cyfr, :sanctum, :consent, :changed] => %{
-      consumers: [:bridge],
-      note:
-        "an entry's grant moved, committed or revoked: the entries topic tells its " <>
-          "readers to read whether the grant is current again"
-    },
     [:cyfr, :sanctum, :vault, :entry_changed] => %{
       consumers: [:bridge],
       note:

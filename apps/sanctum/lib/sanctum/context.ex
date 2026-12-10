@@ -110,12 +110,6 @@ defmodule Sanctum.Context do
         }
 
   @typedoc """
-  The account a launch's decision resolved: the vault entry it bound
-  (`entry`) and the name its binding stored that entry under (`name`).
-  """
-  @type approved_entry :: %{entry: String.t(), name: String.t()}
-
-  @typedoc """
   What a launch bound for the root it dispatches: the ids of the threads
   the turn read, which it seeds (`read_threads`), the root's pre-minted id
   (`execution_id`) and the name of the agent whose turn launched it
@@ -133,7 +127,7 @@ defmodule Sanctum.Context do
   (`Sanctum.Caller.establish(instance, {:frame_credential, bearer}, …)`): the
   credential row's `id`, the shell's `frame_id`, the tincture version the
   frame opened (`reference`) and its release digest (`version_digest`),
-  the `grant_revision` the frame was opened under, and its `mode`:
+  and its `mode`:
   `:live` for a frame that shows its tincture, `:validation` for a
   candidate version's hidden trial.
   """
@@ -142,7 +136,6 @@ defmodule Sanctum.Context do
           frame_id: String.t(),
           reference: %{publisher: String.t(), name: String.t(), version: String.t()},
           version_digest: String.t(),
-          grant_revision: non_neg_integer(),
           mode: :live | :validation
         }
 
@@ -187,11 +180,9 @@ defmodule Sanctum.Context do
           entry: Sanctum.entry() | nil,
           client_id: String.t() | nil,
           confirmation_id: String.t() | nil,
-          approved_entry: approved_entry() | nil,
           launch: launch() | nil,
           origin: Prima.Origin.t() | nil,
           authenticated: boolean(),
-          anonymous: boolean(),
           platform_admin: boolean(),
           plane: plane()
         }
@@ -294,32 +285,19 @@ defmodule Sanctum.Context do
     # never inspected (the derived `Inspect` leaves it out), so a crash
     # report carrying the context does not carry it.
     :confirmation_id,
-    # The account a launch's decision resolved (`t:approved_entry/0`:
-    # the entry it bound and the name its binding stored), or nil. Only
-    # `Aqua.Launch.run/3` sets it, on the turn's person's context for the
-    # one `execution.run` it dispatches; nothing a caller sends can name
-    # one, and `build/1` never sets it. The run's root admission
-    # (`Opus.Admission`) refuses unless the root's binding names this
-    # entry under this name, and clears it from the context the run
-    # carries on, so it rides that one call and is never compared again.
-    :approved_entry,
     # What a launch bound for its root (`t:launch/0`), or
     # nil. Set through `stamp_launch/2` alone, which `Aqua.Launch` alone
     # calls, on the turn's person's context for the one `execution.run` it
     # dispatches; nothing a caller sends can name one and `build/1` never
     # sets it. The
-    # root's admission (`Opus.Admission`) seeds the root from it, refuses a
-    # root whose loaded consent revision is not the one it names,
-    # and clears it from the context the run carries on.
+    # root's admission (`Opus.Admission`) seeds the root from it and clears
+    # it from the context the run carries on.
     :launch,
     # How the run this context starts began (`Prima.Origin`): set by the
     # admission entry that builds the context, never from a caller's
     # argument, or nil where no entry named one.
     :origin,
     authenticated: false,
-    # Always false: no builder sets it, since a tincture opens for a person
-    # signed in to this CYFR alone and no caller is anonymous.
-    anonymous: false,
     # The server's operator: the mark on their person row grants it. It is
     # a capability, not a scope — the context still works inside one
     # athanor, the person's own.
@@ -627,13 +605,11 @@ defmodule Sanctum.Context do
            frame_id: frame_id,
            reference: %{publisher: publisher, name: name, version: version},
            version_digest: digest,
-           grant_revision: revision,
            mode: mode
          } = frame
        )
        when is_binary(id) and is_binary(frame_id) and is_binary(publisher) and is_binary(name) and
-              is_binary(version) and is_binary(digest) and is_integer(revision) and revision >= 0 and
-              mode in [:live, :validation],
+              is_binary(version) and is_binary(digest) and mode in [:live, :validation],
        do: frame
 
   defp frame!(other),

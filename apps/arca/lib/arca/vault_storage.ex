@@ -40,7 +40,7 @@ defmodule Arca.VaultStorage do
   ## Transactions
 
   Two functions own every indivisible write, so no caller assembles one
-  out of a sequence. `move_binding/5` is the binding compare-and-set.
+  out of a sequence. `move_binding/4` is the binding compare-and-set.
   `commit_payload/3` is a material write with the status flip and the
   binding move that belong to it, which is the shape of an operator
   rotation and of an OAuth grant commit alike. A rotation that moves no
@@ -75,7 +75,7 @@ defmodule Arca.VaultStorage do
   Every entry names its `destination`, `Prima.Destination`'s JCS text,
   and whether it is `attach_only`; `put/3` refuses an entry without a
   destination, or with one that is not a destination's canonical text,
-  and `move_binding/5` holds a moved destination to the same rule. An
+  and `move_binding/4` holds a moved destination to the same rule. An
   OAuth entry's endpoints are fixed when it is created: a binding move
   naming them is refused `:endpoints_immutable`.
 
@@ -125,12 +125,8 @@ defmodule Arca.VaultStorage do
           updated_at: DateTime.t() | nil
         }
 
-  @typedoc "The binding move, or nothing to move; `blocked_status` is not read."
-  @type rebind :: %{
-          from_digest: String.t() | nil,
-          changes: map(),
-          blocked_status: String.t()
-        }
+  @typedoc "The binding move, or nothing to move."
+  @type rebind :: %{from_digest: String.t() | nil, changes: map()}
 
   @typedoc "What `commit_payload/3` is asked to write, all of it decided by the caller."
   @type payload_plan :: %{
@@ -410,7 +406,7 @@ defmodule Arca.VaultStorage do
 
   @doc """
   Move a living entry's binding from the digest it was read at, as ONE
-  transaction; `blocked_status` is not read.
+  transaction.
 
   `changes` carries the binding columns (`field_names`, `oauth_scopes`,
   `destination`, `attach_only`) and the recomputed `binding_digest`;
@@ -436,45 +432,32 @@ defmodule Arca.VaultStorage do
   move commit together, and a move that loses its compare-and-set rolls
   the proof's consumption back with it.
   """
-  @spec move_binding(Prima.Actor.t(), String.t(), String.t() | nil, map(), String.t(), keyword()) ::
+  @spec move_binding(Prima.Actor.t(), String.t(), String.t() | nil, map(), keyword()) ::
           {:ok, moved()}
           | {:error, :binding_moved | :endpoints_immutable | {:invalid_destination, term()}}
           | {:error, term()}
           | refusal()
-  def move_binding(actor, id, from_digest, changes, blocked_status, opts \\ [])
+  def move_binding(actor, id, from_digest, changes, opts \\ [])
 
-  def move_binding(
-        %Prima.Actor{athanor_id: athanor_id} = actor,
-        id,
-        from_digest,
-        changes,
-        blocked_status,
-        opts
-      )
+  def move_binding(%Prima.Actor{athanor_id: athanor_id} = actor, id, from_digest, changes, opts)
       when resolved(athanor_id) and is_binary(id) and is_map(changes) and
-             (is_binary(from_digest) or is_nil(from_digest)) and is_binary(blocked_status) and
-             is_list(opts) do
+             (is_binary(from_digest) or is_nil(from_digest)) and is_list(opts) do
     verify = Keyword.get(opts, :verify, fn -> :ok end)
 
     with :ok <- movable(changes) do
       Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.move_binding", fn ->
         transact(fn ->
           with :ok <- verify.() do
-            rebind(actor, id, %{
-              from_digest: from_digest,
-              changes: changes,
-              blocked_status: blocked_status
-            })
+            rebind(actor, id, %{from_digest: from_digest, changes: changes})
           end
         end)
       end)
     end
   end
 
-  def move_binding(%Prima.Actor{}, id, from_digest, changes, blocked_status, opts)
+  def move_binding(%Prima.Actor{}, id, from_digest, changes, opts)
       when is_binary(id) and is_map(changes) and
-             (is_binary(from_digest) or is_nil(from_digest)) and is_binary(blocked_status) and
-             is_list(opts),
+             (is_binary(from_digest) or is_nil(from_digest)) and is_list(opts),
       do: {:error, :no_athanor}
 
   @doc """
@@ -526,7 +509,7 @@ defmodule Arca.VaultStorage do
       `active`, and an `active` row stays as it is; any other status is
       refused `{:error, {:invalid_status, status}}` before anything is
       written.
-    * `:rebind` — `nil`, or `move_binding/5`'s three arguments as a map.
+    * `:rebind` — `nil`, or `move_binding/4`'s digest and changes as a map (`t:rebind/0`).
 
   The answer on success is the new `payload_rev` with what the binding
   move did (`t:moved/0`), nothing when the plan moves none: a rotation
@@ -733,7 +716,7 @@ defmodule Arca.VaultStorage do
   defp movable_plan(nil), do: :ok
   defp movable_plan(%{changes: changes}) when is_map(changes), do: movable(changes)
 
-  # The compare-and-set. Callers reach it through `move_binding/5` or
+  # The compare-and-set. Callers reach it through `move_binding/4` or
   # `commit_payload/3`, both of which are already inside a transaction.
   # The entry is held by the compare-and-set's write from here on, so a
   # share created against it waits and reads the moved row, and the shares

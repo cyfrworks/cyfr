@@ -31,7 +31,7 @@ defmodule Prism.Frames do
   A thread's canvas frame is opened for the thread it is handed and runs
   the canvas it is handed: which canvas a thread runs is its caller's
   decision, and nothing here reads a layout. Its credential is minted with
-  the subject (`Sanctum.TinctureAuth.mint_frame_credential/6`), so its row
+  the subject (`Sanctum.TinctureAuth.mint_frame_credential/5`), so its row
   names the thread through every renewal and resume, and its handshake
   carries the thread's kind, id and title, the shell's and never anything
   a frame or a page sends. Its apps stand under its subject, placed from
@@ -51,8 +51,8 @@ defmodule Prism.Frames do
 
   An open reads the version's declaration through `Compendium`, and mints
   the frame's credential bound to the person, the tincture version and its
-  release digest and a fresh frame id: a frame opens with no grant, on its
-  release alone. No URL carries the frame credential.
+  release digest and a fresh frame id: a frame opens on its release
+  alone. No URL carries the frame credential.
 
   A frame's sandbox isolates the tincture's code, not what it is handed:
   whatever a frame is given, its bearer included, is disclosed to the
@@ -163,10 +163,6 @@ defmodule Prism.Frames do
 
   alias Sanctum.Context
   alias Sanctum.TinctureAuth
-
-  # A frame opens under no grant. The frame credential's mint still takes
-  # a grant revision, which nothing compares, so every frame is minted at 0.
-  @no_grant 0
 
   @typedoc "Where an app stands over its canvas."
   @type app_placement ::
@@ -282,10 +278,10 @@ defmodule Prism.Frames do
   @type renewal :: :renewed | :retry | :expired | :refused | :stale
 
   @typedoc """
-  A mint of a frame credential: `Sanctum.TinctureAuth.mint_frame_credential/5`
-  or `mint_validation_credential/5`, which take the same arguments.
+  A mint of a frame credential: `Sanctum.TinctureAuth.mint_frame_credential/4`
+  or `mint_validation_credential/4`, which take the same arguments.
   """
-  @type mint :: (Context.t(), map(), String.t(), non_neg_integer(), String.t() ->
+  @type mint :: (Context.t(), map(), String.t(), String.t() ->
                    {:ok, %{credential: String.t(), id: String.t(), deadline: DateTime.t()}}
                    | {:error, term()})
 
@@ -799,7 +795,7 @@ defmodule Prism.Frames do
     if Map.has_key?(t.frames, key) do
       t
     else
-      mint = &TinctureAuth.mint_frame_credential(&1, &2, &3, &4, &5, id)
+      mint = &TinctureAuth.mint_frame_credential(&1, &2, &3, &4, id)
 
       frame = %{
         canvas_frame(ctx, key, card, "live", mint)
@@ -818,7 +814,7 @@ defmodule Prism.Frames do
   """
   @spec open_validation(Context.t(), t(), String.t(), card(), mint()) :: t()
   def open_validation(%Context{} = ctx, %__MODULE__{} = t, subject, card, mint)
-      when is_function(mint, 5) do
+      when is_function(mint, 4) do
     key = {:validation, subject}
 
     if Map.has_key?(t.frames, key) do
@@ -1290,7 +1286,7 @@ defmodule Prism.Frames do
          {:ok, digest} <- version_digest(ctx, card),
          {:ok, src} <- frame_src(ctx, card, digest),
          {:ok, minted} <-
-           TinctureAuth.mint_frame_credential(ctx, base.reference, digest, @no_grant, frame_id) do
+           TinctureAuth.mint_frame_credential(ctx, base.reference, digest, frame_id) do
       %{
         base
         | src: src,
@@ -1321,7 +1317,7 @@ defmodule Prism.Frames do
          :ok <- opened_as_declared(declaration, key),
          {:ok, digest} <- version_digest(ctx, card),
          {:ok, %{credential: asset}} <- TinctureAuth.mint_asset_credential(ctx, digest),
-         {:ok, minted} <- mint.(ctx, base.reference, digest, @no_grant, frame_id) do
+         {:ok, minted} <- mint.(ctx, base.reference, digest, frame_id) do
       %{
         base
         | src: Prima.TinctureWire.page_path(asset, frame_id),

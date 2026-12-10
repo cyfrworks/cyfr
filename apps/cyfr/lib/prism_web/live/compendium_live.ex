@@ -383,11 +383,6 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
-  # A `changed` naming an entry says its grant moved, which changes no
-  # row of the registry, and a re-list here would collapse the open row.
-  def handle_info(%Cyfr.Bus.Entries{kind: :changed, ref: ref}, socket) when is_binary(ref),
-    do: {:noreply, socket}
-
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
     {:noreply, fetch_entries(socket)}
   end

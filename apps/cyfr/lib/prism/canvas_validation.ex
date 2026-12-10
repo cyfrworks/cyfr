@@ -16,7 +16,7 @@ defmodule Prism.CanvasValidation do
       written.
     * **The trial** (`open/4`): the version opens in a hidden, inert frame
       under a validation credential
-      (`Sanctum.TinctureAuth.mint_validation_credential/5`) and the
+      (`Sanctum.TinctureAuth.mint_validation_credential/4`) and the
       version's asset credential, keyed `{:validation, subject}` by the
       thread whose canvas it is, through
       the frames' one canvas builder, whose handshake names the mode
@@ -107,7 +107,7 @@ defmodule Prism.CanvasValidation do
         frames,
         subject,
         card,
-        &Sanctum.TinctureAuth.mint_validation_credential/5
+        &Sanctum.TinctureAuth.mint_validation_credential/4
       )
 
     case Frames.get(frames, {:validation, subject}) do

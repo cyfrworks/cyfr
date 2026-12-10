@@ -13,10 +13,9 @@ defmodule Sanctum.Shares do
   This is the one module that reads across athanors for a share. Each
   crossing is one of the store's named reads, by the key it is asked
   for: `Arca.Shares.offered_to/2` (the shares whose audience holds the
-  person), `Arca.Shares.member?/3` (one seat in a shared thread, read at use),
-  `Arca.Shares.get_for_source/2` (one share and its source, by the id a
-  binding names) and `Arca.Shares.administrator_shares/1` (a first
-  sign-in's candidates). The use count and the unseal read the owner's
+  person), `Arca.Shares.member?/3` (one seat in a shared thread, read at use)
+  and `Arca.Shares.get_for_source/2` (one share and its source, by the id
+  an answer names). The use count and the unseal read the owner's
   rows under the owner's own internal context (`owner_context/1`, the
   one place that context is built for a share), every query scoped to
   the owner's athanor.
@@ -42,20 +41,17 @@ defmodule Sanctum.Shares do
 
   ## A person's use
 
-  `binding/2` answers one share as a consent binds it for the context's
-  person, and `offered/1` every share offered to them, each with the
+  `binding/2` answers one share as the context's person may use it, and
+  `offered/1` every share offered to them, each with the
   owner's display name and the source entry's binding facts, never its
   name or material. A share answers only while it is active, its audience
   includes the person (everyone, or a person seated in an active shared
   thread, read now), the person is not its owner, the person and the owner stand
   (`Sanctum.Caller.stands?/2`), and the source is active and attach-only.
-  `binding_facts/2` answers the source's facts for any active share to a
-  boot's revision that has no person, and `administrator_shares/1` the
-  shares to everyone of the platform administrator a first sign-in binds
-  from.
 
-  `resolve/5` is the attach path's read (`Sanctum.Attach`), in the order
-  its doc gives, nothing counted or unsealed before a check that refuses.
+  `attach_value/5` is the attach path's read (`Sanctum.Attach`), in the
+  order its doc gives, nothing counted or unsealed before a check that
+  refuses.
 
   ## Announcements
 
@@ -93,11 +89,10 @@ defmodule Sanctum.Shares do
         }
 
   @typedoc """
-  A share as a consent binds it for a person: the source entry's binding
-  facts, the digest derived from them, the owner's display name, and the
-  audience the share was read at (`audience`, `thread_id`), which a
-  revision binding it is held to under its lock. No name of the entry and
-  no material.
+  A share as a person may use it: the source entry's binding facts, the
+  digest derived from them, the owner's display name, and the audience
+  the share was read at (`audience`, `thread_id`). No name of the entry
+  and no material.
   """
   @type binding_view :: %{
           id: String.t(),
@@ -110,21 +105,6 @@ defmodule Sanctum.Shares do
           destination: %{String.t() => term()} | nil,
           binding_digest: String.t(),
           status: String.t(),
-          attach_only: true
-        }
-
-  @typedoc """
-  What a carried binding with no person is held to: the source's facts,
-  and the audience the share was read at.
-  """
-  @type binding_facts :: %{
-          audience: String.t(),
-          thread_id: String.t() | nil,
-          kind: String.t(),
-          provider_hint: String.t(),
-          field_names: [String.t()],
-          status: String.t(),
-          binding_digest: String.t(),
           attach_only: true
         }
 
@@ -306,7 +286,7 @@ defmodule Sanctum.Shares do
   def set_caps(%Context{}, _params), do: {:error, :share_required}
 
   @doc """
-  Revoke a share of the context's own athanor (`Arca.Shares.revoke/3`):
+  Revoke a share of the context's own athanor (`Arca.Shares.revoke/2`):
   the next use through it is refused, and a recipient's standing answer
   that names it no longer serves, so its line asks again. A share
   already revoked is revoked again, so a retry finishes the job.
@@ -314,8 +294,7 @@ defmodule Sanctum.Shares do
   @spec revoke(Context.t(), String.t()) :: :ok | {:error, term()}
   def revoke(%Context{} = ctx, share_id) when is_binary(share_id) do
     with :ok <- owner(ctx),
-         {:ok, _revoked} <-
-           Store.revoke(Context.actor(ctx), share_id, Sanctum.Vault.blocked_profile_status()) do
+         {:ok, _revoked} <- Store.revoke(Context.actor(ctx), share_id) do
       announce(ctx.instance, ctx, :revoked, share_id)
       :ok
     end
@@ -326,7 +305,7 @@ defmodule Sanctum.Shares do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The share `share_id` as a consent binds it for the context's person
+  The share `share_id` as the context's person may use it
   (`t:binding_view/0`), or why not, in order: an unauthenticated caller
   (`{:error, :anonymous_denied}`), a person who does not stand
   (`{:error, :denied}`), a share that is absent, revoked, not to an
@@ -390,118 +369,9 @@ defmodule Sanctum.Shares do
     end
   end
 
-  @doc """
-  The active shares to everyone whose owner holds the platform
-  administrator's capability and stands, newest first, as `binding/2`
-  answers each for the context's person: what a new person's first
-  sign-in binds from (`Sanctum.Consent.Bootstrap`), which picks by fit.
-  A share of the person's own is not among them.
-
-  The person's own standing is not read here: the caller is a first
-  sign-in's walk, whose person stands by the sign-in that admitted it.
-  A caller without that precondition reads `offered/1`, which holds the
-  person to `Sanctum.Caller.stands?/2` first.
-  """
-  @spec administrator_shares(Context.t()) :: {:ok, [binding_view()]} | {:error, term()}
-  def administrator_shares(%Context{} = ctx) do
-    with :ok <- person(ctx),
-         {:ok, rows} <- unavailable(Store.administrator_shares(Context.actor(ctx))),
-         {:ok, pairs} <- admitted(ctx.instance, rows, &not_own(ctx, &1)) do
-      {:ok, Enum.map(pairs, &elem(&1, 1))}
-    end
-  end
-
-  @doc """
-  The facts a boot's revision with no person holds a carried share
-  binding to (`Sanctum.Consent.Bootstrap`): the source's `kind`,
-  `provider_hint`, `field_names`, `status` and derived `binding_digest`,
-  and the share's `audience` and `thread_id`, which the revision's lock
-  holds the share to, for any active share. A share absent or revoked is
-  `{:error, :not_offered}`, a source no longer active
-  `{:error, {:entry_unavailable, status}}`, and a damaged source
-  `{:error, :corrupt}`.
-  Nothing is unsealed and no person is named: whose use it is, the
-  attach path decides.
-  """
-  @spec binding_facts(Prima.Instance.t(), String.t()) :: {:ok, binding_facts()} | {:error, term()}
-  def binding_facts(instance, share_id) when is_binary(share_id) do
-    with {:ok, offered} <- source(instance, share_id),
-         :ok <- active(offered),
-         {:ok, view} <- view(instance, offered) do
-      {:ok, Map.drop(view, [:id, :owner, :destination])}
-    end
-  end
-
   # ---------------------------------------------------------------------------
   # The attach path
   # ---------------------------------------------------------------------------
-
-  @doc """
-  Resolve the share `share_id` for one attached request: the value of
-  the source entry's field `take` names (`{:field, need_field,
-  entry_field}`), for `request` (`%{uri: %URI{}, method: _}`), held to
-  `approved_digest`, the digest the person's consent approved.
-
-  In order, nothing counted or unsealed before a check that refuses:
-
-    1. the context's person stands (`{:error, :denied}`);
-    2. the share is active and its audience includes them, read now, and
-       it is not their own (`{:error, :not_offered}`);
-    3. its owner stands (`{:error, :owner_not_standing}`);
-    4. the source entry is active (`{:error, {:entry_unavailable,
-       status}}`), attach-only and of a shareable kind
-       (`{:error, :corrupt}`);
-    5. the digest derived from the source's binding fields equals
-       `approved_digest` (`{:error, :binding_went_stale}`);
-    6. the request is inside the source's destination
-       (`{:error, :destination_mismatch}`);
-    7. one use is counted under the share's caps, read from its locked
-       row (`Arca.ShareUsage.claim/4`), refused only under a set cap that
-       is reached (`{:error, {:connection_cap, reset_at}}`), and refused
-       as not offered when the row was revoked or its audience moved from
-       the one step 2 admitted the person under;
-    8. the material is unsealed under the owner's internal context
-       through `Sanctum.VaultReader.load_and_unseal/2`, with a resource
-       naming the source entry and `approved_digest`, so that read decides
-       the digest once more (`{:error, :binding_went_stale}`), and material
-       that does not open or decode is `{:error, :unseal_failed}`, a
-       refusal that carries none of it; then the one field is read
-       (`{:error, {:missing_field, need_field}}`).
-
-  A use counted stands whatever follows: the request was admitted. The
-  value is answered alone; the rest of the material never leaves here.
-  """
-  @spec resolve(
-          Context.t(),
-          String.t(),
-          String.t(),
-          %{uri: URI.t(), method: String.t()},
-          {:field, String.t(), String.t()}
-        ) :: {:ok, String.t()} | {:error, term()}
-  def resolve(
-        %Context{} = ctx,
-        share_id,
-        approved_digest,
-        %{uri: %URI{}, method: method} = request,
-        {:field, _need_field, _entry_field} = take
-      )
-      when is_binary(share_id) and is_binary(approved_digest) and is_binary(method) do
-    with :ok <- person(ctx),
-         :ok <- recipient_stands(ctx),
-         {:ok, offered} <- source(ctx.instance, share_id),
-         :ok <- offered_to(ctx, offered),
-         :ok <- owner_stands(ctx.instance, offered),
-         {:ok, view} <- view(ctx.instance, offered),
-         :ok <- same_digest(view.binding_digest, approved_digest),
-         :ok <- inside(offered.source.destination, request) do
-      owner = owner_context(ctx.instance, offered)
-
-      with {:ok, _counted} <- claim(owner, offered.share, ctx.user_id),
-           {:ok, payload} <- unseal(owner, offered.source.id, approved_digest) do
-        field_value(payload, take)
-      end
-    end
-  end
 
   @doc """
   The share `share_id` as a run's credential line may use it, read as
@@ -612,7 +482,7 @@ defmodule Sanctum.Shares do
   # The owner's own internal context, in the share's athanor: the one
   # place it is built for a share. It projects a system actor of that
   # athanor alone, wider than a person's, and reads only the share's own
-  # use rows and its source entry, for the person whose consent named it.
+  # use rows and its source entry, for the person whose answer chose it.
   defp owner_context(instance, %{share: share}),
     do: Context.internal(instance, athanor_id: share.athanor_id, scope: :athanor)
 
@@ -639,8 +509,8 @@ defmodule Sanctum.Shares do
   # since the digest was compared is stale, one gone is no longer offered,
   # and any material that does not open or decode is `:unseal_failed`,
   # whatever the reader or the decoder answered.
-  defp unseal(owner, entry_id, approved_digest) do
-    case VaultReader.load_and_unseal(owner, %{entry_id: entry_id, binding_digest: approved_digest}) do
+  defp unseal(owner, entry_id, digest) do
+    case VaultReader.load_and_unseal(owner, %{entry_id: entry_id, binding_digest: digest}) do
       {:ok, _entry, payload} ->
         {:ok, payload}
 
@@ -801,12 +671,6 @@ defmodule Sanctum.Shares do
   end
 
   defp corrupt, do: {:error, :corrupt}
-
-  defp same_digest(derived, approved) do
-    if Plug.Crypto.secure_compare(derived, approved),
-      do: :ok,
-      else: {:error, :binding_went_stale}
-  end
 
   # The request inside the source's destination, its stored text read back
   # through the grammar: a row whose destination is absent or does not

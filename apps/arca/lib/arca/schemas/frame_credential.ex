@@ -45,7 +45,6 @@ defmodule Arca.Schemas.FrameCredential do
     field :name, :string
     field :version, :string
     field :version_digest, :string
-    field :grant_revision, :integer
     field :frame_id, :string
     field :source_kind, :string
     field :source_id, :string

@@ -35,14 +35,11 @@ defmodule Prima.Manifest.Tincture do
   struct.
 
   `digest/1` is taken over the canonical JSON of the blocks
-  (`Prima.JCS`): sets sorted and deduplicated, absent fields omitted. The
-  consent shape carries it as `tincture_digest`
-  (`Sanctum.Consent.ShapeDerivation`), and a stream grant binds to it, so
-  a version that declares more asks again. Of a desktop it covers `data`
-  and `feeds`, through the streams derived from them, and the `acts` it
-  sends on a card, sorted, and omitted when it declares none;
-  `params`, `prefs` and `chrome` carry no authority and stay out, as
-  `frame.size` and `subjects` do.
+  (`Prima.JCS`): sets sorted and deduplicated, absent fields omitted. Of
+  a desktop it covers `data` and `feeds`, through the streams derived
+  from them, and the `acts` it sends on a card, sorted, and omitted when
+  it declares none; `params`, `prefs` and `chrome` carry no authority and
+  stay out, as `frame.size` and `subjects` do.
 
   A frame block declares something only when it names reach: a
   capability or `background` true. A block that names none, empty or

@@ -525,12 +525,12 @@ defmodule Arca.Shares do
   row is taken exclusive and moved to `revoked` (`Arca.StatusTransitions`'s
   `:shares`). A share already revoked is revoked again, so a retry
   finishes what an earlier attempt left. One the athanor does not hold is
-  `{:error, :not_found}`. `blocked_status` is not read.
+  `{:error, :not_found}`.
   """
-  @spec revoke(Prima.Actor.t(), String.t(), String.t()) ::
+  @spec revoke(Prima.Actor.t(), String.t()) ::
           {:ok, revoked()} | {:error, :not_found | :no_athanor | term()}
-  def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id, blocked_status)
-      when resolved(athanor_id) and is_binary(id) and is_binary(blocked_status) do
+  def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id)
+      when resolved(athanor_id) and is_binary(id) do
     Arca.Repo.Errors.on_file(actor, "Arca.Shares.revoke", fn ->
       Arca.Repo.locking_transaction(fn ->
         actor
@@ -541,8 +541,7 @@ defmodule Arca.Shares do
     end)
   end
 
-  def revoke(%Prima.Actor{}, id, blocked_status) when is_binary(id) and is_binary(blocked_status),
-    do: {:error, :no_athanor}
+  def revoke(%Prima.Actor{}, id) when is_binary(id), do: {:error, :no_athanor}
 
   @doc """
   Revoke every active share of the entry `entry_id` of the actor's

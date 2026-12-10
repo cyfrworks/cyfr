@@ -502,7 +502,7 @@ defmodule Opus.Admission do
   # the check `root/3` makes of each node of a root's graph. A child's row
   # is read again at its admission, so the row is checked here for every
   # run, root and child alike; one that does not re-derive raises the
-  # integrity alarm (`Sanctum.Consent.Loader.integrity_alarm/2`),
+  # integrity alarm (`integrity_alarm/2`),
   # by the executions the run is admitted under, and is the run's damaged
   # graph of reagents.
   defp intact(ctx, entry_ref, entry, opts) do
@@ -512,7 +512,7 @@ defmodule Opus.Admission do
 
       :mismatch ->
         :ok =
-          Sanctum.Consent.Loader.integrity_alarm([entry_ref], %{
+          integrity_alarm([entry_ref], %{
             athanor_id: ctx.athanor_id,
             root_execution_id: opts[:root_execution_id],
             parent_execution_id: opts[:parent_execution_id]
@@ -1186,7 +1186,7 @@ defmodule Opus.Admission do
 
           mismatched ->
             :ok =
-              Sanctum.Consent.Loader.integrity_alarm(mismatched, %{
+              integrity_alarm(mismatched, %{
                 athanor_id: ctx.athanor_id,
                 root_execution_id: nil,
                 parent_execution_id: nil
@@ -1204,6 +1204,29 @@ defmodule Opus.Admission do
       {:error, _damaged_or_incomplete} ->
         {:error, {:corrupt, {:entry_graph, entry_ref}}}
     end
+  end
+
+  # The activation integrity alarm for `nodes`, the references whose
+  # release digest does not re-derive from their row's digest and
+  # manifest, for a run of `subject`'s athanor admitted under its
+  # executions: one error log line, and
+  # `[:cyfr, :sanctum, :consent, :integrity_alarm]`, which the audit trail
+  # records, measuring the nodes' `count`, with `nodes` and the subject's
+  # fields as its metadata. The one alarm of a root's graph and a child's
+  # row alike.
+  defp integrity_alarm([_ | _] = nodes, subject) when is_map(subject) do
+    named = Enum.map_join(subject, " ", fn {field, value} -> "#{field}=#{value}" end)
+
+    Logger.error(
+      "[Opus.Admission] activation integrity alarm — release digest does not " <>
+        "re-derive from its row: #{named} nodes=#{inspect(nodes)}"
+    )
+
+    :telemetry.execute(
+      [:cyfr, :sanctum, :consent, :integrity_alarm],
+      %{count: length(nodes)},
+      Map.put(subject, :nodes, nodes)
+    )
   end
 
   # An option is kept only when it carries a value.

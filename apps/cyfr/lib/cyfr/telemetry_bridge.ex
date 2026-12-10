@@ -279,21 +279,6 @@ defmodule Cyfr.TelemetryBridge do
 
   defp messages([:cyfr, :schedules, :completed], _measurements, %{kind: "feed"}), do: []
 
-  # A grant moved: the entry it is for is named, so a reader of the
-  # registry reads whether its grant is current again.
-  defp messages([:cyfr, :sanctum, :consent, :changed], _measurements, meta) do
-    fields =
-      case Prima.EntryRef.parse(meta[:source_ref] || "") do
-        {:ok, %{kind: kind, namespace: namespace, name: name}} ->
-          %{ref: Prima.EntryRef.build(kind, namespace, name), name: name}
-
-        _unparsed ->
-          %{}
-      end
-
-    [tenant(meta, &Bus.entries/1, &Entries.new(&1, :changed, fields))]
-  end
-
   defp messages([:cyfr, :compendium, :entry, action], _measurements, meta)
        when action in [:install, :remove, :push] do
     kind = %{install: :installed, remove: :removed, push: :pushed}[action]

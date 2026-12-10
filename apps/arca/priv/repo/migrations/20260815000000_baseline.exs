@@ -416,11 +416,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       expr: "state IN ('active', 'suspended', 'revoked')"
     }
 
-    revision_counted = %{
-      name: "frame_credentials_grant_revision_counted",
-      expr: "grant_revision >= 0"
-    }
-
     purpose_known = %{
       name: "frame_credentials_purpose_known",
       expr: "purpose IN ('live', 'validation')"
@@ -444,9 +439,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :name, :string, null: false
       add :version, :string, null: false
       add :version_digest, :string, null: false
-
-      add :grant_revision, :bigint, null: false
-
       add :frame_id, :string, null: false
       add :source_kind, :string, null: false
       add :source_id, :string, null: false
@@ -461,7 +453,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    check(:frame_credentials, revision_counted)
     check(:frame_credentials, state_known)
     check(:frame_credentials, purpose_known)
 

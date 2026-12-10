@@ -24,14 +24,12 @@ defmodule Sanctum.Provisioning do
   Copying the seed bundle in, scanning it into rows, pulling the published
   closure, checking the shipped Aqua tree and indexing the athanor's agents
   are the Compendium's work, not identity's — `Compendium.Provisioning`
-  owns them. This module owns the athanor's **claim**, the **consent
-  bootstrap** the fill mints, the **readiness and failure writes** on the
-  row, and the **tenancy writes** that mint a person their own athanor. It
-  asks for the fill through the entry-facts port
-  (`Sanctum.Consent.Entries.fill/4`), which the Compendium
+  owns them. This module owns the athanor's **claim**, the **readiness
+  and failure writes** on the row, and the **tenancy writes** that mint a
+  person their own athanor. It asks for the fill through the entry-facts
+  port (`Sanctum.Consent.Entries.fill/4`), which the Compendium
   implements; nothing here names it. The port is asked with no transaction
-  open, because the fill calls back down into this module for the claim
-  and the consents.
+  open, because the fill calls back down into this module for the claim.
 
   ## Entry points
 
@@ -45,13 +43,13 @@ defmodule Sanctum.Provisioning do
     * `after_sign_in/2`'s personal fill (`sign_in`): the row and the seat
       were written by the admission. The sign-in runs the fill's local
       half in its own request, under the claim and before the person's
-      session exists, which mints the shipped entries' baseline
-      consents without waiting on a registry; then the whole fill runs in
-      the background under a claim of its own (`Compendium.Provisioning`).
-      A local half that fails is recorded on the row and the sign-in goes
-      on. A held claim means someone is filling already, and the sign-in
-      adds nothing, even when the holder is a second sign-in answered at
-      the same moment whose local half has not yet minted. No backoff.
+      session exists, which lays the shipped entries in without waiting
+      on a registry; then the whole fill runs in the background under a
+      claim of its own (`Compendium.Provisioning`). A local half that
+      fails is recorded on the row and the sign-in goes on. A held claim
+      means someone is filling already, and the sign-in adds nothing, even
+      when the holder is a second sign-in answered at the same moment
+      whose local half has not yet landed. No backoff.
     * `start_provisioning/1`, `ready/1` and `status/1` (`first_need`):
       readers never claim and never wait. They read the claim once and
       answer — filled, filling, failed — and ask for a fill only when
@@ -80,8 +78,7 @@ defmodule Sanctum.Provisioning do
   attempt verifies the slot and the claim's owner and fence live in its
   own transaction: the lease's renewal, readiness — the verdict `ready`
   and the athanor's `provisioned_at`, written together — a failure's
-  verdict and its record on the row, the consent mint and its revision,
-  and the agent index. An attempt whose member lost its slot, or whose
+  verdict and its record on the row, and the agent index. An attempt whose member lost its slot, or whose
   claim a successor took, writes none of them and answers
   `{:error, :provisioning_busy}`; its claim, no longer renewed, runs out
   or is released, and the next attempt fills the athanor.
@@ -334,8 +331,8 @@ defmodule Sanctum.Provisioning do
 
   Reads of the bundle do not use this: the tree reads through the seed
   overlay from the moment the row exists, so a roster is real straight
-  away. What a fill adds is the baseline consent a turn pins, which is why
-  `Aqua.Runner` is what waits.
+  away. What a fill adds is the registered entries a turn's runs root in,
+  which is why `Aqua.Runner` is what waits.
   """
   @spec ready(Context.t()) :: :ok | {:error, :not_provisioned}
   def ready(%Context{} = ctx) do
@@ -866,67 +863,6 @@ defmodule Sanctum.Provisioning do
   end
 
   @doc """
-  The baseline consents for everything the fill registered, minted under
-  the attempt's claim. `:ok` when every vouched local source holds one;
-  `{:unminted, refs}` names what did not mint and why.
-
-  A skip for "already bootstrapped", "not vouched" (a member-authored
-  or edited source) or "revoked" (a grant its person revoked) is not a
-  provisioning failure: those consent through the walk.
-  """
-  @spec bootstrap_consents(Context.t(), claim()) ::
-          {:ok, Sanctum.Consent.Bootstrap.result()}
-          | {:unminted, [{String.t(), term()}]}
-          | {:error, term()}
-  def bootstrap_consents(%Context{} = ctx, claim) do
-    with {:ok, bootstrap} <- Sanctum.Consent.Bootstrap.run(ctx, claim),
-         :ok <- all_minted(bootstrap) do
-      {:ok, bootstrap}
-    end
-  end
-
-  @doc """
-  The consents a single install answers for: its own. The walk covers
-  every source in the athanor, so a skip belonging to another one is that
-  source's business.
-  """
-  @spec bootstrap_consents_for(Context.t(), claim(), String.t()) :: :ok | {:error, term()}
-  def bootstrap_consents_for(%Context{} = ctx, claim, entry_ref) do
-    case bootstrap_consents(ctx, claim) do
-      {:ok, _bootstrap} ->
-        :ok
-
-      {:unminted, unminted} ->
-        if Enum.any?(unminted, fn {skipped_ref, _reason} ->
-             same_entry?(skipped_ref, entry_ref)
-           end),
-           do: {:error, {:consent_not_minted, entry_ref}},
-           else: :ok
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp all_minted(%{skipped: skipped}) do
-    case Enum.reject(skipped, fn {_ref, reason} ->
-           reason in [:already_bootstrapped, :not_vouched, :revoked]
-         end) do
-      [] -> :ok
-      unminted -> {:unminted, unminted}
-    end
-  end
-
-  defp same_entry?(a, b) do
-    with {:ok, a_name} <- Prima.EntryRef.to_name_ref(a),
-         {:ok, b_name} <- Prima.EntryRef.to_name_ref(b) do
-      a_name == b_name
-    else
-      _ -> a == b
-    end
-  end
-
-  @doc """
   Tell the athanor's subscribers it is filled, once `settle/5`'s verdict
   `ready` has committed readiness: announcing a fill that did not finish
   would have every listener read the bundle again and ask for another
@@ -970,13 +906,8 @@ defmodule Sanctum.Provisioning do
   slot it was taken under are still this attempt's (as `settle/5`'s): an
   attempt that lost either leaves the successor's record alone.
 
-  The `bootstrap` step's list of sources that did not mint
-  (`bootstrap_consents/2`'s `{:unminted, refs}`) is recorded and logged
-  as each source and why, `"<ref>: <sentence>"` joined by `"; "`: the
-  sentence always comes from `Prima.Refusal.message/1`, including its
-  existing internal fallback for an unknown reason. Other bootstrap
-  details and every other step are recorded as the term reads. The
-  answer carries the original term either way.
+  The detail is recorded as the term reads, and the answer carries the
+  original term.
   """
   @spec record_failure(
           Prima.Instance.t(),
@@ -987,7 +918,7 @@ defmodule Sanctum.Provisioning do
         ) ::
           {:error, term()}
   def record_failure(instance, claim, athanor, step, detail) do
-    said = failure_detail(step, detail)
+    said = inspect(detail)
     now = DateTime.utc_now()
 
     stamps = [
@@ -1025,32 +956,16 @@ defmodule Sanctum.Provisioning do
     end
   end
 
-  # What a failure says on the row, in the claim and in the log: a person
-  # reads the row (the chat's provisioning note, the athanor tool), so a
-  # consent mint that skipped sources names each with the refusal's own
-  # sentence rather than the term.
-  defp failure_detail(:bootstrap, [_ | _] = skipped) do
-    if Enum.all?(skipped, &match?({ref, _reason} when is_binary(ref), &1)),
-      do: Enum.map_join(skipped, "; ", fn {ref, reason} -> "#{ref}: #{sentence(reason)}" end),
-      else: inspect(skipped)
-  end
-
-  defp failure_detail(_step, detail), do: inspect(detail)
-
-  defp sentence(reason), do: Prima.Refusal.message(reason)
-
   # ---- contexts --------------------------------------------------------------
 
   @doc """
-  The person's context, focused on the athanor: their pull credential,
-  their attribution on the minted consents.
+  The person's context, focused on the athanor: their pull credential.
 
   Permissions are stated explicitly per `Context.for_scheduled/2`'s
   convention — never `[:*]`, so what provisioning runs with is visible
   here and cannot silently widen. The path performs storage acts only
   (the seed scan, registration rows, registry pulls into `entries/`);
-  it never executes a reagent, and the consent bootstrap mints via
-  `granted_via: "bootstrap"`, not through the consent surface gates.
+  it never executes a reagent.
   `auth_method: :session`, the label of a person's browser sign-in, records
   provenance honestly — this context exists because the person signed
   in; no gate on this path requires the interactive class.

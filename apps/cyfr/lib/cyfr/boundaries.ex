@@ -440,8 +440,8 @@ defmodule Cyfr.Boundaries do
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
-          "athanor that is identity's: the claim it runs under, the baseline consents, " <>
-          "the readiness and failure writes on the row. `Compendium.Provisioning` owns " <>
+          "athanor that is identity's: the claim it runs under and the readiness and " <>
+          "failure writes on the row. `Compendium.Provisioning` owns " <>
           "the work on entries and calls down into it. OCI and registry transports " <>
           "use Sanctum.Network and Sanctum.Egress for validated outbound requests. " <>
           "A person's push tokens are sealed and read by `Sanctum.RegistryCredentials`, " <>
@@ -626,7 +626,7 @@ defmodule Cyfr.Boundaries do
           "suspend, resume and revoke each frame credential through " <>
           "`Sanctum.TinctureAuth`, and a canvas's validation " <>
           "(`Prism.CanvasValidation`) mints its validation credential there " <>
-          "(`mint_validation_credential/5`). " <>
+          "(`mint_validation_credential/4`). " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -1060,7 +1060,7 @@ defmodule Cyfr.Boundaries do
       into: "Compendium",
       allow: [],
       reason:
-        "everything consent reads about an entry comes through the " <>
+        "everything identity reads about an entry comes through the " <>
           "`Sanctum.Consent.Entries` port, and the one question a sign-in asks the " <>
           "registry, the account's name, is Sanctum's own request (`Sanctum.Handle`). " <>
           "A foundation's build does not see the host's boundaries: its pruned code path " <>
@@ -1994,9 +1994,6 @@ defmodule Cyfr.Boundaries do
       withdraw: 1
     ],
     "Sanctum.Consent.Entries" => [install!: 1],
-    # Admission raises a run's integrity alarm, for a release that does
-    # not re-derive from its row, through the loader's one definition.
-    "Sanctum.Consent.Loader" => [integrity_alarm: 2],
     "Sanctum.Context" => [
       actor: 1,
       athanor!: 1,
@@ -2185,10 +2182,10 @@ defmodule Cyfr.Boundaries do
       consume_validation: 3,
       frame_binding: 2,
       mint_asset_credential: 2,
+      mint_frame_credential: 4,
       mint_frame_credential: 5,
-      mint_frame_credential: 6,
       mint_playground_credential: 2,
-      mint_validation_credential: 5,
+      mint_validation_credential: 4,
       page_frame: 3,
       renew_frame: 2,
       resume_frame: 2,

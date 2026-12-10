@@ -43,13 +43,12 @@ defmodule PrismWeb.ConnCase do
   Make `athanor_id` an athanor a turn can run in: the shipped tree and the
   reagents the soul runs on (its brain `r:local.openai`, and the files and
   http reagents), laid in a seed of the test's own
-  (`Cyfr.Test.SeedBundle.lay!/1`), copied in, indexed, the baseline
-  consents a turn pins minted, the soul's and its brain's, as a fill leaves
-  them, and a key connected to the openai reagent, which its runs unseal
-  when they attach.
-  `user_id` is the athanor's person, whom the bootstrap runs as. The
-  context it answers is that person in Prism, so its origin is
-  `interactive`, as a turn sent from the console is.
+  (`Cyfr.Test.SeedBundle.lay!/1`), copied in and indexed, as a fill
+  leaves them, and a key entered for the openai reagent, which its runs
+  unseal when they attach.
+  `user_id` is the athanor's person. The context it answers is that
+  person in Prism, so its origin is `interactive`, as a turn sent from
+  the console is.
   """
   def ready_athanor!(athanor_id, user_id) do
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
@@ -63,9 +62,8 @@ defmodule PrismWeb.ConnCase do
 
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, "r:local.openai", %{
+    Sanctum.TestContext.key!(ctx, "r:local.openai", %{
       "OPENAI_API_KEY" => "sk-test"
     })
 
