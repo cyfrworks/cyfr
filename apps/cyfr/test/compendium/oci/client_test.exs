@@ -1053,26 +1053,6 @@ defmodule Compendium.OCI.ClientTest do
       {:ok, cosign_dir: dir, tag_ref: "#{ctx.registry}/#{@repo}:1.0.0"}
     end
 
-    # The person's grant to the pulled reagent through the consent walk,
-    # as they make it, admitting runs over `/mcp`.
-    defp consent!(ctx) do
-      person = Sanctum.TestContext.via(ctx.a, :prism)
-      decisions = %{ref: @run_ref}
-      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: @run_ref})
-      {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(person, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
-
-      :ok
-    end
-
     defp run(ctx, verify \\ nil) do
       args = %{"action" => "run", "reference" => @run_ref, "function" => "api#run", "args" => %{}}
       args = if verify, do: Map.put(args, "verify", verify), else: args
@@ -1106,7 +1086,6 @@ defmodule Compendium.OCI.ClientTest do
       # setting off the pull stores the reagent unverified.
       cosign(ctx, signs: "sha256:" <> String.duplicate("1", 64))
       assert {:ok, _} = Client.pull(ctx.a, ctx.tag_ref)
-      consent!(ctx)
 
       assert {:ok, %{source: "oci", signature_verified: false}} =
                Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
@@ -1125,7 +1104,6 @@ defmodule Compendium.OCI.ClientTest do
     test "a row whose source names no ingress is refused, whatever the setting", ctx do
       cosign(ctx, signs: "sha256:" <> String.duplicate("1", 64))
       assert {:ok, _} = Client.pull(ctx.a, ctx.tag_ref)
-      consent!(ctx)
       assert completed?(run(ctx))
 
       # No ingress writes "published"; a row that came to hold it by any
@@ -1154,7 +1132,6 @@ defmodule Compendium.OCI.ClientTest do
       # the pull did not fetch.
       cosign(ctx, answers: "sha256:" <> String.duplicate("0", 64))
       assert {:ok, _} = Client.pull(ctx.a, ctx.tag_ref)
-      consent!(ctx)
 
       assert {:ok, %{source: "oci", signature_verified: false}} =
                Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
@@ -1169,7 +1146,6 @@ defmodule Compendium.OCI.ClientTest do
     test "a pin naming another signer is refused, and the key that signed runs", ctx do
       signer = keyed!(ctx)
       assert {:ok, _} = Client.pull(ctx.a, ctx.tag_ref)
-      consent!(ctx)
 
       other = "key:sha256:" <> String.duplicate("f", 64)
 
@@ -1190,7 +1166,6 @@ defmodule Compendium.OCI.ClientTest do
     test "a keyless-verified reagent runs unpinned and refuses any pin", ctx do
       cosign(ctx, signs: ctx.pin)
       assert {:ok, _} = Client.pull(ctx.a, ctx.tag_ref)
-      consent!(ctx)
 
       assert {:ok, %{signature_verified: true, signer_identity: nil}} =
                Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")

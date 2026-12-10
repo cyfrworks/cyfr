@@ -351,7 +351,6 @@ defmodule Compendium.ProviderTest do
       assert "inspect" in actions
       assert "pull" in actions
       assert "push" in actions
-      assert "register" in actions
       assert "categories" in actions
       assert "get_blob" in actions
       assert "list" in actions
@@ -530,7 +529,8 @@ defmodule Compendium.ProviderTest do
         })
 
       assert err_msg(msg) =~ "not a version the server ships"
-      assert err_msg(msg) =~ "cyfr register"
+      assert err_msg(msg) =~ "a local entry comes from your tree, never pulled"
+      refute err_msg(msg) =~ "register"
     end
 
     test "rejects an OCI pull from a non-configured registry host", %{ctx: ctx} do
@@ -914,157 +914,28 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
-  # Entry Tool - Register Action
+  # No register, no setup plan
   # ============================================================================
 
-  describe "entry tool - register action" do
-    test "scans and returns summary with no args", %{ctx: _ctx} do
-      {:ok, result} =
-        Provider.handle(
-          "entry",
-          %Sanctum.Context{
-            instance: SuiteBoot.instance(),
-            user_id: "test",
-            athanor_id: "ath_test",
-            scope: :athanor,
-            permissions: MapSet.new([:*]),
-            authenticated: true
-          },
-          %{"action" => "register"}
-        )
-
-      assert result.status == "scanned"
-      assert is_integer(result.registered)
-      assert is_integer(result.unchanged)
-      assert is_integer(result.pruned)
-      assert is_integer(result.errors)
-      assert is_integer(result.total)
-      assert is_integer(result.elapsed_ms)
-    end
-
-    test "register action does not require directory parameter" do
+  # D8: registration is facts. An entry of the athanor's own is registered
+  # as it is written, and as each change of its unit under `entries/`
+  # lands, so the tool offers no step anyone performs and no setup plan.
+  describe "entry tool - no register, no setup plan" do
+    test "the tool declares neither, and the gate runs neither", %{ctx: ctx} do
       tool = Enum.find(Provider.tools(), &(&1.name == "entry"))
-      # The schema does not accept a directory property.
-      refute Map.has_key?(action_schema(tool, "register")["properties"], "directory")
-    end
+      actions = tool.input_schema["properties"]["action"]["enum"]
 
-    # Two entries share two missing dependencies, each requiring the one
-    # the other marks optional: both are required, so the local one is
-    # reported missing and the published one is pulled (here the registry
-    # refuses it, so it is a failed pull), and neither is merely optional.
-    test "a dependency any registered entry requires is required, whoever declared it first",
-         %{ctx: ctx, test_dir: test_dir} do
-      local = "r:local.shared-local:1.0.0"
-      published = "r:acme.shared-published:1.0.0"
+      refute "register" in actions
+      refute "setup_plan" in actions
 
-      for {name, optional} <- [{"shares-a", published}, {"shares-b", local}] do
-        setup_dep_test_dir(test_dir, name, "1.0.0", %{
-          "version" => "1.0.0",
-          "description" => "A reagent sharing two dependencies",
-          "dependencies" => %{
-            "static" =>
-              for ref <- [local, published] do
-                %{"ref" => ref, "optional" => ref == optional, "reason" => "Shared"}
-              end
-          }
-        })
+      for action <- ~w(register setup_plan) do
+        assert {:error, _refused} =
+                 Sanctum.Gate.call_external("entry", ctx, %{
+                   "action" => action,
+                   "reference" => "r:local.example-tool:1.0.0"
+                 }),
+               action
       end
-
-      assert {:ok, result} = Provider.handle("entry", ctx, %{"action" => "register"})
-
-      assert result.missing_local_deps == [local]
-      assert result.failed_pulls == [published]
-      assert result.optional_missing == []
-    end
-
-    test "a registered entry's declared dependencies are checked whatever its kind",
-         %{ctx: ctx, test_dir: test_dir} do
-      declaring = fn kind ->
-        %{
-          "name" => "needs-#{kind}",
-          "version" => "0.1.0",
-          "description" => "An entry that declares a dependency not on the tree",
-          "dependencies" => %{
-            "static" => [
-              %{
-                "ref" => "r:local.absent-#{kind}-dep:0.1.0",
-                "optional" => false,
-                "reason" => "Required"
-              }
-            ]
-          }
-        }
-      end
-
-      setup_dep_test_dir(test_dir, "needs-r", "0.1.0", declaring.("r"))
-
-      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "needs-t", "0.1.0",
-        manifest: Map.put(declaring.("t"), "tincture", %{}),
-        files: [{"index.html", "<p>needs</p>"}]
-      )
-
-      assert {:ok, result} = Provider.handle("entry", ctx, %{"action" => "register"})
-
-      assert Enum.sort(result.missing_local_deps) == [
-               "r:local.absent-r-dep:0.1.0",
-               "r:local.absent-t-dep:0.1.0"
-             ]
-    end
-
-    test "a registered reagent whose stored manifest does not decode is reported as damage",
-         %{ctx: ctx, test_dir: test_dir} do
-      name = "torn-register"
-
-      setup_dep_test_dir(test_dir, name, "0.1.0", %{
-        "version" => "0.1.0",
-        "description" => "A reagent whose row is damaged once registered",
-        "dependencies" => %{
-          "static" => [
-            %{
-              "ref" => "r:local.torn-register-dep:0.1.0",
-              "optional" => false,
-              "reason" => "Required"
-            }
-          ]
-        }
-      })
-
-      # The scan's replacement commits, then announces each row it wrote,
-      # in the scan's own process and before the dependency check reads the
-      # rows: this tenant's announcement of the reagent damages its stored
-      # manifest, as a row altered outside the publish path would be.
-      import Ecto.Query, only: [from: 2]
-
-      handler = {__MODULE__, make_ref()}
-      on_exit(fn -> :telemetry.detach(handler) end)
-      athanor_id = ctx.athanor_id
-
-      :ok =
-        :telemetry.attach(
-          handler,
-          [:cyfr, :compendium, :entry, :install],
-          fn _event, _measurements, metadata, _config ->
-            if metadata.athanor_id == athanor_id and metadata.name == name do
-              {1, _} =
-                from(c in Arca.Schemas.Entry,
-                  where: c.athanor_id == ^athanor_id and c.name == ^name
-                )
-                |> Arca.Repo.update_all(set: [manifest: "not json"])
-            end
-          end,
-          nil
-        )
-
-      assert {:ok, result} = Provider.handle("entry", ctx, %{"action" => "register"})
-
-      assert %{status: "registered"} = Enum.find(result.entries, &(&1.name == name))
-
-      # Read as declaring nothing, the reagent would have no dependency to
-      # check and the register would answer an empty check.
-      assert result.dependency_check_error ==
-               Sanctum.Refusals.render({:corrupt, {:manifest, "r:local.#{name}:0.1.0"}})
-
-      assert result.missing_local_deps == []
     end
   end
 
@@ -1254,208 +1125,6 @@ defmodule Compendium.ProviderTest do
 
       assert digest_schema["type"] == "string"
       assert digest_schema["description"] =~ "digest"
-    end
-  end
-
-  # ============================================================================
-  # Setup Plan Action
-  # ============================================================================
-
-  describe "entry tool - setup_plan action" do
-    defp setup_plan_entry(_test_dir, name, version, manifest) do
-      Arca.Test.UnitFixtures.tenant_entry!(
-        Sanctum.TestContext.local(),
-        "r",
-        "local",
-        name,
-        version,
-        manifest: manifest,
-        wasm: @valid_wasm
-      )
-    end
-
-    # The person's grant of `ref` through the consent walk, binding nothing.
-    defp grant!(ctx, ref) do
-      decisions = %{ref: ref}
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(ctx, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
-    end
-
-    # The consent section of a source no one has granted: not ready, as a
-    # run of it is refused.
-    defp ungranted_section do
-      %{
-        profile_id: nil,
-        profile_kind: nil,
-        profile_status: nil,
-        head_state: "missing",
-        reason: "this entry has not been granted yet — grant it to run it",
-        revision: nil,
-        scope: nil,
-        needs: [],
-        ready: false
-      }
-    end
-
-    test "returns setup plan for a reagent with declared needs", %{ctx: ctx, test_dir: test_dir} do
-      entry_dir =
-        setup_plan_entry(test_dir, "setup-claude", "0.2.0", %{
-          "version" => "0.2.0",
-          "description" => "Claude reagent for setup plan test",
-          "needs" => %{
-            "api_key" => %{
-              "type" => "api_key:anthropic.com",
-              "reason" => "to call the Anthropic API with your key",
-              "fields" => ["ANTHROPIC_API_KEY"],
-              "required" => true,
-              "hosts" => ["api.anthropic.com"]
-            }
-          },
-          "caps" => %{"egress" => %{"domains" => ["api.anthropic.com"]}}
-        })
-
-      {:ok, _} = Registry.register_from_arca(ctx, entry_dir)
-
-      {:ok, result} =
-        Provider.handle("entry", ctx, %{
-          "action" => "setup_plan",
-          "reference" => "r:local.setup-claude:0.2.0"
-        })
-
-      assert result.entry_ref =~ "setup-claude"
-      assert result.kind == "r"
-
-      assert [need] = result.needs
-      assert need.name == "api_key"
-      assert need.kind == "api_key"
-      assert need.qualifier == "anthropic.com"
-      assert need.required == true
-      assert need.reason =~ "Anthropic"
-
-      # No grant yet: a run would be refused, so it is not ready.
-      assert result.consent == ungranted_section()
-      assert result.ready == false
-      assert is_list(result.dependencies)
-    end
-
-    test "a reagent with no needs is ready once granted, and not before",
-         %{ctx: ctx, test_dir: test_dir} do
-      entry_dir =
-        setup_plan_entry(test_dir, "setup-web", "0.2.0", %{
-          "version" => "0.2.0",
-          "description" => "Web reagent with no needs block"
-        })
-
-      {:ok, _} = Registry.register_from_arca(ctx, entry_dir)
-
-      {:ok, result} =
-        Provider.handle("entry", ctx, %{
-          "action" => "setup_plan",
-          "reference" => "r:local.setup-web:0.2.0"
-        })
-
-      assert result.entry_ref =~ "setup-web"
-      assert result.needs == []
-      assert result.consent == ungranted_section()
-      assert result.ready == false
-
-      grant!(ctx, "r:local.setup-web")
-
-      {:ok, result} =
-        Provider.handle("entry", ctx, %{
-          "action" => "setup_plan",
-          "reference" => "r:local.setup-web:0.2.0"
-        })
-
-      assert %{head_state: "present", needs: [], ready: true} = result.consent
-      assert result.ready == true
-    end
-
-    test "returns setup plan for a reagent with dependencies", %{ctx: ctx, test_dir: test_dir} do
-      # Register the dependency first
-      dep_dir =
-        setup_plan_entry(test_dir, "dep-for-setup", "0.2.0", %{
-          "version" => "0.2.0",
-          "description" => "Dependency reagent"
-        })
-
-      {:ok, _} = Registry.register_from_arca(ctx, dep_dir)
-
-      dir =
-        setup_plan_entry(test_dir, "setup-with-deps", "0.2.0", %{
-          "version" => "0.2.0",
-          "description" => "Reagent with dependencies",
-          "dependencies" => %{
-            "static" => [
-              %{
-                "ref" => "r:local.dep-for-setup:0.2.0",
-                "optional" => false,
-                "reason" => "Required"
-              }
-            ]
-          }
-        })
-
-      {:ok, _} = Registry.register_from_arca(ctx, dir)
-
-      {:ok, result} =
-        Provider.handle("entry", ctx, %{
-          "action" => "setup_plan",
-          "reference" => "r:local.setup-with-deps:0.2.0"
-        })
-
-      assert result.entry_ref =~ "setup-with-deps"
-      assert is_list(result.dependencies)
-      assert result.dependencies != []
-    end
-
-    test "an optional need leaves the plan ready", %{ctx: ctx, test_dir: test_dir} do
-      entry_dir =
-        setup_plan_entry(test_dir, "ready-opt", "0.2.0", %{
-          "version" => "0.2.0",
-          "description" => "Readiness test (optional need)",
-          "needs" => %{
-            "api_key" => %{
-              "type" => "api_key:example.com",
-              "reason" => "optional enrichment",
-              "required" => false,
-              "fields" => ["KEY"],
-              "hosts" => ["api.example.com"]
-            }
-          },
-          "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
-        })
-
-      {:ok, _} = Registry.register_from_arca(ctx, entry_dir)
-      grant!(ctx, "r:local.ready-opt")
-
-      {:ok, result} =
-        Provider.handle("entry", ctx, %{
-          "action" => "setup_plan",
-          "reference" => "r:local.ready-opt:0.2.0"
-        })
-
-      assert [%{required: false}] = result.needs
-      assert result.ready == true
-    end
-
-    test "returns error for nonexistent entry", %{ctx: ctx} do
-      {:error, msg} =
-        Provider.handle("entry", ctx, %{
-          "action" => "setup_plan",
-          "reference" => "r:local.nonexistent:99.0.0"
-        })
-
-      assert err_msg(msg) == "Entry not found: r:local.nonexistent:99.0.0"
     end
   end
 
@@ -1994,14 +1663,6 @@ defmodule Compendium.ProviderTest do
 
       refute match?(%Prima.Refusal{stage: :admission}, msg)
       assert err_msg(msg) =~ "no name recorded here"
-    end
-
-    test "entry.register denied without :entry_manage", %{restricted_ctx: restricted_ctx} do
-      assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
-               Sanctum.Gate.call_external("entry", restricted_ctx, %{
-                 "action" => "register"
-               })
     end
 
     test "entry.delete denied without :entry_manage", %{restricted_ctx: restricted_ctx} do

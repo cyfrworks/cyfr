@@ -3,9 +3,9 @@
 
 defmodule Compendium.ManifestRefusalsTest do
   @moduledoc """
-  A person whose manifest is wrong reads what is wrong. The entry tool's
-  register (which a compile runs too) answers each refused unit in its
-  manifest's own words: the block, what is wrong with it and what to do
+  A person whose manifest is wrong reads what is wrong. The scan of the
+  entry tree, which registers every unit as it is written, answers each
+  refused unit in its manifest's own words: the block, what is wrong with it and what to do
   (`Prima.Manifest.words/1`), never the sentence an unknown refusal reads
   as. A publish, the ingress a pull lands through, answers the same.
   """
@@ -53,16 +53,6 @@ defmodule Compendium.ManifestRefusalsTest do
        manifest("bad-dependencies", %{"dependencies" => %{"static" => [%{"nope" => true}]}}),
        "dependencies.static entry 1 is an object; each entry is a reference such as " <>
          "r:local.helper, or an object whose ref is one"},
-      {"r", "bad-provides",
-       manifest("bad-provides", %{
-         "provides" => %{
-           "r:local.db" => %{
-             "database" => %{"destination" => %{"hosts" => ["db.example"]}, "values" => %{}}
-           }
-         }
-       }),
-       "provides names r:local.db, which dependencies.static does not; add it there, " <>
-         "or remove it from provides"},
       # A tincture block beside an agent block, and an agent block with a
       # key of no agent's, read as the block's own refusal, never as the
       # kind the entry's place names.
@@ -96,7 +86,7 @@ defmodule Compendium.ManifestRefusalsTest do
 
   defp refused(reason), do: Sanctum.Refusals.classify(reason).message
 
-  test "register answers each refused manifest in its block's words", %{ctx: ctx} do
+  test "the scan answers each refused manifest in its block's words", %{ctx: ctx} do
     units = [
       {"r", "bad-identity", manifest("bad-identity", %{"name" => %{"wrong" => true}}),
        ~s(its name is an object, and must be text: "bad-identity", as its folder names it)}
@@ -106,7 +96,7 @@ defmodule Compendium.ManifestRefusalsTest do
     for {kind, name, text, _sentence} <- units,
         do: UnitFixtures.tenant_entry!(ctx, kind, "local", name, @version, manifest: text)
 
-    assert {:ok, %{entries: entries}} = Provider.handle("entry", ctx, %{"action" => "register"})
+    assert {:ok, %{entries: entries}} = Compendium.AutoIndexer.scan(ctx: ctx)
 
     # The whole answer at once, so a unit read any other way shows beside
     # every other.
@@ -176,8 +166,7 @@ defmodule Compendium.ManifestRefusalsTest do
 
     log =
       capture_log(fn ->
-        assert {:ok, %{entries: entries}} =
-                 Provider.handle("entry", ctx, %{"action" => "register"})
+        assert {:ok, %{entries: entries}} = Compendium.AutoIndexer.scan(ctx: ctx)
 
         send(self(), {:entries, entries})
       end)

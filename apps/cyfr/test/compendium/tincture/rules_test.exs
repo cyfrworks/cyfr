@@ -16,8 +16,9 @@ defmodule Compendium.Tincture.RulesTest do
   scripts alone, each declaration it may not make is refused with its own
   sentence, its page is among its files, and it reads only streams that
   declare a shape, each feed by its name; a stream that declares a shape
-  is a canvas's alone. The origins a frame connects to are exactly the
-  ones its policy admits. The facade answers what the module answers.
+  is a canvas's alone. A frame connects to CYFR alone: a manifest that
+  declares `tincture.connect` is refused, and no policy names another
+  origin. The facade answers what the module answers.
   """
 
   use ExUnit.Case, async: true
@@ -129,11 +130,7 @@ defmodule Compendium.Tincture.RulesTest do
     end
 
     test "is derived from the declaration and the endpoint, as the plan names each directive" do
-      csp =
-        Rules.csp(
-          manifest(%{"connect" => ["api.example.com", "*.example.org", "https://bad"]}),
-          @opts
-        )
+      csp = Rules.csp(manifest(%{}), @opts)
 
       d = directives(csp)
       own = @endpoint <> @files
@@ -142,14 +139,12 @@ defmodule Compendium.Tincture.RulesTest do
       assert d["worker-src"] == ["blob:", own]
 
       # The wire's routes, its stream connection over the endpoint's
-      # WebSocket origin, the version's own files, then the declared domains.
+      # WebSocket origin and the version's own files: CYFR alone.
       assert d["connect-src"] == [
                "https://cyfr.test/_f/v1/action",
                "https://cyfr.test/_f/v1/invoke",
                "wss://cyfr.test/_f/v1/socket",
-               @endpoint <> @files,
-               "https://api.example.com",
-               "https://*.example.org"
+               @endpoint <> @files
              ]
 
       # An endpoint served over `http` has its stream connection over `ws`.
@@ -177,13 +172,13 @@ defmodule Compendium.Tincture.RulesTest do
     # (tests/hostile-frame-proof, `session_image` and `session_preload_*`),
     # so no directive names the whole endpoint or `'self'`: a script, a
     # style, an image, a font, a sound, a worker or a `<base>` reaches the
-    # version's own files, and a fetch the wire's routes and the declared
-    # domains beside them; everything else is `'none'`.
+    # version's own files, and a fetch the wire's routes beside them;
+    # everything else is `'none'`.
     test "an app's page loads nothing of the site but its own files and data path" do
       for endpoint <- [@endpoint, "http://localhost:4000"],
           files <- [@files, "/t/@home/local/app/"] do
         d =
-          manifest(%{"connect" => ["api.example.com"]})
+          manifest(%{})
           |> Rules.csp(%{@opts | endpoint: endpoint, files: files})
           |> directives()
 
@@ -201,7 +196,7 @@ defmodule Compendium.Tincture.RulesTest do
 
         assert d["connect-src"] ==
                  Enum.map(["/_f/v1/action", "/_f/v1/invoke"], &(endpoint <> &1)) ++
-                   [socket, own, "https://api.example.com"]
+                   [socket, own]
 
         assert Enum.sort(Map.values(Prima.TinctureWire.routes())) ==
                  ["/_f/v1/action", "/_f/v1/invoke"]
@@ -261,14 +256,14 @@ defmodule Compendium.Tincture.RulesTest do
     test "a tincture that is no canvas keeps its policy byte for byte" do
       own = @endpoint <> @files
 
-      assert Rules.csp(manifest(%{"connect" => ["api.example.com"]}), @opts) ==
+      assert Rules.csp(manifest(%{}), @opts) ==
                "default-src 'none'; " <>
                  "script-src #{own} 'nonce-#{@nonce}' 'wasm-unsafe-eval'; " <>
                  "worker-src blob: #{own}; style-src #{own} 'unsafe-inline'; " <>
                  "img-src #{own} data: blob:; font-src #{own}; " <>
                  "media-src #{own} blob:; " <>
                  "connect-src https://cyfr.test/_f/v1/action https://cyfr.test/_f/v1/invoke " <>
-                 "wss://cyfr.test/_f/v1/socket #{own} https://api.example.com; " <>
+                 "wss://cyfr.test/_f/v1/socket #{own}; " <>
                  "object-src 'none'; " <>
                  "base-uri #{own}; frame-ancestors https://cyfr.test; form-action 'none'"
     end
@@ -493,13 +488,10 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.invokes?(pinned, "r:local.runs")
     end
 
-    test "a tincture that is no canvas keeps its origins and dependencies" do
+    test "a tincture that is no canvas keeps its dependencies and capabilities" do
       assert {:ok, _} =
                Rules.validate_declaration(
-                 manifest(%{
-                   "connect" => ["api.example.com"],
-                   "frame" => %{"capabilities" => ["pointer_lock"]}
-                 })
+                 manifest(%{"frame" => %{"capabilities" => ["pointer_lock"]}})
                )
     end
 
@@ -872,8 +864,6 @@ defmodule Compendium.Tincture.RulesTest do
 
     test "each declaration a canvas may not make is refused with its own sentence" do
       refusals = [
-        {canvas(%{"connect" => ["api.example.com"]}),
-         "a canvas declares no tincture.connect origin"},
         {canvas(%{}, %{"caps" => %{"egress" => %{"domains" => ["api.example.com"]}}}),
          "a canvas declares no caps.egress"},
         {canvas(%{}, %{"dependencies" => %{"static" => ["r:local.runs"]}}),
@@ -903,7 +893,7 @@ defmodule Compendium.Tincture.RulesTest do
       # Declared as empty, each is no declaration at all.
       assert {:ok, _} =
                Rules.validate_declaration(
-                 canvas(%{"connect" => [], "actions" => []}, %{
+                 canvas(%{"actions" => []}, %{
                    "dependencies" => %{"static" => []}
                  })
                )
@@ -1148,9 +1138,6 @@ defmodule Compendium.Tincture.RulesTest do
             {"schedule.pause", "names an operation that is not the person's own act"},
             {"execution.run", "names an operation that is not the person's own act"},
             {"schedule.delete", "names an operation that is not the person's own act"},
-            {"profile.grant",
-             "a step of a grant's consent walk: an app requests the grant itself"},
-            {"profile.commit", "a step of a grant's consent walk"},
             {"mcp_servers.create", "which is an administrator's"},
             {"thread.list", "which is a read"},
             {"source.write", "which runs only inside a run"}
@@ -1310,27 +1297,28 @@ defmodule Compendium.Tincture.RulesTest do
   end
 
   describe "the origins a frame connects to" do
-    test "the origins are the declared domains the connect grammar admits, once each, " <>
-           "exactly as the policy admits them" do
-      declared =
-        manifest(%{
-          "connect" => ["api.example.com", "*.example.org", "https://bad", "api.example.com"]
-        })
+    # D14: a page talks to CYFR alone; a reagent reaches another host
+    # through its own manifest, the host asking the person.
+    test "a manifest that declares connect domains is refused, and connect-src names CYFR alone" do
+      declared = manifest(%{"connect" => ["api.example.com", "*.example.org"]})
 
-      assert Rules.connect_origins(declared) == ["api.example.com", "*.example.org"]
+      assert {:error, {:invalid_manifest, [invalid_tincture: sentence]}} =
+               Prima.Manifest.validate(declared, fn _path -> true end)
 
-      assert declared
-             |> Rules.csp(@opts)
-             |> directives()
-             |> Map.fetch!("connect-src")
-             # After the wire's two routes, its stream connection and the
-             # version's files.
-             |> Enum.drop(4) ==
-               Enum.map(Rules.connect_origins(declared), &"https://#{&1}")
+      assert sentence =~ "tincture.connect is not a key a tincture declares"
 
-      for none <- [manifest(%{}), manifest(%{"connect" => []}), %{"tincture" => "x"}, nil] do
-        assert Rules.connect_origins(none) == []
-      end
+      # Even a map that carries the key, which nothing installs, opens no
+      # origin beyond the wire's routes, its stream connection and the
+      # version's own files.
+      assert declared |> Rules.csp(@opts) |> directives() |> Map.fetch!("connect-src") ==
+               manifest(%{}) |> Rules.csp(@opts) |> directives() |> Map.fetch!("connect-src")
+
+      assert declared |> Rules.csp(@opts) |> directives() |> Map.fetch!("connect-src") == [
+               "https://cyfr.test/_f/v1/action",
+               "https://cyfr.test/_f/v1/invoke",
+               "wss://cyfr.test/_f/v1/socket",
+               @endpoint <> @files
+             ]
     end
   end
 

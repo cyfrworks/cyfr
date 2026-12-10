@@ -11,7 +11,7 @@ defmodule Compendium.Providers.CanvasTest do
   classes: `invalid_argument` for a shape, size or grammar, `not_found`
   for a canvas, `conflict` for a name another tincture holds or a stale
   document, `forbidden` with its code at the end of its sentence, and the
-  fixed `consent_required` and `not_owner`.
+  fixed `not_owner`.
   """
 
   use ExUnit.Case, async: false
@@ -264,7 +264,6 @@ defmodule Compendium.Providers.CanvasTest do
 
       # A stale document is a conflict, as a name another tincture holds is.
       assert class.({:error, {:conflict, "the canvas's versions changed"}}) == :conflict
-      assert class.({:error, :consent_required}) == :consent_required
       assert class.({:error, :not_owner}) == :not_owner
 
       forbidden = %Prima.Refusal{

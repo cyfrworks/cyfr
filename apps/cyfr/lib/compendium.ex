@@ -11,8 +11,8 @@ defmodule Compendium do
 
   The functions below are the domain's door for callers outside it: the
   tincture rules (`Compendium.Tincture` and the frame's,
-  `Compendium.Tincture.Rules`) and the grant revision a frame opens
-  under; a canvas's versions and what a canvas may read
+  `Compendium.Tincture.Rules`) and the release a frame opens on; a
+  canvas's versions and what a canvas may read
   (`Compendium.Canvas`); entry inspection, resolution, activation and
   blobs for the execution domain; the athanor's own entries the assistant
   reads, with the path grammar of their tree. Every fact is read under the caller's
@@ -220,6 +220,26 @@ defmodule Compendium do
   end
 
   @doc """
+  Whether a frame's credential still stands on the release it was minted
+  for, read now: the version `reference` names must still carry the
+  release digest `digest` (`inspect_entry/2`). Answers the version's
+  manifest, or the refusal: `forbidden` (`frame_moved`) for another
+  release or a version no longer installed; `unavailable` when it cannot
+  be read. The one comparison a frame's admission and the check of a
+  canvas's acts (`desktop_card/4`) make: a frame opens on its release
+  alone, with no grant.
+  """
+  @spec tincture_frame_version(Context.t(), map(), String.t()) ::
+          {:ok, map()} | {:error, Prima.Refusal.t()}
+  def tincture_frame_version(
+        %Context{} = ctx,
+        %{publisher: publisher, name: name, version: version},
+        digest
+      ) do
+    frame_release(ctx, Prima.EntryRef.build("t", publisher, name, version), digest)
+  end
+
+  @doc """
   Whether a frame's credential still stands on what it was minted under,
   read now: the version `reference` names must still carry the release
   digest `digest` (`inspect_entry/2`) and the grant it opens under must
@@ -310,14 +330,13 @@ defmodule Compendium do
 
   @doc """
   A canvas's send of acts on cards held to what its frame may send: its
-  thread, its credential's standing on the release and grant in
-  `standing`, its declared acts, the cards and choices its thread's stream
-  publishes now and each act's fields, or the refusal
+  thread, its credential's standing on the release in `standing`, its
+  declared acts, the cards and choices its thread's stream publishes now
+  and each act's fields, or the refusal
   (`Compendium.Desktop.card/4`). Nothing is run.
   """
   @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()], %{
           required(:version_digest) => String.t(),
-          required(:grant_revision) => non_neg_integer(),
           optional(atom()) => term()
         }) ::
           {:ok, [map()]} | {:error, term()}

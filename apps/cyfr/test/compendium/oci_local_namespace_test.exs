@@ -83,7 +83,8 @@ defmodule Compendium.OCILocalNamespaceTest do
                })
 
       assert message =~ "not a version the server ships"
-      assert message =~ "cyfr register"
+      assert message =~ "a local entry comes from your tree, never pulled"
+      refute message =~ "register"
     end
   end
 

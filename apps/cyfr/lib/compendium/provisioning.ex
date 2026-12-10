@@ -16,11 +16,12 @@ defmodule Compendium.Provisioning do
 
   ## Who asks, and who answers
 
-  The athanor's claim, the baseline consent every fill mints, the
-  readiness and failure writes on the row and the person's own athanor
-  are the identity domain's (`Sanctum.Provisioning`), which this module
-  calls down into. It never reads a tenancy row or mints a consent
-  itself.
+  The athanor's claim, the readiness and failure writes on the row and
+  the person's own athanor are the identity domain's
+  (`Sanctum.Provisioning`), which this module calls down into. It never
+  reads a tenancy row itself. A fill registers entries and mints no
+  consent: what a run may reach is its manifest, and the host asks the
+  person at each guarded call.
 
   Identity asks for a fill through the entry-facts port
   (`Sanctum.Consent.Entries.fill/4`, implemented by
@@ -36,26 +37,16 @@ defmodule Compendium.Provisioning do
   ## The local half and the registry half
 
   A fill is a local half and then a registry half. The local half reads
-  and writes only what this server holds: the athanor's roots, the seed
-  bundle copied in and scanned into rows, and a first consent walk that
-  mints the baseline consent of every source the installed bundle can
-  already run. The registry half pulls the
-  bundle's published closure, walks the consents again, now with every
-  vouched source required to hold one, and marks the athanor ready.
+  and writes only what this server holds: the athanor's roots and the
+  seed bundle copied in and scanned into rows. The registry half pulls
+  the bundle's published closure and marks the athanor ready.
 
   A sign-in runs the local half in its own request, before the person's
   session exists, so the athanor a person first reaches already holds the
-  shipped entries' consents, the shipped canvas's among them, however
-  slow or unreachable the registry is. That request waits on no registry.
-  A local half that fails is recorded on the row like any failed fill, and
-  the sign-in goes on.
-
-  The first walk mints nothing while any installed entry declares an
-  optional dependency that is not installed. A pull could add that node to
-  a closure the walk had already minted, and the registry half's walk
-  revises a moved shape only over nodes the seed ships or the head
-  already names, which a pulled node is not; so the registry half's walk
-  mints every source in that case.
+  shipped entries, the shipped canvas among them, however slow or
+  unreachable the registry is. That request waits on no registry. A local
+  half that fails is recorded on the row like any failed fill, and the
+  sign-in goes on.
 
   Every attempt ends in a state the athanor's claim and row can name. A
   step that fails, a pull cut at its deadline and an attempt that raises
@@ -138,7 +129,7 @@ defmodule Compendium.Provisioning do
   # not hold its slot starts nothing. A claim another attempt holds means
   # the athanor is being filled already and the sign-in goes on, even when
   # that attempt is a second sign-in answered at the same moment whose
-  # local half has not yet minted.
+  # local half has not yet landed.
   defp sign_in(instance, %{id: athanor_id} = athanor, ctx) do
     with true <- Arca.ControlPlane.held?(instance),
          :local_done <-
@@ -236,7 +227,7 @@ defmodule Compendium.Provisioning do
 
   @doc """
   Fill an athanor: register the bundle (the scan walking the seed overlay)
-  → pull the dependency closure → baseline consents → mark provisioned.
+  → pull the dependency closure → mark provisioned.
   `acting_ctx` is the person's context focused on the athanor (their pull
   credential); `nil` provisions as the server (anonymous pulls). Returns
   the row either way; a failure is recorded on it and logged.
@@ -295,10 +286,8 @@ defmodule Compendium.Provisioning do
   defp run(:whole, instance, claim, athanor, acting_ctx),
     do: do_fill(instance, claim, athanor, acting_ctx)
 
-  defp run(:local, instance, claim, %{id: athanor_id} = athanor, acting_ctx) do
-    ctx = acting_ctx || Athanor.seed_ctx(instance, athanor_id)
-
-    case local_half(instance, claim, athanor_id, ctx) do
+  defp run(:local, instance, claim, %{id: athanor_id} = athanor, _acting_ctx) do
+    case local_half(instance, claim, athanor_id) do
       :ok -> :local_done
       failure -> failed(instance, claim, athanor, failure)
     end
@@ -307,15 +296,13 @@ defmodule Compendium.Provisioning do
   defp do_fill(instance, claim, %{id: athanor_id} = athanor, acting_ctx) do
     ctx = acting_ctx || Athanor.seed_ctx(instance, athanor_id)
 
-    with :ok <- local_half(instance, claim, athanor_id, ctx),
+    with :ok <- local_half(instance, claim, athanor_id),
          {:ok, closure} <- pull_required_deps(ctx, claim),
          optional <- pull_optional_deps(ctx, claim),
-         {:ok, bootstrap} <- Athanor.bootstrap_consents(ctx, claim),
          :ok <- Athanor.settle(instance, athanor_id, claim, "ready", nil) do
       Logger.info(
         "[Provisioning] #{athanor_id} provisioned " <>
-          "(pulled #{length(closure.pulled)} required and #{optional} optional, " <>
-          "minted #{length(bootstrap.minted)})"
+          "(pulled #{length(closure.pulled)} required and #{optional} optional)"
       )
 
       Athanor.mark_filled(instance, athanor)
@@ -326,27 +313,10 @@ defmodule Compendium.Provisioning do
 
   # The fill's local half: what it does from what this server holds, and
   # nothing that waits on a registry.
-  defp local_half(instance, claim, athanor_id, ctx) do
+  defp local_half(instance, claim, athanor_id) do
     with :ok <- Arca.ensure_roots(Context.actor(Athanor.seed_ctx(instance, athanor_id))),
          {:ok, _scan} <- register_bundle(instance, athanor_id, claim) do
-      local_consents(ctx, claim)
-    end
-  end
-
-  # The first consent walk: the baseline consent of every source the
-  # installed bundle can already run. A source whose closure waits on a
-  # required pull does not resolve and is skipped; the registry half's
-  # walk, which requires every vouched source to hold a consent, mints it
-  # and decides on anything else skipped here. Nothing is walked while an
-  # optional dependency is missing (the moduledoc's last paragraph).
-  defp local_consents(ctx, claim) do
-    with {:ok, []} <- missing_bundle_deps(ctx, :optional),
-         {:ok, _bootstrap} <- Athanor.bootstrap_consents(ctx, claim) do
       :ok
-    else
-      {:ok, [_ | _]} -> :ok
-      {:unminted, _skipped} -> :ok
-      {:error, _} = error -> error
     end
   end
 
@@ -358,17 +328,8 @@ defmodule Compendium.Provisioning do
   defp failed(instance, claim, athanor, {:error, {:closure, detail}}),
     do: Athanor.record_failure(instance, claim, athanor, :closure, detail)
 
-  # The consent walk could not read what the athanor holds. Recorded as its
-  # own step: an athanor nothing could be read for is not an athanor whose
-  # seed is missing.
-  defp failed(instance, claim, athanor, {:error, {:entry_facts, _} = reason}),
-    do: Athanor.record_failure(instance, claim, athanor, :bootstrap, reason)
-
   defp failed(instance, claim, athanor, {:error, reason}),
     do: Athanor.record_failure(instance, claim, athanor, :seed, reason)
-
-  defp failed(instance, claim, athanor, {:unminted, skipped}),
-    do: Athanor.record_failure(instance, claim, athanor, :bootstrap, skipped)
 
   # ---------------------------------------------------------------------------
   # Installing one shipped version
@@ -376,8 +337,8 @@ defmodule Compendium.Provisioning do
 
   @doc """
   Copy a shipped entry's version into the context's athanor — a newer
-  version a release brought, or one the athanor lacks — register it and
-  mint its baseline consent, as the first fill did for what shipped then.
+  version a release brought, or one the athanor lacks — and register it,
+  as the first fill did for what shipped then.
   A `local` ref names what the server ships; a versionless ref takes the
   newest shipped version. Answers what `Compendium.Pull.pull_shipped/2`
   does: `{:error, :not_shipped}` for a version the seed does not carry.
@@ -386,16 +347,13 @@ defmodule Compendium.Provisioning do
           {:ok, %{status: String.t(), entry_ref: String.t()}} | {:error, term()}
   def install_shipped(%Context{athanor_id: athanor_id, instance: instance} = ctx, reference)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(reference) do
-    # The same claim every other filler takes: this mints consent, and a
-    # background fill or a boot sync doing the same walk at the same moment
-    # would interleave two mints over one athanor's sources. Tried once —
-    # a person is holding this request open, and a refusal they can retry
+    # The same claim every other filler takes: the copy writes into the
+    # athanor's tree, and a background fill or a boot sync copying at the
+    # same moment would interleave two writers over it. Tried once — a
+    # person is holding this request open, and a refusal they can retry
     # beats queueing behind a fill. Released with no verdict on readiness.
     Athanor.under_claim(instance, athanor_id, "install_shipped", fn claim ->
-      with {:ok, pulled} <- Pull.pull_shipped(ctx, reference, claim: fence(claim)),
-           :ok <- Athanor.bootstrap_consents_for(ctx, claim, pulled.entry_ref) do
-        {:ok, pulled}
-      else
+      case Pull.pull_shipped(ctx, reference, claim: fence(claim)) do
         {:error, :claim_lost} -> Athanor.lost(athanor_id)
         other -> other
       end
@@ -409,11 +367,10 @@ defmodule Compendium.Provisioning do
   @doc """
   Make every provisioned athanor whole against the seed media a release
   shipped — without changing what the athanor chose. A shipped version a
-  row names but the tree no longer holds is copied back; the bundle's
-  published dependencies are re-pulled and baseline consents minted for
-  any row still without one. Newer shipped versions are NOT copied in:
-  they read as available until a person pulls them, so an upgrade never
-  changes an athanor under its person. A version a release stops shipping
+  row names but the tree no longer holds is copied back, and the bundle's
+  published dependencies are re-pulled. Newer shipped versions are NOT
+  copied in: they read as available until a person pulls them, so an
+  upgrade never changes an athanor under its person. A version a release stops shipping
   is not taken away either: the athanor's copy stays registered, wherever
   its layout placed it, and is the athanor's own from then on, which its
   person deletes plainly.
@@ -477,10 +434,10 @@ defmodule Compendium.Provisioning do
         Logger.warning("[Provisioning] #{athanor.id}: bundle sync skipped — #{inspect(reason)}")
     end
 
-    # Deps and consents retry every boot, not only when the scan minted
-    # something — a transient registry outage at the previous sync must
-    # not leave the closure missing until the next release. Both are
-    # cheap no-ops when nothing is missing.
+    # Deps retry every boot, not only when the scan registered something
+    # — a transient registry outage at the previous sync must not leave
+    # the closure missing until the next release. Both pulls are cheap
+    # no-ops when nothing is missing.
     case pull_required_deps(ctx, claim) do
       {:ok, _closure} ->
         :ok
@@ -492,13 +449,6 @@ defmodule Compendium.Provisioning do
     end
 
     _ = pull_optional_deps(ctx, claim)
-
-    # The mint speaks for the athanor, so it is this sync's only while the
-    # claim is: it asks first, which is as close as it gets.
-    case Athanor.holding(instance, athanor.id, claim) do
-      :ok -> bootstrap_synced(ctx, claim, athanor.id)
-      {:error, :claim_lost} -> Athanor.lost(athanor.id)
-    end
 
     :ok
   end
@@ -542,41 +492,6 @@ defmodule Compendium.Provisioning do
     :ok
   end
 
-  # Idempotent by construction: every already-consented ref lands in
-  # `skipped`, so only what the release just added mints anything, and
-  # only a bootstrap-only head the release moved is re-minted.
-  defp bootstrap_synced(ctx, claim, athanor_id) do
-    case Athanor.bootstrap_consents(ctx, claim) do
-      {:error, :claim_lost} ->
-        Athanor.lost(athanor_id)
-
-      {:ok, %{minted: minted, revised: revised}} when minted != [] or revised != [] ->
-        Logger.info(
-          "[Provisioning] #{athanor_id}: baseline consents minted for " <>
-            "[#{Enum.join(minted, ", ")}], re-minted for [#{Enum.join(revised, ", ")}]"
-        )
-
-      # A sync is a heal, not an attempt: a source the walk could not mint,
-      # or a walk that could not read what the athanor holds, leaves the
-      # athanor as it found it and is said out loud, where the fill would
-      # record it on the row and stop.
-      {:unminted, unminted} ->
-        Logger.warning(
-          "[Provisioning] #{athanor_id}: baseline consents not minted for " <>
-            "#{inspect(Enum.map(unminted, &elem(&1, 0)))}; the next sync tries again"
-        )
-
-      {:error, {:entry_facts, _} = reason} ->
-        Logger.warning(
-          "[Provisioning] #{athanor_id}: baseline consents not walked: " <>
-            "#{inspect(reason)}; the next sync tries again"
-        )
-
-      _nothing_new ->
-        :ok
-    end
-  end
-
   # ---------------------------------------------------------------------------
   # The bundle and its closure
   # ---------------------------------------------------------------------------
@@ -595,8 +510,7 @@ defmodule Compendium.Provisioning do
          {:ok, _copied} <-
            Arca.Overlay.materialize_shipped(actor, EntryPath.root(), claim: fence(claim)) do
       # An entry that fails registration is logged by the scan and
-      # skipped; the consent bootstrap's minting gate is what decides
-      # whether what registered is enough to provision. A discovery outage
+      # skipped. A discovery outage
       # is the scan's own typed error and fails the provisioning step
       # loudly.
       AutoIndexer.scan(ctx: ctx)
