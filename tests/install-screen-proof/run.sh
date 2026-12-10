@@ -788,9 +788,6 @@ screen_video() {
   # same word a few pixels higher, at the display's top left, and goes
   # nowhere: the top bar's is the last place the display shows it.
   screen_press CYFR last || fail "the screen did not press CYFR on the top bar ($GUEST_DIR/screen-press.txt)"
-  # A canvas runs once the person grants it.
-  check "Prism asks the person to grant it" screen_shows 'Grant proof-video' 15
-  screen_press Grant last || fail "the screen did not press Grant ($GUEST_DIR/screen-press.txt)"
   sleep 8
   check "screenshot screen-video.png" guest_screenshot screen-video.png
   check "Prism shows the canvas, its Play to tap" screen_shows Play 30

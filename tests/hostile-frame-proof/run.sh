@@ -65,8 +65,8 @@ token="$(field "$person" token)"
 cookie="$(browser_cookie "$CELL" "$token")"
 browser_picker_layout "$CELL" "$token"
 
-server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-probe" containment-probe private >/dev/null
-server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-neighbour" containment-neighbour private >/dev/null
+server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-probe" containment-probe >/dev/null
+server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-neighbour" containment-neighbour >/dev/null
 
 status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(cell_port "$CELL")/t/$segment/local/containment-probe")"
 [ "$status" = 404 ] || fail "the probe's /t/ address answered $status"
@@ -79,10 +79,10 @@ written="$(server_fixture "$CELL" console "$token" file/write \
 printf '%s' "$written" | grep -q '"ok"' || fail "the person's image was not written: $written"
 
 step "a frame that connects to one origin, lists files and sends to it"
-server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/declared-origin-probe" declared-origin-probe private >/dev/null
+server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/declared-origin-probe" declared-origin-probe >/dev/null
 
 step "the malicious fullscreen frame"
-server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/fullscreen-probe" fullscreen-probe private >/dev/null
+server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/fullscreen-probe" fullscreen-probe >/dev/null
 # Another session of the same person: the client that asks for a change.
 other="$(server_fixture "$CELL" person containment-proof)"
 other_token="$(field "$other" token)"
