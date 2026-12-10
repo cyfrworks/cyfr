@@ -95,16 +95,6 @@ defmodule Arca.Schemas.Execution do
     field :resolver_digest, :string
     field :activation_digest, :string
     field :activation_graph, :string
-    # Which consent this execution rooted under: stamped by every root —
-    # `run_root/5` and a `run_root_edge/5` tincture ingress alike — and nil
-    # for a child row, which walks its parent's authority rather than
-    # rooting one. The row is the SSOT: a caller that needs the run's
-    # authority again — a retry, an audit — reads it here instead of
-    # re-deriving a selection that may since have become ambiguous.
-    field :profile_id, :string
-    # The consent revision the root's authority was loaded at, beside its
-    # profile; nil for a child.
-    field :consent_id, :string
     # What the row is: a `reagent`'s run or an outbound `tool_call`. Only a
     # reagent's run names a function.
     field :kind, :string, default: "reagent"
@@ -161,8 +151,6 @@ defmodule Arca.Schemas.Execution do
     :resolver_digest,
     :activation_digest,
     :activation_graph,
-    :profile_id,
-    :consent_id,
     :kind,
     :turn_id,
     :schedule_id,

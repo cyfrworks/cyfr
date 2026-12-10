@@ -2256,7 +2256,6 @@ defmodule Opus.Schedules.Scheduler do
       Prima.OutboxRecord.schedule_outcome(%{
         occurrence: bound_read(occurrence, read_before, finished.schedule),
         schedule: finished.schedule,
-        consent_revision: nil,
         keep: keep_outcome(finished.schedule.metadata),
         output: output
       })

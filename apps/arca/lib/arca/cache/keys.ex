@@ -38,7 +38,7 @@ defmodule Arca.Cache.Keys do
   of a hit: admission compares the served digest against the
   REQUESTING tenant's own row (`Opus.Admission`), and
   `Compendium.Registry.get_blob/2` re-hashes what it reads — a poisoned
-  entry fails the requester's check, never runs under their consent.
+  entry fails the requester's check and never runs for them.
   """
   def wasm_bytes(digest), do: {:wasm_bytes, digest}
 

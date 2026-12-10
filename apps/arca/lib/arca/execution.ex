@@ -629,22 +629,6 @@ defmodule Arca.Execution do
   def row_threads(_row), do: []
 
   @doc """
-  The consent revision the root `id` was admitted at (its authority's,
-  written by its admission), or nil for a row that records none: a child,
-  or a root no consent loaded. `{:error, :not_found}` for no such row.
-  """
-  @spec root_consent(Prima.Actor.t(), String.t()) ::
-          {:ok, String.t() | nil} | {:error, :not_found | :database_error | :instance_closed}
-  def root_consent(%Prima.Actor{} = actor, id) when is_binary(id) do
-    Arca.Repo.Errors.on_file(actor, "Execution.root_consent", fn ->
-      case row_of(actor, id) do
-        nil -> {:error, :not_found}
-        %Row{consent_id: consent_id} -> {:ok, consent_id}
-      end
-    end)
-  end
-
-  @doc """
   Join the thread ids `threads` into the read threads of the run `id` and
   of every ancestor up its admission chain (`parent_execution_id`), in
   one locking transaction: the rows are read root first under its write lock
@@ -840,72 +824,6 @@ defmodule Arca.Execution do
       end
     end)
   end
-
-  @typedoc "One run a profile admitted, as `list_by_profile/3` answers it."
-  @type profile_run :: %{
-          id: String.t(),
-          root_execution_id: String.t(),
-          origin: String.t() | nil,
-          kind: String.t(),
-          status: String.t(),
-          reference: String.t(),
-          started_at: DateTime.t(),
-          completed_at: DateTime.t() | nil,
-          turn_id: String.t() | nil,
-          schedule_id: String.t() | nil
-        }
-
-  @doc """
-  The runs `profile_id` admitted in the actor's athanor, newest first, at
-  most `limit`: the rows that rooted under that profile (a child row
-  carries no profile and walks its root's), each with its origin's wire
-  spelling (`Prima.Origin`), its root and its times.
-
-  Scoped to the actor's own athanor whatever its scope: a profile is one
-  athanor's, so no reader of its runs crosses athanors. An actor whose
-  athanor is nil or the empty string is `{:error, :no_athanor}` before any
-  query. A profile with no runs, or no such profile, is `{:ok, []}`;
-  telling those apart is the caller's, which reads the profile through
-  its owner.
-  """
-  @spec list_by_profile(Prima.Actor.t(), String.t(), pos_integer()) ::
-          {:ok, [profile_run()]} | {:error, :no_athanor | :database_error | :instance_closed}
-  def list_by_profile(%Prima.Actor{athanor_id: athanor_id} = actor, profile_id, limit)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(profile_id) and
-             is_integer(limit) and limit > 0 do
-    Arca.Repo.Errors.on_file(actor, "Execution.list_by_profile", fn ->
-      runs =
-        from(e in Row,
-          where: e.profile_id == ^profile_id,
-          order_by: [desc: e.started_at, desc: e.id],
-          limit: ^limit,
-          select:
-            map(e, [
-              :id,
-              :root_execution_id,
-              :origin,
-              :kind,
-              :status,
-              :reference,
-              :started_at,
-              :completed_at,
-              :turn_id,
-              :schedule_id
-            ])
-        )
-        |> Arca.QueryHelpers.where_athanor(athanor_id)
-        |> Arca.Repo.all()
-
-      {:ok, runs}
-    end)
-    |> Arca.Data.project()
-  end
-
-  # Reached only when the actor's athanor is unresolved: a profile id or a
-  # limit of another shape matches neither head.
-  def list_by_profile(%Prima.Actor{}, profile_id, limit)
-      when is_binary(profile_id) and is_integer(limit) and limit > 0,
-      do: {:error, :no_athanor}
 
   @doc """
   The ids of an athanor's executions on `instance`'s file older than its

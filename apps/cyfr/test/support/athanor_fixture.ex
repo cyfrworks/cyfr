@@ -7,9 +7,9 @@ defmodule Cyfr.Test.AthanorFixture do
   per test with its own fresh copy of the storage tree.
 
   `prepare!/1` runs once from `setup_all`. It lays the seed bundle, commits
-  the person, athanor, shipped units, index rows, consents and bound keys
-  into the suite database outside the sandbox, snapshots the athanor's disk
-  tree to a read-only template folder and removes the live tree. Its
+  the person, athanor, shipped units, index rows and bound keys into the
+  suite database outside the sandbox, snapshots the athanor's disk tree to
+  a read-only template folder and removes the live tree. Its
   `on_exit` purges every committed row for that athanor and person and
   removes the template and seed trees before the next test module runs.
 

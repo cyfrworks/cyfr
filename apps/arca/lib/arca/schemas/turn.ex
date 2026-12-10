@@ -49,8 +49,6 @@ defmodule Arca.Schemas.Turn do
     field :agent_capability_digest, :string
     field :model, :string
     field :brain_ref, :string
-    field :brain_profile_id, :string
-    field :brain_consent_id, :string
     field :program, :string
     field :options, :string
     field :window_upto_seq, :integer

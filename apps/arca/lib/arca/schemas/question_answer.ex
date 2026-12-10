@@ -32,7 +32,6 @@ defmodule Arca.Schemas.QuestionAnswer do
     field :publisher, :string
     field :kind, :string
     field :name, :string
-    field :action, :string
     field :line, :string
     field :declaration_digest, :string
     field :caller, :string

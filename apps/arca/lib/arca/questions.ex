@@ -241,16 +241,6 @@ defmodule Arca.Questions do
   def by_key(actor, _user_id, _attempt_id, _ask_no) when athanor(actor), do: {:error, :no_person}
   def by_key(%Prima.Actor{}, _user_id, _attempt_id, _ask_no), do: {:error, :no_athanor}
 
-  @doc false
-  # The actor's own question by key, until `Sanctum.Questions` names the
-  # recipient (`by_key/4`); removed with the old names.
-  @spec by_key(Prima.Actor.t(), String.t(), pos_integer()) :: {:ok, row()} | {:error, term()}
-  def by_key(actor, attempt_id, ask_no) when person(actor),
-    do: by_key(actor, actor.user_id, attempt_id, ask_no)
-
-  def by_key(actor, _attempt_id, _ask_no) when athanor(actor), do: {:error, :no_person}
-  def by_key(%Prima.Actor{}, _attempt_id, _ask_no), do: {:error, :no_athanor}
-
   @doc """
   The newest question of the turn `turn_id`'s step `step_id` in the
   actor's athanor, its state and answer with it: `{:ok, row}` or

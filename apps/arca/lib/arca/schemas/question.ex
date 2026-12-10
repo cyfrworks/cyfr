@@ -48,7 +48,6 @@ defmodule Arca.Schemas.Question do
     field :request_digest, :string
     field :reagent_ref, :string
     field :release_digest, :string
-    field :action, :string
     field :line, :string
     field :title, :string
     field :summary, :string

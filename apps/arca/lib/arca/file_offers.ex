@@ -60,11 +60,9 @@ defmodule Arca.FileOffers do
   next writer, never written unlocked. Each runs in a locking
   transaction, which holds the database's write lock from its start, so
   two writers ending one offer run one after another. It is the one
-  order of the file-offer rows, as `Arca.ConsentStorage` states the one
-  order of the entry rows a consent revision holds. An offer's rows are
-  inserted together, under the locks of its two people and its athanor
-  (`offer/3`), so a deny in flight is waited for, and one that runs
-  after sees them.
+  order of the file-offer rows. An offer's rows are inserted together,
+  under the locks of its two people and its athanor (`offer/3`), so a
+  deny in flight is waited for, and one that runs after sees them.
 
   ## Ownership of a publication
 

@@ -50,11 +50,11 @@ defmodule Emissary.Web.WebhookController do
   names it. The context carries the origin `webhook` (`Prima.Origin`),
   which that row records; a retried delivery the idempotency claim
   admits again runs under the same origin. The run is the webhook's,
-  `webhook:<slug>`, and stands on its target's manifest, naming no
-  profile; a line its run meets is asked of the webhook's creator. The run's outcome is its
-  completion (`Sanctum.Decisions.close/3`), recorded and emitted via `[:cyfr,
-  :emissary, :webhook, :invoke, :stop]` telemetry from inside the spawned
-  task, correlated to the HTTP response by `request_id`.
+  `webhook:<slug>`, and stands on its target's manifest; a line its run
+  meets is asked of the webhook's creator. The run's outcome is its
+  completion (`Sanctum.Decisions.close/3`), recorded and emitted via
+  `[:cyfr, :emissary, :webhook, :invoke, :stop]` telemetry from inside the
+  spawned task, correlated to the HTTP response by `request_id`.
 
   No controller-level timeout: the executor enforces the node's timeout
   (`Prima.Limits`). A layered controller timeout would just

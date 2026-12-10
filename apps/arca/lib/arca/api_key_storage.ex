@@ -100,7 +100,6 @@ defmodule Arca.ApiKeyStorage do
       key_prefix: attrs.key_prefix,
       scope: attrs[:scope] || "[]",
       ip_allowlist: attrs[:ip_allowlist],
-      capability: attrs[:capability],
       revoked: false,
       created_by: attrs[:created_by],
       rotated_at: nil,
@@ -112,34 +111,6 @@ defmodule Arca.ApiKeyStorage do
     Arca.Repo.insert_all(ApiKey, [row])
     {:ok, :inserted}
   end
-
-  @doc """
-  Whether the named unrevoked key carries a consent capability.
-
-  `capability` is deliberately outside `@returned_fields` — the envelope is
-  never part of a read answer — so the one caller that must branch on its
-  presence asks for the predicate rather than the value. It gates an
-  admission decision, so an unanswerable store refuses rather than defaults.
-  """
-  @spec capability_bearing?(Prima.Actor.t(), String.t()) ::
-          {:ok, boolean()} | {:error, :no_athanor | :database_error | :instance_closed}
-  def capability_bearing?(%Prima.Actor{athanor_id: athanor_id} = actor, name)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.capability_bearing?", fn ->
-      found =
-        from(k in ApiKey,
-          where: k.name == ^name and k.revoked == ^false and not is_nil(k.capability),
-          limit: 1,
-          select: 1
-        )
-        |> where_athanor(athanor_id)
-        |> Arca.Repo.one()
-
-      {:ok, found != nil}
-    end)
-  end
-
-  def capability_bearing?(%Prima.Actor{}, _name), do: {:error, :no_athanor}
 
   @doc """
   Get a key by name within an athanor. Excludes revoked keys.
@@ -392,7 +363,6 @@ defmodule Arca.ApiKeyStorage do
             key_prefix: new_key_prefix,
             scope: old.scope,
             ip_allowlist: old.ip_allowlist,
-            capability: old.capability,
             revoked: false,
             created_by: old.created_by,
             rotated_at: now,

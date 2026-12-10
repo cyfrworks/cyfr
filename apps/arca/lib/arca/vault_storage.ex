@@ -4,7 +4,7 @@
 defmodule Arca.VaultStorage do
   @moduledoc """
   Persistence mechanics for vault entries. Sealing, binding-digest
-  derivation and every consent semantic live in the `Sanctum.*` layer —
+  derivation and every access decision live in the `Sanctum.*` layer —
   `sealed_payload` arrives encrypted and leaves encrypted.
 
   Every function takes the actor first and works on the actor's athanor;
@@ -90,12 +90,11 @@ defmodule Arca.VaultStorage do
   another revision answers `{:error, :payload_conflict}`).
 
   The decisions those transactions carry out — which digest, which status,
-  which ciphertext, which word a blocked profile takes — are all made by
-  the caller before the transaction opens, so nothing inside one waits on
-  an answer from above and no caller needs a way to abort one. What is
-  left inside is a precondition expressed as data: a digest or a revision
-  the row must still read. Arca checks it and rolls its own transaction
-  back when the row has moved on.
+  which ciphertext — are all made by the caller before the transaction
+  opens, so nothing inside one waits on an answer from above and no
+  caller needs a way to abort one. What is left inside is a precondition
+  expressed as data: a digest or a revision the row must still read. Arca
+  checks it and rolls its own transaction back when the row has moved on.
   """
 
   import Ecto.Query
@@ -136,11 +135,8 @@ defmodule Arca.VaultStorage do
           rebind: rebind() | nil
         }
 
-  @typedoc """
-  What a binding move did: the active shares of the entry it carried
-  (`rebound_share_ids`); `affected` is empty.
-  """
-  @type moved :: %{affected: [String.t()], rebound_share_ids: [String.t()]}
+  @typedoc "What a binding move did: the active shares of the entry it carried."
+  @type moved :: %{rebound_share_ids: [String.t()]}
 
   @typedoc "The shares of the entry a status write or a tombstone revoked."
   @type ended :: %{revoked_share_ids: [String.t()]}
@@ -537,7 +533,6 @@ defmodule Arca.VaultStorage do
           {:ok,
            %{
              payload_rev: non_neg_integer(),
-             affected: [String.t()],
              rebound_share_ids: [String.t()]
            }}
           | {:error,
@@ -698,7 +693,7 @@ defmodule Arca.VaultStorage do
     |> Arca.Repo.one()
   end
 
-  defp maybe_rebind(_actor, _id, nil), do: {:ok, %{affected: [], rebound_share_ids: []}}
+  defp maybe_rebind(_actor, _id, nil), do: {:ok, %{rebound_share_ids: []}}
 
   defp maybe_rebind(actor, id, %{} = rebind), do: rebind(actor, id, rebind)
 
@@ -728,7 +723,7 @@ defmodule Arca.VaultStorage do
     with :ok <- cas_binding(athanor_id, id, from_digest, changes),
          share_ids = active_shares(athanor_id, id),
          :ok <- shareable_while_shared(id, changes, share_ids) do
-      {:ok, %{affected: [], rebound_share_ids: share_ids}}
+      {:ok, %{rebound_share_ids: share_ids}}
     end
   end
 

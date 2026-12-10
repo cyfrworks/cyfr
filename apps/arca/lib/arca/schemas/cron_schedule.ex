@@ -25,10 +25,9 @@ defmodule Arca.Schemas.CronSchedule do
   table's CHECK, which this changeset reads back as a validation error.
 
   A schedule whose reference is Aqua's (`aqua_line/0`) holds a line for
-  Aqua instead of a reagent: the line is its `input`, it binds no
-  profile (its turn runs under Aqua's own consent), and each fire is a turn
-  of the person's daily thread current when it fires (`Aqua.ScheduleTurns`).
-  Every other row binds a profile; the table's CHECK holds both.
+  Aqua instead of a reagent: the line is its `input`, and each fire is a
+  turn of the person's daily thread current when it fires
+  (`Aqua.ScheduleTurns`).
 
   `maker` is the agent whose turn made the schedule, none for one its
   person made themselves, and `thread_id` the workspace thread its fires
@@ -48,7 +47,7 @@ defmodule Arca.Schemas.CronSchedule do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @statuses ~w(active paused deleted needs_consent)
+  @statuses ~w(active paused deleted)
   @concurrency ~w(forbid allow)
   @missed_runs ~w(skip catch_up)
   @kinds ~w(schedule feed)
@@ -75,7 +74,6 @@ defmodule Arca.Schemas.CronSchedule do
     field :input, :string
     field :metadata, :string
     field :status, :string, default: "active"
-    field :profile_id, :string
     field :athanor_id, :string
     field :last_run_at, :utc_datetime_usec
     field :next_run_at, :utc_datetime_usec
@@ -136,7 +134,6 @@ defmodule Arca.Schemas.CronSchedule do
       :resolved_reference,
       :input,
       :metadata,
-      :profile_id,
       :status,
       :concurrency,
       :missed_runs,
@@ -157,7 +154,6 @@ defmodule Arca.Schemas.CronSchedule do
       :created_at,
       :updated_at
     ])
-    |> validate_profile_bound()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
@@ -185,7 +181,6 @@ defmodule Arca.Schemas.CronSchedule do
       :reference,
       :resolved_reference,
       :input,
-      :profile_id,
       :concurrency,
       :athanor_id,
       :feed_spec,
@@ -201,7 +196,6 @@ defmodule Arca.Schemas.CronSchedule do
       :reference,
       :resolved_reference,
       :input,
-      :profile_id,
       :athanor_id,
       :feed_spec,
       :next_run_at,
@@ -225,7 +219,6 @@ defmodule Arca.Schemas.CronSchedule do
       :resolved_reference,
       :input,
       :metadata,
-      :profile_id,
       :status,
       :concurrency,
       :missed_runs,
@@ -239,7 +232,6 @@ defmodule Arca.Schemas.CronSchedule do
     ])
     |> validate_required([:resolved_reference])
     |> validate_name()
-    |> validate_profile_bound()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
@@ -256,19 +248,6 @@ defmodule Arca.Schemas.CronSchedule do
         do: [name: "may not begin with sched_ or feed_, as only an id does"],
         else: []
     end)
-  end
-
-  # A reagent's schedule binds a profile and an Aqua line binds none,
-  # as the table's CHECK holds; the CHECK's refusal reads back here too.
-  defp validate_profile_bound(changeset) do
-    changeset = check_constraint(changeset, :profile_id, name: :cron_schedules_profile_bound)
-
-    case {get_field(changeset, :reference), get_field(changeset, :profile_id)} do
-      {@aqua_line, nil} -> changeset
-      {@aqua_line, _bound} -> add_error(changeset, :profile_id, "must be empty for Aqua")
-      {_reagent, nil} -> add_error(changeset, :profile_id, "can't be blank")
-      {_reagent, _bound} -> changeset
-    end
   end
 
   # The policy and its limit agree: `catch_up` names a limit of at least

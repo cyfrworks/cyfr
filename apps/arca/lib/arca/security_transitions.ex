@@ -159,7 +159,6 @@ defmodule Arca.SecurityTransitions do
     PairedClient,
     PendingConfirmation,
     PersonIdentity,
-    Profile,
     Question,
     QuestionAnswer,
     ServerMeta,
@@ -762,10 +761,9 @@ defmodule Arca.SecurityTransitions do
 
   @doc """
   The person's restore checklist: every API key and webhook they created
-  that a declared restore holds suspended, and every profile needing
-  consent and every vault entry needing re-authentication in their
-  athanor. Each item is a plain map of the fields the checklist shows,
-  never a hash, a secret or sealed bytes.
+  that a declared restore holds suspended, and every vault entry needing
+  re-authentication in their athanor. Each item is a plain map of the
+  fields the checklist shows, never a hash, a secret or sealed bytes.
   """
   @spec restore_checklist(Prima.Actor.t(), String.t()) ::
           {:ok, map()} | {:error, :cross_tenant | :database_error | :instance_closed}
@@ -1019,7 +1017,6 @@ defmodule Arca.SecurityTransitions do
     athanor_ids =
       from(a in Athanor, where: a.owner_user_id == ^user_id, select: a.id)
 
-    {_, profile_status} = StatusTransitions.restored(:profiles)
     {_, entry_status} = StatusTransitions.restored(:credentials)
 
     %{
@@ -1037,19 +1034,6 @@ defmodule Arca.SecurityTransitions do
             where: w.created_by == ^user_id and w.suspended == true,
             order_by: [asc: w.id],
             select: %{id: w.id, name: w.name, athanor_id: w.athanor_id}
-          )
-        ),
-      profiles:
-        Arca.Repo.all(
-          from(p in Profile,
-            where: p.athanor_id in subquery(athanor_ids) and p.status == ^profile_status,
-            order_by: [asc: p.athanor_id, asc: p.id],
-            select: %{
-              id: p.id,
-              athanor_id: p.athanor_id,
-              source_ref: p.source_ref,
-              label: p.label
-            }
           )
         ),
       vault_entries:

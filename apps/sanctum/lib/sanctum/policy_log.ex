@@ -24,8 +24,8 @@ defmodule Sanctum.PolicyLog do
   @doc """
   The caller's athanor's policy logs, newest first (`Arca.PolicyLog.list/2`,
   whose filters `opts` carries: `:limit`, `:user_id`, `:request_id`,
-  `:execution_id`, `:event_type` and `:with_consent`; an `:athanor_id`
-  among them names nothing).
+  `:execution_id` and `:event_type`; an `:athanor_id` among them names
+  nothing).
 
   A context without `:storage_read`, or one on the guest plane, is the
   permission refusal `Sanctum.Context.require_permission/2` answers; a

@@ -721,13 +721,11 @@ defmodule Sanctum.Pairing do
   key and webhook they created that a declared restore holds suspended,
   each re-enabled by its own operation (`key.reenable`,
   `webhook.reenable`) under a fresh confirmation, and with them every
-  profile to consent to again and every vault entry to rotate in their
-  athanor (`Arca.SecurityTransitions.restore_checklist/2`). `{:ok, nil}`
-  while no key or webhook of theirs is suspended and no vault entry of
-  theirs waits to be rotated: only a declared restore suspends one or
-  marks one so (`Arca.StatusTransitions`), whereas a profile asks for
-  consent again for other reasons too, so a profile alone draws no
-  checklist.
+  vault entry to rotate in their athanor
+  (`Arca.SecurityTransitions.restore_checklist/2`). `{:ok, nil}` while no
+  key or webhook of theirs is suspended and no vault entry of theirs
+  waits to be rotated: only a declared restore suspends one or marks one
+  so (`Arca.StatusTransitions`).
   """
   @spec restore_checklist(Context.t()) ::
           {:ok, map() | nil} | {:error, :unauthenticated | :unavailable}

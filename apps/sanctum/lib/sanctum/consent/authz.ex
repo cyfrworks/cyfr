@@ -2,40 +2,30 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Consent.Authz do
   @moduledoc """
-  Who may grant a consent.
+  Who may make a change only a person makes, and how a sensitive change
+  is confirmed.
 
-  Consent is a third authorization class, belonging to neither the operator
-  RBAC plane nor the runtime plane. It cannot be a permission: `:*`
-  short-circuits every permission check, so no permission atom can express
-  "an admin key may not do this" — and an admin key granting consent
-  unattended is exactly what must not happen.
+  Such a change is a third authorization class, belonging to neither the
+  operator RBAC plane nor the runtime plane. It cannot be a permission:
+  `:*` short-circuits every permission check, so no permission atom can
+  express "an admin key may not do this" — and an admin key making such a
+  change unattended is exactly what must not happen.
 
   So the decision is made on *how the caller authenticated*, not on what
-  they hold:
+  they hold (`authorize_interactive/1`):
 
-  | Caller | May consent |
+  | Caller | May make it |
   |---|---|
   | A Sanctum session (`:session`) | yes — Prism web and the CLI land here |
   | A paired device (`:device`), naming its paired client | yes — the person's own interactive client, on its device channel |
-  | An API key with a capability pinned to this exact commit digest | yes, and only for that one commit |
-  | A tincture token, webhook, cron, system, or unauthenticated caller | no |
+  | An API key, a tincture token, webhook, cron, system, or unauthenticated caller | no |
   | Anything on the guest plane | no, whatever else it carries |
 
   A paired client is only the device channel's: a `:device` context names
   its client (`client_id`), and a context of any other surface names
   none, so one that claims a paired client without being the channel's,
   or the channel's surface without its client, is no surface that may
-  consent. The same rule holds for the interactive and staging arms
-  below.
-
-  Whichever arm admits the caller, its standing is read again as the
-  grant is decided: a session must still exist, be unexpired and be its
-  person's, the person not denied and the focused athanor open
-  (`Sanctum.Caller.revalidate_session/1`); a key must still be unrevoked,
-  its athanor's and its creator's; a paired device's certificate must be
-  unexpired, its paired client active and the athanor still its person's,
-  which revalidation reads as it does a session's. A grant needs
-  the session alone, never a fresh confirmation.
+  make one. The same rule holds for the staging arm below.
 
   ## Sensitive changes
 
@@ -124,15 +114,6 @@ defmodule Sanctum.Consent.Authz do
   secret argument. The lifecycle is announced through
   `Sanctum.Telemetry.confirmation/5`, carrying the ref, the operation and
   the expiry and never the secret, the arguments or the preview.
-
-  Overrides — granting a source more than its author declared — are
-  always interactive. A key cannot mint one no matter how tightly caveated,
-  because the whole point of an override is that a person looked at it.
-
-  The scoped-key envelope is deliberately the narrowest thing that works:
-  one exact commit digest, with an expiry. A general subset lattice over
-  needs, tool lists, wildcard domains, paths and limits is a much larger
-  design and is not needed to automate a known, previewed grant.
   """
 
   alias Arca.PendingConfirmations
@@ -142,30 +123,6 @@ defmodule Sanctum.Consent.Authz do
 
   # The bytes of the asker's name, at most.
   @asker_name_bytes 255
-
-  defmodule Request do
-    @moduledoc """
-    What is being consented to, from the authorization plane's point of
-    view: the exact commit, whether it carries an override, and the key
-    capability presented (if any).
-    """
-
-    @type capability :: %{
-            required(:commit_digest) => String.t(),
-            required(:expires_at) => DateTime.t()
-          }
-
-    @type t :: %__MODULE__{
-            commit_digest: String.t(),
-            override?: boolean(),
-            key_capability: capability() | nil
-          }
-
-    @enforce_keys [:commit_digest]
-    defstruct [:commit_digest, override?: false, key_capability: nil]
-  end
-
-  @type granted_via :: :interactive | :scoped_key
 
   @typedoc """
   What a sensitive change is: the operation as `tool.action`, its exact
@@ -183,10 +140,6 @@ defmodule Sanctum.Consent.Authz do
           :guest_plane
           | :not_authenticated
           | {:surface_not_permitted, atom()}
-          | :override_requires_interactive
-          | :no_capability
-          | :capability_digest_mismatch
-          | :capability_expired
           | :invalid_request
           | :not_standing
           | :identity_stale
@@ -236,35 +189,6 @@ defmodule Sanctum.Consent.Authz do
   end
 
   def withdraw(%Context{}), do: {:error, :invalid_request}
-
-  @doc """
-  Decide whether this caller may commit this consent.
-
-  `now` is injectable so expiry is testable without sleeping.
-  """
-  @spec authorize(Context.t(), Request.t(), DateTime.t()) ::
-          {:ok, granted_via()} | {:error, refusal()}
-  def authorize(ctx, request, now \\ DateTime.utc_now())
-
-  def authorize(%Context{} = ctx, %Request{commit_digest: digest}, _now)
-      when not is_binary(digest) or digest == "" do
-    _ = ctx
-    {:error, :invalid_request}
-  end
-
-  def authorize(%Context{} = ctx, %Request{} = request, now) do
-    # The plane gate comes first and applies to every arm: a context that
-    # has entered a guest closure can never authorize consent, whatever
-    # credentials it carries or capability it presents.
-    with :ok <- check_plane(ctx),
-         :ok <- check_authenticated(ctx),
-         {:ok, granted_via} <- by_auth_method(ctx, request, now),
-         :ok <- standing(ctx) do
-      {:ok, granted_via}
-    end
-  end
-
-  def authorize(_ctx, _request, _now), do: {:error, :invalid_request}
 
   @doc """
   Decide the sensitive change `change` (`t:change/0`), which confirms
@@ -382,12 +306,10 @@ defmodule Sanctum.Consent.Authz do
   end
 
   @doc """
-  The staging gate for plan and preview: authenticated, external-plane,
-  and a surface that could ever finish the walk (`:session` or a paired
-  `:device` interactively, `:api_key` through a digest-pinned
-  capability). Staging grants nothing — the commit is where the consent
-  class bites — but candidate listings are operator data, so anonymous
-  and in-chain surfaces never see them.
+  The staging gate, for reads of operator data such as the vault's
+  listing: authenticated, external-plane, and a `:session`, a paired
+  `:device` or an `:api_key`, so anonymous and in-chain surfaces never
+  see them.
   """
   @spec authorize_staging(Context.t()) :: :ok | {:error, refusal()}
   def authorize_staging(%Context{} = ctx) do
@@ -401,12 +323,10 @@ defmodule Sanctum.Consent.Authz do
   end
 
   @doc """
-  The interactive arm alone, for mutations that have no commit digest to
-  bind — vault CRUD, profile revocation. Same plane and authentication
-  gates; only a signed-in session (`:session`) or a paired `:device` passes, and no key
-  capability can substitute (a digest-pinned capability is meaningless
-  without a digest-shaped act). A paired device's standing is read on
-  its channel, on every request, before the gate is asked
+  The interactive arm, for a change only a person makes, such as vault
+  CRUD: external plane and authenticated, and only a signed-in session
+  (`:session`) or a paired `:device` passes. A paired device's standing
+  is read on its channel, on every request, before the gate is asked
   (`Sanctum.DeviceCerts.verify_request/2`).
   """
   @spec authorize_interactive(Context.t()) :: {:ok, :interactive} | {:error, refusal()}
@@ -464,17 +384,6 @@ defmodule Sanctum.Consent.Authz do
 
   def message(:guest_plane), do: "A call from inside a running reagent cannot consent"
   def message(:not_authenticated), do: "Consent requires authentication"
-
-  def message(:no_capability),
-    do: "This key carries no consent capability"
-
-  def message(:capability_digest_mismatch),
-    do: "The key's consent capability pins a different commit digest"
-
-  def message(:capability_expired), do: "The key's consent capability has expired"
-
-  def message(:override_requires_interactive),
-    do: "A consent override needs an interactive sign-in"
 
   def message(:invalid_request), do: "The consent request is not valid"
 
@@ -1098,8 +1007,8 @@ defmodule Sanctum.Consent.Authz do
   defp canonical_key(_key), do: :error
 
   @doc false
-  # The caller's standing, read again as a grant or a sensitive change is
-  # decided: whatever credential admitted it must still stand
+  # The caller's standing, read again as a sensitive change is decided:
+  # whatever credential admitted it must still stand
   # (`Sanctum.Caller.revalidate_session/1`), a paired device's client and
   # its person's athanor among them. A context no stored credential backs
   # keeps its establishment contract. A session's and a key's rows are
@@ -1169,67 +1078,4 @@ defmodule Sanctum.Consent.Authz do
 
   defp check_authenticated(%Context{authenticated: false}), do: {:error, :not_authenticated}
   defp check_authenticated(%Context{}), do: :ok
-
-  defp by_auth_method(ctx, request, now) do
-    with {:ok, method} <- surface(ctx), do: by_surface(method, request, now)
-  end
-
-  # A Sanctum session. Note this is deliberately the *loaded session*
-  # provenance, so a CLI that device-flowed into a session consents like the
-  # console does — same class of act, same authorization. A paired device
-  # is the person's own interactive client, and grants what their session
-  # grants.
-  defp by_surface(method, _request, _now) when method in [:session, :device],
-    do: {:ok, :interactive}
-
-  defp by_surface(:api_key, request, now) do
-    if request.override? do
-      {:error, :override_requires_interactive}
-    else
-      check_capability(request, now)
-    end
-  end
-
-  # Everything else is a surface that must not be able to consent.
-  defp by_surface(method, _request, _now), do: {:error, {:surface_not_permitted, method}}
-
-  defp check_capability(%Request{key_capability: nil}, _now), do: {:error, :no_capability}
-
-  defp check_capability(%Request{key_capability: capability} = request, now)
-       when is_map(capability) do
-    cond do
-      not exact_digest?(capability, request.commit_digest) ->
-        {:error, :capability_digest_mismatch}
-
-      expired?(capability, now) ->
-        {:error, :capability_expired}
-
-      true ->
-        {:ok, :scoped_key}
-    end
-  end
-
-  defp check_capability(_request, _now), do: {:error, :no_capability}
-
-  # Pinned to one exact commit, never a prefix or a pattern: the envelope is
-  # "this grant, already previewed", not "grants like this one".
-  defp exact_digest?(capability, commit_digest) do
-    case Map.get(capability, :commit_digest) do
-      value when is_binary(value) and value != "" ->
-        Plug.Crypto.secure_compare(value, commit_digest)
-
-      _ ->
-        false
-    end
-  end
-
-  # An expiry is part of the envelope, not an option: the moduledoc
-  # promises "one exact commit digest, with an expiry", so a capability
-  # without one (or with a malformed one) is refused, never eternal.
-  defp expired?(capability, now) do
-    case Map.get(capability, :expires_at) do
-      %DateTime{} = expires_at -> DateTime.compare(now, expires_at) != :lt
-      _ -> true
-    end
-  end
 end

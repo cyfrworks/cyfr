@@ -280,11 +280,6 @@ defmodule Sanctum.Providers.Key do
       {:error, :not_found} ->
         {:error, {:not_found, "Key", name}}
 
-      {:error, :capability_key_immutable} ->
-        {:error,
-         "#{name} carries a consent capability and cannot be rotated — " <>
-           "revoke it and mint a new key, which asks for consent again"}
-
       {:error, :suspended} ->
         {:error, suspended_refusal()}
 

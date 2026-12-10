@@ -55,9 +55,7 @@ defmodule Arca.Shares do
   cross athanors by design, each by the one key it is asked for:
   `offered_to/2` (the active shares whose audience holds the person),
   `member?/3` (one seat, read at use), `get_for_source/2` (one share
-  by id, with its source entry's binding facts) and `administrator_shares/1`
-  (the active shares to everyone of an owner who holds the platform
-  administrator's mark).
+  by id, with its source entry's binding facts).
   """
 
   import Ecto.Query
@@ -109,8 +107,8 @@ defmodule Arca.Shares do
   @typedoc "Who a share is offered to: `everyone`, or one shared thread's people."
   @type audience :: %{audience: String.t(), thread_id: String.t() | nil}
 
-  @typedoc "What a revocation revoked; `blocked` is empty."
-  @type revoked :: %{share_ids: [String.t()], blocked: [{String.t(), String.t()}]}
+  @typedoc "What a revocation revoked."
+  @type revoked :: %{share_ids: [String.t()]}
 
   @doc """
   Whether `audience`, `%{audience: _, thread_id: _}`, is one a share may
@@ -122,8 +120,7 @@ defmodule Arca.Shares do
   @doc """
   Whether the share row's audience `held` is the audience `admitted` a
   caller read it at, both `%{audience: _, thread_id: _}`: the one compare
-  a use's claim (`Arca.ShareUsage.claim/4`) and a revision's lock on the
-  shares it binds (`Arca.ConsentStorage`) make, so a narrowing refuses
+  a use's claim (`Arca.ShareUsage.claim/4`) makes, so a narrowing refuses
   what raced it rather than admitting outside the audience.
   """
   @spec same_audience?(audience(), map()) :: boolean()
@@ -250,16 +247,13 @@ defmodule Arca.Shares do
     |> Arca.Repo.one()
   end
 
-  @doc false
   # Whether `athanor`, a row read by the caller, is the active personal
-  # athanor of the person `user_id`: the one rule a share is made from and
-  # bound in (`Arca.ConsentStorage` binds by it too).
-  @spec own_athanor(Athanor.t() | nil, String.t()) :: :ok | {:error, :not_own_athanor}
-  def own_athanor(%Athanor{status: "active", owner_user_id: owner}, owner)
-      when is_binary(owner),
-      do: :ok
+  # athanor of the person `user_id`: the one rule a share is made from.
+  defp own_athanor(%Athanor{status: "active", owner_user_id: owner}, owner)
+       when is_binary(owner),
+       do: :ok
 
-  def own_athanor(_athanor, _user_id), do: {:error, :not_own_athanor}
+  defp own_athanor(_athanor, _user_id), do: {:error, :not_own_athanor}
 
   # A thread audience's thread, after the owner's athanor, then the
   # creator's seat in it: a seat's write, a leave and a denial each run
@@ -629,7 +623,7 @@ defmodule Arca.Shares do
       |> Arca.QueryHelpers.where_athanor(athanor_id)
       |> Arca.Repo.update_all(set: [status: "revoked", updated_at: now()])
 
-    {:ok, %{share_ids: ids, blocked: []}}
+    {:ok, %{share_ids: ids}}
   end
 
   # A function transaction answers `{:ok, value}` or its rollback.
@@ -722,31 +716,6 @@ defmodule Arca.Shares do
         nil -> {:error, :not_found}
         row -> {:ok, offered(row)}
       end
-    end)
-  end
-
-  @doc """
-  The active shares to `everyone` whose owner holds the platform
-  administrator's mark and is active, each with its active,
-  attach-only source entry and its owner, newest first: the candidates a
-  new person's first sign-in binds from.
-  """
-  @spec administrator_shares(Prima.Actor.t()) :: {:ok, [offered()]} | {:error, term()}
-  # arca:unscoped-ok the administrator's shares are in their own athanor,
-  # read for a person of another: every active share to everyone, kept by
-  # its owner's platform administrator's mark.
-  def administrator_shares(%Prima.Actor{} = actor) do
-    Arca.Repo.Errors.on_file(actor, "Arca.Shares.administrator_shares", fn ->
-      query =
-        from([s, v, a] in offered_base(),
-          join: u in User,
-          on:
-            u.id == a.owner_user_id and u.status == "active" and
-              not is_nil(u.platform_admin_at),
-          where: s.audience == "everyone"
-        )
-
-      {:ok, Enum.map(Arca.Repo.all(query), &offered/1)}
     end)
   end
 
