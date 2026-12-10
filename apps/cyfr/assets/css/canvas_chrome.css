@@ -279,29 +279,25 @@
 
 /* The desktop's area (PrismWeb.Layouts' root): under the top bar,
  * beginning after the list of threads' column on the desk (--thread-list,
- * aqua_panel.css) and ending before Aqua's panel while it is docked, whose
- * width its hook writes on the root as --aqua-pinned (js/aqua_panel/);
- * floating, the panel writes none and stands over the area. The shelf and
- * its right end are inside it, so they begin after the list and end before
- * the panel too. */
+ * aqua_panel.css); Aqua's panel stands over it. The shelf and its right
+ * end are inside it, so they begin after the list too. */
 .canvas-shell {
   position: absolute;
-  inset: 3rem var(--aqua-pinned, 0px) 0 var(--thread-list, 0px);
+  inset: 3rem 0 0 var(--thread-list, 0px);
 }
 
 /* A Dashboard page over the desktop (PrismWeb.Layouts): the apps' area,
  * from the top bar to the shelf, which stays in reach. In the hand the
  * whole area; on the desk a panel inset in it, beginning after the list's
- * column and ending before Aqua's docked panel as the desktop's area does.
- * Prism's own theme, never a desktop's chrome. */
+ * column as the desktop's area does. Prism's own theme, never a desktop's
+ * chrome. */
 .settings-overlay {
   position: absolute;
   inset: 3rem 0 var(--canvas-shelf-height) 0;
 }
 @media (width >= 768px) {
   .settings-overlay {
-    inset: calc(3rem + 10px) calc(14px + var(--aqua-pinned, 0px)) calc(var(--canvas-shelf-height) + 10px)
-      calc(14px + var(--thread-list, 0px));
+    inset: calc(3rem + 10px) 14px calc(var(--canvas-shelf-height) + 10px) calc(14px + var(--thread-list, 0px));
     border-radius: 14px;
     border: 1px solid var(--color-border-default);
     box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
@@ -380,11 +376,11 @@
  * the chips' room widens to hold it, so the open apps stand to
  * its right rather than under it. The line starts after the Devices chip
  * (4.75rem) and ends before the right end's room, inside the desktop's
- * area: after the list's column and before a docked panel. */
+ * area: after the list's column. */
 #shell:has(#canvas-shelf) #shell-devices,
 #shell:has(#canvas-shelf) #system-layer-desktop-notice { bottom: calc((var(--canvas-shelf-height) - 26px) / 2); }
-#system-layer-desktop-notice { width: min(30rem, 100vw - var(--thread-list, 0px) - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end)); }
-#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + min(30rem, 100vw - var(--thread-list, 0px) - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end))); }
+#system-layer-desktop-notice { width: min(30rem, 100vw - var(--thread-list, 0px) - 4.75rem - var(--canvas-shelf-end)); }
+#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + min(30rem, 100vw - var(--thread-list, 0px) - 4.75rem - var(--canvas-shelf-end))); }
 
 /* A desktop's own colours: the lines and the quieter surfaces drawn from
  * its four, where the console's tokens draw them otherwise. */

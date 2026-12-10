@@ -478,8 +478,18 @@ defmodule PrismWeb.ThreadPaneLive do
   # name as it is now.
   defp hold_cards(socket, rows), do: Enum.reduce(rows, socket, &hold_card(&2, &1))
 
-  defp hold_card(socket, %{kind: kind, workspace_id: id} = row)
-       when kind in ["pointer", "report"] and is_binary(id) do
+  defguardp is_card(kind, workspace_id)
+            when kind in ["pointer", "report"] and is_binary(workspace_id)
+
+  @doc """
+  Whether a row is a workspace thread's pointer or report: a post drawn as
+  its card (`line/1`), with the thread as it is now (`read_work/3`).
+  """
+  @spec card?(map()) :: boolean()
+  def card?(%{kind: kind, workspace_id: id}) when is_card(kind, id), do: true
+  def card?(_row), do: false
+
+  defp hold_card(socket, %{kind: kind, workspace_id: id} = row) when is_card(kind, id) do
     socket = assign(socket, :cards, Map.put(socket.assigns.cards, row.id, row))
     if Map.has_key?(socket.assigns.works, id), do: socket, else: read_work(socket, id)
   end
@@ -531,18 +541,25 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # The workspace thread as it is now, under the pane's own context: one
-  # that cannot be found is gone, and one that cannot be read right now
-  # keeps what was held.
-  defp read_work(socket, id) do
+  defp read_work(socket, id),
+    do: assign(socket, :works, read_work(socket.assigns.works, socket.assigns.context, id))
+
+  @doc """
+  `works` with the workspace thread `id` as it is now, read under `ctx`:
+  one that cannot be found is gone, and one that cannot be read right now
+  keeps what `works` held. The pane's cards and the panel's floating ones
+  (`PrismWeb.AquaPanelLive`) both hold their threads by it.
+  """
+  @spec read_work(map(), Sanctum.Context.t(), String.t()) :: map()
+  def read_work(works, ctx, id) do
     work =
-      case Aqua.workspace(socket.assigns.context, id) do
+      case Aqua.workspace(ctx, id) do
         {:ok, record} -> record
         {:error, :not_found} -> :gone
-        {:error, _unread} -> Map.get(socket.assigns.works, id, :gone)
+        {:error, _unread} -> Map.get(works, id, :gone)
       end
 
-    assign(socket, :works, Map.put(socket.assigns.works, id, work))
+    Map.put(works, id, work)
   end
 
   # Each workspace thread `ids` names read again, and its cards drawn again
@@ -987,7 +1004,15 @@ defmodule PrismWeb.ThreadPaneLive do
         %{assigns: %{thread: %{id: id}}} = socket
       ) do
     data = if kind in @row_events, do: files_kept(data, socket.assigns.context), else: data
-    {:noreply, socket |> handle_thread_event(kind, data) |> seen(landed(kind, data))}
+
+    {turn, partials} =
+      streamed({socket.assigns.live_turn_id, socket.assigns.partials}, kind, data)
+
+    {:noreply,
+     socket
+     |> assign(live_turn_id: turn, partials: partials)
+     |> handle_thread_event(kind, data)
+     |> seen(landed(kind, data))}
   end
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
@@ -1184,7 +1209,6 @@ defmodule PrismWeb.ThreadPaneLive do
     socket
     |> hold_card(row)
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
-    |> assign(:partials, Aqua.stream_landed(socket.assigns.partials, row))
     |> assign(:turn_replied, socket.assigns.turn_replied or replied?(row, socket))
   end
 
@@ -1227,17 +1251,15 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:running, true)
     |> assign(:paused, false)
     |> assign(:turn_user, user_id)
-    |> assign(:partials, Aqua.stream_new())
     |> assign(:token_usage, %{input: 0, output: 0})
   end
 
   defp handle_thread_event(socket, :queued, n), do: assign(socket, :queued, n)
 
-  defp handle_thread_event(socket, :turn_started, turn_id) do
+  defp handle_thread_event(socket, :turn_started, _turn_id) do
     socket
     |> assign(:running, true)
     |> assign(:paused, false)
-    |> assign(:live_turn_id, turn_id)
   end
 
   # The turn stopped on a call whose outcome is unknown, its one pause;
@@ -1247,8 +1269,6 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:announcement, "Aqua stopped: a tool's outcome is unknown.")
     |> assign(:running, false)
     |> assign(:paused, true)
-    |> assign(:live_turn_id, nil)
-    |> assign(:partials, Aqua.stream_new())
   end
 
   defp handle_thread_event(socket, :turn_finished, _data) do
@@ -1262,53 +1282,8 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:running, false)
     |> assign(:paused, false)
     |> assign(:turn_user, nil)
-    |> assign(:live_turn_id, nil)
-    |> assign(:partials, Aqua.stream_new())
     |> assign(:cancel_requested, false)
   end
-
-  # Streamed text and the list of calls belong to the running turn alone:
-  # an announcement, a delta or a list for any other turn, or while none
-  # is held, is not kept, nor a list under a fence the pane no longer holds
-  # (`Aqua.Loop.Stream`). A pane that holds no turn, such as one whose
-  # thread runs on another member, learns the running turn from the fence
-  # its loop announces.
-  defp handle_thread_event(%{assigns: %{live_turn_id: nil}} = socket, :turn_fence, %{
-         turn_id: turn_id,
-         fence: fence
-       }) do
-    socket
-    |> assign(:live_turn_id, turn_id)
-    |> assign(:partials, Aqua.stream_advance(Aqua.stream_new(), fence))
-  end
-
-  defp handle_thread_event(
-         %{assigns: %{live_turn_id: turn_id}} = socket,
-         :turn_fence,
-         %{turn_id: turn_id, fence: fence}
-       ),
-       do: assign(socket, :partials, Aqua.stream_advance(socket.assigns.partials, fence))
-
-  defp handle_thread_event(
-         %{assigns: %{live_turn_id: turn_id}} = socket,
-         :delta_abandoned,
-         %{turn_id: turn_id} = marker
-       ),
-       do: assign(socket, :partials, Aqua.stream_abandoned(socket.assigns.partials, marker))
-
-  defp handle_thread_event(
-         %{assigns: %{live_turn_id: turn_id}} = socket,
-         :delta,
-         %{turn_id: turn_id} = delta
-       ),
-       do: assign(socket, :partials, Aqua.stream_add(socket.assigns.partials, delta))
-
-  defp handle_thread_event(
-         %{assigns: %{live_turn_id: turn_id}} = socket,
-         :tool_activity,
-         %{turn_id: turn_id} = update
-       ),
-       do: assign(socket, :partials, Aqua.stream_put_activity(socket.assigns.partials, update))
 
   defp handle_thread_event(socket, :usage, usage), do: assign(socket, :token_usage, usage)
 
@@ -1340,6 +1315,43 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp handle_thread_event(socket, :error, text), do: put_flash(socket, :error, text)
   defp handle_thread_event(socket, _kind, _data), do: socket
+
+  @doc """
+  The running turn's text as one event of its thread moves it: `{turn,
+  partials}`, the turn whose text is held (nil for none) and that text
+  (`Aqua.stream_new/0`'s shape). Streamed text and the list of calls belong
+  to the running turn alone: an announcement, a delta or a list for any
+  other turn, or while none is held, is not kept, nor a list under a fence
+  no longer held (`Aqua.Loop.Stream`). A holder that holds no turn, such as
+  one whose thread runs on another member, learns the running turn from
+  the fence its loop announces. A row a step wrote replaces the text that
+  streamed for it. The pane and the panel's floating lines
+  (`PrismWeb.AquaPanelLive`) both hold the text by it.
+  """
+  @spec streamed({String.t() | nil, term()}, atom(), term()) :: {String.t() | nil, term()}
+  def streamed({turn, partials}, :message, row), do: {turn, Aqua.stream_landed(partials, row)}
+  def streamed({turn, _partials}, :turn_starting, _user_id), do: {turn, Aqua.stream_new()}
+  def streamed({_turn, partials}, :turn_started, turn_id), do: {turn_id, partials}
+
+  def streamed({_turn, _partials}, kind, _data) when kind in [:turn_paused, :turn_finished],
+    do: {nil, Aqua.stream_new()}
+
+  def streamed({nil, _partials}, :turn_fence, %{turn_id: turn_id, fence: fence}),
+    do: {turn_id, Aqua.stream_advance(Aqua.stream_new(), fence)}
+
+  def streamed({turn, partials}, :turn_fence, %{turn_id: turn, fence: fence}),
+    do: {turn, Aqua.stream_advance(partials, fence)}
+
+  def streamed({turn, partials}, :delta_abandoned, %{turn_id: turn} = marker),
+    do: {turn, Aqua.stream_abandoned(partials, marker)}
+
+  def streamed({turn, partials}, :delta, %{turn_id: turn} = delta),
+    do: {turn, Aqua.stream_add(partials, delta)}
+
+  def streamed({turn, partials}, :tool_activity, %{turn_id: turn} = update),
+    do: {turn, Aqua.stream_put_activity(partials, update)}
+
+  def streamed(held, _kind, _data), do: held
 
   # The row an event landed on the tape, by its sequence.
   defp landed(kind, %{seq: seq}) when kind in @row_events, do: seq
@@ -2252,127 +2264,20 @@ defmodule PrismWeb.ThreadPaneLive do
           aria-live="off"
           class="space-y-3"
         >
-          <%= for {dom_id, msg} <- @streams.messages do %>
-            <div id={dom_id}>
-              <%= cond do %>
-                <% canvas_acts(msg) != [] -> %>
-                  <.canvas_send
-                    id={@dom <> "-msg-" <> msg.id}
-                    acts={canvas_acts(msg)}
-                  />
-                <% crew(msg) == :request -> %>
-                  <.message_bubble
-                    id={@dom <> "-msg-" <> msg.id}
-                    role={role_of(msg)}
-                    content={msg.content}
-                    author={"#{speaker(msg, @members, @context)} asked #{msg.addressee} · #{request_state(msg)}"}
-                    attachments={attachments(msg)}
-                    attachment_href={&attachment_path(@athanor_route, msg.id, &1)}
-                    links={Threads.payload(msg)["links"] || []}
-                  />
-                  <button
-                    :if={child = member_thread(@children, msg)}
-                    id={@dom <> "-msg-" <> msg.id <> "-open"}
-                    type="button"
-                    phx-click="open_thread"
-                    phx-value-id={child.id}
-                    class="min-h-6 px-1 text-xs text-blue-400 hover:text-blue-300"
-                  >
-                    Open {msg.addressee}'s thread
-                  </button>
-                  <.reply
-                    :for={reply <- msg.replies}
-                    id={@dom <> "-reply-" <> reply.id}
-                    dom={@dom}
-                    reply={reply}
-                    athanor_route={@athanor_route}
-                  />
-                <% crew(msg) == :reply -> %>
-                  <.reply
-                    id={@dom <> "-reply-" <> msg.id}
-                    dom={@dom}
-                    reply={msg}
-                    athanor_route={@athanor_route}
-                  />
-                <% pack_offer?(msg) -> %>
-                  <.pack_offer
-                    id={@dom <> "-proposal-" <> msg.id}
-                    msg={msg}
-                    athanor_route={@athanor_route}
-                  />
-                <% file_proposal?(msg) -> %>
-                  <.file_proposal
-                    id={@dom <> "-proposal-" <> msg.id}
-                    msg={msg}
-                    status={@proposals[msg.id]}
-                  />
-                <% proposal?(msg) -> %>
-                  <.scroll_proposal
-                    id={@dom <> "-proposal-" <> msg.id}
-                    msg={msg}
-                    status={@proposals[msg.id]}
-                  />
-                <% Map.has_key?(@cards, msg.id) -> %>
-                  <.work_card
-                    id={@dom <> "-msg-" <> msg.id}
-                    msg={msg}
-                    work={@works[msg.workspace_id]}
-                    author={work_label(msg, @works[msg.workspace_id])}
-                    athanor_route={@athanor_route}
-                  />
-                <% true -> %>
-                  <div class="group/aloud">
-                    <.message_bubble
-                      id={@dom <> "-msg-" <> msg.id}
-                      role={role_of(msg)}
-                      content={shown_content(msg, @members, @context)}
-                      author={author_label(msg, @members, @context)}
-                      attachments={attachments(msg)}
-                      attachment_href={&attachment_path(@athanor_route, msg.id, &1)}
-                      links={Threads.payload(msg)["links"] || []}
-                    />
-                    <%!-- A line you may paste onto one of your chats: yours,
-                        or your assistant's in your own athanor. It names
-                        the chat the panel offers first, the last picked;
-                        the others are a press away. --%>
-                    <div
-                      :if={@paste_to != [] and sayable?(msg, @context, @own?)}
-                      class="flex items-start justify-end gap-1"
-                    >
-                      <button
-                        type="button"
-                        phx-click="paste"
-                        phx-value-id={msg.id}
-                        phx-value-to={shared_id(hd(@paste_to))}
-                        class={aloud_button_class()}
-                      >
-                        Paste to {label(hd(@paste_to))}
-                      </button>
-                      <details :if={tl(@paste_to) != []}>
-                        <summary
-                          aria-label="Paste to another chat"
-                          class={["cursor-pointer list-none", aloud_button_class()]}
-                        >
-                          ▾
-                        </summary>
-                        <div class="flex flex-col items-end">
-                          <button
-                            :for={chat <- tl(@paste_to)}
-                            type="button"
-                            phx-click="paste"
-                            phx-value-id={msg.id}
-                            phx-value-to={shared_id(chat)}
-                            class={aloud_button_class()}
-                          >
-                            Paste to {label(chat)}
-                          </button>
-                        </div>
-                      </details>
-                    </div>
-                  </div>
-              <% end %>
-            </div>
-          <% end %>
+          <div :for={{dom_id, msg} <- @streams.messages} id={dom_id}>
+            <.line
+              dom={@dom}
+              msg={msg}
+              members={@members}
+              context={@context}
+              athanor_route={@athanor_route}
+              children={@children}
+              works={@works}
+              proposals={@proposals}
+              paste_to={@paste_to}
+              own?={@own?}
+            />
+          </div>
         </div>
 
         <%!-- What runs now, each worded from the one table a kept step
@@ -2388,13 +2293,7 @@ defmodule PrismWeb.ThreadPaneLive do
           </li>
         </ul>
 
-        <.message_bubble
-          :for={partial <- Aqua.stream_texts(@partials)}
-          id={@dom <> "-streaming-" <> partial.step_id}
-          role="assistant"
-          content={partial.text}
-          author={agent_name(partial.role || Prima.AgentRef.soul_name())}
-        />
+        <.writing dom={@dom} partials={@partials} />
 
         <div
           :if={@running and Aqua.stream_texts(@partials) == [] and running_calls(@partials) == []}
@@ -2597,6 +2496,169 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
       </form>
     </section>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :msg, :map, required: true
+  attr :members, :map, required: true
+  attr :context, :any, required: true
+  attr :athanor_route, :string, default: nil
+  attr :children, :list, default: []
+  attr :works, :map, default: %{}
+  attr :proposals, :map, default: %{}
+  attr :paste_to, :list, default: []
+  attr :own?, :boolean, default: false
+
+  @doc """
+  A row as the pane draws it, the one rule for every row it draws
+  (`drawn?/1`): a canvas's acts, a request to a crew member with the
+  replies filed under it (`replies`, and the `outcome` of the one that
+  resolved it), a reply, a pack, file or scroll a turn proposed with what
+  saving it came to (`proposals`), a workspace thread's pointer or report
+  as its card with the thread as it is now (`works`), and any other row a
+  line, with its paste onto the chats `paste_to` names. Every DOM id
+  carries `dom`. The panel's floating lines (`PrismWeb.AquaPanelLive`) draw
+  each row by it too, with no chat to paste onto.
+  """
+  def line(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% canvas_acts(@msg) != [] -> %>
+        <.canvas_send
+          id={@dom <> "-msg-" <> @msg.id}
+          acts={canvas_acts(@msg)}
+        />
+      <% crew(@msg) == :request -> %>
+        <.message_bubble
+          id={@dom <> "-msg-" <> @msg.id}
+          role={role_of(@msg)}
+          content={@msg.content}
+          author={"#{speaker(@msg, @members, @context)} asked #{@msg.addressee} · #{request_state(@msg)}"}
+          attachments={attachments(@msg)}
+          attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+          links={Threads.payload(@msg)["links"] || []}
+        />
+        <button
+          :if={child = member_thread(@children, @msg)}
+          id={@dom <> "-msg-" <> @msg.id <> "-open"}
+          type="button"
+          phx-click="open_thread"
+          phx-value-id={child.id}
+          class="min-h-6 px-1 text-xs text-blue-400 hover:text-blue-300"
+        >
+          Open {@msg.addressee}'s thread
+        </button>
+        <.reply
+          :for={reply <- @msg.replies}
+          id={@dom <> "-reply-" <> reply.id}
+          dom={@dom}
+          reply={reply}
+          athanor_route={@athanor_route}
+        />
+      <% crew(@msg) == :reply -> %>
+        <.reply
+          id={@dom <> "-reply-" <> @msg.id}
+          dom={@dom}
+          reply={@msg}
+          athanor_route={@athanor_route}
+        />
+      <% pack_offer?(@msg) -> %>
+        <.pack_offer
+          id={@dom <> "-proposal-" <> @msg.id}
+          msg={@msg}
+          athanor_route={@athanor_route}
+        />
+      <% file_proposal?(@msg) -> %>
+        <.file_proposal
+          id={@dom <> "-proposal-" <> @msg.id}
+          msg={@msg}
+          status={@proposals[@msg.id]}
+        />
+      <% proposal?(@msg) -> %>
+        <.scroll_proposal
+          id={@dom <> "-proposal-" <> @msg.id}
+          msg={@msg}
+          status={@proposals[@msg.id]}
+        />
+      <% card?(@msg) -> %>
+        <.work_card
+          id={@dom <> "-msg-" <> @msg.id}
+          msg={@msg}
+          work={@works[@msg.workspace_id]}
+          author={work_label(@msg, @works[@msg.workspace_id])}
+          athanor_route={@athanor_route}
+        />
+      <% true -> %>
+        <div class="group/aloud">
+          <.message_bubble
+            id={@dom <> "-msg-" <> @msg.id}
+            role={role_of(@msg)}
+            content={shown_content(@msg, @members, @context)}
+            author={author_label(@msg, @members, @context)}
+            attachments={attachments(@msg)}
+            attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+            links={Threads.payload(@msg)["links"] || []}
+          />
+          <%!-- A line you may paste onto one of your chats: yours,
+              or your assistant's in your own athanor. It names
+              the chat the panel offers first, the last picked;
+              the others are a press away. --%>
+          <div
+            :if={@paste_to != [] and sayable?(@msg, @context, @own?)}
+            class="flex items-start justify-end gap-1"
+          >
+            <button
+              type="button"
+              phx-click="paste"
+              phx-value-id={@msg.id}
+              phx-value-to={shared_id(hd(@paste_to))}
+              class={aloud_button_class()}
+            >
+              Paste to {label(hd(@paste_to))}
+            </button>
+            <details :if={tl(@paste_to) != []}>
+              <summary
+                aria-label="Paste to another chat"
+                class={["cursor-pointer list-none", aloud_button_class()]}
+              >
+                ▾
+              </summary>
+              <div class="flex flex-col items-end">
+                <button
+                  :for={chat <- tl(@paste_to)}
+                  type="button"
+                  phx-click="paste"
+                  phx-value-id={@msg.id}
+                  phx-value-to={shared_id(chat)}
+                  class={aloud_button_class()}
+                >
+                  Paste to {label(chat)}
+                </button>
+              </div>
+            </details>
+          </div>
+        </div>
+    <% end %>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :partials, :any, required: true
+
+  @doc """
+  The running turn's text as it is being written (`streamed/3`), a line
+  for each step that streams, until the row its step writes replaces it.
+  """
+  def writing(assigns) do
+    ~H"""
+    <.message_bubble
+      :for={partial <- Aqua.stream_texts(@partials)}
+      id={@dom <> "-streaming-" <> partial.step_id}
+      role="assistant"
+      content={partial.text}
+      author={agent_name(partial.role || Prima.AgentRef.soul_name())}
+    />
     """
   end
 
@@ -3358,13 +3420,16 @@ defmodule PrismWeb.ThreadPaneLive do
       "focus-visible:opacity-100 max-md:opacity-100 min-h-6 text-xs text-gray-500 hover:text-gray-300 px-1"
   end
 
-  # The one rule of what the pane draws, as a row lands and when the thread
-  # is opened: a post, a line of the server's to the thread's Aqua
-  # (`Aqua.Nudge`), which is drawn as the server's and is no post, the
-  # line a stopped turn leaves (`turn_aborted`), and a scroll, a file or
-  # a pack a turn proposed, drawn as a card under its turn. What else a turn writes for
-  # itself, its calls, their results and its compaction, is none.
-  defp drawn?(row), do: row.kind in drawn_kinds() or proposal?(row)
+  @doc """
+  The one rule of what the pane draws, as a row lands and when the thread
+  is opened: a post, a line of the server's to the thread's Aqua
+  (`Aqua.Nudge`), which is drawn as the server's and is no post, the line
+  a stopped turn leaves (`turn_aborted`), and a scroll, a file or a pack a
+  turn proposed, drawn as a card under its turn. What else a turn writes
+  for itself, its calls, their results and its compaction, is none.
+  """
+  @spec drawn?(map()) :: boolean()
+  def drawn?(row), do: row.kind in drawn_kinds() or proposal?(row)
 
   # A model's call's result that proposes a scroll or a file beside one
   # (`Aqua.Loop`): what Save would write and what it was made against; or

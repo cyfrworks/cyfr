@@ -109,7 +109,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       id={@id}
       data-test="restore-checklist"
       aria-labelledby={"#{@id}-title"}
-      class="fixed bottom-4 right-[calc(1rem+var(--aqua-pinned,0px))] z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl"
+      class="fixed bottom-4 right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl"
     >
       <details
         id={"#{@id}-details"}

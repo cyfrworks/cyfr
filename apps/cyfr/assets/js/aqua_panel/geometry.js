@@ -2,14 +2,14 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The Aqua panel's pure placement: where it opens, how a drag moves it and
-// a resize sizes it inside the area it may cover, where it sits docked to
-// the right edge, and how high it stands as a sheet in the hand. Every
+// a resize sizes it inside the area it may cover, how high it stands as a
+// sheet in the hand, and where its lines float while it is closed. Every
 // rectangle is `{x, y, w, h}` in CSS pixels of the viewport. Nothing here
 // reads or writes the DOM, so Node tests it as it is.
 
-import {HAND_BELOW_PX, postureFor} from "../canvas/geometry.js"
+import {postureFor} from "../canvas/geometry.js"
 
-export {HAND_BELOW_PX, postureFor}
+export {postureFor}
 
 // The panel's size when it opens with nothing kept, and the smallest a
 // resize leaves it. An area smaller than the minimum gives the panel the
@@ -102,30 +102,6 @@ export function resized(rect, edge, dx, dy, space) {
   return {x, y, w, h}
 }
 
-// The widest the panel may stand docked in `space`: the page beside it
-// keeps the desk's narrowest width (HAND_BELOW_PX). An area with no room
-// for the panel's least width beside that gives 0: there the panel floats.
-export function pinRoom(space) {
-  const room = space.w - HAND_BELOW_PX
-  return room >= MIN.w ? room : 0
-}
-
-// The panel docked: against the area's right edge, its whole height, as
-// wide as `rect` (within the minimum and the pin room).
-export function docked(rect, space) {
-  const w = bound(rect.w, MIN.w, pinRoom(space))
-  return {x: space.x + space.w - w, y: space.y, w, h: space.h}
-}
-
-// A docked panel resized from its left edge by `dx`: `rect` with only its
-// width changed, which is the width it keeps for when it floats again. It
-// stops at the minimum and at the pin room.
-export function dockResized(rect, dx, space) {
-  const shown = docked(rect, space)
-  const w = bound(shown.w - dx, MIN.w, pinRoom(space))
-  return {...rect, w}
-}
-
 // The sheet in the hand at `level` (rest or full): the area's width, from
 // the bottom up.
 export function sheet(level, space) {
@@ -147,17 +123,21 @@ export function settled(level, dy, space) {
   return "rest"
 }
 
-// Whether a panel the person docked stands docked: on the desk, with room
-// to pin beside the page.
-export function pinned(isDocked, posture, space) {
-  return isDocked && posture === "desk" && pinRoom(space) > 0
+// The rectangle the panel is drawn in: a sheet at `level` in the hand,
+// `rect` brought inside the area on the desk.
+export function shown({rect, level}, posture, space) {
+  return posture === "hand" ? sheet(level, space) : clamp(rect, space)
 }
 
-// The rectangle the panel is drawn in: a sheet in the hand, docked while
-// it is pinned, floating otherwise.
-export function shown({rect, docked: isDocked, level}, posture, space) {
-  if (posture === "hand") return sheet(level, space)
-  return pinned(isDocked, posture, space) ? docked(rect, space) : clamp(rect, space)
+// Where the closed panel's lines float: on the desk where the panel opens
+// (`opened`); in the hand the sheet at rest, its foot raised to `foot`,
+// the top of the bar along the screen's bottom, or the area's foot with
+// no bar.
+export function afloat(posture, kept, button, space, foot = space.y + space.h) {
+  if (posture !== "hand") return opened(kept, button, space)
+  const bottom = Math.max(space.y, Math.min(space.y + space.h, Math.round(foot)))
+  const h = Math.min(sheet("rest", space).h, bottom - space.y)
+  return {x: space.x, y: bottom - h, w: space.w, h}
 }
 
 function sheetOf(h, space) {

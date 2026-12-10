@@ -13,9 +13,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
   # people made, the refusals said, and a seat's end.
   # The panel itself: what the assistant points at stays in the panel, a
   # halt reaches its own turn, a grant is asked in its own layer, Escape
-  # and Ctrl+J close it, it keeps its place, its size and its docking
-  # across a reload (the pointer and the hand's sheet are the hook's,
-  # tested in assets/test/aqua_panel/), a canvas's `aqua` setting opens it
+  # and Ctrl+J close it, it keeps its place and its size across a reload
+  # (the pointer, the hand's sheet and how long a floating line stays are
+  # the hooks', tested in assets/test/aqua_panel/), closed its thread's new
+  # lines float and stay unread, a canvas's `aqua` setting opens it
   # at any thread of the person's, and it tries a failed fill again. Its pane
   # is a window onto the runner: two desktops of the person see one thread,
   # a send is held while the athanor is being prepared, and a file is
@@ -1805,7 +1806,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
     render_hook(panel, "toggle", %{})
     assert has_element?(panel, ~s(#aqua-panel-sheet.aqua-panel[phx-hook="AquaPanel"]))
     # Nothing kept: the hook opens it above its button, at its default size.
-    assert sheet_attr(panel, "data-docked") == "false"
     for side <- ~w(data-x data-y data-w data-h), do: assert(sheet_attr(panel, side) == nil)
     # Its edges, the hand's handle and the header's controls.
     for edge <- ~w(n s e w ne nw se sw),
@@ -1818,10 +1818,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     assert has_element?(panel, "#aqua-panel-sheet header[data-aqua-grip] #aqua-panel-day-name")
 
-    assert has_element?(
-             panel,
-             ~s(#aqua-panel-dock[aria-pressed="false"][aria-label="Pin to the right edge"])
-           )
+    # No docking: no control for it, and nothing on the panel says it.
+    refute has_element?(panel, "#aqua-panel-dock")
+    refute has_element?(panel, ~s(#aqua-panel-sheet [phx-click="dock"]))
+    assert sheet_attr(panel, "data-docked") == nil
 
     assert has_element?(panel, ~s(#aqua-panel-close[aria-label="Close"]))
 
@@ -1832,7 +1832,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "where the panel stands, its size and whether it is docked follow the session across a reload",
+  test "where the panel stands and its size follow the session across a reload, and closed its lines float there",
        %{conn: conn} do
     {panel, _html} = open_panel(desktop!(conn))
 
@@ -1845,30 +1845,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "vh" => 900
     })
 
-    panel |> element("#aqua-panel-dock") |> render_click()
-    assert sheet_attr(panel, "data-docked") == "true"
-
-    assert has_element?(
-             panel,
-             ~s(#aqua-panel-dock[aria-pressed="true"][aria-label="Float over the page"])
-           )
-
     panel = child!(desktop!(conn), "aqua-panel")
     assert has_element?(panel, "#aqua-panel-sheet")
 
     assert {sheet_attr(panel, "data-x"), sheet_attr(panel, "data-y"), sheet_attr(panel, "data-w"),
-            sheet_attr(panel, "data-h"), sheet_attr(panel, "data-docked")} ==
-             {"120", "90", "420", "480", "true"}
+            sheet_attr(panel, "data-h")} == {"120", "90", "420", "480"}
 
-    # Floated again and closed, the placement waits for the next open.
-    panel |> element("#aqua-panel-dock") |> render_click()
+    # Closed, the placement waits for the next open, and the floating lines
+    # stand in it meanwhile.
     panel |> element("#aqua-panel-close") |> render_click()
 
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     refute has_element?(panel, "#aqua-panel-sheet")
+
+    assert has_element?(
+             panel,
+             ~s(#aqua-panel-afloat[data-x="120"][data-y="90"][data-w="420"][data-h="480"])
+           )
+
     {panel, _html} = open_panel(view)
-    assert sheet_attr(panel, "data-docked") == "false"
     assert sheet_attr(panel, "data-w") == "420"
 
     Cyfr.Test.Sandbox.end_views()
@@ -2506,6 +2502,201 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert Enum.sort(Enum.map(Threads.list(actor), & &1.id)) == Enum.sort([earlier.id, today.id])
 
     Cyfr.Test.Sandbox.end_views()
+  end
+
+  describe "the closed panel's floating lines" do
+    # A row's line in the floating layer.
+    defp afloat(row), do: "#aqua-panel-afloat-line-" <> row.id
+
+    test "a line arriving while the panel is closed floats, drawn by the pane's own rule in a layer that takes no press; it stays unread, and opening the thread reads it",
+         %{conn: conn, me: me} do
+      actor = Sanctum.Context.actor(me)
+      today = today!(me)
+      view = desktop!(conn)
+      panel = child!(view, "aqua-panel")
+      # The setup's External thread's unread line alone, and nothing floats.
+      assert has_element?(panel, "#aqua-panel-unread", "1")
+      assert has_element?(panel, ~s(#aqua-panel-afloat[inert][phx-hook="AquaFloat"]))
+      refute has_element?(panel, "#aqua-panel-afloat [data-afloat-line]")
+
+      # The hook places it through its style, which the server's patches,
+      # each line's arrival among them, leave alone.
+      [mounted] =
+        panel
+        |> element("#aqua-panel-afloat")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-mounted")
+
+      assert [["ignore_attrs", %{"attrs" => ["style"]}]] = Jason.decode!(mounted)
+
+      post = fire!(me, today, "Morning brief")
+
+      wait_until(
+        fn ->
+          has_element?(panel, afloat(post) <> "[data-afloat-line]", "summarise what is unread")
+        end,
+        5_000,
+        "the post floating"
+      )
+
+      # Drawn as the pane draws it: the schedule's line under its name.
+      assert has_element?(panel, afloat(post), "Schedule · Morning brief")
+
+      # Floated, not read: the button counts it and the read mark stands.
+      wait_until(
+        fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+        5_000,
+        "the floated post counted"
+      )
+
+      assert {:ok, %{read_seq: mark}} = Threads.get(actor, today.id)
+      assert is_nil(mark) or mark < post.seq
+
+      # Opened: the thread is read as it always is, and nothing floats.
+      {panel, _html} = open_panel(view)
+      on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+      refute has_element?(panel, "#aqua-panel-afloat")
+
+      wait_until(
+        fn -> has_element?(panel, "#aqua-panel-unread", "1") end,
+        5_000,
+        "today's count read once today's thread is shown"
+      )
+
+      assert {:ok, %{read_seq: seq}} = Threads.get(actor, today.id)
+      assert seq == post.seq
+
+      # Closed again, what floated before is gone and only what arrives
+      # from then on floats.
+      panel |> element("#aqua-panel-close") |> render_click()
+      refute has_element?(panel, afloat(post))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "lines of another thread do not float: an earlier day's and an External thread's",
+         %{conn: conn, me: me, other: other, team: team} do
+      today = today!(me)
+      {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -1))
+      panel = child!(desktop!(conn), "aqua-panel")
+      _ = render(panel)
+
+      elsewhere = fire!(me, earlier, "Weekly")
+
+      {:ok, _said} =
+        Sanctum.SharedThreads.post(
+          Arca.Test.SuiteBoot.instance(),
+          other.user_id,
+          team.id,
+          "and saturday"
+        )
+
+      # The panel hears today's post after the two, so it has taken them.
+      post = fire!(me, today, "Morning brief")
+      wait_until(fn -> has_element?(panel, afloat(post)) end, 5_000, "today's post floating")
+
+      refute has_element?(panel, afloat(elsewhere))
+      refute has_element?(panel, "#aqua-panel-afloat", "and saturday")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the turn's text still being written floats until the row its step writes lands, which floats in its place",
+         %{conn: conn, me: me, mine: mine} do
+      today = today!(me)
+      panel = child!(desktop!(conn), "aqua-panel")
+      _ = render(panel)
+
+      told = fn kind, data ->
+        send(panel.pid, %Cyfr.Bus.ThreadEvent{
+          athanor_id: mine.id,
+          thread_id: today.id,
+          kind: kind,
+          data: data
+        })
+      end
+
+      turn = %{turn_id: "turn_afloat", fence: 1}
+      delta = Map.merge(turn, %{source: "aqua", step_id: "step_afloat", ordinal: 0})
+      told.(:turn_fence, turn)
+      told.(:delta, Map.merge(delta, %{seq: 1, text: "Half a "}))
+      told.(:delta, Map.merge(delta, %{seq: 2, text: "thought"}))
+
+      writing = ~s(#aqua-panel-afloat-writing [data-raw-content="Half a thought"])
+      wait_until(fn -> has_element?(panel, writing) end, 5_000, "the text being written")
+
+      {:ok, row} =
+        Aqua.Tape.append(me, today.id, %{
+          kind: "text",
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "Half a thought, whole.",
+          payload: %{"step_id" => "step_afloat"}
+        })
+
+      wait_until(fn -> has_element?(panel, afloat(row)) end, 5_000, "the step's row floating")
+      refute has_element?(panel, writing)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the line that makes today's thread floats, though the list announces the thread before the line lands",
+         %{conn: conn, me: me} do
+      # A zone where the suite's day has no thread yet.
+      :ok =
+        Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{
+          "time_zone" => "Etc/GMT+12"
+        })
+
+      panel = child!(desktop!(conn), "aqua-panel")
+      _ = render(panel)
+      today = today!(me)
+      first = fire!(me, today, "Morning brief")
+      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end, 5_000, "counted")
+      second = fire!(me, today, "Evening brief")
+      wait_until(fn -> has_element?(panel, afloat(second)) end, 5_000, "the second floating")
+      assert has_element?(panel, afloat(first)), "the first line of the day did not float"
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "after the day turns, a closed panel that showed the day before floats the new day's lines, as its next open shows that day",
+         %{conn: conn, me: me} do
+      :ok =
+        Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{
+          "time_zone" => "Etc/GMT+12"
+        })
+
+      west = today!(me)
+      view = desktop!(conn)
+      {panel, _html} = open_panel(view)
+      on_thread!(child!(panel, "aqua-panel-pane"), west.id)
+      panel |> element("#aqua-panel-close") |> render_click()
+
+      # The person's day turns: a zone a day or two ahead.
+      :ok =
+        Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{
+          "time_zone" => "Pacific/Kiritimati"
+        })
+
+      next = today!(me)
+      assert Date.after?(next.day, west.day)
+      first = fire!(me, next, "Morning brief")
+      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end, 5_000, "counted")
+      second = fire!(me, next, "Evening brief")
+      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "3") end, 5_000, "counted twice")
+
+      wait_until(
+        fn -> has_element?(panel, afloat(second)) end,
+        5_000,
+        "the new day's second line floating"
+      )
+
+      assert has_element?(panel, afloat(first))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 
   # At any instant these two zones are on different dates, the eastern

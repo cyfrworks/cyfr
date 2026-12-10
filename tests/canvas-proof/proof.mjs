@@ -91,6 +91,7 @@ const STEPS = [
   ["covered_windows", ["chromium"]],
   ["frame_kept", ["chromium"]],
   ["hidden_canvas", ["chromium"]],
+  ["aqua_afloat", ["chromium"]],
   ["validation_failures", ["chromium"]],
   ["crash_fallback", ["chromium"]],
   ["request", ALL],
@@ -112,7 +113,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
   "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
-  "hidden_canvas",
+  "hidden_canvas", "aqua_afloat",
   "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
@@ -1326,6 +1327,89 @@ async function stepAppOverCanvas(page, name) {
       tapped_again: { by: "the launcher tile at once after the close", open_verbs: reopened, place: held.place },
       held_close: held,
     });
+}
+
+// aqua_afloat: with Aqua's panel closed, a line the person says from
+// elsewhere (fixture.exs `say`) in the thread on screen, the thread the
+// panel's next open shows, floats over the shown
+// canvas as text in a layer that takes no press: the browser's hit test at
+// the line finds the canvas's frame, a press there reaches the canvas's
+// page, the panel stays closed, and the line is gone 8 seconds after it
+// came; in the hand the lines stand on the shelf, none over it. The
+// canvas is `written`'s, working since `written_canvas`, whose page acts
+// on no press; `measure` is the measurement's, which needs its first
+// version unopened.
+const FLOAT_MS = 8000;
+
+async function stepAquaAfloat(page, name, viewport) {
+  await makeThread("afloat", "t:local.written");
+  const shown = await showCanvas(page, "afloat");
+  await until(shown.frame, rootText, (t) => t.startsWith("written"), "the written canvas drawn");
+  await shown.frame.evaluate(() => {
+    window.__presses = [];
+    for (const type of ["pointerdown", "pointerup"]) {
+      document.addEventListener(type, (e) => window.__presses.push({ type, x: Math.round(e.clientX), y: Math.round(e.clientY) }), true);
+    }
+  });
+  const aquaBefore = await aquaState(page);
+
+  const said = `A floating line ${randomBytes(4).toString("hex")}`;
+  const answer = await ask({ op: "say", thread: threads.get("afloat"), text: said });
+  if (!OK(answer)) throw new Error(`the line was not said: ${JSON.stringify(answer)}`);
+  const saidAt = Date.now();
+  const line = await lib.waitFor(() => page.evaluate((text) => {
+    const layer = document.getElementById("aqua-panel-afloat");
+    const el = layer && [...layer.querySelectorAll("[data-afloat-line]")].find((l) => l.textContent.includes(text));
+    const words = el && [...el.querySelectorAll("span")].find((s) => s.textContent.includes(text));
+    if (!words) return null;
+    const r = words.getBoundingClientRect();
+    const shelf = document.getElementById("canvas-shelf");
+    return {
+      inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
+      foot: Math.round(layer.getBoundingClientRect().bottom), shelf_top: shelf ? Math.round(shelf.getBoundingClientRect().top) : null,
+    };
+  }, said), { timeoutMs: 15_000, stepMs: 50, what: "the said line floating" });
+
+  // Where a press at the line's words lands, as the browser decides it.
+  const hit = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return {
+      in_layer: !!(el && el.closest("#aqua-panel-afloat")),
+      tag: el ? el.tagName.toLowerCase() : null,
+      frame: el && el.tagName === "IFRAME" ? el.getAttribute("data-frame-id") : null,
+    };
+  }, line);
+  const box = await shown.el.boundingBox();
+  if (viewport.posture === "hand") await page.touchscreen.tap(line.x, line.y);
+  else await page.mouse.click(line.x, line.y);
+  const at = { x: Math.round(line.x - box.x), y: Math.round(line.y - box.y) };
+  const presses = await lib.waitFor(async () => {
+    const seen = await shown.frame.evaluate(() => window.__presses.slice()).catch(() => []);
+    return seen.some((p) => p.type === "pointerup") ? seen : null;
+  }, { timeoutMs: 5_000, stepMs: 50, what: "the press reaching the canvas" }).catch(() => []);
+  const reached = presses.some((p) => p.type === "pointerdown" && near(p.x, at.x, 2) && near(p.y, at.y, 2));
+  const aquaAfter = await aquaState(page);
+
+  const goneAt = await lib.waitFor(() => page.evaluate((text) => {
+    const layer = document.getElementById("aqua-panel-afloat");
+    return layer && ![...layer.querySelectorAll("[data-afloat-line]")].some((l) => l.textContent.includes(text)) ? Date.now() : null;
+  }, said), { timeoutMs: FLOAT_MS + 10_000, stepMs: 100, what: "the line gone" }).then(() => Date.now(), () => null);
+  const goneAfter = goneAt && goneAt - saidAt;
+
+  const onShelf = viewport.posture !== "hand" || (line.shelf_top !== null && line.foot <= line.shelf_top);
+  note("aqua_afloat", name,
+    line.inert && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
+      JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
+      goneAfter !== null && goneAfter >= FLOAT_MS,
+    {
+      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, shelf_top: line.shelf_top, on_the_shelf: onShelf },
+      hit_test: hit,
+      press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
+      aqua: { before: aquaBefore, after: aquaAfter },
+      gone_after_ms: goneAfter,
+    });
+  await showCanvas(page, "start");
+  await archiveThread(page, "afloat");
 }
 
 // attention_moves: the shipped canvas moves "Needs attention" out from
@@ -3589,6 +3673,7 @@ const STEP_FNS = {
   covered_windows: async () => {},
   frame_kept: (page, name, { viewport }) => stepFrameKept(page, name, viewport),
   hidden_canvas: (page, name) => stepHiddenCanvas(page, name),
+  aqua_afloat: (page, name, { viewport }) => stepAquaAfloat(page, name, viewport),
   request: (page, name) => stepRequest(page, name),
   connection_allowlist: (page, name) => stepConnectionAllowlist(page, name),
   policy: (page, name, { proxy, receiver, udp }) => stepPolicy(page, name, proxy, receiver, udp),

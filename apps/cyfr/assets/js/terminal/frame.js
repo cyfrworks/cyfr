@@ -132,8 +132,7 @@ export function TerminalHook({Terminal, FitAddon, WebLinksAddon, open, focused})
         this.sizing.disconnect()
       })
 
-      // The frame's own box, which changes with the window and with what
-      // takes room beside the page (Aqua's panel docked).
+      // The frame's own box, which changes with the window.
       this.sizing = new ResizeObserver(() => this.resized())
       this.sizing.observe(this.el)
 

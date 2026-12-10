@@ -370,7 +370,7 @@ describe("the frames' container changing size with no window resize", () => {
       assert.equal(sized.target, layer.framesHost)
       assert.deepEqual(seen.at(-1), {verb: "covered", args: {rects: [{x: 600, y: 50, width: 300, height: 200}]}})
 
-      // Aqua's panel docked: the container narrows, its frames with it.
+      // The container resized with no window resize: its frames with it.
       Object.assign(canvasBox, {width: 700})
       Object.assign(windowBox, {x: 410, width: 205})
       sized.callback([])
