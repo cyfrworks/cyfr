@@ -1594,6 +1594,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :ask_no, :integer
       add :turn_id, :string
       add :step_id, :string
+      # A credential or secret question's entry, an own entry or a share by
+      # id, never both: the one its run's connection named when asked, and
+      # the one an allow chose once answered.
+      add :vault_entry_id, :string
+      add :share_id, :string
       # SHA-256 of the request before masking, lowercase hexadecimal: a
       # retry under the same key with other content is refused by it.
       add :request_digest, :string, null: false

@@ -110,7 +110,7 @@ defmodule Cyfr.Test.QuestionFixtures do
     request =
       Map.merge(
         %{
-          action: "delete_table",
+          line: {:ask, "delete_table"},
           summary: "Drop the table users in the project acme",
           operation: "DROP TABLE users;",
           masked: false
