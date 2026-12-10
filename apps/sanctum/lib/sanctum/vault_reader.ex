@@ -97,6 +97,18 @@ defmodule Sanctum.VaultReader do
   """
   @type need :: Prima.Authority.Blob.Edge.need()
 
+  @typedoc """
+  What a fit reads of a need (`fit/3`): its provider, the fields the
+  reagent reads it by and its OAuth scopes. A declared need is one; so is
+  the card's view of a manifest's need (`Sanctum.Questions`).
+  """
+  @type fit_need :: %{
+          required(:provider) => String.t(),
+          required(:fields) => [String.t()],
+          required(:scopes) => [String.t()],
+          optional(atom()) => term()
+        }
+
   @doc """
   Whether the vault entry `entry` serves the credential need `need` on a
   line of `kind` (`:credential`, the default, or `:secret`): `:ok` when it
@@ -114,7 +126,7 @@ defmodule Sanctum.VaultReader do
   one reading of a fit: a credential line's entries, its answer's entry
   and the attach all decide by it.
   """
-  @spec fit(map(), need(), :credential | :secret) ::
+  @spec fit(map(), fit_need(), :credential | :secret) ::
           :ok | {:error, :entry_unfit | {:provider_mismatch, String.t()}}
   def fit(entry, %{provider: provider, scopes: scopes} = need, kind \\ :credential)
       when kind in [:credential, :secret] do
@@ -134,7 +146,7 @@ defmodule Sanctum.VaultReader do
   end
 
   @doc "Whether `fit/3` answers `:ok`."
-  @spec fits?(map(), need(), :credential | :secret) :: boolean()
+  @spec fits?(map(), fit_need(), :credential | :secret) :: boolean()
   def fits?(entry, need, kind \\ :credential), do: fit(entry, need, kind) == :ok
 
   defp labelled?(entry, provider) do
@@ -148,7 +160,7 @@ defmodule Sanctum.VaultReader do
   field to the entry's one field, else nil. A need reading no field (an
   OAuth need's) maps none.
   """
-  @spec field_map(map(), need()) :: %{optional(String.t()) => String.t()} | nil
+  @spec field_map(map(), fit_need()) :: %{optional(String.t()) => String.t()} | nil
   def field_map(entry, %{fields: need_fields}) do
     held = stored_list(entry, :field_names)
 

@@ -507,10 +507,8 @@ defmodule Prima.Authority.Blob do
 
   # What kind of refusal a reader answered, never the value it refused:
   # the message is rendered, and the value is the stored blob's.
-  defp reason_kind({:invalid_destination, reason}), do: "destination " <> reason_kind(reason)
   defp reason_kind({kind, _value}) when is_atom(kind), do: Atom.to_string(kind)
   defp reason_kind(kind) when is_atom(kind), do: Atom.to_string(kind)
-  defp reason_kind(_reason), do: "malformed"
 
   defp as_reason_object(value, _reason) when is_map(value) and not is_struct(value),
     do: {:ok, value}

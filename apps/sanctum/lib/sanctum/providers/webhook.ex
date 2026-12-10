@@ -340,9 +340,6 @@ defmodule Sanctum.Providers.Webhook do
       {:error, {:invalid_argument, message}} = refused when is_binary(message) ->
         refused
 
-      {:error, %Prima.Refusal{}} = refused ->
-        refused
-
       {:error, reason} ->
         Logger.error("[Sanctum.Providers.Webhook] Failed to update webhook: #{inspect(reason)}")
         {:error, "Failed to update webhook"}

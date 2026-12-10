@@ -58,16 +58,17 @@ defmodule Opus.Host.Question do
   @typedoc """
   A line's request: the line, the card's summary and operation (masked by
   the attempt before anything is recorded, `masked` saying whether
-  anything was), the call's digest, and for a credential line the entry
-  the run names, or nil.
+  anything was: a caller sends none, and `line/4` marks it not yet done),
+  the call's digest, and for a credential line the entry the run names,
+  or nil.
   """
   @type line_request :: %{
-          line: Line.t(),
-          summary: String.t(),
-          operation: String.t(),
-          masked: boolean(),
-          request_digest: String.t(),
-          connection: String.t() | nil
+          required(:line) => Line.t(),
+          required(:summary) => String.t(),
+          required(:operation) => String.t(),
+          required(:request_digest) => String.t(),
+          required(:connection) => String.t() | nil,
+          optional(:masked) => boolean()
         }
 
   @typedoc """
