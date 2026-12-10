@@ -404,7 +404,11 @@ defmodule PrismWeb.SystemLayer.Question do
   """
   def card(assigns) do
     assigns =
-      assign(assigns, subject: assigns.prompt.subject, line: line(assigns.prompt.subject))
+      assign(assigns,
+        subject: assigns.prompt.subject,
+        line: line(assigns.prompt.subject),
+        always: @always in offered(assigns.prompt)
+      )
 
     ~H"""
     <section
@@ -426,8 +430,7 @@ defmodule PrismWeb.SystemLayer.Question do
         masked of the value. Allow it only for a reagent you trust with this secret.
       </p>
       <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
-        Nobody was watching this run, so it stopped here. This waits for your answer: Always lets
-        its next run through.
+        {left_words(@always)}
       </p>
       <div class="relative">
         <%!-- Closed as each card opens: a new question is a new element (its
@@ -643,6 +646,14 @@ defmodule PrismWeb.SystemLayer.Question do
     For {@you}<em :if={@name} class="italic" data-test="question-group-caller">{@name}</em>
     """
   end
+
+  # What a left card says of itself: Always only where the card offers it.
+  defp left_words(true = _always_offered),
+    do:
+      "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
+        "Always lets its next run through."
+
+  defp left_words(false), do: "Nobody was watching this run, so it stopped here."
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"
