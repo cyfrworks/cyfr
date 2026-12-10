@@ -168,10 +168,9 @@ defmodule Arca.Cards do
   Append Aqua's card rows under its turn's fence, one row an entry in the
   list's order, in one transaction: every row lands, or none does.
 
-  `attrs`: `:fence` (the turn's, as every runner-owned write names it),
-  `:cards`, and `:execution_id` (the turn's root, kept on each row). Each
-  entry is a string-keyed map: `card`, the key of the card it changes
-  (none makes one); `as`, a name for this call alone, 1 to 32 lowercase
+  `attrs`: `:fence` (the turn's, as every runner-owned write names it)
+  and `:cards`. Each entry is a string-keyed map: `card`, the key of the
+  card it changes (none makes one); `as`, a name for this call alone, 1 to 32 lowercase
   letters, digits and hyphens with a letter first, by which a later
   entry's `inside` or `after` names a card this call makes; and the
   fields it sets (`Prima.Card.check_put/2`), `inside` and `after` naming
@@ -244,7 +243,6 @@ defmodule Arca.Cards do
             author: @agent,
             sent_by: turn.agent,
             turn_id: turn.id,
-            execution_id: Map.get(attrs, :execution_id),
             card_id: step.row.card_id,
             content: content(step.set),
             payload: %{"set" => step.set}

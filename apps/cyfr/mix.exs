@@ -65,7 +65,7 @@ defmodule Cyfr.App.MixProject do
       # The IANA zones, which the person's day is read in (`Aqua.Day`):
       # Elixir itself knows UTC alone.
       {:tz, "~> 0.28.4"},
-      # Aqua agent/skill frontmatter (Compendium.AquaAgent)
+      # Aqua agent/skill frontmatter (Aqua.Files.Agent)
       {:yaml_elixir, "~> 2.12"},
       {:plug, "~> 1.14"},
       {:phoenix_pubsub, "~> 2.1"},

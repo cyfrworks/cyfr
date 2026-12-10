@@ -19,6 +19,10 @@ defmodule Aqua.LaunchTest do
   A launch runs nothing when the account its name resolved to moved
   before it runs: refused by the dispatcher before the gate is asked, or
   at the run's root.
+
+  A launch runs while its turn runs on, nothing of the turn paused around
+  it, and its root is no run of the turn's: the turn's end leaves it to
+  its own end.
   """
 
   use ExUnit.Case, async: false
@@ -63,24 +67,14 @@ defmodule Aqua.LaunchTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
-
-    {:ok, %{profile_id: profile_id, consent_id: consent_id}} =
-      Opus.authority_for(ctx, :default, @soul)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _} = Bootstrap.run(ctx)
 
     {:ok, %{revision_digest: revision, capability_digest: capability}} =
-      Compendium.AgentIndex.snapshot(ctx, "aqua")
+      Aqua.Files.Index.snapshot(ctx, "aqua")
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-
-    pins = %{
-      profile_id: profile_id,
-      consent_id: consent_id,
-      agent_revision_digest: revision,
-      agent_capability_digest: capability
-    }
+    pins = %{agent_revision_digest: revision, agent_capability_digest: capability}
 
     {:ok, ctx: ctx, thread: thread, pins: pins}
   end
@@ -107,7 +101,7 @@ defmodule Aqua.LaunchTest do
   end
 
   # A turn accepted from `sender`, whose context carries the origin its
-  # admission path set, and started under its pinned root.
+  # admission path set, and started under its athanor's standing.
   defp started!(sender, thread, pins) do
     {:ok, %{turn: turn}} =
       Tape.accept(sender, thread.id, %{
@@ -115,30 +109,12 @@ defmodule Aqua.LaunchTest do
         turn: %{agent: "aqua", requested_by: sender.user_id}
       })
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_launch_#{System.unique_integer([:positive])}",
-          reference: @soul,
-          user_id: sender.user_id,
-          athanor_id: sender.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: sender.origin
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(sender.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
     {:ok, turn} =
       Tape.start_turn(
         sender,
         turn,
         Map.merge(pins, %{
-          root_execution_id: execution.id,
-          attempt: attempt.attempt,
+          grant: Cyfr.Test.AttemptFixtures.grant(sender.athanor_id),
           recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
         })
       )
@@ -243,6 +219,56 @@ defmodule Aqua.LaunchTest do
                message: %{author: ctx.user_id, sent_by: "person", content: "@aqua launch it"},
                turn: %{agent: "aqua", requested_by: ctx.user_id}
              })
+  end
+
+  # A turn's end ends the runs that name it (`executions.turn_id`); the
+  # app's root is the person's own and names none.
+  test "a launch runs while its turn runs on, and the turn's end leaves the app's run to its " <>
+         "own end",
+       %{ctx: ctx, thread: thread, pins: pins} do
+    Cyfr.Test.Sandbox.stop_work_on_exit()
+    workers = Application.get_env(:cyfr, :locus_runtime_workers)
+
+    on_exit(fn ->
+      if workers,
+        do: Application.put_env(:cyfr, :locus_runtime_workers, workers),
+        else: Application.delete_env(:cyfr, :locus_runtime_workers)
+
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
+    %{app: app, args: args} = quiet_app!(ctx)
+
+    start_supervised!(
+      {Cyfr.Test.ScriptedWorker,
+       ref: app, script: [{:hold, self()}, {:output, %{"answered" => true}}]}
+    )
+
+    turn = started!(%{ctx | origin: :interactive}, thread, pins)
+    root_id = Prima.UUID7.execution_id()
+    step = launch_step!(ctx, turn, args, root_id)
+    decided = decided!(ctx, turn, args)
+    {:ok, step} = Tape.mark_dispatched(ctx, turn, step)
+    launching = Task.async(fn -> Launch.run(ctx, step, decided) end)
+
+    # The app runs, and the turn runs on beside it.
+    assert_receive {:scripted_probe, runner, ^root_id}, 30_000
+    assert {:ok, %{status: "running"} = running} = Tape.turn(ctx, turn.id)
+    assert %{status: "running"} = Arca.Repo.get(Arca.Schemas.Execution, root_id)
+
+    # The turn ends while the app runs, as the person's stop ends it.
+    assert {:ok, %{status: "cancelled"}} =
+             Tape.finish(ctx, running, "cancelled", %{ended_by: :person})
+
+    assert %{status: "running"} = Arca.Repo.get(Arca.Schemas.Execution, root_id)
+    send(runner, :continue)
+
+    assert {:ok, %{execution_id: ^root_id}} = Task.await(launching, 30_000)
+    assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, root_id)
+    assert Cyfr.Test.ScriptedWorker.kills() == []
   end
 
   # ---------------------------------------------------------------------------

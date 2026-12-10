@@ -52,6 +52,9 @@ defmodule Aqua.NudgeTest do
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
+    # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
+    :ok = Aqua.Files.Seed.ensure(ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
@@ -474,11 +477,7 @@ defmodule Aqua.NudgeTest do
     assert tick(ctx) == %{"reminded:opened" => 1}
     assert [%{turn_id: paused} = opened] = posts(ctx, today.id)
 
-    assert_receive %ThreadEvent{
-                     kind: :turn_paused,
-                     data: %{turn_id: ^paused, reason: :uncertain}
-                   },
-                   60_000
+    assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^paused}}, 60_000
 
     :ok = set!(second, waits_since: past())
     assert tick(ctx) == %{"reminded:opened" => 1}
@@ -486,10 +485,10 @@ defmodule Aqua.NudgeTest do
     assert one == opened.id
     refute own == paused
 
-    assert %{paused: true, paused_reason: :uncertain, turn_id: ^paused, queued: 1} =
+    assert %{paused: true, turn_id: ^paused, queued: 1} =
              Aqua.Runner.state(Instances.a(), today.id, ctx.athanor_id)
 
-    assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, paused)
+    assert {:ok, %{status: "paused"}} = Tape.turn(ctx, paused)
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, own)
   end
 
@@ -790,6 +789,16 @@ defmodule Aqua.NudgeTest do
         summary: "Asked which account."
       })
 
+    # Under its athanor's standing, as a start stamps a turn: its end
+    # writes under the stamp.
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [athanor_generation: grant.generation]
+      )
+
     {:ok, current} = Tape.turn(ctx, turn.id)
     {:ok, _} = Tape.finish(ctx, current, "completed")
     :ok = set!(thread, waits_since: since)
@@ -902,11 +911,11 @@ defmodule Aqua.NudgeTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
           "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 end

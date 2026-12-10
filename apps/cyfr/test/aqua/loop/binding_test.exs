@@ -273,11 +273,4 @@ defmodule Aqua.Loop.BindingTest do
     {:ok, ui} = Binding.resolve("ui", %{"action" => "navigate"})
     assert {:error, {:not_dispatchable, :ui}} = Binding.dispatch(ui, %{})
   end
-
-  test "the charge identity is the step's key and generation under the turn's attempt" do
-    step = %{idempotency_key: "call:t:1:c1", generation: 2, child_execution_id: "exec_c"}
-
-    assert %{id: "call:t:1:c1:g2", attempt: "att_1", generation: 2, holder_execution_id: "exec_c"} =
-             Binding.charge(step, %{attempt: "att_1"})
-  end
 end

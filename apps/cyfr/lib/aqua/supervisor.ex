@@ -4,10 +4,10 @@
 defmodule Aqua.Supervisor do
   @moduledoc """
   The assistant's processes: the schedule notes, the schedules' turns, the crew's delivery,
-  the loop worker with the task supervisor its steps run on, the thread runners with their
-  recovery, and the status watch. `rest_for_one`, because the loops run their steps on
-  `Aqua.TaskSupervisor`: a fresh worker tree restarts the runners whose
-  loops held the old one.
+  the turns' slots (`Aqua.Slots`), the loop worker with the task supervisor its steps run
+  on, the thread runners with their recovery, and the status watch. `rest_for_one`,
+  because the loops run their steps on `Aqua.TaskSupervisor`: a fresh worker tree
+  restarts the runners whose loops held the old one.
 
   Options, given by the composition root, which reads the configuration:
   `thread_recovery` (whether the runners of the threads holding an open
@@ -53,6 +53,9 @@ defmodule Aqua.Supervisor do
         # loops, so a loop stops before the harness it is told by. A
         # harness's end ends the session it attends (`Opus.Brain`).
         {DynamicSupervisor, name: Aqua.Harness.Sessions, strategy: :one_for_one},
+        # The turns' slots, held in no row: 5 s, its terminate reporting
+        # the holdings it drops.
+        Supervisor.child_spec(Aqua.Slots, shutdown: 5_000),
         # The loop worker's 5 s is its stop, which holds no work in flight;
         # the task supervisor's 30 s the longest loop step it lets finish.
         group(Aqua.WorkerTree, [

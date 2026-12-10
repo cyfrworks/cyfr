@@ -164,9 +164,9 @@ defmodule Aqua.Harness.Program do
   alias Aqua.{Reader, Tape}
 
   @sessions Aqua.Harness.Sessions
-  # All the engine reads of this harness (`Aqua.Harness`): its process is
-  # not the root's child, so a launch need not wait for it, and a post
-  # written while it works is delivered, never a reason to skip a call.
+  # All the engine reads of this harness (`Aqua.Harness`): a post written
+  # while it works is delivered, never a reason to skip a call, and its
+  # brain acts with tools of its own.
   @facts %{supersedes?: false, own_tools?: true, loader?: false}
   # The most bytes a fresh session's context takes on its post's line, as
   # the line's JSON measures them, escapes included: the newest posts that

@@ -38,7 +38,8 @@ end
 
 defmodule Compendium.ProjectionReconcilerTest do
   @moduledoc """
-  The entry registry and the agent index follow the seeded roots:
+  The entry registry and Aqua's agent index, a projection handed in
+  (`Aqua.Files.Index`), follow the seeded roots:
   a read after a successful write observes it — with no notification
   delivered, no reconciler running, or one that crashed — or answers
   `{:error, :projection_unavailable}`, never a stale row. A replacement
@@ -51,7 +52,8 @@ defmodule Compendium.ProjectionReconcilerTest do
   use ExUnit.Case, async: false
 
   alias Arca.{StorageProjectionChanges, StorageProjectionRoots}
-  alias Compendium.{AgentIndex, ProjectionReconciler, Registry}
+  alias Aqua.Files.Index, as: AgentIndex
+  alias Compendium.{ProjectionReconciler, Registry}
   alias Compendium.ProjectionReconcilerTest.Adapter
 
   @moduletag :capture_log
@@ -391,6 +393,29 @@ defmodule Compendium.ProjectionReconcilerTest do
       assert eventually(fn -> caught_up?(actor) end)
       settle(pid)
       assert stored(actor, name) == "notified"
+    end
+
+    test "a process of a projection handed in follows its own root alone", %{
+      actor: actor,
+      name: name
+    } do
+      {_process, pid} = start!(projections: [AgentIndex], interval_ms: :timer.hours(1))
+      settle(pid)
+
+      for {unit, body} <- [
+            {["aqua", "aqua.md"], "---\ntitle: Soul\n---\n\nsoul\n"},
+            {["aqua", "crew", "scout.md"], "---\ntitle: Scout\n---\n"}
+          ] do
+        {:ok, _} = Arca.Overlay.commit_unit(actor, unit, {:files, [{[], body}]}, cap: :exempt)
+      end
+
+      lay!(actor, name, "not this process's")
+
+      assert eventually(fn -> caught_up?(actor, "aqua") end)
+      assert {:ok, rows} = Arca.AgentStorage.list(actor)
+      assert "scout" in Enum.map(rows, & &1.name)
+      settle(pid)
+      refute caught_up?(actor)
     end
 
     test "a lost notification is recovered by the tick", %{actor: actor, name: name} do

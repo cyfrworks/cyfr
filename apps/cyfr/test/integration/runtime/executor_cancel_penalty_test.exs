@@ -109,8 +109,8 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     id = running!(ctx)
 
     # What a background task that registered its run and has not yet
-    # dispatched it, or a turn root's holder, looks like to the cancel:
-    # its entry names the CYFR its run is in (`Opus.TurnRoot`).
+    # dispatched it looks like to the cancel: its entry names the CYFR its
+    # run is in.
     {pid, ref} =
       spawn_monitor(fn ->
         key = Opus.Attempt.registry_key(ctx.instance, id)

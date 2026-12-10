@@ -7,8 +7,8 @@ defmodule Arca.ExecutionAttemptsWriteTest do
   (`Arca.ExecutionAttempts.while_held/5`): its intent commits with the
   check that its attempt holds its row, the store call runs with no
   transaction open, and the intent is settled against the same hold. A
-  cancel, lapse or takeover that commits before the intent refuses the
-  write untouched; one that commits between the intent and its settlement
+  cancel or lapse that commits before the intent refuses the write
+  untouched; one that commits between the intent and its settlement
   settles the intent `uncertain` itself and the write is answered
   `uncertain`, never confirmed and never refused. A store that cannot say
   what it did is `uncertain`, one that refused is `failed` with nothing
@@ -91,8 +91,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
   # The mark of the store call running in this process.
   defp mark, do: Process.get({__MODULE__, :mark})
 
-  defp put(%{actor: actor}, bytes \\ "bytes"),
-    do: fn -> Arca.put(actor, @path, bytes, mark: mark()) end
+  defp put(%{actor: actor}), do: fn -> Arca.put(actor, @path, "bytes", mark: mark()) end
 
   defp intents(%{actor: actor, attempt: attempt}),
     do: ExecutionAttempts.write_intents(actor, attempt)
@@ -111,18 +110,6 @@ defmodule Arca.ExecutionAttemptsWriteTest do
       )
 
     :ok
-  end
-
-  defp takeover!(%{actor: actor, execution: execution}) do
-    {:ok, %{attempt: successor}} =
-      ExecutionAttempts.takeover(actor, execution.id,
-        boot_id: Arca.Test.SuiteBoot.activation(),
-        lease_until: ExecutionAttempts.lease_until(Arca.Test.SuiteBoot.instance()),
-        grant: :stored,
-        verify: &Arca.Test.Actor.admits/1
-      )
-
-    successor
   end
 
   defp attempt_row(%{attempt: attempt}), do: Arca.Repo.get!(ExecutionAttempt, attempt)
@@ -307,29 +294,6 @@ defmodule Arca.ExecutionAttemptsWriteTest do
   end
 
   describe "losing the row another way" do
-    test "a takeover between the intent and the settlement is uncertain, and the successor writes",
-         test do
-      {:ok, successor} = Agent.start_link(fn -> nil end)
-
-      io = fn ->
-        Agent.update(successor, fn _ -> takeover!(test) end)
-        put(test, "stale").()
-      end
-
-      assert {:ok, {:uncertain, :hold_lost}} = write(test, io)
-      assert [{"uncertain", "taken_over"}] = states(test)
-      assert %{state: "lapsed", outcome: "uncertain"} = attempt_row(test)
-
-      %{attempt: next, fence: 2} = Agent.get(successor, & &1)
-      :ok = ExecutionAttempts.claim(test.actor, next, 2, @runner, Arca.Test.Actor.stored())
-
-      assert {:ok, {:confirmed, :ok}} = write(%{test | attempt: next}, put(test, "new"), fence: 2)
-      assert {:ok, "new"} = Arca.get(test.actor, @path)
-
-      # The stale fence is refused outright from here on.
-      assert {:error, :lost} = write(test, fn -> flunk("the store was touched") end)
-    end
-
     test "a lapse between the intent and the settlement is uncertain", test do
       io = fn ->
         lease = attempt_row(test).lease_until

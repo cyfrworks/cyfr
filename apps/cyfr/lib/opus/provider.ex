@@ -165,15 +165,21 @@ defmodule Opus.Provider do
     end
   end
 
-  # In-chain callers see only their own subtree: the chain they are scoped
-  # to. `root_execution_id` arrives on args, but only ever host-injected:
-  # `call_in_chain` drops the guest's copy before re-adding the lineage it
-  # was told. Absent means an external-plane call, which keeps the
-  # tenant-wide view.
-  defp caller_chain(%{"root_execution_id" => root}) when is_binary(root) and root != "",
-    do: root
-
-  defp caller_chain(_args), do: nil
+  # In-chain callers see only their own chain: a reagent run's lineage
+  # scopes them to its root's subtree, a turn's to the turn's runs and
+  # their descendants. The lineage arrives on args, but only ever
+  # host-stamped: the gate drops the guest's copy of every lineage key
+  # before stamping its own (`Sanctum.Dispatch`). An in-chain call with
+  # neither lineage is outside every chain: it is refused, never shown the
+  # athanor-wide view, which is the external plane's alone.
+  defp caller_chain(%Context{plane: plane}, args) do
+    case args do
+      %{"root_execution_id" => root} when is_binary(root) and root != "" -> {:ok, {:root, root}}
+      %{"turn_id" => turn} when is_binary(turn) and turn != "" -> {:ok, {:turn, turn}}
+      _no_lineage when plane == :external -> {:ok, nil}
+      _no_lineage -> :outside
+    end
+  end
 
   # The record a logs or cancel names, read in the caller's chain. The
   # chain is judged first, on the row's stored id and root
@@ -181,7 +187,13 @@ defmodule Opus.Provider do
   # chain refusal whether it is intact or damaged, and only a row the
   # caller may read reports its damage.
   defp read_in_chain(ctx, execution_id, args) do
-    case Record.get(ctx, execution_id, chain: caller_chain(args)) do
+    with {:ok, chain} <- chain_of(ctx, execution_id, args) do
+      read_chain_row(ctx, execution_id, chain)
+    end
+  end
+
+  defp read_chain_row(ctx, execution_id, chain) do
+    case Record.get(ctx, execution_id, chain: chain) do
       {:ok, record} ->
         {:ok, record}
 
@@ -208,20 +220,39 @@ defmodule Opus.Provider do
   # as not found.
   defp may_read_runs(ctx), do: Context.require_permission(ctx, :storage_read)
 
+  # The chain a call that names `execution_id` is scoped to, or the one
+  # chain refusal for an in-chain call that carries no lineage.
+  defp chain_of(ctx, execution_id, args) do
+    case caller_chain(ctx, args) do
+      {:ok, chain} -> {:ok, chain}
+      :outside -> chain_scoped_refusal(execution_id)
+    end
+  end
+
   # An in-chain cancel reads its row in the chain before anything is
   # cancelled; an external-plane cancel leaves the read to the cancel.
   defp check_chain_scope(ctx, execution_id, args) do
-    case caller_chain(args) do
-      nil ->
+    case chain_of(ctx, execution_id, args) do
+      {:ok, nil} ->
         :ok
 
-      _root ->
-        with {:ok, _record} <- read_in_chain(ctx, execution_id, args), do: :ok
+      {:ok, chain} ->
+        with {:ok, _record} <- read_chain_row(ctx, execution_id, chain), do: :ok
+
+      refused ->
+        refused
     end
   end
 
   defp chain_scoped_refusal(execution_id) do
     {:error, "Execution not found in this chain: #{execution_id}"}
+  end
+
+  defp list_chain(ctx, args) do
+    case caller_chain(ctx, args) do
+      {:ok, chain} -> {:ok, chain}
+      :outside -> {:error, "Executions are listed in the calling chain, and this call names none"}
+    end
   end
 
   # A run with no duration yet, one still open, reads "-" as the
@@ -577,8 +608,8 @@ defmodule Opus.Provider do
      "execution.#{action} cannot be invoked in-chain; a reagent runs a child through invoke.run, not by re-rooting"}
   end
 
-  # An agent is addressed in a thread (`thread.send`) and runs
-  # under the turn that claims its root; it is never rooted from here,
+  # An agent is addressed in a thread (`thread.send`) and answers in a
+  # turn of Aqua's, which is no execution; it is never rooted from here,
   # whatever the caller's grants, so the harness and the console start a
   # turn one way.
   #
@@ -607,13 +638,15 @@ defmodule Opus.Provider do
     limit = min(args["limit"] || 20, 1000)
     status_filter = parse_status_filter(args["status"])
 
-    # In-chain listings are subtree-scoped for the same reason cancel and
-    # logs are: the caller has no business enumerating the tenant. A row
-    # the listing reads stored damaged refuses it whole, as itself
+    # In-chain listings are chain-scoped for the same reason cancel and
+    # logs are: the caller has no business enumerating the tenant, and an
+    # in-chain call naming no chain lists nothing. A row the listing reads
+    # stored damaged refuses it whole, as itself
     # (`{:corrupt, {:execution, id}}`), as a store that cannot answer
     # does; a row outside the caller's chain is never read.
-    with {:ok, records} <-
-           Record.list(ctx, limit: limit, status: status_filter, chain: caller_chain(args)) do
+    with {:ok, chain} <- list_chain(ctx, args),
+         {:ok, records} <-
+           Record.list(ctx, limit: limit, status: status_filter, chain: chain) do
       executions =
         Enum.map(records, fn record ->
           %{

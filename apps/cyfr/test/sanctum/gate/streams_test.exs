@@ -48,9 +48,6 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate resolve_verified(ctx, row), to: Compendium.ConsentFacts
 
     @impl true
-    defdelegate agent_rows(ctx), to: Compendium.ConsentFacts
-
-    @impl true
     defdelegate shipped_nodes(ctx, rows), to: Compendium.ConsentFacts
 
     @impl true
@@ -77,9 +74,6 @@ defmodule Sanctum.Gate.StreamsTest do
 
     @impl true
     defdelegate get_entry(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
-
-    @impl true
-    defdelegate agent_rows(ctx), to: Compendium.ConsentFacts
 
     @impl true
     defdelegate shipped_nodes(ctx, rows), to: Compendium.ConsentFacts

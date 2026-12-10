@@ -12,8 +12,8 @@ defmodule Aqua.Providers.Card do
   lineage names, held by the holder that made the call
   (`Aqua.Tape.held_turn/2`), whose agent is the soul, in a daily or a
   workspace thread. A page's call through the turn (the gate's
-  `called_by_page` mark), a reagent's call (one whose parent is not its
-  root), a crew member's turn and a call of no open turn are refused
+  `called_by_page` mark), a reagent's call (one whose lineage names no
+  turn), a crew member's turn and a call of no open turn are refused
   `:cards_not_a_turn`, with nothing written; a holder a takeover
   replaced is refused as superseded. Neither declares a consent, so a
   turn a schedule started writes and reads cards too.
@@ -267,11 +267,7 @@ defmodule Aqua.Providers.Card do
 
   defp put(ctx, args) do
     with {:ok, turn} <- own_turn(ctx, args) do
-      case Tape.put_cards(ctx, turn, %{
-             fence: turn.fence,
-             cards: args["cards"],
-             execution_id: turn.root_execution_id
-           }) do
+      case Tape.put_cards(ctx, turn, %{fence: turn.fence, cards: args["cards"]}) do
         {:ok, results} ->
           {:ok, %{cards: Enum.map(results, &Map.take(&1, [:key, :stands, :revision]))}}
 
@@ -471,18 +467,14 @@ defmodule Aqua.Providers.Card do
   that writes or reads a thread's cards (`card.put`, `card.read`, and a
   post that names a card). The gate's marks come first: a page's call
   through the turn and a reagent's call are never the turn's
-  (`Arca.TurnStorage.own_turn/3` reads them so). Then the holder that made
-  the call must hold the turn, so a writer a takeover replaced writes
-  nothing, and the turn must be the soul's.
+  (`Arca.TurnStorage.own_turn/3` reads them so). Then the call's fence
+  must be the turn's (`Aqua.Tape.held_turn/2`), so a writer a takeover
+  replaced writes nothing, and the turn must be the soul's.
   """
   @spec own_turn(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def own_turn(%Context{}, %{"called_by_page" => true}), do: {:error, :cards_not_a_turn}
 
-  def own_turn(
-        %Context{} = ctx,
-        %{"root_execution_id" => root, "parent_execution_id" => root} = args
-      )
-      when is_binary(root) do
+  def own_turn(%Context{} = ctx, %{"turn_id" => turn_id} = args) when is_binary(turn_id) do
     case Tape.held_turn(ctx, args) do
       {:ok, turn} ->
         if Prima.AgentRef.soul?(turn.agent), do: {:ok, turn}, else: {:error, :cards_not_a_turn}

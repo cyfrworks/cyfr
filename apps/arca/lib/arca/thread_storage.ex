@@ -783,7 +783,7 @@ defmodule Arca.ThreadStorage do
   next request to its member opens a new one. Every open turn of it —
   accepted, running, paused or suspended — is cancelled in the same
   transaction that marks it, each with its reply recorded
-  (`Arca.TurnStorage.cancel_open!/4`, under the root's grant `attrs`
+  (`Arca.TurnStorage.cancel_open!/4`, under the turn's standing `attrs`
   carry), so a crash after the commit leaves nothing to recover. Answers
   the thread and the cancelled turns with the steps their holders'
   runtime cancels; retiring one already retired answers it unchanged
@@ -1294,8 +1294,8 @@ defmodule Arca.ThreadStorage do
   child's creation (`crew_thread/3`) takes as well, so a child made
   during the deletion is in it or made after it, when its room is gone.
   Its open turns and the children's are cancelled in the same
-  transaction (`Arca.TurnStorage.cancel_open!/4`, under the root's grant
-  `attrs` carry): one asked from a thread that
+  transaction (`Arca.TurnStorage.cancel_open!/4`, under the turn's
+  standing `attrs` carry): one asked from a thread that
   survives the delete answers its asker, and one whose asker goes with it,
   or that has none, stays silent. They are answered for the caller's
   runtime to stop.

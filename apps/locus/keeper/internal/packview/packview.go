@@ -89,7 +89,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/home"
 )
 
-// Bounds of a generation, the store's (Compendium.Packs.bounds/0), which
+// Bounds of a generation, the store's (Aqua.Files.Packs.bounds/0), which
 // the shared vectors' pack_bounds pin on both sides: what the control plane
 // hands a program is within them, so the keeper's own count can only agree
 // with it.
@@ -936,7 +936,7 @@ func readManifest(r io.Reader, size int64) (map[string]Line, error) {
 
 // checkPath checks a manifest path, <pack>/<path inside the pack>, and
 // answers its pack. The bounds are the store's: on the path inside the pack
-// (Compendium.Packs.pack_path/1) and on the pack's name, one segment.
+// (Aqua.Files.Packs.pack_path/1) and on the pack's name, one segment.
 func checkPath(path string) (string, error) {
 	if !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
 		return "", fmt.Errorf("the path %q does not read", path)

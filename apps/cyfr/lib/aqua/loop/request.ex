@@ -166,8 +166,8 @@ defmodule Aqua.Loop.Request do
 
   @typedoc """
   Why an outside entry of the offered set (`server:tool`) is not handed:
-  its server does not list it now (`:unlisted`), the turn's grant does
-  not cover it under its server's current digest (`:ungranted`), its name
+  its server does not list it now (`:unlisted`), the turn's authority
+  does not cover it under its server's current digest (`:ungranted`), its name
   spells no one key (`:name`, `Aqua.Loop.Binding.outside_name/1`), some
   harness would not carry its definition whole (`:uncarried`,
   `Opus.Brain.carried?/1`, or a property no proxied call carries to
@@ -376,9 +376,10 @@ defmodule Aqua.Loop.Request do
 
   @doc """
   Whether a turn asks the provider for its own search: the member is
-  offered `native_search` and the grant the turn runs under carries it
-  on the agent's ingress (`Compendium.AgentSource`). A grant that lacks
-  it never searches, whatever the member is offered.
+  offered `native_search` and the turn's authority carries it
+  (`Prima.Authority.turn/3`, which names it only when the soul's list
+  does). An authority that lacks it never searches, whatever the member
+  is offered.
   """
   @spec native_search?(map(), Prima.Authority.t()) :: boolean()
   def native_search?(offered, %Prima.Authority{

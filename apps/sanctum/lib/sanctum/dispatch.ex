@@ -159,21 +159,23 @@ defmodule Sanctum.Dispatch do
   it runs inside the control-plane fence, so a member that lost its slot
   takes no budget, and every in-chain call is recorded as one admission
   decision, a refusal included, whose parent call is `opts[:lineage]`'s
-  `call_id` — the call that admitted the calling execution. Each refusal
-  it makes carries `stage: :admission`. Guest-supplied lineage and call
-  keys are discarded before dispatch. No person is asked at the call: an
-  action the chain's grant names runs unattended once the conjunction
-  admits it, an external action included.
+  `call_id` — the call that admitted the calling execution; a turn's call
+  has none. Each refusal it makes carries `stage: :admission`.
+  Guest-supplied lineage and call keys are discarded before dispatch. No
+  person is asked at the call: an action the chain's grant names runs
+  unattended once the conjunction admits it, an external action included.
 
   The grant is the one the calling execution's attempt stores, found by
   the host-stamped `opts[:lineage]`: its `attempt` must be an open attempt
   of its `parent_execution_id` in the caller's athanor, and the grant it
-  stores must stand (`Sanctum.ExecutionStanding.verify/2`). Absent or
-  mismatched lineage, or a grant whose athanor was archived, admits nothing;
-  nothing in `args` can supply it. The discovery predicates
-  (`Sanctum.Catalog.in_chain_view/1`,
-  `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no
-  call.
+  stores must stand (`Sanctum.ExecutionStanding.verify/2`). A turn's
+  lineage names its `turn_id` and `fence` instead: the turn must be
+  running at that fence in the caller's athanor, and the stamp it stored
+  when it started must stand (`Arca.TurnStorage.standing?/4`). Absent or
+  mismatched lineage, a turn that ended or whose fence moved, or a grant
+  whose athanor was archived, admits nothing; nothing in `args` can supply
+  it. The discovery predicates (`Sanctum.Catalog.in_chain_view/1`,
+  `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no call.
 
   The call charges the root invoke budget inside the transition step and
   releases it when the synchronous dispatch returns.
@@ -216,7 +218,10 @@ defmodule Sanctum.Dispatch do
         "called_by_page",
         "attempt",
         "call_id",
-        "parent_call_id"
+        "parent_call_id",
+        "turn_id",
+        "fence",
+        "step_id"
       ])
 
     do_call(name, ctx, args, opts)
@@ -272,6 +277,26 @@ defmodule Sanctum.Dispatch do
     end
   end
 
+  # A turn's call: the turn running at the lineage's fence in the
+  # caller's own athanor, its stored stamp standing. A turn that ended,
+  # or whose fence moved, admits nothing.
+  defp lineage_standing(%Context{} = ctx, %{turn_id: turn_id, fence: fence})
+       when is_binary(turn_id) and is_integer(fence) do
+    case Arca.TurnStorage.standing?(Context.actor(ctx), turn_id, fence,
+           grant: :stored,
+           verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+         ) do
+      true ->
+        :ok
+
+      {:error, reason} when reason in [:unavailable, :database_error] ->
+        {:error, {:unavailable, "The calling turn's standing"}}
+
+      _refused ->
+        {:error, :archived}
+    end
+  end
+
   defp lineage_standing(_ctx, _lineage),
     do: {:error, {:invalid_argument, "An in-chain call names the execution that makes it"}}
 
@@ -279,8 +304,8 @@ defmodule Sanctum.Dispatch do
   # the charge per dispatch; a call under a chain's attempt without one —
   # a guest's own call, its attempt on the host-stamped lineage — is given
   # a charge of its own, with no holder, so the row's deadline is the
-  # dispatcher's timeout. Under no attempt at all the slot alone is the
-  # hold.
+  # dispatcher's timeout. Under no attempt at all, a turn's call among
+  # them, the slot alone is the hold.
   defp with_charge_identity(opts) do
     case {Keyword.get(opts, :charge), get_in(opts, [:lineage, :attempt])} do
       {%{id: _}, _} ->
@@ -374,6 +399,11 @@ defmodule Sanctum.Dispatch do
       "called_by_page",
       if(Map.get(lineage, :called_by_page) == true, do: true)
     )
+    # A turn's call: the turn, the fence it runs at and the step that
+    # made the call, by which a provider finds the caller's own turn.
+    |> Prima.MapUtil.put_present("turn_id", Map.get(lineage, :turn_id))
+    |> Prima.MapUtil.put_present("fence", Map.get(lineage, :fence))
+    |> Prima.MapUtil.put_present("step_id", Map.get(lineage, :step_id))
   end
 
   # Discovery pruning for in-chain callers: `tools.list` shows a chain only
@@ -682,7 +712,9 @@ defmodule Sanctum.Dispatch do
   defp call_id!(call_id), do: Sanctum.Decisions.call_id!(call_id)
 
   # The call that admitted the calling execution, as the host stamped it
-  # on the lineage — never anything the guest's arguments carry.
+  # on the lineage — never anything the guest's arguments carry. A turn
+  # has no admitting call.
+  defp parent_call_id(%{turn_id: _}), do: nil
   defp parent_call_id(%{call_id: "call_" <> _ = call_id}), do: call_id
   defp parent_call_id(_lineage), do: nil
 

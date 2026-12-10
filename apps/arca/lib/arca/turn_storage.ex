@@ -6,8 +6,8 @@ defmodule Arca.TurnStorage do
   The durable turn: `turns`, `turn_steps`, the message rows a turn
   writes and the events it records, each transition one transaction.
 
-  A turn is accepted with its message (`accept_message/3`), started once its
-  root execution and pins exist (`start/3`), and every runner-owned write
+  A turn is accepted with its message (`accept_message/3`), started under
+  the athanor's standing with its pins (`start/3`), and every runner-owned write
   names the `fence` the runner holds: the transaction's first write is a
   conditional update of the turn row on that fence, which takes the row's
   lock, so a runner whose fence another process moved (`supersede/3`,
@@ -18,9 +18,12 @@ defmodule Arca.TurnStorage do
   so fences only grow.
   A step is proposed before its effect (`commit_events/3`), flipped to
   `dispatched` in its own commit (`dispatch_step/3`), and closed with its
-  result row, outcome and event together (`close_step/4`). Pause and
-  resume flip the turn, its root attempt and its root execution in one
-  transaction; `finish/4` is the one terminal write.
+  result row and outcome together (`close_step/4`). A turn is no
+  execution and writes no execution events; the runs it starts are roots
+  of their own that name it (`executions.turn_id`). A turn is `paused`
+  only on a call whose outcome is unknown, waiting on its person
+  (`pause_uncertain/3`, `pause_recovered/3`), and `resume/3` takes it on;
+  `finish/4` is the one terminal write.
 
   Multi-row writes that append a message run under `with_seq_retry/1`:
   the `(thread_id, seq)` race surfaces as a changeset raise inside
@@ -131,32 +134,41 @@ defmodule Arca.TurnStorage do
   thread's state does. A retired crew thread is another fact
   (`retired_at`): it admits nothing.
 
-  ## The root's grant
+  ## The turn's standing
 
-  A write that resumes, recovers or ends a turn's root attempt runs under
-  that attempt's grant (`Arca.ExecutionStanding`): `attrs[:grant]` —
-  `:stored` for the stamp the root's current attempt carries — and
-  `attrs[:verify]`, the identity domain's check over it. The check runs
-  inside the transaction once the turn row is taken and read again — and,
-  for the transitions that lock the turn's root execution (`lock_root!/2`),
-  after that row too — before any step or attempt row is locked; the
-  attempt is written only when it carries the grant's stamp. A resume, a completion, a
-  recovery, a takeover and a set-down are refused
-  `{:error, :missing_grant}` without both inputs, whatever the turn
-  holds; a failure, a cancel or an uncertain end retires work and needs
-  them only for a turn with a root attempt. A lease a write opens is
-  read from the database's clock inside the transaction, never taken
-  from the caller.
+  A turn is admitted under the athanor's standing (`Prima.ExecutionGrant`):
+  `start/3` takes the turn's capture (`attrs[:grant]`) and the identity
+  domain's check over it (`attrs[:verify]`), asks the check in its
+  transaction and stores the grant's generation on the row
+  (`athanor_generation`), the turn's stamp. Every later write that names
+  the turn's standing takes `attrs[:grant]` — `:stored` for the stamp the
+  turn row carries, or a grant that must be that stamp — and
+  `attrs[:verify]`, asked inside the transaction once the turn row is
+  taken at its fence and read again, before any step row is locked.
+
+  A write that carries the turn's effect is verified: the caller's check
+  is `Sanctum.ExecutionStanding.verify/2`, which holds the stamp against
+  the athanor's live generation. These are a start, a step's dispatch
+  (`dispatch_step/3`), a step's result (`close_step/4`), a resume, a
+  takeover, a set-down (`pause_recovered/3`) and a completion, each
+  refused `{:error, :missing_grant}` without both inputs. A write that
+  retires the turn passes on the stored stamp alone
+  (`Sanctum.ExecutionStanding.stamp_only/1`): a failure, a cancel, an
+  uncertain end (`finish/4`, `cancel_open!/4`), an uncertain stop
+  (`pause_uncertain/3`) and a supersede (`supersede/3`), which need the
+  inputs only for a turn that carries a stamp. So a turn admitted before
+  an archive and a reopen carries no effect again, though its athanor
+  reads active, and can still be retired. `standing?/4` answers the same
+  question for the gate (`Sanctum.Dispatch`), which admits a turn's
+  in-chain call on it.
 
   ## Legality
 
   A transition is decided by the rows, not by the caller's map: every
   write takes the turn row first (`Arca.Repo.locking_transaction/2`),
   reads what it moves after that, and checks the move against the
-  vocabulary in `Prima.TurnState` and against those rows. A start binds
-  only the turn's own running root, its current attempt and its
-  reservation; a pause names a reason a runner pauses for and, for a
-  launch, a launch step of the turn; a step is recorded proposed or
+  vocabulary in `Prima.TurnState` and against those rows. A step is
+  recorded proposed or
   dispatched on a running turn; a step is opened again only when it was
   dispatched and its stored recovery is replay-safe; and a write on a
   turn's rows is refused once the turn is over
@@ -192,8 +204,8 @@ defmodule Arca.TurnStorage do
   @ended_by [:person, :recovery]
   @step_kinds Prima.TurnState.step_kinds()
   @outcomes Prima.TurnState.outcomes()
-  # The open turns a takeover moves: an `accepted` turn has no root
-  # attempt yet, so nothing of it is held to take over.
+  # The open turns a takeover moves: an `accepted` turn has not started,
+  # so nothing of it is held to take over.
   @held @open -- ["accepted"]
 
   # The most ids one statement binds (`join_read/3`), under SQLite's bound.
@@ -876,7 +888,8 @@ defmodule Arca.TurnStorage do
   the athanor's row, then the workspace thread's and its crew threads'
   rows together; a turn that opened in between sends the stop round
   again, at most three times, and then it is `{:error, :thread_in_use}`.
-  `attrs` carry the root's grant as `finish/4` takes it and `:error`,
+  `attrs` carry the turn's standing as `finish/4` takes it for a cancel
+  and `:error`,
   the cancelled turns' error. The server's slot is judged last, so a
   server that lost it while the stop ran writes none of it (`{:error,
   :not_owner}`). Each turn the stop ended that had started leaves the
@@ -1699,8 +1712,7 @@ defmodule Arca.TurnStorage do
   thread under it for `:quiet` seconds (`quiet?/3`). Only then is the
   `nudge` row written, sent by `system` in the server's voice, and in the
   same transaction it joins the turn that holds the thread when that turn
-  is Aqua's and asks a model (running, or paused around a launch),
-  whatever waits behind it, attached as a steer is
+  is Aqua's, asks a model and is running, whatever waits behind it, attached as a steer is
   (`accept_message/3`'s `:steer_turn_id`), so the turn's next model round
   reads it from here on whichever runner runs it (`drain_steer/3`) under
   its own person, origin and restrictions; or, with no turn open there
@@ -1864,8 +1876,8 @@ defmodule Arca.TurnStorage do
   end
 
   # What a nudge would do in the workspace thread now, naming the turn it
-  # is bound to: join the turn that holds the thread when it is Aqua's and
-  # asks a model, running or paused around a launch, whatever turns or
+  # is bound to: join the turn that holds the thread when it is Aqua's,
+  # asks a model and is running, whatever turns or
   # openings wait behind it, its row a steer that borrows nothing of that
   # turn's authority; with no turn open there and no opening waiting for
   # its turn, open one bound to the thread's current work, the newest turn
@@ -1883,7 +1895,6 @@ defmodule Arca.TurnStorage do
         select: %{
           id: t.id,
           status: t.status,
-          paused_reason: t.paused_reason,
           agent: t.agent,
           message_id: t.message_id
         }
@@ -1914,7 +1925,7 @@ defmodule Arca.TurnStorage do
 
   defp joins?(athanor_id, %{agent: agent} = turn) do
     Prima.AgentRef.soul?(agent) and
-      (turn.status == "running" or (turn.status == "paused" and turn.paused_reason == "launch")) and
+      turn.status == "running" and
       not page_call?(athanor_id, struct(Turn, turn))
   end
 
@@ -2198,24 +2209,26 @@ defmodule Arca.TurnStorage do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Start an accepted turn: `accepted → running` with its root execution,
-  attempt, budget and pins (`:root_execution_id`, `:attempt`,
-  `:budget_id`, `:profile_id`, `:consent_id`, `:agent_revision_digest`,
+  Start an accepted turn: `accepted → running` under the athanor's
+  standing (`:grant`, the turn's capture, and `:verify`, required: the
+  moduledoc's "The turn's standing"), whose generation the row stores
+  (`athanor_generation`), with its pins (`:agent_revision_digest`,
   `:agent_capability_digest`), its recovery limit (`:recovery_limit`, a
   positive count, required), the brain it runs on when it asks a
   reagent brain's model (`:brain_ref`, `:brain_profile_id` and
   `:brain_consent_id`, all three or none: the release and the brain's own
   grant, written here and nowhere else), and the consumption boundary set
-  to the highest seq the turn may read now.
-  Event `turn.started`.
+  to the highest seq the turn may read now. A grant of another athanor
+  is `{:error, :not_standing}`, and the check's refusal is answered as
+  itself, with nothing written.
 
-  The root is read from its rows, not taken from the map: it must be a
-  running `turn` execution of this turn, and the attempt, reservation
-  and profile the turn records are its current attempt (running), its
-  open reservation and its profile. A value the caller names must be the
-  row's, and a root the rows do not bear out is
-  `{:error, :illegal_transition}`. A turn with no root names no attempt
-  and no budget.
+  A turn a schedule's line fires names its claimed occurrence
+  (`:occurrence_id`), which moves to `started` for `{:turn, turn_id}` in
+  the same transaction, only while this server's slot owner is its
+  claimant (`Arca.ScheduleOccurrences.start!/4`, as `Arca.Execution.admit/3`
+  starts a reagent's): an occurrence not claimed, claimed by another
+  opening or already started refuses the start
+  `{:error, :occurrence_not_claimed}`, with nothing written.
 
   The thread's claim is taken in the same transaction, naming the
   consumed sequence in `:turn_seq` — the value the caller read before it
@@ -2234,19 +2247,15 @@ defmodule Arca.TurnStorage do
         Arca.Repo.locking_transaction(fn ->
           turn = own!(athanor_id, turn_id, attrs)
           if turn.status != "accepted", do: Arca.Repo.rollback(:not_accepted)
+          grant = standing!(actor, turn, attrs, :required)
           limit = recovery_limit!(turn, attrs)
-          root = root_of!(athanor_id, turn, attrs)
           claim_thread!(athanor_id, turn, attrs)
           window = boundary(athanor_id, turn)
 
           sets =
             [
               status: "running",
-              root_execution_id: root.execution_id,
-              attempt: root.attempt,
-              budget_id: root.budget_id,
-              profile_id: root.profile_id,
-              consent_id: Map.get(attrs, :consent_id),
+              athanor_generation: grant.generation,
               agent_revision_digest: Map.get(attrs, :agent_revision_digest),
               agent_capability_digest: Map.get(attrs, :agent_capability_digest),
               recovery_limit: limit,
@@ -2262,9 +2271,8 @@ defmodule Arca.TurnStorage do
             |> elem(0)
 
           if moved != 1, do: Arca.Repo.rollback(:not_accepted)
-          turn = turn!(athanor_id, turn_id)
-          event!(actor, turn, "turn.started", nil, %{})
-          turn
+          occurrence_started!(actor, turn_id, Map.get(attrs, :occurrence_id))
+          turn!(athanor_id, turn_id)
         end)
       end)
       |> Arca.Data.project()
@@ -2272,6 +2280,23 @@ defmodule Arca.TurnStorage do
   end
 
   def start(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
+
+  # The occurrence a scheduled turn's start moves, for this server's slot
+  # owner, the claimant a reagent's admission starts one for.
+  # arca:db-raise-ok inside the caller's transaction
+  defp occurrence_started!(_actor, _turn_id, nil), do: :ok
+
+  defp occurrence_started!(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, occurrence_id)
+       when is_binary(occurrence_id) do
+    if Arca.ScheduleOccurrences.start!(
+         Prima.Actor.in_athanor(actor.instance, athanor_id),
+         occurrence_id,
+         Arca.ControlPlane.claimant!(actor.instance, nil),
+         {:turn, turn_id}
+       ) != 1,
+       do: Arca.Repo.rollback(:occurrence_not_claimed),
+       else: :ok
+  end
 
   # The brain a turn pins with its start: a reagent release with the
   # brain's own grant, all three or none.
@@ -2317,64 +2342,9 @@ defmodule Arca.TurnStorage do
   def pin_program(%Prima.Actor{}, _turn_id, _row_id, _attrs), do: {:error, :no_athanor}
 
   @doc """
-  Pause a running turn: the turn, its root attempt and its root execution
-  leave `running` together. `attrs`: `:fence`, `:reason`
-  (`Prima.TurnState.pause_reasons/0`, required), and
-  `:launch_step_id` — a `launch` step of this turn, named for a launch
-  pause and for no other. A launch's pause dispatches its step in the
-  same write, from `proposed` (`{:error, :not_proposed}` otherwise), and
-  is refused while another step of the turn whose run is a child of its
-  root is dispatched (`{:error, :child_running}`), a model's call among
-  them: the root is never let go under a child's run, and the launch
-  stays proposed for the turn to run once that child's step closes. A
-  root attempt that is not the running owner refuses the pause
-  (`{:error, :attempt_not_owner}`). Event `turn.paused`.
-  """
-  @spec pause(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def pause(actor, turn_id, attrs \\ %{})
-
-  def pause(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.pause", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        turn = own!(athanor_id, turn_id, attrs)
-        if turn.status != "running", do: Arca.Repo.rollback(:not_running)
-        lock_root!(athanor_id, turn)
-        reason = Map.get(attrs, :reason)
-        launch_step_id = launch_step!(athanor_id, turn, reason, Map.get(attrs, :launch_step_id))
-        if launch_step_id, do: launch_dispatched!(athanor_id, turn, launch_step_id)
-        pause_owner!(actor, turn)
-        execution_status!(athanor_id, turn.root_execution_id, "running", "paused")
-        now = DateTime.utc_now()
-
-        {1, _} =
-          from(t in Turn,
-            where: t.athanor_id == ^athanor_id and t.id == ^turn_id and t.status == "running"
-          )
-          |> Arca.Repo.update_all(
-            set: [
-              status: "paused",
-              paused_at: now,
-              paused_reason: reason,
-              launch_step_id: launch_step_id
-            ]
-          )
-
-        turn = turn!(athanor_id, turn_id)
-        event!(actor, turn, "turn.paused", nil, %{"reason" => turn.paused_reason})
-        turn
-      end)
-    end)
-    |> Arca.Data.project()
-  end
-
-  def pause(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
-
-  @doc """
-  Resume a paused turn with a fresh lease read from the database's clock,
-  under its root's grant (the moduledoc's "The root's grant", required):
-  the turn, its root attempt and its root execution return to `running`
-  together. Event `turn.resumed`.
+  Resume a paused turn, the person's word after an unknown outcome:
+  `paused → running`, verified under the turn's standing (the moduledoc's
+  "The turn's standing", required).
   """
   @spec resume(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def resume(actor, turn_id, attrs \\ %{})
@@ -2385,31 +2355,15 @@ defmodule Arca.TurnStorage do
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         if turn.status != "paused", do: Arca.Repo.rollback(:not_paused)
-        lock_root!(athanor_id, turn)
-        grant = stamp!(actor, turn, standing!(actor, turn, attrs, :required))
-        until = Arca.ExecutionAttempts.lease_until(actor.instance)
-
-        if Arca.ExecutionAttempts.resume!(
-             Prima.Actor.in_athanor(actor.instance, athanor_id),
-             turn.attempt,
-             until,
-             grant
-           ) != 1,
-           do: Arca.Repo.rollback(:attempt_not_paused)
-
-        execution_status!(athanor_id, turn.root_execution_id, "paused", "running")
+        _grant = standing!(actor, turn, attrs, :required)
 
         {1, _} =
           from(t in Turn,
             where: t.athanor_id == ^athanor_id and t.id == ^turn_id and t.status == "paused"
           )
-          |> Arca.Repo.update_all(
-            set: [status: "running", paused_at: nil, paused_reason: nil, launch_step_id: nil]
-          )
+          |> Arca.Repo.update_all(set: [status: "running", paused_at: nil])
 
-        turn = turn!(athanor_id, turn_id)
-        event!(actor, turn, "turn.resumed", nil, %{})
-        turn
+        turn!(athanor_id, turn_id)
       end)
     end)
     |> Arca.Data.project()
@@ -2463,23 +2417,20 @@ defmodule Arca.TurnStorage do
   records its `crew_reply` here
   (the moduledoc's "Crew requests and replies"): outcome `done`,
   `failed`, `cancelled` or `uncertain`, the text its last own reply
-  said, or for any end but a completion the error that ended it. The
-  root attempt is closed with the matching outcome, the
-  root execution leaves `running`/`paused` and the reservation is
-  released. A turn already
-  over is answered `{:error, :already_finished}`; a turn with no root yet
-  (still `accepted`) closes on its own. A turn with a steer no step
+  said, or for any end but a completion the error that ended it. A turn
+  already over is answered `{:error, :already_finished}`. A turn with a steer no step
   carried refuses `completed` with `{:error, :steer_pending}`: its loop
   goes on to answer the steer; one with anything else of it open, a step
   proposed or dispatched of whatever kind or a delivery a program still
   owes an answer for, refuses it with `{:error, :call_pending}`: its loop
-  goes on to dispatch the call, or to wait on its harness's work. A turn with a root attempt ends under its
-  root's grant (the moduledoc's "The root's grant"), and a completion
-  names one whatever the turn holds. Event `turn.<status>`. The end
-  settles every descendant still open under the root in the same
-  transaction (`Arca.Execution.settle_descendants!/2`); the answered turn
-  carries them as `settled`, for the caller to announce and stop after
-  the commit.
+  goes on to dispatch the call, or to wait on its harness's work. A
+  completion is verified under the turn's standing and any other end
+  passes on its stamp (the moduledoc's "The turn's standing"). The end
+  ends every run of the turn still open, its descendants among them, in
+  the same transaction (`Arca.Execution.end_turn_runs!/2`), and settles
+  their charges and the runs' own reservations
+  (`settle_reservations!/2`); the answered turn carries them as
+  `settled`, for the caller to announce and stop after the commit.
   """
   @spec finish(Prima.Actor.t(), String.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
@@ -2492,7 +2443,7 @@ defmodule Arca.TurnStorage do
         turn = own!(athanor_id, turn_id, attrs)
         if turn.status in @terminal, do: Arca.Repo.rollback(:already_finished)
         work_lock!(actor, turn)
-        grant = granted!(actor, turn, status, attrs)
+        _grant = standing!(actor, turn, attrs, required_for(status))
 
         if status == "completed" and steer_rows(athanor_id, turn) != [],
           do: Arca.Repo.rollback(:steer_pending)
@@ -2500,7 +2451,7 @@ defmodule Arca.TurnStorage do
         if status == "completed" and calls_pending?(athanor_id, turn),
           do: Arca.Repo.rollback(:call_pending)
 
-        {ended, settled} = ended!(actor, turn, status, grant, attrs, :reply)
+        {ended, settled} = ended!(actor, turn, status, attrs, :reply)
 
         [%{settled: settled}] =
           settle_reservations!(Prima.Actor.in_athanor(actor.instance, athanor_id), [
@@ -2515,30 +2466,19 @@ defmodule Arca.TurnStorage do
 
   def finish(%Prima.Actor{}, _turn_id, _status, _attrs), do: {:error, :no_athanor}
 
-  # The turn's root locked and the grant its end runs under judged, before
-  # anything else the end checks.
-  # arca:db-raise-ok inside the caller's transaction
-  defp granted!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn, status, attrs) do
-    lock_root!(athanor_id, turn)
-    standing!(actor, turn, attrs, required_for(status))
-  end
-
   # The one terminal write of a turn whose row the caller's transaction has
-  # taken and whose grant it judged (`granted!/4`): the root attempt closed
-  # with the matching outcome, the root execution out of `running`/`paused`,
-  # its open descendants ended (`Arca.Execution.end_descendants!/2`), the
-  # turn ended, its reply recorded (`:reply`; `:silent` when the room it
-  # would answer is going), and the thread's claim given up before the
-  # commit, so the thread is free the moment the end is visible. Answers
-  # the ended turn and the descendants ended, whose charges and whose
-  # root's reservation the caller settles after its last end
-  # (`settle_reservations!/2`).
+  # taken and whose standing it judged: the turn's open runs ended
+  # (`Arca.Execution.end_turn_runs!/2`), the turn ended, its reply recorded
+  # (`:reply`; `:silent` when the room it would answer is going), and the
+  # thread's claim given up before the commit, so the thread is free the
+  # moment the end is visible. Answers the ended turn and the runs ended,
+  # whose charges and own reservations the caller settles after its last
+  # end (`settle_reservations!/2`).
   # arca:db-raise-ok inside the caller's transaction
   defp ended!(
          %Prima.Actor{athanor_id: athanor_id} = actor,
          %Turn{} = turn,
          status,
-         grant,
          attrs,
          reply
        )
@@ -2546,35 +2486,8 @@ defmodule Arca.TurnStorage do
     ended_by!(status, Map.get(attrs, :ended_by))
     ended_at = DateTime.utc_now()
 
-    if turn.attempt do
-      {attempt_state, outcome} = Prima.TurnState.attempt_end(status)
-
-      Arca.ExecutionAttempts.close!(
-        Prima.Actor.in_athanor(actor.instance, athanor_id),
-        turn.attempt,
-        attempt_state,
-        outcome,
-        stamp!(actor, turn, grant)
-      )
-    end
-
     settled =
-      if turn.root_execution_id do
-        execution_status!(
-          athanor_id,
-          turn.root_execution_id,
-          Prima.ExecutionState.open_statuses(),
-          Prima.TurnState.status_of(status),
-          error: Map.get(attrs, :error)
-        )
-
-        Arca.Execution.end_descendants!(
-          Prima.Actor.in_athanor(actor.instance, athanor_id),
-          turn.root_execution_id
-        )
-      else
-        []
-      end
+      Arca.Execution.end_turn_runs!(Prima.Actor.in_athanor(actor.instance, athanor_id), turn.id)
 
     {1, _} =
       from(t in Turn,
@@ -2585,9 +2498,7 @@ defmodule Arca.TurnStorage do
           status: status,
           error: Map.get(attrs, :error),
           ended_at: ended_at,
-          paused_at: nil,
-          paused_reason: nil,
-          launch_step_id: nil
+          paused_at: nil
         ]
       )
 
@@ -2609,9 +2520,7 @@ defmodule Arca.TurnStorage do
       turn.id
     )
 
-    turn = turn!(athanor_id, turn.id)
-    event!(actor, turn, "turn." <> status, nil, %{"error" => Map.get(attrs, :error)})
-    {turn, settled}
+    {turn!(athanor_id, turn.id), settled}
   end
 
   # Who cancelled a turn is named on a cancel only (`finish/4`).
@@ -2633,16 +2542,16 @@ defmodule Arca.TurnStorage do
   its reply recorded (`:reply`) or not
   (`:silent`, for a room that is going), or, for `{:silent_to, ids}`,
   recorded when the thread that asked the turn is none of `ids`, the
-  threads going with it. `attrs` carry the root's grant
-  as `finish/4` takes it, `:ended_by` as `finish/4` takes it, and
+  threads going with it. `attrs` carry the turn's standing as
+  `finish/4` takes it for a cancel, `:ended_by` as `finish/4` takes it, and
   `:only`, when given, the ids of the open turns to cancel, the others
   left as they are.
 
   Answers each cancelled turn with the steps that were dispatched: what
   its holder's runtime cancels after the commit — the loop, an
-  in-process handler, a child execution (`Aqua.Loop.abort_ended/4`) —
-  and the descendants its end settled (`finish/4`'s `settled`), which
-  Opus stops after the commit. Their charges and the turns' reservations
+  in-process handler, a run (`Aqua.Loop.abort_ended/4`) — and the runs
+  its end ended (`finish/4`'s `settled`), which Opus stops after the
+  commit. Their charges and the turns' reservations
   are left to the caller, which settles them once, after the last turn
   it ends (`settle_reservations!/2`), and answers what that puts beside
   each.
@@ -2697,10 +2606,9 @@ defmodule Arca.TurnStorage do
       Enum.each(dispatched, &settle_unresolved!(actor, athanor_id, turn, &1, reason))
       _skipped = skip_proposed!(actor, athanor_id, turn, reason)
       turn = turn!(athanor_id, turn_id)
-      grant = granted!(actor, turn, "cancelled", attrs)
+      _grant = standing!(actor, turn, attrs, required_for("cancelled"))
 
-      {_ended, settled} =
-        ended!(actor, turn, "cancelled", grant, attrs, reply_to(reply, turn))
+      {_ended, settled} = ended!(actor, turn, "cancelled", attrs, reply_to(reply, turn))
 
       %{
         turn_id: turn_id,
@@ -2718,15 +2626,16 @@ defmodule Arca.TurnStorage do
   @doc """
   Settle, inside the caller's transaction, what the turns `ended` owe the
   reservations, once, after the last turn the transaction ends (`finish/4`,
-  or each `cancel_open!/4` of a write): every charge their settled
-  descendants hold given back and each turn's root's reservation closed,
-  every charge row before any reservation and each reservation written
-  once, by id (`Arca.BudgetReservations.settle!/3`), so a write that ends
-  several turns holds no turn's reservation while it takes another's rows
+  or each `cancel_open!/4` of a write): every charge the runs they ended
+  hold given back and each of those runs' own reservation closed, each
+  run a turn admits being a root, every charge row before any reservation
+  and each reservation written once, by id
+  (`Arca.BudgetReservations.settle!/3`), so a write that ends several
+  turns holds no turn's reservation while it takes another's rows
   (`Arca.Execution.settle_descendants!/2` states the order). `ended` are
   the turns as `cancel_open!/4` answers them, each with `:turn_id` and
   `:settled`; answers them with `:charges`, what was given back, beside
-  each settled descendant.
+  each run ended.
   """
   @spec settle_reservations!(Prima.Actor.t(), [map()]) :: [map()]
   # arca:db-raise-ok inside the caller's transaction
@@ -2734,18 +2643,9 @@ defmodule Arca.TurnStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_list(ended) do
     Arca.Repo.Errors.bound!(actor)
 
-    turn_ids = Enum.map(ended, & &1.turn_id)
-
-    roots =
-      from(t in Turn,
-        where: t.athanor_id == ^athanor_id and t.id in ^turn_ids,
-        where: not is_nil(t.root_execution_id),
-        select: t.root_execution_id
-      )
-      |> Arca.Repo.all()
-
-    holders = for %{settled: settled} <- ended, descendant <- settled, do: descendant.id
-    given = Arca.BudgetReservations.settle!(actor, holders, roots)
+    runs = for %{settled: settled} <- ended, run <- settled, do: run
+    roots = for %{parent_execution_id: nil, id: id} <- runs, do: id
+    given = Arca.BudgetReservations.settle!(actor, Enum.map(runs, & &1.id), roots)
     Enum.map(ended, &%{&1 | settled: Arca.Execution.charged(&1.settled, given)})
   end
 
@@ -2768,13 +2668,11 @@ defmodule Arca.TurnStorage do
   defp only(query, ids) when is_list(ids), do: from(t in query, where: t.id in ^ids)
 
   @doc """
-  Take over a running turn another runner lost: the one place a
-  successor attempt is opened. `attrs`: `:fence` (the one the caller read)
-  and the root's grant (required); the successor's lease is read from the
-  database's clock. The turn's fence is compared and renewed first, then
-  the thread's claim is taken — never from a live holder, which is
-  `{:error, :held_elsewhere}` — the predecessor is retired, the successor opened
-  with the next fence and the pointer moved and `recovery_attempts`
+  Take over a turn another runner lost. `attrs`: `:fence` (the one the
+  caller read) and the turn's standing (required, verified). The turn's
+  fence is compared and renewed first, then the thread's claim is taken —
+  never from a live holder, which is `{:error, :held_elsewhere}` — and the
+  turn is `running` again under this server, `recovery_attempts`
   counted. The claim and
   the count are the one transaction, so a runner that did not take the
   claim cannot spend a recovery. Refused
@@ -2792,8 +2690,7 @@ defmodule Arca.TurnStorage do
           turn = take!(athanor_id, turn_id, attrs)
           if turn.status not in @held, do: Arca.Repo.rollback(:not_open)
           spend_recovery!(turn)
-          if is_nil(turn.root_execution_id), do: Arca.Repo.rollback(:no_root)
-          grant = standing!(actor, turn, attrs, :required)
+          _grant = standing!(actor, turn, attrs, :required)
 
           thread = thread!(athanor_id, turn.thread_id)
           if thread.retired_at, do: Arca.Repo.rollback(:thread_retired)
@@ -2804,22 +2701,18 @@ defmodule Arca.TurnStorage do
             turn_id
           )
 
-          %{sets: sets, attempt: attempt} = adopt_root!(actor, turn, grant)
-
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
             |> Arca.Repo.update_all(
-              set:
-                sets ++
-                  [
-                    runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
-                    recovery_attempts: turn.recovery_attempts + 1
-                  ]
+              set: [
+                status: "running",
+                paused_at: nil,
+                runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
+                recovery_attempts: turn.recovery_attempts + 1
+              ]
             )
 
-          turn = turn!(athanor_id, turn_id)
-          event!(actor, turn, "turn.recovered", nil, %{"attempt" => attempt})
-          turn
+          turn!(athanor_id, turn_id)
         end)
       end)
       |> Arca.Data.project()
@@ -2828,48 +2721,13 @@ defmodule Arca.TurnStorage do
 
   def takeover(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
 
-  # The attempt half of a takeover: the predecessor retired, a successor
-  # opened under this opening with the predecessor's stamp and a lease read
-  # from the database's clock, the root execution back to `running`. The
-  # root is one `ExecutionAttempts.takeover!/3` admits: running, paused,
-  # or failed by a lapse of its current attempt. Answers what the turn row
-  # must be set to with it and the successor's id.
-  # arca:db-raise-ok inside the caller's transaction
-  defp adopt_root!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn, grant) do
-    %{attempt: successor} =
-      Arca.ExecutionAttempts.takeover!(
-        Prima.Actor.in_athanor(actor.instance, athanor_id),
-        turn.root_execution_id,
-        boot_id: Arca.ControlPlane.claimant!(actor.instance, nil),
-        lease_until: Arca.ExecutionAttempts.lease_until(actor.instance),
-        grant: stamp!(actor, turn, grant)
-      )
-
-    execution_status!(
-      athanor_id,
-      turn.root_execution_id,
-      Prima.ExecutionState.from(:execution, "running"),
-      "running"
-    )
-
-    %{
-      sets: [
-        status: "running",
-        attempt: successor.attempt,
-        paused_at: nil,
-        paused_reason: nil,
-        launch_step_id: nil
-      ],
-      attempt: successor.attempt
-    }
-  end
-
   @doc """
   Raise the fence of the turn and mark every step it has dispatched
   cancel-requested, before the loop is stopped: a
   later write from an old fence and a later admission of those steps are
-  refused. `attrs`: `:fence`, the one the caller read. Answers the turn
-  with its new fence.
+  refused. `attrs`: `:fence`, the one the caller read, and the turn's
+  standing, on its stamp alone (the moduledoc's "The turn's standing").
+  Answers the turn with its new fence.
   """
   @spec supersede(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def supersede(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
@@ -2878,6 +2736,7 @@ defmodule Arca.TurnStorage do
       Arca.Repo.locking_transaction(fn ->
         turn = take!(athanor_id, turn_id, attrs)
         if turn.status not in @open, do: Arca.Repo.rollback(:not_open)
+        _grant = standing!(actor, turn, attrs, :if_stamped)
         now = DateTime.utc_now()
 
         from(s in TurnStep,
@@ -2897,16 +2756,15 @@ defmodule Arca.TurnStorage do
   @aborted_content "a call's outcome is unknown; tools may have partially executed"
 
   @doc """
-  Stop a root turn on a call whose outcome is unknown, in one transaction:
-  the step `:step_id` at `:generation` is marked `uncertain` with
-  `:reason`; a running turn, its root attempt and its root execution
-  leave `running` together (a turn paused around a launch keeps its
-  released root); every other dispatched step is cancel-marked, so a
+  Stop a running turn on a call whose outcome is unknown, in one
+  transaction: the step `:step_id` at `:generation` is marked `uncertain`
+  with `:reason`; every other dispatched step is cancel-marked, so a
   sibling not yet admitted cannot admit; every proposed step is skipped;
   a `turn_aborted` row is appended whose payload `covers` names every
   step that was dispatched or uncertain at that moment; the turn is
-  `paused` with reason `uncertain` and its boundary moved to that row.
-  `:fence` is required. Answers the turn and the aborted row.
+  `paused` and its boundary moved to that row. `:fence` is required, and
+  the turn's standing on its stamp alone (the moduledoc's "The turn's
+  standing"). Answers the turn and the aborted row.
   """
   @spec pause_uncertain(Prima.Actor.t(), String.t(), map()) ::
           {:ok, %{turn: map(), aborted: map()}} | {:error, term()}
@@ -2917,36 +2775,19 @@ defmodule Arca.TurnStorage do
         Arca.Repo.locking_transaction(fn ->
           turn = own!(athanor_id, turn_id, attrs)
           work_lock!(actor, turn)
-          lock_root!(athanor_id, turn)
+          _grant = standing!(actor, turn, attrs, :if_stamped)
           now = DateTime.utc_now()
           step = step!(athanor_id, Map.fetch!(attrs, :step_id))
           if step.turn_id != turn.id, do: Arca.Repo.rollback(:step_not_found)
 
           mark_uncertain!(
-            actor,
-            turn,
+            athanor_id,
             step,
             Map.fetch!(attrs, :generation),
             Map.get(attrs, :reason)
           )
 
-          case turn do
-            %Turn{status: "running"} ->
-              _ =
-                Arca.ExecutionAttempts.pause!(
-                  Prima.Actor.in_athanor(actor.instance, athanor_id),
-                  turn.attempt
-                )
-
-              execution_status!(athanor_id, turn.root_execution_id, "running", "paused")
-
-            %Turn{status: "paused", paused_reason: "launch"} ->
-              :ok
-
-            _ ->
-              Arca.Repo.rollback(:not_open)
-          end
-
+          if turn.status != "running", do: Arca.Repo.rollback(:not_open)
           content = Map.get(attrs, :content, @aborted_content)
           cancel_dispatched!(athanor_id, turn, step.id, now)
           _skipped = skip_proposed!(actor, athanor_id, turn, content)
@@ -2955,18 +2796,10 @@ defmodule Arca.TurnStorage do
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
             |> Arca.Repo.update_all(
-              set: [
-                status: "paused",
-                paused_at: now,
-                paused_reason: "uncertain",
-                launch_step_id: nil,
-                window_upto_seq: aborted.seq
-              ]
+              set: [status: "paused", paused_at: now, window_upto_seq: aborted.seq]
             )
 
-          turn = turn!(athanor_id, turn_id)
-          event!(actor, turn, "turn.paused", nil, %{"reason" => "uncertain"})
-          %{turn: turn, aborted: aborted}
+          %{turn: turn!(athanor_id, turn_id), aborted: aborted}
         end)
       end)
     end)
@@ -2977,15 +2810,13 @@ defmodule Arca.TurnStorage do
 
   @doc """
   A running turn a dead runner left holding an unacknowledged
-  uncertainty is set down as paused `uncertain`, resumable: the
-  predecessor attempt is retired (as a takeover does) and a successor
-  is opened already paused, without counting a recovery; every dispatched step is settled
-  by `TurnStep.unresolved/1`, every proposed step skipped, and — when an
+  uncertainty is set down as `paused`, resumable, under this server and
+  without counting a recovery; every dispatched step is settled by
+  `TurnStep.unresolved/1`, every proposed step skipped, and — when an
   `uncertain` step is not yet covered — a covering `turn_aborted` row
   appended and the boundary moved to it. `attrs`: `:fence` (the one the
-  caller read), the root's grant (required), `:content`. The root is one
-  `Arca.ExecutionAttempts.takeover!/3` admits: running, paused, or failed
-  by a lapse of its current attempt. Answers the turn.
+  caller read), the turn's standing (required, verified), `:content`.
+  Answers the turn.
   """
   @spec pause_recovered(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def pause_recovered(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
@@ -2996,9 +2827,8 @@ defmodule Arca.TurnStorage do
           Arca.Repo.locking_transaction(fn ->
             turn = take!(athanor_id, turn_id, attrs)
             if turn.status != "running", do: Arca.Repo.rollback(:not_running)
-            if is_nil(turn.root_execution_id), do: Arca.Repo.rollback(:no_root)
             work_lock!(actor, turn)
-            grant = standing!(actor, turn, attrs, :required)
+            _grant = standing!(actor, turn, attrs, :required)
 
             # Setting a turn down is recovery, so it is admitted by the same
             # row: never from a live holder, and in this transaction.
@@ -3012,29 +2842,6 @@ defmodule Arca.TurnStorage do
             )
 
             now = DateTime.utc_now()
-
-            %{attempt: successor} =
-              Arca.ExecutionAttempts.takeover!(
-                Prima.Actor.in_athanor(actor.instance, athanor_id),
-                turn.root_execution_id,
-                boot_id: Arca.ControlPlane.claimant!(actor.instance, nil),
-                lease_until: Arca.ExecutionAttempts.lease_until(actor.instance),
-                grant: stamp!(actor, turn, grant)
-              )
-
-            _ =
-              Arca.ExecutionAttempts.pause!(
-                Prima.Actor.in_athanor(actor.instance, athanor_id),
-                successor.attempt
-              )
-
-            execution_status!(
-              athanor_id,
-              turn.root_execution_id,
-              Prima.ExecutionState.from(:execution, "paused"),
-              "paused"
-            )
-
             content = Map.get(attrs, :content, @aborted_content)
 
             Arca.Repo.all(
@@ -3057,18 +2864,13 @@ defmodule Arca.TurnStorage do
               |> Arca.Repo.update_all(
                 set: [
                   status: "paused",
-                  attempt: successor.attempt,
                   runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
                   paused_at: now,
-                  paused_reason: "uncertain",
-                  launch_step_id: nil,
                   window_upto_seq: window
                 ]
               )
 
-            turn = turn!(athanor_id, turn_id)
-            event!(actor, turn, "turn.paused", nil, %{"reason" => "uncertain"})
-            turn
+            turn!(athanor_id, turn_id)
           end)
         end)
       end)
@@ -3156,8 +2958,7 @@ defmodule Arca.TurnStorage do
       kind: "turn_aborted",
       content: content,
       payload: Map.put(said, "covers", covers),
-      turn_id: turn.id,
-      execution_id: turn.root_execution_id
+      turn_id: turn.id
     })
   end
 
@@ -3273,15 +3074,15 @@ defmodule Arca.TurnStorage do
       content: Map.get(call, :content, ""),
       payload: Map.get(call, :payload),
       client_id: Map.get(call, :client_id),
-      turn_id: turn.id,
-      execution_id: turn.root_execution_id
+      turn_id: turn.id
     })
   end
 
   @doc """
-  Flip a proposed step to `dispatched` in its own commit. Answers the
-  step, or `{:error, :not_proposed}` when it was not proposed (dispatched
-  already, closed, or cancel-requested).
+  Flip a proposed step to `dispatched` in its own commit, verified under
+  the turn's standing (the moduledoc's "The turn's standing", required).
+  Answers the step, or `{:error, :not_proposed}` when it was not proposed
+  (dispatched already, closed, or cancel-requested).
   """
   @spec dispatch_step(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def dispatch_step(actor, step_id, attrs \\ %{})
@@ -3290,7 +3091,8 @@ defmodule Arca.TurnStorage do
       when is_binary(athanor_id) and athanor_id != "" do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.dispatch_step", fn ->
       Arca.Repo.locking_transaction(fn ->
-        _ = own_step!(athanor_id, step_id, attrs)
+        turn = own_step!(athanor_id, step_id, attrs)
+        _grant = standing!(actor, turn, attrs, :required)
 
         {count, _} =
           from(s in TurnStep,
@@ -3312,8 +3114,8 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Close a step with its result: the `tool_result` row, the step's
-  `outcome`, `execution_id` and error, and the `step.closed` event, in
-  one transaction. `attrs`: `:result` (`%{content, payload}` for the
+  `outcome`, `execution_id` and error, in one transaction, verified under
+  the turn's standing (the moduledoc's "The turn's standing", required). `attrs`: `:result` (`%{content, payload}` for the
   row, which names the call it answers, its `tool_call_id` and `name`,
   as the call's row does where the payload gives none, and its `status`
   where it has one, `proposed` for a result that waits on the person;
@@ -3334,6 +3136,7 @@ defmodule Arca.TurnStorage do
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = own_step!(athanor_id, step_id, attrs)
+          _grant = standing!(actor, turn, attrs, :required)
           step = step!(athanor_id, step_id)
           close_step!(actor, athanor_id, turn, step, outcome, attrs)
         end)
@@ -3401,7 +3204,7 @@ defmodule Arca.TurnStorage do
   its result is not known. `attrs`: `:fence` (the turn's, required) and
   `:generation` (the step's, required), so a superseded runner or a stale
   generation marks nothing. Answers `{:error, :not_dispatched}` for a
-  step in any other state. Event `step.uncertain`.
+  step in any other state.
   """
   @spec mark_step_uncertain(Prima.Actor.t(), String.t(), String.t() | nil, map()) ::
           {:ok, map()} | {:error, term()}
@@ -3409,9 +3212,9 @@ defmodule Arca.TurnStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.mark_step_uncertain", fn ->
       Arca.Repo.locking_transaction(fn ->
-        turn = own_step!(athanor_id, step_id, attrs)
+        _turn = own_step!(athanor_id, step_id, attrs)
         step = step!(athanor_id, step_id)
-        mark_uncertain!(actor, turn, step, Map.fetch!(attrs, :generation), reason)
+        mark_uncertain!(athanor_id, step, Map.fetch!(attrs, :generation), reason)
         step!(athanor_id, step_id)
       end)
     end)
@@ -3432,7 +3235,7 @@ defmodule Arca.TurnStorage do
   defp settle_unresolved!(actor, athanor_id, %Turn{} = turn, %TurnStep{} = step, reason) do
     case TurnStep.unresolved(step) do
       :uncertain ->
-        mark_uncertain!(actor, turn, step, step.generation, reason)
+        mark_uncertain!(athanor_id, step, step.generation, reason)
 
       :unknown ->
         close_step!(actor, athanor_id, turn, step, "uncertain", %{error: reason})
@@ -3443,13 +3246,7 @@ defmodule Arca.TurnStorage do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp mark_uncertain!(
-         %Prima.Actor{athanor_id: athanor_id} = actor,
-         %Turn{} = turn,
-         %TurnStep{} = step,
-         generation,
-         reason
-       ) do
+  defp mark_uncertain!(athanor_id, %TurnStep{} = step, generation, reason) do
     {count, _} =
       from(s in TurnStep,
         where: s.athanor_id == ^athanor_id and s.id == ^step.id,
@@ -3465,7 +3262,6 @@ defmodule Arca.TurnStorage do
       )
 
     if count != 1, do: Arca.Repo.rollback(:not_dispatched)
-    event!(actor, turn, "step.uncertain", step.id, %{"reason" => reason})
     :ok
   end
 
@@ -3709,75 +3505,6 @@ defmodule Arca.TurnStorage do
   # ---------------------------------------------------------------------------
   # Read threads
   # ---------------------------------------------------------------------------
-
-  @doc """
-  The read threads of the turns whose root execution is
-  `root_execution_id`, sorted and without duplicates. `{:ok, []}` when no
-  turn of the caller's athanor runs on that execution.
-  """
-  @spec chain_threads(Prima.Actor.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def chain_threads(%Prima.Actor{athanor_id: athanor_id} = actor, root_execution_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(root_execution_id) do
-    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.chain_threads", fn ->
-      {:ok, chain_threads!(actor, root_execution_id)}
-    end)
-  end
-
-  def chain_threads(%Prima.Actor{}, _root_execution_id), do: {:error, :no_athanor}
-
-  @doc """
-  `chain_threads/2` inside the caller's transaction, raising as the
-  transaction's own reads do.
-  """
-  @spec chain_threads!(Prima.Actor.t(), String.t()) :: [String.t()]
-  # arca:db-raise-ok inside the caller's transaction
-  def chain_threads!(%Prima.Actor{athanor_id: athanor_id} = actor, root_execution_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(root_execution_id) do
-    Arca.Repo.Errors.bound!(actor)
-
-    from(t in Turn,
-      where: t.athanor_id == ^athanor_id and t.root_execution_id == ^root_execution_id,
-      select: t.read_threads
-    )
-    |> Arca.Repo.all()
-    |> Enum.flat_map(&Arca.ThreadStorage.threads_of/1)
-    |> Enum.uniq()
-    |> Enum.sort()
-  end
-
-  def chain_threads!(%Prima.Actor{}, _root_execution_id),
-    do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.chain_threads!/2")
-
-  @doc """
-  The read threads of the turn the step `step_id` belongs to, as they
-  stand inside the caller's transaction: `{:ok, threads}` when that turn
-  runs on `root_execution_id`, `:none` for a step of no turn on it. What a
-  child a loop step admits under a turn root starts from: the step's own
-  turn, with every thread its step opened with already joined.
-  """
-  @spec step_threads!(Prima.Actor.t(), String.t(), String.t()) :: {:ok, [String.t()]} | :none
-  # arca:db-raise-ok inside the caller's transaction
-  def step_threads!(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, root_execution_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(step_id) and
-             is_binary(root_execution_id) do
-    Arca.Repo.Errors.bound!(actor)
-
-    from(s in TurnStep,
-      join: t in Turn,
-      on: t.id == s.turn_id and t.athanor_id == s.athanor_id,
-      where: s.athanor_id == ^athanor_id and s.id == ^step_id,
-      where: t.root_execution_id == ^root_execution_id,
-      select: t.read_threads
-    )
-    |> Arca.Repo.one()
-    |> case do
-      nil -> :none
-      stored -> {:ok, Arca.ThreadStorage.threads_of(stored)}
-    end
-  end
-
-  def step_threads!(%Prima.Actor{}, _step_id, _root_execution_id),
-    do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.step_threads!/3")
 
   @doc """
   Join the thread ids `threads` into the turn `turn_id`'s read threads,
@@ -5179,12 +4906,6 @@ defmodule Arca.TurnStorage do
         ]
       )
 
-    event!(actor, turn, "model.completed", step_id, %{
-      "usage" => usage,
-      "stop_reason" => List.last(for {:stop, reason} <- events, do: reason),
-      "calls" => length(asks)
-    })
-
     %{seen: false, said: said, asks: asks, rows: rows(written)}
   end
 
@@ -5320,8 +5041,7 @@ defmodule Arca.TurnStorage do
       kind: "text",
       content: text,
       payload: payload,
-      turn_id: turn.id,
-      execution_id: turn.root_execution_id
+      turn_id: turn.id
     })
   end
 
@@ -5834,17 +5554,16 @@ defmodule Arca.TurnStorage do
   def open_turns(%Prima.Actor{}, _thread_id), do: {:error, :no_athanor}
 
   @doc """
-  The open turn a chain's call is the own call of, read from the lineage
-  the gate stamps on the call's arguments (`Sanctum.Dispatch` drops what a
-  guest sends under those names and writes its own): an open turn of the
-  lineage's thread (`thread_id`), in the actor's athanor, asked for by
-  `user_id`, whose root made the call itself (`parent_execution_id` is
-  `root_execution_id`). The one rule for which turn a call is the
-  person's own (`Opus.Programs`, `Opus.Schedules.Provider`, `aqua.wait`).
-  `{:error, :by_page}` for a page's call through a turn
-  (`called_by_page`), `{:error, :by_reagent}` for a call whose
-  parent is not its root or that names no turn, `{:error, :not_open}`
-  when no open turn of the thread is that one. Its status is the
+  The open turn a chain's call is the own call of, read from the turn
+  lineage the gate stamps on the call's arguments (`Sanctum.Dispatch`
+  drops what a guest sends under those names and writes its own): the
+  open turn `turn_id` of the lineage's thread (`thread_id`), in the
+  actor's athanor, asked for by `user_id`, at the lineage's `fence`. The
+  one rule for which turn a call is the person's own (`Opus.Programs`,
+  `Opus.Schedules.Provider`, Aqua's own-turn lookups). `{:error, :by_page}`
+  for a page's call through a turn (`called_by_page`), `{:error,
+  :by_reagent}` for a run's lineage or none, `{:error, :not_open}` when no
+  open turn of the thread is that one at that fence. Its status is the
   caller's to read: a turn's own call is made while it runs.
   """
   @spec own_turn(Prima.Actor.t(), String.t(), map()) ::
@@ -5852,20 +5571,79 @@ defmodule Arca.TurnStorage do
   def own_turn(%Prima.Actor{}, _user_id, %{"called_by_page" => true}), do: {:error, :by_page}
 
   def own_turn(%Prima.Actor{} = actor, user_id, %{
-        "thread_id" => thread_id,
-        "root_execution_id" => root,
-        "parent_execution_id" => root
+        "turn_id" => turn_id,
+        "fence" => fence,
+        "thread_id" => thread_id
       })
-      when is_binary(user_id) and user_id != "" and is_binary(thread_id) and is_binary(root) do
+      when is_binary(user_id) and user_id != "" and is_binary(turn_id) and is_integer(fence) and
+             is_binary(thread_id) do
     with {:ok, turns} <- open_turns(actor, thread_id) do
-      case Enum.find(turns, &(&1.root_execution_id == root and &1.requested_by == user_id)) do
-        nil -> {:error, :not_open}
-        turn -> {:ok, turn}
+      case Enum.find(turns, &(&1.id == turn_id and &1.fence == fence)) do
+        %{requested_by: ^user_id} = turn -> {:ok, turn}
+        _none -> {:error, :not_open}
       end
     end
   end
 
   def own_turn(%Prima.Actor{}, _user_id, _lineage), do: {:error, :by_reagent}
+
+  @doc """
+  Whether the turn `turn_id` still stands at `fence` under its standing
+  (`opts`: `grant:` — `:stored` for the turn's own stamp — and `verify:`,
+  `Arca.ExecutionStanding`): the turn is `running` at that fence in the
+  actor's athanor, carries the grant's generation, and the check accepts
+  it, asked in one locking transaction. The gate admits a turn's in-chain
+  call on this (`Sanctum.Dispatch`). `false` for a turn that is not so,
+  or has no stamp; the check's own refusal, `{:error, :missing_grant}`
+  without both inputs, `{:error, :not_standing}` for a grant of another
+  athanor, and `{:error, :database_error}` when the store cannot answer.
+  """
+  @spec standing?(Prima.Actor.t(), String.t(), integer(), keyword()) ::
+          boolean() | {:error, atom()}
+  def standing?(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, fence, opts)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
+             is_integer(fence) and is_list(opts) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.standing?", fn ->
+      stored = fn ->
+        from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
+        |> Arca.Repo.one()
+        |> case do
+          %Turn{} = turn -> stamp(turn)
+          nil -> nil
+        end
+      end
+
+      case Arca.ExecutionStanding.inputs(opts, stored) do
+        {:ok, nil, _verify} ->
+          false
+
+        {:ok, %Prima.ExecutionGrant{athanor_id: ^athanor_id} = grant, verify} ->
+          fn ->
+            Arca.ExecutionStanding.verify!(grant, verify)
+
+            Arca.Repo.exists?(
+              from(t in Turn,
+                where: t.athanor_id == ^athanor_id and t.id == ^turn_id and t.fence == ^fence,
+                where: t.status == "running" and t.athanor_generation == ^grant.generation
+              )
+            )
+          end
+          |> Arca.Repo.locking_transaction()
+          |> case do
+            {:ok, standing?} -> standing?
+            {:error, reason} -> {:error, reason}
+          end
+
+        {:ok, %Prima.ExecutionGrant{}, _verify} ->
+          {:error, :not_standing}
+
+        {:error, :missing_grant} = refused ->
+          refused
+      end
+    end)
+  end
+
+  def standing?(%Prima.Actor{}, _turn_id, _fence, _opts), do: {:error, :no_athanor}
 
   @doc """
   Every thread holding an open root turn in `instance`'s file, across
@@ -6018,12 +5796,6 @@ defmodule Arca.TurnStorage do
 
     _turn = join_threads!(athanor_id, turn, threads)
 
-    event!(actor, turn, "step.closed", step.id, %{
-      "outcome" => outcome,
-      "execution_id" => Map.get(attrs, :execution_id),
-      "result_message_id" => result && result.id
-    })
-
     %{step: step!(athanor_id, step.id), result: result}
   end
 
@@ -6156,98 +5928,6 @@ defmodule Arca.TurnStorage do
     })
   end
 
-  # arca:db-raise-ok inside the caller's transaction
-  defp event!(_actor, %Turn{root_execution_id: nil}, _type, _step_id, _data), do: :ok
-
-  defp event!(
-         %Prima.Actor{athanor_id: athanor_id} = actor,
-         %Turn{} = turn,
-         type,
-         step_id,
-         data
-       ) do
-    Arca.ExecutionEvents.append!(
-      Prima.Actor.in_athanor(actor.instance, athanor_id),
-      turn.root_execution_id,
-      type,
-      turn_id: turn.id,
-      step_id: step_id,
-      data: reject_nil(data)
-    )
-
-    :ok
-  end
-
-  # The turn's root execution row, locked once the turn's own row is and
-  # before any step or attempt row: every execution write takes the
-  # execution row before any attempt row (`Arca.Execution.record_end/6`,
-  # `Arca.Execution.mark_failed_if_running/3`,
-  # `Arca.ExecutionAttempts.takeover!/3`), and an admission that locks the
-  # root takes it before the step it binds, so a turn's transition and a
-  # lapse, an end or an admission on its root never wait on each other in
-  # opposite order. A turn with no root yet locks nothing.
-  # arca:db-raise-ok inside the caller's transaction
-  defp lock_root!(_athanor_id, %Turn{root_execution_id: nil}), do: :ok
-
-  defp lock_root!(athanor_id, %Turn{root_execution_id: execution_id}) do
-    from(e in Arca.Schemas.Execution,
-      where: e.athanor_id == ^athanor_id and e.id == ^execution_id,
-      select: e.id
-    )
-    |> Arca.Repo.all()
-
-    :ok
-  end
-
-  # Move the root execution between statuses, fenced on the turn's own
-  # attempt being the pointer. `error:` sets the message on a terminal move.
-  # arca:db-raise-ok inside the caller's transaction
-  defp execution_status!(athanor_id, execution_id, from, to, opts \\ [])
-
-  defp execution_status!(_athanor_id, nil, _from, _to, _opts), do: :ok
-
-  # A write states the move its operation makes, which stays within
-  # `Prima.ExecutionState`'s table: a move outside it is this module's
-  # mistake and raises, rolling the caller's transaction back.
-  defp execution_status!(athanor_id, execution_id, from, to, opts) do
-    from = List.wrap(from)
-
-    unless Enum.all?(from, &Prima.ExecutionState.transition?(:execution, &1, to)),
-      do: raise(ArgumentError, "no execution status write moves #{Enum.join(from, "|")} to #{to}")
-
-    row =
-      from(e in Arca.Schemas.Execution,
-        where: e.id == ^execution_id and e.athanor_id == ^athanor_id,
-        where: e.status in ^from
-      )
-
-    sets =
-      if to in Prima.ExecutionState.terminal_statuses(),
-        do: terminal_sets(row, to, Keyword.get(opts, :error)),
-        else: [status: to]
-
-    {count, _} = Arca.Repo.update_all(row, set: sets)
-
-    if count != 1, do: Arca.Repo.rollback({:execution_not_in, from})
-    :ok
-  end
-
-  # A turn's root ends as every run does (`Arca.Execution.record_end/6`):
-  # its duration is its admission to its end. A row the move does not find
-  # writes nothing, and the caller rolls back on the count.
-  # arca:db-raise-ok inside the caller's transaction
-  defp terminal_sets(row, to, error) do
-    now = DateTime.utc_now()
-    started_at = Arca.Repo.one(from(e in row, select: e.started_at))
-
-    [
-      status: to,
-      completed_at: now,
-      duration_ms: started_at && DateTime.diff(now, started_at, :millisecond),
-      error_message: error
-    ]
-  end
-
   # The highest seq a turn may read when it starts: its own initiating
   # message, and every unattached row or row of a settled turn.
   # arca:db-raise-ok inside the caller's transaction
@@ -6338,7 +6018,7 @@ defmodule Arca.TurnStorage do
     |> Arca.Repo.all()
   end
 
-  defp steers_of(query, %Turn{status: "paused", paused_reason: "uncertain"} = turn),
+  defp steers_of(query, %Turn{status: "paused"} = turn),
     do: from(m in query, where: m.seq > ^(turn.window_upto_seq || 0))
 
   defp steers_of(query, %Turn{message_id: opening}) when is_binary(opening),
@@ -6375,44 +6055,36 @@ defmodule Arca.TurnStorage do
       Arca.Repo.rollback(:thread_not_found)
   end
 
-  # The root's grant a turn write runs under, asked in the caller's
-  # locking transaction once the turn row is taken and read again (and the
-  # root execution's row, where the transition takes it through
-  # `lock_root!/2`), before any step or attempt row is locked:
-  # `attrs[:grant]` (`:stored` for
-  # the stamp the turn's root attempt carries) checked by `attrs[:verify]`.
-  # A write that must stand (`:required`) is refused without both inputs;
-  # any other write names them only when the turn has a root attempt,
-  # which `stamp!/3` enforces. Nil when the turn has no root attempt to
-  # read a stamp from.
+  # The turn's standing a write runs under (the moduledoc's "The turn's
+  # standing"), asked in the caller's locking transaction once the turn
+  # row is taken at its fence and read again, before any step row is
+  # locked: `attrs[:grant]` (`:stored` for the turn's own stamp, or a
+  # grant that must be it) checked by `attrs[:verify]`. A write that must
+  # stand (`:required`) is refused without both inputs; one that retires
+  # the turn (`:if_stamped`) needs them only once the turn carries a
+  # stamp. A start, whose turn has none yet, names the grant it is
+  # admitted under, which must be its athanor's. Answers the grant the
+  # check passed, nil when there was none to ask.
   # arca:db-raise-ok inside the caller's transaction
-  defp standing!(
-         %Prima.Actor{athanor_id: athanor_id} = actor,
-         %Turn{attempt: attempt},
-         attrs,
-         need
-       ) do
-    stored = fn ->
-      if is_binary(attempt),
-        do:
-          Arca.ExecutionStanding.stored(
-            Prima.Actor.in_athanor(actor.instance, athanor_id),
-            attempt
-          )
-    end
+  defp standing!(%Prima.Actor{athanor_id: athanor_id}, %Turn{} = turn, attrs, need) do
+    stamp = stamp(turn)
 
-    case Arca.ExecutionStanding.inputs(attrs, stored) do
-      {:ok, %Prima.ExecutionGrant{athanor_id: ^athanor_id} = grant, verify} ->
+    case Arca.ExecutionStanding.inputs(attrs, fn -> stamp end) do
+      {:ok, %Prima.ExecutionGrant{athanor_id: ^athanor_id} = grant, verify}
+      when is_nil(stamp) or grant == stamp ->
         Arca.ExecutionStanding.verify!(grant, verify)
         grant
-
-      {:ok, nil, _verify} ->
-        nil
 
       {:ok, %Prima.ExecutionGrant{}, _verify} ->
         Arca.Repo.rollback(:not_standing)
 
-      {:error, :missing_grant} when need == :required ->
+      {:ok, nil, _verify} when need == :required ->
+        Arca.Repo.rollback(:missing_grant)
+
+      {:ok, nil, _verify} ->
+        nil
+
+      {:error, :missing_grant} when need == :required or not is_nil(stamp) ->
         Arca.Repo.rollback(:missing_grant)
 
       {:error, :missing_grant} ->
@@ -6423,30 +6095,18 @@ defmodule Arca.TurnStorage do
   # A completion reports success, so it must stand; a failure, a cancel
   # and an uncertain end retire work.
   defp required_for("completed"), do: :required
-  defp required_for(_retiring), do: :if_rooted
+  defp required_for(_retiring), do: :if_stamped
 
-  # The grant the turn's root attempt is written under: the one checked
-  # first, which must be the stamp that attempt carries. A root write that
-  # named no grant is `:missing_grant`.
-  # arca:db-raise-ok inside the caller's transaction
-  defp stamp!(_actor, %Turn{}, nil), do: Arca.Repo.rollback(:missing_grant)
+  # The stamp a started turn carries: its athanor at the generation it was
+  # admitted at. Nil for a turn only accepted.
+  defp stamp(%Turn{athanor_generation: nil}), do: nil
 
-  defp stamp!(
-         %Prima.Actor{athanor_id: athanor_id} = actor,
-         %Turn{attempt: attempt},
-         %Prima.ExecutionGrant{} = grant
-       )
-       when is_binary(attempt) do
-    stored =
-      Arca.ExecutionStanding.stored(Prima.Actor.in_athanor(actor.instance, athanor_id), attempt)
-
-    if stored == grant,
-      do: grant,
-      else: Arca.Repo.rollback(:not_standing)
+  defp stamp(%Turn{athanor_id: athanor_id, athanor_generation: generation}) do
+    case Prima.ExecutionGrant.new(athanor_id, generation) do
+      {:ok, grant} -> grant
+      {:error, :invalid_grant} -> nil
+    end
   end
-
-  defp stamp!(_actor, %Turn{}, %Prima.ExecutionGrant{}),
-    do: Arca.Repo.rollback(:missing_grant)
 
   # The first write of a runner-owned transaction: the turn row, updated on
   # the fence the runner holds, which takes the row's lock for the rest of
@@ -6655,140 +6315,6 @@ defmodule Arca.TurnStorage do
 
   defp spend_recovery!(%Turn{}), do: Arca.Repo.rollback(:illegal_transition)
 
-  # The root a starting turn binds, read from its rows under the turn's
-  # lock: a running `turn` execution of this turn, its current attempt
-  # running, its open reservation and its profile. A value the caller
-  # names must be the row's. A rootless turn binds no attempt and no
-  # budget.
-  # arca:db-raise-ok inside the caller's transaction
-  defp root_of!(athanor_id, %Turn{id: turn_id}, attrs) do
-    named = fn key -> Map.get(attrs, key) end
-
-    case named.(:root_execution_id) do
-      nil ->
-        if named.(:attempt) || named.(:budget_id), do: Arca.Repo.rollback(:illegal_transition)
-        %{execution_id: nil, attempt: nil, budget_id: nil, profile_id: named.(:profile_id)}
-
-      execution_id when is_binary(execution_id) ->
-        execution =
-          from(e in Arca.Schemas.Execution,
-            where: e.athanor_id == ^athanor_id and e.id == ^execution_id
-          )
-          |> Arca.Repo.one()
-
-        case execution do
-          %Arca.Schemas.Execution{
-            kind: "turn",
-            turn_id: ^turn_id,
-            status: "running",
-            current_attempt: attempt
-          }
-          when is_binary(attempt) ->
-            running_attempt!(athanor_id, attempt)
-            budget_id = open_reservation(athanor_id, execution_id)
-            profile_id = execution.profile_id || named.(:profile_id)
-
-            unless named?(named.(:attempt), attempt) and named?(named.(:budget_id), budget_id) and
-                     named?(named.(:profile_id), profile_id),
-                   do: Arca.Repo.rollback(:illegal_transition)
-
-            %{
-              execution_id: execution_id,
-              attempt: attempt,
-              budget_id: budget_id,
-              profile_id: profile_id
-            }
-
-          _ ->
-            Arca.Repo.rollback(:illegal_transition)
-        end
-
-      _ ->
-        Arca.Repo.rollback(:illegal_transition)
-    end
-  end
-
-  defp named?(nil, _stored), do: true
-  defp named?(value, stored), do: value == stored
-
-  # arca:db-raise-ok inside the caller's transaction
-  defp running_attempt!(athanor_id, attempt) do
-    from(a in Arca.Schemas.ExecutionAttempt,
-      where: a.athanor_id == ^athanor_id and a.attempt == ^attempt and a.state == "running"
-    )
-    |> Arca.Repo.one() || Arca.Repo.rollback(:illegal_transition)
-  end
-
-  # arca:db-raise-ok inside the caller's transaction
-  defp open_reservation(athanor_id, execution_id) do
-    Arca.Repo.one(
-      from(r in Arca.Schemas.BudgetReservation,
-        where: r.athanor_id == ^athanor_id and r.root_execution_id == ^execution_id,
-        where: is_nil(r.released_at),
-        select: r.id
-      )
-    )
-  end
-
-  # The step a pause names: a launch pause names a `launch` step of the
-  # turn, and no other pause names one.
-  # arca:db-raise-ok inside the caller's transaction
-  defp launch_step!(athanor_id, %Turn{id: turn_id}, "launch", step_id) when is_binary(step_id) do
-    case step!(athanor_id, step_id) do
-      %TurnStep{turn_id: ^turn_id, kind: "launch"} -> step_id
-      %TurnStep{} -> Arca.Repo.rollback(:illegal_transition)
-    end
-  end
-
-  defp launch_step!(_athanor_id, %Turn{}, reason, nil) when reason != "launch" do
-    if reason in Prima.TurnState.pause_reasons(),
-      do: nil,
-      else: Arca.Repo.rollback(:illegal_transition)
-  end
-
-  defp launch_step!(_athanor_id, %Turn{}, _reason, _step_id),
-    do: Arca.Repo.rollback(:illegal_transition)
-
-  # A launch lets its turn's root go: not while another step whose run is a
-  # child of that root is dispatched, and its own step is dispatched in the
-  # pause's write.
-  # arca:db-raise-ok inside the caller's transaction
-  defp launch_dispatched!(athanor_id, %Turn{id: turn_id}, step_id) do
-    running =
-      from(s in TurnStep,
-        where: s.athanor_id == ^athanor_id and s.turn_id == ^turn_id and s.id != ^step_id,
-        where: s.dispatch_state == "dispatched" and not is_nil(s.child_execution_id)
-      )
-
-    if Arca.Repo.exists?(running), do: Arca.Repo.rollback(:child_running)
-
-    {count, _} =
-      from(s in TurnStep,
-        where: s.athanor_id == ^athanor_id and s.id == ^step_id,
-        where: s.dispatch_state == "proposed" and is_nil(s.cancel_requested_at)
-      )
-      |> Arca.Repo.update_all(set: [dispatch_state: "dispatched", started_at: DateTime.utc_now()])
-
-    if count != 1, do: Arca.Repo.rollback(:not_proposed)
-    :ok
-  end
-
-  # A running turn's root attempt leaves `running` with it; an attempt
-  # that is not the running owner refuses the pause. A rootless turn has
-  # no attempt to pause.
-  # arca:db-raise-ok inside the caller's transaction
-  defp pause_owner!(_actor, %Turn{attempt: nil}), do: :ok
-
-  defp pause_owner!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{attempt: attempt}) do
-    paused =
-      Arca.ExecutionAttempts.pause!(Prima.Actor.in_athanor(actor.instance, athanor_id), attempt)
-
-    if paused == 0,
-      do: Arca.Repo.rollback(:attempt_not_owner)
-
-    :ok
-  end
-
   # The `crew_reply` of a turn with a reply address, recorded in the
   # transaction that ends it, answering its requests (`requests_of/2`).
   # arca:db-raise-ok inside the caller's transaction
@@ -6991,8 +6517,4 @@ defmodule Arca.TurnStorage do
   defp encode(nil), do: nil
   defp encode(value) when is_binary(value), do: value
   defp encode(value), do: Jason.encode!(value)
-
-  defp reject_nil(map) when is_map(map) do
-    map |> Enum.reject(fn {_k, v} -> is_nil(v) end) |> Map.new()
-  end
 end

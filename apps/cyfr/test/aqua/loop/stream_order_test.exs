@@ -4,7 +4,7 @@
 defmodule Aqua.Loop.StreamOrderTest do
   @moduledoc """
   A chat step's stream reaches the thread whole, in order and masked. Every
-  `text.delta` the brain emits during its `Opus.run_child/5`
+  `text.delta` the brain emits during its `Opus.run_root/5`
   is forwarded to the thread in sequence order, once, before the loop
   lands the step's row — the forwarder is closed only after the call
   returns, so a delta published after that is never forwarded. A
@@ -13,9 +13,9 @@ defmodule Aqua.Loop.StreamOrderTest do
   unmasked. Text held back when the stream ends without a `stop` still
   reaches the thread, before the step's row.
 
-  The loop runs against the real root and a scripted worker service whose
-  runner pushes the brain's events through its attempt, which masks them
-  with the key it unsealed.
+  The loop runs against a scripted worker service whose runner pushes the
+  brain's events through its attempt, which masks them with the key it
+  unsealed.
   """
 
   use ExUnit.Case, async: false
@@ -27,7 +27,6 @@ defmodule Aqua.Loop.StreamOrderTest do
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.{Bootstrap}
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
   @deltas 50
@@ -56,11 +55,13 @@ defmodule Aqua.Loop.StreamOrderTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     ctx = Sanctum.TestContext.local(:prism)
+    # A turn's model call is a root of its own, admitted only in a filled
+    # athanor.
+    _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _} = Bootstrap.run(ctx)
     # The brain unseals its key when its runner attaches.
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])

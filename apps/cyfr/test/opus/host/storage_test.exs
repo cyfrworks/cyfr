@@ -65,7 +65,7 @@ defmodule Opus.Host.StorageTest do
   athanor, and a field denial is audited under it.
 
   A storage write is accepted only while the attempt holds its row, decided
-  with the record of its intent: a cancel or takeover that commits first
+  with the record of its intent: a cancel that commits first
   refuses it, `ended`, and leaves no bytes and no intent. One that commits
   while the store call is in flight never waits for the store: it settles
   the intent uncertain with its own row, and the call is answered nothing
@@ -186,7 +186,7 @@ defmodule Opus.Host.StorageTest do
       assert %{"ok" => %{"written" => true}} = storage(fixture, write("data/a.txt", "still held"))
     end
 
-    test "after a cancel or a takeover a write is ended and leaves no bytes" do
+    test "after a cancel a write is ended and leaves no bytes" do
       cancelled = attached(["data/"])
 
       assert %{"ok" => %{"written" => true}} =
@@ -203,22 +203,7 @@ defmodule Opus.Host.StorageTest do
         assert %{"v" => 4, "error" => "ended"} == storage(cancelled, args)
       end
 
-      taken = attached(["data/"])
-
-      {:ok, _successor} =
-        Arca.ExecutionAttempts.takeover(
-          Prima.Actor.in_athanor(instance(), taken.athanor_id),
-          taken.execution_id,
-          boot_id: Arca.Test.SuiteBoot.activation(),
-          lease_until: Arca.ExecutionAttempts.lease_until(instance()),
-          grant: :stored,
-          verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
-        )
-
-      assert %{"v" => 4, "error" => "ended"} == storage(taken, write("data/stale.txt", "late"))
-
       refute Arca.exists?(Sanctum.Context.actor(cancelled.ctx), ["data", "after.txt"])
-      refute Arca.exists?(Sanctum.Context.actor(cancelled.ctx), ["data", "stale.txt"])
 
       assert {:ok, "kept"} =
                Arca.get(Sanctum.Context.actor(cancelled.ctx), ["data", "before.txt"])
@@ -282,30 +267,6 @@ defmodule Opus.Host.StorageTest do
       # next write is ended.
       assert %{"v" => 4, "error" => "ended"} == storage(fixture, write("data/next.txt", "late"))
       refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), ["data", "next.txt"])
-    end
-
-    test "a takeover while a write is in flight leaves it uncertain under the stale fence" do
-      fixture = attached(["data/"])
-      gated_adapter()
-      Process.register(self(), :host_storage_put_gate)
-
-      writer = Task.async(fn -> storage(fixture, write("data/stale.txt", "stale")) end)
-      assert_receive {:gated, :host_storage_put_gate, putter}, 5_000
-
-      {:ok, %{attempt: %{fence: 2}}} =
-        Arca.ExecutionAttempts.takeover(
-          Prima.Actor.in_athanor(instance(), fixture.athanor_id),
-          fixture.execution_id,
-          boot_id: Arca.Test.SuiteBoot.activation(),
-          lease_until: Arca.ExecutionAttempts.lease_until(instance()),
-          grant: :stored,
-          verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
-        )
-
-      send(putter, {:release, :host_storage_put_gate})
-
-      assert :unanswered == Task.await(writer)
-      assert [%{state: "uncertain", reason: "taken_over", fence: 1}] = intents(fixture)
     end
 
     @tag :capture_log

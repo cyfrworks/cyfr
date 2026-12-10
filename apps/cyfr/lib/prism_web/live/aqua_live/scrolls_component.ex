@@ -7,7 +7,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   (`PrismWeb.AquaLive.AgentsComponent.group/1`), whose switch and entries,
   the `aqua.skill_*` keys, are the roster's to write.
 
-  It is a view of the athanor's `aqua/scrolls/` (`Compendium.Packs`): one
+  It is a view of the athanor's `aqua/scrolls/` (`Aqua.Files.Packs`): one
   card for each pack, `cyfr`, the packs brought in and the person's own.
   Its buttons make the writes Files makes there and nothing of their own:
   a new pack is the write of its first scroll, a scroll is written with
@@ -47,7 +47,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
      |> allow_upload(:pack,
        accept: :any,
        max_entries: 1,
-       max_file_size: Compendium.pack_archive_bound()
+       max_file_size: Aqua.pack_archive_bound()
      )}
   end
 
@@ -89,7 +89,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   def handle_event("scroll_open", %{"pack" => pack, "folder" => folder}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case Compendium.scroll_view(socket.assigns.context, pack, folder) do
+      case Aqua.scroll_view(socket.assigns.context, pack, folder) do
         {:ok, scroll} ->
           {:noreply, socket |> assign(:scroll_open, scroll) |> assign(:editor, nil)}
 
@@ -107,7 +107,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       on? = on == "true"
 
-      case Compendium.switch_pack(socket.assigns.context, pack, on?) do
+      case Aqua.switch_pack(socket.assigns.context, pack, on?) do
         :ok ->
           send(self(), {:refresh, :skills})
           {:noreply, load_packs(socket)}
@@ -184,7 +184,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   def handle_event("scroll_delete", %{"pack" => pack, "folder" => folder}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      path = Enum.join(Compendium.pack_dir(pack) ++ ["skills", folder], "/")
+      path = Enum.join(Aqua.pack_dir(pack) ++ ["skills", folder], "/")
 
       case call_tool(socket.assigns.context, "file/delete", %{"path" => path}) do
         {:ok, _} ->
@@ -206,7 +206,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   # A pack goes as Files deletes its folder; `cyfr` ships and refuses.
   def handle_event("pack_remove", %{"pack" => pack}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      path = Enum.join(Compendium.pack_dir(pack), "/")
+      path = Enum.join(Aqua.pack_dir(pack), "/")
 
       case call_tool(socket.assigns.context, "file/delete", %{"path" => path}) do
         {:ok, _} ->
@@ -228,9 +228,9 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   def handle_event("scroll_copy", %{"name" => name}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      mine = Compendium.first_pack()
+      mine = Aqua.first_pack()
 
-      case Compendium.copy_scroll(socket.assigns.context, name, mine) do
+      case Aqua.copy_scroll(socket.assigns.context, name, mine) do
         :ok ->
           send(self(), {:refresh, :skills})
 
@@ -292,7 +292,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         "against" => sheet.against
       }
 
-      case Compendium.bring_in_pack(socket.assigns.context, bring.bytes, bring.filename, params) do
+      case Aqua.bring_in_pack(socket.assigns.context, bring.bytes, bring.filename, params) do
         {:ok, name} ->
           send(self(), {:refresh, :skills})
 
@@ -324,7 +324,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
 
   defp load_packs(socket) do
     packs =
-      case Compendium.packs(socket.assigns.context) do
+      case Aqua.packs(socket.assigns.context) do
         {:ok, packs} -> packs
         {:error, _} -> []
       end
@@ -333,7 +333,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   end
 
   defp sheet(socket, filename, bytes, opts) do
-    case Compendium.pack_sheet(socket.assigns.context, bytes, filename, opts) do
+    case Aqua.pack_sheet(socket.assigns.context, bytes, filename, opts) do
       {:ok, sheet} ->
         assign(socket, :bring, %{filename: filename, bytes: bytes, sheet: sheet})
 
@@ -517,7 +517,6 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       <PrismWeb.AquaLive.AgentsComponent.group
         group={@group}
         tools={@tools}
-        left_out={assigns[:left_out] || %{actions: [], hands: %{}}}
         target={@target}
         details_id="aqua-scrolls"
         sentence={Prima.Glossary.sentence(:scroll)}
@@ -846,7 +845,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                     id={"aqua-scroll-too-large-" <> pack.name <> "-" <> scroll.folder}
                     class="text-[11px] text-amber-400"
                   >
-                    Aqua does not use this scroll: a scroll, its files' names with it, holds at most {Compendium.skill_bound().bytes} bytes and its description at most {Compendium.skill_bound().description} characters.
+                    Aqua does not use this scroll: a scroll, its files' names with it, holds at most {Aqua.skill_bound().bytes} bytes and its description at most {Aqua.skill_bound().description} characters.
                   </p>
                 </li>
               </ul>

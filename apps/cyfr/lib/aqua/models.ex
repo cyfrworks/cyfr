@@ -48,19 +48,8 @@ defmodule Aqua.Models do
     * `:needs_grant` — the person's grant of the brain is all it asks, as
       Aqua's setup reads it (`t:provider/0`): a brain that needs nothing
       else;
-    * `:consent_stale` — Aqua only: the crew's grant does not cover the
-      tools and hands Aqua names as they stand, changed since it was
-      granted. Aqua runs once the person grants it again;
-    * `:consent_absent` — Aqua only: the crew's grant was never given,
-      or the last of it a removal took; Aqua runs once the person grants
-      it;
-    * `:consent_revoked` — Aqua only: no grant of the crew's stands and
-      the last of it was revoked by its person, as the record of who
-      revoked it says (`Opus.ungranted/2`); Aqua runs once the person
-      grants it again;
-    * `:consent_damaged`, `:consent_unavailable` — the brain's own grant,
-      or for Aqua the crew's, is damaged, or the store could not answer
-      it, or for Aqua why its grant is absent;
+    * `:consent_damaged`, `:consent_unavailable` — the brain's own grant
+      is damaged, or the store could not answer it;
     * `:missing` — the brain is none of `brains/0`, or no release of it
       is installed, or its setup plan answers that the registry holds no
       such entry;
@@ -84,9 +73,6 @@ defmodule Aqua.Models do
           {:ready
            | :needs_key
            | :needs_grant
-           | :consent_stale
-           | :consent_absent
-           | :consent_revoked
            | :consent_damaged
            | :consent_unavailable
            | :missing
@@ -105,9 +91,6 @@ defmodule Aqua.Models do
   @listing_concurrency 5
   @listing_timeout_ms 30_000
   @capabilities_ttl_ms :timer.hours(24)
-  # The crew's one grant, which every member's turn runs under and which
-  # names no brain (`Compendium.AgentSource`).
-  @grant Prima.AgentRef.soul_ref()
 
   @doc """
   The capabilities of `model` on `resolved_ref`: the brain's
@@ -684,35 +667,28 @@ defmodule Aqua.Models do
   `"brain_ref"` and `"program"`), its brain: the installed release its
   brain reference resolves to (`release/2`) and whether it is connected —
   `%{name => t:status/0}`: `{:ready | :needs_key | :needs_grant |
-  :consent_stale | :consent_damaged | :consent_unavailable,
-  resolved_ref}`, or `{:missing | :model_unavailable,
-  brain_ref}` — or, for a brain that is a program, how its row stands
+  :consent_damaged | :consent_unavailable, resolved_ref}`, or
+  `{:missing | :model_unavailable, brain_ref}` — or, for a brain that is
+  a program, how its row stands
   (`t:status/0`). An agent that names no brain has no entry; one that
   names a reagent none of `brains/0` is `:missing`, since nothing else is
   a brain. An agent
   whose map carries its model, as the roster's projection does, and
   names none on a brain whose key is connected reads `:needs_model`,
   never ready: a brain has no default model, so a turn on it would ask
-  none. A map that carries no model asks how the brain alone stands. A crew
-  member holds no consent of its own: it is ready when its brain is
-  connected, since every turn's model call runs under the brain's own
-  grant, its key, network and limits (`Aqua.Loop`), so making a member
-  on a connected brain, or choosing it as Aqua's, asks nothing.
+  none. A map that carries no model asks how the brain alone stands. An
+  agent, Aqua or a crew member, holds no consent of its own: it is ready
+  when its brain is connected, since every turn's model call runs under
+  the brain's own grant, its key, network and limits (`Aqua.Loop`), so
+  making a member on a connected brain, or choosing it as Aqua's, asks
+  nothing.
 
   A brain is connected on a bound need of either kind: a key the
   brain's requests carry, or a program row whose folder it runs its
   program in (`Sanctum.Mount`), as the setup plan reads it. The brain's
   own grant that is damaged, or that the store could not answer, is
   `:consent_damaged` or `:consent_unavailable`, never a key to connect
-  over a consent that exists. The crew's grant names no brain: it is
-  read once, for Aqua alone, as a turn loads it, and where it does not
-  load Aqua reads why (`Aqua.ConsentStatus.classify_refusal/1`: a stale
-  grant is `:consent_stale`, a grant to give again, one never given or
-  taken by a removal `:consent_absent`, a grant to give, one its person
-  revoked `:consent_revoked`, a grant to give again, as the loop reads
-  it (`Opus.ungranted/2`), and damage or an outage as
-  above), on a program brain as on a reagent, which is said once, on
-  Aqua, and never on a member. A brain whose release could not be read
+  over a consent that exists. A brain whose release could not be read
   is not one that is missing, and a setup plan refused for any reason
   but the entry's absence (`{:not_found, _}`) is not an absence: each is
   `:model_unavailable`, never a model to install.
@@ -726,30 +702,15 @@ defmodule Aqua.Models do
   def model_status(nil, _agents), do: %{}
 
   def model_status(%Context{} = ctx, agents) when is_list(agents) do
-    statuses =
-      for %{"name" => name} = agent <- agents,
-          is_binary(name),
-          brain <- List.wrap(brain_of(agent)),
-          into: %{} do
-        case brain do
-          {:program, id} ->
-            {name, soul_brain(name, program_status(ctx, id))}
-
-          {:reagent, ref} ->
-            {name, soul_brain(name, modelled(agent, reagent_status(ctx, ref)))}
-        end
+    for %{"name" => name} = agent <- agents,
+        is_binary(name),
+        brain <- List.wrap(brain_of(agent)),
+        into: %{} do
+      case brain do
+        {:program, id} -> {name, program_status(ctx, id)}
+        {:reagent, ref} -> {name, modelled(agent, reagent_status(ctx, ref))}
       end
-
-    # The crew's one grant, loaded once, and only after Aqua's brain has
-    # read ready, as a turn reaches the grant after its brain.
-    grant =
-      if Enum.any?(statuses, &match?({_name, {:soul_ready, _}}, &1)),
-        do: Opus.authority_for(ctx, :default, @grant)
-
-    Map.new(statuses, fn
-      {name, {:soul_ready, brain}} -> {name, granted(ctx, grant, brain)}
-      settled -> settled
-    end)
+    end
   end
 
   # A connected brain the agent names no model on is not ready.
@@ -758,48 +719,8 @@ defmodule Aqua.Models do
 
   defp modelled(_agent, status), do: status
 
-  # Aqua on a brain that reads ready: the crew's grant is Aqua's, whatever
-  # brain its member runs on, so it is read too. A crew member's brain
-  # reads on its own setup alone.
-  defp soul_brain(name, {:ready, brain}) do
-    if Prima.AgentRef.soul?(name), do: {:soul_ready, brain}, else: {:ready, brain}
-  end
-
-  defp soul_brain(_name, status), do: status
-
-  # No brain is an edge of the grant: Aqua is ready when the grant loads,
-  # and otherwise reads the grant's own state (`soul_grant/2`).
-  defp granted(_ctx, {:ok, _authority}, brain), do: {:ready, brain}
-  defp granted(ctx, {:error, reason}, brain), do: soul_grant(ctx, reason, brain)
-
-  # Why the crew's grant did not load, as Aqua reads it whatever brain its
-  # member runs on, through `Aqua.ConsentStatus.classify_refusal/1`: stale,
-  # absent, damaged, or unread. An absent grant its person revoked reads
-  # so, from the record of who revoked it, as a turn refused for it reads
-  # it (`Opus.ungranted/2`, `Aqua.Loop`); one never given or taken by a
-  # removal is absent, and one whose record could not be read is one the
-  # store could not answer. A context that
-  # names no athanor (`:forbidden`) cannot read the grant at all, so it
-  # reads as one the store could not answer, never as one to give.
-  defp soul_grant(ctx, reason, brain) do
-    case Aqua.ConsentStatus.classify_refusal(reason) do
-      {:ok, :stale} -> {:consent_stale, brain}
-      {:ok, :absent} -> absent(ctx, brain)
-      {:error, :corrupt} -> {:consent_damaged, brain}
-      {:error, _unread_or_forbidden} -> {:consent_unavailable, brain}
-    end
-  end
-
-  defp absent(ctx, brain) do
-    case Opus.ungranted(ctx, @grant) do
-      {:ok, :revoked} -> {:consent_revoked, brain}
-      {:ok, :no_grant} -> {:consent_absent, brain}
-      {:error, _unanswered} -> {:consent_unavailable, brain}
-    end
-  end
-
   # The brain an agent names: its program, by the row's name, or its
-  # reagent. A file names one at most (`Compendium.AquaAgent.check_brain/1`),
+  # reagent. A file names one at most (`Aqua.Files.Agent.check_brain/1`),
   # and a map that carries no program names its reagent.
   defp brain_of(%{"program" => name}) when is_binary(name) and name != "",
     do: {:program, name}

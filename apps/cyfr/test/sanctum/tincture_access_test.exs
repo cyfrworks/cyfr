@@ -26,8 +26,6 @@ defmodule Sanctum.TinctureAccessTest do
     @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
-    def agent_rows(_ctx), do: failed()
-    @impl true
     def shipped_nodes(_ctx, _rows), do: failed()
     @impl true
     def newer_shipped(_ctx, _row), do: failed()
@@ -53,8 +51,6 @@ defmodule Sanctum.TinctureAccessTest do
     def resolve_verified(_ctx, _entry), do: failed()
     @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
-    @impl true
-    def agent_rows(_ctx), do: failed()
     @impl true
     def shipped_nodes(_ctx, _rows), do: failed()
     @impl true

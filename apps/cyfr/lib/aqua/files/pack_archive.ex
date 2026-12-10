@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.PackArchive do
+defmodule Aqua.Files.PackArchive do
   @moduledoc """
   The archive a pack is brought in by, and the one Download hands out
-  (`Compendium.Packs`): a `.zip` or a `.tar.gz`.
+  (`Aqua.Files.Packs`): a `.zip` or a `.tar.gz`.
 
   `read/1` takes the archive's bytes and answers its regular files, each
   with its path and whether its executable bit is set. It bounds the
@@ -15,7 +15,7 @@ defmodule Compendium.PackArchive do
   a link of any kind, a device, a path that climbs out (`..`) or starts at
   the root, a duplicate destination and a file where a directory is (or
   the other way about) each refuse the whole archive, saying which. The
-  pack's own bounds and its path grammar are the pack's (`Compendium.Packs`).
+  pack's own bounds and its path grammar are the pack's (`Aqua.Files.Packs`).
 
   `tar_gz_stream/1` writes files as one `.tar.gz`, made as it is read, and
   `tar/1` the same entries as one plain tar, the same bytes for the same

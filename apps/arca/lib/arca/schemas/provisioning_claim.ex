@@ -26,6 +26,8 @@ defmodule Arca.Schemas.ProvisioningClaim do
     * `install_shipped` — `install_shipped/2`, one shipped version copied
       in.
     * `seed_sync` — `sync_seeds/0` at boot, healing a filled athanor.
+    * `aqua_seed` — Aqua's seed of an athanor at its first read, and its
+      boot re-sync (`Aqua.Files.Seed`).
 
   `outcome` is nil while the attempt holds the claim and settles to
   `ready` (the athanor is filled), `failed` (the attempt recorded a
@@ -41,7 +43,7 @@ defmodule Arca.Schemas.ProvisioningClaim do
 
   @type t :: %__MODULE__{}
 
-  @entry_kinds ~w(sign_in first_need provision install_shipped seed_sync)
+  @entry_kinds ~w(sign_in first_need provision install_shipped seed_sync aqua_seed)
   @outcomes ~w(ready failed released)
 
   schema "provisioning_claims" do

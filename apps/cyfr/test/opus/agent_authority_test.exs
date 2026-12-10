@@ -3,11 +3,10 @@
 
 defmodule Opus.AgentAuthorityTest do
   @moduledoc """
-  The crew's one grant, pinned as `agent:local.aqua`, names no brain: a
-  turn's model call runs under the brain's own grant, the brain's node
-  invoking itself under it as a child of the turn's root, so a call on one
-  brain carries that brain's key, destination and limits alone, and the
-  child answers its call. A crew member is no source of its own.
+  A turn's model call is a root of its own on the brain's own grant, the
+  profile the turn pinned for its brain, naming its turn, with no parent:
+  a call on one brain carries that brain's key, destination and limits
+  alone. A crew member is no source of its own.
   """
 
   use ExUnit.Case, async: false
@@ -17,8 +16,8 @@ defmodule Opus.AgentAuthorityTest do
   alias Opus.Admission
   alias Sanctum.Consent.{Bootstrap}
 
-  @soul "agent:local.aqua"
   @openai "r:local.openai"
+  @turn "turn_agent_authority"
   @openrouter "r:local.openrouter"
   @describe %{"function" => "model:chat/chat@1.0.0#describe", "args" => %{}}
 
@@ -53,27 +52,16 @@ defmodule Opus.AgentAuthorityTest do
     ctx = Sanctum.TestContext.local(:prism)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, ctx: ctx}
   end
 
-  test "a brain's model call runs under the brain's own grant, the key bound on its own " <>
-         "profile, as the brain invoking itself",
+  test "a brain's model call is a root on the brain's own grant, the key bound on its own " <>
+         "profile, naming its turn",
        %{ctx: ctx} do
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted and @openai in minted
-
-    # A child inherits the grant its parent's attempt stores: the parent is
-    # a real row.
-    child_opts = [
-      ctx: Sanctum.Context.enter_guest(ctx),
-      parent_execution_id: Cyfr.Test.AttemptFixtures.lineage!(ctx).parent_execution_id,
-      root_execution_id: "exec_root_#{System.unique_integer([:positive])}"
-    ]
-
-    # Aqua's grant names no brain: a step into one from it carries nothing.
-    {:ok, soul} = Admission.authority_for(ctx, :default, @soul)
-    refute Map.has_key?(soul.policy.nodes, @openai)
+    assert @openai in minted
 
     # Until the person binds a key the brain's grant holds none: its own
     # answers about itself, which need none, run under it with nothing
@@ -82,7 +70,7 @@ defmodule Opus.AgentAuthorityTest do
     assert unbound.source_ref == @openai
     assert unbound.resources.vault == nil
 
-    assert {:ok, %{output: _}} = Opus.run_child(unbound, @openai, nil, @describe, child_opts)
+    assert {{:ok, %{output: _}}, _id} = turn_call(ctx, unbound)
 
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -118,56 +106,39 @@ defmodule Opus.AgentAuthorityTest do
     assert Sanctum.Consent.Loader.pinned_intact?(ctx, authority)
     assert authority.resources.vault.entry_id == entry.id
 
-    # The call is the brain's node invoking itself: the child holds the
-    # brain's own grant whole, its key, its destination and its limits.
-    assert {:ok, %{authority: child, bound?: true}} =
-             Admission.step_invoke(authority, @openai, nil, ctx: Sanctum.Context.enter_guest(ctx))
-
-    assert child.chain == [@openai, @openai]
-    assert child.resources == authority.resources
-    assert Prima.Authority.limits(child) == Prima.Authority.limits(authority)
-
     # A root pin whose profile row is missing is not intact: the loader
     # fails closed rather than trusting a constructed authority.
     refute Sanctum.Consent.Loader.pinned_intact?(ctx, %{authority | profile_id: "prof_missing"})
 
-    assert {:ok, %{output: output}} =
-             Opus.run_child(authority, @openai, nil, @describe, child_opts)
-
+    # The call roots on the brain's pinned grant whole, its key among it,
+    # with no parent, and names its turn.
+    assert {{:ok, %{output: output}}, id} = turn_call(ctx, authority)
     assert %{"ok" => %{"provider" => "openai"}} = output
+
+    assert %{parent_execution_id: nil, turn_id: @turn, profile_id: profile_id, caller: caller} =
+             Arca.Repo.get!(Arca.Schemas.Execution, id)
+
+    assert {profile_id, caller} == {authority.profile_id, "agent:aqua"}
 
     {:ok, [openai]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @openai)
 
     :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), openai.id)
     refute Sanctum.Consent.Loader.pinned_intact?(ctx, authority)
 
-    assert {:error, {:setup_required, %{reason: "consent_moved"}}} =
-             Opus.run_child(authority, @openai, nil, @describe, child_opts)
+    # A revoked grant roots nothing, and nobody is asked.
+    assert {{:error, _refused}, refused_id} = turn_call(ctx, authority)
+    refute Arca.Repo.get(Arca.Schemas.Execution, refused_id)
 
-    # A crew member loads no authority of its own: it runs under the
-    # crew's, whose edge into the http hand carries the hand's egress.
+    # A crew member loads no authority of its own.
     assert {:error, _} = Admission.authority_for(ctx, :default, "agent:local.explorer")
-
-    {:ok, http_edge} =
-      Prima.Authority.Blob.lookup_edge(soul.policy, @soul, "r:local.http", "")
-
-    assert http_edge.egress.domains != []
   end
 
-  test "the soul's inspection names it by its versionless ref", %{ctx: ctx} do
-    {:ok, _} = Bootstrap.run(ctx)
-
-    assert {:ok, @soul, %{"entry_ref" => @soul}} = Admission.inspect_entry(ctx, @soul)
-  end
-
-  # The soul's grant names no brain, so a brain's damage meets the brain's
-  # own grant, never Aqua's.
+  # A brain's damage meets the brain's own grant.
   @tag :capture_log
   test "a model reagent whose stored manifest does not decode is its own grant's damage, " <>
-         "never Aqua's, and never a setup to make",
+         "never a setup to make",
        %{ctx: ctx} do
     {:ok, _} = Bootstrap.run(ctx)
-    assert {:ok, _} = Admission.authority_for(ctx, :default, @soul)
 
     {count, _} =
       Ecto.Query.from(c in Arca.Schemas.Entry,
@@ -176,8 +147,6 @@ defmodule Opus.AgentAuthorityTest do
       |> Arca.Repo.update_all(set: [manifest: "not json"])
 
     assert count > 0
-
-    assert {:ok, _} = Admission.authority_for(ctx, :default, @soul)
 
     assert {:error, {:corrupt, _damage}} = Admission.authority_for(ctx, :default, @openai)
   end
@@ -204,14 +173,6 @@ defmodule Opus.AgentAuthorityTest do
       assert Map.keys(authority.policy.nodes) == [brain]
       assert authority.resources.vault.entry_id == entry.id
       assert authority.resources.egress.domains == [host]
-
-      # The child a turn's call steps into holds that grant alone.
-      assert {:ok, %{authority: child, bound?: true}} =
-               Admission.step_invoke(authority, brain, nil, ctx: Sanctum.Context.enter_guest(ctx))
-
-      assert child.chain == [brain, brain]
-      assert child.resources.vault.entry_id == entry.id
-      assert child.resources.egress.domains == [host]
     end
 
     # A pinned profile names one brain's grant alone: openai's id never
@@ -221,6 +182,24 @@ defmodule Opus.AgentAuthorityTest do
 
     assert {:error, {:not_found, _id}} =
              Admission.authority_for(ctx, {:id, openai_grant.profile_id}, @openrouter)
+  end
+
+  # A turn's model call as Aqua makes it: a root on the brain's pinned
+  # grant, naming its turn, seeded with the turn's read threads. Answers
+  # the run's answer and its id.
+  defp turn_call(ctx, authority) do
+    id = Prima.UUID7.execution_id()
+
+    answer =
+      Opus.run_root(ctx, {:id, authority.profile_id}, @openai, @describe,
+        consent_id: authority.consent_id,
+        turn_id: @turn,
+        execution_id: id,
+        read_threads: [],
+        retention_class: "chat_step"
+      )
+
+    {answer, id}
   end
 
   defp bind_openai!(ctx, opts) do

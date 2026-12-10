@@ -60,7 +60,7 @@ defmodule Arca.WorkspaceStorageTest do
 
   defp state(actor, id), do: elem(Threads.get(actor, id), 1).workspace_state
 
-  # A running turn of `thread`, with its root.
+  # A running turn of `thread`, started under its athanor's standing.
   defp running!(actor, thread) do
     {:ok, %{turn: turn}} =
       TurnStorage.accept_message(actor, thread.id, %{
@@ -68,30 +68,10 @@ defmodule Arca.WorkspaceStorageTest do
         turn: %{agent: thread.agent || "aqua", requested_by: actor.user_id, origin: :interactive}
       })
 
-    budget_id = "bgt_#{System.unique_integer([:positive])}"
-
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        actor.instance,
-        %{
-          id: "exec_root_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: actor.user_id,
-          athanor_id: actor.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: budget_id, cap: 4},
-        grant: Arca.Test.Actor.grant(actor.athanor_id),
-        verify: &Arca.Test.Actor.admits/1
-      )
-
     {:ok, started} =
       TurnStorage.start(actor, turn.id, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        budget_id: budget_id,
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
         recovery_limit: 3,
         fence: turn.fence
       })
@@ -185,7 +165,7 @@ defmodule Arca.WorkspaceStorageTest do
            )
   end
 
-  test "the setting archives a thread an open turn has read all the same, and deleting it by hand waits on that turn's root grant",
+  test "the setting archives a thread an open turn has read all the same, and deleting it by hand waits on that turn's standing",
        %{actor: actor, daily: daily} do
     workspace = open!(actor, daily)
     reader = running!(actor, daily)
@@ -220,8 +200,8 @@ defmodule Arca.WorkspaceStorageTest do
     assert {:ok, %{archived_at: nil}} = Threads.get(actor, daily.id)
 
     # Forgetting it would stop the open turn that read it, and stopping a
-    # turn with a root ends its attempt under the root's grant: a deletion
-    # that names none is refused.
+    # started turn passes on its stamp: a deletion that names none is
+    # refused.
     assert {:error, :missing_grant} = Threads.delete(actor, workspace.id)
 
     # Once that turn has ended, a deletion by hand forgets the thread.

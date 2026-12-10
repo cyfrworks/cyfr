@@ -4,9 +4,8 @@
 defmodule Aqua.ConsentStatus do
   @moduledoc """
   Whether the consent this athanor signed still covers what the source
-  asks for — for the Aqua soul and its crew, which are agent sources, and
-  for the athanor's own reagents that declare dependencies or tools,
-  which a person may bring.
+  asks for — for the athanor's own reagents that declare dependencies or
+  tools, which a person may bring.
 
   The chain authority checks every in-chain call against the consent blob
   the athanor froze, not against the manifest on disk. A source whose ask
@@ -21,10 +20,9 @@ defmodule Aqua.ConsentStatus do
   names that gap so a page can say what is left out (`stale_refs/1`).
 
   The sources are the Compendium's facts
-  (`Compendium.agent_source_refs/1`, `Compendium.local_source_refs/1`),
-  what was consented is the authority a turn would pin
-  (`Opus.authority_for/3`), and what a grant leaves out is consent's own
-  comparison of the head with the ask as it stands
+  (`Compendium.local_source_refs/1`), what was consented is the authority
+  a run would pin (`Opus.authority_for/3`), and what a grant leaves out
+  is consent's own comparison of the head with the ask as it stands
   (`Sanctum.Consent.ShapeDiff`): what the ask names that the head does not
   grant, the same values a re-grant's sheet opens unticked. A source
   that cannot be read is a typed refusal, never a silent absence: a page
@@ -36,14 +34,14 @@ defmodule Aqua.ConsentStatus do
   alias Sanctum.Context
 
   @typedoc """
-  What stands between a source and the authority a turn pins.
+  What stands between a source and the authority a run pins.
 
     * `:current` — the consent covers what the source asks for.
     * `{:narrowed, gaps}` — the consent answers for the source as it
       stands but leaves out part of what it asks for (`t:gaps/0`).
     * `:stale` — the consent no longer answers for the source or its
       closure at all, which is what a source asking for something else
-      and installing a dependency do to it: a turn is refused
+      and installing a dependency do to it: a run is refused
       `consent_required` until its person consents again.
     * `:absent` — there is no one consent to judge: no source row, no
       default profile, a profile that needs consent or is revoked, more
@@ -136,7 +134,7 @@ defmodule Aqua.ConsentStatus do
     end
   end
 
-  # The authority a turn would pin and what its grant leaves out: a
+  # The authority a run would pin and what its grant leaves out: a
   # standing grant's head held against the ask as it stands; a stale
   # one's as its refusal carries it. The source's declared blocks are read
   # first, so a stored manifest that does not decode is damage, never a
@@ -180,7 +178,7 @@ defmodule Aqua.ConsentStatus do
     end
   end
 
-  # The grant a turn would pin stood a moment ago: a head or a row gone
+  # The grant a run would pin stood a moment ago: a head or a row gone
   # between the two reads is a store that moved under them.
   defp held_refusal(reason) do
     case classify_refusal(reason) do
@@ -218,10 +216,9 @@ defmodule Aqua.ConsentStatus do
 
   @doc """
   Every local reagent that declares dependencies or tools
-  (`Compendium.local_source_refs/1`), and every agent, whose
-  consent no longer answers, or leaves out part of what it asks for
-  (`t:row/0`), the reagents first: the one read a page makes of them,
-  which its banner and Aqua's switches both show.
+  (`Compendium.local_source_refs/1`) whose consent no longer answers, or
+  leaves out part of what it asks for (`t:row/0`): the one read a page
+  makes of them, which its banner shows.
 
   Installing a reagent widens the closure a consent was minted against,
   and it widens it for every source that names it. Recovery is per
@@ -229,16 +226,14 @@ defmodule Aqua.ConsentStatus do
   A source that cannot be read fails alone: the answer is then
   `{:error, refusal, rows}`, the first refusal met beside the rows of
   every source that could be read, so an outage is never read as
-  "nothing is stale" and what is known of the others, Aqua's own grant
-  among them, is kept. A list of the sources that cannot be read is
-  `{:error, refusal}`.
+  "nothing is stale" and what is known of the others is kept. A list of
+  the sources that cannot be read is `{:error, refusal}`.
   """
   @spec stale_refs(Context.t()) ::
           {:ok, [row()]} | {:error, refusal(), [row()]} | {:error, refusal()}
   def stale_refs(%Context{} = ctx) do
-    with {:ok, reagents} <- Compendium.local_source_refs(ctx),
-         {:ok, agents} <- Compendium.agent_source_refs(ctx) do
-      (reagents ++ Enum.map(agents, & &1.ref))
+    with {:ok, refs} <- Compendium.local_source_refs(ctx) do
+      refs
       |> Enum.reduce({[], nil}, fn ref, {rows, refused} ->
         case read(ctx, ref) do
           {:ok, {:stale, gaps, id}} -> {[row(ref, :stale, gaps, id) | rows], refused}

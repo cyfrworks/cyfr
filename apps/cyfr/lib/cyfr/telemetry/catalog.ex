@@ -17,9 +17,9 @@ defmodule Cyfr.Telemetry.Catalog do
   - `:metrics` — `CyfrWeb.Telemetry` metric definitions. Pinned equal
     by test.
   - `:log` — a dedicated Logger attach (`Cyfr.Application`).
-  - `:projection` — `Compendium.ProjectionReconciler`, which reconciles
-    the athanor's entries and the agent index when a seeded root's unit
-    changes. Its attach is this roster (`consumed_by(:projection)`), and
+  - `:projection` — `Compendium.ProjectionReconciler`, each of whose
+    processes reconciles the athanor's entries or Aqua's agent index when
+    a unit of its seeded root changes. Its attach is this roster (`consumed_by(:projection)`), and
     it only hastens work every read's barrier and the periodic recovery
     would do anyway.
   - `:operator` — consciously unconsumed by shipped machinery: kept for an
@@ -523,7 +523,7 @@ defmodule Cyfr.Telemetry.Catalog do
       consumers: [:operator],
       note:
         "a bring-in's sheet has read its destination, once, the reading its \"this " <>
-          "replaces\" and the digest it carries both come from (`Compendium.Packs.sheet/4`): " <>
+          "replaces\" and the digest it carries both come from (`Aqua.Files.Packs.sheet/4`): " <>
           "pinned by the test that brings a pack in under the sheet's name right then"
     },
 

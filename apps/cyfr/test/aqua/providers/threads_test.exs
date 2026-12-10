@@ -34,7 +34,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
     me = %{reader.ctx | origin: :interactive}
 
-    {turn, run, budget} = open_turn!(me)
+    {turn, turn_lineage} = open_turn!(me)
 
     {:ok,
      me: me,
@@ -42,8 +42,7 @@ defmodule Aqua.Providers.ThreadsTest do
      other: other.user.id,
      thread: thread,
      turn: turn,
-     run: run,
-     budget: budget}
+     turn_lineage: turn_lineage}
   end
 
   defp say(user_id, thread, text) do
@@ -51,17 +50,14 @@ defmodule Aqua.Providers.ThreadsTest do
     :ok
   end
 
-  # The handler as a turn's chain reaches it: the gate stamps the turn's
-  # thread and root over whatever the model wrote.
+  # The handler as a turn's chain reaches it: the gate stamps the turn and
+  # its thread over whatever the model wrote.
   defp threads(ctx, args, lineage), do: Tool.handle("threads", ctx, Map.merge(args, lineage))
 
-  # An open turn of the person's Aqua in a thread of their own, with its
-  # root execution: the lineage a call from it carries, as the handler reads
-  # it, and as the host stamps a call its own run makes.
-  # The turn's root holds the reservation of `budget`, the budget its
-  # chain's calls are charged to.
+  # A running turn of the person's Aqua in a thread of their own, under its
+  # athanor's standing: the lineage a call from it carries, as the handler
+  # reads it, and as the host stamps it on the call.
   defp open_turn!(ctx) do
-    budget = Prima.Authority.Budget.new(4)
     {:ok, own} = Arca.Test.Days.thread(Context.actor(ctx))
 
     {:ok, %{turn: turn}} =
@@ -70,39 +66,18 @@ defmodule Aqua.Providers.ThreadsTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
       })
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_threads_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: budget.id, cap: budget.cap},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
-    {:ok, _turn} =
+    {:ok, turn} =
       Aqua.Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        profile_id: "prof_x",
-        consent_id: "consent_x",
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 
-    {%{"thread_id" => own.id, "root_execution_id" => execution.id},
-     %{
-       parent_execution_id: execution.id,
-       root_execution_id: execution.id,
-       attempt: attempt.attempt,
-       thread_id: own.id
-     }, budget}
+    {%{
+       "turn_id" => turn.id,
+       "fence" => turn.fence,
+       "step_id" => "step_read",
+       "thread_id" => own.id
+     }, %{turn_id: turn.id, fence: turn.fence, step_id: "step_read", thread_id: own.id}}
   end
 
   # A chain authority granting the two reads, the shape the consent blob
@@ -350,8 +325,8 @@ defmodule Aqua.Providers.ThreadsTest do
 
     for lineage <- [
           %{},
-          %{"root_execution_id" => turn["root_execution_id"]},
-          %{turn | "root_execution_id" => "exec_not_the_turns"},
+          %{"turn_id" => turn["turn_id"]},
+          %{turn | "turn_id" => "turn_not_the_threads"},
           %{turn | "thread_id" => "thread_elsewhere"}
         ],
         args <- [%{"action" => "list"}, read] do
@@ -364,8 +339,8 @@ defmodule Aqua.Providers.ThreadsTest do
     assert threads(%{me | user_id: nil}, read, turn) == {:error, :not_in_a_turn}
   end
 
-  test "a reagent granted the reads, started by a key or a webhook, is refused; the turn's own run is answered",
-       %{me: me, other: other, thread: thread, run: run, budget: budget} do
+  test "a reagent granted the reads, started by a key or a webhook, is refused; the turn's own call is answered",
+       %{me: me, other: other, thread: thread, turn_lineage: turn_lineage} do
     say(other, thread, "ship friday")
     read = %{"action" => "read", "thread" => thread.id}
 
@@ -382,8 +357,8 @@ defmodule Aqua.Providers.ThreadsTest do
                "threads",
                Context.enter_guest(me),
                read,
-               %{granting() | budget: budget},
-               lineage: run
+               Authority.turn(Prima.AgentRef.soul_ref(), ["threads.list", "threads.read"], []),
+               lineage: turn_lineage
              )
 
     assert text =~ "(unread) Otto: ship friday"

@@ -208,9 +208,9 @@ defmodule Cyfr.DocsDriftTest do
     assert part_words(sample) == [{"One", 13}, {"Two", 4}]
   end
 
-  test "ARCHITECTURE.md's five ports are the port roster" do
+  test "ARCHITECTURE.md's six ports are the port roster" do
     [section] =
-      Regex.run(~r/^### 4\.2 The five ports\n(.*?)(?=^### )/ms, SourceTree.read(@architecture),
+      Regex.run(~r/^### 4\.2 The six ports\n(.*?)(?=^### )/ms, SourceTree.read(@architecture),
         capture: :all_but_first
       )
 
@@ -228,7 +228,7 @@ defmodule Cyfr.DocsDriftTest do
         {port.behaviour, String.upcase(first) <> rest}
       end)
 
-    assert length(documented) == 5
+    assert length(documented) == 6
 
     assert Enum.sort(documented) == Enum.sort(rostered),
            "ARCHITECTURE.md documents the ports #{inspect(documented)}; " <>
@@ -2368,7 +2368,7 @@ defmodule Cyfr.DocsDriftTest do
     end
 
     {:ok, soul} =
-      Compendium.AquaAgent.parse(
+      Aqua.Files.Agent.parse(
         "aqua",
         SourceTree.read(Path.join(@repo_root, "seed/aqua/aqua.md"))
       )

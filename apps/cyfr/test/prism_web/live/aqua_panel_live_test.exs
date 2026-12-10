@@ -2172,6 +2172,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "a message sent while the athanor is prepared is held, offered back after a reload, and accepted once" do
     {person, own, conn, ctx} = unfilled!()
+
+    # Aqua not yet seeded holds none of its tree: a fill copies no Aqua.
+    # The sign-in laid the shipped tree in, and a unit that ships counts
+    # as the seed made (`Aqua.Files.Seed.ensure/1`), so it goes.
+    assert :ok =
+             Arca.Overlay.with_internal_writes(fn ->
+               Arca.delete_tree(Sanctum.Context.actor(ctx), ["aqua"])
+             end)
+
     hold_fill!(own)
 
     {panel, _html} = open_panel(desktop!(conn))

@@ -69,7 +69,12 @@ defmodule Arca.BrainForgetStorageTest do
         turn: %{agent: agent, requested_by: actor.user_id, origin: :interactive}
       })
 
-    set_turn!(turn, status: "running")
+    # Running under the athanor's standing, as a start writes it.
+    set_turn!(turn,
+      status: "running",
+      athanor_generation: Arca.Test.Actor.grant(actor.athanor_id).generation
+    )
+
     {:ok, model} = TurnStorage.put_step(actor, turn.id, %{kind: "model", fence: turn.fence})
 
     call_id = "call_#{System.unique_integer([:positive])}"
@@ -109,7 +114,13 @@ defmodule Arca.BrainForgetStorageTest do
       )
 
     if Keyword.get(opts, :dispatch, true),
-      do: {:ok, _} = TurnStorage.dispatch_step(actor, step.id, %{fence: turn.fence})
+      do:
+        {:ok, _} =
+          TurnStorage.dispatch_step(actor, step.id, %{
+            grant: :stored,
+            verify: &Arca.Test.Actor.admits/1,
+            fence: turn.fence
+          })
 
     set_turn!(turn, status: "completed")
     turn
@@ -280,9 +291,12 @@ defmodule Arca.BrainForgetStorageTest do
           turn: %{agent: "planner", requested_by: actor.user_id, origin: :interactive}
         })
 
-      # A running child turn ends only under its root's grant, which this
-      # deletion does not carry.
-      set_turn!(turn, status: "running", attempt: "att_planner")
+      # A running child turn carries its standing's stamp and ends only
+      # under it, which this deletion does not carry.
+      set_turn!(turn,
+        status: "running",
+        athanor_generation: Arca.Test.Actor.grant(actor.athanor_id).generation
+      )
 
       assert {:error, :missing_grant} = Threads.delete(actor, room.id)
       assert owed(actor) == []

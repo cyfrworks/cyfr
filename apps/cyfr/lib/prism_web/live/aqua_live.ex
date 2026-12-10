@@ -8,7 +8,7 @@ defmodule PrismWeb.AquaLive do
   crew runs under too and the crew member whose brain it runs on, a crew
   member with a brain, what it is good at and what to avoid, and no
   prompt — the athanor's own
-  (`Compendium.AquaTemplate` seeds the soul), edited by its
+  (`Aqua.Files.Template` seeds the soul), edited by its
   person through the `aqua` tool — beside the page the soul reads first
   (`about-you`, pinned through the `notes` tool), the notes kept here, and the scrolls it can
   read on demand. Every write from this page goes through the tool Aqua
@@ -175,7 +175,7 @@ defmodule PrismWeb.AquaLive do
   @grant_gone "That grant is no longer there: reload the page to see your grants as they stand."
 
   # The button pressed says what its grant is for: a source's own (the
-  # banner's Grant again, Aqua's grant line) sends `source`, a brain's
+  # banner's Grant again) sends `source`, a brain's
   # (its setup step, its key) does not. An entry can be both, so the
   # ref alone cannot tell.
   #
@@ -1060,26 +1060,17 @@ defmodule PrismWeb.AquaLive do
 
   # The sentence for a consent that leaves out part of what its source
   # asks for, named by its source: each of its own actions by the words it
-  # is declared with and what leaving it out does (an action is refused
-  # when called; the provider's Search is not asked of the model at all),
-  # each reagent it runs on by its name, and how to add them: the
-  # grant's sheet, opened again, opens them unticked and marked not in the
-  # grant.
+  # is declared with and that a call to it is refused, each reagent it
+  # runs on by its name, and how to add them: the grant's sheet, opened
+  # again, opens them unticked and marked not in the grant.
   defp consent_warning(%{ref: ref, state: :narrowed, gaps: gaps}) do
-    name = source_name(ref)
-    {search, actions} = Enum.split_with(gaps.actions, &(&1 == "native_search"))
-
-    clauses =
-      action_clause(actions) ++
-        if(search == [], do: [], else: ["Search, so #{name} does not use it"]) ++
-        part_clause(gaps.parts)
-
+    clauses = action_clause(gaps.actions) ++ part_clause(gaps.parts)
     {first, also} = {hd(clauses), tl(clauses)}
 
-    "Your grant for #{name} leaves out #{first}." <>
+    "Your grant for #{short_ref(ref)} leaves out #{first}." <>
       Enum.map_join(also, &" It also leaves out #{&1}.") <>
-      " To allow #{them(actions, search, gaps.parts)}, press Grant again and tick the " <>
-      "#{boxes(actions, search, gaps.parts)} marked not in your grant."
+      " To allow #{them(gaps.actions, gaps.parts)}, press Grant again and tick the " <>
+      "#{boxes(gaps.actions, gaps.parts)} marked not in your grant."
   end
 
   defp consent_warning(%{ref: ref, state: :stale}) do
@@ -1114,14 +1105,12 @@ defmodule PrismWeb.AquaLive do
 
   # One thing left out, or several; one box to tick, or several: a
   # reagent's part is folders and actions, more than one box.
-  defp them([_one], [], []), do: "it"
-  defp them([], [_search], []), do: "it"
-  defp them([], [], [_part]), do: "it"
-  defp them(_actions, _search, _parts), do: "them"
+  defp them([_one], []), do: "it"
+  defp them([], [_part]), do: "it"
+  defp them(_actions, _parts), do: "them"
 
-  defp boxes([_one], [], []), do: "box"
-  defp boxes([], [_search], []), do: "box"
-  defp boxes(_actions, _search, _parts), do: "boxes"
+  defp boxes([_one], []), do: "box"
+  defp boxes(_actions, _parts), do: "boxes"
 
   # An entry by its own name, the last of its ref's segments.
   defp part_name(ref) do
@@ -1129,25 +1118,6 @@ defmodule PrismWeb.AquaLive do
       [_type, name | _version] -> name |> String.split(".", parts: 2) |> List.last()
       _unread -> ref
     end
-  end
-
-  # What Aqua's grant leaves out of its list, from the page's one read of
-  # its consent (`Aqua.stale_consent_refs/1`), for its switches to say.
-  # Another source that could not be read leaves Aqua's own row as read.
-  defp soul_left_out({:ok, rows}), do: soul_gaps(rows)
-  defp soul_left_out({:error, _refused, rows}), do: soul_gaps(rows)
-  defp soul_left_out(_unread), do: %{actions: [], hands: %{}}
-
-  defp soul_gaps(rows) do
-    case Enum.find(rows, &(&1.ref == Prima.AgentRef.soul_ref())) do
-      %{gaps: %{actions: actions, hands: hands}} -> %{actions: actions, hands: hands}
-      nil -> %{actions: [], hands: %{}}
-    end
-  end
-
-  # Aqua by the name the page gives it; any other source by its own.
-  defp source_name(ref) do
-    if ref == Prima.AgentRef.soul_ref(), do: "Aqua", else: short_ref(ref)
   end
 
   defp action_words(name) do
@@ -1167,8 +1137,8 @@ defmodule PrismWeb.AquaLive do
   """
   attr :stale_consents, :any, required: true
 
-  # A source that could not be read reads as the whole status unread, as
-  # one always has; the rows read beside it reach Aqua's switches alone.
+  # A source that could not be read reads as the whole status unread, the
+  # rows read beside it with it.
   def consent_status(%{stale_consents: {:error, refused, _read}} = assigns),
     do: consent_status(assign(assigns, :stale_consents, {:error, refused}))
 
@@ -1663,7 +1633,6 @@ defmodule PrismWeb.AquaLive do
           id="aqua-agents"
           context={@context}
           canvases_asked={@canvases_asked}
-          left_out={soul_left_out(@stale_consents)}
           athanor={@athanor}
           provenance={@provenance}
           models_by_provider={@models_by_provider}

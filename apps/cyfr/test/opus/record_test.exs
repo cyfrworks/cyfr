@@ -117,25 +117,34 @@ defmodule Opus.RecordTest do
       end
     end
 
-    test "a turn's own root is its agent's, over the person who asked", %{ctx: ctx} do
-      turn = Record.new(ctx, "agent:local.web", %{}, kind: "turn", turn_id: "turn_rec")
-
-      assert :ok = Record.write_started(ctx, turn)
-      assert Arca.Repo.get!(Arca.Schemas.Execution, turn.id).caller == "agent:web"
-
-      # The turn's brain is a child of its root, and reads the root's.
+    test "a turn's run is a root, Aqua's over the person who asked, naming its turn and " <>
+           "seeded with its read threads",
+         %{ctx: ctx} do
+      # The turn's brain is a root of its own.
       brain =
         reagent_run(ctx,
           ref: "r:local.brain:1.0.0",
           function: @chat,
-          parent_execution_id: turn.id,
-          root_execution_id: turn.id
+          turn_id: "turn_rec",
+          read_threads: ["thr_rec"]
         )
 
-      assert :ok = Record.write_started(ctx, brain, grant: inherited!(ctx, turn.id))
-      assert Arca.Repo.get!(Arca.Schemas.Execution, brain.id).caller == nil
-      assert {:ok, %Record{admitted: %{caller: nil}} = read} = Record.get(ctx, brain.id)
-      assert Record.caller(read) == {:ok, {:agent, "web"}}
+      assert brain.read_threads == ["thr_rec"]
+      assert :ok = Record.write_started(ctx, brain)
+      row = Arca.Repo.get!(Arca.Schemas.Execution, brain.id)
+      assert {row.caller, row.turn_id, row.parent_execution_id} == {"agent:aqua", "turn_rec", nil}
+
+      # A root naming no turn takes no read threads from its caller.
+      assert reagent_run(ctx, read_threads: ["thr_rec"]).read_threads == []
+
+      # What it starts is its child, and reads its caller.
+      child =
+        reagent_run(ctx, parent_execution_id: brain.id, root_execution_id: brain.id)
+
+      assert :ok = Record.write_started(ctx, child, grant: inherited!(ctx, brain.id))
+      assert Arca.Repo.get!(Arca.Schemas.Execution, child.id).caller == nil
+      assert {:ok, %Record{admitted: %{caller: nil}} = read} = Record.get(ctx, child.id)
+      assert Record.caller(read) == {:ok, {:agent, "aqua"}}
     end
 
     test "a child records none, whatever its context, and reads its root's", %{ctx: ctx} do
@@ -271,10 +280,11 @@ defmodule Opus.RecordTest do
       end
     end
 
-    test "a turn's root is of kind turn and names no function", %{ctx: ctx} do
-      record = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
+    test "a turn's run is a reagent's run that names its turn", %{ctx: ctx} do
+      record = reagent_run(ctx, turn_id: "turn_rec")
 
-      assert {record.kind, record.function} == {"turn", nil}
+      assert {record.kind, record.turn_id, record.parent_execution_id} ==
+               {"reagent", "turn_rec", nil}
     end
 
     test "accepts parent_execution_id option", %{ctx: ctx} do
@@ -432,39 +442,18 @@ defmodule Opus.RecordTest do
 
     test "every output is an envelope on the row and bytes in the payload store, read back joined",
          %{ctx: ctx} do
-      root = Record.new(ctx, "agent:local.aqua", %{"turn" => "trn_1"}, kind: "turn")
-
-      # A child is admitted under the grant its parent's attempt stores:
-      # the root is a row, admitted with no payload of its own.
-      {:ok, _} =
-        Arca.Execution.admit(
-          ctx.instance,
-          %{
-            id: root.id,
-            reference: "agent:local.aqua",
-            user_id: ctx.user_id,
-            athanor_id: ctx.athanor_id,
-            kind: "turn",
-            origin: :programmatic
-          },
-          Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
-        )
-
       request = %{"request" => %{"model" => "m", "messages" => []}}
 
+      # A turn's model call, a root of its own naming its turn.
       child =
         reagent_run(ctx,
           ref: "r:local.openai:2.0.0",
           function: @chat,
           args: request,
-          parent_execution_id: root.id
+          turn_id: "trn_1"
         )
 
-      :ok =
-        Record.write_started(ctx, child,
-          retention_class: "chat_step",
-          grant: inherited!(ctx, root.id)
-        )
+      :ok = Record.write_started(ctx, child, retention_class: "chat_step")
 
       # A model's result, its usage among it: the row's envelope reads
       # nothing of it.
@@ -594,16 +583,12 @@ defmodule Opus.RecordTest do
       assert Arca.Repo.get(Arca.Schemas.Execution, other.id) == nil
     end
 
-    test "stores the function a reagent's run calls, and none for a turn's root", %{ctx: ctx} do
+    test "stores the function a reagent's run calls", %{ctx: ctx} do
       record = reagent_run(ctx, function: @chat)
       :ok = Record.write_started(ctx, record)
 
       assert %{kind: "reagent", function: @chat} =
                Arca.Repo.get(Arca.Schemas.Execution, record.id)
-
-      turn = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
-      :ok = Record.write_started(ctx, turn)
-      assert %{kind: "turn", function: nil} = Arca.Repo.get(Arca.Schemas.Execution, turn.id)
     end
 
     test "includes reference_digest in record", %{ctx: ctx} do
@@ -1116,21 +1101,17 @@ defmodule Opus.RecordTest do
   end
 
   describe "a row's kind" do
-    test "a read-back row carries its kind and function: a reagent's run its function, a " <>
-           "turn's root none",
+    test "a read-back row carries its kind and function: a reagent's run its function",
          %{ctx: ctx} do
       run = reagent_run(ctx, ref: "r:local.demo:1.0.0")
       :ok = Record.write_started(ctx, run)
       assert {:ok, %{kind: "reagent", function: @function}} = Record.get(ctx, run.id)
 
-      root = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
-      :ok = Record.write_started(ctx, root)
-      assert {:ok, %{kind: "turn", function: nil}} = Record.get(ctx, root.id)
-
       assert {:ok, listed} = Record.list(ctx)
 
-      assert Map.new(listed, &{&1.id, {&1.kind, &1.function}}) ==
-               %{run.id => {"reagent", @function}, root.id => {"turn", nil}}
+      assert Map.new(listed, &{&1.id, {&1.kind, &1.function}}) == %{
+               run.id => {"reagent", @function}
+             }
     end
 
     test "an MCP tool call's row reads back as a tool_call naming no function, with nothing " <>

@@ -508,8 +508,8 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, [%{state: "claimed", claimed_by: ^boot, execution_id: nil}]} =
                ScheduleOccurrences.list(actor(ctx), id)
 
-      # No run and no decision of the scheduler's own: the turn's root is
-      # the fire's run, and its admission the fire's decision.
+      # No run and no decision of the scheduler's own: the turn's start
+      # records the fire's decision.
       assert Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.schedule_id == ^id)) == []
       assert Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.tool == "schedule")) == []
     end
@@ -579,17 +579,17 @@ defmodule Aqua.ScheduleTurnsTest do
 
       assert [%{tool: "threads", action: "list", outcome: "ok"}] = steps(ctx, turn)
 
-      assert %{state: "completed", execution_id: root} = ended!(ctx, occurrence, "completed")
-      assert root == turn.root_execution_id
-      assert %{run_count: 1, last_error: nil, last_execution_id: ^root} = row!(ctx, id)
+      # A turn is no execution: the occurrence names the turn and no run.
+      turn_id = turn.id
 
-      # The root names the schedule and the decision it was admitted under,
-      # and that decision is the schedule's fire, naming the occurrence.
-      # Its caller is the agent, nearer than the schedule its turn ran on.
-      assert %{schedule_id: ^id, call_id: call_id, origin: "schedule", caller: "agent:aqua"} =
-               Arca.Execution.get_tenant(actor(ctx), root)
+      assert %{state: "completed", execution_id: nil, turn_id: ^turn_id} =
+               ended!(ctx, occurrence, "completed")
 
-      wait_until(fn -> match?({:ok, _}, Arca.DecisionLog.get(actor(ctx), call_id)) end, 5_000)
+      assert %{run_count: 1, last_error: nil, last_execution_id: nil} = row!(ctx, id)
+
+      # The turn's start recorded the schedule's fire, one decision naming
+      # the schedule, the occurrence and the turn.
+      call_id = fire_decision!(ctx)
 
       assert {:ok, %{tool: "schedule", action: "fire", admission: :admitted}} =
                Arca.DecisionLog.get(actor(ctx), call_id)
@@ -600,8 +600,15 @@ defmodule Aqua.ScheduleTurnsTest do
       assert Jason.decode!(logged.input) == %{
                "schedule_id" => id,
                "occurrence_id" => occurrence.id,
-               "reference" => @aqua
+               "turn_id" => turn.id
              }
+
+      # Its model calls are runs of their own naming the turn, with no
+      # parent, and their caller is the agent, nearer than the schedule.
+      assert [_ | _] = brains = runs_of_turn(turn)
+
+      for brain <- brains,
+          do: assert(%{parent_execution_id: nil, caller: "agent:aqua"} = brain)
 
       # Drained again, the occurrence is done and opens nothing.
       assert ScheduleTurns.drain(Instances.a()) == %{}
@@ -728,8 +735,11 @@ defmodule Aqua.ScheduleTurnsTest do
                }
              ]
 
-      assert %{state: "completed", execution_id: root} = ended!(ctx, occurrence, "completed")
-      assert root == turn.root_execution_id
+      turn_id = turn.id
+
+      assert %{state: "completed", execution_id: nil, turn_id: ^turn_id} =
+               ended!(ctx, occurrence, "completed")
+
       assert %{run_count: 1, last_error: nil} = row!(ctx, id)
       assert {:ok, []} = Cyfr.Providers.Attention.failed_schedule(actor(ctx), ctx.user_id, id)
     end
@@ -757,16 +767,15 @@ defmodule Aqua.ScheduleTurnsTest do
 
       turn = await_status(ctx, turn_of(ctx, claimed).id, "failed")
       error = "The model could not be reached: the model could not be reached"
-      assert %{error: ^error, root_execution_id: root} = turn
-      assert is_binary(root)
+      assert %{error: ^error} = turn
 
       ended = ended!(ctx, claimed, "failed")
       assert %DateTime{} = ended.ended_at
-      # Its start took the claim's one attempt and bound the turn's root.
+      # Its start took the claim's one attempt and bound the turn.
       assert ended == %{
                claimed
                | state: "failed",
-                 execution_id: root,
+                 turn_id: turn.id,
                  attempts: claimed.attempts + 1,
                  ended_at: ended.ended_at
              }
@@ -785,7 +794,7 @@ defmodule Aqua.ScheduleTurnsTest do
                instance: ctx.instance,
                athanor_id: ctx.athanor_id,
                user_id: ctx.user_id,
-               execution_id: root,
+               execution_id: nil,
                reason: said
              }
 
@@ -884,22 +893,14 @@ defmodule Aqua.ScheduleTurnsTest do
       assert %{state: "completed"} = ended!(ctx, occurrence, "completed")
 
       # The launched root's caller is the agent, from the launch's stamp.
-      # The turn's brain is a child of the turn's own root: it records
-      # none and reads the root's, the agent over the schedule.
+      # The turn's brain calls are roots of their own naming the turn: each
+      # records the agent as its caller, over the schedule.
       assert %{caller: "agent:aqua"} = Arca.Execution.get_tenant(actor(ctx), root)
 
-      assert [_ | _] =
-               brains =
-               Arca.Repo.all(
-                 from(e in Arca.Schemas.Execution,
-                   where:
-                     e.root_execution_id == ^turn.root_execution_id and
-                       like(e.reference, ^"#{@model}%")
-                 )
-               )
+      assert [_ | _] = brains = runs_of_turn(turn)
 
       for brain <- brains do
-        assert brain.caller == nil
+        assert %{parent_execution_id: nil, caller: "agent:aqua"} = brain
         assert {:ok, record} = Opus.Record.get(ctx, brain.id)
         assert Opus.Record.caller(record) == {:ok, {:agent, "aqua"}}
       end
@@ -1154,7 +1155,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert %{state: "claimed"} = occurrence(ctx, occurrence.id)
     end
 
-    test "ends nothing for an execution still running, another execution or another boot's claim",
+    test "ends nothing for a turn still open, another turn or another boot's claim",
          %{ctx: ctx} do
       id = schedule!(ctx, "Morning", "summarise")
       elsewhere = fire!(ctx, id, "boot-elsewhere")
@@ -1169,33 +1170,32 @@ defmodule Aqua.ScheduleTurnsTest do
         )
 
       started = fire!(ctx, id)
-      running = running_execution!(ctx)
+      running = open_turn!(ctx)
 
       {:ok, 1} =
         Arca.Repo.transaction(fn ->
-          ScheduleOccurrences.start!(actor(ctx), started.id, activation(), running)
+          ScheduleOccurrences.start!(actor(ctx), started.id, activation(), {:turn, running})
         end)
 
       assert Scheduler.end_turn(actor(ctx), started.id, running, nil) == {:error, :running}
-      assert Scheduler.end_turn(actor(ctx), started.id, "exec_other", nil) == {:error, :stale}
+      assert Scheduler.end_turn(actor(ctx), started.id, "turn_other", nil) == {:error, :stale}
       assert Scheduler.end_turn(actor(ctx), started.id, nil, "x") == {:error, :stale}
       assert %{state: "started"} = occurrence(ctx, started.id)
     end
   end
 
   describe "a schedule from a turn" do
-    # A crew member the athanor made, on the scripted model, under Aqua's
-    # grant like every member.
+    # A crew member the athanor made, on the scripted model.
     defp member!(ctx, name) do
       :ok =
         Arca.put(
           actor(ctx),
-          Compendium.AquaPath.crew_file(name),
+          Aqua.Files.Path.crew_file(name),
           "---\ntitle: #{name}\ndescription: Watches builds.\navoid: Building.\n" <>
             "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
         )
 
-      {:ok, _} = Compendium.AgentIndex.sync(ctx)
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
     end
 
     # A job for `member` in `room`, as the soul's `crew.ask` writes it.
@@ -1284,7 +1284,7 @@ defmodule Aqua.ScheduleTurnsTest do
       {child, [first]} = member_turns(ctx, room, "planner")
       await_status(ctx, first, "completed")
 
-      # Admitted under Aqua's grant, with no rule against a member: the row
+      # Admitted with no rule against a member: the row
       # names the member and no thread, since its room is a daily thread.
       row = named!(ctx, "Check the build")
 
@@ -1414,8 +1414,8 @@ defmodule Aqua.ScheduleTurnsTest do
       await_status(ctx, turn_in(ctx, today.id, occurrence).id, "completed")
     end
 
-    # An open turn of the person's in `room`, started under `origin`, whose
-    # root is named: the lineage its own calls carry, as the gate stamps it.
+    # An open turn of the person's in `room`, accepted under `origin`: the
+    # lineage its own calls carry, as the gate stamps it.
     defp turn_lineage!(ctx, room, origin) do
       {:ok, %{turn: turn}} =
         Tape.accept(%{ctx | origin: origin}, room.id, %{
@@ -1423,15 +1423,17 @@ defmodule Aqua.ScheduleTurnsTest do
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
 
-      root = "exec_root_#{System.unique_integer([:positive])}"
-
-      {1, _} =
-        Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-          set: [root_execution_id: root]
-        )
-
-      %{"thread_id" => room.id, "root_execution_id" => root, "parent_execution_id" => root}
+      %{"thread_id" => room.id, "turn_id" => turn.id, "fence" => turn.fence}
     end
+
+    # A reagent's run's call in `room`: the lineage the gate stamps names
+    # the run's chain and no turn.
+    defp reagent_lineage(room),
+      do: %{
+        "thread_id" => room.id,
+        "root_execution_id" => "exec_reagent_root",
+        "parent_execution_id" => "exec_reagent"
+      }
 
     test "one decision for all five writes: each ineligible caller in a chain writes nothing, the person's own turn writes each",
          %{ctx: ctx} do
@@ -1439,7 +1441,7 @@ defmodule Aqua.ScheduleTurnsTest do
       chain = %{ctx | plane: :guest, authenticated: true}
       own = turn_lineage!(ctx, room, :interactive)
       unattended = turn_lineage!(ctx, room, :programmatic)
-      reagent_call = %{own | "parent_execution_id" => "exec_reagent"}
+      reagent_call = reagent_lineage(room)
       id = schedule!(ctx, "Standing", "look")
       before = row!(ctx, id)
 
@@ -1499,27 +1501,19 @@ defmodule Aqua.ScheduleTurnsTest do
       room = today!(ctx)
       chain = %{ctx | plane: :guest, authenticated: true}
 
-      lineage = %{
-        "thread_id" => room.id,
-        "root_execution_id" => "exec_none",
-        "parent_execution_id" => "exec_none"
-      }
-
+      lineage = %{"thread_id" => room.id, "turn_id" => "turn_none", "fence" => 1}
       args = %{"reference" => @aqua, "input" => %{"line" => "hi"}}
 
-      # No open turn of that thread has that root: words of its own.
+      # No open turn of that thread is that turn: words of its own.
       assert {:error, :schedule_turn_ended} = ended = create(chain, Map.merge(args, lineage))
 
       assert Aqua.Ops.render_refusal(elem(ended, 1)) ==
                "The turn that made this call has ended, so it can no longer make or change a schedule"
 
-      # A chain's call whose parent is not its root is a reagent's, and so
-      # is one that names no turn: a key's run of a reagent. Each is told
-      # in words of its own.
-      for reagent_call <- [
-            Map.merge(args, %{lineage | "parent_execution_id" => "exec_child"}),
-            args
-          ] do
+      # A chain's call with a run's lineage is a reagent's, and so is one
+      # that names no turn: a key's run of a reagent. Each is told in words
+      # of its own.
+      for reagent_call <- [Map.merge(args, reagent_lineage(room)), args] do
         assert {:error, :schedule_by_reagent} = refused = create(chain, reagent_call)
 
         assert Aqua.Ops.render_refusal(elem(refused, 1)) ==
@@ -1527,61 +1521,6 @@ defmodule Aqua.ScheduleTurnsTest do
       end
 
       assert {:ok, []} = CronSchedule.list(actor(ctx), kind: "schedule")
-    end
-  end
-
-  describe "an athanor made before a turn could schedule" do
-    @writes ~w(schedule.create schedule.delete schedule.get schedule.pause schedule.resume schedule.update)
-
-    # Whether Aqua's grant covers its list as a turn's start holds it to.
-    defp covered(ctx) do
-      {:ok, authority} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-      {:ok, %{agent: agent}} = Compendium.agent_snapshot(ctx, Prima.AgentRef.soul_name())
-      {agent.tools, Aqua.Loop.Turn.consented(ctx, authority, agent.tools, [])}
-    end
-
-    test "keeps its soul and grant until the person restores the shipped soul; its grant then reads changed, naming the six schedule actions added",
-         %{ctx: ctx} do
-      soul = Prima.AgentRef.soul_name()
-
-      # As it stood before this release: the soul's list without the six,
-      # and Aqua's grant given for that list.
-      {:ok, _} =
-        Cyfr.Test.AquaTool.call(ctx, %{
-          "action" => "update",
-          "name" => soul,
-          "tools_remove" => @writes
-        })
-
-      :ok = Cyfr.Test.AquaTool.grant!(ctx)
-      {before, :ok} = covered(ctx)
-      assert @writes -- before == @writes
-
-      # The person restores the soul to what ships, from the Aqua page:
-      # Aqua's grant no longer covers it, and what is asked again names the
-      # six, added, and nothing else.
-      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "name" => soul})
-      {:ok, %{agent: %{tools: now}}} = Compendium.agent_snapshot(ctx, soul)
-      assert @writes -- now == []
-
-      assert {:error,
-              {:consent_required,
-               %{
-                 cause: :shape_moved,
-                 ref: "agent:local.aqua",
-                 shape_diff: [%{capability: "tools", change: :widened, added: moved, removed: []}]
-               }}} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-
-      assert Enum.sort(moved) == @writes
-
-      # The grant sheet's plan names the same, under what changed.
-      {:ok, plan} =
-        Sanctum.Consent.Plan.plan(ctx, %{ref: Prima.AgentRef.soul_ref(), label: "default"})
-
-      assert [%{change: :widened, added: added, removed: []}] =
-               Enum.filter(plan.shape_diff, &(&1.capability == "tools"))
-
-      assert Enum.sort(added) == @writes
     end
   end
 
@@ -1648,7 +1587,7 @@ defmodule Aqua.ScheduleTurnsTest do
   end
 
   describe "round one's cases" do
-    test "a wake queued behind a person's turn and deleted meanwhile ends saying so, with no execution",
+    test "a wake queued behind a person's turn and deleted meanwhile ends saying so, never started",
          %{ctx: ctx} do
       script!(held() ++ [reply("Finished."), reply("Unexpected wake.")])
       room = today!(ctx)
@@ -1676,7 +1615,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert wake.error ==
                "This scheduled run was stopped, or taken up by another turn, before it started, so this one did not run."
 
-      assert is_nil(wake.root_execution_id)
+      assert is_nil(wake.athanor_generation)
       assert %{state: "failed", execution_id: nil} = ended!(ctx, fired, "failed")
     end
 
@@ -1858,7 +1797,7 @@ defmodule Aqua.ScheduleTurnsTest do
       chain = %{ctx | plane: :guest, authenticated: true}
       own = turn_lineage!(ctx, room, :interactive)
       unattended = turn_lineage!(ctx, room, :programmatic)
-      reagent_call = %{own | "parent_execution_id" => "exec_reagent"}
+      reagent_call = reagent_lineage(room)
       page = Map.put(own, "called_by_page", true)
       lines = [:create, "rename", "retime", "change its line", "pause", "resume", "delete"]
 
@@ -2095,9 +2034,9 @@ defmodule Aqua.ScheduleTurnsTest do
       release!(player)
       await_status(ctx, mine, "completed")
 
-      # The old fire's turn is refused at its admission: nothing ran.
+      # The old fire's turn is refused at its start: nothing ran.
       old = await_status(ctx, turn_of(ctx, fired).id, "failed")
-      assert is_nil(old.root_execution_id)
+      assert is_nil(old.athanor_generation)
 
       # Its time passed, so the resume made it due now: the scheduler's
       # claim of the row's own cursor fires it, and that run removes it.
@@ -2205,25 +2144,54 @@ defmodule Aqua.ScheduleTurnsTest do
     elem(Threads.get(actor(ctx), id), 1)
   end
 
-  # An execution of the schedule admitted and still running.
-  defp running_execution!(ctx) do
-    {:ok, %{execution: execution}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: Prima.UUID7.execution_id(),
-          reference: @aqua,
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          origin: :schedule
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
+  # A turn of the person's daily thread, accepted and still open.
+  defp open_turn!(ctx) do
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor(ctx), today!(ctx).id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "still going"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    turn.id
+  end
+
+  # The runs a turn started of its brain, each a root of its own naming
+  # the turn.
+  defp runs_of_turn(turn) do
+    Arca.Repo.all(
+      from(e in Arca.Schemas.Execution,
+        where: e.turn_id == ^turn.id and like(e.reference, ^"#{@model}%"),
+        select: %{id: e.id, parent_execution_id: e.parent_execution_id, caller: e.caller}
+      )
+    )
+  end
+
+  # The one decision of a schedule's fire the athanor holds, as the turn's
+  # start records it.
+  defp fire_decision!(ctx) do
+    athanor_id = ctx.athanor_id
+
+    wait_until(
+      fn ->
+        Arca.Repo.exists?(
+          from(d in Arca.Schemas.DecisionLog,
+            where: d.athanor_id == ^athanor_id and d.tool == "schedule" and d.action == "fire"
+          )
+        )
+      end,
+      5_000,
+      "the fire's decision"
+    )
+
+    [call_id] =
+      Arca.Repo.all(
+        from(d in Arca.Schemas.DecisionLog,
+          where: d.athanor_id == ^athanor_id and d.tool == "schedule" and d.action == "fire",
+          select: d.call_id
+        )
       )
 
-    execution.id
+    call_id
   end
 
   # The open activation: the lease's owner every claimant names.

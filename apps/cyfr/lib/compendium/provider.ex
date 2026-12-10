@@ -3,11 +3,10 @@
 
 defmodule Compendium.Provider do
   @moduledoc """
-  The Compendium MCP tool provider: the `entry`, `aqua` and `registry`
-  tools, each with its actions declared by its tool module
-  (`Compendium.Providers.Entry`, `Compendium.Providers.Aqua`,
-  `Compendium.Providers.Registry`, `definition/0`), and the
-  `compendium://` resources.
+  The Compendium MCP tool provider: the `entry` and `registry` tools,
+  each with its actions declared by its tool module
+  (`Compendium.Providers.Entry`, `Compendium.Providers.Registry`,
+  `definition/0`), and the `compendium://` resources.
 
   Implements `Prima.Provider` (`tools/0`, `handle/3`), which the operation
   table validates at boot.
@@ -219,7 +218,6 @@ defmodule Compendium.Provider do
   def tools do
     [
       Compendium.Providers.Entry.definition(),
-      Compendium.Providers.Aqua.definition(),
       Compendium.Providers.Registry.definition()
     ]
   end
@@ -242,9 +240,6 @@ defmodule Compendium.Provider do
 
   def handle("entry", ctx, args),
     do: ctx |> Compendium.Providers.Entry.handle(args) |> index("Entry index")
-
-  def handle("aqua", ctx, args),
-    do: ctx |> Compendium.Providers.Aqua.handle(args) |> index("Agent index")
 
   def handle("registry", ctx, args),
     do: ctx |> Compendium.Providers.Registry.handle(args) |> index("Entry index")

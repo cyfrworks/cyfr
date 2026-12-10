@@ -4,10 +4,8 @@
 defmodule Prima.TurnStateTest do
   @moduledoc """
   The durable turn's vocabulary is one definition: the status sets
-  partition every status into open and terminal, the step, outcome,
-  decision, pause, scope and recovery sets are exact, a decision writes
-  one resolution, and a terminal status maps to exactly one attempt end
-  and one execution status.
+  partition every status into open and terminal, and the step, outcome,
+  opening and recovery sets are exact.
   """
   use ExUnit.Case, async: true
 
@@ -41,7 +39,6 @@ defmodule Prima.TurnStateTest do
     assert TurnState.outcomes() ==
              ["ok", "error", "denied", "skipped", "cancelled", "uncertain"]
 
-    assert TurnState.pause_reasons() == ["launch"]
     assert TurnState.opening_states() == ["proposed", "dispatched"]
     assert TurnState.recoveries() == ["replay_safe"]
   end
@@ -49,30 +46,6 @@ defmodule Prima.TurnStateTest do
   test "a replay-safe recovery is the one Prima.TurnStep replays" do
     for recovery <- TurnState.recoveries() do
       assert Prima.TurnStep.unresolved(%{kind: "tool", recovery: recovery}) == :replay
-    end
-  end
-
-  test "a terminal status writes one attempt end and one execution status" do
-    assert TurnState.attempt_end("completed") == {"completed", "ok"}
-    assert TurnState.attempt_end("failed") == {"failed", "error"}
-    assert TurnState.attempt_end("cancelled") == {"cancelled", "cancelled"}
-    assert TurnState.attempt_end("uncertain") == {"failed", "uncertain"}
-
-    assert TurnState.status_of("completed") == "completed"
-    assert TurnState.status_of("failed") == "failed"
-    assert TurnState.status_of("cancelled") == "cancelled"
-    assert TurnState.status_of("uncertain") == "failed"
-
-    for status <- TurnState.terminal_statuses() do
-      {_state, outcome} = TurnState.attempt_end(status)
-      assert outcome in TurnState.outcomes()
-    end
-  end
-
-  test "an open status has no terminal mapping" do
-    for status <- TurnState.open_statuses() do
-      assert_raise FunctionClauseError, fn -> TurnState.attempt_end(status) end
-      assert_raise FunctionClauseError, fn -> TurnState.status_of(status) end
     end
   end
 end

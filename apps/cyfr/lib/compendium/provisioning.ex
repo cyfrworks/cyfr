@@ -4,12 +4,11 @@
 defmodule Compendium.Provisioning do
   @moduledoc """
   Filling an athanor's Compendium: the seed bundle copied into its
-  `entries/` and registered as rows, the shipped Aqua tree checked
-  well-formed and copied into its `aqua/`, the published entries the
-  bundle depends on pulled from the registry, and the athanor's agents
-  indexed — so the athanor's Aqua answers from the first prompt. The seed
-  tree is the shipped default: what a release ships later is offered,
-  never pushed, and a reset copies it in again.
+  `entries/` and registered as rows, and the published entries the
+  bundle depends on pulled from the registry. The seed tree is the
+  shipped default: what a release ships later is offered, never pushed,
+  and a reset copies it in again. The athanor's Aqua is seeded by Aqua
+  itself, at its first read.
 
   The registry pull runs as the person whose sign-in caused it, so their
   pull credential is used; a seed context pulls anonymously, which serves
@@ -38,9 +37,9 @@ defmodule Compendium.Provisioning do
 
   A fill is a local half and then a registry half. The local half reads
   and writes only what this server holds: the athanor's roots, the seed
-  bundle copied in and scanned into rows, the shipped Aqua tree, the agent
-  index, and a first consent walk that mints the baseline consent of every
-  source the installed bundle can already run. The registry half pulls the
+  bundle copied in and scanned into rows, and a first consent walk that
+  mints the baseline consent of every source the installed bundle can
+  already run. The registry half pulls the
   bundle's published closure, walks the consents again, now with every
   vouched source required to hold one, and marks the athanor ready.
 
@@ -326,14 +325,10 @@ defmodule Compendium.Provisioning do
   end
 
   # The fill's local half: what it does from what this server holds, and
-  # nothing that waits on a registry. The agents are indexed before the
-  # consents are minted: an agent is a consent source, and its revision
-  # bytes are registered by the index before any consent names it.
+  # nothing that waits on a registry.
   defp local_half(instance, claim, athanor_id, ctx) do
     with :ok <- Arca.ensure_roots(Context.actor(Athanor.seed_ctx(instance, athanor_id))),
-         {:ok, _scan} <- register_bundle(instance, athanor_id, claim),
-         :ok <- aqua_definitions(instance, athanor_id, claim),
-         :ok <- index_agents(ctx, claim) do
+         {:ok, _scan} <- register_bundle(instance, athanor_id, claim) do
       local_consents(ctx, claim)
     end
   end
@@ -362,9 +357,6 @@ defmodule Compendium.Provisioning do
 
   defp failed(instance, claim, athanor, {:error, {:closure, detail}}),
     do: Athanor.record_failure(instance, claim, athanor, :closure, detail)
-
-  defp failed(instance, claim, athanor, {:error, {:aqua_template, _} = reason}),
-    do: Athanor.record_failure(instance, claim, athanor, :aqua_template, reason)
 
   # The consent walk could not read what the athanor holds. Recorded as its
   # own step: an athanor nothing could be read for is not an athanor whose
@@ -417,8 +409,7 @@ defmodule Compendium.Provisioning do
   @doc """
   Make every provisioned athanor whole against the seed media a release
   shipped — without changing what the athanor chose. A shipped version a
-  row names but the tree no longer holds is copied back; an athanor
-  without its shipped soul gets the shipped Aqua tree; the bundle's
+  row names but the tree no longer holds is copied back; the bundle's
   published dependencies are re-pulled and baseline consents minted for
   any row still without one. Newer shipped versions are NOT copied in:
   they read as available until a person pulls them, so an upgrade never
@@ -471,7 +462,6 @@ defmodule Compendium.Provisioning do
     end
 
     heal_shipped(ctx, athanor.id, claim)
-    settle_packs(ctx, athanor.id, claim)
 
     case AutoIndexer.scan(ctx: ctx) do
       {:ok, %{registered: registered}} when registered > 0 ->
@@ -503,26 +493,19 @@ defmodule Compendium.Provisioning do
 
     _ = pull_optional_deps(ctx, claim)
 
-    # The index and the mint speak for the athanor, so they are this sync's
-    # only while the claim is. The index says so in the transaction that
-    # writes it; the mint asks first, which is as close as it gets.
-    case index_agents(ctx, claim) do
-      :ok ->
-        case Athanor.holding(instance, athanor.id, claim) do
-          :ok -> bootstrap_synced(ctx, claim, athanor.id)
-          {:error, :claim_lost} -> Athanor.lost(athanor.id)
-        end
-
-      {:error, :claim_lost} ->
-        Athanor.lost(athanor.id)
+    # The mint speaks for the athanor, so it is this sync's only while the
+    # claim is: it asks first, which is as close as it gets.
+    case Athanor.holding(instance, athanor.id, claim) do
+      :ok -> bootstrap_synced(ctx, claim, athanor.id)
+      {:error, :claim_lost} -> Athanor.lost(athanor.id)
     end
 
     :ok
   end
 
   # What the athanor already chose, restored: a shipped version its rows
-  # name but its tree lacks, and the shipped Aqua tree when it holds no
-  # Aqua unit at all. A newer shipped version with no row is left available.
+  # name but its tree lacks. A newer shipped version with no row is left
+  # available.
   # Each copy is the sync's, published only under its claim and slot.
   defp heal_shipped(ctx, athanor_id, claim) do
     actor = Context.actor(ctx)
@@ -556,43 +539,7 @@ defmodule Compendium.Provisioning do
         Logger.warning("[Provisioning] #{athanor_id}: heal skipped — #{inspect(reason)}")
     end
 
-    case Arca.Overlay.unit_statuses(Context.actor(ctx), "aqua") do
-      {:ok, statuses} ->
-        held? = Enum.any?(statuses, fn {_unit, status} -> status != :available end)
-
-        if not held? and statuses != %{} do
-          case Arca.Overlay.materialize_shipped(Context.actor(ctx), "aqua", claim: fence(claim)) do
-            {:ok, copied} ->
-              Logger.info(
-                "[Provisioning] #{athanor_id}: copied #{length(copied)} shipped Aqua unit(s)"
-              )
-
-            {:error, reason} ->
-              Logger.warning(
-                "[Provisioning] #{athanor_id}: Aqua not restored — #{inspect(reason)}"
-              )
-          end
-        end
-
-      {:error, reason} ->
-        Logger.warning("[Provisioning] #{athanor_id}: Aqua heal skipped — #{inspect(reason)}")
-    end
-
     :ok
-  end
-
-  # The packs made whole against the release: the scrolls of the layout
-  # before packs moved into `mine`, and `cyfr` the seed's again with its
-  # switch kept (`Compendium.Packs.settle/2`). A heal: what fails is said
-  # and the next boot tries again.
-  defp settle_packs(ctx, athanor_id, claim) do
-    case Compendium.Packs.settle(ctx, claim: fence(claim)) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning("[Provisioning] #{athanor_id}: packs not settled — #{inspect(reason)}")
-    end
   end
 
   # Idempotent by construction: every already-consented ref lands in
@@ -661,47 +608,6 @@ defmodule Compendium.Provisioning do
       {:ok, [_ | _]} -> :ok
       {:ok, []} -> {:error, :bundle_missing}
       {:error, reason} -> {:error, {:bundle_unreadable, reason}}
-    end
-  end
-
-  # The shipped Aqua tree, checked well-formed first (a mount with no soul,
-  # or a soul or crew member that does not parse, fails loud here, at the one
-  # moment an operator is watching, instead of as an empty roster later),
-  # then copied into the athanor's `aqua/` — every shipped unit it does not
-  # yet hold, `cyfr` among them, under the attempt's claim and slot — and
-  # the person's first pack, `mine`, made empty.
-  defp aqua_definitions(instance, athanor_id, claim) do
-    ctx = Athanor.seed_ctx(instance, athanor_id)
-    actor = Context.actor(ctx)
-
-    with :ok <- Compendium.AquaTemplate.seed_check(instance),
-         {:ok, _copied} <- Arca.Overlay.materialize_shipped(actor, "aqua", claim: fence(claim)),
-         :ok <- Compendium.Packs.settle(ctx, claim: fence(claim), fill: true) do
-      :ok
-    else
-      {:error, reason} -> {:error, {:aqua_template, reason}}
-    end
-  end
-
-  # The athanor's agents as rows, derived from the tree the seed just
-  # filled or the release just moved, written in the same transaction that
-  # holds the claim and verifies the member slot it was taken under: an
-  # attempt a successor took over, or whose member lost that slot,
-  # publishes no index, and that is the one failure here that IS
-  # provisioning's, since the successor owns the athanor from that moment.
-  # Anything else — a file that would not parse, a tree that could not be
-  # read — leaves the rows as they were and is reported.
-  defp index_agents(ctx, claim) do
-    case Compendium.AgentIndex.sync(ctx, claim: fence(claim)) do
-      {:ok, _} ->
-        :ok
-
-      {:error, :claim_lost} ->
-        {:error, :claim_lost}
-
-      {:error, reason} ->
-        Logger.warning("[Provisioning] agent index not synced: #{inspect(reason)}")
-        :ok
     end
   end
 

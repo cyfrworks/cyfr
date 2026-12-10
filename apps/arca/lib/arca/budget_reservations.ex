@@ -215,7 +215,7 @@ defmodule Arca.BudgetReservations do
   each reservation those charges were on and each open reservation of a
   root among `root_execution_ids` written once, by id, decremented by
   what its given-back rows held and, for a root's, closed. A write that
-  ends several runs or turns calls it once, after the last of them
+  ends several runs calls it once, after the last of them
   (`Arca.Execution.settle_descendants!/2` states the order). Answers, by
   holder, `%{reservation_id, id}` of each charge given back; a charge a
   give-back or a sweep released first is not answered, and a holder with

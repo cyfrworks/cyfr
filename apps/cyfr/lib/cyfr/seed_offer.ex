@@ -94,8 +94,8 @@ defmodule Cyfr.SeedOffer do
   default), `:key` (`"instance"` by default), `:owner` (the
   claim's owner, the acting activation by default), `:lease_ms`, and
   `:sync`, the work itself, given the instance it offers to, which the
-  composition root names (`Compendium.sync_seeds/1`): the host names no
-  domain.
+  composition root names (`Cyfr.Application.sync_seeds/1`, the
+  Compendium's and Aqua's): the host names no domain.
   """
   def start_link(opts \\ []) when is_list(opts) do
     GenServer.start_link(__MODULE__, opts)

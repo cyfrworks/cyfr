@@ -1704,7 +1704,7 @@ defmodule Cyfr.BoundariesTest do
           &(&1.into == "Compendium" and "apps/cyfr/lib/aqua/**/*.ex" in &1.from)
         ) || flunk("no surface row fences the assistant into the Compendium domain's root")
 
-      assert row.allow == ["Compendium"]
+      assert row.allow == ["Compendium", "Compendium.ProjectionReconciler"]
       assert "apps/cyfr/lib/aqua.ex" in row.from
 
       planted = [
@@ -1714,7 +1714,7 @@ defmodule Cyfr.BoundariesTest do
            alias Compendium.AgentSource
 
            def agent(ctx, name), do: Compendium.agent(ctx, name)
-           def snapshot(ctx, name), do: Compendium.AgentIndex.snapshot(ctx, name)
+           def latest(ctx, name), do: Compendium.Registry.get_latest(ctx, name, nil, "r")
            def rows(ctx), do: AgentSource.rows(ctx)
            def skills(ctx), do: Compendium.AquaSkills.index(ctx, 10)
          end
@@ -1722,7 +1722,31 @@ defmodule Cyfr.BoundariesTest do
       ]
 
       assert Boundaries.surface_violations(row, planted) ==
-               ["Compendium.AgentIndex", "Compendium.AgentSource", "Compendium.AquaSkills"]
+               ["Compendium.AgentSource", "Compendium.AquaSkills", "Compendium.Registry"]
+    end
+
+    test "the Compendium naming the assistant is reported" do
+      row =
+        Enum.find(
+          Boundaries.surfaces(),
+          &(&1.into == "Aqua" and "apps/cyfr/lib/compendium/**/*.ex" in &1.from)
+        ) || flunk("no surface row fences the Compendium out of the assistant")
+
+      assert row.allow == []
+      assert "apps/cyfr/lib/compendium.ex" in row.from
+
+      planted = [
+        {"apps/cyfr/lib/compendium/planted.ex",
+         CodeLines.aliases(~S'''
+         defmodule Compendium.Planted do
+           def projections, do: [Aqua.Files.Index]
+           def rows(ctx), do: Aqua.Files.Index.list(ctx)
+           def soul, do: Aqua.Files.Path.soul_file()
+         end
+         ''')}
+      ]
+
+      assert Boundaries.surface_violations(row, planted) == ["Aqua.Files"]
     end
 
     test "the MCP surface naming the assistant is reported" do
@@ -2030,9 +2054,9 @@ defmodule Cyfr.BoundariesTest do
   # ---------------------------------------------------------------------------
 
   describe "the ports" do
-    test "there are five, and only five" do
-      assert length(Boundaries.ports()) == 5,
-             "a sixth port is an architecture change, not a catalog edit"
+    test "there are six, and only six" do
+      assert length(Boundaries.ports()) == 6,
+             "a seventh port is an architecture change, not a catalog edit"
     end
 
     test "every behaviour Sanctum declares is a listed port" do
@@ -2098,7 +2122,7 @@ defmodule Cyfr.BoundariesTest do
              """
     end
 
-    test "the boot installs the five in order, before its supervisor starts" do
+    test "the boot installs the six in order, before its supervisor starts" do
       source = SourceTree.read(Path.join(root(), "apps/cyfr/lib/cyfr/application.ex"))
       calls = for {_behaviour, call, _file} <- Boundaries.boot_writes(), do: call
 
@@ -2116,18 +2140,23 @@ defmodule Cyfr.BoundariesTest do
                "Prima.Caps",
                "Sanctum.Consent.Entries",
                "Sanctum.Proxy",
+               "Opus.Packs",
                "Arca.Storage.UnitLocator",
                "Cyfr.Instances.Resolver"
              ]
 
       for port <- Boundaries.ports() do
         assert is_binary(port.what) and is_binary(port.implemented_by)
-        assert port.declared_by in [:prima, :arca, :sanctum, :cyfr]
+        assert port.declared_by in [:prima, :arca, :sanctum, :opus, :cyfr]
         assert port.written_at_boot_by == "Cyfr.Application"
       end
 
       assert %{declared_by: :sanctum, implemented_by: "Emissary.External.Proxy"} =
                Enum.find(Boundaries.ports(), &(&1.behaviour == "Sanctum.Proxy"))
+
+      # Opus mounts Aqua's packs in a program session and never names Aqua.
+      assert %{declared_by: :opus, implemented_by: "Aqua.Files.Packs"} =
+               Enum.find(Boundaries.ports(), &(&1.behaviour == "Opus.Packs"))
     end
 
     test "every declaring module installs, reads and refuses the one way" do
@@ -2153,8 +2182,9 @@ defmodule Cyfr.BoundariesTest do
                {"Prima.Caps", Sanctum.Tenancy.Caps},
                {"Sanctum.Consent.Entries", Compendium.ConsentFacts},
                {"Sanctum.Proxy", Emissary.External.Proxy},
+               {"Opus.Packs", Aqua.Files.Packs},
                {"Arca.Storage.UnitLocator",
-                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.EntryPath}},
+                %{"aqua" => Aqua.Files.Path, "entries" => Compendium.EntryPath}},
                {"Cyfr.Instances.Resolver", Cyfr.Instances.Configured}
              ]
     end

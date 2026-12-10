@@ -13,10 +13,10 @@ defmodule Cyfr.Test.StepBench do
   one text block at once, so the time measured is the host's and not a
   provider's. Each
   step is one turn run by `Aqua.Loop` on a thread of its own: the loop
-  claims the root, records and dispatches the chat step, and runs the
-  stub as a child through `Opus.run_child/5` — the chain's
-  transition and invoke charge, admission with its hold and step barriers,
-  the slot, the WASM runtime, the emit path and the terminal write.
+  takes the turn's slot, records and dispatches the chat step, and runs
+  the stub as a run of its own under the brain's grant
+  (`Opus.run_root/5`) — admission with its hold and step barriers, the
+  slot, the WASM runtime, the emit path and the terminal write.
 
   Before its first delta every chat step makes one request: a `GET` the
   turn's message carries as `{"bench_fetch": request}` (which the loop
@@ -36,7 +36,7 @@ defmodule Cyfr.Test.StepBench do
   The difference in first delta between the modes is the hop's own share.
 
   The step's timings are the `Opus.StepSpans` events of its chat
-  step's child execution. Everything runs inside one SQL sandbox
+  step's run. Everything runs inside one SQL sandbox
   checkout, rolled back when the run ends, with storage and the seed tree
   in temporary directories removed with it. The upstream is the bench's:
   it is stopped and joined when the run ends, however it ends.
@@ -49,7 +49,6 @@ defmodule Cyfr.Test.StepBench do
   @stub_name "step-stub"
   @stub "r:local.openai"
   @stub_version "0.1.0"
-  @soul "agent:local.aqua"
   @key_field "STUB_API_KEY"
   @key "sk-step-stub"
   @connection "api_key"
@@ -394,13 +393,14 @@ defmodule Cyfr.Test.StepBench do
   # A person chatting in Prism: each bench turn is an interactive one.
   defp athanor!(port) do
     ctx = Sanctum.TestContext.local(:prism)
+    # A describe is a root of its own, admitted only in a filled athanor.
+    _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
 
-    if @soul not in minted or @stub not in minted,
-      do: raise("the bench athanor minted #{inspect(minted)}, not the soul and #{@stub}")
+    if @stub not in minted, do: raise("the bench athanor minted #{inspect(minted)}, not #{@stub}")
 
     bind_key!(ctx, port)
     ctx
@@ -548,7 +548,7 @@ defmodule Cyfr.Test.StepBench do
     end)
   end
 
-  # The turn's other children (the brain's `describe`) are not the step.
+  # The turn's other runs (the brain's `describe`) are not the step.
   defp discard_spans do
     receive do
       {:step_span, _execution_id, _event, _duration} -> discard_spans()

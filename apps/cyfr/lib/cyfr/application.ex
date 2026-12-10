@@ -32,23 +32,24 @@ defmodule Cyfr.Application do
 
   @impl true
   def start(_type, _args) do
-    # The five ports' one write each, before every domain this
+    # The six ports' one write each, before every domain this
     # application starts: each declaring module reads its implementation
     # from the term written here, and an uninstalled port raises where it
     # is asked rather than answering as though nothing were there. The
     # storage and counted caps, asked on the first tenant byte; the
     # entry facts a consent rests on; the proxied `server:tool` tools
-    # the table resolves on a miss and a grant names; the overlaid
-    # roots' unit locators, asserted against the layout here before
-    # Bootstrap or the tincture registry scans the union; and the
-    # resolver of the CYFRs this release holds, before the endpoint
-    # routes anything to one.
+    # the table resolves on a miss and a grant names; the packs a
+    # program session mounts; the overlaid roots' unit locators,
+    # asserted against the layout here before Bootstrap or the tincture
+    # registry scans the union; and the resolver of the CYFRs this
+    # release holds, before the endpoint routes anything to one.
     Prima.Caps.install!(Sanctum.Tenancy.Caps)
     Sanctum.Consent.Entries.install!(Compendium.ConsentFacts)
     Sanctum.Proxy.install!(Emissary.External.Proxy)
+    Opus.Packs.install!(Aqua.Files.Packs)
 
     Arca.Storage.UnitLocator.install!(%{
-      "aqua" => Compendium.AquaPath,
+      "aqua" => Aqua.Files.Path,
       Compendium.EntryPath.root() => Compendium.EntryPath
     })
 
@@ -720,6 +721,11 @@ defmodule Cyfr.Application do
              Application.get_env(:cyfr, :status_watch_enabled, true)
            end)
          )},
+      # Aqua's agent index follows its root's changes as the Compendium's
+      # registry follows its own (`Compendium.ProjectionReconciler`):
+      # every read passes the index's barrier, so nothing waits on this
+      # child to be right. 5 s: its terminate detaching its handler.
+      Supervisor.child_spec(Aqua.Files.Index, shutdown: 5_000),
       Emissary.Supervisor,
       # Recurring runs: the runs the scheduler fires are
       # tasks of their own, monitored by it. Last among the domains, so a
@@ -773,9 +779,19 @@ defmodule Cyfr.Application do
   # The seed offer's child spec, read by the shutdown census, which the
   # suite's boot (boot work off) does not start.
   def seed_offer_spec do
-    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/1, follow: true},
+    Supervisor.child_spec({Cyfr.SeedOffer, sync: &__MODULE__.sync_seeds/1, follow: true},
       restart: :temporary
     )
+  end
+
+  @doc false
+  # The seed offer's work for a CYFR, each domain's facade entry: the
+  # Compendium's seeded entries made whole against the release, then
+  # Aqua's files.
+  @spec sync_seeds(Prima.Instance.t()) :: :ok
+  def sync_seeds(instance) do
+    :ok = Compendium.sync_seeds(instance)
+    Aqua.sync_seeds(instance)
   end
 
   # The seed offer and the no-person notice are boot work, which a test

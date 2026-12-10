@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.Packs do
+defmodule Aqua.Files.Packs do
   @moduledoc """
   The athanor's packs of scrolls. A pack is a folder of files kept as its
-  author made them, at `aqua/scrolls/<pack>/` (`Compendium.AquaPath`), with
+  author made them, at `aqua/scrolls/<pack>/` (`Aqua.Files.Path`), with
   CYFR's record of it at the folder's root (`.cyfr-pack.json`). A scroll is
   a folder of the pack's `skills/` that holds a `SKILL.md`, the Agent
   Skills layout, named `<pack>:<scroll>` wherever CYFR names it.
@@ -31,7 +31,7 @@ defmodule Compendium.Packs do
   writes the record or a tree in one commit, is this module's: bringing a
   pack in or updating it, the switch and copying a scroll. Download reads
   the folder. No turn reaches any of it: a turn proposes a scroll, and the
-  person's Save writes it (`Compendium.Providers.Aqua`).
+  person's Save writes it (`Aqua.Providers.Aqua`).
 
   ## The record
 
@@ -46,10 +46,10 @@ defmodule Compendium.Packs do
 
   ## The reading T5c consumes
 
-  `pack_digest/2` is the SHA-256 of every pack's name and revision digest
+  `digest/2` is the SHA-256 of every pack's name and revision digest
   (the journal's `content_identity`, `Arca.Overlay.content_identity/1`),
   switched off ones included, in name order, read from the rows alone.
-  `pack_view/3` answers the packs that digest names and the archive a
+  `view/3` answers the packs that digest names and the archive a
   keeper's copy of them is put by (see its doc), or `{:moved, current}`
   when the store has moved on.
 
@@ -62,9 +62,11 @@ defmodule Compendium.Packs do
   bounds, is carried by no harness and its card says why.
   """
 
-  alias Compendium.AquaAgent
-  alias Compendium.AquaPath
-  alias Compendium.PackArchive
+  @behaviour Opus.Packs
+
+  alias Aqua.Files.Agent, as: AquaAgent
+  alias Aqua.Files.Path, as: AquaPath
+  alias Aqua.Files.PackArchive
   alias Sanctum.Context
 
   @max_bytes 131_072
@@ -396,7 +398,8 @@ defmodule Compendium.Packs do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Every pack the athanor holds, switched on or off, in name order, each
+  Every pack the athanor holds, its Aqua seeded first
+  (`Aqua.Files.Seed.ensure/1`), switched on or off, in name order, each
   with its record, its files' count and bytes, its scrolls, the parts a
   harness may carry, and why no harness carries it when one does not
   (`past`). A folder whose record cannot be read is listed with `past`
@@ -405,6 +408,8 @@ defmodule Compendium.Packs do
   @spec list(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def list(%Context{} = ctx) do
     actor = Context.actor(ctx)
+
+    _seeded = Aqua.Files.Seed.ensure(ctx)
 
     with {:ok, names} <- pack_names(actor) do
       cards = Enum.flat_map(names, &List.wrap(read_pack(actor, &1, :card)))
@@ -967,7 +972,8 @@ defmodule Compendium.Packs do
   end
 
   @doc """
-  The index cut to `limit` entries with a count of the names not read —
+  The index cut to `limit` entries with a count of the names not read,
+  the athanor's Aqua seeded first (`Aqua.Files.Seed.ensure/1`) —
   `%{entries: [...], more: n}`. A cut index is what a model reads: only
   scrolls a harness carries and their authors did not keep from the
   model, read in name order until `limit` of them are found. `:all` lists
@@ -976,6 +982,8 @@ defmodule Compendium.Packs do
   @spec index(Context.t(), pos_integer() | :all) ::
           {:ok, %{entries: [entry()], more: non_neg_integer()}} | {:error, term()}
   def index(%Context{} = ctx, limit) do
+    _seeded = Aqua.Files.Seed.ensure(ctx)
+
     with {:ok, entries} <- on_entries(Context.actor(ctx)) do
       case limit do
         :all ->
@@ -1165,8 +1173,9 @@ defmodule Compendium.Packs do
   switch is inside that revision, in the record, so the digest names
   which packs are on. An `athanor` that is not the actor's is never read.
   """
-  @spec pack_digest(Context.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
-  def pack_digest(%Context{} = ctx, athanor) do
+  @impl Opus.Packs
+  @spec digest(Context.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  def digest(%Context{} = ctx, athanor) do
     with :ok <- own_athanor(ctx, athanor),
          {:ok, revisions} <- revisions(Context.actor(ctx)),
          do: {:ok, set_digest(revisions)}
@@ -1197,16 +1206,17 @@ defmodule Compendium.Packs do
 
   `archive` is the stream a keeper's copy of the packs is put by
   (`Opus.Programs.Session`), made from the same one reading of each pack:
-  a plain ustar archive (`Compendium.PackArchive.tar/1`) whose first entry
+  a plain ustar archive (`Aqua.Files.PackArchive.tar/1`) whose first entry
   is the manifest `#{@archive_manifest}`, the JSON `{"files": [line, …]}`
   of every file handed, each line as `files` gives it with its path
   `<pack>/<path inside the pack>`, then each of those files under that
   path, in the manifest's order. A set that hands no file is the manifest
   `{"files":[]}` alone. No record is in it.
   """
-  @spec pack_view(Context.t(), String.t(), String.t()) ::
+  @impl Opus.Packs
+  @spec view(Context.t(), String.t(), String.t()) ::
           {:ok, map()} | {:moved, String.t()} | {:error, term()}
-  def pack_view(%Context{} = ctx, athanor, digest) when is_binary(digest) do
+  def view(%Context{} = ctx, athanor, digest) when is_binary(digest) do
     actor = Context.actor(ctx)
 
     with :ok <- own_athanor(ctx, athanor),
@@ -1216,12 +1226,12 @@ defmodule Compendium.Packs do
       if current != digest do
         {:moved, current}
       else
-        view(actor, revisions, digest)
+        read_view(actor, revisions, digest)
       end
     end
   end
 
-  defp view(actor, revisions, digest) do
+  defp read_view(actor, revisions, digest) do
     Enum.reduce_while(revisions, {:ok, []}, fn {name, identity}, {:ok, acc} ->
       case Arca.read_subtree(actor, AquaPath.pack_dir(name)) do
         {:ok, pairs} ->
@@ -1327,7 +1337,7 @@ defmodule Compendium.Packs do
     ])
   end
 
-  # The one rule of what a program is handed of a pack, which `pack_view/3`,
+  # The one rule of what a program is handed of a pack, which `view/3`,
   # `pack_file/4` and the cards all ask: a pack switched off is handed
   # nothing; one switched on but past a pack's bounds (a migrated `mine`
   # that holds more than a pack may, say) stays in the store and is handed
@@ -1400,7 +1410,7 @@ defmodule Compendium.Packs do
   @doc """
   One file of a pack by its path inside the pack, for `athanor` under the
   actor: its bytes, from one reading of the pack. Only a pack a program
-  is handed answers (`pack_view/3`'s rule: switched on and within a
+  is handed answers (`view/3`'s rule: switched on and within a
   pack's bounds); a pack switched off or withheld answers no file, by any
   path, `{:error, :not_found}`. The record is no file of the pack.
   """
@@ -1505,7 +1515,7 @@ defmodule Compendium.Packs do
 
   @doc """
   The rule an ordinary write into a pack meets (`Arca.Storage.UnitLocator`,
-  through `Compendium.AquaPath`): asked under the pack's draft with its
+  through `Aqua.Files.Path`): asked under the pack's draft with its
   committed objects (`nil` when the write would make the pack) and the
   objects the write would leave. A write under a new folder makes a pack
   of the person's own, its record minted, except under `cyfr`; a write

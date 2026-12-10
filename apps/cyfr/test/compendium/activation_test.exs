@@ -379,28 +379,29 @@ defmodule Compendium.ActivationTest do
   end
 
   describe "a dependency the registry cannot answer for" do
+    @tag :capture_log
     test "fails the resolution with its own error, never as an absent dependency", %{ctx: ctx} do
       root =
-        publish!(ctx, "agent-caller",
+        publish!(ctx, "outage-caller",
           manifest: %{
             "dependencies" => %{
-              "static" => [%{"ref" => "agent:local.aqua", "optional" => true}]
+              "static" => [%{"ref" => "r:local.outage-dep:1.0.0", "optional" => true}]
             }
           }
         )
 
-      # Aqua's is the one agent that is a source: with no Aqua in the tree,
-      # an optional dependency that is not there is absent.
+      # Not installed, an optional dependency is absent.
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
-      assert Map.keys(graph) == ["r:local.agent-caller"]
+      assert Map.keys(graph) == ["r:local.outage-caller"]
 
-      # A roster that cannot be read says nothing about whether the agent
-      # is there.
-      :ok = Arca.put(Sanctum.Context.actor(ctx), ["aqua", "crew"], "not a directory")
+      # A store that cannot answer says nothing about whether the
+      # dependency is there.
+      Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
       Registry.invalidate_executor_caches(ctx)
 
-      assert {:error, :enotdir} = Activation.resolve(ctx, root)
-      assert {:error, :enotdir} = Activation.resolve_verified(ctx, root)
+      assert {:error, reason} = Activation.resolve(ctx, root)
+      assert {:error, ^reason} = Activation.resolve_verified(ctx, root)
+      refute match?({:incomplete, _}, reason)
     end
 
     test "a registry behind its tree answers unavailable before the cache is asked", %{ctx: ctx} do

@@ -51,6 +51,8 @@ defmodule Arca.TurnFenceRaceTest do
     {:ok, turn} =
       unboxed(fn ->
         TurnStorage.start(actor, turn.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
           fence: turn.fence,
           recovery_limit: 3
         })
@@ -80,7 +82,11 @@ defmodule Arca.TurnFenceRaceTest do
     host =
       Task.async(fn ->
         unboxed(fn ->
-          TurnStorage.supersede(actor, turn.id, %{fence: turn.fence})
+          TurnStorage.supersede(actor, turn.id, %{
+            grant: :stored,
+            verify: &Arca.Test.Actor.admits/1,
+            fence: turn.fence
+          })
         end)
       end)
 

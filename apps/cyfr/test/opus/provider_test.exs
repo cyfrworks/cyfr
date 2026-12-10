@@ -679,7 +679,7 @@ defmodule Opus.ProviderTest do
       assert started(ctx) == before
     end
 
-    test "the assistant's model reads unavailable, not a key to connect, while its graph is",
+    test "a brain's grant reads unavailable, not a key to connect, while its graph is",
          %{ctx: _ctx} do
       n = System.unique_integer([:positive])
       user = "local|idp|graph-outage-#{n}"
@@ -696,33 +696,26 @@ defmodule Opus.ProviderTest do
       # The athanor's Aqua runs on the shipped openai, its key bound
       # (`Cyfr.Test.SeedBundle`).
       ctx = PrismWeb.ConnCase.ready_athanor!(athanor.id, user)
-      soul = Prima.AgentRef.soul_ref()
       brain = Cyfr.Test.SeedBundle.local_unit!("r", "openai")
+      {:ok, brain_name} = Prima.EntryRef.to_name_ref(brain.ref)
 
       agents = [
         %{
           "name" => "aqua",
-          "type" => Compendium.agent_soul_type(),
+          "type" => Aqua.Files.Agent.soul_type(),
           "brain_ref" => brain.ref
         }
       ]
 
-      assert %{"aqua" => {:ready, resolved}} = Aqua.model_status(ctx, agents)
-      assert {:ok, _authority} = Opus.authority_for(ctx, :default, soul)
+      assert %{"aqua" => {:ready, _resolved}} = Aqua.model_status(ctx, agents)
+      assert {:ok, _authority} = Opus.authority_for(ctx, :default, brain_name)
 
-      # The entry index falls behind once the model's own listing and
-      # plan have read ready, as the assistant's load reads its profiles.
-      behind_at_profiles!(ctx, soul, brain.rel)
+      # The entry index falls behind as the brain's load reads its
+      # profiles: a turn's model call roots on that grant, and is refused
+      # as any root's is while the index cannot catch up.
+      behind_at_profiles!(ctx, brain_name, brain.rel)
 
-      assert Aqua.model_status(ctx, agents) == %{
-               "aqua" => {:consent_unavailable, resolved}
-             }
-
-      # The crew's grant names the hands its tools need as the entry index
-      # holds them, so its graph is refused as any root's is while the
-      # index cannot catch up.
-      assert {:error, {:unavailable, "The graph of reagents this run needs"}} =
-               Opus.authority_for(ctx, :default, soul)
+      assert {:error, :projection_unavailable} = Opus.authority_for(ctx, :default, brain_name)
     end
   end
 
@@ -1472,17 +1465,17 @@ defmodule Opus.ProviderTest do
       assert running_result.count == 0
     end
 
-    test "paused is a filter the gate admits, answering only the athanor's paused rows" do
+    test "cancelled is a filter the gate admits, answering only the athanor's cancelled rows" do
       ctx = Sanctum.TestContext.local() |> Sanctum.TestContext.via(:api)
       now = NaiveDateTime.utc_now()
-      [paused, running, foreign] = for _ <- 1..3, do: Prima.UUID7.execution_id()
+      [cancelled, running, foreign] = for _ <- 1..3, do: Prima.UUID7.execution_id()
 
       reference = "r:local.filter:1.0.0"
 
       for {id, status, athanor} <- [
-            {paused, "paused", ctx.athanor_id},
+            {cancelled, "cancelled", ctx.athanor_id},
             {running, "running", ctx.athanor_id},
-            {foreign, "paused", ctx.athanor_id <> "_other"}
+            {foreign, "cancelled", ctx.athanor_id <> "_other"}
           ] do
         {1, _} =
           Arca.Repo.insert_all("executions", [
@@ -1498,10 +1491,10 @@ defmodule Opus.ProviderTest do
           ])
       end
 
-      assert {:ok, %{count: 1, executions: [%{execution_id: ^paused, status: "paused"}]}} =
+      assert {:ok, %{count: 1, executions: [%{execution_id: ^cancelled, status: "cancelled"}]}} =
                Sanctum.Gate.call_external("execution", ctx, %{
                  "action" => "list",
-                 "status" => "paused"
+                 "status" => "cancelled"
                })
     end
 
@@ -1788,6 +1781,116 @@ defmodule Opus.ProviderTest do
                  from(e in "executions", where: e.id in ^[id, intact.id], select: e.status)
                )
     end
+  end
+
+  # ============================================================================
+  # A Turn's Chain
+  # ============================================================================
+
+  describe "a call from a turn" do
+    # Two runs a turn started, each a root naming its turn, a child one of
+    # them started, which names the turn too; and, in the same athanor, a
+    # run another turn started and a run no turn started. The turn's
+    # lineage is the one the gate stamps (`Sanctum.Dispatch`).
+    setup %{ctx: ctx} do
+      first = turn_run!(ctx, turn_id: "turn_scope")
+      second = turn_run!(ctx, turn_id: "turn_scope")
+
+      child =
+        Opus.Record.new(ctx, "r:local.child:1.0.0", @call,
+          function: "api#run",
+          parent_execution_id: first.id,
+          root_execution_id: first.id
+        )
+
+      {:ok, grant} = Opus.Record.inherited_grant(ctx.instance, ctx.athanor_id, first.id)
+      :ok = Opus.Record.write_started(ctx, child, grant: grant)
+
+      lineage = %{
+        "turn_id" => "turn_scope",
+        "fence" => 1,
+        "step_id" => "step_scope",
+        "thread_id" => "thread_scope"
+      }
+
+      {:ok,
+       lineage: lineage,
+       mine: [first.id, second.id, child.id],
+       others: [turn_run!(ctx, turn_id: "turn_other").id, turn_run!(ctx, []).id]}
+    end
+
+    test "logs and cancel of another run in the athanor are refused as outside the chain",
+         %{ctx: ctx, lineage: lineage, mine: mine, others: others} do
+      for action <- ["logs", "cancel"], other <- others do
+        assert Provider.handle(
+                 "execution",
+                 ctx,
+                 Map.merge(%{"action" => action, "execution_id" => other}, lineage)
+               ) == {:error, "Execution not found in this chain: #{other}"},
+               "#{action} #{other}"
+      end
+
+      # The turn's own runs, and what they started, are its to read.
+      for id <- mine do
+        assert {:ok, %{execution_id: ^id}} =
+                 Provider.handle(
+                   "execution",
+                   ctx,
+                   Map.merge(%{"action" => "logs", "execution_id" => id}, lineage)
+                 )
+      end
+
+      assert ["running"] ==
+               Arca.Repo.all(
+                 from(e in "executions", where: e.id in ^(mine ++ others), select: e.status)
+               )
+               |> Enum.uniq()
+    end
+
+    test "list lists the turn's runs and their descendants and nothing else",
+         %{ctx: ctx, lineage: lineage, mine: mine} do
+      assert {:ok, %{executions: listed}} =
+               Provider.handle("execution", ctx, Map.put(lineage, "action", "list"))
+
+      assert Enum.sort(for(%{execution_id: id} <- listed, do: id)) == Enum.sort(mine)
+    end
+
+    test "list lists the turn's runs when the athanor's newer runs outnumber its limit",
+         %{ctx: ctx, lineage: lineage, mine: mine} do
+      # Newer than every run of the turn, and as many as the limit takes.
+      for _ <- mine, do: turn_run!(ctx, [])
+
+      assert {:ok, %{executions: listed}} =
+               Provider.handle(
+                 "execution",
+                 ctx,
+                 Map.merge(lineage, %{"action" => "list", "limit" => length(mine)})
+               )
+
+      assert Enum.sort(for(%{execution_id: id} <- listed, do: id)) == Enum.sort(mine)
+    end
+
+    test "an in-chain call carrying no lineage is refused, never shown the athanor's runs",
+         %{ctx: ctx, mine: mine, others: others} do
+      guest = Context.enter_guest(ctx)
+
+      assert {:error, "Executions are listed in the calling chain, and this call names none"} =
+               Provider.handle("execution", guest, %{"action" => "list"})
+
+      for action <- ["logs", "cancel"], id <- mine ++ others do
+        assert {:error, _refused} =
+                 Provider.handle("execution", guest, %{"action" => action, "execution_id" => id})
+      end
+
+      # The external plane keeps the athanor-wide view.
+      assert {:ok, %{count: 5}} = Provider.handle("execution", ctx, %{"action" => "list"})
+    end
+  end
+
+  defp turn_run!(ctx, opts) do
+    record = Opus.Record.new(ctx, @test_ref, @call, [function: "api#run"] ++ opts)
+    :ok = Opus.Record.write_started(ctx, record)
+    record
   end
 
   defp assert_damaged_record(reason) do

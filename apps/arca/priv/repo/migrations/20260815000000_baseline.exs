@@ -1190,7 +1190,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # spelled as literal lists so this file stays the frozen text its
     # fingerprint hashes.
     execution_status =
-      known("executions_status_known", "status", ~w(running paused completed failed cancelled))
+      known("executions_status_known", "status", ~w(running completed failed cancelled))
 
     # The refusal classes (`Prima.Refusal.classes/0`) a failed run's error
     # is kept under.
@@ -1243,10 +1243,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :profile_id, :string
       # The consent revision the root's authority was loaded at.
       add :consent_id, :string
-      # The turn an execution belongs to, and the schedule that fired it.
+      # The turn a run belongs to, written at the admission of a run a
+      # turn starts and copied into every descendant's row at its
+      # admission; and the schedule that fired it.
       add :turn_id, :string
       add :schedule_id, :string
-      # reagent | turn | tool_call
+      # reagent | tool_call
       add :kind, :string, null: false, default: "reagent"
       # The attempt that currently owns the row (`execution_attempts`).
       add :current_attempt, :string
@@ -1312,7 +1314,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       known(
         "execution_attempts_state_known",
         "state",
-        ~w(running paused completed failed cancelled lapsed)
+        ~w(running completed failed cancelled lapsed)
       )
 
     # Null while the attempt is open, which the check admits: a check
@@ -1463,7 +1465,6 @@ defmodule Arca.Repo.Migrations.Baseline do
           ),
           null: false
 
-      add :turn_id, :string
       add :step_id, :string
       add :seq, :integer, null: false
       add :type, :string, null: false
@@ -1472,7 +1473,6 @@ defmodule Arca.Repo.Migrations.Baseline do
     end
 
     create unique_index(:execution_events, [:execution_id, :seq])
-    create index(:execution_events, [:athanor_id, :turn_id])
 
     # An execution's retained input or result, as a reference: the digest
     # and size of the bytes, where they live under the athanor's `payloads/`
@@ -2385,8 +2385,8 @@ defmodule Arca.Repo.Migrations.Baseline do
            )
 
     # An occurrence of a schedule is a row of its own: claimed by one node
-    # (the cursor moves in the same write), started by the execution's
-    # admission, ended with the run.
+    # (the cursor moves in the same write), started by the run's admission
+    # or the turn's start, ended with the run or the turn.
     create table(:schedule_occurrences, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
@@ -2404,7 +2404,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       # schedule, while the schedule still awaits nothing else.
       add :once, :boolean, null: false, default: false
       add :state, :string, null: false
+      # The run a reagent's fire admitted, or the turn an Aqua line's fire
+      # started: by which the fire's end, its recovery and its note's
+      # first read find the occurrence.
       add :execution_id, :string
+      add :turn_id, :string
       add :attempts, :integer, null: false, default: 0
       add :claimed_by, :string
       add :claimed_at, :utc_datetime_usec, null: false
@@ -2768,8 +2772,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :accepted_at, :utc_datetime_usec, null: false
       add :ended_at, :utc_datetime_usec
       add :message_id, :string
-      add :root_execution_id, :string
-      add :attempt, :string
       add :runner_id, :string
       # The turn's fencing token: 1 when the turn is opened, raised by one
       # by every host transition that takes the turn from its holder.
@@ -2779,11 +2781,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       # when the turn starts or is first claimed; null while it is only
       # accepted. No default: the limit is the policy's, never storage's.
       add :recovery_limit, :integer
-      add :profile_id, :string
-      add :consent_id, :string
+      # The athanor's security generation the turn was admitted at, taken
+      # when it starts (`Sanctum.ExecutionStanding.capture/1`); null while
+      # it is only accepted. No default: the generation is the athanor's,
+      # never storage's.
+      add :athanor_generation, :integer
       add :agent_revision_digest, :string
       add :agent_capability_digest, :string
-      add :budget_id, :string
       add :model, :string
       # The exact brain release the turn runs on, a reagent's reference,
       # pinned at its first build.
@@ -2798,9 +2802,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The consumption boundary: the transcript a turn reads.
       add :window_upto_seq, :integer
       add :paused_at, :utc_datetime_usec
-      # launch
-      add :paused_reason, :string
-      add :launch_step_id, :string
       # How the turn was started (`Prima.Origin`), written when it is
       # accepted, so a turn recovered after a restart resumes under it.
       add :origin, :string, null: false
@@ -2817,8 +2818,6 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:turns, [:athanor_id, :thread_id, :accepted_at])
     create index(:turns, [:athanor_id, :status])
     create unique_index(:turns, [:thread_id, :message_id], where: "message_id IS NOT NULL")
-
-    create unique_index(:turns, [:root_execution_id], where: "root_execution_id IS NOT NULL")
 
     create table(:turn_steps, primary_key: false) do
       add :id, :string, primary_key: true, null: false

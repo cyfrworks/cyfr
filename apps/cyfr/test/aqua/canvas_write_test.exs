@@ -23,7 +23,6 @@ defmodule Aqua.CanvasWriteTest do
   alias Cyfr.Test.{ScriptedBuilder, ScriptedWorker}
   alias Sanctum.Consent.Bootstrap
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @canvas "runs-board"
   @files %{
@@ -72,11 +71,13 @@ defmodule Aqua.CanvasWriteTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     ctx = Sanctum.TestContext.local(:prism)
+    # A turn's model call is a root of its own, admitted only in a filled
+    # athanor.
+    _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @soul in minted
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    {:ok, _} = Bootstrap.run(ctx)
     # The brain's key is bound, which its runner's requests carry.
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model])

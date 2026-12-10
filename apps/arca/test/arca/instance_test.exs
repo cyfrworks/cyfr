@@ -751,7 +751,6 @@ defmodule Arca.InstanceTest do
        fn -> Arca.Execution.settle_descendants!(actor, "exec_probe") end},
       {"Execution.end_descendants!",
        fn -> Arca.Execution.end_descendants!(actor, "exec_probe") end},
-      {"ExecutionAttempts.pause!", fn -> Arca.ExecutionAttempts.pause!(actor, "att_probe") end},
       {"ExecutionAttempts.close!",
        fn -> Arca.ExecutionAttempts.close!(actor, "att_probe", closed, outcome, grant) end},
       {"ObjectRevisions.mark! :delete",

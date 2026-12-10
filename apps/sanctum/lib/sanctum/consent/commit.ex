@@ -407,8 +407,7 @@ defmodule Sanctum.Consent.Commit do
   # binding, and no preview stands before a grant: a reissue grants
   # exactly the head's servers, each by its name, digest and patterns, or
   # asks for the full consent. It would otherwise drop an entry's, which
-  # its decisions do not name, or add one an agent source's tools name now
-  # (`tool_server_decisions/3`), or bind a server's moved configuration.
+  # its decisions do not name, or bind a server's moved configuration.
   # The head's policy is read as every head's bytes are
   # (`Sanctum.Consent.Loader.head_blob/1`): one whose bytes fail their
   # digest or do not parse is the damaged profile it is, never a grant to
@@ -618,7 +617,7 @@ defmodule Sanctum.Consent.Commit do
          {:ok, bindings, entries} <- prepared_bindings(ctx, decisions, published, declared, place),
          {:ok, selections, lent} <-
            prepared_selections(ctx, decisions, published, place, provided),
-         {:ok, requested} <- tool_server_decisions(decisions, source_ref, source_entry),
+         requested = Map.get(decisions, :tool_servers) || [],
          {:ok, tool_servers} <- resolve_tool_servers(ctx, requested),
          # Build the blob before digest validation; preview renders these same bytes.
          blob_inputs = %{
@@ -738,32 +737,6 @@ defmodule Sanctum.Consent.Commit do
 
   # Reject non-list narrowing values; only an absent key uses the configured set.
   defp narrow_tool_patterns(_not_a_list, _exposed), do: :error
-
-  # An agent source's tool servers are those its own tools name
-  # (`Plan.declared_tool_servers/2`), shown and never chosen: decisions
-  # naming any are refused. An entry's are the caller's choice. Either
-  # is narrowed to what each server's configuration exposes now
-  # (`resolve_tool_servers/2`), which its digest leaves out: a turn's start
-  # holds Aqua's grant to its list narrowed the same way as the server
-  # exposes it then (`Aqua.Loop`), so an exposure that moved asks again.
-  defp tool_server_decisions(decisions, source_ref, entry) do
-    chosen = Map.get(decisions, :tool_servers) || []
-
-    with {:ok, manifest} <- manifest(entry, source_ref) do
-      case {Plan.declared_tool_servers(source_ref, manifest), chosen} do
-        {nil, chosen} ->
-          {:ok, chosen}
-
-        {declared, []} ->
-          {:ok, declared}
-
-        {_declared, _chosen} ->
-          {:error,
-           {:invalid_argument,
-            "Aqua's tool servers are those its list of tools names: its grant chooses none"}}
-      end
-    end
-  end
 
   # Resolve tool-server digests live during preparation. Include a
   # description baseline when the catalog is reachable.

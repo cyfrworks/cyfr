@@ -7,9 +7,8 @@ defmodule Arca.ExecutionAttemptsClaimTest do
   claim by that runner holds, another runner's is `:replayed`, and an
   attempt that is not the running owner at the named fence is `:lost`. An
   attempt is held only by its claimant, at its fence, while it runs and
-  owns its execution; a turn root is never claimed and so never held. A
-  held attempt is live while no cancel is asked of it and its execution
-  runs.
+  owns its execution. A held attempt is live while no cancel is asked of
+  it and its execution runs.
   A storage write's store call runs only once its attempt was found held;
   `Arca.ExecutionAttemptsWriteTest` covers the rest of that protocol.
   """
@@ -23,22 +22,19 @@ defmodule Arca.ExecutionAttemptsClaimTest do
     {:ok, actor: Sanctum.Context.actor(Sanctum.TestContext.local(:api))}
   end
 
-  defp admit!(actor, attrs \\ %{}) do
+  defp admit!(actor) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
         Arca.Test.SuiteBoot.instance(),
-        Map.merge(
-          %{
-            id: "exec_claim_#{System.unique_integer([:positive])}",
-            reference: "r:local.claim:0.1.0",
-            user_id: actor.user_id,
-            athanor_id: actor.athanor_id,
-            function: "api#run",
-            input: "{}",
-            origin: :programmatic
-          },
-          attrs
-        ),
+        %{
+          id: "exec_claim_#{System.unique_integer([:positive])}",
+          reference: "r:local.claim:0.1.0",
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          function: "api#run",
+          input: "{}",
+          origin: :programmatic
+        },
         Arca.Test.Actor.standing(actor.athanor_id)
       )
 
@@ -141,8 +137,8 @@ defmodule Arca.ExecutionAttemptsClaimTest do
     assert claimed_by(attempt.attempt) == nil
   end
 
-  test "an attempt a takeover retired can no longer be claimed or held", %{actor: actor} do
-    {execution, attempt} = admit!(actor)
+  test "an attempt the sweep lapsed can no longer be claimed or held", %{actor: actor} do
+    {_execution, attempt} = admit!(actor)
 
     assert :ok =
              ExecutionAttempts.claim(
@@ -155,15 +151,16 @@ defmodule Arca.ExecutionAttemptsClaimTest do
 
     assert ExecutionAttempts.held?(actor, attempt.attempt, 1, "runner_a")
 
-    {:ok, %{attempt: successor}} =
-      ExecutionAttempts.takeover(actor, execution.id,
-        boot_id: Arca.Test.SuiteBoot.activation(),
-        lease_until: ExecutionAttempts.lease_until(Arca.Test.SuiteBoot.instance()),
-        grant: :stored,
-        verify: &Arca.Test.Actor.admits/1
-      )
+    lease = Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, attempt.attempt).lease_until
 
-    assert successor.fence == 2
+    assert {:ok, 1} =
+             ExecutionAttempts.lapse(
+               Arca.Test.SuiteBoot.instance(),
+               attempt.attempt,
+               lease,
+               Arca.Test.Actor.stored()
+             )
+
     refute ExecutionAttempts.held?(actor, attempt.attempt, 1, "runner_a")
 
     assert {:error, :lost} =
@@ -183,15 +180,6 @@ defmodule Arca.ExecutionAttemptsClaimTest do
                actor,
                attempt.attempt,
                1,
-               "runner_b",
-               Arca.Test.Actor.stored()
-             )
-
-    assert :ok =
-             ExecutionAttempts.claim(
-               actor,
-               successor.attempt,
-               2,
                "runner_b",
                Arca.Test.Actor.stored()
              )
@@ -366,20 +354,6 @@ defmodule Arca.ExecutionAttemptsClaimTest do
              other_attempt.attempt,
              1,
              "runner_a"
-           )
-  end
-
-  test "a turn root's attempt is never claimed, so no runner holds it", %{actor: actor} do
-    {_execution, attempt} = admit!(actor, %{kind: "turn", function: nil})
-
-    assert claimed_by(attempt.attempt) == nil
-    refute ExecutionAttempts.held?(actor, attempt.attempt, 1, Arca.Test.SuiteBoot.activation())
-
-    refute ExecutionAttempts.held?(
-             actor,
-             attempt.attempt,
-             1,
-             attempt.boot_id
            )
   end
 

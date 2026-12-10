@@ -7,8 +7,7 @@ defmodule Arca.ExecutionStandingTest do
   first and writes nothing when the check refuses or cannot answer, a
   write missing its grant or its check is refused, and a stamp that is
   not the attempt's own matches nothing. A child inherits its parent's
-  stamp and a successor its predecessor's; neither is rebuilt from the
-  athanor as it stands.
+  stamp; it is not rebuilt from the athanor as it stands.
   """
 
   use ExUnit.Case, async: false
@@ -177,18 +176,14 @@ defmodule Arca.ExecutionStandingTest do
                stale
              )
 
-    assert {:error, :not_standing} =
-             ExecutionAttempts.takeover(actor, execution.id,
-               boot_id: "boot-2",
-               lease_until: later,
-               grant: stale[:grant],
-               verify: &Actor.admits/1
-             )
+    assert {:error, :attempt_not_owner} =
+             ExecutionAttempts.close(actor, attempt.attempt, "failed", "error", stale)
 
     assert %{status: "running", current_attempt: current} =
              Arca.Repo.get!(Arca.Schemas.Execution, execution.id)
 
     assert current == attempt.attempt
+    assert %{state: "running"} = ExecutionAttempts.get(actor, attempt.attempt)
   end
 
   test "a completion is recorded only under a grant that stands and is the row's own", %{
@@ -238,7 +233,7 @@ defmodule Arca.ExecutionStandingTest do
              complete.(bare.id, nil, Actor.standing(actor.athanor_id))
   end
 
-  test "a child inherits its parent's stamp, and a successor its predecessor's", %{actor: actor} do
+  test "a child inherits its parent's stamp", %{actor: actor} do
     {:ok, %{execution: parent, attempt: parent_attempt}} =
       Arca.Execution.admit(
         Arca.Test.Actor.instance(),
@@ -264,19 +259,6 @@ defmodule Arca.ExecutionStandingTest do
              )
 
     assert inherited == parent_attempt.athanor_generation
-
-    assert {:ok, %{attempt: successor}} =
-             ExecutionAttempts.takeover(
-               actor,
-               parent.id,
-               [
-                 boot_id: "boot-2",
-                 lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance())
-               ] ++
-                 Actor.stored()
-             )
-
-    assert successor.athanor_generation == parent_attempt.athanor_generation
     assert {:ok, ^grant} = ExecutionAttempts.grant(actor, parent.id)
   end
 end

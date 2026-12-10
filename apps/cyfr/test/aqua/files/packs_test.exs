@@ -3,7 +3,7 @@
 
 # A store that cannot say how much one pack, `sib`, holds; every other read
 # is the local adapter's.
-defmodule Compendium.PacksTest.UnmeasurableSibling do
+defmodule Aqua.Files.PacksTest.UnmeasurableSibling do
   @moduledoc false
   use Arca.Storage.TestDouble
 
@@ -14,12 +14,12 @@ defmodule Compendium.PacksTest.UnmeasurableSibling do
   end
 end
 
-defmodule Compendium.PacksTest do
+defmodule Aqua.Files.PacksTest do
   @moduledoc """
   The packs of scrolls at their public boundaries: an archive brought in
   through the sheet, the one door of `Arca.Files` into `aqua/scrolls/`,
   the switch, the bounds, Download, and the reading T5c consumes
-  (`Compendium.pack_digest/2`, `Compendium.pack_view/3`).
+  (`Aqua.Files.Packs.digest/2`, `Aqua.Files.Packs.view/3`).
 
   The taste skill's test copy keeps its layout and its names (its
   manifests' `name` and `version`, its scroll's front matter `name`) and
@@ -29,8 +29,8 @@ defmodule Compendium.PacksTest do
   use ExUnit.Case, async: false
 
   alias Arca.Files
-  alias Compendium.PackArchive
-  alias Compendium.Packs
+  alias Aqua.Files.PackArchive
+  alias Aqua.Files.Packs
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -145,8 +145,8 @@ defmodule Compendium.PacksTest do
   end
 
   defp revision(ctx, pack) do
-    {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-    {:ok, view} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+    {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+    {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
     Enum.find(view.packs, &(&1.name == pack))
   end
 
@@ -755,8 +755,8 @@ defmodule Compendium.PacksTest do
       assert third.revision == first.revision
       assert third.files == first.files
 
-      {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-      assert {:ok, %{digest: ^digest}} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+      assert {:ok, %{digest: ^digest}} = Packs.view(ctx, ctx.athanor_id, digest)
     end
   end
 
@@ -866,7 +866,7 @@ defmodule Compendium.PacksTest do
       Prima.Test.Env.put_app_env(
         :arca,
         :test_storage_adapter,
-        Compendium.PacksTest.UnmeasurableSibling
+        Aqua.Files.PacksTest.UnmeasurableSibling
       )
 
       assert {:error, {:invalid_argument, refused}} =
@@ -901,8 +901,8 @@ defmodule Compendium.PacksTest do
           end)
       end
 
-      {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-      {:ok, view} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+      {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
       by_name = Map.new(view.packs, &{&1.name, &1})
 
       for pack <- ~w(a1 a2 a3 a4) do
@@ -943,8 +943,8 @@ defmodule Compendium.PacksTest do
 
       assert :ok = Packs.switch(ctx, "garden", false)
 
-      {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-      {:ok, view} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+      {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
 
       # Read by another reader than CYFR's own writer, as the keeper's is.
       {:ok, table} = :erl_tar.table({:binary, view.archive}, [:verbose])
@@ -974,15 +974,15 @@ defmodule Compendium.PacksTest do
              }
 
       # A set that hands no file is its manifest alone.
-      {:ok, none} = Packs.pack_digest(other, other.athanor_id)
-      {:ok, empty} = Packs.pack_view(other, other.athanor_id, none)
+      {:ok, none} = Packs.digest(other, other.athanor_id)
+      {:ok, empty} = Packs.view(other, other.athanor_id, none)
       assert empty.archive == PackArchive.tar([{".cyfr-packs.json", ~s({"files":[]}), false}])
     end
 
     test "the bounds and the stream's first entry are the keeper's, as the shared vectors pin them",
          %{ctx: ctx} do
       shared =
-        Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+        Path.expand("../../../../../tests/fixtures/keeper_protocol.json", __DIR__)
         |> File.read!()
         |> Jason.decode!()
         |> Map.fetch!("pack_bounds")
@@ -990,8 +990,8 @@ defmodule Compendium.PacksTest do
       {manifest, bounds} = Map.pop!(shared, "manifest")
       assert bounds == Map.new(Packs.bounds(), fn {name, n} -> {Atom.to_string(name), n} end)
 
-      {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-      {:ok, view} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+      {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
       {:ok, [{first, _bytes} | _rest]} = :erl_tar.extract({:binary, view.archive}, [:memory])
       assert "#{first}" == manifest
     end
@@ -999,7 +999,7 @@ defmodule Compendium.PacksTest do
     test "the archive of a pack at the longest name and path is the shared vectors' pack_archive, which the keeper extracts",
          %{ctx: ctx, actor: actor} do
       %{"pack" => pack, "path" => path, "data" => data, "archive" => archive} =
-        Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+        Path.expand("../../../../../tests/fixtures/keeper_protocol.json", __DIR__)
         |> File.read!()
         |> Jason.decode!()
         |> Map.fetch!("pack_archive")
@@ -1016,14 +1016,14 @@ defmodule Compendium.PacksTest do
            ]}
         end)
 
-      {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-      {:ok, view} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+      {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
       assert view.archive == Base.decode64!(archive)
     end
 
     test "a path's bound is on the path inside its pack, the keeper's too, at the shared vectors' edge" do
       %{"held" => held, "refused" => refused} =
-        Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+        Path.expand("../../../../../tests/fixtures/keeper_protocol.json", __DIR__)
         |> File.read!()
         |> Jason.decode!()
         |> Map.fetch!("pack_paths")
@@ -1060,8 +1060,8 @@ defmodule Compendium.PacksTest do
         assert {:error, :not_found} = Packs.pack_file(ctx, ctx.athanor_id, "garden", path)
       end
 
-      {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
-      {:ok, view} = Packs.pack_view(ctx, ctx.athanor_id, digest)
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+      {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
       assert %{on: false, files: []} = Enum.find(view.packs, &(&1.name == "garden"))
     end
   end
@@ -1119,13 +1119,13 @@ defmodule Compendium.PacksTest do
       {:ok, _} =
         Files.write(actor, "aqua/scrolls/mine/skills/a/SKILL.md", "---\nname: a\n---\n\nb\n")
 
-      {:ok, digest} = Packs.pack_digest(ctx, ctx.athanor_id)
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
 
       assert {:error, :not_found} = Packs.skill(other, "mine:a")
       assert {:error, :not_found} = Packs.pack(other, "mine")
       assert {:error, :not_found} = Packs.download(other, "mine")
-      assert {:error, :not_found} = Packs.pack_digest(other, ctx.athanor_id)
-      assert {:error, :not_found} = Packs.pack_view(other, ctx.athanor_id, digest)
+      assert {:error, :not_found} = Packs.digest(other, ctx.athanor_id)
+      assert {:error, :not_found} = Packs.view(other, ctx.athanor_id, digest)
 
       assert {:error, :not_found} =
                Packs.pack_file(other, ctx.athanor_id, "mine", "skills/a/SKILL.md")

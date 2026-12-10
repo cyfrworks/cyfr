@@ -524,7 +524,7 @@ defmodule Aqua.ModelsTest do
       }
     })
 
-    soul = [%{"name" => "aqua", "type" => Compendium.agent_soul_type(), "brain_ref" => ref}]
+    soul = [%{"name" => "aqua", "type" => Aqua.Files.Agent.soul_type(), "brain_ref" => ref}]
     {ctx, ref, "prof_statusmodel", fn -> Map.fetch!(Aqua.model_status(ctx, soul), "aqua") end}
   end
 end

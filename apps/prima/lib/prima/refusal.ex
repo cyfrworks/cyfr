@@ -85,16 +85,10 @@ defmodule Prima.Refusal do
 
   @unconfirmed "The outcome could not be confirmed."
 
-  # The crew's grant, by its state, in the one sentence every place says
-  # it in, and what granting it is there: no longer covering what Aqua's
-  # file and servers give it (`:agent_changed`), never given
-  # (`:ungranted`), or revoked by its person (`:grant_revoked`).
+  # A grant not given yet, in the one sentence every place says it in,
+  # and what granting it is there (`:ungranted`).
   @grant_states %{
-    agent_changed:
-      {"What Aqua and its crew members may use changed since you granted it.", "grant it again"},
-    ungranted: {"You have not granted yet what Aqua and its crew members may use.", "grant it"},
-    grant_revoked:
-      {"You revoked your grant of what Aqua and its crew members may use.", "grant it again"}
+    ungranted: {"You have not granted yet what Aqua and its crew members may use.", "grant it"}
   }
 
   # The consent signals' tags and shape, read from their owner rather
@@ -187,10 +181,8 @@ defmodule Prima.Refusal do
     :held,
     :not_accepted,
     :not_paused,
-    :attempt_not_paused,
     :already_finished,
     :steer_pending,
-    :no_root,
     :turn_over,
     :turn_exists,
     :stale,
@@ -483,11 +475,11 @@ defmodule Prima.Refusal do
   end
 
   @doc """
-  What the person does on the Aqua page about the crew's grant in
-  `state` (`:agent_changed`, `:ungranted` or `:grant_revoked`), in the
-  words its refusals end with where nothing else is offered.
+  What the person does on the Aqua page about a grant in `state`
+  (`:ungranted`), in the words a refusal ends with where nothing else is
+  offered.
   """
-  @spec grant_action(:agent_changed | :ungranted | :grant_revoked) :: String.t()
+  @spec grant_action(:ungranted) :: String.t()
   def grant_action(state) when is_map_key(@grant_states, state),
     do: on_aqua_page(elem(@grant_states[state], 1))
 
@@ -788,7 +780,7 @@ defmodule Prima.Refusal do
 
   # A wait (`aqua.wait`) is a turn's own call, as a program's wait is: a
   # reagent's, a page's or a call of no running turn of the person's
-  # waits for nothing (`Compendium.Providers.Aqua`).
+  # waits for nothing (`Aqua.Providers.Aqua`).
   defp row(:wait_not_a_turn),
     do:
       {:forbidden,
@@ -796,7 +788,7 @@ defmodule Prima.Refusal do
 
   # A scroll or a file a chain proposes for the person's packs is a
   # turn's own call: a reagent's, a page's or a call of no open turn of
-  # the person's proposes nothing (`Compendium.Providers.Aqua`).
+  # the person's proposes nothing (`Aqua.Providers.Aqua`).
   defp row(:propose_not_a_turn),
     do:
       {:forbidden,
@@ -847,7 +839,7 @@ defmodule Prima.Refusal do
       {:conflict,
        "This schedule changed since it was read; read it again and make the change there"}
 
-  # Aqua runs on the crew member its file names (`Compendium.AquaAgent`),
+  # Aqua runs on the crew member its file names (`Aqua.Files.Agent`),
   # which supplies its brain: a turn of Aqua whose member does not stand is
   # refused with the sentence its card on the Aqua page says too.
   defp row({:aqua_runs_on, :none, _member}),
@@ -979,44 +971,16 @@ defmodule Prima.Refusal do
   defp row(:packs_moved),
     do: {:conflict, "Your packs changed while this program was starting; start it again."}
 
-  # The crew's grant that does not cover what Aqua and its crew members
-  # may use (`@grant_states`): moved past by Aqua's file or its servers
-  # (`Aqua.Loop.Turn.consented/4`), never given, or revoked. Bare, as the
-  # Aqua page and an empty thread say it; a turn refused for it, with what
-  # to do where it is read (`Aqua.Loop.Turn.again/1`).
-  defp row(state) when state in [:agent_changed, :ungranted, :grant_revoked],
-    do: {:consent_required, elem(@grant_states[state], 0)}
+  # A grant not given yet (`@grant_states`), bare, as the Aqua page and an
+  # empty thread say it.
+  defp row(:ungranted), do: {:consent_required, elem(@grant_states[:ungranted], 0)}
 
-  defp row({state, member, then}) when is_map_key(@grant_states, state) and is_binary(member) do
-    {said, grant} = @grant_states[state]
-
-    case granting(member, then, grant) do
-      nil -> nil
-      what -> {:consent_required, said <> " " <> what}
-    end
-  end
-
-  # Aqua's grant, pinned by a turn, revoked by its person while the turn
-  # was away from it: a turn taken over is refused it.
-  defp row({:consent_revoked, member, then}) when is_binary(member) do
-    said =
-      "#{member} stopped because you revoked your grant of what Aqua and its crew members " <>
-        "may use while it worked. Grant it again on your Aqua page"
-
-    case then do
-      :message -> {:consent_required, said <> ", then send a message to go on."}
-      :ask -> {:consent_required, said <> ", then ask #{member} for it again."}
-      :none -> {:consent_required, said <> "."}
-      _unknown -> nil
-    end
-  end
-
-  # A grant the turn pinned, Aqua's or its brain's, given again or taken
+  # The grant of its model's key the turn pinned, given again or taken
   # back since: a turn continued from its rows, or a model's call, is
   # refused it.
   defp row({:consent_moved, member, then}) when is_binary(member) do
     said =
-      "#{member} stopped because a grant it was working under, Aqua's or its model's key, " <>
+      "#{member} stopped because the grant of its model's key it was working under " <>
         "changed while it worked."
 
     case then do
@@ -2306,23 +2270,7 @@ defmodule Prima.Refusal do
 
   defp start_failed(_member, _unknown), do: nil
 
-  # What a turn refused for the crew's grant says to do where it is read.
-  # A person's message is asked for the grant in its thread when that is
-  # open (`Aqua.Loop`), and the line says so without saying it is asked
-  # only elsewhere.
-  defp granting(_member, :message, grant),
-    do:
-      "Your message was not answered: #{grant} here when it is asked, or on your Aqua page, " <>
-        "then send your message again."
-
-  defp granting(member, :ask, grant),
-    do:
-      "#{member} did not do this job: #{grant} on your Aqua page, then ask #{member} for it " <>
-        "again."
-
-  defp granting(_member, :none, grant), do: on_aqua_page(grant)
-  defp granting(_member, _unknown, _grant), do: nil
-
+  # A grant's action as the Aqua page offers it (`grant_action/1`).
   defp on_aqua_page(grant), do: String.capitalize(grant) <> " on your Aqua page."
 
   defp again(_member, :message), do: " Send a message to try again."

@@ -8,7 +8,7 @@ defmodule Cyfr.VocabularyDriftTest do
   file passes the gate it enforces.
 
   The agent-type values are held the same way: `"soul"` and `"crew"` are
-  `Compendium.AquaAgent`'s (`soul_type/0`, `crew_type/0`, `type_of/1`),
+  `Aqua.Files.Agent`'s (`soul_type/0`, `crew_type/0`, `type_of/1`),
   and a reader comparing against a bare literal would filter to nothing
   if the writer's spelling moved. Every reader tells the soul from the
   crew, so the soul's value is the one pinned: `"crew"` also names the
@@ -41,7 +41,7 @@ defmodule Cyfr.VocabularyDriftTest do
   # Lines that spell an agent type as a bare value, by file and exact count.
   @type_literal_allowed %{
     # The attribute the vocabulary is read from.
-    "apps/cyfr/lib/compendium/aqua_agent.ex" => 1
+    "apps/cyfr/lib/aqua/files/agent.ex" => 1
   }
 
   defp type_value_line?(line) do
@@ -94,7 +94,7 @@ defmodule Cyfr.VocabularyDriftTest do
     end
   end
 
-  test "the agent-type values are spelled in Compendium.AquaAgent and read from there", %{
+  test "the agent-type values are spelled in Aqua.Files.Agent and read from there", %{
     type_counts: type_counts
   } do
     assert type_counts == @type_literal_allowed

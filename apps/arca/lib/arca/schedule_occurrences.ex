@@ -13,12 +13,21 @@ defmodule Arca.ScheduleOccurrences do
   not claimed while another of its occurrences is still open
   (`:overlapping`). Every occurrence, whatever its schedule's kind, is
   claimed only under the server's live slot, checked in the same
-  transaction (`:not_owner` otherwise). The execution's admission moves
-  the occurrence to `started` inside its own transaction (`start!/4`,
-  from `Arca.Execution.admit/3`), and only for the opening that claims it:
-  a claimant whose claim a recoverer took over (`recover/4`) starts
-  nothing, so only the recoverer's re-run runs. A `claimed` occurrence is
-  one nothing ever invoked, and the run's end closes it (`finish/6`).
+  transaction (`:not_owner` otherwise). The run's admission moves the
+  occurrence to `started` inside its own transaction (`start!/4`, from
+  `Arca.Execution.admit/3` for a reagent's fire), and only for the opening
+  that claims it: a claimant whose claim a recoverer took over
+  (`recover/4`) starts nothing, so only the recoverer's re-run runs. A
+  `claimed` occurrence is one nothing ever invoked, and the run's end
+  closes it (`finish/6`).
+
+  ## The run
+
+  An occurrence's run is a reagent's execution, named by its id, or the
+  turn an Aqua line's fire started, named `{:turn, turn_id}` (`t:run/0`):
+  the start, the end, the end of a dead runner's and the note's first
+  read each name the run they act for, and match it against the column
+  of its kind.
 
   An occurrence is ended only by the claimant that holds it, for the
   execution it intends to end, and only under the server's live slot:
@@ -56,6 +65,11 @@ defmodule Arca.ScheduleOccurrences do
 
   @open ["claimed", "started"]
   @terminal ["completed", "failed", "uncertain"]
+
+  @open_turns Prima.TurnState.open_statuses()
+
+  @typedoc "An occurrence's run: a reagent's execution id, or the turn a line's fire started."
+  @type run :: String.t() | {:turn, String.t()}
 
   @doc "Every state an occurrence can be in: the open two and the terminal three."
   @spec states() :: [String.t()]
@@ -322,8 +336,8 @@ defmodule Arca.ScheduleOccurrences do
   end
 
   @doc """
-  Move a `claimed` occurrence to `started` for `execution_id`, counting
-  the attempt, only while `claimed_by` (the admitting opening) is its
+  Move a `claimed` occurrence to `started` for its `run` (`t:run/0`),
+  counting the attempt, only while `claimed_by` (the admitting opening) is its
   claimant: the state and the claimant are checked in the one guarded
   statement that moves it, and nothing else is read: an occurrence's own
   state is the one answer to whether it may start. Answers the rows
@@ -332,13 +346,13 @@ defmodule Arca.ScheduleOccurrences do
   claimed by another opening since a recoverer took it over, so the
   admission it runs inside rolls back.
   """
-  @spec start!(Prima.Actor.t(), String.t(), String.t(), String.t()) :: non_neg_integer()
+  @spec start!(Prima.Actor.t(), String.t(), String.t(), run()) :: non_neg_integer()
   # arca:db-raise-ok inside the admission transaction
   def start!(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         occurrence_id,
         claimed_by,
-        execution_id
+        run
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(claimed_by) do
     Errors.bound!(actor)
@@ -348,15 +362,12 @@ defmodule Arca.ScheduleOccurrences do
         where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id and o.state == "claimed",
         where: o.claimed_by == ^claimed_by
       )
-      |> Arca.Repo.update_all(
-        set: [state: "started", execution_id: execution_id],
-        inc: [attempts: 1]
-      )
+      |> Arca.Repo.update_all(set: [state: "started"] ++ run_column(run), inc: [attempts: 1])
 
     count
   end
 
-  def start!(%Prima.Actor{}, _occurrence_id, _claimed_by, _execution_id),
+  def start!(%Prima.Actor{}, _occurrence_id, _claimed_by, _run),
     do: Arca.QueryHelpers.no_athanor!("Arca.ScheduleOccurrences.start!/4")
 
   @doc """
@@ -391,10 +402,10 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc """
   End an open occurrence as `completed`, `failed` or `uncertain`, only
-  while it is still the one `claimed_by` holds for `execution_id`: one
+  while it is still the one `claimed_by` holds for `run` (`t:run/0`): one
   statement, matching the occurrence's athanor and id, an open state, its
-  claimant, and either that execution or, still `claimed`, none at all.
-  `execution_id` nil matches only an occurrence never started.
+  claimant, and either that run or, still `claimed`, none at all. `run`
+  nil matches only an occurrence never started.
 
   `also:` (optional) is the higher owner's closure (`ARCHITECTURE.md`
   §4.4), run in the same transaction once the statement moved the row,
@@ -415,37 +426,36 @@ defmodule Arca.ScheduleOccurrences do
   `{:error, :not_owner}`.
 
   Answers `{:ok, 1}`, or `{:error, :stale}` when nothing matched: the
-  occurrence was ended already, or another claimant or execution holds
-  it now, and nothing moved.
+  occurrence was ended already, or another claimant or run holds it
+  now, and nothing moved.
   """
   @spec finish(
           Prima.Actor.t(),
           String.t(),
           String.t() | nil,
-          String.t() | nil,
+          run() | nil,
           String.t(),
           keyword()
         ) ::
           {:ok, 1}
           | {:error,
              :stale | :not_owner | :no_athanor | :database_error | :instance_closed | term()}
-  def finish(actor, occurrence_id, claimed_by, execution_id, state, opts \\ [])
+  def finish(actor, occurrence_id, claimed_by, run, state, opts \\ [])
 
   def finish(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         occurrence_id,
         claimed_by,
-        execution_id,
+        run,
         state,
         opts
       )
       when is_binary(athanor_id) and athanor_id != "" and state in @terminal and
-             (is_binary(claimed_by) or is_nil(claimed_by)) and
-             (is_binary(execution_id) or is_nil(execution_id)) and is_list(opts) do
+             (is_binary(claimed_by) or is_nil(claimed_by)) and is_list(opts) do
     query =
       athanor_id
       |> open_held_by(occurrence_id, claimed_by)
-      |> where_execution(execution_id)
+      |> where_run(run)
 
     also = Keyword.get(opts, :also)
 
@@ -459,7 +469,7 @@ defmodule Arca.ScheduleOccurrences do
     end)
   end
 
-  def finish(%Prima.Actor{}, _occurrence_id, _claimed_by, _execution_id, _state, _opts),
+  def finish(%Prima.Actor{}, _occurrence_id, _claimed_by, _run, _state, _opts),
     do: {:error, :no_athanor}
 
   # An occurrence's end (`finish/6`, `settle_dead/5`): one locking
@@ -552,25 +562,26 @@ defmodule Arca.ScheduleOccurrences do
   end
 
   @doc """
-  The started occurrence `execution_id` runs in the actor's athanor, while
-  its run has read no note of its schedule yet: its `id`, its
+  The started occurrence `run` (`t:run/0`) runs in the actor's athanor,
+  while its run has read no note of its schedule yet: its `id`, its
   `schedule_id` and that schedule's stored `metadata`, which names the
-  note. `:none` for an execution no such occurrence names.
+  note. `:none` for a run no such occurrence names.
   """
-  @spec unread(Prima.Actor.t(), String.t()) ::
+  @spec unread(Prima.Actor.t(), run()) ::
           {:ok, %{id: String.t(), schedule_id: String.t(), metadata: String.t() | nil}}
           | :none
           | {:error, :no_athanor | :database_error | :instance_closed}
-  def unread(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+  def unread(%Prima.Actor{athanor_id: athanor_id} = actor, run)
+      when is_binary(athanor_id) and athanor_id != "" do
     Errors.on_file(actor, "ScheduleOccurrences.unread", fn ->
       from(o in ScheduleOccurrence,
         join: s in CronSchedule,
         on: s.id == o.schedule_id and s.athanor_id == o.athanor_id,
         where: o.athanor_id == ^athanor_id and o.state == "started",
-        where: o.execution_id == ^execution_id and is_nil(o.note_revision_read),
+        where: is_nil(o.note_revision_read),
         select: %{id: o.id, schedule_id: o.schedule_id, metadata: s.metadata}
       )
+      |> of_run(run)
       |> Arca.Repo.one()
       |> case do
         nil -> :none
@@ -579,32 +590,32 @@ defmodule Arca.ScheduleOccurrences do
     end)
   end
 
-  def unread(%Prima.Actor{}, _execution_id), do: {:error, :no_athanor}
+  def unread(%Prima.Actor{}, _run), do: {:error, :no_athanor}
 
   @doc """
-  Record that the run `execution_id` of the occurrence first read its
+  Record that the run `run` (`t:run/0`) of the occurrence first read its
   schedule's note at `revision` (0 for no note): one statement, matching
-  the athanor, the occurrence and the execution, while the occurrence is
+  the athanor, the occurrence and the run, while the occurrence is
   `started` and has recorded no read. Answers `:ok` when it recorded,
   `:unchanged` when an earlier read already had, or the run no longer
   holds it started.
   """
-  @spec note_read(Prima.Actor.t(), String.t(), String.t(), non_neg_integer()) ::
+  @spec note_read(Prima.Actor.t(), String.t(), run(), non_neg_integer()) ::
           :ok | :unchanged | {:error, :no_athanor | :database_error | :instance_closed}
   def note_read(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         occurrence_id,
-        execution_id,
+        run,
         revision
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(occurrence_id) and
-             is_binary(execution_id) and is_integer(revision) and revision >= 0 do
+             is_integer(revision) and revision >= 0 do
     Errors.on_file(actor, "ScheduleOccurrences.note_read", fn ->
       from(o in ScheduleOccurrence,
         where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
-        where: o.execution_id == ^execution_id and o.state == "started",
-        where: is_nil(o.note_revision_read)
+        where: o.state == "started" and is_nil(o.note_revision_read)
       )
+      |> of_run(run)
       |> Arca.Repo.update_all(set: [note_revision_read: revision])
       |> case do
         {1, _} -> :ok
@@ -613,7 +624,7 @@ defmodule Arca.ScheduleOccurrences do
     end)
   end
 
-  def note_read(%Prima.Actor{}, _occurrence_id, _execution_id, _revision),
+  def note_read(%Prima.Actor{}, _occurrence_id, _run, _revision),
     do: {:error, :no_athanor}
 
   @doc """
@@ -704,10 +715,10 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc """
   End an occurrence whose runner died, only while `claimed_by` still
-  holds it: one never invoked (`claimed`, with no execution) `failed`,
-  one started under `execution_id` `uncertain`, since the execution may
-  have had its effect. Each is a statement guarded on the occurrence's
-  state, claimant and execution, made under the server's slot as
+  holds it: one never invoked (`claimed`, with no run) `failed`, one
+  started under `run` (`t:run/0`) `uncertain`, since the run may have had
+  its effect. Each is a statement guarded on the occurrence's state,
+  claimant and run, made under the server's slot as
   `finish/6`'s is (`{:error, :not_owner}` for a server whose slot was
   taken over, with nothing moved).
 
@@ -716,25 +727,24 @@ defmodule Arca.ScheduleOccurrences do
   refusal rolling the end back.
 
   Answers the state written, or `{:error, :stale}` when neither matched:
-  the occurrence was ended already, or another claimant or execution
-  holds it now, and nothing moved.
+  the occurrence was ended already, or another claimant or run holds it
+  now, and nothing moved.
   """
-  @spec settle_dead(Prima.Actor.t(), String.t(), String.t() | nil, String.t() | nil, keyword()) ::
+  @spec settle_dead(Prima.Actor.t(), String.t(), String.t() | nil, run() | nil, keyword()) ::
           {:ok, String.t()}
           | {:error,
              :stale | :not_owner | :no_athanor | :database_error | :instance_closed | term()}
-  def settle_dead(actor, occurrence_id, claimed_by, execution_id, opts \\ [])
+  def settle_dead(actor, occurrence_id, claimed_by, run, opts \\ [])
 
   def settle_dead(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         occurrence_id,
         claimed_by,
-        execution_id,
+        run,
         opts
       )
       when is_binary(athanor_id) and athanor_id != "" and
-             (is_binary(claimed_by) or is_nil(claimed_by)) and
-             (is_binary(execution_id) or is_nil(execution_id)) and is_list(opts) do
+             (is_binary(claimed_by) or is_nil(claimed_by)) and is_list(opts) do
     also = Keyword.get(opts, :also)
 
     Errors.on_file(actor, "ScheduleOccurrences.settle_dead", fn ->
@@ -742,19 +752,19 @@ defmodule Arca.ScheduleOccurrences do
         never_invoked =
           athanor_id
           |> open_held_by(occurrence_id, claimed_by)
-          |> where_execution(nil)
+          |> where_run(nil)
           |> ended("failed")
 
         settled =
-          case {never_invoked, execution_id} do
-            {{:ok, 1}, _execution_id} ->
+          case {never_invoked, run} do
+            {{:ok, 1}, _run} ->
               {:ok, "failed"}
 
             {{:error, :stale}, nil} ->
               {:error, :stale}
 
-            {{:error, :stale}, execution_id} ->
-              started_uncertain(athanor_id, occurrence_id, claimed_by, execution_id)
+            {{:error, :stale}, run} ->
+              started_uncertain(athanor_id, occurrence_id, claimed_by, run)
           end
 
         with {:ok, state} <- settled,
@@ -764,16 +774,15 @@ defmodule Arca.ScheduleOccurrences do
     end)
   end
 
-  def settle_dead(%Prima.Actor{}, _occurrence_id, _claimed_by, _execution_id, _opts),
+  def settle_dead(%Prima.Actor{}, _occurrence_id, _claimed_by, _run, _opts),
     do: {:error, :no_athanor}
 
   # A started occurrence whose runner died, ended `uncertain` only while
-  # it is still `claimed_by`'s under `execution_id`.
+  # it is still `claimed_by`'s under `run`.
   # arca:db-raise-ok inside the caller's rescue
-  defp started_uncertain(athanor_id, occurrence_id, claimed_by, execution_id) do
-    from(o in open_held_by(athanor_id, occurrence_id, claimed_by),
-      where: o.state == "started" and o.execution_id == ^execution_id
-    )
+  defp started_uncertain(athanor_id, occurrence_id, claimed_by, run) do
+    from(o in open_held_by(athanor_id, occurrence_id, claimed_by), where: o.state == "started")
+    |> of_run(run)
     |> ended("uncertain")
     |> case do
       {:ok, 1} -> {:ok, "uncertain"}
@@ -797,18 +806,40 @@ defmodule Arca.ScheduleOccurrences do
     )
   end
 
-  # The execution the caller intends to end, or the occurrence still
-  # `claimed` with none; nil names only the second.
-  defp where_execution(query, nil),
-    do: from(o in query, where: o.state == "claimed" and is_nil(o.execution_id))
+  # The run the caller intends to end, or the occurrence still `claimed`
+  # with none; nil names only the second.
+  defp where_run(query, nil),
+    do:
+      from(o in query,
+        where: o.state == "claimed" and is_nil(o.execution_id) and is_nil(o.turn_id)
+      )
 
-  defp where_execution(query, execution_id) do
+  defp where_run(query, execution_id) when is_binary(execution_id) do
     from(o in query,
       where:
         o.execution_id == ^execution_id or
-          (o.state == "claimed" and is_nil(o.execution_id))
+          (o.state == "claimed" and is_nil(o.execution_id) and is_nil(o.turn_id))
     )
   end
+
+  defp where_run(query, {:turn, turn_id}) when is_binary(turn_id) do
+    from(o in query,
+      where:
+        o.turn_id == ^turn_id or
+          (o.state == "claimed" and is_nil(o.execution_id) and is_nil(o.turn_id))
+    )
+  end
+
+  # The occurrence `run` names, by the column of its kind.
+  defp of_run(query, execution_id) when is_binary(execution_id),
+    do: from(o in query, where: o.execution_id == ^execution_id)
+
+  defp of_run(query, {:turn, turn_id}) when is_binary(turn_id),
+    do: from(o in query, where: o.turn_id == ^turn_id)
+
+  # The column a start writes for `run`.
+  defp run_column(execution_id) when is_binary(execution_id), do: [execution_id: execution_id]
+  defp run_column({:turn, turn_id}) when is_binary(turn_id), do: [turn_id: turn_id]
 
   # The end is dated on the database's clock, as the claim is.
   # arca:db-raise-ok inside the caller's rescue
@@ -946,9 +977,10 @@ defmodule Arca.ScheduleOccurrences do
   @doc """
   What a server may take over on `instance`'s file: the occurrences
   claimed and never invoked
-  (their execution admission never happened, so they run once), and the
-  started ones whose execution has ended or was swept while the occurrence
-  stayed open (the run's outcome is unknown here: uncertain).
+  (their run's start never happened, so they run once), and the started
+  ones whose run has ended or was swept while the occurrence stayed open
+  (the run's outcome is unknown here: uncertain): an execution that is no
+  longer open, or a turn that is terminal.
 
   A started occurrence is answered by whose it is. One whose claimant does
   not hold the lease has no task left to end it, and is `lapsed`, to be
@@ -956,8 +988,8 @@ defmodule Arca.ScheduleOccurrences do
   its execution before its task ends the occurrence, so the caller gives
   that task its grace, timed on the caller's own clock
   (`Opus.Schedules.Scheduler`), and no server's wall clock is read
-  here. Whether an execution ended is its status alone, or its row being
-  gone; when it ended is never compared.
+  here. Whether a run ended is its status alone, or its row being gone;
+  when it ended is never compared.
 
   An occurrence is ABANDONED, and only then recoverable, when its
   `claimed_by` is not the lease's live owner
@@ -988,8 +1020,13 @@ defmodule Arca.ScheduleOccurrences do
         from(o in abandoned,
           left_join: e in Arca.Schemas.Execution,
           on: e.id == o.execution_id and e.athanor_id == o.athanor_id,
+          left_join: t in Arca.Schemas.Turn,
+          on: t.id == o.turn_id and t.athanor_id == o.athanor_id,
           where: o.state == "started",
-          where: is_nil(e.id) or e.status not in ^Prima.ExecutionState.open_statuses(),
+          where:
+            (not is_nil(o.turn_id) and (is_nil(t.id) or t.status not in ^@open_turns)) or
+              (is_nil(o.turn_id) and
+                 (is_nil(e.id) or e.status not in ^Prima.ExecutionState.open_statuses())),
           select: o
         )
 

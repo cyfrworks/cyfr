@@ -149,6 +149,15 @@
 159.3	apps/cyfr/test/aqua/crew_test.exs
 0.4	apps/cyfr/test/aqua/day_test.exs
 0.1	apps/cyfr/test/aqua/facade_test.exs
+0.3	apps/cyfr/test/aqua/files/agent_test.exs
+1.3	apps/cyfr/test/aqua/files/packs_settle_test.exs
+95.4	apps/cyfr/test/aqua/files/packs_test.exs
+0.0	apps/cyfr/test/aqua/files/path_test.exs
+0.7	apps/cyfr/test/aqua/files/provider_list_test.exs
+1.4	apps/cyfr/test/aqua/files/provider_test.exs
+3.7	apps/cyfr/test/aqua/files/provider_writes_test.exs
+0.2	apps/cyfr/test/aqua/files/seed_packs_test.exs
+0.7	apps/cyfr/test/aqua/files/template_test.exs
 2.5	apps/cyfr/test/aqua/hands_test.exs
 7.1	apps/cyfr/test/aqua/harness_test.exs
 0.0	apps/cyfr/test/aqua/intents_test.exs
@@ -239,10 +248,6 @@
 0.2	apps/cyfr/test/arca/unit_successor_members_test.exs
 0.7	apps/cyfr/test/compendium/activation_cache_test.exs
 1.9	apps/cyfr/test/compendium/activation_test.exs
-11.8	apps/cyfr/test/compendium/agent_source_test.exs
-0.3	apps/cyfr/test/compendium/aqua_agent_test.exs
-0.0	apps/cyfr/test/compendium/aqua_path_test.exs
-0.7	apps/cyfr/test/compendium/aqua_template_test.exs
 0.1	apps/cyfr/test/compendium/archive_test.exs
 1.2	apps/cyfr/test/compendium/auto_indexer_test.exs
 0.8	apps/cyfr/test/compendium/builds/build_refusals_test.exs
@@ -279,15 +284,10 @@
 0.0	apps/cyfr/test/compendium/oci/reference_test.exs
 0.5	apps/cyfr/test/compendium/oci/transport_test.exs
 0.2	apps/cyfr/test/compendium/oci_local_namespace_test.exs
-1.3	apps/cyfr/test/compendium/packs_settle_test.exs
-95.4	apps/cyfr/test/compendium/packs_test.exs
 2.0	apps/cyfr/test/compendium/projection_reconciler_test.exs
 1.2	apps/cyfr/test/compendium/projection_reconciler_two_cyfrs_test.exs
 3.7	apps/cyfr/test/compendium/provenance_test.exs
 18.9	apps/cyfr/test/compendium/provider_test.exs
-3.7	apps/cyfr/test/compendium/providers/aqua_consent_test.exs
-0.7	apps/cyfr/test/compendium/providers/aqua_list_test.exs
-1.4	apps/cyfr/test/compendium/providers/aqua_test.exs
 0.2	apps/cyfr/test/compendium/providers/canvas_test.exs
 0.6	apps/cyfr/test/compendium/providers/entries_stream_test.exs
 0.5	apps/cyfr/test/compendium/providers/entry_tool_test.exs
@@ -310,7 +310,6 @@
 1.3	apps/cyfr/test/compendium/release_immutability_test.exs
 0.3	apps/cyfr/test/compendium/resolver_test.exs
 7.3	apps/cyfr/test/compendium/scaffold_test.exs
-0.2	apps/cyfr/test/compendium/seed_packs_test.exs
 0.0	apps/cyfr/test/compendium/semver_test.exs
 0.4	apps/cyfr/test/compendium/shipped_canvas_test.exs
 0.3	apps/cyfr/test/compendium/shipped_tinctures_test.exs
@@ -638,7 +637,6 @@
 0.8	apps/cyfr/test/opus/telemetry_test.exs
 1.0	apps/cyfr/test/opus/tincture_provider_test.exs
 3.3	apps/cyfr/test/opus/tincture_test.exs
-10.7	apps/cyfr/test/opus/turn_root_test.exs
 1.3	apps/cyfr/test/opus/two_cyfrs_test.exs
 0.3	apps/cyfr/test/opus/usage_test.exs
 3.0	apps/cyfr/test/opus/worker_client_test.exs
@@ -732,7 +730,6 @@
 0.6	apps/cyfr/test/sanctum/api_key_capability_test.exs
 0.5	apps/cyfr/test/sanctum/cipher/cipher_integration_test.exs
 3.8	apps/cyfr/test/sanctum/consent/accounts_test.exs
-14.7	apps/cyfr/test/sanctum/consent/agent_consent_test.exs
 2.5	apps/cyfr/test/sanctum/consent/blob_builder_test.exs
 1.6	apps/cyfr/test/sanctum/consent/bootstrap_golden_test.exs
 5.5	apps/cyfr/test/sanctum/consent/bootstrap_selection_test.exs

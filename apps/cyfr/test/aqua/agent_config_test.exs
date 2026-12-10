@@ -39,16 +39,22 @@ defmodule Aqua.AgentConfigTest do
     Map.take(AgentConfig.stringify_deep(guide), ["tools"])
   end
 
-  # Every Aqua unit the athanor holds is an unedited copy of what ships.
+  # Every Aqua unit that ships is held as a copy of it, and the one unit
+  # the athanor made is the person's first pack, which a read's seed makes
+  # (`Aqua.Files.Seed`).
   defp pristine?(ctx) do
     {:ok, statuses} = Arca.Overlay.unit_statuses(Sanctum.Context.actor(ctx), "aqua")
-    statuses != %{} and Enum.all?(statuses, fn {_unit, status} -> status == :shipped end)
+    {own, shipped} = Enum.split_with(statuses, fn {_unit, status} -> status == :own end)
+    mine = Aqua.Files.Path.pack_dir(Aqua.Files.Packs.mine())
+
+    shipped != [] and Enum.all?(shipped, fn {_unit, status} -> status == :shipped end) and
+      Enum.all?(own, fn {unit, _status} -> unit == mine end)
   end
 
   test "the shipped roster is read from the athanor's own copy", %{ctx: ctx} do
     assert %{"tools" => tools} = declared(ctx, "aqua")
     assert "files.read" in tools
-    assert Arca.exists?(Sanctum.Context.actor(ctx), Compendium.AquaPath.agent_file("aqua"))
+    assert Arca.exists?(Sanctum.Context.actor(ctx), Aqua.Files.Path.agent_file("aqua"))
     assert pristine?(ctx)
   end
 end

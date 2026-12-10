@@ -91,7 +91,7 @@ defmodule Aqua.StepsTest do
   @soul Path.expand("../../../../seed/aqua/aqua.md", __DIR__)
 
   test "every action the shipped Aqua is offered reads as what it does, never as a tool's use" do
-    {:ok, soul} = Compendium.AquaAgent.parse("aqua", File.read!(@soul))
+    {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(@soul))
 
     unworded =
       for tool <- soul.tools,

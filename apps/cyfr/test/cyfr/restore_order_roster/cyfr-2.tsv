@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-apps/cyfr/test/compendium/aqua_template_test.exs	1	pending
 apps/cyfr/test/compendium/auto_indexer_test.exs	1	pending
 apps/cyfr/test/compendium/canvas_test.exs	2	pending
 apps/cyfr/test/compendium/cosign_test.exs	9	pending

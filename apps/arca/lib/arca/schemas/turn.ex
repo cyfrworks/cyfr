@@ -37,17 +37,16 @@ defmodule Arca.Schemas.Turn do
     field :accepted_at, :utc_datetime_usec
     field :ended_at, :utc_datetime_usec
     field :message_id, :string
-    field :root_execution_id, :string
-    field :attempt, :string
     field :runner_id, :string
     field :fence, :integer
     field :recovery_attempts, :integer, default: 0
     field :recovery_limit, :integer
-    field :profile_id, :string
-    field :consent_id, :string
+    # The athanor's security generation the turn was admitted at, written
+    # when it starts; nil while it is only accepted (`Arca.TurnStorage`'s
+    # "The turn's standing").
+    field :athanor_generation, :integer
     field :agent_revision_digest, :string
     field :agent_capability_digest, :string
-    field :budget_id, :string
     field :model, :string
     field :brain_ref, :string
     field :brain_profile_id, :string
@@ -56,8 +55,6 @@ defmodule Arca.Schemas.Turn do
     field :options, :string
     field :window_upto_seq, :integer
     field :paused_at, :utc_datetime_usec
-    field :paused_reason, :string
-    field :launch_step_id, :string
     # How the turn was started (`Prima.Origin`'s wire spelling), written
     # when it is accepted.
     field :origin, :string
