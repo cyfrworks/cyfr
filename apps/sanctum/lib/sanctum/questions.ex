@@ -103,7 +103,10 @@ defmodule Sanctum.Questions do
   answer while its deadline is to come, its attempt current and its run
   open, read under the transaction's write lock, so of two at once one
   wins. A `left` question takes always or no alone, past its deadline and
-  its run's end; "this time only" on it is refused. An allow that lasts
+  its run's end; "this time only" on it is refused. A standing answer,
+  given on a card or set beforehand, closes in its own write the
+  recipient's other `left` questions it covers, decided by it
+  (`Arca.Questions.put_standing/3`). An allow that lasts
   always and covers any caller, which only a declared `ask` takes, is the
   widest answer there is: its write is decided under
   `:question_always_any`, which needs a fresh confirmation
@@ -125,7 +128,8 @@ defmodule Sanctum.Questions do
 
   After the commit, and only for the write that won:
   `Sanctum.Telemetry.question/5`'s `opened` when a question opens or is
-  left, `answered` when its recipient answers, and `expired` or
+  left, `answered` when its recipient answers or a standing answer closes
+  it, and `expired` or
   `withdrawn` when the write that ended its run closed it (`ended/4`).
   An ask a permission answered announces nothing.
   """
@@ -606,13 +610,14 @@ defmodule Sanctum.Questions do
         )
       end)
       |> case do
-        {:ok, answered} ->
+        {:ok, %{covered: covered} = answered} ->
           Telemetry.question(ctx.instance, :answered, ctx.athanor_id, ctx.user_id, %{
             ref: answered.ref,
             expires_at: answered.deadline
           })
 
-          {:ok, answered}
+          covered_answered(ctx, covered)
+          {:ok, Map.delete(answered, :covered)}
 
         {:error, reason} ->
           refusal(reason, ref)
@@ -723,12 +728,29 @@ defmodule Sanctum.Questions do
         )
       end)
       |> case do
-        {:ok, stored} -> {:ok, stored}
-        {:error, reason} -> refusal(reason, line_text)
+        {:ok, %{covered: covered} = stored} ->
+          covered_answered(ctx, covered)
+          {:ok, Map.delete(stored, :covered)}
+
+        {:error, reason} ->
+          refusal(reason, line_text)
       end
     else
       {:error, reason} -> refusal(reason, line_text)
     end
+  end
+
+  # The left questions a standing answer closed in its write, each
+  # announced answered once that write committed.
+  defp covered_answered(ctx, covered) do
+    for %{ref: ref, user_id: user_id, deadline: deadline} <- covered do
+      Telemetry.question(ctx.instance, :answered, ctx.athanor_id, user_id, %{
+        ref: ref,
+        expires_at: deadline
+      })
+    end
+
+    :ok
   end
 
   @doc "Remove the context's person's standing answer `id`: `:ok`, or a refusal."

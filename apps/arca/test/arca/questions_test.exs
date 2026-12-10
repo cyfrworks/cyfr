@@ -159,6 +159,11 @@ defmodule Arca.QuestionsTest do
   defp state(ref), do: Arca.Repo.get!(Question, ref).state
   defp ok, do: :ok
 
+  # A standing answer as written, without the questions its write closed
+  # beside it: the row `standing/5` reads back.
+  defp written({:ok, row}), do: {:ok, Map.delete(row, :covered)}
+  defp written(refused), do: refused
+
   describe "the store's surface" do
     # Every operation is bound to an actor's athanor, so none takes no
     # argument: a server-wide write belongs to its own owner, never here.
@@ -446,7 +451,9 @@ defmodule Arca.QuestionsTest do
       assert %{athanor_id: @athanor, user_id: @person, question_ref: nil} = allow
 
       assert {:ok, deny} =
-               Questions.put_standing(actor(), standing(%{effect: "deny"}), verify: &ok/0)
+               written(
+                 Questions.put_standing(actor(), standing(%{effect: "deny"}), verify: &ok/0)
+               )
 
       assert {:ok, [^deny]} = Questions.standing(actor(), @person, "acme", "r", "tables")
       refute deny.id == allow.id
@@ -491,10 +498,12 @@ defmodule Arca.QuestionsTest do
       reagent = standing(%{publisher: "alice", kind: "r", name: "x"})
       tincture = %{reagent | kind: "t"}
 
-      assert {:ok, given} = Questions.put_standing(actor(), reagent, verify: &ok/0)
+      assert {:ok, given} = written(Questions.put_standing(actor(), reagent, verify: &ok/0))
 
       assert {:ok, single} =
-               Questions.put_standing(actor(), %{reagent | caller: "key:key_1"}, verify: &ok/0)
+               written(
+                 Questions.put_standing(actor(), %{reagent | caller: "key:key_1"}, verify: &ok/0)
+               )
 
       assert {:ok, []} = Questions.standing(actor(), @person, "alice", "t", "x")
       assert {:ok, [^given, ^single]} = Questions.standing(actor(), @person, "alice", "r", "x")
@@ -503,7 +512,9 @@ defmodule Arca.QuestionsTest do
       # is another identity: a deny for any caller of t:alice.x neither
       # replaces r:alice.x's answer nor sweeps its allow for one caller.
       assert {:ok, denied} =
-               Questions.put_standing(actor(), %{tincture | effect: "deny"}, verify: &ok/0)
+               written(
+                 Questions.put_standing(actor(), %{tincture | effect: "deny"}, verify: &ok/0)
+               )
 
       assert {:ok, [^denied]} = Questions.standing(actor(), @person, "alice", "t", "x")
       assert {:ok, [^given, ^single]} = Questions.standing(actor(), @person, "alice", "r", "x")
@@ -524,7 +535,7 @@ defmodule Arca.QuestionsTest do
     end
 
     test "the closure's refusal rolls the write back, the replaced answer standing" do
-      {:ok, allow} = Questions.put_standing(actor(), standing(), verify: &ok/0)
+      {:ok, allow} = written(Questions.put_standing(actor(), standing(), verify: &ok/0))
 
       assert {:error, :no_proof} =
                Questions.put_standing(actor(), standing(%{effect: "deny"}),
@@ -848,6 +859,55 @@ defmodule Arca.QuestionsTest do
                Questions.standing(actor(), @person, "acme", "r", "tables")
     end
 
+    test "a standing answer closes in its write the left questions it covers and answers which, " <>
+           "one whose run was purged going" do
+      line = "credential key api.example.com"
+      run = run!()
+      purged = run!()
+      left = fn run, attrs -> admit!(run, Map.merge(%{line: line, state: "left"}, attrs)) end
+
+      unnamed = left.(run, %{ask_no: 1})
+      named = left.(run, %{ask_no: 2, vault_entry_id: "ve_1"})
+      gone = left.(purged, %{ask_no: 1})
+
+      # Not covered: another entry named, another caller, another reagent,
+      # and a watched run's open question.
+      waiting = [
+        left.(run, %{ask_no: 3, vault_entry_id: "ve_2"}),
+        left.(run, %{ask_no: 4, caller: "key:key_1"}),
+        left.(run, %{ask_no: 5, reagent_ref: "r:acme.chairs:1.0.0"})
+      ]
+
+      open = admit!(run, %{ask_no: 6, line: line})
+
+      assert {:ok, _} = end!(purged)
+
+      assert {:ok, 1} =
+               Execution.delete_ids(Arca.Test.Actor.instance(), [purged.id], athanor_id: @athanor)
+
+      assert {:ok, %{id: id, covered: covered}} =
+               Questions.put_standing(
+                 actor(),
+                 standing(%{line: line, caller: "person", vault_entry_id: "ve_1"}),
+                 verify: &ok/0
+               )
+
+      closed =
+        for q <- [unnamed, named, gone],
+            do: %{ref: q.ref, user_id: @person, deadline: q.deadline, state: "allowed"}
+
+      assert covered == Enum.sort_by(closed, & &1.ref)
+
+      for q <- [unnamed, named] do
+        assert %{state: "allowed", standing_answer_id: ^id, vault_entry_id: "ve_1"} =
+                 Arca.Repo.get!(Question, q.ref)
+      end
+
+      refute Arca.Repo.get(Question, gone.ref)
+      for q <- waiting, do: assert(state(q.ref) == "left")
+      assert state(open.ref) == "open"
+    end
+
     test "a thread's deletion keeps its left turn questions and deletes the rest" do
       threads = Arca.Test.Actor.local()
       {:ok, day} = Arca.Test.Days.thread(threads)
@@ -970,8 +1030,10 @@ defmodule Arca.QuestionsTest do
         )
 
       {:ok, shared} =
-        Questions.put_standing(actor(), standing(%{line: @line, share_id: "shr_1"}),
-          verify: &ok/0
+        written(
+          Questions.put_standing(actor(), standing(%{line: @line, share_id: "shr_1"}),
+            verify: &ok/0
+          )
         )
 
       # The same entry again replaces its own row.
@@ -1031,7 +1093,9 @@ defmodule Arca.QuestionsTest do
 
       # A no for any caller overrules every allow of the line.
       {:ok, every} =
-        Questions.put_standing(actor(), standing(%{line: @line, effect: "deny"}), verify: &ok/0)
+        written(
+          Questions.put_standing(actor(), standing(%{line: @line, effect: "deny"}), verify: &ok/0)
+        )
 
       assert {:ok, [^every]} = Questions.standing(actor(), @person, "acme", "r", "tables")
     end
