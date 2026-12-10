@@ -735,7 +735,7 @@ defmodule Arca.ExecutionAttempts do
   @doc """
   Whether the open attempt `attempt` of `execution_id` still stands under
   its grant (`grant:` and `verify:`, `Arca.ExecutionStanding`): the attempt
-  is `running` or `paused`, belongs to that execution in the actor's
+  is `running`, belongs to that execution in the actor's
   athanor, and carries the grant's generation, which the check accepts.
   The trusted lineage of an in-chain call is admitted on this. Answers as
   `held?/5` does.

@@ -1377,7 +1377,7 @@ defmodule Arca.Execution do
 
   @doc """
   End an execution from the attempt that owns it: the attempt closes with
-  `outcome`, the row leaves `running`/`paused` as `status`, and the
+  `outcome`, the row leaves `running` as `status`, and the
   lifecycle event (`execution.<status>`, or `execution.result_lost` for
   a completed run whose result was not kept) is appended — its number is
   the answered execution's `event_seq` — in one transaction, which locks

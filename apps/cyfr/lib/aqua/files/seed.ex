@@ -37,8 +37,8 @@ defmodule Aqua.Files.Seed do
   @sync_poll_ms 250
 
   @doc """
-  The athanor's seed, made unless the athanor already holds a unit that
-  ships, edited or not, whatever its agent index holds (a soul that does
+  The athanor's seed, made unless its agent index holds a row or the
+  athanor already holds a unit that ships, edited or not, whatever its agent index holds (a soul that does
   not parse indexes no agent) and whatever it made itself (a scroll in its
   own pack before Aqua was seeded): `:ok`, or why it could not be made — the shipped
   soul not well-formed (`{:error, {:aqua_template, reason}}`), the claim
@@ -48,17 +48,19 @@ defmodule Aqua.Files.Seed do
   @spec ensure(Context.t()) :: :ok | {:error, term()}
   def ensure(%Context{instance: instance, athanor_id: athanor_id} = ctx)
       when is_binary(athanor_id) and athanor_id != "" do
-    case Arca.Overlay.unit_statuses(Context.actor(ctx), "aqua") do
-      {:ok, statuses} ->
-        if seeded?(statuses),
-          do: :ok,
-          else:
-            instance
-            |> Athanor.under_claim(athanor_id, @kind, &seed(instance, athanor_id, &1))
-            |> said(athanor_id)
-
-      {:error, _} = error ->
-        error
+    # Cheapest first: an index holding a row answers in one query; only an
+    # empty one has the units listed.
+    with {:ok, []} <- Arca.AgentStorage.list(Context.actor(ctx)),
+         {:ok, statuses} <- Arca.Overlay.unit_statuses(Context.actor(ctx), "aqua") do
+      if seeded?(statuses),
+        do: :ok,
+        else:
+          instance
+          |> Athanor.under_claim(athanor_id, @kind, &seed(instance, athanor_id, &1))
+          |> said(athanor_id)
+    else
+      {:ok, [_ | _]} -> :ok
+      {:error, _} = error -> error
     end
   end
 

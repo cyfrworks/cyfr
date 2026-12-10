@@ -597,7 +597,7 @@ defmodule Aqua.Tape do
         standing(%{fence: turn.fence}, {:current, ctx.instance})
       )
 
-  @doc "Close a step with its result row, outcome and event, in one transaction."
+  @doc "Close a step with its result row and outcome, in one transaction."
   @spec close_step(Context.t(), turn(), step(), String.t(), map()) ::
           {:ok, %{step: step(), result: row() | nil}} | {:error, term()}
   def close_step(%Context{} = ctx, turn, step, outcome, attrs \\ %{}),

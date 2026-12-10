@@ -1,6 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+defmodule Aqua.Files.SeedTest.ListingSeen do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  # Every recursive listing is told to the process that asked for it.
+  def list_recursive(actor, path) do
+    send(self(), {:listed, path})
+    Arca.Adapters.Local.list_recursive(actor, path)
+  end
+end
+
 defmodule Aqua.Files.SeedTest do
   @moduledoc """
   Aqua seeds an athanor itself (`Aqua.Files.Seed`): the first read of its
@@ -102,6 +113,22 @@ defmodule Aqua.Files.SeedTest do
              Aqua.Providers.Aqua.handle("aqua", ctx, %{"action" => "list"})
 
     assert ["aqua", "scribe" | _guides] = Enum.map(guides, & &1.name)
+  end
+
+  # The index answers first: a seeded athanor with agents has no unit
+  # listed on a read of its agents or a turn's admission.
+  test "a read in a seeded athanor with agents lists no units", %{ctx: ctx, actor: actor} do
+    _athanor = Sanctum.TestContext.ready!(ctx.athanor_id)
+    assert {:ok, [_soul, _scribe]} = Aqua.Files.Index.list(ctx)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.Files.SeedTest.ListingSeen)
+
+    assert [%{"name" => "aqua"}, %{"name" => "scribe"}] = Aqua.roster(ctx)
+    assert :ok = Aqua.Files.Seed.ensure(ctx)
+    refute_received {:listed, _path}
+
+    # The hook sees a listing of the units when one is made.
+    assert {:ok, _statuses} = Arca.Overlay.unit_statuses(actor, "aqua")
+    assert_received {:listed, _path}
   end
 
   test "a shipped soul that is not well-formed seeds nothing and says so", %{
