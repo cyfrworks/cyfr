@@ -35,7 +35,8 @@ defmodule Compendium.NamespacePolicy do
   @spec refuse_remote_ingress(String.t() | nil) :: :ok | {:error, String.t()}
   def refuse_remote_ingress(publisher_or_namespace) do
     if EntryPath.local_publisher?(publisher_or_namespace) do
-      {:error, "Cannot pull local entries — a local entry comes from the tree, never pulled."}
+      {:error,
+       "Cannot pull local entries — the local namespace comes from the tree, never pulled."}
     else
       :ok
     end

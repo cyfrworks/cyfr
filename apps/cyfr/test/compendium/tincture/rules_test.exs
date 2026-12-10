@@ -1302,7 +1302,7 @@ defmodule Compendium.Tincture.RulesTest do
     test "a manifest that declares connect domains is refused, and connect-src names CYFR alone" do
       declared = manifest(%{"connect" => ["api.example.com", "*.example.org"]})
 
-      assert {:error, {:invalid_tincture, sentence}} =
+      assert {:error, {:invalid_manifest, [invalid_tincture: sentence]}} =
                Prima.Manifest.validate(declared, fn _path -> true end)
 
       assert sentence =~ "tincture.connect is not a key a tincture declares"
