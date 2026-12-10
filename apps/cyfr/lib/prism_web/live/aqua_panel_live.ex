@@ -1025,9 +1025,6 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("all_threads", _params, %{assigns: %{all: %{every: true}}} = socket),
     do: {:noreply, assign(socket, :all, nil)}
 
-  def handle_event("all_threads", _params, %{assigns: %{all: %{} = all}} = socket),
-    do: {:noreply, assign(socket, :all, %{all | every: true})}
-
   def handle_event("all_threads", _params, socket), do: {:noreply, show_all(socket, true)}
 
   # A title typed narrows the whole list; an empty box shows the headings
