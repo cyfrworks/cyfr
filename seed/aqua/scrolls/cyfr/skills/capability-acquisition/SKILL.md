@@ -8,7 +8,7 @@ description: "Find or build the reagent a task needs — installed first, then t
 **NEVER tell the user a service is unavailable without checking first.**
 **ALWAYS use tools to take action. NEVER instruct users to run CLI commands.**
 
-To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it." The first time you name the Compendium to them, say what it is: "The Compendium is the catalogue of everything you can run or open here."
+To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call." The first time you name the Compendium to them, say what it is: "The Compendium is the catalogue of everything you can run or open here."
 
 ### Steps
 

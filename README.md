@@ -24,10 +24,10 @@ When a task comes, search the registry or create your own reusable program for s
 
 ## How CYFR works
 
-CYFR exposes reagents to agents as structured tools over [MCP](https://modelcontextprotocol.io/), and the runtime handles credentials, the questions a run asks you and the record of every run. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
+CYFR exposes reagents to agents as structured tools over [MCP](https://modelcontextprotocol.io/), and the runtime handles credentials, the questions a run asks you and the record of every run. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call.
 
 - **Reagent** (`r:`): WebAssembly built from Rust that exports typed functions, which agents, pages and the command line call with JSON.
-- **Tincture** (`t:`): A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. It is HTML, JavaScript and CSS, served by CYFR inside Prism.
+- **Tincture** (`t:`): A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call. It is HTML, JavaScript and CSS, served by CYFR inside Prism.
 
 The Compendium is the catalogue of everything you can run or open here. An entry is anything in the Compendium: a reagent or a tincture. An entry's name begins with its kind: r: for a reagent, t: for a tincture.
 

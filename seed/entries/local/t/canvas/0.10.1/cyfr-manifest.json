@@ -1,6 +1,6 @@
 {
   "name": "canvas",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "publisher": "local",
   "description": "Your canvas: the cards of the thread it draws, each open one answered in place with its choices, your words or both, and edited or dismissed there, the finished ones folded into one line, and on the daily thread each workspace thread, one tap showing it; the day in one sentence, what needs your attention grouped by cause, your recent runs, each failure with who started it, your tinctures, and your schedules with the week ahead; hide a section and show it again; and the first steps, each hidden with a tap and offered again from Getting started, Aqua's setup until a model is connected.",
   "tags": ["canvas", "system"],

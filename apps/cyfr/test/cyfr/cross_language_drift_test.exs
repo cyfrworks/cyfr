@@ -78,34 +78,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
-  test "the shipped canvas says a grant fixes exactly the causes Cyfr.Bus.Payload reads a missing or lapsed grant as" do
-    # The canvas reads a run's error as its class and cause, and says a
-    # grant fixes the classes in GRANTABLE or the causes in GRANT_CAUSES: the
-    # causes are exactly those the classes read as, and the classes exactly
-    # those that read as the causes, so a class that comes to read as
-    # another cause, or a cause renamed, fails here until the canvas's
-    # lists are changed with it.
-    canvas = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
-    model = read!("seed/entries/#{canvas.rel}/src/model.ts")
-
-    list = fn name ->
-      [list] = Regex.run(~r/export const #{name} = \[(.*?)\];/s, model, capture: :all_but_first)
-
-      Regex.scan(~r/"([^"]+)"/, list, capture: :all_but_first)
-      |> Enum.map(fn [value] -> String.to_existing_atom(value) end)
-    end
-
-    classes = list.("GRANTABLE")
-    causes = list.("GRANT_CAUSES")
-    assert causes == classes |> Enum.map(&Cyfr.Bus.Payload.cause/1) |> Enum.uniq()
-    assert Enum.all?(causes, &Keyword.has_key?(Cyfr.Bus.Execution.causes(), &1))
-
-    assert Enum.sort(classes) ==
-             Prima.Refusal.classes()
-             |> Enum.filter(&(Cyfr.Bus.Payload.cause(&1) in causes))
-             |> Enum.sort()
-  end
-
   # ==========================================================================
   # EntryRef: verdict-level binding + the constants the regex test skips
   # ==========================================================================

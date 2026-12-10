@@ -127,8 +127,8 @@ defmodule Compendium.ProvenanceTest do
     end
 
     canvas.("kanban", "1.0.0", %{"canvas" => %{}})
-    canvas.("canvas", "0.9.6", %{"canvas" => %{}})
     canvas.("canvas", "0.10.0", %{"canvas" => %{}})
+    canvas.("canvas", "0.10.1", %{"canvas" => %{}})
     # A tincture that is no canvas, and one whose newest version stopped
     # being one, are no shipped canvas.
     canvas.("notes", "1.0.0", %{})
@@ -136,7 +136,7 @@ defmodule Compendium.ProvenanceTest do
     canvas.("was-canvas", "2.0.0", %{})
 
     assert Provenance.shipped_canvases(Arca.Test.SuiteBoot.instance()) ==
-             {:ok, [%{name: "canvas", version: "0.10.0"}, %{name: "kanban", version: "1.0.0"}]}
+             {:ok, [%{name: "canvas", version: "0.10.1"}, %{name: "kanban", version: "1.0.0"}]}
 
     # A shipped manifest that cannot be read fails the whole answer.
     File.write!(Path.join(canvas.("broken", "1.0.0", %{}), "cyfr-manifest.json"), "{")

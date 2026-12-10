@@ -139,7 +139,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.10.0";
+const SHIPPED_CANVAS = "0.10.1";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------

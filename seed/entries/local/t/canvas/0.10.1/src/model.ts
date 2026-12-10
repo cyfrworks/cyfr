@@ -142,7 +142,7 @@ export interface State {
   // The person's preferences document, as the shell last told it.
   prefs: Item;
   // How the person's CYFR stands (`system.changes`, one whole status), or
-  // null before it is read and once it is no longer granted.
+  // null before it is read and once it is denied.
   system: Item | null;
   // The thread this canvas draws, as the SDK tells it.
   thread: Thread | null;
@@ -156,7 +156,7 @@ export interface State {
 
 // A stream's state besides live (the delivery contract, `canvas.catalog`):
 // its picture past its bound (`stale`, as of `at`), unreadable for now
-// (`unavailable`, opened again at `at`), or no longer granted (`denied`).
+// (`unavailable`, opened again at `at`), or refused for good (`denied`).
 export interface Delivery {
   state: "stale" | "unavailable" | "denied";
   at: string | null;
@@ -520,7 +520,7 @@ export function told(state: State, stream: string): boolean {
 
 // `stream` turned stale, unavailable or denied. Denied ends it: what it
 // held goes, the list is no longer told, and the section says it is no
-// longer granted.
+// longer open to this canvas.
 export function delivered(state: State, stream: string, kind: Delivery["state"], at: string | null): State {
   const next = { ...state, delivery: { ...state.delivery, [stream]: { state: kind, at } } };
   if (kind !== "denied") return next;
@@ -549,7 +549,7 @@ export function deliveryNote(state: State, streams: string[]): { state: Delivery
   }
   if (!worst) return null;
   const time = clock(worst.at, state.zone);
-  if (worst.state === "denied") return { state: "denied", text: "No longer granted to this canvas." };
+  if (worst.state === "denied") return { state: "denied", text: "No longer open to this canvas." };
   if (worst.state === "unavailable") {
     return { state: "unavailable", text: time ? `Can't be read now · trying again at ${time}` : "Can't be read now" };
   }
@@ -988,21 +988,9 @@ export function showFile(sdk: Sdk, file: { id: string }): void {
 
 // What Canvas.tsx draws.
 
-// The classes of a refusal a grant can fix, the person's grant missing or
-// lapsed, and the causes a run's error reads as for them (Cyfr.Bus.Payload's
-// table, which a drift test holds this list to). Every other cause is
-// stated alone. The canvas offers no grant: the person grants on CYFR's
-// own pages, or asks Aqua.
-export const GRANTABLE = ["consent_required", "setup_required"];
-export const GRANT_CAUSES = ["needs_setup"];
-
-export function grantable(cls: string, cause: string): boolean {
-  return GRANTABLE.includes(cls) || GRANT_CAUSES.includes(cause);
-}
-
-// An entry the held runs hit: by its reference without its version, as a
-// grant names it, or, for a reference the canvas cannot read, by that
-// reference's text, with no ref and so no grant said to fix its runs.
+// An entry the held runs hit: by its reference without its version, so
+// its versions are one entry, or, for a reference the canvas cannot read,
+// by that reference's text, with no ref.
 export interface Entry {
   ref: string | null;
   name: string;
@@ -1013,8 +1001,6 @@ export interface Cause {
   cause: string;
   // What the page shows for the cause: the canvas's few words for it.
   short: string;
-  // Whether a grant fixes it: a missing or lapsed grant.
-  grantable: boolean;
   // How many of the held runs failed for it.
   count: number;
   entries: Entry[];
@@ -1024,8 +1010,7 @@ export interface Cause {
 // the entries it hit, most often first; the causes most often first. A
 // failure with no error, or with a cause the canvas has no words for,
 // reads as `failed`. Every class reads as exactly one cause
-// (Cyfr.Bus.Payload), so a cause a grant fixes is fixed by one for each of
-// its runs.
+// (Cyfr.Bus.Payload).
 export function causes(state: State): Cause[] {
   const groups = new Map<string, Cause>();
   for (const run of state.runs) {
@@ -1035,11 +1020,9 @@ export function causes(state: State): Cause[] {
     const cause = groups.get(why) ?? {
       cause: why,
       short: shortReason(why),
-      grantable: false,
       count: 0,
       entries: [],
     };
-    cause.grantable ||= grantable(text(error.class), why);
     cause.count += 1;
     const reference = text(run.reference);
     const ref = entryRef(reference);
@@ -1085,23 +1068,12 @@ export function today(state: State, now: Date): { date: string; sentence: string
   if (failed === 0) {
     return { date, sentence: settled.length === 1 ? "Your last run finished." : `None of ${last} failed.` };
   }
-  let sentence =
+  const sentence =
     settled.length === 1
       ? "Your last run failed."
       : failed === settled.length
         ? `All of ${last} failed.`
         : `${failed} of ${last} failed.`;
-  // A grant names an entry by its reference, so only the runs of an entry
-  // the canvas can name are said to be fixed by one.
-  const granted = causes(state)
-    .filter((cause) => cause.grantable)
-    .flatMap((cause) => cause.entries.filter((entry) => entry.ref !== null));
-  const fixed = granted.reduce((sum, entry) => sum + entry.count, 0);
-  const grants = new Set(granted.map((entry) => entry.ref)).size;
-  if (fixed > 0) {
-    const them = fixed === failed ? (failed === 1 ? "it" : "all of them") : `${fixed} of them`;
-    sentence += ` ${capital(count(grants))} grant${grants === 1 ? " fixes" : "s fix"} ${them}.`;
-  }
   return { date, sentence };
 }
 
@@ -1344,19 +1316,10 @@ function referenceDetail(reference: string): string {
 // What each of CYFR's words the canvas shows means, in its plain sentence
 // (Prima.Glossary's, word for word).
 export const SENTENCES = {
-  tincture: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it.",
-  reagent: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.",
+  tincture: "A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call.",
+  reagent: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call.",
 } as const;
 
-const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-
-function count(n: number): string {
-  return NUMBERS[n] ?? String(n);
-}
-
-function capital(word: string): string {
-  return word.charAt(0).toUpperCase() + word.slice(1);
-}
 
 function byCount(a: Entry, b: Entry): number {
   return b.count - a.count || a.name.localeCompare(b.name);
@@ -1445,8 +1408,8 @@ interface Follower {
 // an opened stream again by itself, after a lost connection or while the
 // canvas was hidden, announcing its fresh picture with `resync`; the page
 // opens one again only when its first open got no answer, or when the
-// endpoint ended it with no refusal (its handle `ended`, as at its grant's
-// bound). A denied stream ends and is never opened again by the page, and
+// endpoint ended it with no refusal (its handle `ended`, as at its open's
+// deadline). A denied stream ends and is never opened again by the page, and
 // an open the endpoint refused is final: `refused` hears the refusal.
 // Every open begins a fresh picture. `first` resolves when the first open
 // has its answer.

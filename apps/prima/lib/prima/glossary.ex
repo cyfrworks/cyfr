@@ -11,10 +11,10 @@ defmodule Prima.Glossary do
   @sentences %{
     reagent:
       "A reagent is a small program CYFR runs for you in a sealed sandbox; " <>
-        "it reaches only what you grant it.",
+        "it reaches only what its manifest declares, and CYFR asks you at each guarded call.",
     tincture:
-      "A tincture is a page that runs in its own sealed frame on your screen, " <>
-        "with only what you grant it.",
+      "A tincture is a page that runs in its own sealed frame on your screen; " <>
+        "it reaches only what its manifest declares, and CYFR asks you at each guarded call.",
     canvas: "A canvas is the tincture beneath the others: what fills your screen.",
     scroll: "A scroll is a set of written instructions Aqua follows.",
     entry: "An entry is anything in the Compendium: a reagent or a tincture.",

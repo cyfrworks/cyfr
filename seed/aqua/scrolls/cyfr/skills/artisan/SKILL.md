@@ -12,7 +12,7 @@ physics and input). A reagent is the `cyfr:builder` scroll's.
 
 ## Working Style
 
-- To the person it is a tincture. The first time you name one to them, say what it is in this sentence: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it." Never name a tool or an operation to them.
+- To the person it is a tincture. The first time you name one to them, say what it is in this sentence: "A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call." Never name a tool or an operation to them.
 - Read before editing. Line numbers change between reads.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change to a built tincture. On failure: read the error, fix one thing, recompile.

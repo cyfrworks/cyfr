@@ -18,8 +18,6 @@ import {
   CARDS,
   CARD_ITEMS,
   EMPTY,
-  GRANTABLE,
-  GRANT_CAUSES,
   KIND_WORDS,
   MAX_RUNS,
   MAX_SCHEDULE_RUNS,
@@ -55,7 +53,6 @@ import {
   finishedCount,
   firstSteps,
   fold,
-  grantable,
   hidden,
   hideStep,
   installed,
@@ -88,9 +85,9 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.10.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.10.1/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.10.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.10.1/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -379,18 +376,16 @@ describe("an entry's reference", () => {
     )
   })
 
-  test("a failure whose reference it cannot read is stated with its text, nor counted as one a grant fixes", () => {
+  test("a failure whose reference it cannot read is stated with its text", () => {
     const state = folded(
       failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"),
       failedFor("b", "c:local.claude:1.4.3", "setup_required", "needs_setup")
     )
     const [cause] = causes(state)
-    assert.equal(cause.grantable, true)
     assert.deepEqual(cause.entries, [
       {ref: null, name: "c:local.claude:1.4.3", count: 1},
       {ref: "r:local.openai", name: "openai", count: 1}
     ])
-    assert.equal(today(state, new Date("2026-11-30T09:00:00Z")).sentence, "All of your last 2 runs failed. One grant fixes 1 of them.")
   })
 })
 
@@ -795,7 +790,7 @@ describe("schedule_runs.changes", () => {
     // A fire refused before its run started: the live event names the run
     // it would have been and a needs-setup cause; the occurrence read back
     // names neither.
-    const refusedLive = live(failed({execution_id: "exec_1", reason: {class: "consent_required", cause: "needs_setup"}}))
+    const refusedLive = live(failed({execution_id: "exec_1", reason: {class: "setup_required", cause: "needs_setup"}}))
     const refusedOpened = opened(failed({execution_id: null, reason: null}))
     // A fire whose run started and failed.
     const ranLive = live(failed({execution_id: "exec_2", reason: {class: "timeout", cause: "timed_out"}}))
@@ -820,8 +815,8 @@ describe("the delivery contract", () => {
       assert.equal(today(p.state(), new Date()).sentence, "No runs yet.")
       p.tell("runs.changes", "resync")
       assert.equal(told(p.state(), "runs.changes"), true)
-      // A list no longer granted is no longer told: its section says so, and nothing says it is empty.
-      p.tell("runs.changes", "denied", {class: "consent_required", message: "x", stage: "admission"})
+      // A list denied is no longer told: its section says so, and nothing says it is empty.
+      p.tell("runs.changes", "denied", {class: "forbidden", message: "x", stage: "admission"})
       assert.equal(told(p.state(), "runs.changes"), false)
       assert.equal(today(p.state(), new Date()).sentence, "")
     } finally {
@@ -847,8 +842,8 @@ describe("the delivery contract", () => {
     try {
       await settle()
       p.tell("schedule_runs.changes", "unavailable", {retry_at: "2026-11-10T14:21:00Z"})
-      p.tell("schedule_runs.changes", "denied", {class: "consent_required", message: "x", stage: "admission"})
-      p.tell("runs.changes", "denied", {class: "consent_required", message: "x", stage: "admission"})
+      p.tell("schedule_runs.changes", "denied", {class: "forbidden", message: "x", stage: "admission"})
+      p.tell("runs.changes", "denied", {class: "forbidden", message: "x", stage: "admission"})
       assert.deepEqual(p.state().scheduleRuns, [])
       assert.deepEqual(p.state().runs, [])
       p.tell("schedule_runs.changes", "schedule_runs.changes", {kind: "fired", schedule_id: "s1", occurrence_id: "o1", execution_id: "ex-1"})
@@ -895,7 +890,7 @@ describe("the delivery contract", () => {
       await settle()
       const denied = p.handles.get("schedules.changes")
       denied.handle.state = "denied"
-      p.tell("schedules.changes", "denied", {class: "consent_required", message: "Not covered", stage: "admission"})
+      p.tell("schedules.changes", "denied", {class: "forbidden", message: "Not covered", stage: "admission"})
       denied.end()
       await settle()
       mock.timers.tick(RETRY_MS[0])
@@ -939,8 +934,8 @@ describe("the delivery contract", () => {
       assert.equal(deliveryNote(p.state(), runs), null)
       assert.deepEqual(p.state().runs.map((r) => r.execution_id), ["ex-2"])
 
-      p.tell("runs.changes", "denied", {class: "consent_required", message: "x", stage: "admission"})
-      assert.deepEqual(deliveryNote(p.state(), runs), {state: "denied", text: "No longer granted to this canvas."})
+      p.tell("runs.changes", "denied", {class: "forbidden", message: "x", stage: "admission"})
+      assert.deepEqual(deliveryNote(p.state(), runs), {state: "denied", text: "No longer open to this canvas."})
       assert.deepEqual(p.state().runs, [])
     } finally {
       p.stop()
@@ -956,7 +951,7 @@ describe("the delivery contract", () => {
 })
 
 describe("what needs attention", () => {
-  // 17 of 20 failed: 15 for want of a grant across five reagents, two for
+  // 17 of 20 failed: 15 for want of a setup across five reagents, two for
   // want of something unavailable; three finished.
   const day = () => {
     const items = []
@@ -971,14 +966,13 @@ describe("what needs attention", () => {
   }
 
   test("groups failures by the cause they read as, each stated once with the entries it hit and their counts", () => {
-    const [grant, unavailable, ...rest] = causes(day())
+    const [setup, unavailable, ...rest] = causes(day())
     assert.deepEqual(rest, [])
-    assert.equal(grant.count, 15)
-    assert.equal(grant.cause, "needs_setup")
-    assert.equal(grant.grantable, true)
-    assert.equal(grant.short, "Needs setup")
+    assert.equal(setup.count, 15)
+    assert.equal(setup.cause, "needs_setup")
+    assert.equal(setup.short, "Needs setup")
     assert.deepEqual(
-      grant.entries.map((e) => [e.ref, e.name, e.count]),
+      setup.entries.map((e) => [e.ref, e.name, e.count]),
       [
         ["r:local.files", "files", 3],
         ["r:local.http", "http", 3],
@@ -988,7 +982,6 @@ describe("what needs attention", () => {
       ]
     )
     assert.equal(unavailable.count, 2)
-    assert.equal(unavailable.grantable, false)
     assert.equal(unavailable.short, "Unavailable")
     assert.deepEqual(unavailable.entries.map((e) => [e.name, e.count]), [["http", 1], ["openrouter", 1]])
   })
@@ -999,19 +992,19 @@ describe("what needs attention", () => {
       failed("b", {reference: "r:local.x:1.0.0", error: {class: "not_owner", cause: "refused"}}),
       failed("c", {reference: "r:local.y:1.0.0", error: {class: "not_owner", cause: "refused"}}),
       failed("d", {reference: "r:local.openai:1.0.0", error: {class: "setup_required", cause: "needs_setup"}}),
-      failed("e", {reference: "r:local.openai:1.0.0", error: {class: "consent_required", cause: "needs_setup"}}),
+      failed("e", {reference: "r:local.openai:1.0.0", error: {class: "setup_required", cause: "needs_setup"}}),
       failed("f", {reference: "r:local.z:1.0.0", error: {class: "internal", cause: "failed"}}),
       failed("g", {reference: "r:local.z:1.0.0", error: null}),
       failed("h", {reference: "r:local.z:1.0.0", error: {class: "internal", cause: "a later cause"}}),
       failed("i", {reference: "r:local.z:1.0.0", error: {class: "uncertain", cause: "uncertain"}})
     )
     assert.deepEqual(
-      causes(state).map((c) => [c.cause, c.short, c.count, c.grantable, c.entries.map((x) => [x.name, x.count])]),
+      causes(state).map((c) => [c.cause, c.short, c.count, c.entries.map((x) => [x.name, x.count])]),
       [
-        ["failed", "Failed", 3, false, [["z", 3]]],
-        ["refused", "Refused", 3, false, [["x", 2], ["y", 1]]],
-        ["needs_setup", "Needs setup", 2, true, [["openai", 2]]],
-        ["uncertain", "Outcome uncertain", 1, false, [["z", 1]]]
+        ["failed", "Failed", 3, [["z", 3]]],
+        ["refused", "Refused", 3, [["x", 2], ["y", 1]]],
+        ["needs_setup", "Needs setup", 2, [["openai", 2]]],
+        ["uncertain", "Outcome uncertain", 1, [["z", 1]]]
       ]
     )
   })
@@ -1035,46 +1028,28 @@ describe("what needs attention", () => {
     assert.doesNotMatch(model(), /text\(error\??\.message\)/)
   })
 
-  test("a grant is offered by a grant's class, or by the cause a missing or lapsed grant reads as", () => {
-    assert.deepEqual(GRANTABLE, ["consent_required", "setup_required"])
-    assert.deepEqual(GRANT_CAUSES, ["needs_setup"])
-    assert.equal(grantable("consent_required", ""), true)
-    assert.equal(grantable("internal", "needs_setup"), true)
-    for (const [cls, cause] of [["timeout", "timed_out"], ["internal", "failed"], ["unavailable", "unavailable"], ["forbidden", "refused"], ["internal", ""]]) {
-      assert.equal(grantable(cls, cause), false, `${cls} ${cause}`)
-    }
-    const state = folded(
-      failedFor("a", "r:local.x:1.0.0", "consent_required", "needs_setup"),
-      failedFor("b", "r:local.y:1.0.0", "timeout", "timed_out"),
-      run("c", "failed", {reference: "r:local.z:1.0.0"})
-    )
-    const byCause = Object.fromEntries(causes(state).map((c) => [c.cause, c.grantable]))
-    assert.deepEqual(byCause, {needs_setup: true, timed_out: false, failed: false})
-    assert.equal(today(state, new Date("2026-10-30T09:00:00Z")).sentence, "All of your last 3 runs failed. One grant fixes 1 of them.")
-  })
-
-  test("a failure no grant fixes offers none and promises no fix", () => {
-    const state = folded(failedFor("a", "r:local.openai:2.0.0", "internal", "failed"))
-    assert.equal(causes(state)[0].grantable, false)
-    assert.doesNotMatch(today(state, new Date()).sentence, /grant/)
+  test("each cause is stated alone and drawn as every other is: no grant is said to fix one", () => {
+    const state = folded(failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"))
+    assert.equal(today(state, new Date()).sentence, "Your last run failed.")
+    assert.match(component("CauseRow"), /<Dot status="warn" \/>/)
   })
 
   test("a failure's entry is its plain name: the canvas offers no Grant and asks the shell to grant nothing", () => {
     const row = component("CauseRow")
     assert.match(row, /cause\.entries\.map\(\(\{ ref, name, count \}\) => \(\s*<span key=\{ref \?\? name\} className="chip">\s*<b>\{name\}<\/b>/)
     assert.doesNotMatch(row, /<button|onClick|Grant/)
-    assert.doesNotMatch(sources().join("\n"), /\bgrant\(|grantEntry/)
+    assert.doesNotMatch(sources().join("\n"), /grant/i)
   })
 
-  test("the day says how many runs failed and how many one grant fixes", () => {
+  test("the day says how many runs failed", () => {
     const now = new Date("2026-10-30T09:00:00Z")
-    assert.equal(today(day(), now).sentence, "17 of your last 20 runs failed. Five grants fix 15 of them.")
+    assert.equal(today(day(), now).sentence, "17 of your last 20 runs failed.")
     const one = folded(
       failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"),
       failedFor("b", "r:local.openai:2.0.0", "setup_required", "needs_setup"),
       run("c", "completed")
     )
-    assert.equal(today(one, now).sentence, "2 of your last 3 runs failed. One grant fixes all of them.")
+    assert.equal(today(one, now).sentence, "2 of your last 3 runs failed.")
     assert.equal(today(folded(run("a", "completed"), run("b", "completed")), now).sentence, "None of your last 2 runs failed.")
     assert.equal(today(snapshotted(folded(run("a", "started")), "runs.changes"), now).sentence, "No runs yet.")
     assert.equal(today(snapshotted(EMPTY, "runs.changes"), now).sentence, "No runs yet.")
@@ -1804,7 +1779,7 @@ describe("the first steps", () => {
     assert.deepEqual(firstSteps(hiddenUntold), {offered: [canvases], hidden: []})
     const unseated = snapshotted(fold(bound(EMPTY, daily), "system.changes", status({model_connected: false})), "system.changes")
     assert.deepEqual(firstSteps(unseated), {offered: [aqua, canvases], hidden: []})
-    // A status no longer granted is no longer told.
+    // A status denied is no longer told.
     assert.deepEqual(firstSteps(delivered(unseated, "system.changes", "denied", null)), {offered: [canvases], hidden: []})
 
     const connected = fold(unseated, "system.changes", status({model_connected: true}))
@@ -2038,10 +2013,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.10.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.10.1, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.10.0")
+    assert.equal(declared.version, "0.10.1")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

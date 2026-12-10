@@ -540,7 +540,7 @@ function Attention({ state }: { state: State }) {
 function CauseRow({ cause }: { cause: Cause }) {
   return (
     <div className="issue">
-      <Dot status={cause.grantable ? "bad" : "warn"} />
+      <Dot status="warn" />
       <div className="body">
         <div className="title">
           {cause.count} {cause.count === 1 ? "run" : "runs"} failed

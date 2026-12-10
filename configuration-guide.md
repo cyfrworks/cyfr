@@ -13,8 +13,8 @@ stored in its database, and a platform admin changes it on Prism's
 Settings page or through the `settings` tool.
 
 Several names below concern the reagents and tinctures the server runs and
-opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
-A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it.
+opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call.
+A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call.
 The Compendium is the catalogue of everything you can run or open here.
 An entry is anything in the Compendium: a reagent or a tincture.
 An entry's name begins with its kind: r: for a reagent, t: for a tincture.

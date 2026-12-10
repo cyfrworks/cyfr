@@ -10,7 +10,7 @@ and the manifest. A tincture is the `cyfr:artisan` scroll's.
 
 ## Working Style
 
-- To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it."
+- To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call."
 - Read before editing. Line numbers change between reads.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change. On failure: read the error, fix one thing, recompile.

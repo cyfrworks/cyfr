@@ -116,7 +116,7 @@ reply's status, so a thread shown past the one moved to says whether the
 proof moved once more, the page pushed once more, or the shell moved with
 no push.
 
-- **The shipped canvas** `t:local.canvas` (0.10.0, `SHIPPED_CANVAS` in
+- **The shipped canvas** `t:local.canvas` (0.10.1, `SHIPPED_CANVAS` in
   `proof.mjs`), the daily thread's: its React page draws the day in one sentence, the thread's cards and on the daily thread each workspace thread, what needs attention
   grouped by cause, the recent runs, a launcher for each installed
   tincture under the heading Tinctures (`LAUNCHERS`; `button.app` with the
@@ -180,7 +180,7 @@ instrument (below).
 
 | step | what holds, and how it is seen |
 |---|---|
-| `two_canvases` | the daily thread's frame draws the daily thread and runs the shipped canvas, whose working version (0.10.0) is shown live drawing its launchers; moved by the chord to `markets`, that thread's frame draws `markets` and runs the written canvas, which is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
+| `two_canvases` | the daily thread's frame draws the daily thread and runs the shipped canvas, whose working version (0.10.1) is shown live drawing its launchers; moved by the chord to `markets`, that thread's frame draws `markets` and runs the written canvas, which is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
 | `attention_moves` | the shipped canvas, its runs stream answered with three failures that need the person (`setup_required`) and one unrelated failure, moves Needs attention to the other column when a window is reported over it, and Recent runs, Tinctures and Schedules stand exactly where they stood; in the hand every section stands in one column |
 | `finished_fold` | the shipped canvas, its cards stream answered with an open group holding an open card and two finished ones whose joined titles are wider than the group's card, folds the finished ones into a line inside the group, and the group's inside, the line and its Show stand within the group's card and the page's width, with nothing scrolling sideways |
 | `kanban_layout` | the shipped kanban on a new thread that names it, its cards stream answered with a group in Doing, a waiting question with a long choice, a card with a long unbroken title inside the group, a card whose params are another reader's, ten cards in Doing, two empty columns and a finished group holding a finished card, draws its four columns and Done, and with Done's fold opened every card, line and button stands inside its column and every column inside the page, with nothing scrolling sideways |

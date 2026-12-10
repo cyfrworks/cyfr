@@ -404,8 +404,8 @@ defmodule PrismWeb.AquaLiveTest do
 
     test "a canvas installed older than CYFR ships has Update to the shipped version, and one of the athanor's own newer than it has none",
          %{conn: conn, athanor: athanor, ctx: ctx} do
-      installed!(ctx, "local", "canvas", %{"canvas" => %{}}, "0.9.6")
-      shipped!([{"canvas", "0.10.0", %{"canvas" => %{}}}])
+      installed!(ctx, "local", "canvas", %{"canvas" => %{}}, "0.10.0")
+      shipped!([{"canvas", "0.10.1", %{"canvas" => %{}}}])
       {view, _html} = mount_athanor(conn, "/aqua", athanor)
 
       offer = "#aqua-canvas-offer-canvas"
@@ -413,7 +413,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                offer <> ~s( [data-test="aqua-canvas-offer-version"]),
-               "0.9.6 → 0.10.0"
+               "0.10.0 → 0.10.1"
              )
 
       assert has_element?(view, offer <> ~s( button[data-test="update"]), "Update")
@@ -421,12 +421,12 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(offer <> " button") |> render_click()
       render_async(view, 10_000)
 
-      assert "0.10.0" in versions_held(ctx, "canvas")
+      assert "0.10.1" in versions_held(ctx, "canvas")
       refute has_element?(view, offer)
 
       # A version of the athanor's own above the shipped one sorts as the
       # newest held: nothing offers to bring the shipped one over it.
-      installed!(ctx, "local", "canvas", %{"canvas" => %{}}, "0.10.1")
+      installed!(ctx, "local", "canvas", %{"canvas" => %{}}, "0.10.2")
       {view, _html} = mount_athanor(conn, "/aqua", athanor)
       refute has_element?(view, offer)
     end

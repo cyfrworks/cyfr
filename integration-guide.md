@@ -2,7 +2,7 @@
 
 How to use CYFR as your application backend.
 
-> **See also**: the [Reagent Guide](reagent-guide.md) for building reagents and the [Tincture Guide](tincture-guide.md) for tincture frontends. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it. A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. The Compendium is the catalogue of everything you can run or open here. An entry is anything in the Compendium: a reagent or a tincture. An entry's name begins with its kind: r: for a reagent, t: for a tincture. This guide covers the other side — connecting your app to CYFR via HTTP, serving tinctures, and feeding data to frontend displays.
+> **See also**: the [Reagent Guide](reagent-guide.md) for building reagents and the [Tincture Guide](tincture-guide.md) for tincture frontends. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call. A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call. The Compendium is the catalogue of everything you can run or open here. An entry is anything in the Compendium: a reagent or a tincture. An entry's name begins with its kind: r: for a reagent, t: for a tincture. This guide covers the other side — connecting your app to CYFR via HTTP, serving tinctures, and feeding data to frontend displays.
 
 ---
 
