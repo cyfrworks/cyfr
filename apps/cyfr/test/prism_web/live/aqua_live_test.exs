@@ -1871,6 +1871,18 @@ defmodule PrismWeb.AquaLiveTest do
                  Arca.delete_tree(Sanctum.Context.actor(ctx), ["aqua"])
                end)
 
+      # Another attempt holds the athanor's claim, so a read of its agents
+      # seeds no Aqua again (`Aqua.Files.Seed`): the crew member the person
+      # made is no unit that ships.
+      {:ok, _held} =
+        Arca.ProvisioningClaims.claim(
+          Sanctum.Context.actor(ctx),
+          "boot_elsewhere/seed_held",
+          "first_need",
+          60_000,
+          :none
+        )
+
       :ok = member!(ctx, "explorer")
       {view, _html} = mount_athanor(conn, "/aqua")
 
