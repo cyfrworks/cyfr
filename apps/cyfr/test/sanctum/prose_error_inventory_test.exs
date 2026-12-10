@@ -26,12 +26,6 @@ defmodule Sanctum.ProseErrorInventoryTest do
   @inventory %{
     {"apps/sanctum/lib/sanctum/api_key.ex", "Sanctum.ApiKey.create/3"} => 1,
     {"apps/sanctum/lib/sanctum/catalog.ex", "Sanctum.Catalog.in_chain_reachability/2"} => 1,
-    {"apps/sanctum/lib/sanctum/consent/blob_builder.ex",
-     "Sanctum.Consent.BlobBuilder.narrow_limit/3"} => 14,
-    {"apps/sanctum/lib/sanctum/consent/normalize.ex",
-     "Sanctum.Consent.Normalize.exact_duration/1"} => 2,
-    {"apps/sanctum/lib/sanctum/consent/normalize.ex", "Sanctum.Consent.Normalize.subset_limit/2"} =>
-      6,
     {"apps/sanctum/lib/sanctum/dispatch.ex", "Sanctum.Dispatch.in_chain_target/3"} => 1,
     {"apps/sanctum/lib/sanctum/provider.ex", "Sanctum.Provider.handle/3"} => 1,
     {"apps/sanctum/lib/sanctum/provider_credentials.ex",
@@ -43,14 +37,8 @@ defmodule Sanctum.ProseErrorInventoryTest do
     {"apps/sanctum/lib/sanctum/provider_credentials.ex",
      "Sanctum.ProviderCredentials.validate_provider/1"} => 2,
     {"apps/sanctum/lib/sanctum/providers/athanor.ex", "Sanctum.Providers.Athanor.handle/2"} => 1,
-    {"apps/sanctum/lib/sanctum/providers/key.ex", "Sanctum.Providers.Key.handle/2"} => 9,
+    {"apps/sanctum/lib/sanctum/providers/key.ex", "Sanctum.Providers.Key.handle/2"} => 8,
     {"apps/sanctum/lib/sanctum/providers/oauth.ex", "Sanctum.Providers.OAuth.handle/2"} => 3,
-    {"apps/sanctum/lib/sanctum/providers/profile.ex",
-     "Sanctum.Providers.Profile.decode_bindings/1"} => 1,
-    {"apps/sanctum/lib/sanctum/providers/profile.ex",
-     "Sanctum.Providers.Profile.decode_tool_servers/1"} => 1,
-    {"apps/sanctum/lib/sanctum/providers/profile.ex", "Sanctum.Providers.Profile.enum/3"} => 1,
-    {"apps/sanctum/lib/sanctum/providers/profile.ex", "Sanctum.Providers.Profile.handle/2"} => 6,
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.handle/3"} => 5,
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.handle_notify/2"} =>
       3,

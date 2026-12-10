@@ -22,14 +22,6 @@ defmodule Sanctum.Gate.ProxyTest.Stub do
     do: {:ok, %{"answered_by" => "stub", "tool" => tool, "plane" => Atom.to_string(plane)}}
 
   @impl true
-  def consent_candidates(_ctx),
-    do: [%{name: "stub", server_digest: nil, tool_patterns: ["*"]}]
-
-  @impl true
-  def consent_candidate(_ctx, "stub"), do: {:ok, hd(consent_candidates(nil))}
-  def consent_candidate(_ctx, _name), do: {:error, :not_found}
-
-  @impl true
   def list_external_tools(_ctx),
     do: [%{"name" => "stub:echo", "description" => "stub", "inputSchema" => %{}}]
 
@@ -147,12 +139,6 @@ defmodule Sanctum.Gate.ProxyTest do
                 reason: {:unknown_tool, "other:echo"},
                 message: "Unknown tool: other:echo"
               }} = Sanctum.Gate.call_external("other:echo", ctx, %{})
-    end
-
-    test "consent's view of the tool servers is the port's", %{ctx: ctx} do
-      assert [%{name: "stub"}] = Proxy.impl!().consent_candidates(ctx)
-      assert {:ok, %{name: "stub"}} = Proxy.impl!().consent_candidate(ctx, "stub")
-      assert {:error, :not_found} = Proxy.impl!().consent_candidate(ctx, "gone")
     end
 
     test "the tool listing carries the port's proxied tools", %{ctx: ctx} do

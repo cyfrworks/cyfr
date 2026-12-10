@@ -8,9 +8,8 @@ defmodule Sanctum.ProvisioningReadinessTest do
   The agent tree reads through the seed overlay from the moment the row
   exists, so a roster is real straight away. An entry listing is
   database rows and answers what is registered, which on a bare athanor is
-  nothing until its scan lands. What provisioning adds is the baseline
-  consent a turn pins, so a turn is what waits — and it says so, rather
-  than failing later as a missing profile.
+  nothing until its scan lands. What waits for provisioning is a turn,
+  and it says so rather than failing later.
   """
   use ExUnit.Case, async: false
 

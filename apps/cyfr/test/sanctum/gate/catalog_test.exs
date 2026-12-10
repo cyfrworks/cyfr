@@ -383,7 +383,7 @@ defmodule Sanctum.Gate.CatalogTest do
   end
 
   describe "an unloaded table" do
-    test "every read of it, and consent's, raises the named refusal" do
+    test "every read of it, and a manifest grant's, raises the named refusal" do
       unloaded(fn ->
         for read <- [
               &Catalog.operations/0,
@@ -394,7 +394,7 @@ defmodule Sanctum.Gate.CatalogTest do
               fn -> Catalog.lookup("system") end,
               &Catalog.tool_actions/0,
               fn -> Catalog.action_declaration("system.status") end,
-              fn -> Sanctum.Consent.ShapeDerivation.expand_tools([]) end
+              fn -> Sanctum.Authority.Manifest.expand_tools([]) end
             ] do
           error = assert_raise Catalog.NotLoadedError, read
           assert error.message =~ "Sanctum.Catalog.load!/0"

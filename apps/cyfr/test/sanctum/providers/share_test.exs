@@ -91,9 +91,7 @@ defmodule Sanctum.Providers.ShareTest do
       |> Prima.Authority.Blob.parse()
 
     {:ok, authority} =
-      Prima.Authority.root(AuthorityFixtures.profile(), blob,
-        ceiling: AuthorityFixtures.ceiling()
-      )
+      Prima.Authority.root(AuthorityFixtures.spec(), blob, ceiling: AuthorityFixtures.ceiling())
 
     authority
   end

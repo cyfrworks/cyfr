@@ -1511,7 +1511,7 @@ defmodule Compendium.CanvasTest do
   end
 
   # A glass's trial of `version`: a hidden frame's validation credential,
-  # minted for the version's release digest, under no grant.
+  # minted for the version's release digest.
   defp trial!(ctx, version), do: trial_of!(ctx, @reference, version)
 
   defp trial_of!(ctx, reference, version) do
@@ -1527,7 +1527,6 @@ defmodule Compendium.CanvasTest do
         ctx,
         %{publisher: publisher, name: name, version: version},
         digest,
-        0,
         frame
       )
 

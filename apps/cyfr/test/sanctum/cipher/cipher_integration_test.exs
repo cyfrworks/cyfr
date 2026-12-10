@@ -47,15 +47,13 @@ defmodule Sanctum.CipherIntegrationTest do
     test "create → verify; rotate → old (grace) + new both verify; tenant-mismatch fails closed",
          %{ctx: ctx} do
       Sanctum.Test.EntryHelpers.register_test_entry("x", "1.0.0", "r", %{}, ctx)
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.x:1.0.0")
 
       {:ok, %{secret: secret, slug: slug}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "h",
           replay_protection: "none",
           target_ref: "r:local.x:1.0.0",
-          function: "api#on-push",
-          profile_id: profile
+          function: "api#on-push"
         })
 
       {:ok, row} = Webhook.resolve_ingress(instance(), slug)
@@ -88,15 +86,13 @@ defmodule Sanctum.CipherIntegrationTest do
     # and never `:signature_mismatch`, since the sender signed correctly.
     test "a row copied to another athanor cannot open its secret", %{ctx: ctx} do
       Sanctum.Test.EntryHelpers.register_test_entry("x", "1.0.0", "r", %{}, ctx)
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.x:1.0.0")
 
       {:ok, %{secret: secret, slug: slug}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "copied",
           replay_protection: "none",
           target_ref: "r:local.x:1.0.0",
-          function: "api#on-push",
-          profile_id: profile
+          function: "api#on-push"
         })
 
       {1, _} =

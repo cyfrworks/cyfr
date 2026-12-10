@@ -272,7 +272,7 @@ defmodule Sanctum.TwoCyfrsTest do
     test "A's frame credential is refused at B before any row is read, though B holds its row",
          %{a: a, b: b, ctx_a: ctx_a} do
       {:ok, %{credential: bearer, id: id}} =
-        TinctureAuth.mint_frame_credential(ctx_a, @tincture, @digest, 1, "frm_twin")
+        TinctureAuth.mint_frame_credential(ctx_a, @tincture, @digest, "frm_twin")
 
       mirror!(from(f in FrameCredential, where: f.id == ^id))
       at_b = Prima.Actor.in_athanor(b, ctx_a.athanor_id)
@@ -319,7 +319,7 @@ defmodule Sanctum.TwoCyfrsTest do
 
     test "of A's frame is answered at B as garbage is, and at A as expired", %{ctx_a: ctx_a} do
       {:ok, %{credential: live}} =
-        TinctureAuth.mint_frame_credential(ctx_a, @tincture, @digest, 1, "frm_twin_expired")
+        TinctureAuth.mint_frame_credential(ctx_a, @tincture, @digest, "frm_twin_expired")
 
       expired = expired!(@frame_salt, live, System.os_time(:microsecond) - 60_000_000)
 

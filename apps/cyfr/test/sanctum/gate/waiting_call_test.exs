@@ -134,11 +134,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
     {:ok, auth} =
       Authority.root(
         %{
-          profile_id: "prof-waiting",
-          consent_id: "consent-waiting",
           source_ref: @node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{@node => "sha256:waiting"}
         },
         blob,

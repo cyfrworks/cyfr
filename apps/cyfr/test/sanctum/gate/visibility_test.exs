@@ -308,8 +308,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   # Every kind of caller an ingress produces: no credential; a session ahead
   # of its claim; a browser session; a paired device, and each half of one
   # without the other; an API key; a schedule; a webhook; a tincture a
-  # person invokes and a public one (`anonymous: true`); the system; and a
-  # tincture session's upgrade. Each holds no permission, one, or the
+  # person invokes; the system; and a tincture session's upgrade. Each holds no permission, one, or the
   # wildcard, as a member and as a platform administrator, on the external
   # plane and inside a running chain. Contexts are built with explicit
   # permissions: Sanctum.TestContext.local/0 holds :* and would prove nothing.
@@ -325,7 +324,6 @@ defmodule Sanctum.Gate.VisibilityTest do
       ctx_with([], :scheduled),
       ctx_with([], :webhook),
       ctx_with([], :tincture),
-      %{ctx_with([:execute], :tincture) | anonymous: true},
       ctx_with([], :system)
     ]
 
@@ -340,7 +338,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   # The fields a refusal depends on, to name a caller in a failure.
   defp caller(%Context{} = ctx) do
     ctx
-    |> Map.take(~w(plane authenticated user_id anonymous auth_method client_id platform_admin)a)
+    |> Map.take(~w(plane authenticated user_id auth_method client_id platform_admin)a)
     |> Map.put(:permissions, Enum.sort(ctx.permissions))
   end
 
@@ -419,14 +417,13 @@ defmodule Sanctum.Gate.VisibilityTest do
   end
 
   # Every caller over the fields admission reads: the plane; the identity
-  # (authenticated with a user, a user without authentication, neither),
-  # anonymous or not; every authentication method; a paired client or none;
+  # (authenticated with a user, a user without authentication, neither);
+  # every authentication method; a paired client or none;
   # platform administration; and no permission, the one the annotations
   # name, another, or the wildcard.
   defp synthetic_callers do
     for plane <- [:external, :guest],
         {authenticated, user_id} <- [{true, "test_user"}, {false, "test_user"}, {false, nil}],
-        anonymous <- [false, true],
         auth_method <- [
           :session,
           :device,
@@ -446,7 +443,6 @@ defmodule Sanctum.Gate.VisibilityTest do
         permissions: permissions,
         auth_method: auth_method,
         authenticated: authenticated,
-        anonymous: anonymous,
         client_id: client_id,
         platform_admin: platform_admin,
         plane: plane
@@ -518,7 +514,6 @@ defmodule Sanctum.Gate.VisibilityTest do
   defp consent_refusal(nil, _ctx, _in_chain?), do: nil
   defp consent_refusal(:staging, %Context{plane: :guest}, _in_chain?), do: :guest_plane
   defp consent_refusal(_class, %Context{authenticated: false}, _in_chain?), do: :not_authenticated
-  defp consent_refusal(_class, %Context{anonymous: true}, _in_chain?), do: :anonymous
   defp consent_refusal(:interactive, %Context{auth_method: :session}, true), do: nil
 
   defp consent_refusal(:interactive, %Context{auth_method: method}, true),

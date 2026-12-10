@@ -20,15 +20,7 @@ defmodule Sanctum.TinctureAccessTest do
     def canary, do: @canary
 
     @impl true
-    def resolve(_ctx, _entry), do: failed()
-    @impl true
-    def resolve_verified(_ctx, _entry), do: failed()
-    @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
-    @impl true
-    def shipped_nodes(_ctx, _rows), do: failed()
-    @impl true
-    def newer_shipped(_ctx, _row), do: failed()
     @impl true
     def tincture_kind(_ctx, _row), do: failed()
 
@@ -46,15 +38,7 @@ defmodule Sanctum.TinctureAccessTest do
     defdelegate fill(instance, athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
-    def resolve(_ctx, _entry), do: failed()
-    @impl true
-    def resolve_verified(_ctx, _entry), do: failed()
-    @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
-    @impl true
-    def shipped_nodes(_ctx, _rows), do: failed()
-    @impl true
-    def newer_shipped(_ctx, _row), do: failed()
     @impl true
     def tincture_kind(_ctx, _row), do: failed()
 
