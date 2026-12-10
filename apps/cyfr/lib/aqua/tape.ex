@@ -331,8 +331,9 @@ defmodule Aqua.Tape do
   @doc """
   End a turn: the one terminal transaction (`TurnStorage.finish/4`),
   under the stamp the turn stores, which cancels every run of the turn
-  still open; once it commits, Opus stops them
-  (`Opus.descendants_settled/2`). Every program session the
+  still open and closes its open step questions; once it commits, Opus
+  stops the runs (`Opus.descendants_settled/2`) and announces the
+  questions (`Opus.questions_closed/3`). Every program session the
   turn started ends with it (`Opus.end_turn_programs/2`). A completion needs that
   grant to stand; a turn that fails, is cancelled or ends uncertain
   retires work and needs only the stored stamp. A turn with a reply
@@ -351,6 +352,7 @@ defmodule Aqua.Tape do
              |> standing(if(status == "completed", do: {:current, ctx.instance}, else: :retiring))
            ) do
       Opus.descendants_settled(ctx.instance, finished.settled)
+      Opus.questions_closed(ctx.instance, finished.athanor_id, finished.closed_questions)
       Opus.end_turn_programs(ctx.instance, finished.athanor_id, finished.id)
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       broadcast(ctx, turn.thread_id, :turn_finished, nil)

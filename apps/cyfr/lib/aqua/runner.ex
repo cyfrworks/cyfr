@@ -627,7 +627,8 @@ defmodule Aqua.Runner do
   A turn another opening holds was taken from it by the cancellation's
   fence and released claim, as a takeover takes one. Then the
   descendants each turn's end settled are stopped
-  (`Opus.descendants_settled/1`). A descendant's attempt may have read its
+  (`Opus.descendants_settled/2`), and the step questions it closed
+  announced (`Opus.questions_closed/3`). A descendant's attempt may have read its
   row ended and answered a worker waiting on it before that: the worker's
   turn has ended, so what it does then writes nothing a person or a later
   turn reads.
@@ -636,8 +637,10 @@ defmodule Aqua.Runner do
           %{
             :turn_id => String.t(),
             :thread_id => String.t(),
+            :athanor_id => String.t(),
             :steps => [map()],
             optional(:settled) => [map()],
+            optional(:closed_questions) => [map()],
             optional(atom()) => term()
           }
         ]) ::
@@ -655,12 +658,20 @@ defmodule Aqua.Runner do
         if result == :ok, do: stopped, else: result
       end)
 
-    descendants_settled(instance, cancelled)
+    ends_settled(instance, cancelled)
     stopped
   end
 
-  defp descendants_settled(instance, cancelled),
-    do: Opus.descendants_settled(instance, Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
+  # After the cancels committed: the descendants each turn's end settled
+  # are stopped, and the step questions it closed announced.
+  defp ends_settled(instance, cancelled) do
+    Opus.descendants_settled(instance, Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
+
+    Enum.each(
+      cancelled,
+      &Opus.questions_closed(instance, &1.athanor_id, Map.get(&1, :closed_questions, []))
+    )
+  end
 
   @doc """
   Start a runner for every thread holding an open turn that moves without
@@ -1679,7 +1690,7 @@ defmodule Aqua.Runner do
   end
 
   defp settled_after(stopped, instance, entries) do
-    descendants_settled(instance, entries)
+    ends_settled(instance, entries)
     stopped
   end
 

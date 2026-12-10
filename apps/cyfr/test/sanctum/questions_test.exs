@@ -1090,6 +1090,53 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, :allowed} =
                Questions.ask_step(asking(person.ctx), %{step | step_id: "stp_3"}, keep)
     end
+
+    test "a step asked again, as a turn its loop resumed asks it, is answered by its own " <>
+           "question and opens no second card; open past its deadline it answers asked",
+         person do
+      step = %{
+        turn_id: "trn_#{System.unique_integer([:positive])}",
+        step_id: "stp_1",
+        deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+      }
+
+      keep = request(%{line: {:tool, "notes.keep"}})
+      assert {:pending, ref} = Questions.ask_step(asking(person.ctx), step, keep)
+      assert_receive {:question, :opened, %{ref: ^ref}, false}
+
+      # Asked again under a deadline of its own: the same question, no
+      # second card, and the gate reads that one row.
+      resumed = %{step | deadline: DateTime.add(DateTime.utc_now(), 900, :second)}
+      assert {:pending, ^ref} = Questions.ask_step(asking(person.ctx), resumed, keep)
+      refute_received {:question, :opened, _meta, _}
+      assert rows(person.ctx) == [ref]
+
+      # Another request under the same step asks nothing.
+      list = request(%{line: {:tool, "notes.list"}})
+      assert {:answer, {:none, :invalid}} = Questions.ask_step(asking(person.ctx), step, list)
+      assert rows(person.ctx) == [ref]
+
+      # An answer given while no loop waited answers the step asked again.
+      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, ref, once("allow"))
+      assert {:answer, :allowed} = Questions.ask_step(asking(person.ctx), resumed, keep)
+
+      # A step's question still open past its deadline can no longer be
+      # answered: it answers asked, to the loop and to the gate.
+      late = %{step | step_id: "stp_2"}
+      assert {:pending, open} = Questions.ask_step(asking(person.ctx), late, keep)
+
+      import Ecto.Query, only: [from: 2]
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(q in Arca.Schemas.Question, where: q.ref == ^open),
+          set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
+        )
+
+      assert {:answer, :asked} = Questions.decision(person.ctx, open)
+      assert {:answer, :asked} = Questions.ask_step(asking(person.ctx), late, keep)
+      assert {:answer, :asked} = Questions.step_decision(person.ctx, step.turn_id, "stp_2")
+    end
   end
 
   # ---------------------------------------------------------------------------

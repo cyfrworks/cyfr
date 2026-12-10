@@ -897,7 +897,8 @@ defmodule Opus.Record do
   expired and open again as a left card (`Sanctum.Questions.left/3`); of
   the ended ones, one whose own deadline has passed is `:expired` and any
   other `:withdrawn` (`Sanctum.Questions.ended/4`). Shared by every write
-  that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`).
+  that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`) and a turn's
+  end (`Opus.questions_closed/3`).
   """
   @spec questions_ended(Prima.Instance.t(), String.t(), [map()] | map()) :: :ok
   def questions_ended(instance, athanor_id, ended)

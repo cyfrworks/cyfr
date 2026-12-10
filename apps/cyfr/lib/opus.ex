@@ -585,6 +585,16 @@ defmodule Opus do
   defdelegate descendants_settled(instance, settled), to: Dispatch, as: :settled
 
   @doc """
+  Announce, after a turn's end committed, the step questions its one
+  terminal write closed in `athanor_id` (`Arca.TurnStorage.finish/4`'s
+  `closed_questions`), as a run's end announces its own
+  (`Opus.Record.questions_ended/3`): a left one opens again as a left
+  card, an ended one is withdrawn from its recipient's screens.
+  """
+  @spec questions_closed(Prima.Instance.t(), String.t(), [map()]) :: :ok
+  defdelegate questions_closed(instance, athanor_id, closed), to: Record, as: :questions_ended
+
+  @doc """
   End every program session the turn `turn_id` of `instance`'s athanor
   started, as its turn ended (`Opus.Programs.end_turn/3`). Answers at once.
   """

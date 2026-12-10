@@ -275,6 +275,75 @@ defmodule Aqua.ToolsModeTest do
     assert {:error, {:not_found, _, _}} = Aqua.Notes.read(ctx, "kept")
   end
 
+  test "a turn's end closes its step's open card in its one terminal write: a failure ends " <>
+         "it, one past its deadline is left, and its thread's deletion ends it, each said to " <>
+         "the screens",
+       %{ctx: ctx, thread: thread} do
+    import Ecto.Query, only: [from: 2]
+
+    test = self()
+    handler = {__MODULE__, test}
+
+    :telemetry.attach_many(
+      handler,
+      [[:cyfr, :sanctum, :question, :withdrawn], [:cyfr, :sanctum, :question, :opened]],
+      fn [_, _, _, stage], _m, meta, _ -> send(test, {:question, stage, meta.ref}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    actor = Sanctum.Context.actor(ctx)
+
+    # A failed turn: its open card is ended; one whose deadline passed
+    # while its turn ran is left, for always or no.
+    failed = running!(ctx, thread)
+    {:pending, open} = ask!(ctx, failed, "stp_1")
+    {:pending, late} = ask!(ctx, failed, "stp_2")
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(q in Arca.Schemas.Question, where: q.ref == ^late),
+        set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
+
+    assert {:ok, %{closed_questions: closed}} =
+             Tape.finish(ctx, failed, "failed", %{error: "the model failed"})
+
+    assert Enum.sort(Enum.map(closed, &{&1.ref, &1.state})) ==
+             Enum.sort([{open, "ended"}, {late, "left"}])
+
+    assert {:ok, %{state: "ended"}} = Arca.Questions.get(actor, open)
+    assert {:ok, %{state: "left"}} = Arca.Questions.get(actor, late)
+    assert_receive {:question, :withdrawn, ^open}
+    assert_receive {:question, :opened, ^late}
+
+    # The thread's deletion cancels its open turn: the card is ended, and
+    # goes with the turn, and its screens hear it withdrawn.
+    cancelled = running!(ctx, thread)
+    {:pending, card} = ask!(ctx, cancelled, "stp_1")
+    assert {:ok, %{cancelled: [ended]}} = Tape.delete_thread(ctx, thread.id)
+    assert [%{ref: ^card, state: "ended"}] = ended.closed_questions
+    assert :ok = Aqua.Runner.stop_cancelled(ctx.instance, [ended])
+    assert {:error, :not_found} = Arca.Questions.get(actor, card)
+    assert_receive {:question, :withdrawn, ^card}
+  end
+
+  # The `tool notes.keep` question of the turn's step `step_id`, asked as
+  # the loop asks it.
+  defp ask!(ctx, turn, step_id) do
+    Sanctum.Questions.ask_step(
+      ctx,
+      %{turn_id: turn.id, step_id: step_id, deadline: DateTime.add(DateTime.utc_now(), 600)},
+      %{
+        line: {:tool, "notes.keep"},
+        summary: "Aqua asks to call notes.keep",
+        operation: "notes.keep",
+        masked: false,
+        request_digest: String.duplicate("a", 64)
+      }
+    )
+  end
+
   # ---------------------------------------------------------------------------
 
   # The soul's file with `tools_mode: manual` beside its tools, under

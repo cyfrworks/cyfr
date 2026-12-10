@@ -20,7 +20,8 @@ defmodule Arca.Questions do
   the athanor only: they are steps of an entry leaving the athanor, in
   the transaction that removes its releases, which may hold no person;
   so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge,
-  `by_step/3`, a turn's gate's read, and `entry_uses/2`, the vault's.
+  `close_turn!/2`, a step of a turn's end, `by_step/3`, a turn's gate's
+  read, and `entry_uses/2`, the vault's.
 
   ## A question's life
 
@@ -39,7 +40,10 @@ defmodule Arca.Questions do
   `left` questions it covers (`answer/5`, `put_standing/3`). The writes
   that end a run close that run's own open questions in their own
   transaction (`close_run!/2`), leaving those whose deadline has passed
-  and ending the rest, and answer which; a run's purge (`purge_runs!/2`)
+  and ending the rest, and answer which; a turn's one terminal write
+  closes the turn's open step questions so (`close_turn!/2`), so a
+  stopped or failed turn leaves no card open and drawn past its end; a
+  run's purge (`purge_runs!/2`)
   and a thread's deletion (`purge_turns!/2`) delete the questions of what
   goes but the `left` ones, which go with their athanor; a declared
   restore ends every open one and deletes every standing allow itself
@@ -257,7 +261,8 @@ defmodule Arca.Questions do
   The newest question of the turn `turn_id`'s step `step_id` in the
   actor's athanor, its state and answer with it: `{:ok, row}` or
   `{:error, :not_found}`. The read a turn's gate makes before a step's
-  call under ask; bound to the athanor alone, as the turn is.
+  call under ask, and a step's ask before it asks again; bound to the
+  athanor alone, as the turn is.
   """
   @spec by_step(Prima.Actor.t(), String.t(), String.t()) :: {:ok, row()} | {:error, term()}
   def by_step(actor, turn_id, step_id)
@@ -874,7 +879,7 @@ defmodule Arca.Questions do
   end
 
   # ---------------------------------------------------------------------------
-  # The writes that end a run
+  # The writes that end a run or a turn
   # ---------------------------------------------------------------------------
 
   @doc """
@@ -889,13 +894,34 @@ defmodule Arca.Questions do
   # arca:db-raise-ok a transaction step: the run-ending writes rescue around their transaction.
   def close_run!(actor, execution_id) when athanor(actor) and is_binary(execution_id) do
     Arca.Repo.Errors.bound!(actor)
+
+    Question
+    |> QueryHelpers.where_tenant(actor)
+    |> where([q], q.execution_id == ^execution_id and q.state == "open")
+    |> close_open!()
+  end
+
+  @doc """
+  Close the open step questions of the turn `turn_id`, never another
+  turn's, inside the transaction of the turn's one terminal write
+  (`Arca.TurnStorage`), and answer them (`t:closed/0`), by ref, as
+  `close_run!/2` closes a run's: one whose deadline has passed is left,
+  any other ended. A `left` one, asked of nobody watching, stays as it is.
+  """
+  @spec close_turn!(Prima.Actor.t(), String.t()) :: [closed()]
+  # arca:db-raise-ok inside the caller's transaction
+  def close_turn!(actor, turn_id) when athanor(actor) and is_binary(turn_id) do
+    Arca.Repo.Errors.bound!(actor)
+
+    Question
+    |> QueryHelpers.where_tenant(actor)
+    |> where([q], q.turn_id == ^turn_id and q.state == "open")
+    |> close_open!()
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp close_open!(open) do
     now = Arca.ServerMetaStorage.now!()
-
-    open =
-      Question
-      |> QueryHelpers.where_tenant(actor)
-      |> where([q], q.execution_id == ^execution_id and q.state == "open")
-
     left = open |> where([q], q.deadline <= ^now) |> close!("left", state: "left")
 
     ended =

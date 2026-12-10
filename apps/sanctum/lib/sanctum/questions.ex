@@ -61,7 +61,13 @@ defmodule Sanctum.Questions do
 
   A turn's step asks through `ask_step/3`: the line `tool <key>`, the
   soul as asker, the person's Aqua as caller, the turn's person the
-  recipient; it is watched as a run is, by its context's origin.
+  recipient; it is watched as a run is, by its context's origin. A step
+  asks once: a turn resumed after its loop died asks its step again and
+  is answered by the question the step already has, as a run's number
+  asked again is, so the card, the loop and the gate read one row. A
+  step's question still open past its deadline answers `asked`: it can
+  no longer be answered, and its turn's end leaves it
+  (`Arca.Questions.close_turn!/2`).
 
   ## Standing answers
 
@@ -304,13 +310,15 @@ defmodule Sanctum.Questions do
   `request`'s line `tool <key>`: the soul asks, the person's Aqua is the
   caller and the turn's person the recipient, watched as the context's
   origin says. `{:answer, answer}`, or `{:pending, ref}` when the
-  question opened.
+  question opened. A step that asked already is answered by its own
+  question, its request the same, and asks nothing new.
   """
   @spec ask_step(Context.t(), step(), request()) :: {:answer, answer()} | {:pending, String.t()}
   def ask_step(%Context{} = ctx, step, request) do
     with :ok <- well_formed_step(step, request),
          {:ok, recipient} <- asked(recipient(ctx)),
-         {:ok, soul} <- asker(Prima.AgentRef.soul_ref()) do
+         {:ok, soul} <- asker(Prima.AgentRef.soul_ref()),
+         :none <- step_asked(ctx, step, request) do
       question = %{
         turn_id: step.turn_id,
         step_id: step.step_id,
@@ -323,6 +331,18 @@ defmodule Sanctum.Questions do
     else
       {:error, :unavailable} -> unavailable()
       {:error, _invalid} -> invalid()
+      held -> held
+    end
+  end
+
+  # The question the step asked already, if it did: its answer, or
+  # `none(invalid)` for another request under the same step.
+  defp step_asked(ctx, step, request) do
+    case Store.by_step(Context.actor(ctx), step.turn_id, step.step_id) do
+      {:ok, %{request_digest: digest} = row} when digest == request.request_digest -> held(row)
+      {:ok, _changed} -> invalid()
+      {:error, :not_found} -> :none
+      {:error, _unanswered} -> unavailable()
     end
   end
 
@@ -1165,8 +1185,17 @@ defmodule Sanctum.Questions do
   defp decided_state("allow"), do: "allowed"
   defp decided_state("deny"), do: "denied"
 
-  # What a row answers its asking run. A `left` question was asked of
-  # nobody watching; one its run's end closed is answered lost.
+  # What a row answers its asking run or turn. A `left` question was asked
+  # of nobody watching; one its run's end closed is answered lost. A
+  # turn's step question open past its deadline can no longer be answered:
+  # its turn takes it as left.
+  defp held(%{state: "open", turn_id: turn_id, ref: ref, deadline: deadline})
+       when is_binary(turn_id) do
+    if DateTime.compare(deadline, DateTime.utc_now()) == :gt,
+      do: {:pending, ref},
+      else: {:answer, :asked}
+  end
+
   defp held(%{state: "open", ref: ref}), do: {:pending, ref}
   defp held(%{state: "left"}), do: {:answer, :asked}
   defp held(%{state: "allowed"} = row), do: {:answer, allowed(row)}
