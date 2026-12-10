@@ -134,6 +134,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     # the gate, beside the console's other children.
     Cyfr.Requests,
     Prism.TaskSupervisor,
+    Cyfr.StorageReserve.Readings,
     Cyfr.ReleaseChannel,
     Cyfr.SeedOffer
   ]
@@ -170,6 +171,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Emissary.Web.TaskSupervisor,
     Cyfr.SeedOffer,
     Cyfr.ReleaseChannel,
+    Cyfr.StorageReserve.Readings,
     Prism.TaskSupervisor,
     Cyfr.Requests,
     Prism.TinctureRegistry,

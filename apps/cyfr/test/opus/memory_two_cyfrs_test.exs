@@ -7,7 +7,10 @@ defmodule Opus.MemoryTwoCyfrsTest do
   hold the same athanor id, one report of the machine's use is kept per
   CYFR: each file stores the counters whose athanor names its CYFR
   (`Prima.Instance.Wire`) and none of the other's, and each file's cursor
-  moves past the whole report. A's final read (`Opus.Memory.read_now/2`)
+  moves past the whole report. One poll asks an endpoint once for the
+  CYFRs at one cursor, each file keeping its own counters of that one
+  answer, each endpoint asked for its own and after each cursor the
+  CYFRs are at, page by page, and asks nothing for a CYFR that is closing. A's final read (`Opus.Memory.read_now/2`)
   reads every report to its end at A's cursor and stores it whole, a
   counter the keeper evicted before it simply absent, or stores nothing
   and moves no cursor of A's.
@@ -134,6 +137,167 @@ defmodule Opus.MemoryTwoCyfrsTest do
     )
 
     assert [%{rev: 3, bytes: 50}] = stored(a)
+  end
+
+  test "one poll asks an endpoint once for both CYFRs, and each file keeps its own counters",
+       %{a: a, b: b} do
+    name = "wrk_once_#{System.unique_integer([:positive])}"
+    keeper = keeper([counter(1, a, 40), counter(2, b, 900), counter(3, a, 60, "build")])
+    asked = counted(keeper)
+    poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    # Both files at one cursor, from 0: one ask after it, read by both.
+    assert asked.revs.() == [0]
+
+    assert [%{rev: 3, kind: "build", bytes: 60}, %{rev: 1, kind: "run", bytes: 40}] =
+             stored(a, name)
+
+    assert [%{rev: 2, kind: "run", bytes: 900}] = stored(b, name)
+    assert {cursors(a)[name], cursors(b)[name]} == {3, 3}
+
+    # The answer lives one poll: each next poll asks again, once, after the
+    # cursor both files moved to, and hears what the keeper counted since.
+    send(poller, :poll)
+    _state = :sys.get_state(poller)
+    Agent.update(keeper, fn _pages -> pages([counter(4, a, 80, "build")]) end)
+    send(poller, :poll)
+    _state = :sys.get_state(poller)
+
+    assert asked.revs.() == [0, 3, 3]
+    assert [%{rev: 4, kind: "build", bytes: 80}, %{rev: 1}] = stored(a, name)
+    assert {cursors(a)[name], cursors(b)[name]} == {4, 4}
+  end
+
+  test "an endpoint that does not answer is asked once a poll for both CYFRs" do
+    asked = counted(fn _after -> {:error, :unreachable} end)
+    poller = poller([%{name: "wrk_down", service: :runtime, ask: asked.ask}])
+    send(poller, :poll)
+    _state = :sys.get_state(poller)
+
+    assert asked.revs.() == [0, 0]
+  end
+
+  test "a closing CYFR is not asked for and its file is not written", %{a: a, b: b} do
+    {description, folder} = Instances.description(:c)
+    on_exit(fn -> Instances.close!(description.id, folder) end)
+    {:ok, c} = Cyfr.Instances.open(description)
+    assert {:ok, _tickets} = Cyfr.Instances.Gate.begin_close(c)
+    assert c.id in Enum.map(Cyfr.Instances.open_instances(), & &1.id)
+
+    name = "wrk_closing_#{System.unique_integer([:positive])}"
+    asked = counted(keeper([counter(1, a, 40), counter(2, b, 900), counter(3, c, 70)]))
+    _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    assert asked.revs.() == [0]
+    assert [%{rev: 1, bytes: 40}] = stored(a, name)
+    assert [%{rev: 2, bytes: 900}] = stored(b, name)
+
+    :ok = Instances.close!(c.id)
+    assert Instances.sql!(description.database, "SELECT count(*) FROM memory_endpoints") == [[0]]
+    assert Instances.sql!(description.database, "SELECT count(*) FROM memory_counters") == [[0]]
+  end
+
+  test "one poll asks each endpoint once, and each file stores each answer under its endpoint",
+       %{a: a, b: b} do
+    [first, second] = for _n <- 1..2, do: "wrk_each_#{System.unique_integer([:positive])}"
+    one = counted(keeper([counter(1, a, 40), counter(2, b, 900)]))
+    other = counted(keeper([counter(1, a, 10), counter(2, b, 20)]))
+
+    _poller =
+      poller([
+        %{name: first, service: :runtime, ask: one.ask},
+        %{name: second, service: :runtime, ask: other.ask}
+      ])
+
+    assert {one.revs.(), other.revs.()} == {[0], [0]}
+    assert {stored(a, first), stored(a, second)} |> bytes() == {[40], [10]}
+    assert {stored(b, first), stored(b, second)} |> bytes() == {[900], [20]}
+  end
+
+  # A's file already past rev 2, B's at 0: each is asked after its own
+  # cursor and keeps what it would have heard alone.
+  test "one poll asks once after each cursor its CYFRs are at", %{a: a, b: b} do
+    name = "wrk_cursors_#{System.unique_integer([:positive])}"
+    keeper = keeper([counter(1, a, 40), counter(2, b, 900)])
+
+    {:ok, claim} = JobClaims.claim(a, "memory", JobClaims.instance_key(), "boot_test", 60_000)
+    assert %{^name => {:ok, 2}} = Opus.Memory.poll(a, [endpoint(name, keeper)], claim, :none)
+    :ok = JobClaims.release(a, claim)
+
+    Agent.update(keeper, fn _pages ->
+      pages([
+        counter(1, a, 40),
+        counter(2, b, 900),
+        counter(3, b, 950, "build"),
+        counter(4, a, 70, "build")
+      ])
+    end)
+
+    asked = counted(keeper)
+    _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    assert Enum.sort(asked.revs.()) == [0, 2]
+
+    assert [%{rev: 4, kind: "build", bytes: 70}, %{rev: 1, kind: "run", bytes: 40}] =
+             stored(a, name)
+
+    assert [%{rev: 3, kind: "build", bytes: 950}, %{rev: 2, kind: "run", bytes: 900}] =
+             stored(b, name)
+
+    assert {cursors(a)[name], cursors(b)[name]} == {4, 4}
+  end
+
+  test "an answer of several pages is asked once a page for both CYFRs", %{a: a, b: b} do
+    name = "wrk_pages_#{System.unique_integer([:positive])}"
+
+    counters = [
+      counter(1, a, 40),
+      counter(2, b, 900),
+      counter(3, a, 60, "build"),
+      counter(4, b, 950, "build")
+    ]
+
+    keeper =
+      start_supervised!(
+        Supervisor.child_spec({Agent, fn -> paged(counters, 2) end}, id: {:paged, name})
+      )
+
+    asked = counted(keeper)
+    _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    assert asked.revs.() == [0, 2]
+    assert [%{rev: 3, kind: "build"}, %{rev: 1, kind: "run"}] = stored(a, name)
+    assert [%{rev: 4, kind: "build"}, %{rev: 2, kind: "run"}] = stored(b, name)
+    assert {cursors(a)[name], cursors(b)[name]} == {4, 4}
+  end
+
+  defp bytes({one, other}), do: {Enum.map(one, & &1.bytes), Enum.map(other, & &1.bytes)}
+
+  # A keeper answering at most `size` counters after the rev asked, saying
+  # more follow while they do.
+  defp paged(counters, size) do
+    fn after_rev ->
+      {page, rest} = counters |> Enum.filter(&(&1.rev > after_rev)) |> Enum.split(size)
+      {:ok, %{report(page) | next: if(rest == [], do: nil, else: List.last(page).rev)}}
+    end
+  end
+
+  # An endpoint asking `keeper` (or answering as a function does) that
+  # records each rev it was asked after.
+  defp counted(keeper) do
+    id = {:counted, System.unique_integer([:positive])}
+    revs = start_supervised!(Supervisor.child_spec({Agent, fn -> [] end}, id: id))
+
+    answer =
+      if is_function(keeper, 1), do: keeper, else: &Agent.get(keeper, fn pages -> pages end).(&1)
+
+    %{
+      ask: fn after_rev ->
+        Agent.update(revs, &[after_rev | &1])
+        answer.(after_rev)
+      end,
+      revs: fn -> revs |> Agent.get(& &1) |> Enum.reverse() end
+    }
   end
 
   # A keeper's counters, answering each ask with those after the rev

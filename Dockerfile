@@ -113,7 +113,7 @@ FROM builder-${CYFR_RELEASE} AS release
 # build tags the pinned tailcat ships in its build-tags.txt, which leave out
 # captive-portal detection, log upload, client metrics and the port mapper.
 # Only the binary leaves this stage ----
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS link
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS link
 WORKDIR /src
 COPY apps/codex/go.mod apps/codex/go.sum ./
 RUN go mod download
