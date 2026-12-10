@@ -619,64 +619,64 @@ defmodule Arca.UnscopedQuerySeamTest do
   test "an alias of another module never hides a tenant schema's name" do
     schemas = tenant_schemas()
     modules = modules()
-    other = "alias Arca.Schemas.ServerAllowlistEntry, as: Profile"
+    other = "alias Arca.Schemas.ServerAllowlistEntry, as: Webhook"
 
     for {name, body} <- [
           block: """
-            alias Arca.Schemas.Profile
-            def profiles do
+            alias Arca.Schemas.Webhook
+            def webhooks do
               if System.get_env("X") do
                 #{other}
-                Profile
+                Webhook
               end
-              Repo.all(Profile)
+              Repo.all(Webhook)
             end
           """,
           after_first_use: """
-            alias Arca.Schemas.Profile
-            def profiles do
-              queried = Repo.all(Profile)
+            alias Arca.Schemas.Webhook
+            def webhooks do
+              queried = Repo.all(Webhook)
               #{other}
-              _label = Profile
+              _label = Webhook
               queried
             end
           """,
           grouped_rebinds: """
             #{other}
-            alias Arca.Schemas.{Profile, Consent}
-            def profiles, do: Repo.all(Profile)
+            alias Arca.Schemas.{Webhook, Share}
+            def webhooks, do: Repo.all(Webhook)
           """,
           nested_module: """
-            alias Arca.Schemas.Profile
-            def profiles, do: Repo.all(Profile)
+            alias Arca.Schemas.Webhook
+            def webhooks, do: Repo.all(Webhook)
 
             defmodule Inner do
               #{other}
-              def name, do: Profile
+              def name, do: Webhook
             end
           """,
           sibling: """
-            alias Arca.Schemas.Profile
+            alias Arca.Schemas.Webhook
             def label do
               #{other}
-              Profile
+              Webhook
             end
-            def profiles, do: Repo.all(Profile)
+            def webhooks, do: Repo.all(Webhook)
           """,
           between_functions: """
-            alias Arca.Schemas.Profile
-            def profiles, do: Repo.all(Profile)
+            alias Arca.Schemas.Webhook
+            def webhooks, do: Repo.all(Webhook)
             #{other}
-            def others, do: Repo.all(Profile)
+            def others, do: Repo.all(Webhook)
           """,
           one_line: """
-            alias Arca.Schemas.Consent; #{other}
-            def profiles, do: Repo.all(Profile)
+            alias Arca.Schemas.Share; #{other}
+            def webhooks, do: Repo.all(Webhook)
           """
         ] do
       found = offenders([planted_module("AliasScope", body)], schemas, modules)
-      assert found != [], "#{name}: the query through Profile was not found"
-      assert Enum.all?(found, &(&1 =~ "(Arca.Schemas.Profile)")), "#{name}: #{inspect(found)}"
+      assert found != [], "#{name}: the query through Webhook was not found"
+      assert Enum.all?(found, &(&1 =~ "(Arca.Schemas.Webhook)")), "#{name}: #{inspect(found)}"
     end
   end
 
@@ -797,20 +797,8 @@ defmodule Arca.UnscopedQuerySeamTest do
       "the shared thread a thread audience names, locked by its id after the owner's athanor",
     {"apps/arca/lib/arca/shares.ex", "get_for_source"} =>
       "one share and its source entry, by the bare id a binding names",
-    {"apps/arca/lib/arca/shares.ex", "administrator_shares"} =>
-      "the administrator's shares to everyone, a newcomer's candidates",
     {"apps/arca/lib/arca/shares.ex", "revoke_all"} => "the declared restore revokes every share",
-    {"apps/arca/lib/arca/share_usage.ex", "sweep"} => "use rows swept by age in every athanor",
-    {"apps/arca/lib/arca/consent_storage.ex", "share_sources"} =>
-      "the shares a revision binds, by id",
-    {"apps/arca/lib/arca/consent_storage.ex", "lock_vault_entries"} =>
-      "a revision's own entries and its shares' sources, by `{athanor_id, id}` pair",
-    {"apps/arca/lib/arca/consent_storage.ex", "lock_shares"} =>
-      "the shares a revision binds, locked by id",
-    {"apps/arca/lib/arca/consent_storage.ex", "binding_heads"} =>
-      "the heads binding a share, in every athanor (`block_dependents/4`)",
-    {"apps/arca/lib/arca/consent_storage.ex", "lock_unrevoked"} =>
-      "the dependents `block_dependents/4` locks, by `{athanor_id, id}` pair"
+    {"apps/arca/lib/arca/share_usage.ex", "sweep"} => "use rows swept by age in every athanor"
   }
 
   defp tagged_functions(path) do

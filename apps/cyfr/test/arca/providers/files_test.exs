@@ -438,14 +438,7 @@ defmodule Arca.Providers.FilesTest do
 
     {:ok, auth} =
       Prima.Authority.root(
-        %{
-          profile_id: "prof-files",
-          consent_id: "consent-files",
-          source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{node => "sha256:files"}
-        },
+        %{source_ref: node, activation: %{node => "sha256:files"}},
         blob,
         ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
       )

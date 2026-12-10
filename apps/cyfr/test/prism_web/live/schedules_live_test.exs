@@ -561,7 +561,6 @@ defmodule PrismWeb.SchedulesLiveTest do
       Arca.CronSchedule.create_feed(actor, %{
         binding: binding,
         resolved_reference: "r:local.markets:1.0.0",
-        profile_id: "prof_schedules_page",
         cap: 1_000
       })
 
@@ -892,7 +891,6 @@ defmodule PrismWeb.SchedulesLiveTest do
           %{
             reference: "agent:local.aqua",
             resolved_reference: "agent:local.aqua",
-            profile_id: nil,
             input: ~s({"line":"made elsewhere"})
           },
           by_person: true
@@ -916,7 +914,6 @@ defmodule PrismWeb.SchedulesLiveTest do
           %{
             reference: opened.reference,
             resolved_reference: opened.resolved_reference,
-            profile_id: opened.profile_id,
             input: ~s({"function":"api#run","args":{"trap":true}})
           },
           by_person: true

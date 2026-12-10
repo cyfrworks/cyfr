@@ -26,8 +26,7 @@ defmodule Arca.SchemaVocabularyTest do
   only `threads` rows with no athanor, which hold none of an own thread's
   fields and have a title or a pair and never both, one open pair to two
   people, and a shared thread's row of people, a seat naming its person or
-  an invitation naming its identifier, and its read mark, never below 0. A
-  revoked profile names who revoked it, and no other profile names any.
+  an invitation naming its identifier, and its read mark, never below 0.
   """
 
   use ExUnit.Case, async: false
@@ -56,7 +55,6 @@ defmodule Arca.SchemaVocabularyTest do
       {"turns", "turns_status_known", "status", Prima.TurnState.statuses()},
       {"schedule_occurrences", "schedule_occurrences_state_known", "state",
        Arca.ScheduleOccurrences.states()},
-      {"profiles", "profiles_status_known", "status", Arca.StatusTransitions.statuses(:profiles)},
       {"vault_entries", "vault_entries_status_known", "status",
        Arca.StatusTransitions.statuses(:credentials)},
       {"shares", "shares_status_known", "status", Arca.StatusTransitions.statuses(:shares)},
@@ -98,7 +96,6 @@ defmodule Arca.SchemaVocabularyTest do
     test "names the sets the schemas validate with" do
       assert Arca.Schemas.Execution.statuses() == Prima.ExecutionState.statuses()
       assert Arca.Execution.statuses() == Prima.ExecutionState.statuses()
-      assert Arca.Schemas.Profile.statuses() == Arca.StatusTransitions.statuses(:profiles)
     end
 
     test "a message's status takes answered, and a thread's kind holds its own fields alone" do
@@ -255,31 +252,6 @@ defmodule Arca.SchemaVocabularyTest do
         occurrence(ctx, schedule_id, "bogus"),
         "schedule_occurrences_state_known"
       )
-    end
-
-    test "lands every profile status and refuses any other, the credentials' among them", ctx do
-      for status <- ~w(active needs_consent revoked) do
-        assert {1, _} = insert!("profiles", profile(ctx, status))
-      end
-
-      for status <- ~w(bogus needs_reauth tombstoned) do
-        refused!("profiles", profile(ctx, status), "profiles_status_known")
-      end
-    end
-
-    test "a revoked profile names who revoked it, and no other profile names any", ctx do
-      for cause <- Arca.Schemas.Profile.revocation_causes() do
-        assert {1, _} = insert!("profiles", %{profile(ctx, "revoked") | revoked_by: cause})
-      end
-
-      for row <- [
-            %{profile(ctx, "revoked") | revoked_by: nil},
-            %{profile(ctx, "revoked") | revoked_by: "bogus"},
-            %{profile(ctx, "active") | revoked_by: "person"},
-            %{profile(ctx, "needs_consent") | revoked_by: "removal"}
-          ] do
-        refused!("profiles", row, "profiles_revoked_by_cause")
-      end
     end
 
     test "lands every receipt outcome and refuses any other", ctx do
@@ -822,7 +794,7 @@ defmodule Arca.SchemaVocabularyTest do
       request_digest: "d",
       reagent_ref: "r:local.vocab:1.0.0",
       release_digest: "r",
-      action: "delete_table",
+      line: "http api.example.com",
       title: "delete a table",
       summary: "s",
       operation: "o",
@@ -842,7 +814,7 @@ defmodule Arca.SchemaVocabularyTest do
       publisher: "local",
       kind: "r",
       name: "vocab",
-      action: id("action"),
+      line: id("line"),
       declaration_digest: "d",
       caller: "any",
       effect: effect,
@@ -932,7 +904,6 @@ defmodule Arca.SchemaVocabularyTest do
         reference: "r:local.vocab",
         resolved_reference: "r:local.vocab:1.0.0",
         athanor_id: athanor,
-        profile_id: "prof_vocab",
         created_at: now(),
         updated_at: now()
       },
@@ -992,19 +963,6 @@ defmodule Arca.SchemaVocabularyTest do
       athanor_id: athanor,
       outcome: outcome,
       inserted_at: now()
-    }
-  end
-
-  defp profile(%{athanor: athanor}, status) do
-    %{
-      id: id("prof"),
-      athanor_id: athanor,
-      source_ref: "r:local.vocab",
-      label: id("label"),
-      status: status,
-      revoked_by: if(status == "revoked", do: "person"),
-      inserted_at: now(),
-      updated_at: now()
     }
   end
 

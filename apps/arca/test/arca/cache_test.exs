@@ -178,7 +178,6 @@ defmodule Arca.CacheTest do
     defp every_key(actor) do
       [
         Keys.activation(actor, "node", "sha256:r"),
-        Keys.live_shape(actor, "r:local.demo"),
         Keys.registry_epoch(actor),
         Keys.entry_meta(actor, "r:local.demo:0.1.0"),
         Keys.exec_events(actor, "exe_same"),
@@ -195,7 +194,6 @@ defmodule Arca.CacheTest do
     defp every_match(actor) do
       [
         Keys.match_activation(actor),
-        Keys.match_live_shape(actor),
         Keys.match_entry_meta(actor),
         Keys.match_scope_usage(actor),
         Keys.match_brain_known(actor, "row_same")
@@ -208,7 +206,7 @@ defmodule Arca.CacheTest do
       for key <- every_key(a), do: :ok = Cache.put(key, {:a, key})
 
       # B reads none of A's rows, under any shape, nor matches one.
-      assert Enum.map(every_key(b), &Cache.get/1) == List.duplicate(:miss, 12)
+      assert Enum.map(every_key(b), &Cache.get/1) == List.duplicate(:miss, 11)
       assert Enum.flat_map(every_match(b), &Cache.match/1) == []
 
       # B's clearing of its own athanor's rows leaves every row of A's.
@@ -216,7 +214,7 @@ defmodule Arca.CacheTest do
       assert Enum.map(every_key(a), &Cache.get/1) == Enum.map(every_key(a), &{:ok, {:a, &1}})
 
       # And A's rows are found by A's patterns.
-      assert length(Enum.flat_map(every_match(a), &Cache.match/1)) == 6
+      assert length(Enum.flat_map(every_match(a), &Cache.match/1)) == 5
     end
 
     test "each shape names its CYFR around the athanor's own key", %{a: a, b: b} do
@@ -249,7 +247,7 @@ defmodule Arca.CacheTest do
       assert Map.new(by_kind, fn {kind, _keys} -> {kind, found.(kind)} end) ==
                Map.new(by_kind, fn {kind, keys} -> {kind, {Enum.sort(keys), true}} end)
 
-      assert map_size(by_kind) == 11
+      assert map_size(by_kind) == 10
 
       :ok = Cache.delete_match(Keys.match_every(:entry_meta))
 
@@ -295,7 +293,7 @@ defmodule Arca.CacheTest do
 
       assert :ok = Cache.forget(c.instance)
 
-      assert Enum.map(every_row(c), &Cache.get/1) == List.duplicate(:miss, 15)
+      assert Enum.map(every_row(c), &Cache.get/1) == List.duplicate(:miss, 14)
 
       assert Enum.map(every_row(d) ++ [content], &Cache.get/1) ==
                Enum.map(every_row(d) ++ [content], &{:ok, {:row, &1}})

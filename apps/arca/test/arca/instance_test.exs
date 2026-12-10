@@ -777,8 +777,6 @@ defmodule Arca.InstanceTest do
          })
        end},
       {"Athanors.within_caps", fn -> Arca.Athanors.within_caps(platform, []) end},
-      {"ConsentStorage.block_dependents",
-       fn -> Arca.ConsentStorage.block_dependents(actor, nil, ["shr_probe"], "blocked") end},
       {"Issuance.locked",
        fn -> Arca.SecurityTransitions.Issuance.locked(a, %{user_id: "usr_probe"}) end},
       {"ControlPlane.claimant!", fn -> Arca.ControlPlane.claimant!(a, nil) end},

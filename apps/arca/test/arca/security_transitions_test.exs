@@ -205,7 +205,6 @@ defmodule Arca.SecurityTransitions.Fixtures do
           name: "dash",
           version: "1.0.0",
           version_digest: "sha256:" <> String.duplicate("b", 64),
-          grant_revision: 1,
           frame_id: "frm_#{uniq()}",
           source_kind: "session",
           source_id: "c3Q",
@@ -1321,8 +1320,7 @@ defmodule Arca.SecurityTransitionsTest do
 
   describe "shares" do
     # The owner's shares end with their standing: a denial revokes every
-    # share of their own athanor and blocks the profiles that bind one, in
-    # its own transaction.
+    # share of their own athanor, in its own transaction.
     defp shared!(owner) do
       entry = Arca.Test.Shares.entry!(owner.actor)
       Arca.Test.Shares.share!(owner.actor, entry.id)

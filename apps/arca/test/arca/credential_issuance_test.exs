@@ -776,7 +776,6 @@ defmodule Arca.CredentialIssuanceTest do
       function: "api#handle",
       secret_encrypted: "sealed-secret-#{n}",
       athanor_id: athanor_id,
-      profile_id: "prof_fixture",
       created_by: user_id
     }
   end

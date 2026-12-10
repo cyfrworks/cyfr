@@ -1181,7 +1181,6 @@ defmodule Arca.TurnTapeStorageTest do
           cron_expression: "0 * * * *",
           reference: "r:local.test:1.0.0",
           resolved_reference: "r:local.test:1.0.0",
-          profile_id: "prof_test",
           cap: 1_000
         })
 

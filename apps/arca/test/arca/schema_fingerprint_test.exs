@@ -158,7 +158,6 @@ defmodule Arca.SchemaFingerprintTest do
     roster = Arca.TenantTables.roster()
     index = &Enum.find_index(roster, fn table -> table == &1 end)
     assert index.("vault_defaults") < index.("vault_entries")
-    assert index.("consent_vault_refs") < index.("vault_entries")
 
     assert :ok = Arca.TenantTables.verify_roster!()
   end
@@ -250,96 +249,6 @@ defmodule Arca.SchemaFingerprintTest do
 
     assert refused("share_usage", %{usage | athanor_id: other, user_id: "usr_c"}) =~
              ~r/foreign key/i
-  end
-
-  test "the baseline holds a binding to exactly one identity, a share's beside the others" do
-    athanor = "ath_fingerprint_#{System.unique_integer([:positive])}"
-    now = DateTime.utc_now()
-
-    assert :ok =
-             insert_row("vault_entries", %{
-               id: "vlt_ref_1",
-               athanor_id: athanor,
-               name: "ref",
-               kind: "api_key",
-               destination: ~s({"hosts":["api.example.com"],"scheme":"https"}),
-               inserted_at: now,
-               updated_at: now
-             })
-
-    assert :ok =
-             insert_row("profiles", %{
-               id: "prof_ref_1",
-               athanor_id: athanor,
-               source_ref: "r:local.ref",
-               inserted_at: now,
-               updated_at: now
-             })
-
-    assert :ok =
-             insert_row("consents", %{
-               id: "cons_ref_1",
-               athanor_id: athanor,
-               profile_id: "prof_ref_1",
-               revision: 1,
-               scope: "versionless",
-               shape_digest: "s",
-               commit_digest: "c",
-               resolved_policy: "{}",
-               blob_digest: "b",
-               activation: "{}",
-               granted_by: "t",
-               granted_via: "t",
-               granted_at: now
-             })
-
-    ref = %{
-      consent_id: "cons_ref_1",
-      athanor_id: athanor,
-      binding_key: "k1",
-      share_id: "shr_elsewhere",
-      binding_digest: "sha256:d0"
-    }
-
-    # A share-only row stands, and so do an entry's and a selection's, a
-    # selection with no pin among them.
-    assert :ok = insert_row("consent_vault_refs", ref)
-
-    assert :ok =
-             insert_row(
-               "consent_vault_refs",
-               %{ref | binding_key: "k2", share_id: nil} |> Map.put(:vault_entry_id, "vlt_ref_1")
-             )
-
-    assert :ok =
-             insert_row(
-               "consent_vault_refs",
-               %{ref | binding_key: "k3", share_id: nil} |> Map.put(:via_label, "default")
-             )
-
-    assert :ok =
-             insert_row(
-               "consent_vault_refs",
-               %{ref | binding_key: "k4", share_id: nil, binding_digest: nil}
-               |> Map.put(:via_label, "default")
-             )
-
-    # Two identities, none, or an entry or a share with no digest.
-    for {key, bad} <- [
-          {"k5", Map.put(ref, :vault_entry_id, "vlt_ref_1")},
-          {"k6", Map.put(ref, :via_label, "default")},
-          {"k7", %{ref | share_id: nil}},
-          {"k8", %{ref | binding_digest: nil}},
-          {"k9",
-           %{ref | share_id: nil, binding_digest: nil} |> Map.put(:vault_entry_id, "vlt_ref_1")},
-          {"k10",
-           %{ref | share_id: nil}
-           |> Map.put(:vault_entry_id, "vlt_ref_1")
-           |> Map.put(:via_label, "x")}
-        ] do
-      assert refused("consent_vault_refs", %{bad | binding_key: key}) =~
-               "consent_vault_refs_names_one"
-    end
   end
 
   test "the baseline refuses an entry without a destination and a second default for a provider" do
@@ -460,7 +369,6 @@ defmodule Arca.SchemaFingerprintTest do
       name: "dash",
       version: "1.0.0",
       version_digest: "sha256:x",
-      grant_revision: 0,
       frame_id: "frm_fp_1",
       source_kind: "session",
       source_id: "c2Vzc2lvbg",
@@ -509,7 +417,6 @@ defmodule Arca.SchemaFingerprintTest do
       cron_expression: "*/5 * * * *",
       reference: "r:local.markets",
       resolved_reference: "r:local.markets:1.0.0",
-      profile_id: "prof_fp",
       created_at: now,
       updated_at: now
     }

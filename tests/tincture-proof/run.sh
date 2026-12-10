@@ -6,8 +6,8 @@
 # lockfile in the Locus builds image (build.py), published private through
 # the publish check into a signed-in person's athanor of a `cyfr` release
 # started as the browser harness starts one (tests/browser/harness.sh),
-# granted by that person, and opened from the Prism shell in each browser
-# of the harness's matrix TINCTURE_PROOF_BROWSERS names (proof.mjs).
+# and opened from the Prism shell in each browser of the harness's matrix
+# TINCTURE_PROOF_BROWSERS names (proof.mjs).
 #
 # Usage: tests/tincture-proof/run.sh LOCUS_IMAGE [OPENS]
 # LOCUS_IMAGE is an image built from Dockerfile.locus; OPENS (default 10)

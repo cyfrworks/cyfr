@@ -712,13 +712,10 @@ defmodule PrismWeb.SettingsLiveTest do
              ~r/@#{Regex.escape(wren)}\s*Allow\s*Reject\s*themselves, at sign-in\s*#{Regex.escape(refused.identifier)}/
            )
 
-    # Each one's athanor is at their name, as a public address reads it.
+    # Each one's athanor is at their name.
     for {person, name} <- [{first, mira}, {second, oren}] do
-      {:ok, %{id: athanor_id, slug: ^name}} =
-        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), person.id)
-
-      assert {:ok, %{athanor_id: ^athanor_id}} =
-               Sanctum.TinctureAccess.public_context(Arca.Test.SuiteBoot.instance(), "@" <> name)
+      assert {:ok, %{slug: ^name}} =
+               Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), person.id)
     end
   end
 

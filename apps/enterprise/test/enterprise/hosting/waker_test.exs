@@ -244,7 +244,6 @@ defmodule Enterprise.Hosting.WakerTest do
           reference: "r:local.test:1.0.0",
           resolved_reference: "r:local.test:1.0.0",
           input: Jason.encode!(%{"function" => "api#run", "args" => %{}}),
-          profile_id: "prof_test",
           next_run_at: due,
           cap: 1_000
         })

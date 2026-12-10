@@ -224,7 +224,6 @@ defmodule PrismWeb.ShellDesktopTest do
         cron_expression: "0 3 * * *",
         reference: "r:local.#{name}",
         resolved_reference: "r:local.#{name}:1.0.0",
-        profile_id: "prof-#{name}",
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         cap: 0
       })
@@ -996,7 +995,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "a canvas's request, for an operation or a grant, runs nothing, raises no card and is " <>
            "answered nothing, and its press and grant are no verbs; an app's operation is asked, " <>
-           "and its grant refused with nothing to ask",
+           "and its grant, no request, is dropped with nothing asked",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       app!(ctx, "atlas")
       grant = &%{"operation" => "grant", "args" => %{"ref" => "t:local.atlas"}, "call" => &1}
@@ -1026,7 +1025,8 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{state: :live} = canvas(view)
 
       # The same two from an app the person sees: the operation is asked;
-      # the grant, there being none to give, is refused and asks nothing.
+      # the grant, which the wire names no request, is dropped and asks
+      # nothing.
       app = planner!(view)
       verb!(view, app, :request, rename(digest, "from-the-app", 29))
       assert %{"call" => 29} = answer!(view, app, "requested")
@@ -1035,9 +1035,9 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{"call" => 29, "outcome" => "refused"} = answer!(view, app, "decided")
 
       verb!(view, app, :request, grant.(30))
-
-      assert answer!(view, app, "decided") ==
-               %{"call" => 30, "outcome" => "refused", "reason" => "conflict"}
+      _ = render(view)
+      assert dropped(view) == 6
+      refute_push_event(view, "canvas_answer", %{frame: ^app})
 
       refute has_element?(view, prompt())
       assert waiting(ctx, user) == []
