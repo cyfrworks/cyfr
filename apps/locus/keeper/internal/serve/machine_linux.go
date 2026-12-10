@@ -33,6 +33,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/proc"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
+	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
 // A person's machine (plan V2). Where the keeper gives the VM wall (wall),
@@ -1588,14 +1589,16 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 	}
 	// The guest's word is held to its own memory: no number it sends
 	// enters the ledger, a counter or a report beyond what it holds. Its
-	// processor time is held to its VMM's by the ledger (Ledger.Read).
+	// processor time is held to what a reading's number can be here, and
+	// to its VMM's by the ledger (Ledger.Read).
 	bytes := min(answer.Bytes, s.machineGuest())
+	cpu := min(answer.CPUUs, wirejson.MaxSafeInteger)
 	at := clock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
-		p.reading, p.readAt = protocol.Reading{Bytes: bytes, Lesser: answer.Lesser, CPUUs: answer.CPUUs}, at
-		s.ledger.Read(p.entry, bytes, answer.Lesser, answer.CPUUs, at)
+		p.reading, p.readAt = protocol.Reading{Bytes: bytes, Lesser: answer.Lesser, CPUUs: cpu}, at
+		s.ledger.Read(p.entry, bytes, answer.Lesser, cpu, at)
 	}
 }
 

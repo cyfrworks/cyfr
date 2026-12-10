@@ -191,8 +191,9 @@ defmodule PrismWeb.MemoryWords do
   no time measured (the keeper's first reading of a place adds none), one
   line: the peak alone, or that nothing was measured. Last, where the
   row used any, its processor time, every place of the row added up as
-  well, kept together. It reads a day (`t:Opus.Memory.day/0`) or any map
-  carrying these four.
+  well, kept together; a row of no memory measured and some processor
+  time is that line alone. It reads a day (`t:Opus.Memory.day/0`) or any
+  map carrying these four.
   """
   @spec used(%{
           :mib_ms => non_neg_integer(),
@@ -202,9 +203,10 @@ defmodule PrismWeb.MemoryWords do
           optional(atom()) => term()
         }) :: [String.t()]
   def used(%{cpu_ms: 0} = day), do: memory_used(day)
+  def used(%{measured_ms: 0, peak_bytes: 0, cpu_ms: ms}), do: [processor(ms)]
+  def used(%{cpu_ms: ms} = day), do: memory_used(day) ++ [processor(ms)]
 
-  def used(%{cpu_ms: ms} = day),
-    do: memory_used(day) ++ [together("#{duration(ms)} of processor time")]
+  defp processor(ms), do: together("#{duration(ms)} of processor time")
 
   defp memory_used(%{measured_ms: 0, peak_bytes: 0}), do: ["nothing measured"]
   defp memory_used(%{measured_ms: 0, peak_bytes: peak}), do: [together("at most #{size(peak)}")]

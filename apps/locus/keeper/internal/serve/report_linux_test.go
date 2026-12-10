@@ -310,3 +310,24 @@ func TestAReportCountsEachPersonsComputerUnderThemAlone(t *testing.T) {
 		}
 	}
 }
+
+// A host place's processor time reaches its counter: its group read at
+// 1.5 s of processor time and, a second later, at 2.25 s counts 2,250 ms,
+// the first reading all of it since the spawn.
+func TestAHostPlacesProcessorTimeReachesItsCounter(t *testing.T) {
+	const work = 4096 * mibs
+	s, _, backends, clock := poolKeeper(t, work)
+	cpu := uint64(1_500_000)
+	readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{Bytes: 100 * mibs, CPUUsec: cpu}, nil })
+	backends.write(t, placeLine("p", protocol.KindProgram, "ath_a", "mcp_1"))
+	backends.expect(t, programPlaced("p", work))
+	backends.spawnIn(t, s, "p")
+	s.read()()
+	clock.advance(time.Second)
+	cpu = 2_250_000
+	s.read()()
+	got := backends.report(t, 0).Report.Counters
+	if len(got) != 1 || got[0].CPUMs != 2250 {
+		t.Fatalf("the program's counters %+v, want one of 2,250 ms of processor time", got)
+	}
+}

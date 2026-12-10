@@ -104,6 +104,12 @@ defmodule PrismWeb.MemoryWordsTest do
                "at\u00a0most\u00a040.0\u00a0MB",
                "under\u00a0a\u00a0second\u00a0of\u00a0processor\u00a0time"
              ]
+
+    # A row of no memory measured, a computer whose sessions' readings held
+    # all of its VM's, says its processor time alone, not "nothing
+    # measured" before it.
+    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 0, cpu_ms: 2_000, peak_bytes: 0}) ==
+             ["2\u00a0seconds\u00a0of\u00a0processor\u00a0time"]
   end
 
   describe "the services that have not answered" do
