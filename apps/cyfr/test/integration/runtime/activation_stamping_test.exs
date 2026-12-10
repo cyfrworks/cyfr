@@ -8,7 +8,6 @@ defmodule Cyfr.ActivationStampingTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000
 
@@ -23,8 +22,6 @@ defmodule Cyfr.ActivationStampingTest do
 
     ctx = Sanctum.TestContext.local(:api)
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
 
     on_exit(fn ->
       File.rm_rf!(test_path)

@@ -24,16 +24,13 @@ defmodule Cyfr.TimeoutTest do
     original_storage = Application.get_env(:arca, :test_storage)
     Application.put_env(:arca, :test_storage, {:local, test_path})
 
-    # Every execution roots under a profile's consent: bootstrap mints one
-    # through the production DB source, and the loader reads it back.
-
     # Checkout the Ecto sandbox to isolate SQLite data between tests
     Cyfr.Test.Sandbox.setup!(tags)
 
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     Arca.Test.Actor.athanor!(ctx.athanor_id)
 
-    # Plant the test reagents in a private seed so bootstrap can mint them.
+    # Plant the test reagents in a private seed.
     Cyfr.Test.SeedBundle.isolate!()
 
     {:ok, _test_math} =
@@ -48,8 +45,6 @@ defmodule Cyfr.TimeoutTest do
         wasm: File.read!(@spin_wasm),
         unit_files: Cyfr.Test.NestedExecution.wit_unit_files(@hostile_wit)
       )
-
-    {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
@@ -78,7 +73,7 @@ defmodule Cyfr.TimeoutTest do
     }
   end
 
-  # The spin reagent under a consent whose node limit is `timeout`, built as
+  # The spin reagent under an authority whose node limit is `timeout`, built as
   # resource_limits_test.exs builds its own.
   defp spin_authority(timeout) do
     {:ok, blob} =
@@ -99,23 +94,18 @@ defmodule Cyfr.TimeoutTest do
         }
       })
 
-    profile = %{
-      profile_id: "prof-spin",
-      consent_id: "consent-spin",
-      source_ref: @spin_node,
-      kind: :owner,
-      invoke_mode: :open_inert,
-      activation: %{@spin_node => "sha256:act-spin"}
-    }
-
     {:ok, auth} =
-      Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+      Authority.root(
+        %{source_ref: @spin_node, activation: %{@spin_node => "sha256:act-spin"}},
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
 
     auth
   end
 
   describe "timeout enforcement" do
-    test "a run past its consented timeout is ended at it and recorded as failed", %{ctx: ctx} do
+    test "a run past its declared timeout is ended at it and recorded as failed", %{ctx: ctx} do
       auth = spin_authority("1s")
       assert Authority.limits(auth).timeout == "1s"
 

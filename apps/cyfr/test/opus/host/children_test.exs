@@ -375,7 +375,15 @@ defmodule Opus.Host.ChildrenTest do
 
       [payload, mac] = String.split(fixture.assignment, ".")
       wire = payload |> Base.url_decode64!(padding: false) |> Jason.decode!()
-      widened = put_in(wire, ["authority", "invoke_mode"], "open_inert")
+
+      # The policy widened to an edge and a tool the signed one lacks.
+      policy =
+        authority(edges: %{@target => %{}}, tools: ["tools.list"])
+        |> Authority.to_wire()
+        |> Map.fetch!("policy")
+
+      widened = put_in(wire, ["authority", "policy"], policy)
+      refute widened == wire
       {:ok, jcs} = Prima.JCS.encode(widened)
       tampered = Base.url_encode64(jcs, padding: false) <> "." <> mac
 

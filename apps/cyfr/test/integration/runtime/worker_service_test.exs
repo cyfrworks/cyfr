@@ -45,7 +45,6 @@ defmodule Cyfr.WorkerServiceWireTest do
   alias Prima.Slots
   alias Cyfr.Test.{AttemptFixtures, RuntimeService, TwoServices}
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000
 
@@ -82,10 +81,8 @@ defmodule Cyfr.WorkerServiceWireTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
 
-    {:ok, authority} = Opus.authority_for(ctx, :default, @probe_node)
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @probe_node)
     authority = %{authority | budget: Budget.new(2)}
     root_id = Prima.UUID7.execution_id()
 

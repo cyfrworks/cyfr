@@ -706,11 +706,7 @@ defmodule Opus.ArchiveFenceTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-fence-gate",
-          consent_id: "consent-fence-gate",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:fence-gate"}
         },
         blob,

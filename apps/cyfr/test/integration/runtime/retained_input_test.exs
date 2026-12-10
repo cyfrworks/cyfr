@@ -11,8 +11,6 @@ defmodule Cyfr.RetainedInputTest do
 
   use ExUnit.Case, async: false
 
-  alias Sanctum.Consent.{Bootstrap}
-
   @brain "r:local.openai"
   @describe "model:chat/chat@1.0.0#describe"
 
@@ -41,25 +39,20 @@ defmodule Cyfr.RetainedInputTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @brain in minted
     Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, ctx: ctx}
   end
 
   test "the store keeps the retained form of a turn's model call's input", %{ctx: ctx} do
-    # A turn's model call is a root on the brain's own grant, the key
-    # bound on the brain's own profile.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @brain, %{"OPENAI_API_KEY" => "sk-test-openai"})
-    {:ok, authority} = Opus.authority_for(ctx, :default, @brain)
+    # A turn's model call is a root on the brain's own manifest; its
+    # describe answers without a key, so it meets no credential line.
     id = Prima.UUID7.execution_id()
 
     sent = %{"function" => @describe, "args" => %{"model" => "SENT-ONLY"}}
     kept = %{"function" => @describe, "args" => %{}}
 
     assert {:ok, _} =
-             Opus.run_root(ctx, {:id, authority.profile_id}, @brain, sent,
-               consent_id: authority.consent_id,
+             Opus.run_root(ctx, @brain, sent,
                turn_id: "turn_retained",
                execution_id: id,
                read_threads: [],

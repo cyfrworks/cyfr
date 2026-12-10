@@ -5,17 +5,17 @@ Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
 defmodule Cyfr.MemoryBoundTest do
   @moduledoc """
-  The engine bounds a guest's memory by its consent, in the runner, before
+  The engine bounds a guest's memory by its limits, in the runner, before
   the runner's own memory bound is reached, and the runner stays clean for
   its athanor's next run: a guest declaring a second linear memory with no
   library composed into it is refused before instantiation in the
   runner's sentence, and a table past the bound at instantiation in the
   engine's words ("Reagent instantiation failed: ..."), each in the run's
   row and the caller's result; a guest that grows its memory and its table
-  reaches the consented total and the table bound exactly and is refused
-  past them, and completes. Each run of the athanor here runs in the one
-  runner the first took, which the pool reuses only after a clean
-  completion, and no runner is tainted.
+  reaches its total and the table bound exactly and is refused past them,
+  and completes. Each run of the athanor here runs in the one runner the
+  first took, which the pool reuses only after a clean completion, and no
+  runner is tainted.
 
   The guests are `tests/wasm/hostile/` of the runtime's suite, reagents of
   its `hostile` world whose one function, `compute`, takes and answers a
@@ -117,22 +117,20 @@ defmodule Cyfr.MemoryBoundTest do
         }
       })
 
-    profile = %{
-      profile_id: "prof-#{node_name(name)}",
-      consent_id: "consent-#{node_name(name)}",
-      source_ref: node_ref(name),
-      kind: :owner,
-      invoke_mode: :open_inert,
-      activation: %{node_ref(name) => "sha256:act-#{node_name(name)}"}
-    }
-
     {:ok, authority} =
-      Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+      Authority.root(
+        %{
+          source_ref: node_ref(name),
+          activation: %{node_ref(name) => "sha256:act-#{node_name(name)}"}
+        },
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
 
     authority
   end
 
-  # Run the guest `name` under a consent of `max_memory_bytes`, and answer
+  # Run the guest `name` under an authority of `max_memory_bytes`, and answer
   # its result, its row and the runner that ran it, once the service holds
   # nothing of it.
   defp run!(ctx, name, max_memory_bytes) do
@@ -170,7 +168,7 @@ defmodule Cyfr.MemoryBoundTest do
     assert row.error_message == refused
     assert is_binary(runner)
 
-    # Growth: the consented total exactly, the table bound exactly, and
+    # Growth: the authority's total exactly, the table bound exactly, and
     # refused past both; the guest goes on and completes, in the same
     # runner, which the pool handed back only because it completed clean.
     for max <- [128 * @mib, 64 * @mib] do

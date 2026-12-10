@@ -410,7 +410,8 @@ defmodule Opus.Host.QuestionTest do
     assert AttemptFixtures.call(fixture, "question_ask", @ask) ==
              %{"v" => 4, "error" => "asked", "ask_no" => 1}
 
-    assert {:error, "asked"} = Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
+    stopped = Opus.Close.stopped_at_line()
+    assert {:error, ^stopped} = Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
     assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
 
     assert [%{state: "left"}] =

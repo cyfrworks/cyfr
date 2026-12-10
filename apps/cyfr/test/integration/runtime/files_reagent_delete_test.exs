@@ -5,18 +5,19 @@ defmodule Cyfr.FilesReagentDeleteTest do
   @moduledoc """
   The shipped files reagent's `api#delete` answers whether there was a
   file, as its WIT and `cyfr:host`'s `storage.delete` say, against the
-  real storage owner (`Opus.GuestStorage`): a granted file deleted once
-  answers true, and deleted again answers false, not a refusal.
+  real storage owner (`Opus.GuestStorage`): a file under its declared
+  path deleted once answers true, and deleted again answers false, not a
+  refusal.
 
   The reagent is `r:local.files`, installed from the repository's seed
-  and granted by the bootstrap as a fill grants it, run by the runtime in
-  a runner over the suite's wire (`Cyfr.Test.TwoServices`).
+  and run on its manifest by the runtime in a runner over the suite's
+  wire (`Cyfr.Test.TwoServices`). The run is nobody's to watch, so the
+  person stands answered "always" for the two storage lines it meets.
   """
 
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.{SeedBundle, TwoServices}
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000
 
@@ -35,7 +36,8 @@ defmodule Cyfr.FilesReagentDeleteTest do
     # The real tracked bundle, served in place through the seed overlay.
     Prima.Test.Env.put_app_env(:arca, :seed_path, @seed_root)
 
-    ctx = Sanctum.TestContext.local(:api)
+    # A person signed in, whose own runs over the API nobody watches.
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     on_exit(fn ->
@@ -53,13 +55,12 @@ defmodule Cyfr.FilesReagentDeleteTest do
     unit = Compendium.EntryPath.version_dir("r", "local", files.name, files.version)
     :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
     {:ok, _entry} = Compendium.Registry.register_from_arca(ctx, unit)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @files in minted
+    for line <- ["storage delete data/", "storage exists data/"], do: always!(ctx, line)
 
     {:ok, ctx: ctx}
   end
 
-  test "deleting a granted file answers true, and deleting it again answers false", %{ctx: ctx} do
+  test "deleting a declared file answers true, and deleting it again answers false", %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
     :ok = Arca.put(actor, ["data", "gone.txt"], "here")
 
@@ -67,6 +68,20 @@ defmodule Cyfr.FilesReagentDeleteTest do
     assert {:error, :not_found} = Arca.get(actor, ["data", "gone.txt"])
     assert run!(ctx, "api#delete", %{"path" => "data/gone.txt"}) == %{"ok" => false}
     assert run!(ctx, "api#exists", %{"path" => "data/gone.txt"}) == %{"ok" => false}
+  end
+
+  # The person's standing always for the files reagent's storage `line`,
+  # for a run they start themselves.
+  defp always!(ctx, line) do
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        "files",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: :person}
+      )
   end
 
   # A root run of one of the files reagent's functions: its result.

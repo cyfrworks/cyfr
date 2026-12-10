@@ -21,7 +21,6 @@ defmodule Cyfr.RunnerEventsTest do
 
   alias Cyfr.Test.{RuntimeService, TwoServices}
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000
 
@@ -68,7 +67,6 @@ defmodule Cyfr.RunnerEventsTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Probe.publish_probe!(ctx)
-    {:ok, _bootstrapped} = Bootstrap.run(ctx)
     {:ok, ctx: ctx}
   end
 
@@ -79,7 +77,7 @@ defmodule Cyfr.RunnerEventsTest do
   test "a guest's tool calls are each an event under its execution, whatever they name, and " <>
          "every event reaches CYFR without its runner retired",
        %{ctx: ctx} do
-    # Tools its consent does not grant, each named `tool` `action`: CYFR
+    # Tools its manifest does not declare, each named `tool` `action`: CYFR
     # refuses every call, and the runner reports each.
     names = [
       # 257 bytes.
@@ -100,8 +98,8 @@ defmodule Cyfr.RunnerEventsTest do
     {:ok, result} =
       Opus.run_root(ctx, Probe.probe_ref(), Probe.steps(calls), execution_id: execution_id)
 
-    # Every call was refused, as CYFR refuses a tool its consent lacks,
-    # and the run completed all the same.
+    # Every call was refused, as CYFR refuses a tool its manifest does not
+    # declare, and the run completed all the same.
     assert result.status == :completed
     assert length(result.output) == length(names)
     assert Enum.all?(result.output, &match?(%{"err" => %{"refused" => _}}, &1))

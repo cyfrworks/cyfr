@@ -4,9 +4,10 @@
 defmodule Cyfr.GmailOAuthSmokeTest do
   @moduledoc """
   The operator arc for the one OAuth exemplar, end to end against a stub
-  provider: mint a vault entry holding a token bundle, grant a profile
-  binding it, dispense through the vault, refresh when it expires, and
-  watch revocation bite.
+  provider: mint a vault entry holding a token bundle, allow it for the
+  reagent's need with a standing answer, dispense the token through an
+  attempt of the reagent (`oauth_token`), refuse a refresh over plaintext,
+  and watch revocation bite.
 
   gmail is the OAuth exemplar: a needs manifest declaring an
   `oauth:google` role plus the egress it is allowed. The reagent itself
@@ -17,14 +18,15 @@ defmodule Cyfr.GmailOAuthSmokeTest do
 
   use ExUnit.Case, async: false
 
-  alias Cyfr.Test.HTTPStub
+  alias Cyfr.Test.{AttemptFixtures, HTTPStub}
   alias Sanctum.CipherAAD
-  alias Sanctum.Consent.Commit
-  alias Sanctum.Consent.Plan
   alias Sanctum.Vault
   alias Sanctum.VaultReader
 
   @provider "google"
+
+  # The line a token for the manifest's need `google` asks.
+  @line "credential google google"
 
   # Where the cases' entries may go. Their tokens are dispensed to the
   # cases, so the entries are disclosed.
@@ -47,7 +49,7 @@ defmodule Cyfr.GmailOAuthSmokeTest do
         else: Application.delete_env(:arca, :test_storage)
     end)
 
-    ctx = Sanctum.TestContext.local()
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
 
     # The gmail manifest's security-relevant shape: an oauth need plus
     # the egress it is allowed — the re-released bundle's vocabulary.
@@ -137,47 +139,44 @@ defmodule Cyfr.GmailOAuthSmokeTest do
     entry
   end
 
-  defp decisions(entry_id, scopes) do
-    binding =
-      %{need: @provider, entry_id: entry_id}
-      |> then(fn b -> if scopes == [], do: b, else: Map.put(b, :scopes, scopes) end)
+  # An attempt of the gmail reagent under the authority its manifest
+  # grants (`Opus.Admission.root/3`).
+  defp run!(ctx) do
+    ref = "r:local.gmail:0.2.0"
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, ref)
+    {:ok, entry_ref, row} = Opus.Admission.inspect_entry(ctx, ref)
 
-    %{ref: "r:local.gmail", bindings: [binding]}
+    AttemptFixtures.attached!(
+      ctx: ctx,
+      authority: authority,
+      entry_ref: entry_ref,
+      release_digest: row["release_digest"]
+    )
   end
 
-  defp grant!(ctx, entry_id, scopes \\ []) do
-    ref = "r:local.gmail"
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = decisions(entry_id, scopes)
-    {:ok, preview} = Commit.preview(ctx, decisions)
+  # The person's standing always for the need's line and the run's caller,
+  # naming the entry.
+  defp allow!(fixture, entry) do
+    {:ok, caller} = Opus.Record.caller(fixture.record)
 
-    {:ok, committed} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    committed
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               fixture.ctx,
+               "local",
+               "gmail",
+               @line,
+               Sanctum.Questions.line_digest(@line),
+               %Prima.Question.Standing{effect: :allow, caller: caller},
+               %{vault_entry_id: entry.id}
+             )
   end
 
-  defp edge_resource!(ctx, profile_id) do
-    {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile_id)
-    {:ok, blob} = Prima.Authority.Blob.parse(consent.resolved_policy)
-    {:ok, edge} = Prima.Authority.Blob.ingress(blob, "r:local.gmail")
-    edge.vault
-  end
+  # The attempt's `oauth_token` for `provider` under the number `ask_no`.
+  defp token(fixture, ask_no, provider),
+    do:
+      AttemptFixtures.call(fixture, "oauth_token", %{"ask_no" => ask_no, "provider" => provider})
 
-  # What a dispense under the profile's head is made for, as an attempt
-  # admitted under it names it: the binding's row is the head's.
-  defp use!(ctx, profile_id) do
-    {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile_id)
-    %{root_execution_id: "exec_gmail_smoke", profile_id: profile_id, consent_id: consent.id}
-  end
-
-  test "the whole arc: connect, grant, dispense, revoke", %{ctx: ctx} do
+  test "the whole arc: connect, allow, dispense, revoke", %{ctx: ctx} do
     # A live token dispenses without touching the provider at all — the
     # refresh arm is the next test.
     entry =
@@ -186,26 +185,20 @@ defmodule Cyfr.GmailOAuthSmokeTest do
         %{"access_token" => "ya29.live", "refresh_token" => "1//rt"}
       )
 
-    committed = grant!(ctx, entry.id)
-    assert committed.revision == 1
+    fixture = run!(ctx)
+    allow!(fixture, entry)
 
-    resource = edge_resource!(ctx, committed.profile_id)
-    assert resource.entry_id == entry.id
+    # Dispensing goes through the attempt, from the entry the answer allows.
+    assert %{"ok" => "ya29.live"} = token(fixture, 1, @provider)
 
-    # Dispensing goes through the vault reader, under the committed grant.
-    assert {:ok, "ya29.live"} =
-             VaultReader.oauth_token(ctx, resource, @provider, use!(ctx, committed.profile_id))
+    # A provider the manifest declares no need for asks nobody and
+    # dispenses nothing.
+    assert %{"error" => "guest_error", "type" => "oauth_error"} = token(fixture, 2, "github")
 
-    # A provider the consent does not name never leaves the reader.
-    assert {:error, {:provider_mismatch, "github"}} =
-             VaultReader.oauth_token(ctx, resource, "github", use!(ctx, committed.profile_id))
-
-    # Revocation bites at the next retrieval.
-    {:ok, %{affected: affected}} = Vault.revoke(ctx, entry.id)
-    assert committed.profile_id in affected
-
-    assert {:error, {:entry_unavailable, "revoked"}} =
-             VaultReader.oauth_token(ctx, resource, @provider, use!(ctx, committed.profile_id))
+    # Revocation bites at the next call: the revoked entry is allowed no
+    # more, and the line is asked again.
+    {:ok, _revoked} = Vault.revoke(ctx, entry.id)
+    assert %{"error" => "asked", "ask_no" => 3} = token(fixture, 3, @provider)
   end
 
   test "a plaintext token endpoint is refused before any provider contact", %{ctx: ctx} do
@@ -235,31 +228,16 @@ defmodule Cyfr.GmailOAuthSmokeTest do
         }
       )
 
-    committed = grant!(ctx, entry.id)
-    resource = edge_resource!(ctx, committed.profile_id)
+    fixture = run!(ctx)
+    allow!(fixture, entry)
 
     # The endpoint must be https, and the refusal comes before the socket
     # is ever opened — a refresh token is never sent in the clear.
-    assert {:error, "token_url must use https://"} =
-             VaultReader.oauth_token(ctx, resource, @provider, use!(ctx, committed.profile_id))
+    assert %{"error" => "guest_error", "message" => "token_url must use https://"} =
+             token(fixture, 1, @provider)
 
     # The stub tells before it answers, and a refresh waits for the answer.
     refute_received :provider_called
-  end
-
-  test "a scope projection outside the grant is refused at consent, not over-served",
-       %{ctx: ctx} do
-    entry = mint_entry!(ctx, %{"access_token" => "ya29.live"})
-
-    # The consent never names a projection its entry cannot dispense, so
-    # no edge reaches the reader asking for it.
-    assert {:error, {:scope_projection_unsatisfiable, missing}} =
-             Commit.preview(
-               ctx,
-               decisions(entry.id, ["https://www.googleapis.com/auth/gmail.send"])
-             )
-
-    assert "https://www.googleapis.com/auth/gmail.send" in missing
   end
 
   test "material never appears in what the operator surfaces return", %{ctx: ctx} do

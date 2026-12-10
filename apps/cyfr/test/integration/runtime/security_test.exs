@@ -16,9 +16,6 @@ defmodule Cyfr.SecurityTest do
     original_storage = Application.get_env(:arca, :test_storage)
     Application.put_env(:arca, :test_storage, {:local, test_path})
 
-    # Every execution roots under a profile's consent: bootstrap mints one
-    # through the production DB source, and the loader reads it back.
-
     # Checkout the Ecto sandbox to isolate SQLite data between tests
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -44,7 +41,7 @@ defmodule Cyfr.SecurityTest do
     Arca.Test.Actor.athanor!(ctx.athanor_id)
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
-    # Plant the test WASM in a private seed so bootstrap can mint it.
+    # Plant the test WASM in a private seed.
     Cyfr.Test.SeedBundle.isolate!()
 
     {:ok, _entry} =
@@ -57,8 +54,6 @@ defmodule Cyfr.SecurityTest do
         },
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
-
-    {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
     on_exit(fn ->
       File.rm_rf!(test_path)

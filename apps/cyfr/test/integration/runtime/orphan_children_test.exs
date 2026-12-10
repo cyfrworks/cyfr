@@ -23,10 +23,10 @@ defmodule Cyfr.OrphanChildrenTest do
   The parent and its children are the `nested-probe`, each child making a
   catalog call held on the suite's wire; a parent's close is held there
   too, to keep it running. The children the deadline cases bound are the
-  probe under another name, whose consent, an edge of the probe's, grants
-  it one second. What a run that ended asks is posted as its runner's
-  host call, over the wire with the keys of its attempt
-  (`Cyfr.Test.CallerHost`).
+  probe under another name, a dependency the probe's manifest declares,
+  whose own manifest gives it one second. What a run that ended asks is
+  posted as its runner's host call, over the wire with the keys of its
+  attempt (`Cyfr.Test.CallerHost`).
   """
 
   use ExUnit.Case, async: false
@@ -37,12 +37,10 @@ defmodule Cyfr.OrphanChildrenTest do
   alias Cyfr.Test.{RuntimeService, TwoServices}
   alias Cyfr.Test.CallerHost
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000
   @moduletag :capture_log
 
-  @probe_node "r:local.nested-probe"
   @brief "r:local.brief-probe:0.1.0"
   @trapping "r:local.trapping-child:1.0.0"
   @terminal Arca.ExecutionEvents.terminal_types()
@@ -77,8 +75,8 @@ defmodule Cyfr.OrphanChildrenTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    # The probe under another name, consented one second, is an edge of the
-    # probe's own consent.
+    # The probe under another name, declaring one second, is a dependency
+    # of the probe's own manifest.
     :ok = Probe.publish_probe!(ctx, name: "brief-probe", limits: brief_limits())
 
     # A reagent that traps when its `api#run` is asked to: a child that
@@ -92,9 +90,7 @@ defmodule Cyfr.OrphanChildrenTest do
       )
 
     :ok = Probe.publish_probe!(ctx, isolate: false, dependencies: [@brief, @trapping])
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    assert @probe_node in minted
 
     {:ok, ctx: ctx, child_slots: Prima.Slots.status(Opus.Slots).child_active}
   end
@@ -148,7 +144,7 @@ defmodule Cyfr.OrphanChildrenTest do
 
     assert System.monotonic_time(:millisecond) - started < 10_000
 
-    # Each child's timeout is its own consented second capped by what was
+    # Each child's timeout is its own declared second capped by what was
     # left of the parent's, so it ends at or before the parent's deadline.
     timeout = ~r/^Execution timeout after (\d+)ms$/
 
@@ -388,7 +384,7 @@ defmodule Cyfr.OrphanChildrenTest do
     )
   end
 
-  # A child of the brief probe, consented one second, making one catalog
+  # A child of the brief probe, declaring one second, making one catalog
   # call.
   defp brief_child, do: Probe.run(Probe.held_input(), reference: @brief)
 

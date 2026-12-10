@@ -16,7 +16,6 @@ defmodule Cyfr.ModelsCatalogueTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.SeedBundle
-  alias Sanctum.Consent.{Bootstrap}
 
   @seed_root Path.expand("../../../../../seed", __DIR__)
 
@@ -53,8 +52,8 @@ defmodule Cyfr.ModelsCatalogueTest do
     expected_refs = Map.new(models, &{&1.name, &1.ref})
     assert catalogue["refs"] == expected_refs
 
-    # No key is bound: no brain is run, and the refusal its listing
-    # would meet is the provider's row.
+    # No entry fits a brain's need: no brain is run, and the refusal its
+    # listing would meet is the provider's row.
     assert executions(ctx) == []
     assert catalogue["models"] == %{}
 
@@ -89,13 +88,13 @@ defmodule Cyfr.ModelsCatalogueTest do
     assert Enum.filter(waiting, &(to_string(&1.kind) == "failed_run")) == []
   end
 
-  # Consent still decides what runs: a brain with its key bound is
-  # asked, and only it.
-  test "a brain whose key is bound is still run", %{ctx: ctx} do
+  # A brain with an entry of the person's fitting its need is asked, and
+  # only it.
+  test "a brain with a key that fits its need is run", %{ctx: ctx} do
     install!(ctx)
     ref = "r:local.openai"
 
-    {:ok, entry} =
+    {:ok, _entry} =
       Sanctum.TestContext.create_vault(ctx, %{
         name: "openai-key",
         kind: "api_key",
@@ -103,17 +102,14 @@ defmodule Cyfr.ModelsCatalogueTest do
         destination: %{"hosts" => ["api.openai.com"]}
       })
 
-    commit!(ctx, ref, %{bindings: [%{need: "api_key", entry_id: entry.id}]})
-
-    # The revision admits the person's own origin, which the panel runs under.
-    assert {:ok, catalogue} = Aqua.models(%{ctx | origin: :interactive})
+    assert {:ok, catalogue} = Aqua.models(ctx)
     assert [reference] = Enum.map(executions(ctx), & &1.reference)
     assert reference =~ ref
     refute catalogue["errors"]["openai"] == Prima.Refusal.message(:connection_not_granted)
   end
 
   # Aqua's brains as the seed ships them and its files reagent, which is no
-  # brain, installed and consented by the bootstrap, nothing bound.
+  # brain, installed, with no entry in the vault.
   defp install!(ctx) do
     models =
       for brain <- Aqua.Models.brains() do
@@ -129,9 +125,6 @@ defmodule Cyfr.ModelsCatalogueTest do
       {:ok, _} = Compendium.Registry.register_from_arca(ctx, segments)
     end
 
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    for unit <- models, do: assert(unit.ref in minted, "#{unit.ref} not minted")
-
     # The athanor is filled by hand above; marked so, a listing starts no
     # fill of its own behind this test.
     {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
@@ -140,20 +133,4 @@ defmodule Cyfr.ModelsCatalogueTest do
   end
 
   defp executions(ctx), do: Arca.Execution.list(Sanctum.Context.actor(ctx), status: :all)
-
-  # A person's walk, from their own page.
-  defp commit!(ctx, ref, over) do
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    decisions = Map.merge(%{ref: ref}, over)
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-  end
 end

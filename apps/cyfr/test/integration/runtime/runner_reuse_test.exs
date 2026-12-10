@@ -28,7 +28,6 @@ defmodule Cyfr.RunnerReuseTest do
   alias Opus.WorkerClient
   alias Cyfr.Test.{RuntimeService, TwoServices}
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000
 
@@ -75,8 +74,6 @@ defmodule Cyfr.RunnerReuseTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
 
     {:ok, ctx: ctx}
   end

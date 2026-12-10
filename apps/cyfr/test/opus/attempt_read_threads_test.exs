@@ -30,53 +30,63 @@ defmodule Opus.AttemptReadThreadsTest do
     threads
   end
 
-  defp storage_root! do
-    dir =
-      Path.join(System.tmp_dir!(), "attempt_read_threads_#{System.unique_integer([:positive])}")
-
-    previous = Application.get_env(:arca, :test_storage)
-
-    on_exit(fn ->
-      File.rm_rf!(dir)
-
-      if previous,
-        do: Application.put_env(:arca, :test_storage, previous),
-        else: Application.delete_env(:arca, :test_storage)
-    end)
-
-    File.mkdir_p!(dir)
-    Application.put_env(:arca, :test_storage, {:local, dir})
-  end
-
-  test "a read of a guest object joins the read threads it was written with, and one written with none joins none" do
-    storage_root!()
+  # A real attached attempt of a reagent shipped into a signed-in person's
+  # athanor, run over the API, under an authority that declares reads of
+  # `data/`, with the line `storage read data/` standing answered always
+  # for its caller, so its reads cross unasked.
+  defp reading! do
+    Cyfr.Test.QuestionFixtures.isolate!()
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
+    reagent = Cyfr.Test.QuestionFixtures.reagent!(ctx, "read-threads")
 
     fixture =
       AttemptFixtures.attached!(
-        ctx: Sanctum.TestContext.local(:api),
+        ctx: ctx,
+        entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
+        release_digest: reagent.release_digest,
         authority: %{
           Authority.zero()
-          | resources: %Edge{storage: %{paths: ["*"], actions: ["read", "list", "exists"]}}
+          | resources: %Edge{storage: %{paths: ["data/"], actions: ["read", "list", "exists"]}}
         }
       )
+
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+    line = "storage read data/"
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               ctx,
+               "local",
+               reagent.name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: caller}
+             )
+
+    fixture
+  end
+
+  # A storage read is its own guarded call, with a number of its own.
+  defp read(fixture, path),
+    do:
+      AttemptFixtures.call(fixture, "storage", %{
+        "action" => "read",
+        "path" => path,
+        "ask_no" => System.unique_integer([:positive])
+      })
+
+  test "a read of a guest object joins the read threads it was written with, and one written with none joins none" do
+    fixture = reading!()
 
     actor = Sanctum.Context.actor(fixture.ctx)
     :ok = Arca.put(actor, ["data", "clean.txt"], "mine")
     :ok = Arca.put(actor, ["data", "region.txt"], "eu-west", threads: ["thr_region"])
 
-    assert %{"ok" => %{"content" => _}} =
-             AttemptFixtures.call(fixture, "storage", %{
-               "action" => "read",
-               "path" => "data/clean.txt"
-             })
+    assert %{"ok" => %{"content" => _}} = read(fixture, "data/clean.txt")
 
     assert read_threads(fixture) == []
 
-    assert %{"ok" => %{"content" => _}} =
-             AttemptFixtures.call(fixture, "storage", %{
-               "action" => "read",
-               "path" => "data/region.txt"
-             })
+    assert %{"ok" => %{"content" => _}} = read(fixture, "data/region.txt")
 
     assert read_threads(fixture) == ["thr_region"]
   end

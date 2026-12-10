@@ -9,19 +9,19 @@ defmodule Cyfr.ReagentHostCallsTest do
   What CYFR decides of the host calls a reagent's imports make, each
   posted as its runner's worker service posts it, over the suite's wire
   with the keys of an attached reagent attempt: a child's admission
-  through the catalog's edges, invoke and in-chain plane containment, the
-  accounts a child names, the events a reagent emits, and setup
-  refusals. A child it admits is handed to the runner the attempt
-  presents, which is no process and starts nothing, so its admission is
-  what is asserted, and the test gives it back.
+  along the edges its manifest declares, invoke and in-chain plane
+  containment, the entry a child names, and the events a reagent emits,
+  masked of a secret it was handed. A child it admits is handed to the
+  runner the attempt presents, which is no process and starts nothing, so
+  its admission is what is asserted, and the test gives it back.
 
   A reagent's children run for real: the `nested-probe` reagent, in a
   runner of its own, starts children that run in its runner, waits for
   them, drops them or leaves them to end with it, and answers what each
   import answered it; a function that returns its `err` case completes
-  with that result, at a root and as a child; and a reagent whose calls
-  name accounts its dependency's edge binds has each child's request
-  reach a loopback upstream with that account's credential.
+  with that result, at a root and as a child; and a reagent whose children
+  each name one of the person's own entries has each child's request
+  reach a loopback upstream with that entry's credential.
   """
 
   use ExUnit.Case, async: false
@@ -33,7 +33,6 @@ defmodule Cyfr.ReagentHostCallsTest do
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Prima.Authority
   alias Prima.Authority.Blob
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag :capture_log
 
@@ -41,7 +40,7 @@ defmodule Cyfr.ReagentHostCallsTest do
   @test_node "r:local.test-math"
   @fh_node "r:local.fh-root"
   @act_fh Prima.Digest.sha256("act-fh")
-  @probe_node "r:local.nested-probe"
+  @emit_secret "sk-super-secret-value"
   @run %{"function" => "api#run", "args" => %{}}
 
   # The runtime's test reagent, whose `in-turn` makes the requests its call
@@ -49,8 +48,7 @@ defmodule Cyfr.ReagentHostCallsTest do
   @attached_probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
   @attached_probe_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
   @in_turn "test:probe/api@0.1.0#in-turn"
-  @account_secrets %{
-    "default" => "sk-account-default-5e1c",
+  @entry_secrets %{
     "Work" => "sk-account-work-8a3f",
     "Home" => "sk-account-home-2d7b"
   }
@@ -136,12 +134,11 @@ defmodule Cyfr.ReagentHostCallsTest do
   end
 
   # A root authority bound at @fh_node. `tools` grants ride the ingress
-  # edge; `edges` are the consented invoke targets; `invoke_mode`
-  # distinguishes inert dynamic dispatch from edge_only containment.
+  # edge; `edges` are the invoke targets its manifest declares, and no
+  # other is reachable.
   defp authority(opts \\ []) do
     edges = Keyword.get(opts, :edges, %{})
     tools = Keyword.get(opts, :tools, [])
-    invoke_mode = Keyword.get(opts, :invoke_mode, :open_inert)
 
     extra_nodes =
       edges
@@ -164,17 +161,10 @@ defmodule Cyfr.ReagentHostCallsTest do
 
     {:ok, blob} = Blob.parse(blob_map)
 
-    profile = %{
-      profile_id: "prof-fh",
-      consent_id: "consent-fh",
-      source_ref: @fh_node,
-      kind: if(invoke_mode == :edge_only, do: :public, else: :owner),
-      invoke_mode: invoke_mode,
-      activation: %{@fh_node => @act_fh}
-    }
-
     {:ok, auth} =
-      Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+      Authority.root(%{source_ref: @fh_node, activation: %{@fh_node => @act_fh}}, blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
 
     auth
   end
@@ -206,6 +196,81 @@ defmodule Cyfr.ReagentHostCallsTest do
     delta = AttemptFixtures.delta(host, event)
     assert {:ok, [reply]} = CallerHost.call(host, :push_deltas, %{"deltas" => [delta]})
     Jason.decode!(reply)
+  end
+
+  # A run of a reagent of the person's own declaring the disclose-only
+  # key `api`, under the authority its manifest grants, whose events go on
+  # `stream_id`, handed the key's field by `secret_get` after its line
+  # `secret api`, which the person's standing always allows naming their
+  # own entry: the value joins the attempt's masking set before the reply.
+  defp secret_host!(stream_id) do
+    {person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    name = "emit-secret-#{System.unique_integer([:positive])}"
+    ref = "r:local.#{name}:1.0.0"
+
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "needs" => %{
+        "api" => %{
+          "type" => "api_key:upstream.test",
+          "reason" => "to sign the upstream's requests",
+          "fields" => ["KEY"],
+          "hosts" => ["upstream.test"],
+          "disclose" => true
+        }
+      },
+      "caps" => %{"egress" => %{"domains" => ["upstream.test"], "methods" => ["GET"]}}
+    }
+
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        person,
+        Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Guests.unit_files(:reagent)
+      )
+
+    {:ok, _ref, reagent} = Opus.Admission.inspect_entry(person, ref)
+    {:ok, %{authority: authority}} = Opus.Admission.root(person, ref)
+
+    host =
+      CallerHost.attached!(
+        ctx: person,
+        authority: authority,
+        entry_ref: ref,
+        release_digest: reagent["release_digest"],
+        stream_id: stream_id
+      )
+
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(person, %{
+        name: "upstream key",
+        kind: "api_key",
+        provider_hint: "upstream.test",
+        fields: %{"KEY" => @emit_secret},
+        disclose: true,
+        destination: %{"hosts" => ["upstream.test"], "scheme" => "https"}
+      })
+
+    {:ok, caller} = Opus.Record.caller(host.record)
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               person,
+               "local",
+               name,
+               "secret api",
+               Sanctum.Questions.line_digest("secret api"),
+               %Prima.Question.Standing{effect: :allow, caller: caller},
+               %{vault_entry_id: entry.id}
+             )
+
+    assert {:ok, @emit_secret} =
+             CallerHost.call(host, :secret_get, %{"ask_no" => 1, "field" => "KEY"})
+
+    host
   end
 
   @not_reachable "not reachable from a running chain"
@@ -272,26 +337,6 @@ defmodule Cyfr.ReagentHostCallsTest do
     end)
   end
 
-  # `ref`'s owner grant through the consent walk, as a person makes it,
-  # admitting runs over the API, its own calls binding no account.
-  defp grant_programmatic!(ref) do
-    person = Sanctum.TestContext.local(:prism)
-    decisions = %{ref: ref}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(person, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    :ok
-  end
-
   defp children(parent_id),
     do:
       Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.parent_execution_id == ^parent_id))
@@ -301,7 +346,7 @@ defmodule Cyfr.ReagentHostCallsTest do
   # ============================================================================
 
   describe "a child of the reagent" do
-    test "is admitted on a consented edge, bound to the target's node", %{ctx: ctx, ref: ref} do
+    test "is admitted on a declared edge, bound to the target's node", %{ctx: ctx, ref: ref} do
       auth = authority(edges: %{@test_node => %{}})
       host = host!(ctx, auth)
 
@@ -311,17 +356,18 @@ defmodule Cyfr.ReagentHostCallsTest do
       release!(host, answer)
     end
 
-    test "of a reagent the registry cannot resolve is refused at its admission", %{ctx: ctx} do
-      # Dynamic dispatch to a ref the registry cannot resolve keeps its
-      # error shape: the zero child is refused at its admission.
-      host = host!(ctx, authority())
+    test "on a declared edge to a reagent the registry cannot resolve is refused at its " <>
+           "admission, with no remediation",
+         %{ctx: ctx} do
+      host = host!(ctx, authority(edges: %{"r:local.missing" => %{}}))
 
       assert {:error, "guest_error",
               %{
                 "type" => "dispatch_error",
                 "message" => "Entry not found: r:local.missing:0.1.0"
-              }} = admit(host, "r:local.missing:0.1.0")
+              } = refusal} = admit(host, "r:local.missing:0.1.0")
 
+      refute Map.has_key?(refusal, "remediation")
       assert children(host.execution_id) == []
     end
 
@@ -345,9 +391,8 @@ defmodule Cyfr.ReagentHostCallsTest do
   # ============================================================================
 
   describe "invoke containment" do
-    test "an edge_only authority denies an off-edge invoke, holding nothing",
-         %{ctx: ctx, ref: ref} do
-      auth = authority(invoke_mode: :edge_only)
+    test "an invoke no edge declares is denied, holding nothing", %{ctx: ctx, ref: ref} do
+      auth = authority()
       host = host!(ctx, auth)
       denied = "Invocation denied: " <> Prima.Authority.Transition.deny_message(:edge_only)
 
@@ -357,34 +402,20 @@ defmodule Cyfr.ReagentHostCallsTest do
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
       assert children(host.execution_id) == []
     end
-
-    test "an open_inert authority admits an off-edge invoke inert, not denied", %{
-      ctx: ctx,
-      ref: ref
-    } do
-      host = host!(ctx, authority())
-
-      answer = admit(host, ref)
-      assert {:ok, _admitted} = answer
-
-      # The zero child carries nothing but is admitted, not refused.
-      assert %{authority: %{cursor: :unbound, policy: :none}} = admitted!(host)
-      release!(host, answer)
-    end
   end
 
   # ============================================================================
-  # A child naming an account
+  # A child naming an entry
   # ============================================================================
 
-  describe "a child naming an account" do
-    test "a child naming an account its edge does not bind is answered " <>
-           "connection_not_granted, and no default stands in for it",
+  describe "a child naming an entry" do
+    test "a child naming none of the person's own entries is answered " <>
+           "connection_not_granted, and no other entry stands in for it",
          %{ctx: ctx, ref: ref} do
       not_bound = Prima.Refusal.message(:connection_not_granted)
 
-      # The edge to the target binds no account at all, and the reagent's
-      # dynamic dispatch to a target no edge names has none to pick.
+      # Whether or not an edge declares the target, a name that is none of
+      # the person's entries is refused before the step.
       for {auth, target} <- [
             {authority(edges: %{@test_node => %{}}), ref},
             {authority(), "r:local.elsewhere:0.1.0"}
@@ -399,13 +430,13 @@ defmodule Cyfr.ReagentHostCallsTest do
       end
     end
 
-    test "a connection that is no account's name is refused as the request's error", %{
+    test "a connection that breaks the vault's name rule is refused as the request's error", %{
       ctx: ctx,
       ref: ref
     } do
       host = host!(ctx, authority(edges: %{@test_node => %{}}))
 
-      for connection <- ["", "work|home", "line\nbreak"] do
+      for connection <- ["", nil, "line\nbreak"] do
         assert {:error, "guest_error", %{"type" => "invalid_request", "message" => message}} =
                  admit(host, ref, %{"connection" => connection})
 
@@ -417,24 +448,17 @@ defmodule Cyfr.ReagentHostCallsTest do
   end
 
   describe "execution.run from outside a chain" do
-    test "a run naming an account its profile's ingress lacks is refused setup required " <>
-           "before anything runs, and one with no profile is asked for its consent",
+    test "a run naming none of the person's own entries is refused setup required " <>
+           "before anything runs, and a stream naming one is refused",
          %{ctx: ctx, ref: ref} do
-      # The account a call names is no resource the operation declares.
+      # The entry a call names is no resource the operation declares.
       assert {:ok, %{resource: nil}} = Sanctum.Catalog.action_declaration("execution.run")
 
       before = Arca.Repo.aggregate(Arca.Schemas.Execution, :count)
       named = Map.merge(@run, %{"reference" => ref, "connection" => "Work"})
 
-      # No profile roots the reference: the consent signal, as a run naming
-      # no account meets it.
-      assert Sanctum.Gate.call_external("execution", ctx, Map.put(named, "action", "run")) ==
-               {:error, {:consent_required, %{cause: :no_grant, ref: "r:local.test-math"}}}
-
-      # Granted, for runs over the API, with no account on its own calls:
-      # the name is a grant to make, never run under the default.
-      grant_programmatic!(@test_node)
-
+      # The run stands on its manifest; the name is none of the person's
+      # entries, and no other entry runs in its place.
       assert {:error, refused} =
                Sanctum.Gate.call_external("execution", ctx, Map.put(named, "action", "run"))
 
@@ -461,7 +485,7 @@ defmodule Cyfr.ReagentHostCallsTest do
   describe "in-chain plane containment" do
     # session/key/policy mutation actions are external-plane only: the
     # reachability gate refuses them from a running chain before any
-    # grant is consulted, so even a consented edge cannot open them.
+    # grant is consulted, so even an edge that grants one cannot open it.
 
     test "blocks an external-only tool with no grant", %{ctx: ctx} do
       host = host!(ctx, authority())
@@ -522,8 +546,6 @@ defmodule Cyfr.ReagentHostCallsTest do
   describe "a reagent's children, run in its runner" do
     setup %{ctx: ctx} do
       :ok = Probe.publish_probe!(ctx)
-      {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      assert @probe_node in minted
       :ok
     end
 
@@ -615,27 +637,21 @@ defmodule Cyfr.ReagentHostCallsTest do
     end
 
     @tag timeout: 180_000
-    test "a real reagent runs two named-account children with distinct upstream credentials" do
+    test "a real reagent's children each reach the upstream with the entry they name, and a " <>
+           "name that is none of the person's entries is refused" do
       {person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
       port = upstream!()
       probe = publish_attached_probe!(person)
-      app = publish_account_app!(person, probe)
+      app = publish_app!(person, probe)
 
-      entries =
-        Map.new(@account_secrets, fn {name, secret} -> {name, account!(person, port, secret)} end)
-
-      # The accounts are granted through the consent walk: the edge's
-      # default and two named accounts beside it, each its own selection.
-      selections =
-        for {name, entry} <- entries do
-          selection = %{dep: probe, entry_id: entry.id}
-          if name == "default", do: selection, else: Map.put(selection, :name, name)
-        end
-
-      grant_accounts!(person, app, selections)
+      # The person's own entries, each allowed for the probe's credential
+      # line by a standing always of the person's own runs.
+      for {name, secret} <- @entry_secrets do
+        always!(person, probe, "credential api_key 127.0.0.1", entry!(person, port, name, secret))
+      end
 
       # The child's one request names the need `api_key` as its connection;
-      # the child itself names the account its edge binds.
+      # the child itself names the entry its run uses.
       request = %{
         "function" => @in_turn,
         "args" => %{
@@ -659,12 +675,12 @@ defmodule Cyfr.ReagentHostCallsTest do
         %{"call" => Probe.run(request, reference: probe <> ":1.0.0", connection: connection)}
       end
 
-      steps = Probe.steps([call.("Work"), call.("Home"), call.(nil), call.("Elsewhere")])
+      steps = Probe.steps([call.("Work"), call.("Home"), call.("Elsewhere")])
 
-      assert {:ok, %{status: :completed, output: [work, home, default, elsewhere]}} =
+      assert {:ok, %{status: :completed, output: [work, home, elsewhere]}} =
                Opus.run_root(person, app <> ":1.0.0", steps, [])
 
-      for answer <- [work, home, default] do
+      for answer <- [work, home] do
         assert %{"ok" => result} = answer
 
         assert %{"results" => [%{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}]} =
@@ -673,8 +689,8 @@ defmodule Cyfr.ReagentHostCallsTest do
         assert Base.decode64!(body) == "hello from upstream"
       end
 
-      # An account the edge does not bind is a grant to make, and no default
-      # stands in for it: no fourth request reaches the upstream.
+      # A name that is none of the person's entries is refused, and no other
+      # entry stands in for it: no third request reaches the upstream.
       assert %{
                "err" => %{
                  "refused" => %{
@@ -687,10 +703,10 @@ defmodule Cyfr.ReagentHostCallsTest do
 
       assert message == Prima.Refusal.message(:connection_not_granted)
 
-      # Each child's one request reached the upstream with its own account's
+      # Each child's one request reached the upstream with its own entry's
       # key, attached by CYFR, in the order the reagent called.
-      assert for(_ <- 1..3, do: upstream_key!()) ==
-               Enum.map(["Work", "Home", "default"], &Map.fetch!(@account_secrets, &1))
+      assert for(_ <- 1..2, do: upstream_key!()) ==
+               Enum.map(["Work", "Home"], &Map.fetch!(@entry_secrets, &1))
 
       refute_received {:upstream, _request}
     end
@@ -708,20 +724,20 @@ defmodule Cyfr.ReagentHostCallsTest do
     @chat "r:local.err-chat:0.1.0"
     @chat_function "model:chat/chat@1.0.0#chat"
 
+    # The chat fixture goes first: the probe declares it as its one
+    # dependency, the edge its child is admitted on.
     setup %{ctx: ctx} do
-      :ok = Probe.publish_probe!(ctx)
-
       :ok =
         Probe.publish_probe!(ctx,
           name: "err-chat",
           wasm: Guests.wasm(:chat_fixture),
           unit_files: Guests.unit_files(:chat_fixture),
-          allowed_tools: [],
-          isolate: false
+          allowed_tools: []
         )
 
-      {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      for node <- [@probe_node, "r:local.err-chat"], do: assert(node in minted)
+      :ok =
+        Probe.publish_probe!(ctx, dependencies: [%{"ref" => "r:local.err-chat"}], isolate: false)
+
       :ok
     end
 
@@ -816,7 +832,7 @@ defmodule Cyfr.ReagentHostCallsTest do
   # whose need `api_key` is attached to its request as an `x-api-key`
   # header.
   defp publish_attached_probe!(ctx) do
-    name = "account-probe-#{System.unique_integer([:positive])}"
+    name = "entry-probe-#{System.unique_integer([:positive])}"
 
     manifest = %{
       "name" => name,
@@ -853,8 +869,8 @@ defmodule Cyfr.ReagentHostCallsTest do
 
   # An app of the person's own, the nested probe's bytes, which calls
   # `probe` as its one dependency.
-  defp publish_account_app!(ctx, probe) do
-    name = "account-app-#{System.unique_integer([:positive])}"
+  defp publish_app!(ctx, probe) do
+    name = "entry-app-#{System.unique_integer([:positive])}"
 
     manifest = %{
       "name" => name,
@@ -873,12 +889,12 @@ defmodule Cyfr.ReagentHostCallsTest do
     "r:local." <> name
   end
 
-  # An attach-only entry of the probe's provider holding `secret`, bound
-  # for the upstream.
-  defp account!(ctx, port, secret) do
+  # The person's own attach-only entry `name` of the probe's provider,
+  # holding `secret`, to the upstream.
+  defp entry!(ctx, port, name, secret) do
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
-        name: "account-#{System.unique_integer([:positive])}",
+        name: name,
         kind: "api_key",
         provider_hint: "upstream.test",
         fields: %{"KEY" => secret},
@@ -893,21 +909,19 @@ defmodule Cyfr.ReagentHostCallsTest do
     entry
   end
 
-  # `ref`'s owner consent with `selections` on its dependency's edge,
-  # through the consent walk.
-  defp grant_accounts!(ctx, ref, selections) do
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    decisions = %{ref: ref, selections: selections}
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, %{profile_id: _profile_id}} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
+  # The person's standing always for the reagent `ref`'s `line`, for
+  # their own runs, naming `entry`.
+  defp always!(ctx, "r:local." <> name, line, entry) do
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               ctx,
+               "local",
+               name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: :person},
+               %{vault_entry_id: entry.id}
+             )
   end
 
   # ============================================================================
@@ -966,27 +980,22 @@ defmodule Cyfr.ReagentHostCallsTest do
       Opus.Events.unsubscribe(execution_id, ctx)
     end
 
-    test "an event is masked of dispensed secrets before it is delivered", %{ctx: ctx} do
+    test "an event is masked of a secret the run was handed before it is delivered" do
       execution_id = "exec_emit_mask_#{:rand.uniform(100_000)}"
+      host = secret_host!(execution_id)
 
-      host =
-        host!(ctx, Authority.zero(),
-          stream_id: execution_id,
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-super-secret-value"}}
-        )
-
-      Opus.Events.subscribe(execution_id, ctx)
+      Opus.Events.subscribe(execution_id, host.ctx)
 
       emit(
         host,
-        Jason.encode!(%{"kind" => "text_delta", "content" => "key is sk-super-secret-value"})
+        Jason.encode!(%{"kind" => "text_delta", "content" => "key is #{@emit_secret}"})
       )
 
       assert_receive %Cyfr.Bus.ExecutionEvent{} = event, 2000
       assert event.data["content"] == "key is [REDACTED]"
-      refute inspect(event) =~ "sk-super-secret-value"
+      refute inspect(event) =~ @emit_secret
 
-      Opus.Events.unsubscribe(execution_id, ctx)
+      Opus.Events.unsubscribe(execution_id, host.ctx)
     end
 
     test "events are buffered for replay via since/2", %{ctx: ctx} do
@@ -1084,42 +1093,6 @@ defmodule Cyfr.ReagentHostCallsTest do
       assert event.data["duration_ms"] == 1234
 
       Opus.Events.unsubscribe(execution_id, ctx)
-    end
-  end
-
-  # ============================================================================
-  # Setup error remediation
-  # ============================================================================
-
-  describe "setup error remediation" do
-    test "an unsatisfiable consented dependency is setup_required with remediation", %{ctx: ctx} do
-      # The consent names an edge to a reagent the installed world
-      # cannot resolve: the bound invoke refuses with a remediation the
-      # surface can act on, instead of a bare dispatch failure.
-      host = host!(ctx, authority(edges: %{"r:local.no-policy-test" => %{}}))
-
-      assert {:error, "guest_error", %{"type" => "setup_required", "remediation" => remediation}} =
-               admit(host, "r:local.no-policy-test:0.1.0")
-
-      # One remediation shape on the wire, whichever dispatch path failed —
-      # Prima.Remediation's, the one `reagent-guide.md` documents.
-      assert remediation["entry_ref"] == "r:local.no-policy-test:0.1.0"
-
-      assert Enum.sort(Map.keys(remediation)) ==
-               ["entry_ref", "issues", "message", "profile_id"]
-
-      assert is_list(remediation["issues"])
-    end
-
-    test "normal errors carry no remediation when not a setup issue", %{ctx: ctx} do
-      host = host!(ctx, authority())
-
-      # A missing reagent off the consent graph gives dispatch_error,
-      # not setup_required.
-      assert {:error, "guest_error", %{"type" => "dispatch_error"} = refusal} =
-               admit(host, "r:local.does-not-exist:0.1.0")
-
-      refute Map.has_key?(refusal, "remediation")
     end
   end
 end
