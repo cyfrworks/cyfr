@@ -597,16 +597,6 @@ defmodule PrismWeb.AquaLiveTest do
     {assigns.models_by_provider, assigns.brain_refs}
   end
 
-  # The reference of every `models` call traced, in the order made.
-  defp models_asked(asked \\ []) do
-    receive do
-      {:trace, _pid, :call, {Aqua.Models, :ask_models, [_ctx, ref]}} ->
-        models_asked([ref | asked])
-    after
-      0 -> Enum.reverse(asked)
-    end
-  end
-
   # What a program with no sign-in answers its listing with.
   @signed_out "Claude Code is not signed in: sign it in on its terminal."
 
@@ -2021,7 +2011,7 @@ defmodule PrismWeb.AquaLiveTest do
            "the key row's words",
          %{conn: conn, ctx: ctx} do
       # Aqua as it ships.
-      shipped!(ctx)
+      aqua_shipped!(ctx)
       ref = "r:local.openai"
       publish_brain!(ctx, "openai", %{})
       remember_catalogue!(%{"openai" => ["m-1"]}, %{"openai" => ref})
@@ -5256,7 +5246,7 @@ defmodule PrismWeb.AquaLiveTest do
     test "the Execution group lists Run execution, on as the soul ships it, and switching it " <>
            "off is saved",
          %{conn: conn, ctx: ctx} do
-      shipped!(ctx)
+      aqua_shipped!(ctx)
       {:ok, %{"tools" => shipped} = before} = get_agent(ctx, "aqua")
       assert "execution.run" in shipped
 
@@ -5285,7 +5275,7 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx} do
       # Aqua as setup leaves it: shipped, with the list it ships with,
       # which every switch here moves past.
-      shipped!(ctx)
+      aqua_shipped!(ctx)
       {view, _html} = mount_athanor(conn, "/aqua")
 
       assert has_element?(
@@ -5836,7 +5826,7 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   # Aqua as it ships, as a person's setup leaves it.
-  defp shipped!(ctx) do
+  defp aqua_shipped!(ctx) do
     Cyfr.Test.SeedBundle.lay!(~w(files http))
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Aqua.Files.Path.soul_file())
@@ -5847,7 +5837,7 @@ defmodule PrismWeb.AquaLiveTest do
   # Aqua as it ships, seated on a crew member of its own on the brain
   # `openai`, with its one model, which needs nothing of the person.
   defp soul_on_open!(ctx) do
-    shipped!(ctx)
+    aqua_shipped!(ctx)
     open_brain!(ctx)
 
     {:ok, _} =
