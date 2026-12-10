@@ -1197,14 +1197,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     ask = "Ask Aqua…  (Enter to send · Shift+Enter for newline)"
     empty = "Say something…  (Enter to send · Shift+Enter for newline)"
 
-    pane = open_pane(conn, athanor, thread)
-    assert has_element?(pane, ~s(#{box}[aria-label="#{ask}"][placeholder="#{ask}"]))
-
-    # No member at all: every agent gone, and another attempt's claim keeps
-    # a read of the roster from seeding Aqua again (`Aqua.Files.Seed`).
-    assert :ok =
-             Arca.Overlay.with_internal_writes(fn -> Arca.delete_tree(actor, ["aqua"]) end)
-
+    # Another attempt's claim, held before any pane mounts: the athanor is
+    # unfilled, so a pane's roster read asks for a fill, which would hold
+    # the claim itself; held here, no fill starts, and once every agent is
+    # gone a read of the roster cannot seed Aqua again (`Aqua.Files.Seed`).
     {:ok, _held} =
       Arca.ProvisioningClaims.claim(
         actor,
@@ -1213,6 +1209,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         60_000,
         :none
       )
+
+    pane = open_pane(conn, athanor, thread)
+    assert has_element?(pane, ~s(#{box}[aria-label="#{ask}"][placeholder="#{ask}"]))
+
+    # No member at all: every agent gone.
+    assert :ok =
+             Arca.Overlay.with_internal_writes(fn -> Arca.delete_tree(actor, ["aqua"]) end)
 
     pane = open_pane(conn, athanor, thread)
     assert has_element?(pane, ~s(#{box}[aria-label="#{empty}"][placeholder="#{empty}"]))

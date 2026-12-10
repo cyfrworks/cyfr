@@ -88,6 +88,9 @@ defmodule Opus.Host.StorageTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    # The reagent these tests ship is laid in a seed tree of their own:
+    # the run's shared one stays empty, so a later fill finds no bundle.
+    Cyfr.Test.SeedBundle.isolate!()
     Arca.Cache.init()
     Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:scope_usage))
 
