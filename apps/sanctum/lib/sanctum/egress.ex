@@ -22,8 +22,9 @@ defmodule Sanctum.Egress do
   (`Sanctum.Egress.Connection`), which Mint opens to the pinned address and
   closes once the answer is read or the request fails: no pool holds it. So
   no request waits on a connection another holds, a long poll to the Locus
-  backends service among them, and nothing is left behind for a host once
-  its requests have ended, a closed connection's wait (TIME_WAIT) included.
+  backends service among them, and no pool, process or name is left behind
+  for a host once its requests have ended. A plain connection is closed
+  without lingering, so it leaves no wait (TIME_WAIT) on this side either.
 
   A guest's request never comes here. Opus pins its target under the
   attempt's authority (`Opus.Host.Egress`); the runtime service connects
@@ -134,14 +135,19 @@ defmodule Sanctum.Egress.Connection do
   # HTTP/1.1 alone. `:receive_timeout` bounds each read, as it bounds
   # Finch's. Errors are Req's, as its adapter reports them.
   #
-  # The connection is closed without lingering: the close resets it, after
-  # the whole answer was read or the request failed, so no TIME_WAIT is
-  # left on this side. A closing side otherwise keeps each connection's
-  # local port for a minute, and a reader asking the Locus backends service
-  # again at each line a session writes, as fast as a model streams, would
-  # use up the ports to that one address. Nothing is lost by the reset: the
-  # answer is whole, or nothing more is wanted of it; over TLS the reset
-  # can drop the close alert, which no answer framed by its length needs.
+  # The connection is closed without lingering. On a plain connection,
+  # the Locus services' among them, the close resets it, after the whole
+  # answer was read or the request failed, so no TIME_WAIT is left on this
+  # side: a closing side otherwise keeps each connection's local port for a
+  # minute, and a reader asking the Locus backends service again at each
+  # line a session writes, as fast as a model streams, would use up the
+  # ports to that one address. Nothing a caller was owed is lost: the
+  # answer is whole, or nothing more is wanted of it. A request body still
+  # unsent when the caller's wait ends is cut there, and since every body
+  # is framed by its length the server cannot take the short one as whole.
+  # Over TLS the close is TLS's own: its close notice, a half-close and a
+  # wait of up to 5 s for the other side to close; whether a TIME_WAIT
+  # stays on this side then depends on whose close goes first.
 
   @spec run(Req.Request.t()) :: {Req.Request.t(), Req.Response.t() | Exception.t()}
   def run(%Req.Request{} = request) do

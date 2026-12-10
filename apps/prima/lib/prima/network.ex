@@ -91,8 +91,8 @@ defmodule Prima.Network do
   Validate a resolved address and construct its pinned connection options.
 
   `:private_policy` is `:deny` (default), `:allow_all` or
-  `{:allowlist, targets}`. `:receive_timeout`, `:protocols` and `:transport_opts`
-  are copied into the connection options. The connect timeout is
+  `{:allowlist, targets}`. `:receive_timeout` and `:transport_opts` are
+  copied into the connection options. The connect timeout is
   `connect_timeout_ms/0`, or the receive timeout when that is shorter.
   Redirects, retries, decompression and body decoding stay disabled so
   the caller controls every next request.
@@ -121,7 +121,6 @@ defmodule Prima.Network do
           retry: false,
           connect_options:
             [hostname: uri.host, timeout: min(@connect_timeout_ms, receive_timeout)]
-            |> put_unless_nil(:protocols, Keyword.get(opts, :protocols))
             |> put_unless_nil(:transport_opts, Keyword.get(opts, :transport_opts)),
           receive_timeout: receive_timeout
         ]

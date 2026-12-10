@@ -82,17 +82,18 @@ defmodule Sanctum.EgressTest do
     assert own_ports() == ports
   end
 
-  test "300 requests to one address leave no socket on this side" do
+  # A connection the client resets leaves no TIME_WAIT on its side; one it
+  # closes first keeps its port for a minute.
+  test "each of 300 requests to one address resets its connection" do
     port = stand_in()
 
-    for _ <- 1..300 do
+    for n <- 1..300 do
       assert {:ok, 200, _headers, "answered"} =
                Egress.pinned_request(:get, "http://churn.test:#{port}/answer", [], nil, @loopback)
 
-      assert_receive {:client_closed, _reason}, 5_000
+      assert_receive {:client_closed, reason}, 5_000
+      assert reason == :econnreset, "connection #{n} ended #{inspect(reason)}, not reset"
     end
-
-    assert sockets_to(port) == []
   end
 
   test "a trailer section after an empty body leaves the answer's head" do
@@ -122,29 +123,21 @@ defmodule Sanctum.EgressTest do
     |> Req.Finch.pool_name()
   end
 
-  # This machine's TCP sockets, in any state, whose far end is the
-  # stand-in's port: a connection this side closed first stays one, in
-  # TIME_WAIT, for a minute.
-  defp sockets_to(port) do
-    far = ":" <> String.upcase(Integer.to_string(port, 16) |> String.pad_leading(4, "0"))
-
-    "/proc/net/tcp"
-    |> File.read!()
-    |> String.split("\n", trim: true)
-    |> Enum.drop(1)
-    |> Enum.map(&String.split/1)
-    |> Enum.filter(fn [_sl, _local, remote, _state | _] -> String.ends_with?(remote, far) end)
-    |> Enum.map(fn [_sl, _local, _remote, state | _] -> state end)
-  end
-
   # A stand-in backends service, listening until the test ends. Each connection is
   # served by a process of its own, request after request: a `/hold` is
   # told to the test and answered once released, a `/trailers` is answered
   # with an empty chunked body and a trailer section, anything else at
-  # once; when the client closes the connection, the test is told.
+  # once; when the client closes the connection, the test is told how:
+  # `:closed`, or `:econnreset` for a reset.
   defp stand_in do
     {:ok, listener} =
-      :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}, backlog: 128])
+      :gen_tcp.listen(0, [
+        :binary,
+        active: false,
+        ip: {127, 0, 0, 1},
+        backlog: 128,
+        show_econnreset: true
+      ])
 
     {:ok, {_, port}} = :inet.sockname(listener)
     caller = self()
