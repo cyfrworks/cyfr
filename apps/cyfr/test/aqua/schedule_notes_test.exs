@@ -39,7 +39,6 @@ defmodule Aqua.ScheduleNotesTest do
   alias Aqua.ScheduleNotes
   alias Cyfr.Bus.ScheduleCompleted
   alias Opus.Schedules.Scheduler
-  alias Sanctum.Test.ConsentFixtures
 
   @reference "r:local.notes"
 
@@ -88,10 +87,8 @@ defmodule Aqua.ScheduleNotesTest do
       )
 
     ctx = %{Sanctum.TestContext.local() | user_id: user, athanor_id: athanor.id}
-    profile_id = "prof_notes_#{n}"
-    :ok = granted!(ctx, profile_id)
 
-    {:ok, user: user, athanor: athanor, ctx: ctx, profile_id: profile_id}
+    {:ok, user: user, athanor: athanor, ctx: ctx}
   end
 
   # This case's keeper, under the test's supervisor, which restarts it as
@@ -103,27 +100,7 @@ defmodule Aqua.ScheduleNotesTest do
     keeper
   end
 
-  # The profile a schedule fires under, with a head consent at revision 1.
-  defp granted!(ctx, profile_id) do
-    ConsentFixtures.seed_head!(
-      ctx,
-      %{id: profile_id, kind: :owner, source_ref: @reference, label: "default", status: :active},
-      %{
-        id: "consent-#{profile_id}",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-#{profile_id}",
-        commit_digest: "sha256:commit-#{profile_id}",
-        resolved_policy: Jason.encode!(%{"canonical" => "jcs-1", "nodes" => %{}}),
-        activation: %{},
-        vault_refs: []
-      }
-    )
-  end
-
-  defp schedule!(%{ctx: ctx, profile_id: profile_id}, metadata) do
+  defp schedule!(%{ctx: ctx}, metadata) do
     {:ok, schedule} =
       CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
@@ -132,7 +109,6 @@ defmodule Aqua.ScheduleNotesTest do
         cron_expression: "0 * * * *",
         reference: @reference <> ":1.0.0",
         resolved_reference: @reference <> ":1.0.0",
-        profile_id: profile_id,
         metadata: metadata,
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
@@ -378,33 +354,6 @@ defmodule Aqua.ScheduleNotesTest do
       assert {:ok, "superseded"} = outcome(athanor, source(earlier, schedule))
       assert {:ok, "applied"} = outcome(athanor, source(later, schedule))
       assert {:ok, %{revision: 1, note: %{content: "later outcome"}}} = note(ctx, schedule.id)
-    end
-
-    test "the profile revoked after the note was staged refuses it: no note, the outcome refused",
-         %{athanor: athanor, ctx: ctx, profile_id: profile_id} = context do
-      schedule = keeping(context)
-      run = ran!(schedule, 60, "kept once authority stands")
-      source = source(run, schedule)
-
-      plant(fn ->
-        :ok =
-          Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), profile_id)
-      end)
-
-      assert {:ok, %{"refused" => 1}} = drain(athanor)
-      assert {:ok, "refused"} = outcome(athanor, source)
-      assert {:ok, %{revision: 0}} = note(ctx, schedule.id)
-    end
-
-    test "a new head consent since the finish refuses the note",
-         %{athanor: athanor, ctx: ctx} = context do
-      schedule = keeping(context)
-      run = ran!(schedule, 60, "kept under the old consent")
-      _ = ConsentFixtures.regrant!(ctx, context.profile_id)
-
-      assert {:ok, %{"refused" => 1}} = drain(athanor)
-      assert {:ok, "refused"} = outcome(athanor, source(run, schedule))
-      assert {:ok, %{revision: 0}} = note(ctx, schedule.id)
     end
 
     test "a crash after the note's publication and before its receipt rolls both back, and the next drain keeps one note",
@@ -666,8 +615,7 @@ defmodule Aqua.ScheduleNotesTest do
           execution_id: Prima.UUID7.execution_id(),
           note_revision_read: nil
         },
-        schedule: %{id: "sched_unkept", profile_id: "prof_unkept", updated_at: now},
-        consent_revision: nil,
+        schedule: %{id: "sched_unkept", updated_at: now},
         keep: {false, nil},
         output: "not for keeping"
       })
@@ -751,11 +699,8 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Cyfr.Test.ScriptedWorker
   alias Opus.Schedules.Scheduler
-  alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   @reference "r:local.test"
-  @profile_id "prof_test"
 
   setup do
     Arca.Cache.init()
@@ -803,12 +748,14 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    granted!(ctx)
+    published!(ctx)
     {:ok, ctx: ctx}
   end
 
-  defp granted!(ctx) do
-    {:ok, entry} =
+  # The reagent the schedule runs: its manifest declares nothing, so its
+  # run reaches nothing and asks nothing.
+  defp published!(ctx) do
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -816,38 +763,7 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: @profile_id,
-          kind: :owner,
-          source_ref: @reference,
-          label: "default",
-          status: :active
-        },
-        %{
-          id: "consent-#{@profile_id}",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape-#{@profile_id}",
-          commit_digest: "sha256:commit-#{@profile_id}",
-          resolved_policy:
-            Jason.encode!(%{
-              "canonical" => "jcs-1",
-              "nodes" => %{
-                @reference => %{
-                  "limits" => AuthorityFixtures.limits_map(),
-                  "edges" => %{"@ingress" => %{}}
-                }
-              }
-            }),
-          activation: %{@reference => entry.release_digest},
-          vault_refs: []
-        }
-      )
+    :ok
   end
 
   test "a fired run's note is kept by the restarted keeper, the completion that woke it lost", %{
@@ -866,7 +782,6 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
         cron_expression: "0 * * * *",
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
-        profile_id: @profile_id,
         # A reagent's schedule carries the call it runs in its input.
         input: ~s({"function":"api#run","args":{}}),
         metadata: ~s({"keep_outcome": true, "note_name": "nightly-run"}),

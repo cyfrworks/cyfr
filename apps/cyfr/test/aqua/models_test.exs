@@ -6,11 +6,10 @@ defmodule Aqua.ModelsTest do
   Aqua's brains are a fixed list, `r:local.openai` and
   `r:local.openrouter`, each read at its newest installed release: only
   they are offered, and a reagent of any other name is none, whatever
-  it exports. The listing refuses as the Compendium's reads refuse, and a
-  model status needs a context and keeps a damaged or unreadable consent
-  apart from a key to connect, and a brain whose grant is all it needs
-  asks for the grant. The assistant's root roster is
-  `Aqua.FacadeTest`'s.
+  it exports. The listing refuses as the Compendium's reads refuse; a
+  model status needs a context, and a brain reads ready when an entry fits
+  the need its manifest declares, or when it declares none. The
+  assistant's root roster is `Aqua.FacadeTest`'s.
   """
 
   use ExUnit.Case, async: false
@@ -249,7 +248,7 @@ defmodule Aqua.ModelsTest do
   end
 
   # A brain that declares no need asks for nothing; one that does asks for
-  # a key, whatever was granted before.
+  # a key until one fits.
   test "a brain that needs nothing reads ready, and a keyed one needs a key until one fits" do
     ctx = storage_root!("models_no_need")
     brain!(ctx, "openrouter", %{})

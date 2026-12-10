@@ -106,7 +106,7 @@ defmodule Aqua.ScheduleTurnsTest do
     id
   end
 
-  # A reagent's schedule, bound to a profile, written straight to its row:
+  # A reagent's schedule, written straight to its row:
   # its input is the call document it runs.
   defp reagent_schedule!(ctx) do
     {:ok, row} =
@@ -116,7 +116,6 @@ defmodule Aqua.ScheduleTurnsTest do
         cron_expression: hourly_away(),
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
-        profile_id: "prof_test",
         input: Jason.encode!(%{"function" => "api#run", "args" => %{"n" => 1}}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
@@ -268,7 +267,6 @@ defmodule Aqua.ScheduleTurnsTest do
       assert %{
                reference: @aqua,
                resolved_reference: @aqua,
-               profile_id: nil,
                user_id: user_id,
                status: "active"
              } = row = row!(ctx, id)
@@ -349,7 +347,7 @@ defmodule Aqua.ScheduleTurnsTest do
                  "input" => %{"line" => "now Aqua's"}
                })
 
-      assert %{reference: @aqua, resolved_reference: @aqua, profile_id: nil} =
+      assert %{reference: @aqua, resolved_reference: @aqua} =
                row!(ctx, reagent_schedule.id)
 
       # Pausing, resuming and deleting are a schedule's ordinary writes.

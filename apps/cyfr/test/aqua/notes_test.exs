@@ -500,7 +500,6 @@ defmodule Aqua.NotesRunReadTest do
         cron_expression: "0 * * * *",
         reference: "r:local.read:1.0.0",
         resolved_reference: "r:local.read:1.0.0",
-        profile_id: "prof_read",
         metadata: metadata,
         next_run_at: due,
         cap: 1_000

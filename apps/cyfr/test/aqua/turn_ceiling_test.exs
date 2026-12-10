@@ -3,10 +3,9 @@
 
 defmodule Aqua.TurnCeilingTest do
   @moduledoc """
-  A turn reaches exactly what its soul's tool list names, with no consent
-  behind it. At the turn: in an athanor that holds no grant of Aqua's at
-  all, a person's message to Aqua is admitted and its turn runs to its
-  answer. At the gate: under the turn's authority
+  A turn reaches exactly what its soul's tool list names. At the turn: a
+  person's message to Aqua is admitted and its turn runs to its answer.
+  At the gate: under the turn's authority
   (`Aqua.Loop.Turn.authority/2`) and its lineage, a catalog action the
   soul's list names passes, and the same action is refused by the gate
   once the list no longer names it. A crew member reaches no more than the
@@ -22,7 +21,6 @@ defmodule Aqua.TurnCeilingTest do
   alias Cyfr.Test.{AthanorFixture, Instances, ScriptedWorker}
   alias Prima.Refusal
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
 
   setup_all do
@@ -45,10 +43,6 @@ defmodule Aqua.TurnCeilingTest do
     Cyfr.Test.Sandbox.setup!()
     ctx = AthanorFixture.checkout!(fixture)
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
-
-    # Aqua holds no grant here under any label: nothing stands behind a
-    # turn but its soul's list.
-    assert {:ok, []} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @soul)
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
@@ -101,8 +95,7 @@ defmodule Aqua.TurnCeilingTest do
     Aqua.Ops.call_in_chain("notes", guest, %{"action" => "list"}, authority, lineage: lineage)
   end
 
-  test "at the turn: with no grant of Aqua's at all, a person's message to Aqua is admitted " <>
-         "and its turn runs to its answer",
+  test "at the turn: a person's message to Aqua is admitted and its turn runs to its answer",
        %{ctx: ctx, thread: thread} do
     start_supervised!({ScriptedWorker, ref: @model, script: [reply("hello back")]})
 

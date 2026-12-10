@@ -66,7 +66,7 @@ defmodule Aqua.WorkspaceStopTest do
     # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
     :ok = Aqua.Files.Seed.ensure(ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
     member!(ctx, "planner")
 
@@ -86,8 +86,8 @@ defmodule Aqua.WorkspaceStopTest do
     end)
   end
 
-  # A crew member the athanor made, on the scripted model: it holds no
-  # consent of its own, so making it asks nothing.
+  # A crew member the athanor made, on the scripted model: making it asks
+  # nothing.
   defp member!(ctx, name) do
     :ok =
       Arca.put(

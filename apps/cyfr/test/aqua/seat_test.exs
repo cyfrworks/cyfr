@@ -72,7 +72,7 @@ defmodule Aqua.SeatTest do
     # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
     :ok = Aqua.Files.Seed.ensure(ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
     ScriptedWorker.fresh_limits!(ctx, [@model, @openrouter, "r:local.files", "r:local.http"])
 
@@ -339,7 +339,7 @@ defmodule Aqua.SeatTest do
     # Its own turn's crew.ask of a member that is ready reaches the
     # admission rule, which only Aqua's turn in a daily or workspace thread
     # passes: refused, nothing written.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+    Sanctum.TestContext.key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     assert :ok = Aqua.Crew.ready(ctx, "explorer")
     asking = accept!(ctx, child, "get explorer to help", holder)
     assert :completed = run(ctx, asking)
@@ -463,7 +463,7 @@ defmodule Aqua.SeatTest do
 
     # The next turn, its brain connected, runs on the new member's brain
     # and model, nothing asked.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+    Sanctum.TestContext.key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     third = accept!(ctx, room, "third")
     assert :completed = run(ctx, third)
 
@@ -592,14 +592,11 @@ defmodule Aqua.SeatTest do
 
   # A post that names its own model, the member Aqua runs on naming none:
   # the turn's start decides the brain from the model the build will use,
-  # pins that brain's grant in its starting write, and the turn answers,
-  # its attachment sent.
-  test "a post naming its own model, the member naming none, starts with its brain's grant " <>
-         "pinned and answers with its attachment",
+  # and the turn answers, its attachment sent.
+  test "a post naming its own model, the member naming none, answers with its attachment",
        %{ctx: ctx, room: room, holder: holder} do
     script!([reply("A square.")])
     :ok = member!(ctx, holder, %{"model" => nil})
-    {:ok, %{profile_id: brain, consent_id: granted}} = Opus.authority_for(ctx, :default, @model)
     message_id = Prima.UUID7.generate_id("msg")
     png = %{"filename" => "square.png", "media_type" => "image/png", "bytes" => "PNGBYTES"}
     {:ok, refs} = Aqua.Attachments.store(ctx, room.id, message_id, [png])
@@ -613,8 +610,7 @@ defmodule Aqua.SeatTest do
 
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
 
-    assert {:ok, %{status: "completed", brain_profile_id: ^brain, brain_consent_id: ^granted}} =
-             Tape.turn(ctx, turn)
+    assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn)
 
     assert answers(ctx, room, turn) == ["A square."]
 
@@ -701,34 +697,9 @@ defmodule Aqua.SeatTest do
 
     assert [line] = system_lines(ctx, room)
     assert line =~ "brain cannot be read right now — retry shortly"
-    assert {:ok, %{status: "failed", error: ^line, brain_profile_id: nil}} = Tape.turn(ctx, turn)
+    assert {:ok, %{status: "failed", error: ^line}} = Tape.turn(ctx, turn)
     assert answers(ctx, room, turn) == []
     assert chats(ctx, "aqua") == []
-  end
-
-  # A brain's own grant is its profile labelled "default", the one its
-  # setup's key entry writes: a second profile the person keeps on the
-  # brain, under another label, leaves Aqua answering under that one.
-  test "Aqua answers under its brain's profile labelled default while the person keeps " <>
-         "another profile on the brain",
-       %{ctx: ctx, room: room} do
-    script!([reply("Under default.")])
-    {:ok, %{profile_id: default, consent_id: granted}} = Opus.authority_for(ctx, :default, @model)
-
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-work"},
-      label: "work"
-    )
-
-    {:ok, profiles} = Arca.ConsentStorage.profiles(actor(ctx), @model)
-    assert profiles |> Enum.map(& &1.label) |> Enum.sort() == ["default", "work"]
-
-    {:ok, %{turn_id: turn}} = Aqua.Runner.send_message(ctx, room.id, "@aqua hello")
-    assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
-    assert {:ok, %{status: "completed", brain_profile_id: ^default}} = Tape.turn(ctx, turn)
-    assert answers(ctx, room, turn) == ["Under default."]
-
-    assert [%{authority: %{profile_id: ^default, consent_id: ^granted}}] =
-             chats(ctx, "aqua")
   end
 
   # Each way the member can fail to stand, said as the turn refuses it

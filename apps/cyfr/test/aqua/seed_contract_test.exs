@@ -454,7 +454,7 @@ defmodule Aqua.SeedContractTest do
   end
 
   defp granted do
-    caps() |> Sanctum.Consent.ShapeDerivation.expand_tools()
+    caps() |> Sanctum.Authority.Manifest.expand_tools()
   end
 
   # What a turn of the shipped soul reaches (`Aqua.Loop.Turn.authority/2`):

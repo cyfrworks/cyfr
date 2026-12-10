@@ -165,7 +165,7 @@ defmodule Aqua.LoopTest do
     ctx: ctx
   } do
     # The root a run of the brain stands on, built from its manifest.
-    {:ok, authority} = Opus.authority_for(ctx, nil, @model)
+    {:ok, authority} = Opus.authority_for(ctx, @model)
 
     # What `Aqua.Models.release/2` resolves, and so what the spec holds.
     versioned = @model <> ":2.0.0"
@@ -212,7 +212,7 @@ defmodule Aqua.LoopTest do
     {:ok, pinned} = Tape.turn(ctx, turn.id)
     {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
     {:ok, name_ref} = Prima.EntryRef.to_name_ref(spec.brain_ref)
-    {:ok, authority} = Opus.authority_for(ctx, nil, spec.brain_ref)
+    {:ok, authority} = Opus.authority_for(ctx, spec.brain_ref)
     {:ok, brain} = Prima.Authority.node_limits(authority, name_ref)
     assert Prima.Limits.timeout_ms(brain) == {:ok, 3 * 60_000}
   end
@@ -361,7 +361,6 @@ defmodule Aqua.LoopTest do
     "name" => "supplier-check",
     "cron_expression" => "* * * * *",
     "reference" => "r:local.http",
-    "profile_id" => "prof_x",
     "input" => %{"function" => "api#head", "args" => %{"url" => "https://x.invalid/"}},
     "missed_runs" => "catch_up",
     "catch_up_limit" => 3
@@ -394,8 +393,8 @@ defmodule Aqua.LoopTest do
   # The turns holding a slot of Aqua's own (`Aqua.Slots`).
   defp turn_slots, do: Prima.Slots.status(Aqua.Slots).root_active
 
-  # The person's consent binds a profile to a timer; a turn cannot give
-  # it, so its ask reaches the person as the form they press Create on.
+  # A reagent's schedule is the person's to make: a turn's ask reaches
+  # them as the form they press Create on.
   test "a turn's schedule of a reagent offers its sender the filled Schedules form, and makes none",
        %{ctx: ctx, thread: thread} do
     script!([calls([{"c1", "schedule", @schedule_ask}]), reply("ok")])
@@ -417,7 +416,6 @@ defmodule Aqua.LoopTest do
              "name" => "supplier-check",
              "cron_expression" => "* * * * *",
              "reference" => "r:local.http",
-             "profile_id" => "prof_x",
              "function" => "api#head",
              "args" => ~s({"url":"https://x.invalid/"}),
              "missed_runs" => "catch_up",
@@ -791,7 +789,7 @@ defmodule Aqua.LoopTest do
     assert_receive %ThreadEvent{kind: :tool_activity, data: %{entries: [_ | _]}}, 5_000
   end
 
-  # A turn's authority is its whole one (`Prima.Authority.turn/3`), whose
+  # A turn's authority is its whole one (`Prima.Authority.turn/4`), whose
   # budget caps the calls that run beside each other at ten: an eleventh
   # read waits for one of the ten to end, then runs.
   test "eleven reads beside each other all run at the turn's cap of ten, the eleventh once " <>
@@ -2361,8 +2359,8 @@ defmodule Aqua.LoopTest do
     assert Enum.sort(covered) == Enum.sort(Enum.map(gets, & &1.id))
   end
 
-  test "a rate limit is retried; a refused key is a line in the provider's words and asks " <>
-         "for no grant, while a key not bound is said as the brain's",
+  test "a rate limit is retried; a refused key is a line in the provider's words, while a " <>
+         "key not bound is said as the brain's",
        %{
          ctx: ctx,
          thread: thread
@@ -2401,9 +2399,8 @@ defmodule Aqua.LoopTest do
                do: row
              )
 
-    # The turn's end is announced after anything it asked for.
     assert_receive %ThreadEvent{kind: :turn_finished}, 5_000
-    refute Enum.any?(thread_events(drain()), &match?({:consent_required, _}, &1))
+    _ = drain()
 
     # A key the brain declines for want of is the brain's own state: a
     # line pointing at the Aqua page, where its row takes the key.
@@ -2607,7 +2604,7 @@ defmodule Aqua.LoopTest do
     stop_supervised!(ScriptedWorker)
 
     # A brain whose provider refused its key while describing the model
-    # says so in the thread, and asks for no grant.
+    # says so in the thread.
     start_supervised!(
       {ScriptedWorker,
        ref: @model,
@@ -2627,9 +2624,7 @@ defmodule Aqua.LoopTest do
                do: row
              )
 
-    # The turn's end is announced after anything it asked for.
     assert_receive %ThreadEvent{kind: :turn_finished}, 5_000
-    refute Enum.any?(thread_events(drain()), &match?({:consent_required, _}, &1))
   end
 
   test "a turn offers the provider's search only when the soul's list names it, and its " <>
@@ -2995,8 +2990,8 @@ defmodule Aqua.LoopTest do
     assert read_threads(ctx, turn) == Enum.sort([@app_read, @turn_read])
   end
 
-  # A reagent of the person's own with no exit at all, granted, which the
-  # soul runs at once.
+  # A reagent of the person's own with no exit at all, which the soul runs
+  # at once.
   defp quiet_app!(ctx) do
     # A root runs only in a filled athanor (`Sanctum.Provisioning.ready/1`),
     # and a launch decided to run starts at once.

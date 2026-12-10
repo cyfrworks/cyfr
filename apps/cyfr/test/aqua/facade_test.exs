@@ -14,7 +14,6 @@ defmodule Aqua.FacadeTest do
 
   @roster [
     action_title: 2,
-    again_text: 2,
     agent_crew_type: 0,
     agent_file_path: 1,
     agent_soul_type: 0,
@@ -56,7 +55,6 @@ defmodule Aqua.FacadeTest do
     scroll_view: 3,
     skill: 2,
     skill_bound: 0,
-    stale_consent_refs: 1,
     steps: 2,
     steps: 3,
     stream_abandoned: 2,
