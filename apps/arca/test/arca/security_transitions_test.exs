@@ -517,9 +517,45 @@ defmodule Arca.SecurityTransitionsTest do
     thread
   end
 
-  defp shared_thread(id) do
-    {:ok, thread} = Arca.SharedThreads.get(server(), id)
-    thread
+  defp thread(id), do: Arca.Repo.get(Arca.Schemas.Thread, id)
+
+  # An athanor's own daily or workspace thread, as its store writes one.
+  defp own_thread!(athanor_id, "daily") do
+    {:ok, thread} = Arca.Test.Days.thread(Arca.Test.Actor.in_athanor(athanor_id))
+    thread.id
+  end
+
+  defp own_thread!(athanor_id, "workspace") do
+    %Arca.Schemas.Thread{}
+    |> Arca.Schemas.Thread.changeset(%{
+      id: Prima.UUID7.generate_id("thread"),
+      athanor_id: athanor_id,
+      kind: "workspace",
+      workspace_state: "open",
+      title: "W#{uniq()}",
+      created_by: "system"
+    })
+    |> Arca.Repo.insert!()
+    |> Map.fetch!(:id)
+  end
+
+  # A seat of `user_id` in an athanor's own thread, written directly: the
+  # store seats no one there (`Arca.SharedThreadMembers.seat/5`), so only
+  # a statement that holds `athanor_id IS NULL` keeps such a thread out.
+  defp stray_seat!(thread_id, user_id) do
+    {1, _} =
+      Arca.Repo.insert_all(Arca.Schemas.SharedThreadMember, [
+        %{
+          id: Prima.UUID7.generate_id("stm"),
+          thread_id: thread_id,
+          user_id: user_id,
+          status: "active",
+          added_by: user_id,
+          created_at: DateTime.utc_now()
+        }
+      ])
+
+    :ok
   end
 
   # The person's seats and their identifier's invitations, in any shared
@@ -529,6 +565,13 @@ defmodule Arca.SecurityTransitionsTest do
       from(m in Arca.Schemas.SharedThreadMember,
         where: m.user_id == ^user_id or m.person_identifier == ^identifier
       )
+    )
+  end
+
+  # Every seat and invitation in the threads `ids`, in id order.
+  defp members(ids) do
+    Arca.Repo.all(
+      from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id in ^ids, order_by: m.id)
     )
   end
 
@@ -596,7 +639,10 @@ defmodule Arca.SecurityTransitionsTest do
       kept = shared_thread!(peer.id, [user.id])
       {:ok, pair} = Arca.SharedThreads.pair(server(), user.id, peer.id)
       ended = shared_thread!(user.id, [peer.id])
-      {:ok, _} = Arca.SharedThreads.archive(server(), ended.id, ended.created_by)
+
+      {:ok, %{archived_at: %DateTime{} = closed_at}} =
+        Arca.SharedThreads.archive(server(), ended.id, ended.created_by)
+
       invited = shared_thread!(host.id)
       {:ok, _} = Arca.SharedThreadMembers.invite(server(), invited.id, identifier, host.id)
 
@@ -606,24 +652,21 @@ defmodule Arca.SecurityTransitionsTest do
       assert change.left_shared_thread_ids ==
                Enum.sort([pair.id, alone.id, kept.id, ended.id])
 
-      # The pair they sat in and the thread they leave empty end, one
-      # generation up; one a peer still sits in stands, and one archived
-      # already keeps its generation.
+      # The pair they sat in and the thread they leave empty close; one a
+      # peer still sits in stays open, and one closed already keeps the
+      # time it closed at.
       assert change.archived_shared_thread_ids == Enum.sort([pair.id, alone.id])
 
-      for thread <- [pair, alone],
-          do: assert(%{status: "archived", security_generation: 2} = shared_thread(thread.id))
+      for closed <- [pair, alone], do: assert(%{archived_at: %DateTime{}} = thread(closed.id))
 
-      assert %{status: "active", security_generation: 1} = shared_thread(kept.id)
-      assert %{status: "archived", security_generation: 2} = shared_thread(ended.id)
-      assert %{status: "active", security_generation: 1} = shared_thread(invited.id)
+      assert %{archived_at: nil} = thread(kept.id)
+      assert %{archived_at: ^closed_at} = thread(ended.id)
+      assert %{archived_at: nil} = thread(invited.id)
 
       assert shared_rows(user.id, identifier) == []
 
-      assert {:ok, %{user_id: peer_id}} =
-               Arca.SharedThreadMembers.find(server(), kept.id, peer.id)
-
-      assert peer_id == peer.id
+      assert {:ok, %{id: kept_id}} = Arca.SharedThreads.get(server(), kept.id, peer.id)
+      assert kept_id == kept.id
       assert {:ok, [%{user_id: host_id}]} = Arca.SharedThreadMembers.list(server(), invited.id)
       assert host_id == host.id
 
@@ -632,6 +675,75 @@ defmodule Arca.SecurityTransitionsTest do
                SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
 
       assert again.left_shared_thread_ids == [] and again.archived_shared_thread_ids == []
+    end
+
+    test "takes every seat and closes their pair, and every athanor's own thread stays as it was" do
+      {user, own} = owner!()
+      {peer, peer_own} = owner!()
+      shared = shared_thread!(user.id, [peer.id])
+      {:ok, pair} = Arca.SharedThreads.pair(server(), user.id, peer.id)
+
+      [daily | _] =
+        owns = [
+          own_thread!(own.id, "daily"),
+          own_thread!(own.id, "workspace"),
+          own_thread!(peer_own.id, "daily")
+        ]
+
+      :ok = stray_seat!(daily, user.id)
+      ids = [shared.id, pair.id | owns]
+      owns_before = Enum.map(owns, &thread/1)
+      shared_before = thread(shared.id)
+      pair_before = thread(pair.id)
+      members_before = members(ids)
+      assert Enum.count(members_before, &(&1.user_id == user.id)) == 3
+
+      assert {:ok, change} =
+               SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
+
+      assert change.left_shared_thread_ids == Enum.sort([shared.id, pair.id])
+      assert change.archived_shared_thread_ids == [pair.id]
+
+      # Their seats go, the stray one in their own thread included; the
+      # peer's stay as they were.
+      assert members(ids) == Enum.reject(members_before, &(&1.user_id == user.id))
+
+      # The pair closes and nothing else of it moves; the thread the peer
+      # still sits in, and every own thread, theirs and the peer's, stay
+      # the rows they were.
+      pair_after = thread(pair.id)
+      assert %DateTime{} = pair_after.archived_at
+      assert %{pair_after | archived_at: nil} == pair_before
+      assert thread(shared.id) == shared_before
+      assert Enum.map(owns, &thread/1) == owns_before
+    end
+
+    test "an identifier holding only an invitation loses it, and no thread or other row moves" do
+      user = person!()
+      identifier = enrolled!(user.id)
+      host = person!()
+      guest = person!()
+      invited = shared_thread!(host.id, [guest.id])
+      {:ok, pair} = Arca.SharedThreads.pair(server(), host.id, guest.id)
+
+      {:ok, invitation} =
+        Arca.SharedThreadMembers.invite(server(), invited.id, identifier, host.id)
+
+      other = "per_" <> Prima.Digest.sha256_hex("st-other-#{uniq()}")
+      {:ok, _} = Arca.SharedThreadMembers.invite(server(), invited.id, other, host.id)
+
+      ids = [invited.id, pair.id]
+      threads_before = Enum.map(ids, &thread/1)
+      assert [%{kind: "shared"}, %{kind: "pair"}] = threads_before
+      members_before = members(ids)
+      assert length(members_before) == 6
+
+      assert {:ok, change} =
+               SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
+
+      assert change.left_shared_thread_ids == [] and change.archived_shared_thread_ids == []
+      assert Enum.map(ids, &thread/1) == threads_before
+      assert members(ids) == Enum.reject(members_before, &(&1.id == invitation.id))
     end
 
     test "ends their offers both ways" do

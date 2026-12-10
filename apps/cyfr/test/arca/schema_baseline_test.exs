@@ -79,14 +79,14 @@ defmodule Arca.SchemaBaselineTest do
     end
   end
 
-  test "the tables carrying athanor_id are Arca.TenantTables's roster, NOT NULL but two",
+  test "the tables carrying athanor_id are Arca.TenantTables's roster, NOT NULL but four",
        %{declared: declared} do
     scoped = for {table, %{"athanor_id" => column}} <- declared, into: %{}, do: {table, column}
 
     assert Enum.sort(Map.keys(scoped)) == Enum.sort(Arca.TenantTables.roster())
 
     nullable = for {table, %{not_null?: false}} <- scoped, do: table
-    assert Enum.sort(nullable) == ["decision_logs", "sessions"]
+    assert Enum.sort(nullable) == ["decision_logs", "messages", "sessions", "threads"]
 
     for table <- Map.keys(scoped) do
       athanor = Enum.find(columns(table), &(&1.name == "athanor_id"))

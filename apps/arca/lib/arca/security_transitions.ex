@@ -10,7 +10,7 @@ defmodule Arca.SecurityTransitions do
   A transition changes a standing and retires what that standing issued:
   a denial marks the person denied, archives their own athanor, removes their seats in
   shared threads
-  and the invitations their identifier holds there, archives every pair
+  and the invitations their identifier holds there, closes every pair
   they sit in and every shared thread they leave empty, deletes their sessions and revokes the
   keys they created and the keys of their athanor, the frame
   credentials (`Arca.FrameCredentials`), paired clients
@@ -78,6 +78,13 @@ defmodule Arca.SecurityTransitions do
   The write lock every transaction takes at entry
   (`Arca.Repo.locking_transaction/2`) runs them one at a time; the order
   is the order the code takes the rows in.
+
+  A denial's cleanup of shared threads reads no caller's seat, within its
+  bound: it locks the person's threads by their own seats, deletes those
+  seats and every invitation their identifier holds, reads the threads it
+  locked alone for any seat left, closes those left empty and every pair
+  among them, and checks the person holds no seat or invitation after.
+  Every statement of it over `threads` holds `athanor_id IS NULL`.
 
   A denial touches one athanor, the person's own: the one whose
   `owner_user_id` names them, of which there is at most one (a unique
@@ -160,9 +167,9 @@ defmodule Arca.SecurityTransitions do
     ServerMeta,
     Session,
     Share,
-    SharedThread,
     SharedThreadMember,
     StorageWriteIntent,
+    Thread,
     Turn,
     TurnStep,
     User,
@@ -365,27 +372,27 @@ defmodule Arca.SecurityTransitions do
   # The shared threads the person sits in, locked in id order after the
   # athanors, as the standing order takes them. A
   # new seat of theirs waits for the person's lock the denial took first.
-  # arca:unscoped-ok a shared thread is no athanor's; a person's are locked by their seats.
+  # arca:unscoped-ok a denial's cleanup: a person's shared threads, locked by their own seats.
   defp lock_shared_threads(user_id) do
-    from(t in SharedThread,
+    from(t in Thread,
       where:
-        t.id in subquery(
-          from(m in SharedThreadMember,
-            where: m.user_id == ^user_id and m.status == "active",
-            select: m.thread_id
-          )
-        ),
+        is_nil(t.athanor_id) and
+          t.id in subquery(
+            from(m in SharedThreadMember,
+              where: m.user_id == ^user_id and m.status == "active",
+              select: m.thread_id
+            )
+          ),
       order_by: [asc: t.id]
     )
     |> Arca.Repo.all()
   end
 
   # The person's seats in the shared threads `threads` holds, and the
-  # invitations their identifier holds in any, removed; then every active
-  # pair among them and every thread with no one left seated archived,
-  # one more `security_generation` each. Answers the threads they left and
-  # the ones it archived, each sorted.
-  # arca:unscoped-ok a shared thread is no athanor's; a person's seats there are theirs.
+  # invitations their identifier holds in any, removed; then every open
+  # pair among them and every thread with no one left seated closed.
+  # Answers the threads they left and the ones it closed, each sorted.
+  # arca:unscoped-ok a denial's cleanup: bounded by the threads it locked and the identifier.
   defp leave_shared_threads(user_id, identifier, threads, now) do
     Arca.Repo.delete_all(
       from(m in SharedThreadMember, where: m.user_id == ^user_id and m.status == "active")
@@ -411,18 +418,17 @@ defmodule Arca.SecurityTransitions do
       |> MapSet.new()
 
     ending =
-      for %SharedThread{status: "active"} = thread <- threads,
+      for %Thread{archived_at: nil} = thread <- threads,
           thread.kind == "pair" or not MapSet.member?(occupied, thread.id),
           do: thread.id
 
     {_count, ended} =
       Arca.Repo.update_all(
-        from(t in SharedThread,
-          where: t.id in ^ending and t.status == "active",
+        from(t in Thread,
+          where: t.id in ^ending and is_nil(t.athanor_id) and is_nil(t.archived_at),
           select: t.id
         ),
-        set: [status: "archived", archived_at: now],
-        inc: [security_generation: 1]
+        set: [archived_at: now]
       )
 
     {Enum.sort(ids), Enum.sort(ended || [])}

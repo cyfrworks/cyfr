@@ -63,7 +63,10 @@ defmodule Arca.DirectoryHeads do
 
   `sweep/3` removes a head whose identifier no person's identity row and
   no pending invitation names, once it was last verified longer ago than
-  the caller's bound. A head a person holds stays whatever its age.
+  the caller's bound. A head a person holds stays whatever its age. It
+  reads the pending invitations of every shared thread with no caller's
+  seat, an exception to the seat rule (`Arca.SharedThreads`) bounded to
+  their identifiers alone, which it answers no one.
 
   ## Who writes
 
@@ -327,7 +330,10 @@ defmodule Arca.DirectoryHeads do
   # ---- internals -------------------------------------------------------------
 
   # The heads to go are chosen by a subquery, and the delete names the age
-  # again on the row it reaches.
+  # again on the row it reaches. The pending invitations are read for
+  # their identifiers alone, in every thread, with no caller's seat: the
+  # platform's own sweep keeps a head any of them names, and answers no
+  # one what a thread holds.
   # arca:unscoped-ok the platform's housekeeping keeps a head any shared thread's pending invitation names, whichever thread it is.
   defp unheld_swept(older_than_ms, limit) do
     before = DateTime.add(Arca.ServerMetaStorage.now!(), -older_than_ms, :millisecond)

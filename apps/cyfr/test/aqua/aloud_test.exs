@@ -58,9 +58,12 @@ defmodule Aqua.AloudTest do
     Enum.map(messages, & &1.content)
   end
 
-  # The stored payload of a message the thread holds.
-  defp payload(thread, message_id) do
-    {:ok, row} = Arca.SharedMessages.get(Prima.Actor.system(Instances.a()), thread.id, message_id)
+  # The stored payload of a message the thread holds, read through the
+  # seat of `user_id`.
+  defp payload(user_id, thread, message_id) do
+    {:ok, row} =
+      Arca.SharedMessages.get(Prima.Actor.system(Instances.a()), thread.id, user_id, message_id)
+
     row.payload
   end
 
@@ -103,7 +106,7 @@ defmodule Aqua.AloudTest do
     m = said(ctx, private, "here it is")
     {:ok, [posted]} = Aloud.post(ctx, private.id, [m.id], trip.id)
 
-    assert payload(trip, posted.id) == %{
+    assert payload(ctx.user_id, trip, posted.id) == %{
              "aloud_from" => %{"thread_id" => private.id, "message_id" => m.id}
            }
   end
@@ -167,7 +170,7 @@ defmodule Aqua.AloudTest do
     assert copy.author == ctx.user_id
     assert copy.content == "Try BA117."
 
-    assert payload(trip, copy.id) == %{
+    assert payload(ctx.user_id, trip, copy.id) == %{
              "aloud_from" => %{"thread_id" => private.id, "message_id" => answer.id},
              "shared_agent" => true
            }
@@ -264,6 +267,21 @@ defmodule Aqua.AloudTest do
 
     assert {:error, {:shared_thread, :archived}} = Aloud.post(ctx, private.id, [m.id], trip.id)
     assert contents(ctx.user_id, trip) == []
+  end
+
+  test "a line longer than a shared thread's line is refused whole", %{
+    ctx: ctx,
+    bob: bob,
+    private: private,
+    trip: trip
+  } do
+    long = said(ctx, private, String.duplicate("a", 32 * 1024 + 1))
+
+    assert {:error, {:invalid_argument, "A message is at most 32 KiB"}} =
+             Aloud.post(ctx, private.id, [long.id], trip.id)
+
+    assert contents(ctx.user_id, trip) == []
+    assert contents(bob.user.id, trip) == []
   end
 
   test "attachments are copied as bytes into the shared thread's own root", %{

@@ -97,6 +97,35 @@ defmodule Arca.SharesTest do
       assert thread_id == traders.id
     end
 
+    test "an athanor's own thread is no thread audience: refused as a missing one, writing nothing",
+         %{terry: terry, entry: entry} do
+      {:ok, own} = Arca.Test.Days.thread(terry.actor)
+
+      # A seat of the creator in it, written directly since the store seats
+      # no one in an athanor's own thread: only the share's read of its
+      # thread, which holds `athanor_id IS NULL`, refuses it.
+      {1, _} =
+        Arca.Repo.insert_all(Arca.Schemas.SharedThreadMember, [
+          %{
+            id: Prima.UUID7.generate_id("stm"),
+            thread_id: own.id,
+            user_id: terry.user.id,
+            status: "active",
+            added_by: terry.user.id,
+            created_at: DateTime.utc_now()
+          }
+        ])
+
+      assert {:error, :not_member} =
+               Arca.Test.Shares.create(terry.actor, %{
+                 entry_id: entry.id,
+                 audience: "thread",
+                 thread_id: own.id
+               })
+
+      assert {:ok, []} = Shares.list(terry.actor)
+    end
+
     test "every refusal writes nothing", %{terry: terry, entry: entry} do
       stranger = owner!()
       elsewhere = owner!()
@@ -605,7 +634,7 @@ defmodule Arca.SharesConcurrencyTest do
         from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id)
       )
 
-      Arca.Repo.delete_all(from(t in Arca.Schemas.SharedThread, where: t.id == ^thread.id))
+      Arca.Repo.delete_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread.id))
     end
 
     for %{athanor: athanor, user: user} <- made do
@@ -702,7 +731,7 @@ defmodule Arca.SharesConcurrencyTest do
         })
       end)
 
-    assert {:ok, {:ok, %{status: "archived"}}} = release(held)
+    assert {:ok, {:ok, %{archived_at: %DateTime{}}}} = release(held)
     assert Task.await(move, 15_000) == {:error, :not_member}
 
     assert {:ok, %{audience: "everyone", thread_id: nil}} =

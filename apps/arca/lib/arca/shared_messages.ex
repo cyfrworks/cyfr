@@ -3,26 +3,38 @@
 
 defmodule Arca.SharedMessages do
   @moduledoc """
-  The messages of a shared thread (`Arca.Schemas.SharedMessage`): what
-  its people say, in `seq` order, dense from 1. Each carries its author,
-  its text and a payload map, stored as JSON: the attachments' refs and
-  the provenance of a line said aloud. Who may post and read is
-  `Sanctum.SharedThreads`'.
+  The lines of a shared thread: its `text` rows of `messages`
+  (`Arca.Schemas.Message`), which carry no `athanor_id` as their thread
+  does not, sent by `person`, in `seq` order, dense from 1 over every row
+  of the thread. Each carries its author, a person's user id, its text and
+  a payload map, stored as JSON: the attachments' refs and the provenance
+  of a line said aloud. Who may post and read is `Sanctum.SharedThreads`'.
 
   ## The first argument
 
   Every function matches `scope: :platform` and refuses any other actor
   with `{:error, :cross_tenant}`: a shared thread is no athanor's.
 
+  ## Reading
+
+  Every read names its reader and reads through their active seat in the
+  same statement, so a removal that committed first shows them nothing,
+  and one that commits later shows them nothing written after it: a list
+  answers `{:ok, []}` and one message `:not_found`, as for a thread they
+  never sat in or an athanor's own thread.
+
   ## Appending
 
-  `append/3` runs under this server's slot (`Arca.Repo.owned/3`;
-  `:not_owner` once another opening holds it), locks the thread's row
-  first, as every write to a thread's people does
-  (`Arca.SharedThreadMembers`), and then reads the thread active and its
-  author seated (`:not_member` otherwise), so a removal or an archive that
-  committed first refuses the message, and one that starts later waits
-  for it. It takes the next `seq` after the thread's last; the baseline's
+  `insert!/3` is the one insert of a shared thread's rows: it runs inside
+  its caller's transaction under the thread's lock, and refuses unless
+  the locked thread is a shared thread or a pair, which no athanor holds,
+  writing nothing. `append/3` runs under this server's slot
+  (`Arca.Repo.owned/3`; `:not_owner` once another opening holds it),
+  locks the thread's row first, as every write to a thread's people does
+  (`Arca.SharedThreadMembers`), and then reads the thread open and its
+  author seated (`:not_member` otherwise), so a removal or a close that
+  committed first refuses the line, and one that starts later waits for
+  it. It takes the next `seq` after the thread's last; the baseline's
   unique `(thread_id, seq)` index backs the lock, so an insert that finds
   its `seq` taken reads the last again and takes the one after.
 
@@ -34,19 +46,19 @@ defmodule Arca.SharedMessages do
 
   import Ecto.Query
 
-  alias Arca.Schemas.{SharedMessage, SharedThread, SharedThreadMember}
+  alias Arca.Schemas.{Message, SharedThreadMember, Thread}
 
-  @typedoc "A message, as a plain map with its payload decoded."
+  @typedoc "A line, as a plain map with its payload decoded."
   @type row :: map()
 
   @max_page 500
 
-  @doc "The ceiling on one page of messages, which is also its default."
+  @doc "The ceiling on one page of lines, which is also its default."
   @spec max_page() :: pos_integer()
   def max_page, do: @max_page
 
   @doc """
-  Append a message to the thread: `attrs` names its `:author`, a person,
+  Append a line to the thread: `attrs` names its `:author`, a person,
   and optionally its `:id` (a `shm_` id the caller drew, under which its
   attachments are already stored; drawn here otherwise), its `:content`
   (default `""`) and `:payload`, a map.
@@ -61,8 +73,8 @@ defmodule Arca.SharedMessages do
       Arca.Repo.owned(actor.instance, "Arca.SharedMessages.append", fn ->
         case Arca.SharedThreads.lock!(thread_id) do
           nil -> {:error, :not_found}
-          %SharedThread{status: "archived"} -> {:error, :archived}
-          %SharedThread{} -> seated_write(thread_id, fields)
+          %Thread{archived_at: %DateTime{}} -> {:error, :archived}
+          %Thread{} -> seated_write(thread_id, fields)
         end
       end)
       |> decoded()
@@ -74,18 +86,46 @@ defmodule Arca.SharedMessages do
   # The author is seated in the thread, read under its lock.
   defp seated_write(thread_id, fields) do
     if Arca.SharedThreadMembers.seated?(thread_id, fields.author),
-      do: write(thread_id, fields, Arca.ServerMetaStorage.now!()),
+      do: insert!(thread_id, line(fields), Arca.ServerMetaStorage.now!()),
       else: {:error, :not_member}
   end
 
-  # arca:unscoped-ok a shared thread is no athanor's; its message is written by its id.
+  # A line: a person's `text` row.
+  defp line(fields), do: Map.merge(fields, %{kind: "text", sent_by: "person"})
+
+  @doc false
+  # The one insert of a shared thread's rows, inside the caller's
+  # transaction, which holds the thread's lock and read whatever seat
+  # admits the row: `fields` are the row's own columns, `:id` among them
+  # or drawn here. Refused `:not_found`, writing nothing, unless the
+  # locked thread is a shared thread or a pair, which no athanor holds; an
+  # athanor's own thread is `Arca.ThreadStorage`'s. The row takes the
+  # thread's next `seq` and moves its `last_message_at`; a closed thread
+  # takes none (`:archived`).
+  @spec insert!(String.t(), map(), DateTime.t()) ::
+          {:ok, Message.t()} | {:error, :not_found | :archived}
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def insert!(thread_id, fields, %DateTime{} = now)
+      when is_binary(thread_id) and is_map(fields) do
+    Arca.Repo.Errors.bound!()
+
+    case Arca.SharedThreads.lock!(thread_id) do
+      %Thread{kind: kind, athanor_id: nil} when kind in ["shared", "pair"] ->
+        write(thread_id, fields, now)
+
+      _own_or_missing ->
+        {:error, :not_found}
+    end
+  end
+
+  # arca:unscoped-ok a shared thread is no athanor's; its row is written by its id.
   defp write(thread_id, fields, now) do
     {id, fields} = Map.pop(fields, :id)
     id = id || Prima.UUID7.generate_id("shm")
-    last = from(m in SharedMessage, where: m.thread_id == ^thread_id, select: max(m.seq))
-    row = Map.merge(fields, %{id: id, thread_id: thread_id, inserted_at: now})
+    last = from(m in Message, where: m.thread_id == ^thread_id, select: max(m.seq))
+    row = Map.merge(fields, %{id: id, thread_id: thread_id, athanor_id: nil, inserted_at: now})
 
-    case Arca.Repo.insert_all(SharedMessage, [Map.put(row, :seq, (Arca.Repo.one(last) || 0) + 1)],
+    case Arca.Repo.insert_all(Message, [Map.put(row, :seq, (Arca.Repo.one(last) || 0) + 1)],
            on_conflict: :nothing,
            conflict_target: [:thread_id, :seq]
          ) do
@@ -97,22 +137,27 @@ defmodule Arca.SharedMessages do
   # arca:unscoped-ok a shared thread is no athanor's; it is touched by its id.
   defp touch(thread_id, id, now) do
     case Arca.Repo.update_all(
-           from(t in SharedThread, where: t.id == ^thread_id and t.status == "active"),
+           from(t in Thread,
+             where: t.id == ^thread_id and is_nil(t.athanor_id) and is_nil(t.archived_at)
+           ),
            set: [last_message_at: now]
          ) do
-      {1, _} -> {:ok, Arca.Repo.get!(SharedMessage, id)}
+      {1, _} -> {:ok, Arca.Repo.get!(Message, id)}
       {0, _} -> {:error, :archived}
     end
   end
 
-  @doc "The message `message_id` of the thread `thread_id`, its payload decoded."
-  @spec get(Prima.Actor.t(), String.t(), String.t()) ::
+  @doc """
+  The line `message_id` of the thread `thread_id`, for `user_id`, through
+  their active seat in it, its payload decoded.
+  """
+  @spec get(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok a shared thread is no athanor's; a message is read by its thread and id.
-  def get(%Prima.Actor{scope: :platform} = actor, thread_id, message_id)
-      when is_binary(thread_id) and is_binary(message_id) do
+  # arca:unscoped-ok a shared thread is no athanor's; a line is read through the reader's own seat.
+  def get(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, message_id)
+      when is_binary(thread_id) and is_binary(user_id) and is_binary(message_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.get", fn ->
-      case Arca.Repo.get_by(SharedMessage, id: message_id, thread_id: thread_id) do
+      case Arca.Repo.one(where(lines(thread_id, user_id), [s], s.id == ^message_id)) do
         nil -> {:error, :not_found}
         message -> {:ok, message}
       end
@@ -120,19 +165,20 @@ defmodule Arca.SharedMessages do
     |> decoded()
   end
 
-  def get(%Prima.Actor{}, _thread_id, _message_id), do: {:error, :cross_tenant}
+  def get(%Prima.Actor{}, _thread_id, _user_id, _message_id), do: {:error, :cross_tenant}
 
   @doc """
-  The thread's messages, oldest first: those after `after_seq:` (default
-  0), at most `limit:` of them (default and ceiling `max_page/0`).
+  The thread's lines, oldest first, for `user_id`, through their active
+  seat in it: those after `after_seq:` (default 0), at most `limit:` of
+  them (default and ceiling `max_page/0`).
   """
-  @spec list(Prima.Actor.t(), String.t(), keyword()) ::
+  @spec list(Prima.Actor.t(), String.t(), String.t(), keyword()) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
-  def list(actor, thread_id, opts \\ [])
+  def list(actor, thread_id, user_id, opts \\ [])
 
-  # arca:unscoped-ok a shared thread is no athanor's; its messages are read by its id.
-  def list(%Prima.Actor{scope: :platform} = actor, thread_id, opts)
-      when is_binary(thread_id) and is_list(opts) do
+  # arca:unscoped-ok a shared thread is no athanor's; its lines are read through the reader's own seat.
+  def list(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, opts)
+      when is_binary(thread_id) and is_binary(user_id) and is_list(opts) do
     opts = Keyword.validate!(opts, after_seq: 0, limit: @max_page)
     after_seq = Keyword.fetch!(opts, :after_seq)
     limit = opts |> Keyword.fetch!(:limit) |> min(@max_page)
@@ -140,9 +186,9 @@ defmodule Arca.SharedMessages do
     Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.list", fn ->
       {:ok,
        Arca.Repo.all(
-         from(m in SharedMessage,
-           where: m.thread_id == ^thread_id and m.seq > ^after_seq,
-           order_by: [asc: m.seq],
+         from(s in lines(thread_id, user_id),
+           where: s.seq > ^after_seq,
+           order_by: [asc: s.seq],
            limit: ^limit
          )
        )}
@@ -150,49 +196,54 @@ defmodule Arca.SharedMessages do
     |> decoded()
   end
 
-  def list(%Prima.Actor{}, _thread_id, _opts), do: {:error, :cross_tenant}
+  def list(%Prima.Actor{}, _thread_id, _user_id, _opts), do: {:error, :cross_tenant}
 
   @doc """
-  The thread's newest `count` messages, oldest first: its tail, however
-  long the thread, at most `max_page/0`.
+  The thread's newest `count` lines, oldest first, for `user_id`, through
+  their active seat in it: its tail, however long the thread, at most
+  `max_page/0`.
   """
-  @spec latest(Prima.Actor.t(), String.t(), pos_integer()) ::
+  @spec latest(Prima.Actor.t(), String.t(), String.t(), pos_integer()) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok a shared thread is no athanor's; its newest messages are read by its id.
-  def latest(%Prima.Actor{scope: :platform} = actor, thread_id, count)
-      when is_binary(thread_id) and is_integer(count) and count > 0 do
+  # arca:unscoped-ok a shared thread is no athanor's; its newest lines are read through the reader's own seat.
+  def latest(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, count)
+      when is_binary(thread_id) and is_binary(user_id) and is_integer(count) and count > 0 do
     count = min(count, @max_page)
 
     Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.latest", fn ->
       {:ok,
-       from(m in SharedMessage,
-         where: m.thread_id == ^thread_id,
-         order_by: [desc: m.seq],
-         limit: ^count
-       )
+       from(s in lines(thread_id, user_id), order_by: [desc: s.seq], limit: ^count)
        |> Arca.Repo.all()
        |> Enum.reverse()}
     end)
     |> decoded()
   end
 
-  def latest(%Prima.Actor{}, _thread_id, _count), do: {:error, :cross_tenant}
+  def latest(%Prima.Actor{}, _thread_id, _user_id, _count), do: {:error, :cross_tenant}
+
+  # The thread's lines, joined to `user_id`'s active seat in it.
+  defp lines(thread_id, user_id) do
+    from(s in Message,
+      join: m in SharedThreadMember,
+      on: m.thread_id == s.thread_id and m.user_id == ^user_id and m.status == "active",
+      where: s.thread_id == ^thread_id and s.kind == "text"
+    )
+  end
 
   @doc """
   What `user_id` reads of the thread from their seat in it, in one
-  statement: the thread's status, their read mark, how many of the
-  thread's messages someone else wrote past that mark, and the thread's
-  newest `count` messages, oldest first, at most `max_page/0`. Being one
-  statement, it reads one snapshot on either database, so the mark, the
-  count and the messages agree whatever is written meanwhile. The newest
-  messages are those past the thread's last `seq` less `count`, since
-  `seq` is dense. `{:error, :not_found}` when the person holds no active
-  seat in the thread.
+  statement: when it was closed (`archived_at`, nil while open), their
+  read mark, how many of the thread's lines someone else wrote past that
+  mark, and the thread's newest `count` lines, oldest first, at most
+  `max_page/0`. Being one statement, it reads one snapshot on either
+  database, so the mark, the count and the lines agree whatever is
+  written meanwhile. `{:error, :not_found}` when the person holds no
+  active seat in the thread.
   """
   @spec read_tail(Prima.Actor.t(), String.t(), String.t(), pos_integer()) ::
           {:ok,
            %{
-             status: String.t(),
+             archived_at: DateTime.t() | nil,
              read_seq: non_neg_integer(),
              unread: non_neg_integer(),
              messages: [row()]
@@ -205,24 +256,24 @@ defmodule Arca.SharedMessages do
 
     Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.read_tail", fn ->
       from(m in SharedThreadMember,
-        join: t in SharedThread,
+        join: t in Thread,
         on: t.id == m.thread_id,
-        left_join: s in SharedMessage,
+        left_join: s in Message,
         on:
-          s.thread_id == m.thread_id and
-            s.seq >
-              fragment(
-                "(SELECT coalesce(max(x.seq), 0) FROM shared_messages AS x WHERE x.thread_id = ?) - ?",
-                m.thread_id,
-                ^count
-              ),
+          s.thread_id == m.thread_id and s.kind == "text" and
+            fragment(
+              "? IN (SELECT x.seq FROM messages AS x WHERE x.thread_id = ? AND x.kind = 'text' ORDER BY x.seq DESC LIMIT ?)",
+              s.seq,
+              m.thread_id,
+              ^count
+            ),
         where: m.thread_id == ^thread_id and m.user_id == ^user_id and m.status == "active",
         order_by: [asc: s.seq],
         select: {
-          t.status,
+          t.archived_at,
           m.read_seq,
           fragment(
-            "(SELECT count(*) FROM shared_messages AS u WHERE u.thread_id = ? AND u.seq > ? AND u.author <> ?)",
+            "(SELECT count(*) FROM messages AS u WHERE u.thread_id = ? AND u.kind = 'text' AND u.seq > ? AND u.author <> ?)",
             m.thread_id,
             m.read_seq,
             m.user_id
@@ -235,13 +286,13 @@ defmodule Arca.SharedMessages do
         [] ->
           {:error, :not_found}
 
-        [{status, read_seq, unread, _} | _] = rows ->
+        [{archived_at, read_seq, unread, _} | _] = rows ->
           {:ok,
            %{
-             status: status,
+             archived_at: archived_at,
              read_seq: read_seq,
              unread: unread,
-             messages: for({_, _, _, %SharedMessage{} = row} <- rows, do: decode(row))
+             messages: for({_, _, _, %Message{} = row} <- rows, do: decode(row))
            }}
       end
     end)
@@ -284,7 +335,7 @@ defmodule Arca.SharedMessages do
   defp decoded({:ok, %{} = row}), do: {:ok, decode(row)}
   defp decoded(error), do: error
 
-  defp decode(%SharedMessage{} = row), do: row |> Arca.Data.project() |> decode()
+  defp decode(%Message{} = row), do: row |> Arca.Data.project() |> decode()
 
   defp decode(%{payload: json} = row) do
     case Prima.Json.decode_stored(json, %{}) do

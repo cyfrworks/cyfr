@@ -68,7 +68,7 @@ defmodule Sanctum.SharesRaceTest do
     {threads, owners} = Enum.split_with(made, &Map.has_key?(&1, :thread))
 
     for %{thread: thread} <- threads,
-        do: Arca.Repo.delete_all(from(t in Arca.Schemas.SharedThread, where: t.id == ^thread.id))
+        do: Arca.Repo.delete_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread.id))
 
     for %{athanor: athanor, user: user} <- owners do
       {:ok, _} =

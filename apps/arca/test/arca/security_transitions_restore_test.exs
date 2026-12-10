@@ -662,7 +662,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       own_generation = get(Schemas.Athanor, fixture.own.id).security_generation
       revoked_at = get(Schemas.Invitation, fixture.revoked_invitation).revoked_at
       threads = [fixture.shared_thread.id, fixture.pair.id]
-      threads_before = Enum.map(threads, &get(Schemas.SharedThread, &1))
+      threads_before = Enum.map(threads, &get(Schemas.Thread, &1))
       invite_before = get(Schemas.SharedThreadMember, fixture.shared_invite.id)
       assert %DateTime{} = admin_at = get(Schemas.User, fixture.alice.id).platform_admin_at
       restore_id = marked!()
@@ -776,9 +776,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       # The shared thread, the pair and the invitation into the thread stay
       # the rows they were: no shared thread's standing moves with a
       # restore, and none holds anyone out.
-      assert Enum.map(threads, &get(Schemas.SharedThread, &1)) == threads_before
+      assert Enum.map(threads, &get(Schemas.Thread, &1)) == threads_before
       assert [%{kind: "shared"}, %{kind: "pair"}] = threads_before
-      assert Enum.all?(threads_before, &(&1.status == "active"))
+      assert Enum.all?(threads_before, &is_nil(&1.archived_at))
 
       assert %{status: "invited", user_id: nil} =
                get(Schemas.SharedThreadMember, fixture.shared_invite.id)

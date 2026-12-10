@@ -15,7 +15,12 @@ defmodule Arca.ThreadStorage do
 
   Message rows are appended in `seq` order by `append/3`; the unique index
   on `(thread_id, seq)` is what makes two writers appending at once
-  safe — the loser retries with the next number.
+  safe — the loser retries with the next number. The two writers of a
+  message row, `append/3` and `insert_message!/4`, read its thread by
+  its id inside their transaction and write only to one the actor's
+  athanor holds: another athanor's thread and a shared thread, which no
+  athanor holds (`Arca.SharedMessages` writes its lines), are refused
+  with nothing written.
 
   ## The claim
 
@@ -2030,9 +2035,11 @@ defmodule Arca.ThreadStorage do
   `:execution_id`, and `:card_id`, the card a post is on: the first row
   of a card of the actor's athanor, else `{:error, {:card, :not_found}}`.
   A revision of a card is never the caller's: only the card's own writes
-  (`Arca.Cards`) assign one. The next
-  `seq` is taken inside a transaction; a concurrent appender losing the race
-  on the unique index retries.
+  (`Arca.Cards`) assign one. The thread is read inside the transaction
+  and must be the actor's athanor's, else `{:error, :not_found}` with
+  nothing written: another athanor's thread and a shared thread alike.
+  The next `seq` is taken inside that transaction; a concurrent appender
+  losing the race on the unique index retries.
   """
   @spec append(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()}
@@ -2051,9 +2058,7 @@ defmodule Arca.ThreadStorage do
     # `DBConnection.ConnectionError` into the runner and the LiveView
     # instead of the module's `{:error, :database_error}`.
     Arca.Repo.Errors.on_file(actor, "Arca.ThreadStorage.append", fn ->
-      with {:ok, thread} <- thread_row(actor, thread_id) do
-        do_append(actor, thread, attrs, 3)
-      end
+      do_append(actor, thread_id, attrs, 3)
     end)
     |> Arca.Data.project()
   end
@@ -2069,11 +2074,14 @@ defmodule Arca.ThreadStorage do
   # (`Arca.TurnStorage.with_seq_retry/1`). Bumps `last_message_at` as
   # `append/3` does. An
   # in-transaction helper: it answers the schema row to Arca's own
-  # transactions, never across the boundary. `card_rev` is the card's
-  # next revision, which only a card's own write assigns (`Arca.Cards`);
-  # a row without one that names a card in `:card_id`, a request or a post
-  # on it, names a card of the actor's athanor, else the transaction rolls
-  # back `{:card, :not_found}`.
+  # transactions, never across the boundary. The thread is read by the
+  # id of the caller's `thread`, as it stands, and must be the actor's
+  # athanor's, else the transaction rolls back `:not_found` with nothing
+  # written: another athanor's thread and a shared thread alike.
+  # `card_rev` is the card's next revision, which only a card's own write
+  # assigns (`Arca.Cards`); a row without one that names a card in
+  # `:card_id`, a request or a post on it, names a card of the actor's
+  # athanor, else the transaction rolls back `{:card, :not_found}`.
   @spec insert_message!(Prima.Actor.t(), Thread.t(), map(), pos_integer() | nil) :: Message.t()
   def insert_message!(actor, thread, attrs, card_rev \\ nil)
 
@@ -2087,6 +2095,7 @@ defmodule Arca.ThreadStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) and
              (is_nil(card_rev) or (is_integer(card_rev) and card_rev > 0)) do
     Repo.Errors.bound!(actor)
+    thread = owned!(actor, thread.id)
     if is_nil(card_rev), do: linked!(athanor_id, attrs[:card_id])
 
     now = DateTime.utc_now()
@@ -2125,6 +2134,17 @@ defmodule Arca.ThreadStorage do
     |> noted(actor)
 
     msg
+  end
+
+  # The thread `id` as it stands, read inside the caller's transaction,
+  # when the actor's athanor holds it; else the transaction rolls back
+  # `:not_found`, the answer for a thread the actor does not hold.
+  # arca:db-raise-ok inside the caller's transaction
+  defp owned!(actor, id) do
+    case thread_row(actor, id) do
+      {:ok, thread} -> thread
+      {:error, :not_found} -> Repo.rollback(:not_found)
+    end
   end
 
   # A row that names a card without being a revision of it names the
@@ -2194,13 +2214,15 @@ defmodule Arca.ThreadStorage do
 
   def get_by_client_id(%Prima.Actor{}, _thread_id, _client_id), do: {:error, :no_athanor}
 
-  defp do_append(_ctx, _thread, _attrs, 0), do: {:error, :seq_conflict}
+  defp do_append(_ctx, _thread_id, _attrs, 0), do: {:error, :seq_conflict}
 
-  defp do_append(actor, thread, attrs, retries) do
+  defp do_append(actor, thread_id, attrs, retries) do
     now = DateTime.utc_now()
 
     result =
       Repo.transaction(fn ->
+        thread = owned!(actor, thread_id)
+
         seq =
           Repo.one(
             from(m in Message,
@@ -2225,8 +2247,8 @@ defmodule Arca.ThreadStorage do
       {:ok, msg} ->
         {:ok, msg}
 
-      {:error, {:card, :not_found}} = refused ->
-        refused
+      {:error, refused} when refused in [:not_found, {:card, :not_found}] ->
+        {:error, refused}
 
       {:error, %Ecto.Changeset{errors: errors} = changeset} ->
         # Only the (thread_id, seq) unique race retries — any other
@@ -2234,7 +2256,7 @@ defmodule Arca.ThreadStorage do
         case Keyword.get(errors, :thread_id) do
           {_msg, meta} when is_list(meta) ->
             if Keyword.get(meta, :constraint) == :unique,
-              do: do_append(actor, thread, attrs, retries - 1),
+              do: do_append(actor, thread_id, attrs, retries - 1),
               else: {:error, changeset}
 
           _other ->

@@ -22,10 +22,11 @@ defmodule Arca.SchemaVocabularyTest do
   is a pairing invitation's confirmer, whose kind and id are set together
   or not at all, an invitation's end, whose redeemer and time are set
   together and never beside a revocation, and an invitation's issuer
-  generation, which is positive. So are a shared thread's kind, which has
-  a title or a pair and never both, and its positive generation, and a
-  shared thread's row of people, a seat naming its person or an
-  invitation naming its identifier, and its read mark, never below 0. A
+  generation, which is positive. So are a shared thread and a pair, the
+  only `threads` rows with no athanor, which hold none of an own thread's
+  fields and have a title or a pair and never both, one open pair to two
+  people, and a shared thread's row of people, a seat naming its person or
+  an invitation naming its identifier, and its read mark, never below 0. A
   revoked profile names who revoked it, and no other profile names any.
   """
 
@@ -69,10 +70,7 @@ defmodule Arca.SchemaVocabularyTest do
       # What holds a protected device's key, as the device reports it.
       {"paired_clients", "paired_clients_holder_kind_known", "holder_kind",
        Arca.Schemas.PairedClient.holder_kinds()},
-      {"shared_threads", "shared_threads_kind_known", "kind", Arca.Schemas.SharedThread.kinds()},
-      {"shared_threads", "shared_threads_status_known", "status",
-       Arca.Schemas.SharedThread.statuses()},
-      {"shared_thread_members", "shared_thread_members_status_known", "status",
+      {"thread_members", "thread_members_status_known", "status",
        Arca.Schemas.SharedThreadMember.statuses()},
       # How a person was made here (`Arca.Users.mint/3`), written once.
       {"users", "users_admission_known", "admission", Arca.Schemas.User.admissions()},
@@ -526,14 +524,8 @@ defmodule Arca.SchemaVocabularyTest do
 
   describe "a shared thread" do
     test "is a titled thread of people or an untitled pair, and refuses either half of the other" do
-      assert {1, _} = insert!("shared_threads", shared_thread("shared", "Plans", nil))
-      assert {1, _} = insert!("shared_threads", shared_thread("pair", nil, id("usr")))
-
-      refused!(
-        "shared_threads",
-        shared_thread("bogus", "Plans", nil),
-        "shared_threads_kind_known"
-      )
+      assert {1, _} = insert!("threads", shared_thread("shared", "Plans", nil))
+      assert {1, _} = insert!("threads", shared_thread("pair", nil, id("usr")))
 
       for {kind, title, pair_of} <- [
             {"shared", nil, nil},
@@ -541,47 +533,56 @@ defmodule Arca.SchemaVocabularyTest do
             {"pair", nil, nil},
             {"pair", "Plans", id("usr")}
           ] do
-        refused!(
-          "shared_threads",
-          shared_thread(kind, title, pair_of),
-          "shared_threads_kind_whole"
-        )
+        refused!("threads", shared_thread(kind, title, pair_of), "threads_kind_whole")
       end
     end
 
-    test "lands every status and a positive generation, and refuses any other" do
-      for status <- ~w(active archived) do
-        assert {1, _} =
-                 insert!("shared_threads", %{
-                   shared_thread("shared", "Plans", nil)
-                   | status: status
-                 })
+    test "is exactly the thread with no athanor, and holds none of an own thread's fields",
+         ctx do
+      for row <- [shared_thread("shared", "Plans", nil), shared_thread("pair", nil, id("usr"))] do
+        assert {1, _} = insert!("threads", row)
+        assert column!("threads", "athanor_id", row.id) == nil
       end
 
-      refused!(
-        "shared_threads",
-        %{shared_thread("shared", "Plans", nil) | status: "bogus"},
-        "shared_threads_status_known"
-      )
+      shared = shared_thread("shared", "Plans", nil)
 
-      refused!(
-        "shared_threads",
-        Map.put(shared_thread("shared", "Plans", nil), :security_generation, 0),
-        "shared_threads_security_generation_positive"
-      )
+      for row <- [
+            Map.put(shared, :athanor_id, ctx.athanor),
+            thread(ctx, %{athanor_id: nil}),
+            thread(ctx, %{athanor_id: nil, kind: "workspace", day: nil, workspace_state: "open"}),
+            Map.put(shared, :canvas, "t:local.board"),
+            Map.put(shared, :active_turn_id, id("turn")),
+            Map.put(shared, :brain_session, "session"),
+            Map.put(shared, :read_seq, 1)
+          ] do
+        refused!("threads", row, "threads_kind_whole")
+      end
+    end
+
+    test "holds one open pair of two people, and a closed one frees them" do
+      pair_of = Enum.join(Enum.sort([id("usr"), id("usr")]), ":")
+
+      closed = Map.put(shared_thread("pair", nil, pair_of), :archived_at, now())
+      assert {1, _} = insert!("threads", closed)
+      assert {1, _} = insert!("threads", shared_thread("pair", nil, pair_of))
+
+      refused!("threads", shared_thread("pair", nil, pair_of), [
+        "threads_pair_of_index",
+        "UNIQUE constraint failed: threads.pair_of"
+      ])
     end
 
     test "seats a person or invites an identifier, and refuses a row that is both or neither" do
       thread = shared_thread("shared", "Plans", nil)
-      assert {1, _} = insert!("shared_threads", thread)
+      assert {1, _} = insert!("threads", thread)
 
-      assert {1, _} = insert!("shared_thread_members", seat(thread.id, "active", id("usr"), nil))
-      assert {1, _} = insert!("shared_thread_members", seat(thread.id, "invited", nil, id("per")))
+      assert {1, _} = insert!("thread_members", seat(thread.id, "active", id("usr"), nil))
+      assert {1, _} = insert!("thread_members", seat(thread.id, "invited", nil, id("per")))
 
       refused!(
-        "shared_thread_members",
+        "thread_members",
         seat(thread.id, "bogus", id("usr"), nil),
-        "shared_thread_members_status_known"
+        "thread_members_status_known"
       )
 
       for {status, user, identifier} <- [
@@ -593,26 +594,26 @@ defmodule Arca.SchemaVocabularyTest do
             {"invited", nil, nil}
           ] do
         refused!(
-          "shared_thread_members",
+          "thread_members",
           seat(thread.id, status, user, identifier),
-          "shared_thread_members_seat_whole"
+          "thread_members_seat_whole"
         )
       end
     end
 
     test "starts a seat's read mark at 0 and refuses one below it" do
       thread = shared_thread("shared", "Plans", nil)
-      assert {1, _} = insert!("shared_threads", thread)
+      assert {1, _} = insert!("threads", thread)
 
       row = seat(thread.id, "active", id("usr"), nil)
 
       assert {1, [%{read_seq: 0}]} =
-               Arca.Repo.insert_all("shared_thread_members", [row], returning: [:read_seq])
+               Arca.Repo.insert_all("thread_members", [row], returning: [:read_seq])
 
       refused!(
-        "shared_thread_members",
+        "thread_members",
         Map.put(seat(thread.id, "active", id("usr"), nil), :read_seq, -1),
-        "shared_thread_members_read_seq_counted"
+        "thread_members_read_seq_counted"
       )
     end
   end
@@ -957,15 +958,16 @@ defmodule Arca.SchemaVocabularyTest do
     }
   end
 
+  # A shared thread or a pair: a row of `threads` of no athanor.
   defp shared_thread(kind, title, pair_of) do
     %{
       id: id("sth"),
       kind: kind,
       title: title,
       pair_of: pair_of,
-      status: "active",
       created_by: id("usr"),
-      created_at: now()
+      inserted_at: now(),
+      updated_at: now()
     }
   end
 

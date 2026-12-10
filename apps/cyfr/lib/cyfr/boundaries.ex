@@ -2207,6 +2207,7 @@ defmodule Cyfr.Boundaries do
       listed: 2,
       listings: 3,
       mark_read: 3,
+      max_line_bytes: 0,
       people_in_threads_with: 2,
       post: 6,
       tail: 4

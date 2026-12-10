@@ -5,7 +5,8 @@ defmodule Arca.Schemas.Thread do
   @moduledoc """
   Ecto schema for the `threads` table (backs `Arca.ThreadStorage`).
 
-  A thread is the athanor's, and so its person's. Its transcript is its messages;
+  A thread is the athanor's, and so its person's, unless it is a shared
+  thread or a pair (below). Its transcript is its messages;
   its turns are their own rows (`Arca.TurnStorage`). `agent` is
   the one the last turn addressed, `turn_seq` the cursor of the last
   human row a turn took up.
@@ -16,7 +17,8 @@ defmodule Arca.Schemas.Thread do
   only one claim lands. The claim is the authority; a runner process is a
   lookup, never evidence of ownership.
 
-  `kind` is `"daily"`, `"workspace"` or `"crew"`. A daily thread is the
+  `kind` is `"daily"`, `"workspace"`, `"crew"`, `"shared"` or `"pair"`.
+  A daily thread is the
   person's thread of one `day`, the date in their own time zone, one per
   date of the athanor. A workspace thread is one Aqua opens for a piece of
   work, with its `workspace_state` (`workspace_states/0`), the daily
@@ -36,6 +38,14 @@ defmodule Arca.Schemas.Thread do
   after which it admits nothing and the next request to its member opens
   a new one. Each kind holds its own fields and no other's, which the
   table's CHECK holds too.
+
+  A `shared` thread, a place people talk in with a title, and a `pair`,
+  one of two people named by `pair_of` (their two user ids sorted and
+  joined with `:`) with no title, belong to no athanor: `athanor_id` is
+  nil exactly for them, its people are its seats
+  (`Arca.Schemas.SharedThreadMember`), and every read and write of one is
+  `Arca.SharedThreads`'. Neither holds a turn, an agent, a brain, an
+  arrangement or a read mark, and `archived_at` set means it is closed.
 
   `archived_at` is when a daily or a workspace thread was archived
   (`archived?/1`): the person's list shows it behind its Archived filter,
@@ -96,7 +106,7 @@ defmodule Arca.Schemas.Thread do
 
   @type t :: %__MODULE__{}
 
-  @kinds ~w(daily workspace crew)
+  @kinds ~w(daily workspace crew shared pair)
   @workspace_states ~w(open needs_you done stopped error)
   @workspace_outcomes ~w(done stopped error)
 
@@ -129,6 +139,7 @@ defmodule Arca.Schemas.Thread do
   schema "threads" do
     field :athanor_id, :string
     field :kind, :string
+    field :pair_of, :string
     field :parent_id, :string
     field :day, :date
     field :opened_from, :string
