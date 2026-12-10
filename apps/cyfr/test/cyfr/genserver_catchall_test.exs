@@ -22,6 +22,7 @@ defmodule Cyfr.GenServerCatchallTest do
     {Aqua.PageCalls, "PageCalls"},
     {Arca.Cache.Sweeper, "Sweeper"},
     {Cyfr.TelemetryBridge, "TelemetryBridge"},
+    {Cyfr.StorageReserve.Readings, "StorageReserve.Readings"},
     {Cyfr.StandingWatch, "StandingWatch"},
     {Cyfr.Instances.Opener, "Instances.Opener"},
     {Arca.AuditHandler, "AuditHandler"},

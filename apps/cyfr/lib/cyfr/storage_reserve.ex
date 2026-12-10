@@ -15,8 +15,13 @@ defmodule Cyfr.StorageReserve do
   At boot, before the gate opens, it checks the reserve's directory
   (`storage_reserve_path`), keeps the reserve file there,
   `storage_reserve_bytes` long, and derives the latch
-  (`Arca.StorageReserve`); then every 5 s it reads the free space of that
-  directory's filesystem and of each local storage root. While the latch
+  (`Arca.StorageReserve`); then every 5 s, on the interval's boundaries,
+  it reads the free space of that directory's filesystem and of each
+  local storage root. Every monitor polls at the start of the same
+  interval, and while readings succeed each filesystem is read once in
+  it, however many CYFRs sit on it (`Cyfr.StorageReserve.Readings`); a
+  reading that fails is its monitor's alone, and the others read that
+  filesystem for themselves for the rest of the interval. While the latch
   reads `depleted`, Arca refuses new bytes in an athanor's tree, the
   decision log writes nothing, and the gate admits only reads, the
   operations declared `reduces_authority` and their confirmations.
@@ -92,7 +97,7 @@ defmodule Cyfr.StorageReserve do
 
   require Logger
 
-  @poll_ms 5_000
+  @poll_ms Cyfr.StorageReserve.Readings.interval_ms()
   @file_name "cyfr-storage-reserve"
 
   @typedoc "Why the boot refused the reserve's directory."
@@ -104,8 +109,9 @@ defmodule Cyfr.StorageReserve do
   this server's configuration: `:bytes` (`storage_reserve_bytes`),
   `:directory` (`storage_reserve_path`, nil for none), `:roots` (the
   opening's, `Arca.StorageReserve.local_roots/1`), `:disk` (the
-  filesystem's module, `Cyfr.StorageReserve.Disk`), `:interval` (5 s;
-  `:infinity` polls only on `poll/1`) and `:name` (by default registered
+  filesystem's module, by default the machine's readings,
+  `Cyfr.StorageReserve.Readings`), `:interval` (5 s, polled on its
+  boundaries; `:infinity` polls only on `poll/1`) and `:name` (by default registered
   under the opening, `Arca.Instance.via/2`).
   """
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -135,7 +141,7 @@ defmodule Cyfr.StorageReserve do
       bytes: Keyword.get_lazy(opts, :bytes, &configured_bytes/0),
       directory: Keyword.get_lazy(opts, :directory, &configured_directory/0),
       roots: Keyword.get_lazy(opts, :roots, fn -> Arca.StorageReserve.local_roots(instance) end),
-      disk: Keyword.get(opts, :disk, Cyfr.StorageReserve.Disk),
+      disk: Keyword.get(opts, :disk, Cyfr.StorageReserve.Readings),
       interval: Keyword.get(opts, :interval, @poll_ms),
       latch: nil
     }
@@ -180,8 +186,14 @@ defmodule Cyfr.StorageReserve do
 
   defp configured_directory, do: Application.get_env(:cyfr, :storage_reserve_path)
 
+  # On the interval's boundary on the monotonic clock, where every other
+  # monitor polls too, so each reads the reading its interval took.
   defp schedule(%{interval: :infinity}), do: :ok
-  defp schedule(%{interval: interval}), do: Process.send_after(self(), :poll, interval)
+
+  defp schedule(%{interval: interval}) do
+    left = interval - Integer.mod(System.monotonic_time(:millisecond), interval)
+    Process.send_after(self(), :poll, left)
+  end
 
   # ---------------------------------------------------------------------------
   # The directory, checked once at boot
