@@ -1330,7 +1330,8 @@ async function stepAppOverCanvas(page, name) {
 }
 
 // aqua_afloat: with Aqua's panel closed, a line the person says from
-// elsewhere (fixture.exs `say`) floats over the shown
+// elsewhere (fixture.exs `say`) in the thread on screen, the thread the
+// panel's next open shows, floats over the shown
 // canvas as text in a layer that takes no press: the browser's hit test at
 // the line finds the canvas's frame, a press there reaches the canvas's
 // page, the panel stays closed, and the line is gone 8 seconds after it
@@ -1353,7 +1354,7 @@ async function stepAquaAfloat(page, name, viewport) {
   const aquaBefore = await aquaState(page);
 
   const said = `A floating line ${randomBytes(4).toString("hex")}`;
-  const answer = await ask({ op: "say", text: said });
+  const answer = await ask({ op: "say", thread: threads.get("afloat"), text: said });
   if (!OK(answer)) throw new Error(`the line was not said: ${JSON.stringify(answer)}`);
   const saidAt = Date.now();
   const line = await lib.waitFor(() => page.evaluate((text) => {
