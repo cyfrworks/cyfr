@@ -23,18 +23,15 @@ defmodule Sanctum.Vault.NoPlaintextLeakTest do
 
   use ExUnit.Case, async: false
 
-  # What a dispense is made for, as an attempt names it. These resources
-  # carry no binding key, so no binding lifetime is read for them.
-  @dispense %{root_execution_id: "exec_reader_test", profile_id: nil, consent_id: nil}
-
   import ExUnit.CaptureLog
 
   alias Sanctum.Context
   alias Sanctum.Vault
   alias Sanctum.VaultReader
 
-  # The edge a consent writes for these entries names the one field they hold.
-  @token_projection %{fields: %{"token" => "token"}, scopes: []}
+  # The need a run's secret line reads these entries by: the one field
+  # they hold, of the provider they name.
+  @need %{provider: "example.com", fields: ["token"], scopes: [], attach: nil}
 
   # Where the entry may go. The cases read it back, so it is disclosed.
   @destination %{"hosts" => ["api.example.com"]}
@@ -60,6 +57,7 @@ defmodule Sanctum.Vault.NoPlaintextLeakTest do
         params = %{
           name: "leaky",
           kind: "api_key",
+          provider_hint: "example.com",
           fields: %{"token" => value},
           oauth: %{"access_token" => value, "refresh_token" => refresh},
           destination: @destination,
@@ -120,41 +118,15 @@ defmodule Sanctum.Vault.NoPlaintextLeakTest do
             actor,
             view.id,
             "sha256:stale",
-            %{oauth_scopes: ~s(["x"])},
-            Vault.blocked_profile_status()
+            %{oauth_scopes: ~s(["x"])}
           ),
           Arca.VaultStorage.get(
             %Prima.Actor{instance: ctx.instance, athanor_id: "ath_other"},
             view.id
           ),
-          VaultReader.fetch(
-            ctx,
-            %{
-              entry_id: view.id,
-              binding_digest: "sha256:wrong",
-              projection: @token_projection
-            },
-            @dispense
-          ),
-          VaultReader.fetch(
-            %{ctx | anonymous: true},
-            %{
-              entry_id: view.id,
-              binding_digest: "sha256:wrong",
-              projection: @token_projection
-            },
-            @dispense
-          ),
-          VaultReader.oauth_token(
-            ctx,
-            %{
-              entry_id: view.id,
-              binding_digest: "sha256:wrong",
-              projection: %{fields: %{}, scopes: ["x"]}
-            },
-            "google",
-            @dispense
-          )
+          VaultReader.secret(ctx, view.id, %{@need | provider: "other.example"}),
+          VaultReader.secret(ctx, view.id, %{@need | fields: ["token", "other"]}),
+          VaultReader.token(ctx, view.id, %{@need | fields: [], scopes: ["x"]})
         ]
 
         for refusal <- refusals do
@@ -166,18 +138,7 @@ defmodule Sanctum.Vault.NoPlaintextLeakTest do
 
         # The material is genuinely there — a test that refutes a secret
         # nothing ever stored proves nothing at all.
-        {:ok, digest} = VaultReader.binding_digest(stored)
-
-        assert {:ok, %{"token" => ^value}} =
-                 VaultReader.fetch(
-                   ctx,
-                   %{
-                     entry_id: view.id,
-                     binding_digest: digest,
-                     projection: @token_projection
-                   },
-                   @dispense
-                 )
+        assert {:ok, %{"token" => ^value}} = VaultReader.secret(ctx, view.id, @need)
       end)
 
     refute String.contains?(log, value), "the credential reached a log line"
@@ -191,35 +152,26 @@ defmodule Sanctum.Vault.NoPlaintextLeakTest do
     # A tampered payload: the decode refusal names the shape it rejected
     # and never the material inside it.
     id = Prima.UUID7.generate_id("vlt")
-    aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, id, "")
+    aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, id, "example.com")
 
     {:ok, sealed} =
       Sanctum.Cipher.encrypt(actor, ~s({"v":3,"fields":{},"extra":"#{value}"}), aad)
 
     log =
       capture_log(fn ->
-        {:ok, entry} =
+        {:ok, _entry} =
           Arca.VaultStorage.put(actor, %{
             id: id,
             name: "tampered",
             kind: "api_key",
+            provider_hint: "example.com",
+            field_names: Jason.encode!(["token"]),
             destination: ~s({"hosts":["api.example.com"],"scheme":"https"}),
             attach_only: false,
             sealed_payload: sealed
           })
 
-        {:ok, digest} = VaultReader.binding_digest(entry)
-
-        result =
-          VaultReader.fetch(
-            ctx,
-            %{
-              entry_id: id,
-              binding_digest: digest,
-              projection: @token_projection
-            },
-            @dispense
-          )
+        result = VaultReader.secret(ctx, id, @need)
 
         assert {:error, {:invalid_payload, {:unknown_keys, ["extra"]}}} = result
         refute contains?(result, value)

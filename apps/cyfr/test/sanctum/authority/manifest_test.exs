@@ -74,11 +74,9 @@ defmodule Sanctum.Authority.ManifestTest do
     assert ingress.storage == %{paths: ["data/"], actions: ["read"]}
     assert ingress.tools == ["execution.logs"]
     assert ingress.needs == %{}
-    assert ingress.vault == nil
 
     {:ok, edge} = Blob.lookup_edge(blob, @app, @db, "")
     assert edge.egress.domains == ["abc.supabase.co"]
-    assert edge.vault == nil
 
     assert edge.needs == %{
              "database" => %{
@@ -107,7 +105,7 @@ defmodule Sanctum.Authority.ManifestTest do
     assert blob.nodes[@app].limits.max_memory_bytes == defaults.max_memory_bytes
   end
 
-  test "a root built on it names no profile, consent or account", %{ctx: ctx} do
+  test "a root is built on it for the manifest's source", %{ctx: ctx} do
     {:ok, blob} = Manifest.build(ctx, @graph, @app, rows: rows())
 
     assert {:ok, authority} =
@@ -115,8 +113,6 @@ defmodule Sanctum.Authority.ManifestTest do
                ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
              )
 
-    assert authority.profile_id == nil
-    assert authority.consent_id == nil
     assert authority.source_ref == @app
   end
 

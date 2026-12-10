@@ -7,8 +7,8 @@ defmodule Sanctum.ProvisioningClosureTest do
   depends on ships in the seed — the two hands and Aqua's two brains
   (`Aqua.Models.brains/0`) — so an athanor fills while the registry does
   not answer (the suite's, `config/test.exs`, a closed loopback port for
-  both endpoints), Aqua is consented with its whole closure present, and
-  each brain waits only for a key.
+  both endpoints), Aqua's whole closure is present, and each brain waits
+  only for a key.
   """
   use ExUnit.Case, async: false
 

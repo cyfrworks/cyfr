@@ -17,11 +17,6 @@ defmodule Compendium.DesktopTest do
   end
 
   describe "an app's request" do
-    test "names a grant of an installed entry, versionless", %{ctx: ctx} do
-      assert {:error, {:not_found, "Entry", "r:local.nothing-here"}} =
-               Compendium.desktop_request(ctx, "grant", %{"ref" => "r:local.nothing-here"})
-    end
-
     test "names a person-only act with arguments its declaration takes, previewed as it runs",
          %{ctx: ctx} do
       args = %{

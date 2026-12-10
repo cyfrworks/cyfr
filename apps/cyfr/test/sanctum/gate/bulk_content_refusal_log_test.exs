@@ -168,9 +168,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     {:ok, blob} = Prima.Authority.Blob.parse(graph)
 
     {:ok, authority} =
-      Prima.Authority.root(AuthorityFixtures.profile(), blob,
-        ceiling: AuthorityFixtures.ceiling()
-      )
+      Prima.Authority.root(AuthorityFixtures.spec(), blob, ceiling: AuthorityFixtures.ceiling())
 
     authority
   end

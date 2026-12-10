@@ -42,18 +42,6 @@ defmodule Sanctum.Gate.StreamsTest do
     end
 
     @impl true
-    defdelegate resolve(ctx, row), to: Compendium.ConsentFacts
-
-    @impl true
-    defdelegate resolve_verified(ctx, row), to: Compendium.ConsentFacts
-
-    @impl true
-    defdelegate shipped_nodes(ctx, rows), to: Compendium.ConsentFacts
-
-    @impl true
-    defdelegate newer_shipped(ctx, row), to: Compendium.ConsentFacts
-
-    @impl true
     defdelegate tincture_kind(ctx, row), to: Compendium.ConsentFacts
   end
 
@@ -67,19 +55,7 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate fill(instance, athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
-    defdelegate resolve(ctx, row), to: Compendium.ConsentFacts
-
-    @impl true
-    defdelegate resolve_verified(ctx, row), to: Compendium.ConsentFacts
-
-    @impl true
     defdelegate get_entry(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
-
-    @impl true
-    defdelegate shipped_nodes(ctx, rows), to: Compendium.ConsentFacts
-
-    @impl true
-    defdelegate newer_shipped(ctx, row), to: Compendium.ConsentFacts
 
     @impl true
     def tincture_kind(_ctx, _row), do: {:error, :entry_facts_unavailable}
@@ -242,7 +218,6 @@ defmodule Sanctum.Gate.StreamsTest do
           frame_id: "frm_streams",
           reference: %{publisher: "local", name: name, version: "1.0.0"},
           version_digest: "sha256:" <> String.duplicate("a", 64),
-          grant_revision: 0,
           mode: :live
         }
     }

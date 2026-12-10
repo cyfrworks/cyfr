@@ -33,14 +33,7 @@ defmodule Sanctum.AuthorityTest do
             "edges" => %{
               "@ingress" => %{},
               "#{@callee}|source" => %{
-                "vault" =>
-                  Prima.Test.AuthorityFixtures.bound_vault(
-                    @caller,
-                    "#{@callee}|source",
-                    "vault-1",
-                    "sha256:aaa",
-                    projection: %{"fields" => %{"url" => "url"}, "scopes" => []}
-                  ),
+                "needs" => %{"key" => %{"provider" => "supabase.com", "fields" => ["url"]}},
                 "egress" => %{"domains" => ["prod.supabase.co"]}
               }
             }
@@ -52,15 +45,8 @@ defmodule Sanctum.AuthorityTest do
     blob
   end
 
-  defp profile do
-    %{
-      profile_id: "prof-1",
-      consent_id: "consent-1",
-      source_ref: @caller,
-      kind: :owner,
-      invoke_mode: :open_inert,
-      activation: %{@caller => "sha256:f", @callee => "sha256:c"}
-    }
+  defp spec do
+    %{source_ref: @caller, activation: %{@caller => "sha256:f", @callee => "sha256:c"}}
   end
 
   # ============================================================================
@@ -70,7 +56,7 @@ defmodule Sanctum.AuthorityTest do
   describe "root/3" do
     test "clamps the blob by construction and sizes the budget from the clamped root node" do
       ceiling = %{timeout: "1m", max_concurrent_tasks: 5}
-      {:ok, auth} = Authority.root(profile(), blob(), ceiling: ceiling)
+      {:ok, auth} = Authority.root(spec(), blob(), ceiling: ceiling)
 
       limits = Authority.limits(auth)
       assert limits.timeout == "1m"
@@ -86,7 +72,7 @@ defmodule Sanctum.AuthorityTest do
   describe "child construction" do
     setup do
       {:ok, auth} =
-        Authority.root(profile(), blob(), ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+        Authority.root(spec(), blob(), ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
 
       {:ok, edge} = Blob.lookup_edge(auth.policy, @caller, @callee, "source")
       %{auth: auth, edge: edge}
@@ -97,11 +83,11 @@ defmodule Sanctum.AuthorityTest do
 
       assert child.cursor == {:bound, @callee}
       assert child.resources == edge
-      assert child.resources.vault.entry_id == "vault-1"
+      assert %{"key" => %{provider: "supabase.com", fields: ["url"]}} = child.resources.needs
       assert child.chain == [@caller, @callee]
       assert child.depth == 1
       # Identity, blob and activation ride along unchanged.
-      assert child.profile_id == auth.profile_id
+      assert child.source_ref == auth.source_ref
       assert child.policy == auth.policy
       assert child.activation == auth.activation
       # The child runs under the CALLEE's own limits.
@@ -126,7 +112,7 @@ defmodule Sanctum.AuthorityTest do
   describe "budget" do
     test "budget exhausts at the root cap and release re-admits" do
       ceiling = %{max_concurrent_tasks: 2}
-      {:ok, auth} = Authority.root(profile(), blob(), ceiling: ceiling)
+      {:ok, auth} = Authority.root(spec(), blob(), ceiling: ceiling)
 
       assert Sanctum.Authority.guarded_acquire_invoke(
                Arca.Test.SuiteBoot.instance(),

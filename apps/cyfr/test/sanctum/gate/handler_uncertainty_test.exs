@@ -261,11 +261,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-uncertainty",
-          consent_id: "consent-uncertainty",
           source_ref: @node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{@node => "sha256:uncertainty"}
         },
         blob,

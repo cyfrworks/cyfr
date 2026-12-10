@@ -9,9 +9,9 @@ defmodule Sanctum.Authority.ConsumptionPropertyTest do
   alias Prima.Authority.Transition
   alias Sanctum.Test.AuthorityGen, as: Gen
 
-  # A child receives exactly its selected edge's resources from the root consent revision.
+  # A child receives exactly its selected edge's resources from the root's blob.
 
-  property "a child's resources are structurally the selected edge, on one consent" do
+  property "a child's resources are structurally the selected edge, under one root" do
     check all({graph, meta} <- Gen.graph(self_edges: false), max_runs: 50) do
       auth = Gen.rooted({graph, meta})
       {:ok, source} = Authority.current_node(auth)
@@ -26,9 +26,7 @@ defmodule Sanctum.Authority.ConsumptionPropertyTest do
         {:ok, edge} = Blob.lookup_edge(auth.policy, source, to, need)
         assert child.resources == edge
 
-        # Lineage: one consent revision, the root's.
-        assert child.consent_id == auth.consent_id
-        assert child.profile_id == auth.profile_id
+        # Lineage: the root's source.
         assert child.source_ref == auth.source_ref
 
         # Tools not on THIS edge are not consumable, whatever other edges

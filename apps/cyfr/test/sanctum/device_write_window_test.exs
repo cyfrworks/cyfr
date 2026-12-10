@@ -30,7 +30,6 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
   alias Sanctum.{Context, DeviceCerts, Pairing, ProviderCredentials}
 
-  alias Sanctum.Consent.Authz
   alias Sanctum.Test.DirectoryServer, as: Directory
   alias Sanctum.Vault.OAuthGrant
 
@@ -463,9 +462,6 @@ defmodule Sanctum.DeviceWriteWindowTest do
                revoked_in_window(session_ctx, client_id, &confirmed_point/2, fn ->
                  ProviderCredentials.put(confirmed, @provider, args.client_id, args.client_secret)
                end)
-
-      assert {:error, :not_standing} =
-               Authz.authorize(ctx, %Authz.Request{commit_digest: "sha256:commit-one"})
 
       assert {:ok, %{"client_id" => "client-id-1", "client_secret" => "client-secret-1"}} =
                ProviderCredentials.fetch_for_oauth(ctx.instance, ctx.athanor_id, @provider)

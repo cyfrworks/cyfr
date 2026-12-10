@@ -29,7 +29,7 @@ defmodule Sanctum.UnauthorizedVocabularyTest do
     {{:guest_plane_call, "vault"}, :forbidden},
     {{:tool_auth_required, "vault"}, :unauthenticated},
     {{:malformed_resource, :execution}, :internal},
-    {{:consent_class_required, :no_capability}, :forbidden},
+    {{:consent_class_required, :not_standing}, :forbidden},
     {{:authorization_required, "grant expired"}, :setup_required},
     {{:tool_unanswered, "notes.keep"}, :forbidden}
   ]

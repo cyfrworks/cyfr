@@ -46,11 +46,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     {:ok, auth} =
       Authority.root(
         %{
-          profile_id: "prof-charge-row",
-          consent_id: "consent-charge-row",
           source_ref: @node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{@node => "sha256:charge-row"}
         },
         blob,

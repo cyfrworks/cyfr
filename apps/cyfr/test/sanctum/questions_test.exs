@@ -647,7 +647,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, :allowed} = Questions.ask(asking(person.ctx), run, 1, request())
 
       assert {:ok, %{state: "allowed", standing_answer_id: id, decided_by: nil}} =
-               Arca.Questions.by_key(Context.actor(person.ctx), run.attempt_id, 1)
+               by_key(person, run, 1)
 
       assert id == allow.id
 
@@ -925,7 +925,6 @@ defmodule Sanctum.QuestionsTest do
                "publisher" => "local",
                "name" => "tables",
                "release_digest" => person.release,
-               "action" => nil,
                "line" => "ask delete_table",
                "title" => "delete a table",
                "summary" => "Drop the table users in the project acme",
@@ -2095,11 +2094,7 @@ defmodule Sanctum.QuestionsTest do
       {:ok, auth} =
         Prima.Authority.root(
           %{
-            profile_id: "prof-question-matrix",
-            consent_id: "consent-question-matrix",
             source_ref: node,
-            kind: :owner,
-            invoke_mode: :open_inert,
             activation: %{node => "sha256:question-matrix"}
           },
           blob,

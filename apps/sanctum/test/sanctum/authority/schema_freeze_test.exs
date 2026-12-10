@@ -49,13 +49,9 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
       :ask,
       :budget,
       :chain,
-      :consent_id,
       :cursor,
       :depth,
-      :invoke_mode,
       :policy,
-      :profile_id,
-      :profile_kind,
       :resources,
       :source_ref
     ]
@@ -117,18 +113,6 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
       %{domains: [domain], methods: ["GET", "POST"], schemes: ["https"], private_ips: []}
     end
 
-    destination = fn hosts, extra ->
-      struct!(Prima.Destination, [hosts: hosts, scheme: "https"] ++ extra)
-    end
-
-    key = fn need, slot ->
-      Blob.binding_key(
-        "r:local.daily-report",
-        "r:supabase.com.database|" <> need,
-        slot
-      )
-    end
-
     assert blob == %Blob{
              canonical: "jcs-1",
              nodes: %{
@@ -137,20 +121,13 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
                  edges: %{
                    "@ingress" => %Edge{},
                    "r:supabase.com.database|source" => %Edge{
-                     vault: %{
-                       entry_id: "vault-entry-my-supabase",
-                       binding_digest: "sha256:bind-my-supabase",
-                       scope: "athanor",
-                       binding_key: key.("source", nil),
-                       destination:
-                         destination.(["prod.supabase.co"],
-                           methods: ["GET", "POST"],
-                           paths: ["/rest/v1"]
-                         ),
-                       attach: %{in: "header", name: "apikey", template: "{value}"},
-                       projection: %{
-                         fields: %{"anon_key" => "anon key", "url" => "url"},
-                         scopes: []
+                     needs: %{
+                       "key" => %{
+                         provider: "supabase.com",
+                         fields: ["anon_key", "url"],
+                         scopes: [],
+                         attach: %{in: "header", name: "apikey", template: "{value}"},
+                         disclose: true
                        }
                      },
                      egress: egress.("prod.supabase.co"),
@@ -159,77 +136,16 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
                      tool_servers: []
                    },
                    "r:supabase.com.database|dest" => %Edge{
-                     vault: %{
-                       entry_id: "vault-entry-warehouse",
-                       binding_digest: "sha256:bind-warehouse",
-                       scope: "athanor",
-                       binding_key: key.("dest", nil),
-                       destination: destination.(["warehouse.supabase.co"], []),
-                       attach: nil,
-                       projection: %{
-                         fields: %{"service_key" => "service_key", "url" => "url"},
-                         scopes: []
-                       },
-                       named: %{
-                         "Archive" => %{
-                           entry_id: "vault-entry-archive",
-                           binding_digest: "sha256:bind-archive",
-                           scope: "athanor",
-                           binding_key: key.("dest", "Archive"),
-                           destination:
-                             destination.(["archive.supabase.co"],
-                               port: 8443,
-                               methods: ["GET"],
-                               paths: ["/rest/v1"]
-                             ),
-                           attach: %{
-                             in: "header",
-                             name: "Authorization",
-                             template: "Bearer {value}"
-                           },
-                           projection: %{fields: %{"service_key" => "service_key"}, scopes: []}
-                         },
-                         "Market" => %{
-                           entry_id: "shr_golden-market",
-                           binding_digest: "sha256:bind-market",
-                           scope: "share",
-                           binding_key: key.("dest", "Market"),
-                           destination:
-                             destination.(["market.supabase.co"],
-                               methods: ["GET"],
-                               paths: ["/rest/v1"]
-                             ),
-                           attach: %{in: "header", name: "apikey", template: "{value}"},
-                           projection: %{fields: %{"service_key" => "service_key"}, scopes: []}
-                         }
+                     needs: %{
+                       "key" => %{
+                         provider: "supabase.com",
+                         fields: ["service_key", "url"],
+                         scopes: [],
+                         attach: nil,
+                         disclose: false
                        }
                      },
                      egress: egress.("warehouse.supabase.co")
-                   },
-                   "r:supabase.com.database|lent" => %Edge{
-                     vault: %{
-                       entry_id: "vault-entry-lent",
-                       binding_digest: "sha256:bind-lent",
-                       scope: "athanor",
-                       binding_key: key.("lent", nil),
-                       destination: destination.(["*.supabase.co"], []),
-                       attach: %{in: "query", name: "apikey", template: "{value}"},
-                       projection: %{fields: %{"anon_key" => "anon key"}, scopes: []},
-                       lender: %{
-                         profile_id: "prof-supabase",
-                         consent_id: "consent-supabase-3",
-                         binding_key: "r:supabase.com.database|@ingress|default"
-                       }
-                     }
-                   },
-                   "r:supabase.com.database|public" => %Edge{
-                     vault: %{
-                       provided: %{
-                         destination: destination.(["public.supabase.co"], paths: ["/rest/v1"]),
-                         values: %{"anon_key" => "public-anon-key"},
-                         attach: %{in: "header", name: "apikey", template: "{value}"}
-                       }
-                     }
                    }
                  }
                },
@@ -247,11 +163,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
     {:ok, auth} =
       Authority.root(
         %{
-          profile_id: "prof-daily-report",
-          consent_id: "consent-rev-2",
           source_ref: "r:local.daily-report",
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{
             "r:local.daily-report" => "sha256:act-f",
             "r:supabase.com.database" => "sha256:act-c"
@@ -271,7 +183,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
        }}
 
     {:child, source} = Transition.step(auth, :call, source_invoke)
-    assert source.resources.vault.entry_id == "vault-entry-my-supabase"
+    assert source.resources.needs["key"].fields == ["anon_key", "url"]
     assert source.resources.egress.domains == ["prod.supabase.co"]
     assert Authority.limits(source).timeout == "30s"
 
@@ -285,26 +197,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
        }}
 
     {:child, dest} = Transition.step(auth, :call, dest_invoke)
-    assert dest.resources.vault.entry_id == "vault-entry-warehouse"
+    assert dest.resources.needs["key"].fields == ["service_key", "url"]
     assert dest.resources.egress.domains == ["warehouse.supabase.co"]
-    refute Map.has_key?(dest.resources.vault, :named)
-
-    # A call naming the edge's second account gets that binding alone; a
-    # name the edge lacks is refused.
-    {_tag, target} = dest_invoke
-    named_invoke = {:invoke, Map.put(target, :connection, "Archive")}
-    {:child, archive} = Transition.step(auth, :call, named_invoke)
-    assert archive.resources.vault.entry_id == "vault-entry-archive"
-    assert archive.resources.vault.scope == "athanor"
-
-    # A shared account rides as the share it names: its entry is the share.
-    {:child, market} =
-      Transition.step(auth, :call, {:invoke, Map.put(target, :connection, "Market")})
-
-    assert market.resources.vault.entry_id == "shr_golden-market"
-    assert market.resources.vault.scope == "share"
-
-    assert {:deny, :connection_not_granted} =
-             Transition.step(auth, :call, {:invoke, Map.put(target, :connection, "Other")})
   end
 end

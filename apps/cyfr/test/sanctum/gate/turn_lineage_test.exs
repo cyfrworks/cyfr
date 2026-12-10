@@ -21,7 +21,7 @@ defmodule Sanctum.Gate.TurnLineageTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     ctx = Sanctum.TestContext.local(:api)
-    authority = Prima.Authority.turn("agent:local.aqua", ["typed_probe.empty"], [])
+    authority = Prima.Authority.turn("agent:local.aqua", ["typed_probe.empty"], [], :automatic)
     {:ok, ctx: ctx, authority: authority, lineage: running_turn!(ctx)}
   end
 
@@ -128,7 +128,7 @@ defmodule Sanctum.Gate.TurnLineageTest do
     {:ok, blob} = Prima.Authority.Blob.parse(graph)
 
     {:ok, authority} =
-      Prima.Authority.root(Prima.Test.AuthorityFixtures.profile(), blob,
+      Prima.Authority.root(Prima.Test.AuthorityFixtures.spec(), blob,
         ceiling: Prima.Test.AuthorityFixtures.ceiling()
       )
 

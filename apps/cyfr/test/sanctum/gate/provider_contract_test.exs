@@ -360,9 +360,7 @@ defmodule Sanctum.Gate.ProviderContractTest do
       {:ok, blob} = Prima.Authority.Blob.parse(graph)
 
       {:ok, authority} =
-        Prima.Authority.root(AuthorityFixtures.profile(), blob,
-          ceiling: AuthorityFixtures.ceiling()
-        )
+        Prima.Authority.root(AuthorityFixtures.spec(), blob, ceiling: AuthorityFixtures.ceiling())
 
       {:ok, ctx: Sanctum.TestContext.local(:api), authority: authority}
     end
@@ -415,25 +413,5 @@ defmodule Sanctum.Gate.ProviderContractTest do
                  )
       end)
     end
-  end
-
-  test "thread consent restarts accept committed integer revisions and absent result metadata" do
-    tool = Aqua.Providers.Thread.definition()
-
-    for metadata <- [
-          %{},
-          %{"profile_id" => nil, "revision" => nil},
-          %{"profile_id" => "profile", "revision" => 2}
-        ] do
-      args = Map.merge(%{"action" => "restart_for_consent", "thread" => "thread"}, metadata)
-      assert {:ok, ^args} = Operation.cast(tool, args)
-    end
-
-    assert {:error, {:invalid_argument, _}} =
-             Operation.cast(tool, %{
-               "action" => "restart_for_consent",
-               "thread" => "thread",
-               "revision" => "2"
-             })
   end
 end

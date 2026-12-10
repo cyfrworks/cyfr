@@ -757,7 +757,6 @@ defmodule Sanctum.IssuanceTest do
         function: "api#on-push",
         secret_encrypted: sealed,
         athanor_id: ctx.athanor_id,
-        profile_id: "prof_fixture",
         created_by: ctx.user_id
       })
 

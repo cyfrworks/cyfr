@@ -37,7 +37,6 @@ defmodule Sanctum.WebhookEntriesTest do
         function: "api#on-push",
         secret_encrypted: Keyword.get(opts, :secret_encrypted, seal(ctx, name, secret)),
         athanor_id: ctx.athanor_id,
-        profile_id: "prof_fixture",
         created_by: ctx.user_id
       })
 
@@ -90,7 +89,6 @@ defmodule Sanctum.WebhookEntriesTest do
             name: "args",
             target_ref: @target,
             function: "api#on-push",
-            profile_id: "prof_fixture",
             replay_protection: "none"
           },
           overrides
