@@ -711,9 +711,9 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The scan walks the athanor's whole entries tree and writes registry
-  # rows — off the LiveView process, one at a time per athanor. A click
-  # while a scan runs rides the running one instead of stacking another.
+  # The athanor's tinctures read again into the shell's registry, off the
+  # LiveView process, one at a time per athanor. A click while a rescan
+  # runs rides the running one instead of stacking another.
   def handle_event("refresh_tinctures", _params, socket) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -732,15 +732,7 @@ defmodule PrismWeb.ShellLive do
           Prima.LoggerContext.restore(logger_metadata)
 
           try do
-            # Through the tool surface, like CompendiumLive's register
-            # button — the scan writes registry rows, and the seam
-            # (ToolSeamTest) holds every console mutation to the same
-            # gates and audit row an agent's would get. It runs to its
-            # end (`run_to_end/2`).
-            run_to_end(ctx.instance, fn ->
-              call_tool(ctx, "entry", %{"action" => "register"})
-              Prism.TinctureRegistry.reload_athanor(ctx.instance, ctx.athanor_id)
-            end)
+            Prism.TinctureRegistry.reload_athanor(ctx.instance, ctx.athanor_id)
           after
             Arca.Cache.delete_match(scan_key)
           end
@@ -4067,7 +4059,7 @@ defmodule PrismWeb.ShellLive do
     {:noreply,
      socket
      |> load_tinctures()
-     |> put_flash(:info, "Tinctures registered and refreshed")}
+     |> put_flash(:info, "Tinctures refreshed")}
   end
 
   # The athanor's tinctures changed, a version installed or removed: the

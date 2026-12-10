@@ -1718,5 +1718,64 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert [%{effect: "allow", until: nil, line: "ask delete_table"}] = Q.standing(setup.ctx)
       end_views()
     end
+
+    # A left question waits past its run's deadline, for its answer alone.
+    test "a question its run left counts down to nothing and says it waits for an answer",
+         setup do
+      view = screen!(setup)
+      run = Q.run!(setup.ctx, setup.reagent)
+
+      assert {:answer, :asked} =
+               Sanctum.Questions.ask(%{setup.ctx | origin: :schedule}, run, 1, Q.request())
+
+      {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(setup.ctx)
+      shows!(view, Prompt.question_id(ref))
+
+      refute has_element?(view, ~s([data-test="question-countdown"]))
+      refute has_element?(view, ~s([data-test="question-deadline"]))
+      refute has_element?(view, ~s([data-test="question-frame"]), "Waits until")
+
+      assert has_element?(
+               view,
+               ~s([data-test="question-left"]),
+               "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
+                 "Always lets its next run through."
+             )
+
+      end_views()
+    end
+
+    test "a question its run left whose Always is refused says only no is left", setup do
+      view = screen!(setup)
+      run = Q.run!(setup.ctx, setup.reagent)
+
+      assert {:answer, :asked} =
+               Sanctum.Questions.ask(%{setup.ctx | origin: :schedule}, run, 1, Q.request())
+
+      {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(setup.ctx)
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+
+      # The reagent leaves while the card waits: an answer that would last
+      # is refused, and a left question takes none given once.
+      :ok =
+        Arca.EntryStorage.delete_entry(Context.actor(setup.ctx), "tables", "1.0.0", "local", "r")
+
+      choose(view, "allow_always_this_caller")
+      assert open_prompt(view) == id
+
+      assert has_element?(
+               view,
+               ~s([role="alert"]),
+               "No installed version asks for this permission in these words, so this answer " <>
+                 "cannot be kept, and its run has stopped: you can only not allow it."
+             )
+
+      refute render(view) =~ "this time only"
+      assert offered(view) == []
+      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+      assert Q.standing(setup.ctx) == []
+      end_views()
+    end
   end
 end
