@@ -231,7 +231,7 @@ defmodule Prima.RunnerRelay do
                      {"timeout",
                       "the attempt's deadline or the node's timeout passed before the answer ended"},
                      {"connect_timeout", "the pinned address was not connected to in time"},
-                     {"rate_limited", "the consented rate is exhausted"},
+                     {"rate_limited", "the node's rate is exhausted"},
                      {"method_blocked", "the method is outside the edge's egress methods"},
                      {"scheme_blocked", "the scheme is outside the edge's egress schemes"},
                      {"domain_blocked", "the host is outside the edge's egress domains"},

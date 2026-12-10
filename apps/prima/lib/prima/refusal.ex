@@ -156,7 +156,9 @@ defmodule Prima.Refusal do
     endpoints_immutable:
       {:invalid_argument, "An OAuth entry's endpoints are fixed when it is created."},
     connection_not_granted:
-      {:setup_required, "This account is not granted to the reagent; grant it first."},
+      {:setup_required,
+       "This connection is none of your own vault entries the reagent can use; name one of " <>
+         "them, or none."},
     connection_cap: {:rate_limited, "This key's request cap for today is reached."}
   }
 
@@ -632,11 +634,6 @@ defmodule Prima.Refusal do
   defp row({:corrupt, {:digest, what}}) when is_binary(what),
     do: {:corrupt, "#{what} does not match its recorded digest and was not served"}
 
-  # A stored row that no longer decodes: nothing is served from it, and
-  # nothing but writing it again repairs it.
-  defp row({:corrupt, {:profile, _id}}),
-    do: {:corrupt, "The stored profile is damaged and cannot be used."}
-
   defp row({:corrupt, {:manifest, _ref}}), do: {:corrupt, "The stored manifest is damaged."}
 
   # A dependency whose stored manifest or dependency block does not read:
@@ -653,9 +650,9 @@ defmodule Prima.Refusal do
   defp row({:corrupt, {:execution, _id}}),
     do: {:corrupt, "The stored execution record is damaged."}
 
-  # A run's entry graph whose stored rows do not hash, so the consent
-  # cannot be judged against it. The ref rides in the reason; the sentence
-  # names the damaged thing, never a grant to make.
+  # A run's entry graph whose stored rows do not hash, so the run cannot
+  # be admitted on it. The ref rides in the reason; the sentence names the
+  # damaged thing.
   defp row({:corrupt, {:entry_graph, _ref}}),
     do: {:corrupt, "The graph of reagents this run needs is stored damaged and cannot be used."}
 
@@ -945,22 +942,6 @@ defmodule Prima.Refusal do
 
   defp row(:packs_moved),
     do: {:conflict, "Your packs changed while this program was starting; start it again."}
-
-  # The grant of its model's key the turn pinned, given again or taken
-  # back since: a turn continued from its rows, or a model's call, is
-  # refused it.
-  defp row({:consent_moved, member, then}) when is_binary(member) do
-    said =
-      "#{member} stopped because the grant of its model's key it was working under " <>
-        "changed while it worked."
-
-    case then do
-      :message -> {:conflict, said <> " Send a message to go on."}
-      :ask -> {:conflict, said <> " Ask #{member} for it again."}
-      :none -> {:conflict, said}
-      _unknown -> nil
-    end
-  end
 
   # How a turn's work on a harness ends short of done (`Aqua.Harness.Program`): the
   # kind is a name, and carries what its sentence names.
@@ -1548,15 +1529,6 @@ defmodule Prima.Refusal do
     do:
       {:forbidden,
        "This API key may run only the tools named when it was made, and this is not one of them."}
-
-  # A retry of a failed run whose grant has a new revision since it ran
-  # (`execution.retry`): nothing ran under a grant the person did not run
-  # it under.
-  defp row(:retry_grant_moved),
-    do:
-      {:conflict,
-       "The grant this run ran under has changed since, so it was not run again: run it " <>
-         "from where it started under the grant as it stands now."}
 
   defp row(reason) when reason in @barrier_conflicts,
     do: {:conflict, "The parent execution moved on — the child was not admitted"}

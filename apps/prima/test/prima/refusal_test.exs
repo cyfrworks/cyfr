@@ -192,7 +192,6 @@ defmodule Prima.RefusalTest do
     {{:manifest_identity_mismatch, "the manifest declares an agent"}, :invalid_argument},
     {{:oauth_client_required, "google"}, :setup_required},
     {{:corrupt, {:digest, "The artifact"}}, :corrupt},
-    {{:corrupt, {:profile, "prof_1"}}, :corrupt},
     {{:corrupt, {:manifest, "r:local.x:1.0.0"}}, :corrupt},
     {{:dependency_unreadable, "r:local.x:1.0.0", :malformed_manifest}, :corrupt},
     {:projection_unavailable, :unavailable},
@@ -371,7 +370,6 @@ defmodule Prima.RefusalTest do
     {:attempt_not_owner, :conflict},
     {:slot_not_held, :not_owner},
     {:conflict, :conflict},
-    {:retry_grant_moved, :conflict},
     {:hold_expired, :conflict},
     {:step_superseded, :conflict},
     {:parent_ended, :conflict},
@@ -551,24 +549,11 @@ defmodule Prima.RefusalTest do
      "Aqua did not start within a minute."}
   ]
 
-  @regranted "stopped because the grant of its model's key it was working under " <>
-               "changed while it worked."
-
-  # A turn refused for a grant that moved past it: what moved, then what
-  # the person does where it is read.
-  @grant_rows [
-    {{:consent_moved, "Aqua", :message}, :conflict,
-     "Aqua " <> @regranted <> " Send a message to go on."},
-    {{:consent_moved, "Scout", :ask}, :conflict,
-     "Scout " <> @regranted <> " Ask Scout for it again."},
-    {{:consent_moved, "Aqua", :none}, :conflict, "Aqua " <> @regranted}
-  ]
-
-  # The access, setup, program and grant rows are rostered with their
-  # classes too.
+  # The access, setup and program rows are rostered with their classes
+  # too.
   @rostered @rostered ++
               for(
-                {reason, class, _sentence} <- @access_rows ++ @program_rows ++ @grant_rows,
+                {reason, class, _sentence} <- @access_rows ++ @program_rows,
                 do: {reason, class}
               )
 
@@ -664,13 +649,6 @@ defmodule Prima.RefusalTest do
 
     test "every access and setup row reads as its class and its words" do
       for {reason, class, sentence} <- @access_rows do
-        assert %Refusal{class: ^class, message: ^sentence} = Refusal.classify(reason),
-               "#{inspect(reason)} reads as #{inspect(Refusal.classify(reason))}"
-      end
-    end
-
-    test "a turn refused for a grant that moved reads as what moved and what to do there" do
-      for {reason, class, sentence} <- @grant_rows do
         assert %Refusal{class: ^class, message: ^sentence} = Refusal.classify(reason),
                "#{inspect(reason)} reads as #{inspect(Refusal.classify(reason))}"
       end
@@ -869,9 +847,6 @@ defmodule Prima.RefusalTest do
       assert Refusal.message({:corrupt, {:digest, "Payload x/input"}}) ==
                "Payload x/input does not match its recorded digest and was not served"
 
-      assert Refusal.message({:corrupt, {:profile, "prof_secret"}}) ==
-               "The stored profile is damaged and cannot be used."
-
       assert Refusal.message({:corrupt, {:manifest, "r:local.x:1.0.0"}}) ==
                "The stored manifest is damaged."
 
@@ -885,7 +860,7 @@ defmodule Prima.RefusalTest do
                "The stored retention settings are damaged."
     end
 
-    test "a run's damaged entry graph is damage, named without its ref or a grant to make" do
+    test "a run's damaged entry graph is damage, named without its ref" do
       assert %Refusal{class: :corrupt, message: message} =
                Refusal.classify({:corrupt, {:entry_graph, "r:local.secret-name:1.0.0"}})
 

@@ -65,7 +65,7 @@ defmodule Cyfr.Bus.Execution do
     cancelled: "The run was cancelled.",
     timed_out: "The run ran out of time.",
     refused: "The run was refused.",
-    needs_setup: "The run needs a setup or a grant first.",
+    needs_setup: "The run needs a setup first.",
     waits_for_you: "The run waits for your confirmation.",
     rate_limited: "The run reached a limit.",
     unavailable: "Something the run needs is unavailable.",

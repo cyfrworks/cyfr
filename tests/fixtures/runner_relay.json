@@ -59,7 +59,7 @@
       },
       {
         "code": "rate_limited",
-        "why": "the consented rate is exhausted"
+        "why": "the node's rate is exhausted"
       },
       {
         "code": "method_blocked",

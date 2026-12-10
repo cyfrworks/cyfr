@@ -18,7 +18,7 @@ pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this at
 /// An assignment whose authority or reagent the runner cannot read.
 pub const UNRUNNABLE: &str = "Execution error: the assignment could not be run";
 
-/// A run whose node consents no memory at all, refused before its
+/// A run whose node allows no memory at all, refused before its
 /// reagent is fetched, as the engine before this one refused it.
 pub const NO_MEMORY: &str = "Execution error: the engine raised an internal error";
 
@@ -107,8 +107,8 @@ pub fn call_failed(export: &str, words: &str) -> String {
 }
 
 /// A trap's `sentence` (`call_failed`) after the store refused the run's
-/// memory a growth past the node's `limit` bytes: the limit is the node's
-/// consent, in MiB when it is a whole number of them.
+/// memory a growth past the node's `limit` bytes, named in MiB when it is
+/// a whole number of them.
 pub fn out_of_memory(sentence: &str, limit: u64) -> String {
     const MIB: u64 = 1024 * 1024;
     let limit = if limit.is_multiple_of(MIB) {
@@ -220,8 +220,7 @@ pub const SLEEP_PENDING: &str = "A sleep is pending: a run has one sleep at a ti
 
 /// A request past its node's `max_request_size`, or the relay's bound, or
 /// the worker service's check.
-pub const REQUEST_TOO_LARGE: &str =
-    "Request exceeds the consented max_request_size for this reagent.";
+pub const REQUEST_TOO_LARGE: &str = "Request exceeds the max_request_size for this reagent.";
 
 /// A request's head past the relay's bounds.
 pub const URL_TOO_LONG: &str = "Request refused: its URL is longer than 8192 bytes";
@@ -301,7 +300,7 @@ pub const SERVICE_SCHEME: &str =
 pub const SERVICE_HEADER: &str = "HTTP egress refused by the worker service's check: the request \
                                   sets a header only the client making it sets";
 pub const SERVICE_SIZE: &str = "HTTP egress refused by the worker service's check: the request's \
-                                body, URL and headers exceed the consented max_request_size";
+                                body, URL and headers exceed the max_request_size";
 pub const SERVICE_METADATA: &str = "metadata IP blocked";
 
 /// The worker service's check of a request to `host`, outside the egress
@@ -313,7 +312,7 @@ pub fn service_domain(host: &str) -> String {
 }
 
 /// A URL of `scheme`, or of none, where the runner fetches http and https
-/// alone: no consent admits another.
+/// alone: no manifest admits another.
 pub fn scheme_blocked(scheme: Option<&str>) -> String {
     const ONLY: &str = "and only http and https URLs are fetched";
     match scheme {
@@ -321,7 +320,7 @@ pub fn scheme_blocked(scheme: Option<&str>) -> String {
         None => format!("HTTP egress refused: the URL has no scheme, {ONLY}"),
     }
 }
-pub const RATE_LIMITED: &str = "HTTP egress refused: the consented rate limit is exhausted";
+pub const RATE_LIMITED: &str = "HTTP egress refused: the rate limit is exhausted";
 
 /// A request that timed out, or whose connection did, after `ms`.
 pub fn request_timeout(ms: u64) -> String {
@@ -348,7 +347,7 @@ pub fn http_failed(code: &str) -> String {
 
 /// A storage write past its node's `max_request_size`.
 pub fn storage_too_large(max: u64) -> String {
-    format!("Storage refused: the contents are past the consented max_request_size ({max} bytes)")
+    format!("Storage refused: the contents are past the max_request_size ({max} bytes)")
 }
 
 /// A storage write whose call would be past a host call's bound.
@@ -369,15 +368,14 @@ pub const FIELD_NAME: &str = "A field's name is 1 to 256 bytes with no control c
 pub const CREDENTIALS_UNAVAILABLE: &str = "the credential store is unavailable";
 
 /// An event past its node's `max_request_size`, or past one call.
-pub const EVENT_TOO_LARGE: &str = "Event exceeds the consented max_request_size for this reagent.";
+pub const EVENT_TOO_LARGE: &str = "Event exceeds the max_request_size for this reagent.";
 pub const EMIT_FAILED: &str = "The emit call failed.";
 
 /// A host call CYFR did not answer as one, or refused in no words of its own.
 pub const CALL_FAILED: &str = "The call failed.";
 
 /// A child's or a tool's arguments past their room.
-pub const INVOKE_TOO_LARGE: &str =
-    "Request exceeds the consented max_request_size for this reagent.";
+pub const INVOKE_TOO_LARGE: &str = "Request exceeds the max_request_size for this reagent.";
 
 /// A child that names no reagent.
 pub const NO_REFERENCE: &str = "A child names its reagent's reference";

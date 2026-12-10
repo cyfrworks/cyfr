@@ -99,7 +99,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert Transition.refusal?(:connection_not_granted)
 
       assert Transition.deny_message(:connection_not_granted) ==
-               "the named account is not bound on this edge"
+               "the named connection is none of the person's own vault entries"
     end
   end
 

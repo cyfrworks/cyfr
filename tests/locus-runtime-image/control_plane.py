@@ -114,7 +114,7 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtur
 # The sentences CYFR refuses an attached request with (`Prima.Refusal`).
 ATTACHED_REFUSALS = {
     "credential_header_refused": "A request that names a connection carries no credential header.",
-    "connection_not_granted": "This account is not granted to the reagent; grant it first.",
+    "connection_not_granted": "This connection is none of your own vault entries the reagent can use; name one of them, or none.",
     "destination_mismatch": "The request goes outside the destination its credential is bound to.",
 }
 

@@ -110,16 +110,16 @@ defmodule Prima.Authority.Transition do
   def deny_message(:edge_only), do: "no edge of this node's manifest declares the reagent"
   def deny_message({:need, :required}), do: "a declared need is required for this invocation"
   def deny_message({:need, :undeclared}), do: "the named need is not declared by this node"
-  def deny_message(:tool_not_granted), do: "tool not granted on this node's consent"
+  def deny_message(:tool_not_granted), do: "the tool is not among this node's tools"
 
   def deny_message(:tool_server_not_granted),
-    do: "tool server not granted on this node's consent"
+    do: "the tool server is not among this node's tools"
 
   def deny_message(:unbound_control_plane),
     do: "an unbound context cannot reach the control plane"
 
   def deny_message(:connection_not_granted),
-    do: "the named account is not bound on this edge"
+    do: "the named connection is none of the person's own vault entries"
 
   def deny_message(:stale_attempt), do: "the invoking attempt no longer holds its execution"
 

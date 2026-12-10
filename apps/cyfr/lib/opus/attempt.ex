@@ -2169,7 +2169,7 @@ defmodule Opus.Attempt do
   # carries the payload itself — so the guest is told the shape of the
   # failure and never its contents.
   defp refusal_message(reason) when is_binary(reason), do: reason
-  defp refusal_message(:binding_mismatch), do: "the credential no longer matches its consent"
+  defp refusal_message(:binding_mismatch), do: "the credential changed since the run chose it"
   defp refusal_message(:unseal_failed), do: "the credential could not be unsealed"
   defp refusal_message(:no_oauth_material), do: "this credential carries no OAuth material"
   defp refusal_message(:resolver_unavailable), do: "the credential store is unavailable"

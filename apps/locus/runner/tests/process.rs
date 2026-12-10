@@ -414,7 +414,7 @@ fn a_module_never_instantiated_makes_no_memory_and_an_imported_one_is_refused_un
 
 #[test]
 fn a_memory_consent_below_the_default_or_above_it_bounds_growth_exactly_at_it() {
-    // The node's consented max_memory_bytes, in 64 KiB pages, whatever it
+    // The node's max_memory_bytes, in 64 KiB pages, whatever it
     // is: below the default, the default, and above it.
     const MIB: u64 = 1024 * 1024;
     for consent in [8 * MIB, 64 * MIB, 128 * MIB] {
@@ -932,12 +932,12 @@ fn a_reagent_importing_cyfr_host_interfaces_its_grant_lacks_runs_and_cyfr_refuse
         (
             "tool_call",
             "tool_denied",
-            "tool not granted on this node's consent",
+            "the tool is not among this node's tools",
         ),
         (
             "oauth_token",
             "connection_not_granted",
-            "the named account is not bound on this edge",
+            "the named connection is none of the person's own vault entries",
         ),
     ];
     service.assign(

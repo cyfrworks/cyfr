@@ -1308,9 +1308,9 @@
       "body_iv_hex": "c27a9f4e1b8d3065a4f2c9e1",
       "body_sealed": "wnqfThuNMGWk8snhVcsYEba4bxyn6IgEdeLuz3O-CPirRmnAEXjyW3JUD8cS__IT5x7vlB3ajuknrBhsdQQLdrh1Pk0qhBEn-gPqYJTDYEucj-xKkR5J2_T73395TGfiEZAo38DKfVU8H21kpbLoxO6a1bwYWlz3IxWKHjjYb3CC1nJufzmsaUX9g_WW6LJWX_hguHHVn0ArRUCuHXH2neCezFpLQaHWXgGnh30x7S76KhO9IZ0M9-y8C-xqsoKg5rlpyrkyZPtMupxys6Rvyd8ePA",
       "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305254192 nonce=n_host_admit_child_named body=41269ff3f2342edc699beed7bc141026fdadda20b868264ad75270ca54755024 mac=nV3HnIBcs_sPBLkAYk7t1T3Sb_I9J9uerQ_tBi64cMU",
-      "answer": "{\"v\":4,\"error\":\"guest_error\",\"message\":\"This account is not granted to the reagent; grant it first.\",\"type\":\"connection_not_granted\"}",
+      "answer": "{\"v\":4,\"error\":\"guest_error\",\"message\":\"This connection is none of your own vault entries the reagent can use; name one of them, or none.\",\"type\":\"connection_not_granted\"}",
       "answer_iv_hex": "e61d4b8a2f9c7053b8e1a6d4",
-      "answer_sealed": "5h1Lii-ccFO44abUKBNTEKgj66BoC9qlBdLuzLM0s7RHkDfLqaR2JEtJg8QqBlAa3PTpnVLglC-DQ9FPwgBRT9o6QWiCvisoYESG2bLaKyn8BR7gTUbW_X6NiNxJJVybE9HNxv7jQpWxmT5oUJtv3yRwWu2CLqLbMMBWsJoAdrGUradEvz7cCJ5UDE2G4ES52YMi8srz0Ah7jqo8ovWlr_A"
+      "answer_sealed": "5h1Lii-ccFO44abUNyYkeLTVARrYgVm-DgsMr7M0s7RHkDfLqaR2JEtJg8QqBlAa3PTpnVLglC-DQ9FPwgBRT9o6QWiCvisoYEaK1LPKJim1AwPgSlqCs3aRjJJSJhjCCMufkvnxDMeimSxhSs8xkTdwUuaFLr_HdYZNp4gTPf3Mr7BcoXuLQdkMQ02J6ELt34Ipjcv6hCN0maZ-9v-zrePi8nb0RDg5pt_xzBm8CgrHu-6nAlRh0qMjdkwk8elH1z2kiCcBaA"
     },
     {
       "name": "entry",
