@@ -18,6 +18,12 @@ defmodule Sanctum.Egress do
   A new outside service the control plane calls joins through this
   transport.
 
+  Each request is made on a connection of its own (`Sanctum.Egress.Connection`),
+  which Mint opens to the pinned address and closes once the answer is read or
+  the request fails: no pool holds it. So no request waits on a connection
+  another holds, a long poll to the Locus backends service among them, and
+  nothing is left behind for a host once its requests have ended.
+
   A guest's request never comes here. Opus pins its target under the
   attempt's authority (`Opus.Host.Egress`); the runtime service connects
   a guest's own fetch to that pin for its runners (the Go runtime's relay),
@@ -82,6 +88,7 @@ defmodule Sanctum.Egress do
           |> Keyword.put(:headers, headers)
           |> put_unless_nil(:body, body)
           |> put_unless_nil(:into, max_bytes && Prima.BoundedBody.collector(max_bytes))
+          |> Keyword.put(:adapter, Sanctum.Egress.Connection)
 
         case Req.request(req_opts) do
           {:ok, %Req.Response{status: status, headers: resp_headers} = resp} ->
@@ -108,4 +115,152 @@ defmodule Sanctum.Egress do
       Enum.map(List.wrap(vs), &{to_string(k), to_string(&1)})
     end)
   end
+end
+
+defmodule Sanctum.Egress.Connection do
+  @moduledoc false
+
+  # The Req adapter `Sanctum.Egress.pinned_request/5` makes its request
+  # through: one connection, opened to the pinned address under the pin's
+  # connect options and closed on every path, so no pool, process or name
+  # outlives the request. Req's own adapter would start a Finch for every
+  # distinct set of connect options (one per pinned host name), never
+  # stopped, and hold every request to one address to its 50 connections.
+  #
+  # The connect options are those `Prima.Network.pin/3` built: the host name
+  # kept for SNI, the certificate check and the `Host` header, the connect
+  # timeout, and the protocols and transport options where given. As Finch
+  # opens a connection: `nodelay` unless set, TCP keepalive, read
+  # passively. `:receive_timeout` bounds each read, as it bounds Finch's.
+  # Errors are Req's, as its adapter reports them.
+
+  @spec run(Req.Request.t()) :: {Req.Request.t(), Req.Response.t() | Exception.t()}
+  def run(%Req.Request{} = request) do
+    connect = Map.get(request.options, :connect_options, [])
+    url = request.url
+    scheme = if url.scheme == "https", do: :https, else: :http
+
+    transport_opts =
+      connect
+      |> Keyword.get(:transport_opts, [])
+      |> Keyword.put_new(:timeout, Keyword.fetch!(connect, :timeout))
+      |> Keyword.put_new(:nodelay, true)
+      |> Keyword.put(:keepalive, true)
+
+    conn_opts = [
+      hostname: Keyword.fetch!(connect, :hostname),
+      transport_opts: transport_opts,
+      protocols: Keyword.get(connect, :protocols, [:http1]),
+      mode: :passive
+    ]
+
+    {:ok, address} = :inet.parse_address(String.to_charlist(url.host))
+
+    case Mint.HTTP.connect(scheme, address, url.port, conn_opts) do
+      {:ok, conn} ->
+        # Every later state of `conn` holds this one socket, so closing it
+        # here closes the connection however the exchange ended.
+        try do
+          exchange(conn, request)
+        after
+          Mint.HTTP.close(conn)
+        end
+
+      {:error, error} ->
+        {request, failure(error)}
+    end
+  end
+
+  defp exchange(conn, request) do
+    method = request.method |> to_string() |> String.upcase()
+    path = path(request.url)
+    headers = for {name, values} <- request.headers, value <- values, do: {name, value}
+
+    case Mint.HTTP.request(conn, method, path, headers, request.body) do
+      {:ok, conn, ref} ->
+        answer = %{
+          ref: ref,
+          request: request,
+          response: Req.Response.new(),
+          body: [],
+          data?: false
+        }
+
+        read(conn, answer, Map.get(request.options, :receive_timeout, 15_000))
+
+      {:error, _conn, error} ->
+        {request, failure(error)}
+    end
+  end
+
+  defp path(%URI{path: path, query: query}) do
+    path = if path in [nil, ""], do: "/", else: path
+    if query in [nil, ""], do: path, else: path <> "?" <> query
+  end
+
+  defp read(conn, answer, timeout) do
+    case Mint.HTTP.recv(conn, 0, timeout) do
+      {:ok, conn, responses} ->
+        case answered(responses, answer) do
+          {:more, answer} -> read(conn, answer, timeout)
+          {:done, answer} -> {answer.request, finished(answer)}
+          {:error, error} -> {answer.request, failure(error)}
+        end
+
+      {:error, _conn, error, _responses} ->
+        {answer.request, failure(error)}
+    end
+  end
+
+  # One read's pieces of the answer, in order. A status after an
+  # informational one starts the answer again; the header block after the
+  # status is the answer's head, and a block after its body is a trailer
+  # section, which is not kept. An `into:` function that halts ends it.
+  defp answered([], answer), do: {:more, answer}
+
+  defp answered([{:status, ref, status} | rest], %{ref: ref} = answer),
+    do: answered(rest, %{answer | response: %{answer.response | status: status}})
+
+  defp answered([{:headers, ref, fields} | rest], %{ref: ref, data?: false} = answer) do
+    headers = Req.Response.new(headers: fields).headers
+    answered(rest, %{answer | response: %{answer.response | headers: headers}})
+  end
+
+  defp answered([{:headers, ref, _trailers} | rest], %{ref: ref} = answer),
+    do: answered(rest, answer)
+
+  defp answered([{:data, ref, data} | rest], %{ref: ref} = answer) do
+    answer = %{answer | data?: true}
+
+    case answer.request.into do
+      nil ->
+        answered(rest, %{answer | body: [answer.body | data]})
+
+      into when is_function(into, 2) ->
+        case into.({:data, data}, {answer.request, answer.response}) do
+          {:cont, {request, response}} ->
+            answered(rest, %{answer | request: request, response: response})
+
+          {:halt, {request, response}} ->
+            {:done, %{answer | request: request, response: response}}
+        end
+    end
+  end
+
+  defp answered([{:done, ref} | _rest], %{ref: ref} = answer), do: {:done, answer}
+  defp answered([{:error, ref, error} | _rest], %{ref: ref}), do: {:error, error}
+  defp answered([_other | rest], answer), do: answered(rest, answer)
+
+  defp finished(%{request: %{into: nil}} = answer),
+    do: %{answer.response | body: IO.iodata_to_binary(answer.body)}
+
+  defp finished(answer), do: answer.response
+
+  defp failure(%Mint.TransportError{reason: reason}), do: %Req.TransportError{reason: reason}
+
+  defp failure(%Mint.HTTPError{module: Mint.HTTP2, reason: reason}),
+    do: %Req.HTTPError{protocol: :http2, reason: reason}
+
+  defp failure(%Mint.HTTPError{reason: reason}),
+    do: %Req.HTTPError{protocol: :http1, reason: reason}
 end

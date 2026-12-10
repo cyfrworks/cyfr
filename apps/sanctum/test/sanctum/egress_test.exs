@@ -10,8 +10,13 @@ defmodule Sanctum.EgressTest do
   BEFORE it connects — a refused destination must never reach `Req` — and
   that the streaming ceiling it hands the collector behaves on a real
   `Req.Response`, which is why these cases sit in the app that has `req`.
+
+  Each request has a connection of its own: one answers while many others
+  hold a long poll, and requests to many hosts leave behind what a request
+  to one does. The second counts the node's connection pools and atoms, so
+  the module runs alone.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Sanctum.Egress
   alias Sanctum.Test.Resolver
@@ -23,6 +28,140 @@ defmodule Sanctum.EgressTest do
       calls = Process.get({__MODULE__, :calls}, 0)
       Process.put({__MODULE__, :calls}, calls + 1)
       {:ok, if(calls == 0, do: {127, 0, 0, 1}, else: {169, 254, 169, 254})}
+    end
+  end
+
+  # Every name is this machine's loopback, where the stand-in listens.
+  defmodule LoopbackResolver do
+    def getaddr(_name, :inet), do: {:ok, {127, 0, 0, 1}}
+  end
+
+  test "a request answers while 60 others each hold a long poll" do
+    with_stand_in(fn port ->
+      url = "http://127.0.0.1:#{port}"
+      opts = [private_policy: :allow_all, receive_timeout: 30_000]
+
+      polls =
+        for _ <- 1..60 do
+          Task.async(fn -> Egress.pinned_request(:post, url <> "/hold", [], "{}", opts) end)
+        end
+
+      held =
+        for n <- 1..60 do
+          assert_receive {:held, handler}, 5_000, "only #{n - 1} of 60 long polls reached it"
+          handler
+        end
+
+      assert {:ok, 200, _headers, "answered"} =
+               Egress.pinned_request(:post, url <> "/answer", [], "{}", opts)
+
+      Enum.each(held, &send(&1, :release))
+
+      for poll <- polls do
+        assert {:ok, 200, _headers, "released"} = Task.await(poll, 5_000)
+      end
+    end)
+  end
+
+  test "requests to many hosts leave what a request to one leaves" do
+    with_stand_in(fn port ->
+      request = fn host ->
+        Egress.pinned_request(:get, "http://#{host}:#{port}/answer", [], nil,
+          resolver: LoopbackResolver,
+          private_policy: :allow_all
+        )
+      end
+
+      assert {:ok, 200, _headers, "answered"} = request.("host-0.test")
+      after_one = left()
+
+      for n <- 1..20 do
+        assert {:ok, 200, _headers, "answered"} = request.("host-#{n}.test")
+      end
+
+      assert left() == after_one
+    end)
+  end
+
+  # What a request may leave on this node: Req's connection pools and the
+  # names they are registered under.
+  defp left do
+    %{
+      pools: DynamicSupervisor.count_children(Req.FinchSupervisor).active,
+      atoms: :erlang.system_info(:atom_count)
+    }
+  end
+
+  # A stand-in backends service: each connection is served by a process of
+  # its own, which tells the test of a `/hold` and answers it once told to
+  # release it, answers an `/answer` at once, and ends when the client
+  # closes the connection.
+  defp with_stand_in(run) do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}, backlog: 128])
+
+    {:ok, {_, port}} = :inet.sockname(listener)
+    caller = self()
+    acceptor = spawn_link(fn -> accept(listener, caller) end)
+
+    try do
+      run.(port)
+    after
+      Process.unlink(acceptor)
+      Process.exit(acceptor, :kill)
+      :gen_tcp.close(listener)
+    end
+  end
+
+  defp accept(listener, caller) do
+    {:ok, socket} = :gen_tcp.accept(listener)
+    handler = spawn(fn -> serve(caller) end)
+    :ok = :gen_tcp.controlling_process(socket, handler)
+    send(handler, {:socket, socket})
+    accept(listener, caller)
+  end
+
+  defp serve(caller) do
+    receive do
+      {:socket, socket} ->
+        {:ok, head} = read_head(socket, "")
+
+        body =
+          case head do
+            "POST /hold" <> _ ->
+              send(caller, {:held, self()})
+
+              receive do
+                :release -> "released"
+              end
+
+            _answer ->
+              "answered"
+          end
+
+        :ok =
+          :gen_tcp.send(
+            socket,
+            "HTTP/1.1 200 OK\r\ncontent-length: #{byte_size(body)}\r\n\r\n" <> body
+          )
+
+        {:error, :closed} = drain(socket)
+    end
+  end
+
+  defp read_head(socket, read) do
+    if String.contains?(read, "\r\n\r\n") do
+      {:ok, read}
+    else
+      with {:ok, more} <- :gen_tcp.recv(socket, 0), do: read_head(socket, read <> more)
+    end
+  end
+
+  # Whatever else the client sends, until it closes the connection.
+  defp drain(socket) do
+    case :gen_tcp.recv(socket, 0) do
+      {:ok, _more} -> drain(socket)
+      {:error, reason} -> {:error, reason}
     end
   end
 

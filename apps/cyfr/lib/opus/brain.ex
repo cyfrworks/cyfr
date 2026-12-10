@@ -1847,8 +1847,7 @@ defmodule Opus.Brain do
   # A call of the one command's that cannot be handed that bound: an open
   # waits a margin past its deadline (`Opus.Programs.box_open/4`), and a
   # write's HTTP timeouts bound neither the name's resolution nor the
-  # whole answer, and one for each remainder would be a connection pool
-  # for each (`Prima.Network.pin/3`). It runs beside the holder and is
+  # whole answer. It runs beside the holder and is
   # given up at the deadline; one past it is not made.
   defp cut(%{until: nil}, call), do: call.()
 

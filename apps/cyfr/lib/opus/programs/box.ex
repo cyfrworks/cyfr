@@ -2609,13 +2609,12 @@ defmodule Opus.Programs.Box do
 
   # The one place an open is sent from: only while the owner's opening
   # acts, the lifetime is of this boot's generation and the service runs
-  # the lifetime's boot, and in a process of its own, monitored here, whose wait reaches
-  # just past the deadline, or to the connect timeout where that is later:
-  # the box's own timer ends the open at the deadline either way. That
-  # process is the open's worker: a watcher of its own ends it with the box
-  # (`tether/2`), and the box stops it at every other end of its open
-  # (`stop_worker/1`), so no hold, put or open of a start already over is
-  # ever sent. Nothing links them: a worker lost leaves the box running.
+  # the lifetime's boot, and in a process of its own, monitored here, whose
+  # wait reaches just past the deadline: the box's own timer ends the open
+  # at the deadline. That process is the open's worker: a watcher of its
+  # own ends it with the box (`tether/2`), and the box stops it at every
+  # other end of its open (`stop_worker/1`), so no hold, put or open of a
+  # start already over is ever sent. Nothing links them: a worker lost leaves the box running.
   defp start_open(state, %{lifetime: lifetime} = open) do
     cond do
       not holds_slot?(state, lifetime) ->
@@ -2632,15 +2631,12 @@ defmodule Opus.Programs.Box do
         left = max(open.deadline - now_ms(), 0)
         grant = grant(state, owner_of(lifetime), lifetime)
 
-        # A request's timeout below the connect timeout becomes that timeout
-        # (`Prima.Network.pin/3`), and each distinct one a connection pool.
-        wait = max(left + @open_transport_ms, Prima.Network.connect_timeout_ms())
         loads_packs = match?(%{packs: true}, state.owners[owner_of(lifetime)])
 
         params =
           Map.merge(open.params, %{
             lifetime: lifetime,
-            timeout_ms: wait,
+            timeout_ms: left + @open_transport_ms,
             within_ms: left,
             loads_packs: loads_packs
           })
