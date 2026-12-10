@@ -141,7 +141,6 @@
 0.3	apps/cyfr/test/aqua/browser_setting_test.exs
 2.1	apps/cyfr/test/aqua/canvas_write_test.exs
 16.2	apps/cyfr/test/aqua/child_read_threads_test.exs
-0.3	apps/cyfr/test/aqua/consent_status_test.exs
 0.2	apps/cyfr/test/aqua/crew_bound_test.exs
 159.3	apps/cyfr/test/aqua/crew_test.exs
 0.4	apps/cyfr/test/aqua/day_test.exs
@@ -320,7 +319,6 @@
 0.1	apps/cyfr/test/cyfr/admission_test.exs
 0.2	apps/cyfr/test/cyfr/application_boot_test.exs
 0.4	apps/cyfr/test/cyfr/application_test.exs
-12.2	apps/cyfr/test/cyfr/approved_entry_writers_test.exs
 13.3	apps/cyfr/test/cyfr/async_env_guard_test.exs
 51.6	apps/cyfr/test/cyfr/boundaries_test.exs
 23.3	apps/cyfr/test/cyfr/boundary_declarations_test.exs
@@ -579,7 +577,6 @@
 0.6	apps/cyfr/test/opus/chain_scope_test.exs
 0.1	apps/cyfr/test/opus/charge_test.exs
 0.3	apps/cyfr/test/opus/close_after_cancel_test.exs
-0.0	apps/cyfr/test/opus/close_setup_reason_test.exs
 0.1	apps/cyfr/test/opus/credentialed_ingress_gate_test.exs
 3.9	apps/cyfr/test/opus/emit_test.exs
 0.9	apps/cyfr/test/opus/events_test.exs
@@ -655,7 +652,6 @@
 1.1	apps/cyfr/test/prism_web/live/api_keys_live_test.exs
 0.1	apps/cyfr/test/prism_web/live/aqua_live/catalog_test.exs
 7.4	apps/cyfr/test/prism_web/live/aqua_live/scrolls_component_test.exs
-1.8	apps/cyfr/test/prism_web/live/aqua_live_consent_status_test.exs
 188.3	apps/cyfr/test/prism_web/live/aqua_live_test.exs
 45.1	apps/cyfr/test/prism_web/live/aqua_panel_live_test.exs
 8.8	apps/cyfr/test/prism_web/live/aqua_setup_test.exs
@@ -716,7 +712,6 @@
 1.5	apps/cyfr/test/prism_web/sign_in_trace_test.exs
 4.3	apps/cyfr/test/prism_web/tool_seam_test.exs
 0.3	apps/cyfr/test/sanctum/api_key_athanor_scope_test.exs
-0.6	apps/cyfr/test/sanctum/api_key_capability_test.exs
 0.5	apps/cyfr/test/sanctum/cipher/cipher_integration_test.exs
 0.8	apps/cyfr/test/sanctum/consent/entries_test.exs
 1.1	apps/cyfr/test/sanctum/context_focus_test.exs
@@ -930,7 +925,6 @@
 2.9	apps/sanctum/test/sanctum/attach_test.exs
 0.0	apps/sanctum/test/sanctum/auth_tenant_resolution_test.exs
 0.0	apps/sanctum/test/sanctum/authority/authority_test.exs
-0.0	apps/sanctum/test/sanctum/authority/blob_selection_wire_test.exs
 0.1	apps/sanctum/test/sanctum/authority/budget_guard_test.exs
 0.0	apps/sanctum/test/sanctum/authority/consumption_property_test.exs
 0.1	apps/sanctum/test/sanctum/authority/depth_budget_property_test.exs
