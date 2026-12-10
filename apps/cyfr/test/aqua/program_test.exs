@@ -2082,17 +2082,22 @@ defmodule Aqua.ProgramTest do
       [input] = inputs(ctx, turn)
 
       # The one excerpt, read under the person's own seat, in the one
-      # block the API path places last in its request.
+      # block the API path places last in its request: after its heading,
+      # in the outside frame the thread's mark closes, since what other
+      # people wrote is outside material.
       {:ok, excerpt} =
         Aqua.RoomExcerpt.read(ctx, %{shared_thread_id: beside.id, title: "Beside"})
 
       assert excerpt =~ "ROOM-LINE"
+      mark = Aqua.Reader.mark(Instances.a(), thread.id)
+
+      framed =
+        "## Read from a shared thread\n\n⟦#{mark} outside shared thread⟧\n" <>
+          excerpt <> "\n⟦#{mark} end⟧"
 
       assert post ==
                with_facts(
-                 posted(input, turn, "what did they say?", [
-                   %{"type" => "text", "text" => "## Read from a shared thread\n\n" <> excerpt}
-                 ])
+                 posted(input, turn, "what did they say?", [%{"type" => "text", "text" => framed}])
                )
 
       say(fake, row, accepted(input))

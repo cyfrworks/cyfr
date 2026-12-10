@@ -278,7 +278,9 @@ defmodule Aqua.Loop.Policy do
 
   # The families whose answers are CYFR's own words: its records of the
   # athanor's agents, notes, crew, threads, schedules, layout, shares and
-  # system. Every other family is outside until it is named here.
+  # system, but for a shared thread's lines (`threads.read`), which
+  # `answer_of/1` names outside first. Every other family is outside
+  # until it is named here.
   @own_families ~w(aqua notes crew thread threads workspace schedule layout share system)
 
   @doc """
@@ -286,12 +288,16 @@ defmodule Aqua.Loop.Policy do
   (`aqua.skill_get`); `:own` for a family whose answers are CYFR's own
   words, and the `ui` and `request_setup` calls; `:outside` for every
   other, an outside server's tool, a launch and a family not named among
-  them, whose answer is what an outside source returned.
+  them, whose answer is what an outside source returned. A shared
+  thread's lines (`threads.read`) are outside too: what other people
+  wrote, whatever it says; the list of threads (`threads.list`) stays
+  CYFR's own.
   """
   @spec answer_of(Call.t()) :: :scroll | :own | :outside
   def answer_of(%Call{kind: kind}) when kind in [:external, :launch], do: :outside
   def answer_of(%Call{kind: :ui}), do: :own
   def answer_of(%Call{tool: "aqua", action: "skill_get"}), do: :scroll
+  def answer_of(%Call{tool: "threads", action: "read"}), do: :outside
   def answer_of(%Call{tool: tool}) when tool in @own_families, do: :own
   def answer_of(%Call{}), do: :outside
 

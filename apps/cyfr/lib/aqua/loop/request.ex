@@ -26,7 +26,8 @@ defmodule Aqua.Loop.Request do
   a `tool` message with the call's name, a compaction stands in for the
   rows before its boundary, and a call that never got its result carries
   a synthetic one saying so. The room excerpt is a transient block on
-  this request's last `user` message; the turn's attachments are typed
+  this request's last `user` message, in the outside frame
+  (`excerpt_block/2`); the turn's attachments are typed
   blocks on its initiating message, and a later post's files are typed
   blocks on that post's own message, where it stands.
   """
@@ -473,7 +474,8 @@ defmodule Aqua.Loop.Request do
   (`t:Aqua.Reader.reading/0`). Every row the request carries that holds a
   file the person deleted (the reading's `removed`) is named in one block
   beside the initiating message's own. `opts`: `:excerpt` (the room
-  excerpt, a transient block), `:attachments` (typed blocks for the
+  excerpt, a transient block framed with the reading's `frames`),
+  `:attachments` (typed blocks for the
   initiating message), `:task_message_id` (which message those blocks
   belong to; without it they land on the first user message, which is
   only the right one in a transcript of one), `:files` (typed blocks by
@@ -495,7 +497,7 @@ defmodule Aqua.Loop.Request do
     |> merge_same_role()
     |> Enum.map(&joined_text/1)
     |> attach_blocks(blocks, Keyword.get(opts, :task_message_id))
-    |> attach(:excerpt, Keyword.get(opts, :excerpt))
+    |> attach(Keyword.get(opts, :excerpt), Map.get(reading, :frames))
   end
 
   @doc """
@@ -792,11 +794,18 @@ defmodule Aqua.Loop.Request do
   The room excerpt (`Aqua.RoomExcerpt.read/2`, the turn spec's
   `excerpt`) as the one block a brain is handed: placed last in an API
   request (`messages/3`), and after the text of the turn's opening post a
-  program is written (`Aqua.Harness.Program`).
+  program is written (`Aqua.Harness.Program`). What other people wrote
+  is outside material, whatever it says, so after its heading it reads
+  in the outside frame `frames` writes, under the name `shared thread`
+  (`Aqua.Reader.outside/3`; nil, where nothing is handed to a model,
+  answers it unframed).
   """
-  @spec excerpt_block(String.t()) :: map()
-  def excerpt_block(excerpt) when is_binary(excerpt),
-    do: %{"type" => "text", "text" => @excerpt_prefix <> excerpt}
+  @spec excerpt_block(String.t(), String.t() | nil) :: map()
+  def excerpt_block(excerpt, frames) when is_binary(excerpt),
+    do: %{
+      "type" => "text",
+      "text" => @excerpt_prefix <> Reader.outside(frames, "shared thread", excerpt)
+    }
 
   @doc """
   The request without the room excerpt `attach/3` placed last: the form
@@ -847,11 +856,10 @@ defmodule Aqua.Loop.Request do
     |> strip_ids()
   end
 
-  defp attach(messages, _what, nil), do: strip_ids(messages)
-  defp attach(messages, _what, []), do: strip_ids(messages)
+  defp attach(messages, nil, _frames), do: strip_ids(messages)
 
-  defp attach(messages, :excerpt, excerpt) when is_binary(excerpt) do
-    block = excerpt_block(excerpt)
+  defp attach(messages, excerpt, frames) when is_binary(excerpt) do
+    block = excerpt_block(excerpt, frames)
 
     case List.last(messages) do
       %{"role" => "user"} = last ->

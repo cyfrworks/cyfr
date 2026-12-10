@@ -390,7 +390,8 @@ defmodule Aqua.Loop.PolicyTest do
   # What each answer is to the model that asked: a scroll read by name,
   # CYFR's own words, or what an outside source returned, which the
   # browser's page text and a program's output are though both are
-  # catalog actions, as is any family not named.
+  # catalog actions, as is any family not named, and a shared thread's
+  # lines, what other people wrote, though the list of threads is CYFR's.
   test "each call's answer is a scroll, CYFR's own, or outside" do
     rows = [
       {:scroll, "aqua.skill_get", %{"name" => "research"}},
@@ -399,7 +400,8 @@ defmodule Aqua.Loop.PolicyTest do
       {:own, "notes.read", %{"name" => "todo"}},
       {:own, "crew.ask", %{"member" => "planner", "task" => "t"}},
       {:own, "thread.post", %{"text" => "t"}},
-      {:own, "threads.read", %{"thread" => "thr_1"}},
+      {:own, "threads.list", %{}},
+      {:outside, "threads.read", %{"thread" => "thr_1"}},
       {:own, "workspace.list", %{}},
       {:own, "schedule.list", %{}},
       {:own, "ui", %{"action" => "navigate"}},
