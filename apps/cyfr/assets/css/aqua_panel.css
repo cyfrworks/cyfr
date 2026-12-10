@@ -9,22 +9,20 @@
  * the panel connects; none for a person whose panel has no athanor of their
  * own, whose column goes at connect, and none in the hand. The
  * desktop's area, a Dashboard page, the shelf and the fallback's line
- * begin after it (canvas_chrome.css), and so does the room the panel's
- * hook gives a docked panel, read from the list's own box. The panel
- * (`#aqua-panel-sheet`), floating, is an overlay over the page that takes
- * no room from it; standing docked (`data-aqua-pinned`, which the
- * `AquaPanel` hook sets), the desktop's area, a Dashboard page and what
- * opens over them end before it. The hook (js/aqua_panel/) writes its
- * rectangle as four custom properties on the panel's style; the values
- * below are where it stands before the hook has drawn it. Docked, it is
- * sized from its left edge alone; in the hand it is a sheet from the
- * bottom, with a handle and no edges or dock control, that shows the list
- * while the panel's root says `data-showing="list"` and the thread picked
- * otherwise, the way back to the list (`back`) and the list's own ×
- * drawn only there. The
- * panel wears Aqua's colour on its Aqua tab and the people's on its chat
- * tab (`data-to`). The hand starts under 768 CSS pixels, the width
- * js/canvas/geometry.js names. */
+ * begin after it (canvas_chrome.css), and so does the area the panel's
+ * hook places the panel in, read from the list's own box. The panel
+ * (`#aqua-panel-sheet`) is an overlay over the page that takes no room
+ * from it. The hook (js/aqua_panel/) writes its rectangle as four custom
+ * properties on the panel's style; the values below are where it stands
+ * before the hook has drawn it. In the hand it is a sheet from the
+ * bottom, with a handle and no edges, that shows the list while the
+ * panel's root says `data-showing="list"` and the thread picked
+ * otherwise, the way back to the list (`back`) and the list's own × drawn
+ * only there. The panel wears Aqua's colour on its Aqua tab and the
+ * people's on its chat tab (`data-to`). Closed, its floating lines
+ * (`#aqua-panel-afloat`) stand in the rectangle the same properties give,
+ * as text on the page with no box. The hand starts under 768 CSS pixels,
+ * the width js/canvas/geometry.js names. */
 
 /* The list's column on the desk, wherever the list is drawn. */
 @media (width >= 768px) {
@@ -99,12 +97,6 @@
   backdrop-filter: blur(16px);
 }
 
-.aqua-panel[data-aqua-pinned] {
-  border-radius: 0;
-  border-width: 0 0 0 1px;
-  box-shadow: 0 0 60px rgb(0 0 0 / 0.5);
-}
-
 .aqua-panel-orb {
   width: 18px;
   height: 18px;
@@ -114,7 +106,7 @@
   box-shadow: 0 0 10px color-mix(in srgb, var(--color-accent-hover) 60%, transparent);
 }
 
-/* The header's controls: a step by day, the menu, dock and close. */
+/* The header's controls: a step by day, the menu and close. */
 .aqua-panel-ghost {
   display: grid;
   place-items: center;
@@ -185,11 +177,7 @@
 .aqua-panel-edge[data-aqua-edge="nw"] { top: -4px; left: -4px; width: 14px; height: 14px; cursor: nwse-resize; }
 .aqua-panel-edge[data-aqua-edge="se"] { bottom: -4px; right: -4px; width: 14px; height: 14px; cursor: nwse-resize; }
 
-.aqua-panel[data-aqua-pinned] .aqua-panel-edge:not([data-aqua-edge="w"]) { display: none; }
-.aqua-panel[data-aqua-pinned] .aqua-panel-edge[data-aqua-edge="w"] { top: 0; bottom: 0; }
-
 .aqua-panel [data-aqua-grip] { cursor: grab; }
-.aqua-panel[data-aqua-pinned] [data-aqua-grip] { cursor: auto; }
 .aqua-panel[data-aqua-moving] { user-select: none; }
 
 /* The gesture's shield: fixed to the viewport (the panel is no containing
@@ -209,6 +197,44 @@
 .aqua-panel[data-aqua-moving="resize-se"] .aqua-panel-shield { cursor: nwse-resize; }
 
 .aqua-panel-handle { display: none; }
+
+/* The closed panel's floating lines: the pane's own lines with no box, no
+ * border and no chrome, each letter on a soft shadow, the newest at the
+ * foot and the oldest cut at the top. They take no press: the layer is
+ * inert. Its rectangle is the hook's (`AquaFloat`); the values here are
+ * where it stands before the hook has drawn it, the panel's own. */
+.aqua-afloat {
+  --aqua-w: min(380px, calc(100vw - 2rem));
+  --aqua-h: min(520px, calc(100vh - 11rem));
+  --aqua-x: calc(100vw - 1rem - var(--aqua-w));
+  --aqua-y: calc(100vh - 8rem - var(--aqua-h));
+  position: fixed;
+  z-index: 70;
+  left: var(--aqua-x);
+  top: var(--aqua-y);
+  width: var(--aqua-w);
+  height: var(--aqua-h);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  overflow: hidden;
+  padding: 0 0.75rem 0.5rem;
+  color: rgb(255 255 255 / 0.96);
+  text-shadow:
+    0 0 2px rgb(0 0 0 / 0.95),
+    0 1px 3px rgb(0 0 0 / 0.85),
+    0 0 12px rgb(0 0 0 / 0.6);
+}
+.aqua-afloat > *,
+#aqua-panel-afloat-lines > * { flex-shrink: 0; }
+#aqua-panel-afloat-lines { display: flex; flex-direction: column; gap: 0.75rem; }
+.aqua-afloat * {
+  color: inherit;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
 
 @media (width < 768px) {
   /* The list is the sheet's while the panel is open and its root says
@@ -233,8 +259,7 @@
     border-radius: 20px 20px 0 0;
     border-width: 1px 0 0 0;
   }
-  .aqua-panel-edge,
-  .aqua-panel-dock { display: none; }
+  .aqua-panel-edge { display: none; }
   .aqua-panel-menu { top: 66px; }
   .aqua-panel [data-aqua-grip] { cursor: auto; }
   .aqua-panel-handle {
@@ -243,5 +268,12 @@
     padding: 0.5rem 0 0.25rem;
     touch-action: none;
     cursor: row-resize;
+  }
+
+  .aqua-afloat {
+    --aqua-w: 100vw;
+    --aqua-h: calc((100dvh - 3rem) * 0.75);
+    --aqua-x: 0px;
+    --aqua-y: calc(100dvh - var(--canvas-shelf-height) - var(--aqua-h));
   }
 }

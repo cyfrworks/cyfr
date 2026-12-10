@@ -11,7 +11,7 @@ import PageLoadingIndicator from "./hooks/page_loading_indicator"
 import OptimisticNav from "./hooks/optimistic_nav"
 import Thread from "./hooks/thread"
 import AquaChat from "./hooks/aqua_chat"
-import {AquaPanel, AquaPanelKeys} from "./aqua_panel"
+import {AquaFloat, AquaPanel, AquaPanelKeys} from "./aqua_panel"
 import MarkdownContent from "./hooks/markdown_content"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
@@ -41,6 +41,7 @@ Hooks.Thread = Thread
 Hooks.AquaChat = AquaChat
 Hooks.AquaPanel = AquaPanel
 Hooks.AquaPanelKeys = AquaPanelKeys
+Hooks.AquaFloat = AquaFloat
 Hooks.MarkdownContent = MarkdownContent
 Hooks.Canvas = Canvas
 Hooks.SystemLayer = SystemLayer

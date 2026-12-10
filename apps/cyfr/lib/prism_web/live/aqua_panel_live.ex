@@ -119,24 +119,32 @@ defmodule PrismWeb.AquaPanelLive do
   takes Prism's sentence after the draft the person has, attaching and
   sending nothing.
 
-  Floating, the panel is an overlay that takes no room from the page;
-  docked, on the desk with room for the page's narrowest width beside it,
-  the desktop, the page over it and what opens over them end before it
-  (`assets/js/aqua_panel/`), and with less room it floats. Its order among
-  the desktop's layers is `PrismWeb.CanvasLive`'s. On the desk it moves and
-  resizes (`AquaPanel`, which reports each settled gesture as `place`) and
-  docks to the right edge as a full-height sidebar (`dock`); in the hand
-  it is a sheet that shows the list or the pick (`data-showing`), with a
-  way back (`back`). Ctrl+J (`toggle`, from the `AquaPanelKeys` hook)
-  opens and closes it, Escape from inside closes it, and a click
-  elsewhere leaves it open.
+  Open, the panel is an overlay that takes no room from the page
+  (`assets/js/aqua_panel/`). Its order among the desktop's layers is
+  `PrismWeb.CanvasLive`'s. On the desk it moves and resizes (`AquaPanel`,
+  which reports each settled gesture as `place`); in the hand it is a
+  sheet that shows the list or the pick (`data-showing`), with a way back
+  (`back`). Ctrl+J (`toggle`, from the `AquaPanelKeys` hook) opens and
+  closes it, Escape from inside closes it, and a click elsewhere leaves it
+  open.
+
+  Closed, the panel follows the thread its next open shows, the workspace
+  thread on screen or today's, and its new lines float over the page
+  (`AquaFloat`): on the desk where the panel stands, in the hand at the
+  screen's foot above the shelf. Today's thread heard of from the person's
+  list, the day's first line making it or the day turning to it, is read
+  once, so the lines that made it float too. Each row is drawn by the pane's own rule
+  (`PrismWeb.ThreadPaneLive.line/1`) and the text being written by its
+  `writing/1`; the floating layer is inert, so the page under it takes
+  every press, and it reads, sends and marks nothing: a line that only
+  floated stays unread. Another thread's lines count on the button.
 
   Nested in the desktop, which stays while the person moves between the
   pages drawn over it, so the panel stays open across them; it remounts
-  with the document. Whether it is open, where it stands, its size and
-  whether it is docked are kept per browser session (`Arca.Cache`, under a
-  hash of the session token), so the panel a person left open is the panel
-  they find after a reload, on today's thread. The panel establishes the
+  with the document. Whether it is open, where it stands and its size are
+  kept per browser session (`Arca.Cache`, under a hash of the session
+  token), so the panel a person left open is the panel they find after a
+  reload, on today's thread. The panel establishes the
   session itself and narrows to the person's own athanor
   (`CyfrWeb.ContextGuard.refocus/2`). A person with no athanor of their
   own has no panel. The dead render is the button alone; the athanor, the
@@ -155,7 +163,7 @@ defmodule PrismWeb.AquaPanelLive do
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.{ThreadEvent, ThreadListed}
   alias Phoenix.LiveView.JS
-  alias PrismWeb.SystemLayer
+  alias PrismWeb.{SystemLayer, ThreadPaneLive}
   alias Sanctum.Tenancy.Athanors
 
   @kept_ttl_ms :timer.hours(24)
@@ -181,7 +189,6 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:kept, nil)
       |> assign(:open, false)
       |> assign(:place, nil)
-      |> assign(:docked, false)
       |> assign(:thread, nil)
       |> assign(:day, nil)
       |> assign(:today, nil)
@@ -197,6 +204,13 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:tab, "thread")
       |> assign(:steps, nil)
       |> assign(:followed, nil)
+      # The followed thread's new lines while the panel is closed: each row
+      # it draws, its workspace threads as they are now, and the running
+      # turn's text being written (`ThreadPaneLive.streamed/3`).
+      |> stream_configure(:afloat, dom_id: &("aqua-panel-afloat-line-" <> &1.id))
+      |> stream(:afloat, [])
+      |> assign(:afloat_works, %{})
+      |> assign(:writing, {nil, Aqua.stream_new()})
       |> assign(:notice, nil)
       # The External rows, nil until a reading of them succeeds, and the
       # people the person shares a thread with.
@@ -234,6 +248,7 @@ defmodule PrismWeb.AquaPanelLive do
         |> own(token)
         |> restore()
         |> attach_hook(:tell_pane, :after_render, &tell_pane/1)
+        |> attach_hook(:follow, :after_render, &follow/1)
 
       {:ok, socket, layout: false}
     else
@@ -269,8 +284,7 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # ============================================================================
-  # What the session keeps: open or not, where it stands and whether it is
-  # docked
+  # What the session keeps: open or not, and where it stands
   # ============================================================================
 
   # The list is read whether the panel is open or not; a panel the session
@@ -280,11 +294,7 @@ defmodule PrismWeb.AquaPanelLive do
 
     case Arca.Cache.get(key) do
       {:ok, %{open: open} = kept} ->
-        socket =
-          socket
-          |> assign(:place, kept[:place])
-          |> assign(:docked, kept[:docked] == true)
-
+        socket = assign(socket, :place, kept[:place])
         if open, do: open_on(socket, nil), else: read_closed(socket)
 
       _ ->
@@ -297,7 +307,7 @@ defmodule PrismWeb.AquaPanelLive do
   defp read_closed(socket), do: socket |> count_today() |> read_works() |> read_waits()
 
   defp remember(%{assigns: %{kept: key} = assigns} = socket) do
-    kept = %{open: assigns.open, place: assigns.place, docked: assigns.docked}
+    kept = %{open: assigns.open, place: assigns.place}
 
     Arca.Cache.put(key, kept, @kept_ttl_ms)
     socket
@@ -467,27 +477,93 @@ defmodule PrismWeb.AquaPanelLive do
     |> assign(:earlier, earlier?(socket, thread))
     |> assign(:tab, "thread")
     |> assign(:steps, nil)
-    |> follow(thread)
     |> read_works()
     |> switch_pane(thread)
   end
 
-  # The events of the workspace thread shown, which its steps are read
-  # again on; another thread's stop being followed.
-  defp follow(%{assigns: %{followed: id}} = socket, %{kind: "workspace", id: id}), do: socket
+  # After each render the panel follows one thread's events (`follows/1`):
+  # open, a workspace thread's steps are read again on them; closed, its
+  # new lines float (`afloat/3`). Another thread's stop being followed,
+  # and nothing of it is being written here.
+  defp follow(%{assigns: %{phase: :ready} = assigns} = socket) do
+    id = follows(assigns)
 
-  defp follow(socket, thread) do
-    actor = actor(socket)
-    if old = socket.assigns.followed, do: Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, old))
-
-    case thread do
-      %{kind: "workspace", id: id} ->
-        Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, id))
-        assign(socket, :followed, id)
-
-      _other ->
-        assign(socket, :followed, nil)
+    if id == assigns.followed do
+      socket
+    else
+      actor = actor(socket)
+      if old = assigns.followed, do: Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, old))
+      if id, do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, id))
+      socket |> assign(:followed, id) |> assign(:writing, {nil, Aqua.stream_new()})
     end
+  end
+
+  defp follow(socket), do: socket
+
+  # The thread followed: open, the thread shown; closed, the thread the
+  # next open shows (`show_screen/1`), the workspace thread on screen or
+  # today's.
+  defp follows(%{open: true, thread: thread}), do: thread && thread.id
+
+  defp follows(%{screen: screen, today: today}) do
+    if screen == "daily" or shared?(screen), do: today && today.id, else: screen
+  end
+
+  # Today's thread, heard of from the person's list while the panel is
+  # closed on it: the list announces a row's thread before the row lands
+  # (`Aqua.Tape.accept/3`), so the row that made the thread, or turned the
+  # day to it, landed before the panel could hear it. The thread is
+  # followed from here, then its rows past the person's read mark are read
+  # once and float as they would have.
+  defp catch_up(%{assigns: %{open: false} = assigns} = socket, %{id: id} = today) do
+    if follows(assigns) == id and assigns.followed != id do
+      socket = follow(socket)
+
+      case Threads.messages(actor(socket), id, after_seq: today.read_seq) do
+        rows when is_list(rows) -> Enum.reduce(rows, socket, &afloat(&2, :message, &1))
+        {:error, _unread} -> socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp catch_up(socket, _today), do: socket
+
+  # A row of the followed thread arriving while the panel is closed floats,
+  # drawn by the pane's own rule (`ThreadPaneLive.line/1`): a post it
+  # draws, a request with nothing yet filed under it, and a reply on its
+  # own. A card's workspace thread is read as it is now, the one read a
+  # line costs; nothing here moves a read mark.
+  defp afloat(socket, :message, row) do
+    if ThreadPaneLive.drawn?(row), do: put_afloat(socket, row), else: socket
+  end
+
+  defp afloat(socket, kind, row) when kind in [:request, :reply], do: put_afloat(socket, row)
+  defp afloat(socket, _kind, _data), do: socket
+
+  defp put_afloat(socket, row) do
+    row = if Aqua.request?(row), do: Map.merge(row, %{replies: [], outcome: nil}), else: row
+
+    socket =
+      if ThreadPaneLive.card?(row),
+        do:
+          update(
+            socket,
+            :afloat_works,
+            &ThreadPaneLive.read_work(&1, socket.assigns.context, row.workspace_id)
+          ),
+        else: socket
+
+    stream_insert(socket, :afloat, row)
+  end
+
+  # Closed, the panel floats only what arrives from then on.
+  defp sink(socket) do
+    socket
+    |> stream(:afloat, [], reset: true)
+    |> assign(:afloat_works, %{})
+    |> assign(:writing, {nil, Aqua.stream_new()})
   end
 
   # The steps of the workspace thread shown, while the panel is open on
@@ -929,17 +1005,18 @@ defmodule PrismWeb.AquaPanelLive do
   # would open it again.
   def handle_event("close", _params, socket) do
     {:noreply,
-     socket |> assign(:open, false) |> assign(:pane, nil) |> assign(:pending, nil) |> remember()}
+     socket
+     |> assign(:open, false)
+     |> assign(:pane, nil)
+     |> assign(:pending, nil)
+     |> sink()
+     |> remember()}
   end
 
   def handle_event("toggle", params, %{assigns: %{open: true}} = socket),
     do: handle_event("close", params, socket)
 
   def handle_event("toggle", params, socket), do: handle_event("open", params, socket)
-
-  def handle_event("dock", _params, socket) do
-    {:noreply, socket |> assign(:docked, not socket.assigns.docked) |> remember()}
-  end
 
   def handle_event("place", params, socket) do
     case placement(params) do
@@ -1287,8 +1364,17 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info({:open, _tab, _ref}, socket), do: {:noreply, socket}
 
-  # The workspace thread shown moved: its steps are read again while the
-  # steps tab is open.
+  # The followed thread moved. Closed, the panel floats its text being
+  # written and its new rows. Open, a workspace thread's steps are read
+  # again while the steps tab is open.
+  def handle_info(
+        %ThreadEvent{thread_id: id, kind: kind, data: data},
+        %{assigns: %{followed: id, open: false}} = socket
+      ) do
+    socket = update(socket, :writing, &ThreadPaneLive.streamed(&1, kind, data))
+    {:noreply, afloat(socket, kind, data)}
+  end
+
   def handle_info(%ThreadEvent{thread_id: id, kind: kind}, %{assigns: %{followed: id}} = socket)
       when kind in @step_events,
       do: {:noreply, read_steps(socket)}
@@ -1438,7 +1524,7 @@ defmodule PrismWeb.AquaPanelLive do
       %{day: held} ->
         case own_thread(socket, id) do
           %{kind: "daily", day: ^day} = thread ->
-            assign(socket, day: day, today: thread, unread: unread || 0)
+            socket |> assign(day: day, today: thread, unread: unread || 0) |> catch_up(thread)
 
           _another_day when held == day ->
             socket
@@ -1841,7 +1927,6 @@ defmodule PrismWeb.AquaPanelLive do
         tabindex="-1"
         phx-hook="AquaPanel"
         phx-mounted={JS.ignore_attributes(["style", "data-aqua-moving"])}
-        data-docked={to_string(@docked)}
         data-to={@to}
         data-x={@place && @place.x}
         data-y={@place && @place.y}
@@ -2001,27 +2086,6 @@ defmodule PrismWeb.AquaPanelLive do
             </svg>
           </button>
           <button
-            id="aqua-panel-dock"
-            type="button"
-            phx-click="dock"
-            aria-pressed={to_string(@docked)}
-            aria-label={if @docked, do: "Float over the page", else: "Pin to the right edge"}
-            title={if @docked, do: "Float over the page", else: "Pin to the right edge"}
-            class="aqua-panel-dock aqua-panel-ghost"
-          >
-            <svg
-              class="h-3.5 w-3.5"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-              <path :if={not @docked} d="M10 2.5v11" />
-              <rect :if={@docked} x="4.5" y="5.5" width="7" height="5" rx="1" />
-            </svg>
-          </button>
-          <button
             id="aqua-panel-close"
             type="button"
             phx-click={close_and_return()}
@@ -2164,6 +2228,41 @@ defmodule PrismWeb.AquaPanelLive do
           )}
         </div>
       </aside>
+
+      <%!-- Closed, the followed thread's new lines float over the page where
+            the panel stands (`AquaFloat`), each going 8 seconds after its
+            last change, the text still being written staying. Inert: no
+            press, drag, scroll, hover or focus lands in it, so the page
+            under it takes them all, and a link in a line is pressed in the
+            open panel. Its style is the hook's, as the panel's is. --%>
+      <div
+        :if={@phase == :ready and not @open}
+        id="aqua-panel-afloat"
+        phx-hook="AquaFloat"
+        phx-mounted={JS.ignore_attributes(["style"])}
+        inert
+        data-x={@place && @place.x}
+        data-y={@place && @place.y}
+        data-w={@place && @place.w}
+        data-h={@place && @place.h}
+        class="aqua-afloat"
+      >
+        <div id="aqua-panel-afloat-lines" phx-update="stream">
+          <div :for={{dom_id, row} <- @streams.afloat} id={dom_id} data-afloat-line>
+            <ThreadPaneLive.line
+              dom="aqua-panel-afloat"
+              msg={row}
+              members={%{}}
+              context={@context}
+              athanor_route={Athanors.route_slug(@athanor)}
+              works={@afloat_works}
+            />
+          </div>
+        </div>
+        <div id="aqua-panel-afloat-writing" data-afloat-writing>
+          <ThreadPaneLive.writing dom="aqua-panel-afloat" partials={elem(@writing, 1)} />
+        </div>
+      </div>
 
       <.live_component
         :if={@phase == :ready}

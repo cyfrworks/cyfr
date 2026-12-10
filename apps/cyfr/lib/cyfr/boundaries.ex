@@ -1545,10 +1545,12 @@ defmodule Cyfr.Boundaries do
     %{
       from: "PrismWeb.AquaPanelLive",
       into: "Arca.ThreadStorage",
-      functions: [:adjacent_day, :day, :get, :unread],
+      functions: [:adjacent_day, :day, :get, :messages, :unread],
       reason:
         "the panel reads today's daily thread without making it, the day a step either " <>
-          "way, the thread a destination names and today's unread count, all under the " <>
+          "way, the thread a destination names, today's unread count and, once, the rows " <>
+          "of today's thread past the person's read mark when its announcement is how the " <>
+          "closed panel learns of it, so the line that made it floats, all under the " <>
           "caller's actor; the assistant owns every thread write."
     },
     %{

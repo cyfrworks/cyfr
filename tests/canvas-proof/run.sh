@@ -361,6 +361,9 @@ answer_ask() {
     questions_end)
       ANSWER="$(canvas_fixture questions_end "$TOKEN" "$(asked "$ask" runs)")"
       ;;
+    say)
+      ANSWER="$(canvas_fixture say "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" text)")"
+      ;;
     failed_fire)
       rebound="$(bind_feed fire-check 1 '{"symbol":"FIRE"}' '[]' 'Fire check')"
       if printf '%s' "$rebound" | grep -q '"ok"'; then
