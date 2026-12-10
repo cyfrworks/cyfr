@@ -1413,7 +1413,6 @@ fn reading_json(reading: &Reading) -> Value {
             }
             serde_json::json!({ "guest_error": error })
         }
-        Reading::SetupRequired(payload) => serde_json::json!({ "setup_required": payload.value() }),
         Reading::Failed(message) => serde_json::json!({ "failed": message.as_str() }),
     }
 }
@@ -1438,10 +1437,6 @@ fn answer_of(reading: &Value) -> Value {
             for (member, field) in value.as_object().expect("an error") {
                 answer[member.as_str()] = field.clone();
             }
-        }
-        "setup_required" => {
-            answer["error"] = "setup_required".into();
-            answer["payload"] = value.clone();
         }
         "failed" => {
             answer["error"] = "failed".into();
@@ -2005,7 +2000,6 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
         format!(
             r#"{{"v":4,"error":"guest_error","type":"{MARKER}","message":"{MARKER}","remediation":{{"m":"{MARKER}"}}}}"#
         ),
-        format!(r#"{{"v":4,"error":"setup_required","payload":{{"m":"{MARKER}"}}}}"#),
         format!(r#"{{"v":4,"error":"failed","message":"{MARKER}"}}"#),
     ] {
         let reading = answered(op, answer.as_bytes()).expect("an answer");
@@ -2555,9 +2549,6 @@ fn guest_error_the_kinds_the_runner_gives_a_call_itself_are_the_vectors() {
         own.union(&passed_on).cloned().collect::<BTreeSet<_>>(),
         invoke
     );
-    // A setup CYFR asks for is its own refusal, which the runner hands on
-    // under this kind.
-    assert!(passed_on.contains(words::SETUP_KIND));
 }
 
 #[test]

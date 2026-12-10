@@ -1086,7 +1086,6 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 |------------|-------|
 | `invalid_request` | The call is malformed: no such function, arguments that do not fit its types (with the path), a reference that does not parse |
 | `request_too_large` | The call is past what the run's `max_request_size` allows |
-| `setup_required` | A need with no live vault entry bound — includes `remediation` field |
 | `connection_not_granted` | The call named an entry (`connection`) that is none of the person's own live vault entries; no other entry is used in its place |
 | `credential_holder` | The reagent can read its credential (disclosed to it at attach, or a token dispensed since), so it calls no reagent, itself included, and no tool |
 | `dispatch_error` | The dispatched call itself failed (a bad reference, refused by the host) |
@@ -1098,8 +1097,6 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 | Case | Cause |
 |------------|-------|
 | `uncertain` | The call may have taken effect and no result says whether it did: its handler stopped once it may have acted (it crashed, exited, timed out or was cancelled), a child it ran was stopped with its work possibly still running, or the host call's answer was lost. The case names only the operation that was asked; CYFR's sentence for why goes to its log. Check before repeating it |
-
-`setup_required` refusals carry a `remediation` with machine-readable fix actions. A reagent can surface it to its person through `emit` or in its result.
 
 ### `cyfr:host/clock` — `sleep`
 

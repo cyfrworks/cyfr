@@ -9,7 +9,7 @@ defmodule Prima.GuestError do
 
   A refusal reaches a runner over the wire as an answer
   (`Prima.WorkerWire`): a guest error's `type` and `message`, a `failed`
-  message, a `setup_required` payload, or a refusal of the one vocabulary.
+  message, or a refusal of the one vocabulary.
   This renders those, the `Prima.HostAPI` tuples a host client answers them
   as, and the reasons a runner produces itself, through `Prima.Refusal`'s
   table. Nothing here names a product module: a sentence CYFR wants a
@@ -37,8 +37,8 @@ defmodule Prima.GuestError do
       do: message
 
   # Everything else is the table's: a guest error, a failure sentence, a
-  # setup signal, a refusal of the one vocabulary — and a bare sentence,
-  # which the table renders as its own words.
+  # refusal of the one vocabulary — and a bare sentence, which the table
+  # renders as its own words.
   def render(reason) do
     if is_binary(reason) or Prima.Refusal.reason?(reason), do: Prima.Refusal.message(reason)
   end

@@ -20,12 +20,12 @@
 //!
 //! An answer reads as one (`Reading`) only when it is whole: a value; a
 //! guest error with its type and message, both text, and a remediation
-//! when it carries an object; a setup that is required, with its payload
-//! object; a failure with its message; a refusal by a name the host API
-//! gives, a pin's refusals for `egress_pin` alone; or a guarded call's
-//! refusal by its number, naming that number (`LINE_REFUSALS`). Anything
-//! else is no answer. What is read, the disclosed fields of an answer among it, is
-//! cleared when it is dropped and printed by no `Debug`.
+//! when it carries an object; a failure with its message; a refusal by a
+//! name the host API gives, a pin's refusals for `egress_pin` alone; or a
+//! guarded call's refusal by its number, naming that number
+//! (`LINE_REFUSALS`). Anything else is no answer. What is read, the
+//! disclosed fields of an answer among it, is cleared when it is dropped
+//! and printed by no `Debug`.
 
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -313,8 +313,6 @@ pub enum Reading {
         message: Zeroizing<String>,
         remediation: Option<Json>,
     },
-    /// A setup is required, its payload.
-    SetupRequired(Json),
     /// The call failed, its message.
     Failed(Zeroizing<String>),
 }
@@ -330,7 +328,6 @@ impl std::fmt::Debug for Reading {
                 f.debug_tuple("Line").field(refusal).field(ask_no).finish()
             }
             Reading::GuestError { .. } => f.write_str("GuestError(..)"),
-            Reading::SetupRequired(_) => f.write_str("SetupRequired(..)"),
             Reading::Failed(_) => f.write_str("Failed(..)"),
         }
     }
@@ -499,14 +496,6 @@ pub fn answered(op: Op, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered
     };
     let object = |json: &Option<Json>| json.as_ref().is_some_and(|json| json.value().is_object());
     match name.as_str() {
-        "setup_required" => {
-            let payload = fields.take_member("payload");
-            if object(&payload) {
-                payload.map(Reading::SetupRequired).ok_or(Unanswered::Lost)
-            } else {
-                Err(Unanswered::Lost)
-            }
-        }
         "guest_error" => {
             let (Some(kind), Some(message)) = (text(&fields, "type"), text(&fields, "message"))
             else {

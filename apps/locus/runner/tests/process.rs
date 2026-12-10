@@ -644,13 +644,13 @@ fn an_attach_cyfr_refuses_leaves_the_attempt_open_and_ends_the_runner() {
 }
 
 #[test]
-fn an_attach_cyfr_answers_with_a_required_setup_has_closed_the_attempt() {
+fn an_attach_cyfr_answers_with_a_failure_has_closed_the_attempt() {
     let mut service = Service::start();
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
-            "attach" => Reply::Error("setup_required", json!({"payload": {"kind": "consent"}})),
+            "attach" => Reply::Error("failed", json!({"message": "the run was refused"})),
             _ => standard(call, job),
         }),
     );

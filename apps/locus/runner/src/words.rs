@@ -169,8 +169,6 @@ pub const LINE_DENIED_KIND: &str = "line_denied";
 pub const DISPATCH_KIND: &str = "dispatch_error";
 /// A child whose run broke.
 pub const CHILD_KIND: &str = "child_failed";
-/// A call that needs a setup of the person's first.
-pub const SETUP_KIND: &str = "setup_required";
 
 /// A post past the run's `most` posts in flight.
 pub fn posts_in_flight(most: usize) -> String {
@@ -379,10 +377,6 @@ pub const INVOKE_TOO_LARGE: &str = "Request exceeds the max_request_size for thi
 
 /// A child that names no reagent.
 pub const NO_REFERENCE: &str = "A child names its reagent's reference";
-
-/// A call that needs a setup of the person's first, its remediation the
-/// setup's payload.
-pub const SETUP_REQUIRED: &str = "The call needs a setup first";
 
 /// An argument of `what` that is no JSON object.
 pub fn not_object(what: &str) -> String {

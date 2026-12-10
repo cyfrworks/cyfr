@@ -180,7 +180,7 @@ defmodule Opus.Dispatch do
   runner (`Opus.Attempt.hand_over/1`). Answers
   `{:ok, claimed}` (`t:claimed/0`), or, when any step refuses, the refusal
   the run was closed with: `{:error, reason}` as `Opus.Close`
-  answered, a `{:setup_required, payload}` refusal included.
+  answered.
   """
   @spec claim(Context.t(), String.t(), Prima.Call.t(), keyword()) ::
           {:ok, claimed()} | {:error, term()}

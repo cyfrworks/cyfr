@@ -6,9 +6,8 @@
 //! In order, an attempt:
 //!
 //! 1. attaches with its assignment's token, which CYFR verifies. An
-//!    attach CYFR answers with a required setup or a failure closed the
-//!    attempt there; any other refusal, or no answer, leaves it open, to
-//!    CYFR;
+//!    attach CYFR answers with a failure closed the attempt there; any
+//!    other refusal, or no answer, leaves it open, to CYFR;
 //! 2. reads the authority the assignment carries (`crate::authority`), and
 //!    sends `engine.authority_entered`;
 //! 3. runs its reagent's function, the one its input (the call document,
@@ -688,7 +687,7 @@ async fn attached(start: &Start, host: &Host) -> Result<(), (Ended, Answer)> {
     match attached {
         Outcome::Answered(Reading::Ok(_)) => Ok(()),
         // CYFR closed the attempt as it refused it.
-        Outcome::Answered(Reading::SetupRequired(_) | Reading::Failed(_)) => Err((
+        Outcome::Answered(Reading::Failed(_)) => Err((
             Ended {
                 closed: true,
                 unclean: host.lost(),

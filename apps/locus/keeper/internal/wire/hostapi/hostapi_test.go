@@ -202,8 +202,6 @@ func readingOf(t *testing.T, r Reading) map[string]any {
 			e["remediation"] = r.Remediation
 		}
 		return map[string]any{"guest_error": e}
-	case "setup_required":
-		return map[string]any{"setup_required": r.Payload}
 	case "failed":
 		return map[string]any{"failed": r.Message}
 	}
@@ -220,7 +218,7 @@ func TestEveryAnswerOutcomeIsTheCallersAsTheVectorsSay(t *testing.T) {
 	seal, _ := macenvelope.DecodeRoot(top.Keys["attempt_seal_hex"])
 	base := message(t, fields)
 	names := map[Outcome]string{Answered: "answer", Lost: "lost", Uncertain: "uncertain", TooLarge: "too_large"}
-	for _, raw := range wiretest.Cases(t, top.AnswerOutcomes, 49) {
+	for _, raw := range wiretest.Cases(t, top.AnswerOutcomes, 47) {
 		var c struct {
 			Why      string                     `json:"why"`
 			Callback string                     `json:"callback"`
@@ -347,7 +345,7 @@ func TestEveryRefusalTheVectorsCallsAreAnsweredWithIsAnAnswer(t *testing.T) {
 			switch answer.Error {
 			case "unknown_version":
 				want = "lost"
-			case "guest_error", "setup_required", "failed":
+			case "guest_error", "failed":
 				want = answer.Error
 			}
 			got := ""
@@ -377,7 +375,7 @@ func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
 	names := map[Outcome]string{Answered: "answer", Lost: "lost", Uncertain: "uncertain", TooLarge: "too_large"}
 	as := map[string]string{"renew": "runner_exited", "take_rate": "report_events"}
 	played := 0
-	for _, raw := range wiretest.Cases(t, load(t).AnswerOutcomes, 49) {
+	for _, raw := range wiretest.Cases(t, load(t).AnswerOutcomes, 47) {
 		var c struct {
 			Why      string            `json:"why"`
 			Callback string            `json:"callback"`
@@ -417,7 +415,7 @@ func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
 			t.Errorf("%s, as %s: %s posted %d, %v; want %s posted %d", c.Why, report, names[r.Outcome], r.Posted, err, c.Outcome, c.Posted)
 		}
 	}
-	if played < 40 {
+	if played < 38 {
 		t.Fatalf("played %d vectors as reports", played)
 	}
 }

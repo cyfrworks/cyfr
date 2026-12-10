@@ -1234,9 +1234,6 @@ defmodule Opus.Host do
   defp wire({:ok, %PinnedTarget{} = pin}), do: WorkerWire.ok(PinnedTarget.to_wire(pin))
   defp wire({:ok, value}), do: WorkerWire.ok(value)
 
-  defp wire({:error, {:setup_required, payload}}),
-    do: WorkerWire.error(:setup_required, %{"payload" => payload})
-
   defp wire({:error, {:guest_error, type, message}}),
     do: WorkerWire.error(:guest_error, %{"type" => type, "message" => message})
 

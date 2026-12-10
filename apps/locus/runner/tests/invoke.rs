@@ -829,47 +829,6 @@ fn a_child_asks_cyfr_for_the_account_and_need_it_names_and_is_answered_cyfrs_ref
 }
 
 #[test]
-fn a_child_or_tool_refused_for_a_setup_is_handed_the_setup_as_its_remediation() {
-    // CYFR's own `setup_required`, its payload the remediation.
-    let payload = json!({"need": "api_key", "entry_ref": "r:local.probe:0.1.0"});
-    let ops = vec![
-        tool("entry", "setup", &json!({})),
-        run("echo", &json!({"text": "x"})),
-    ];
-    let mut service = Service::start();
-    let job = probe("in-turn", json!({"ops": ops}));
-    let setup = payload.clone();
-    service.assign(
-        &job,
-        Box::new(
-            move |call: &support::Call, job: &Job| match call.op.as_str() {
-                "tool_call" | "admit_child" => {
-                    Reply::Error("setup_required", json!({"payload": setup}))
-                }
-                _ => standard(call, job),
-            },
-        ),
-    );
-    let last = Seen::default().last(&service);
-    assert_eq!(last["type"], "complete", "{last}");
-    let results = results(&service, &job);
-    assert_eq!(results.len(), 2);
-    for result in &results {
-        assert_eq!(
-            result["err"]["refused"]["kind"],
-            words::SETUP_KIND,
-            "{result}"
-        );
-        assert_eq!(result["err"]["refused"]["message"], words::SETUP_REQUIRED);
-        let text = result["err"]["refused"]["remediation"]
-            .as_str()
-            .unwrap_or_else(|| panic!("a remediation: {result}"));
-        let remediation: Value = serde_json::from_str(text).expect("JSON text");
-        assert_eq!(remediation, payload);
-    }
-}
-
-#[test]
 fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     let mut service = Service::start();
     let job = probe(

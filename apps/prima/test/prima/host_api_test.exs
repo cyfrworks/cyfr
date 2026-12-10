@@ -1037,7 +1037,7 @@ defmodule Prima.HostAPITest do
 
   # The refusals a callback answers beyond the ones every call may.
   defp refusal_of?("attach", name),
-    do: name in ~w(replayed claim_expired bad_mac unknown_version malformed setup_required)
+    do: name in ~w(replayed claim_expired bad_mac unknown_version malformed)
 
   defp refusal_of?("complete", name), do: name == "failed"
   defp refusal_of?("fetch_artifact", name), do: name == "not_found"

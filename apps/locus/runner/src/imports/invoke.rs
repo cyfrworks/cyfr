@@ -197,11 +197,6 @@ fn host_refusal(run: &Run, op: &str, outcome: Outcome) -> Error {
             message,
             remediation,
         }) => cyfr_refusal(&kind, &message, remediation),
-        Outcome::Answered(Reading::SetupRequired(payload)) => Error::Refused(super::Refusal {
-            kind: words::SETUP_KIND.to_owned(),
-            message: words::SETUP_REQUIRED.to_owned(),
-            remediation: Some(crate::wire::to_text(payload.value())),
-        }),
         Outcome::Uncertain => super::uncertain(op),
         _ => {
             let host = &run.host;
