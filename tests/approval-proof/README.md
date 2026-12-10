@@ -169,8 +169,7 @@ section mirrors:
 
 A field the table does not name fails the step as unclassified, and a named
 field a row lacks fails it as missing, so a new column cannot slip in
-unchecked. A question's and a standing answer's `action` is not part of
-what a person decides: each row is compared without it.
+unchecked.
 
 | Table | Exact | Derived | Bound |
 |---|---|---|---|

@@ -30,9 +30,7 @@
 #       (`held_claim` below), or the refusal; and, once every row is read,
 #       the database's time and its UTC date, the end of the window and the
 #       today a use row's day is held to. It picks no row out of a set and
-#       leaves no column out but the `action` of a question and of a
-#       standing answer, which the proof does not compare. The executions
-#       `ask` admits are not read.
+#       leaves no column out. The executions `ask` admits are not read.
 #
 #       An entry's sealed payload is unsealed here as its owner unseals it
 #       (`Sanctum.VaultReader`: the vault entry's AAD,
@@ -353,19 +351,15 @@ fn args ->
             ctx = person_ctx.(ana_token)
             athanor_id = ctx.athanor_id
 
-            # A question and a standing answer are named by their line: the
-            # `action` column stays out of the comparison.
             questions =
               Ecto.Query.from(q in Arca.Schemas.Question, where: q.athanor_id == ^athanor_id)
               |> rows_of.()
-              |> Enum.map(&Map.delete(&1, :action))
 
             answers =
               Ecto.Query.from(a in Arca.Schemas.QuestionAnswer,
                 where: a.athanor_id == ^athanor_id
               )
               |> rows_of.()
-              |> Enum.map(&Map.delete(&1, :action))
 
             %{questions: questions, answers: answers, shared: shared_with.(ctx)}
           end
