@@ -30,9 +30,9 @@ defmodule PrismWeb.CanvasLive do
   canvas's own controls, 65 to 69 (the shelf
   65, the shell's own chips on it and the fallback's line after them 67,
   the layout note 68, the connection notice 69); a Dashboard page's overlay
-  over the desktop (65, `PrismWeb.Layouts`) and the top bar (66); the chat's
-  and Aqua's panels (70, `PrismWeb.ChatOverlayLive`, `PrismWeb.AquaPanelLive`),
-  so a sheet that fills a phone's screen covers the bar; the top bar while one
+  over the desktop (65, `PrismWeb.Layouts`) and the top bar (66); the
+  panel (70, `PrismWeb.AquaPanelLive`), so a sheet that fills a phone's
+  screen covers the bar; the top bar while one
   of its menus is open (71) and the drawer (72, `PrismWeb.Layouts`), which
   open over the panels; the command palette (80); and the system layer's prompts, which the
   browser draws in its top layer above every z-index. Raising an app

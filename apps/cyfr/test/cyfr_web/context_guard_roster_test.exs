@@ -36,7 +36,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   # Rendered by a layout or a view with `live_render/3`; each mounts the guard itself.
   # The desktop is the `:athanor` session's root layout's, beside the page.
   @nested ~w(
-    ShellLive TopbarLive AquaPanelLive ChatOverlayLive ThreadPaneLive SharedThreadLive
+    ShellLive TopbarLive AquaPanelLive ThreadPaneLive SharedThreadLive
     ShellLive.BrowserLive
   )
 
@@ -86,8 +86,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # waits for its place to be back, answered to the frame's one owner.
     "live/components/terminal_component.ex" =>
       {1, [{"live/components/terminal_component.ex", :terminal_closed}]},
-    # A thread with people, made in the overlay; a person added in a thread.
-    "live/chat_overlay_live.ex" => {1, [{"live/chat_overlay_live.ex", :create}]},
+    # A thread with people, made in the panel; a person added in a thread.
+    "live/aqua_panel_live.ex" => {1, [{"live/aqua_panel_live.ex", :create}]},
     "live/shared_thread_live.ex" => {1, [{"live/shared_thread_live.ex", :add}]},
     # A refresh of the tinctures, and a shelf program's Close.
     "live/shell_live.ex" => {2, [{"live/shell_live.ex", :deliver}]},

@@ -582,21 +582,27 @@ defmodule CyfrWeb.ContextGuardTest do
     {conn, token, _hash} = signed_in(conn, user)
     {view, _html} = mount_athanor(conn, "/settings")
 
-    # The desktop beside the page, with the chat showing a thread: every
-    # view of the document, the desktop's nested ones included.
+    # The desktop beside the page, with the panel showing a shared thread's
+    # chat: every view of the document, the desktop's nested ones included.
     {:ok, thread} = Sanctum.SharedThreads.create(instance(), user.user_id, "Seam")
     {desktop, _html} = mount_desktop(conn)
-    chat = find_live_child(desktop, "chat-overlay")
-    chat |> element("#chat-button") |> render_click()
-    render_click(chat, "open_shared", %{"id" => thread.id})
+    panel = find_live_child(desktop, "aqua-panel")
+    send(panel.pid, {:open, :chat, thread.id})
+
+    Prima.Test.Wait.wait_until(
+      fn -> render(panel) && find_live_child(panel, "chat-thread-" <> thread.id) end,
+      5_000,
+      "the panel's chat tab"
+    )
+
+    chat = find_live_child(panel, "chat-thread-" <> thread.id)
 
     pids = [
       view.pid,
       find_live_child(view, "topbar").pid,
       desktop.pid,
-      find_live_child(desktop, "aqua-panel").pid,
-      chat.pid,
-      find_live_child(chat, "chat-thread-" <> thread.id).pid
+      panel.pid,
+      chat.pid
     ]
 
     for pid <- pids do
