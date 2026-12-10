@@ -14,12 +14,9 @@ defmodule Opus.Provider do
   - `retry` - Run a schedule's or a feed's failed run again, as it ran
   - `status` - Execution slot diagnostics
   - `read_resource` - Read an `opus://executions/…` resource
-  - `usage` - The runs one profile admitted, each with its origin, root
-    and time
 
   Runs and cancels go through `Opus`; reads
-  come from the execution records (`Opus.Record`), and `usage` from
-  their read by profile (`Arca.Execution.list_by_profile/3`). Its service
+  come from the execution records (`Opus.Record`). Its service
   name is `"opus"` and its resources are `opus://executions/…`.
   It declares no stream.
 
@@ -35,6 +32,13 @@ defmodule Opus.Provider do
   run carries whole to its runner; the runner holds the arguments to the
   function's types. A function that is not a canonical name is refused
   here as an invalid argument, and nothing runs.
+
+  A run stands on its reagent's manifest and names no profile
+  (`Opus.run_root/4`). It is `programmatic` (`Prima.Origin`), so nobody
+  watches it: at its first line no standing answer covers it stops, its
+  card waiting on the person's screens, and it answers as any failed run
+  does, with its row's error, the one sentence `Opus.Close.stopped_at_line/0`
+  writes.
   """
 
   @behaviour Prima.Provider
@@ -344,13 +348,9 @@ defmodule Opus.Provider do
                  ]},
                 description: "Optional signature verification requirements (run action)"
               ),
-              Arg.new("profile", :string,
-                description:
-                  "The owner profile ID or label; omitted selects the default owner profile"
-              ),
               Arg.new("connection", :string,
                 description:
-                  "The account the run's root or call uses, by the name it was granted under: a reagent's child call asks its edge for it, and a run started outside a chain asks its profile's own calls for it. Omitted uses the default account. A name not granted is refused `connection_not_granted`."
+                  "The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own live entries. A name that is none of them is refused `connection_not_granted`. Omitted names none."
               )
             ],
             kind: :execute,
@@ -379,10 +379,6 @@ defmodule Opus.Provider do
                    )
                  ]},
                 description: "Optional signature verification requirements (run action)"
-              ),
-              Arg.new("profile", :string,
-                description:
-                  "The owner profile ID or label; omitted selects the default owner profile"
               )
             ],
             kind: :execute,
@@ -441,7 +437,7 @@ defmodule Opus.Provider do
           # A run started again is an external act, decided when it is
           # asked as a run is. A desktop offers it as a direct control
           # (`Compendium.Tincture.Rules`), since it repeats what the person
-          # already ran, under the grant revision it ran at.
+          # already ran.
           Operation.new(
             "execution",
             "retry",
@@ -451,7 +447,7 @@ defmodule Opus.Provider do
                 required: true,
                 description:
                   "retry: the failed run to run again, one a schedule or a feed started; it " <>
-                    "runs as a new run with the same reagent, call and grant, answered " <>
+                    "runs as a new run with the same reagent and call, answered " <>
                     "accepted with the new run's id once it starts"
               )
             ],
@@ -486,25 +482,6 @@ defmodule Opus.Provider do
             permission: :storage_read,
             recovery: :replay_safe,
             resource_schemes: ["opus"]
-          ),
-          # Which runs a grant admitted, with how each started.
-          Operation.new(
-            "execution",
-            "usage",
-            "Runs under a profile",
-            [
-              Arg.new("profile_id", :string,
-                required: true,
-                description: "usage: the profile whose runs to show, with each run's origin"
-              ),
-              Arg.new("limit", :integer,
-                description: "Maximum results to return (list action)",
-                default: 20
-              )
-            ],
-            kind: :read,
-            planes: [:external],
-            permission: :execute
           )
         ],
         description: "Run reagents' functions and manage their runs",
@@ -612,11 +589,6 @@ defmodule Opus.Provider do
   # turn of Aqua's, which is no execution; it is never rooted from here,
   # whatever the caller's grants, so the harness and the console start a
   # turn one way.
-  #
-  # A run started here roots at its profile: a `connection` it names is the
-  # named binding the profile's ingress holds under that name, picked as
-  # the root's vault (`Opus.run_root/5`), never the default in its
-  # place.
   def handle("execution", %Context{} = ctx, %{"action" => action} = args)
       when action in ["run", "run_stream"] do
     reference = args["reference"]
@@ -733,16 +705,14 @@ defmodule Opus.Provider do
 
   # Retry action: a failed run of the caller's athanor that a schedule or
   # a feed started, known to have failed rather than uncertain, run again
-  # as a root of its own with the pinned reagent, the call document and the
-  # profile it ran with, at the consent revision it rooted at
-  # (`Opus.run_root/5`'s `:consent_id`), so a grant changed since runs
-  # nothing. Only such a run is repeated exactly from
-  # its row: its seed was empty and it named no account, while a run
-  # started anywhere else may have carried a launch's read threads or an
-  # account the row does not record. The retry starts as the caller's own
-  # run, recording the caller's origin. It
+  # as a root of its own with the pinned reagent and the call document, on
+  # its manifest as any run stands. Only such a run is repeated exactly
+  # from its row: its seed was empty and it named no connection, while a
+  # run started anywhere else may have carried a launch's read threads or
+  # a connection the row does not record. The retry starts as the caller's
+  # own run, recording the caller's origin. It
   # answers `accepted` with the new run's id once the run is admitted
-  # (`Opus.start_root/5`), and the run goes on as a fired run does: its
+  # (`Opus.start_root/4`), and the run goes on as a fired run does: its
   # outcome is the run's own, on its row and `runs.changes`, never the
   # retry's answer.
   def handle("execution", %Context{} = ctx, %{"action" => "retry", "execution_id" => id})
@@ -750,21 +720,10 @@ defmodule Opus.Provider do
     with :ok <- may_read_runs(ctx),
          {:ok, record} <- retriable(ctx, id),
          :ok <- Record.retriable(record),
-         {:ok, consent_id} <- rooted_at(ctx, record),
          {:ok, call} <- Record.input(ctx, record) do
-      case Opus.start_root(ctx, {:id, record.profile_id}, record.reference, call,
-             consent_id: consent_id
-           ) do
+      case Opus.start_root(ctx, record.reference, call, []) do
         {:ok, execution_id} ->
           {:ok, %{status: "accepted", execution_id: execution_id, retry_of: record.id}}
-
-        # The profile it ran under is gone or no longer active: its grant
-        # is not current.
-        {:error, {:not_found, _selector}} ->
-          {:error, :retry_grant_moved}
-
-        {:error, {:profile_unavailable, _status}} ->
-          {:error, :retry_grant_moved}
 
         refused ->
           format_root_result(refused)
@@ -781,43 +740,19 @@ defmodule Opus.Provider do
       when is_binary(uri),
       do: read_resource(ctx, uri)
 
-  # Which runs a grant admitted: the profile is read through its owner
-  # first, in the caller's athanor, so another athanor's profile or none
-  # at all is refused, and a profile of this athanor with no runs answers
-  # an empty list rather than a refusal.
-  def handle(
-        "execution",
-        %Context{} = ctx,
-        %{"action" => "usage", "profile_id" => profile_id} = args
-      )
-      when is_binary(profile_id) and profile_id != "" do
-    with {:ok, limit} <- usage_limit(args["limit"]),
-         :ok <- usage_profile(ctx, profile_id),
-         {:ok, rows} <- usage_runs(ctx, profile_id, limit) do
-      runs = Enum.map(rows, &usage_run/1)
-      {:ok, %{profile_id: profile_id, runs: runs, count: length(runs)}}
-    end
-  end
-
-  def handle("execution", _ctx, %{"action" => "usage"}) do
-    {:error, {:invalid_argument, "Missing required argument: profile_id"}}
-  end
-
   # Admit the run, then answer its id and stream URL while it goes on in
-  # the background (`Opus.start_root/5`); the caller follows the SSE
+  # the background (`Opus.start_root/4`); the caller follows the SSE
   # endpoint for its events. A run admission refuses answers that refusal
   # here, in the words and code a plain run answers with, and leaves no
   # stream behind.
   defp start_root("run_stream", ctx, call, args) do
     reference = args["reference"]
-    selector = profile_selector(args)
     execution_id = Record.generate_id()
 
-    # This execution IS the root: its emit target, where a setup_required
-    # event is streamed, is itself.
+    # This execution IS the root: its events are its own stream.
     opts = [execution_id: execution_id, root_execution_id: execution_id] ++ build_run_opts(args)
 
-    case Opus.start_root(ctx, selector, reference, call, opts) do
+    case Opus.start_root(ctx, reference, call, opts) do
       {:ok, ^execution_id} ->
         {:ok,
          %{
@@ -826,7 +761,7 @@ defmodule Opus.Provider do
          }}
 
       refused ->
-        format_admission(refused, ctx, selector, reference)
+        format_root_result(refused)
     end
   end
 
@@ -837,7 +772,7 @@ defmodule Opus.Provider do
     # Build options for the root run
     opts = build_run_opts(args)
 
-    case run_root_formatted(ctx, reference, call, opts, args) do
+    case ctx |> Opus.run_root(reference, call, opts) |> format_root_result() do
       {:ok, result} ->
         # Format response for MCP (convert atoms to strings for JSON)
         {:ok, format_run_result(result, reference)}
@@ -870,123 +805,27 @@ defmodule Opus.Provider do
     end
   end
 
-  # The consent revision the run rooted at, which its retry must root at
-  # too; a run that records no profile or no revision has no grant to be
-  # current.
-  defp rooted_at(ctx, %Record{id: id, profile_id: profile_id}) when is_binary(profile_id) do
-    case Arca.Execution.root_consent(Context.actor(ctx), id) do
-      {:ok, consent_id} when is_binary(consent_id) -> {:ok, consent_id}
-      {:ok, nil} -> {:error, :retry_grant_moved}
-      {:error, :database_error} -> {:error, {:unavailable, "Executions"}}
-      {:error, _} = refused -> refused
-    end
-  end
+  # A confirmation the run asks for stays typed for its protocol code,
+  # structured data and shared rendering.
+  defp format_root_result({:error, {:confirmation_required, payload}} = refused)
+       when is_map(payload),
+       do: refused
 
-  defp rooted_at(_ctx, %Record{}), do: {:error, :retry_grant_moved}
-
-  defp run_root_formatted(ctx, reference, call, opts, args) do
-    selector = profile_selector(args)
-
-    ctx
-    |> Opus.run_root(selector, reference, call, opts)
-    |> format_admission(ctx, selector, reference)
-  end
-
-  # A run's answer, or its refusal in the words a run and a stream share.
-  # A run stands on its person's grant. With none to stand on, the refusal
-  # names its cause: a reference that names no reagent is not found,
-  # whatever profiles exist, and otherwise the reagent was never granted
-  # or its grant was revoked (`Sanctum.Consent.ungranted/2`).
-  defp format_admission(result, ctx, selector, reference) do
-    case result do
-      {:error, :no_profile} when selector == :default ->
-        ungranted(ctx, reference)
-
-      other ->
-        format_root_result(other)
-    end
-  end
-
-  defp ungranted(ctx, reference) do
-    with {:ok, entry_ref, _entry} <- Opus.Admission.inspect_entry(ctx, reference),
-         {:ok, name_ref} <- Prima.EntryRef.to_name_ref(entry_ref) do
-      case Sanctum.Consent.ungranted(ctx, name_ref) do
-        {:ok, cause} -> {:error, {:consent_required, %{cause: cause, ref: name_ref}}}
-        {:error, _unanswered} -> {:error, {:unavailable, "Profiles"}}
-      end
-    end
-  end
-
-  # The one place a caller-supplied string becomes a selector. `"profile"`
-  # takes an id or a label because a person naming their own grant should
-  # not have to know which of the two they are holding;
-  # `RootSelect.decode/1` owns the discrimination, and the label grammar
-  # is what keeps it from being a guess.
-  defp profile_selector(args), do: Prima.Authority.RootSelect.decode(args["profile"])
-
-  # Keep consent signals typed for protocol codes, structured data and shared rendering.
-  defp format_root_result({:error, {tag, payload}})
-       when tag in [
-              :setup_required,
-              :consent_required,
-              :consent_conflict,
-              :confirmation_required
-            ] and is_map(payload) do
-    {:error, {tag, payload}}
-  end
-
-  defp format_root_result({:error, {:ambiguous, ids}}) do
-    {:error, "profile_ambiguous: pass a 'profile' selector; candidates: #{Enum.join(ids, ", ")}"}
-  end
-
-  defp format_root_result({:error, {:not_found, selector}}) do
-    {:error, "profile_not_found: #{selector}"}
-  end
-
-  defp format_root_result({:error, {:profile_unavailable, status}}) do
-    {:error, "profile_unavailable: #{status}"}
-  end
-
-  # An athanor still being filled stays typed, so the run is answered as a
-  # turn is: unavailable, in the sentence that says it is being prepared.
-  defp format_root_result({:error, :not_provisioned} = refused), do: refused
-
-  # An account the root's ingress does not bind stays typed: the gate
-  # classes it setup required, in its own sentence (`Prima.Refusal`).
+  # A connection that is none of the person's own live entries stays
+  # typed, in its own sentence (`Prima.Refusal`).
   defp format_root_result({:error, :connection_not_granted} = refused), do: refused
 
-  # A root whose loaded binding is not the account a launch's decision
-  # resolved (its entry under its stored name, or a name
-  # no longer bound) stays typed: the launch answers it in its own
-  # sentence, naming the account, and the gate classes it a conflict
-  # (`Prima.Refusal`).
-  defp format_root_result({:error, :approved_entry_moved} = refused), do: refused
-
-  # A retry's grant with a new revision since its run stays typed, a
-  # conflict in its own sentence, with nothing run.
-  defp format_root_result({:error, :retry_grant_moved} = refused), do: refused
-
-  # A consent the root's load could not read right now, or read damaged,
+  # A read the root's building could not make right now, or read damaged,
   # stays typed, so the caller is answered in its own class (unavailable
-  # or corrupt) and sentence, never as an authority error or a grant to
-  # make: the loader's head and lender refusals (`Sanctum.Unauthorized`),
-  # and admission's own reads of the profile rows, the entry index and
-  # the graph of reagents (`Prima.Refusal`). Any read answered as an
+  # or corrupt) and sentence, never as an authority error: the entry index
+  # and the graph of reagents (`Prima.Refusal`). Any read answered as an
   # outage of what it names, `{:unavailable, subject}`, keeps that class
   # by its shape, whatever the subject's words.
-  defp format_root_result({:error, {:head_unavailable, _profile_id}} = refused), do: refused
-  defp format_root_result({:error, {:head_corrupt, _profile_id}} = refused), do: refused
-  defp format_root_result({:error, {:lender_unavailable, _target}} = refused), do: refused
-
-  defp format_root_result({:error, {:lender_corrupt, _target, _profile_id}} = refused),
-    do: refused
-
   defp format_root_result({:error, :projection_unavailable} = refused), do: refused
 
   defp format_root_result({:error, {:unavailable, subject}} = refused) when is_binary(subject),
     do: refused
 
-  defp format_root_result({:error, {:corrupt, {:profile, _id}}} = refused), do: refused
   defp format_root_result({:error, {:corrupt, {:entry_graph, _ref}}} = refused), do: refused
 
   # The chain wraps a ref-grammar refusal (`Prima.EntryRef`'s crafted
@@ -1071,7 +910,7 @@ defmodule Opus.Provider do
     # Add verify block if specified
     opts = if args["verify"], do: [{:verify, args["verify"]} | opts], else: opts
 
-    # The account the root's own calls name, picked from its ingress
+    # The vault entry the run uses, by name
     opts = if args["connection"], do: [{:connection, args["connection"]} | opts], else: opts
 
     opts
@@ -1094,45 +933,6 @@ defmodule Opus.Provider do
       # The tree's read threads as its root's terminal write left them:
       # what its result carries into whoever launched it.
       read_threads: result.read_threads
-    }
-  end
-
-  # `usage`'s page: the declared default when absent, capped as `list`
-  # caps it, and a count that bounds nothing refused.
-  defp usage_limit(nil), do: {:ok, 20}
-  defp usage_limit(limit) when is_integer(limit) and limit > 0, do: {:ok, min(limit, 1000)}
-
-  defp usage_limit(_limit),
-    do: {:error, {:invalid_argument, "limit must be a positive integer"}}
-
-  # The profile is read through its owner in the caller's athanor, so a
-  # profile of another athanor reads exactly as one that does not exist.
-  # A head that no longer decodes is still this athanor's profile, and
-  # the runs it admitted are facts of their own rows.
-  defp usage_profile(ctx, profile_id) do
-    case Sanctum.Consent.head_consent(ctx, profile_id) do
-      {:ok, _consent} -> :ok
-      {:error, :corrupt} -> :ok
-      {:error, :not_found} -> {:error, {:not_found, "Profile", profile_id}}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp usage_runs(ctx, profile_id, limit),
-    do: Arca.Execution.list_by_profile(Context.actor(ctx), profile_id, limit)
-
-  defp usage_run(row) do
-    %{
-      execution_id: row.id,
-      root_execution_id: row.root_execution_id,
-      origin: row.origin,
-      kind: row.kind,
-      status: row.status,
-      reference: row.reference,
-      turn_id: row.turn_id,
-      schedule_id: row.schedule_id,
-      started_at: DateTime.to_iso8601(row.started_at),
-      completed_at: row.completed_at && DateTime.to_iso8601(row.completed_at)
     }
   end
 

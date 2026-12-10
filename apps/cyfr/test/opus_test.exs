@@ -52,8 +52,17 @@ defmodule OpusTest do
     {:ok, ctx: Sanctum.TestContext.local(), configured: previous}
   end
 
+  # A child along an edge its caller's manifest declares, so the step
+  # admits it and only the worker service can refuse it.
   defp run(ctx) do
-    Opus.run_child(AuthorityFixtures.root!(), "r:local.off-graph:1.0.0", nil, %{}, ctx: ctx)
+    Opus.run_child(
+      AuthorityFixtures.spec_root!(),
+      AuthorityFixtures.callee_ref() <> ":1.0.0",
+      "source",
+      %{},
+      ctx: ctx,
+      declared_needs: ["source"]
+    )
   end
 
   test "with no worker service configured, execution is unavailable and a run is refused", %{
@@ -67,12 +76,12 @@ defmodule OpusTest do
     assert Opus.events_since(ctx.instance, "exec_1", {0, 0}, ctx.athanor_id) == []
   end
 
-  test "with no worker service, a root run is refused before any consent is resolved or row written",
+  test "with no worker service, a root run is refused before any root is built or row written",
        %{ctx: ctx} do
     Application.put_env(:cyfr, :locus_runtime_workers, [])
 
     assert {:error, :execution_unavailable} =
-             Opus.run_root(ctx, :default, "r:local.off-graph:1.0.0", %{}, [])
+             Opus.run_root(ctx, "r:local.off-graph:1.0.0", %{}, [])
 
     assert Arca.Repo.all(Arca.Schemas.Execution) == []
     assert Arca.Repo.all(Arca.Schemas.PolicyLog) == []
@@ -98,8 +107,8 @@ defmodule OpusTest do
     open = key_ctx.("any-tool", %{})
 
     for ref <- ["r:local.off-graph:1.0.0", "t:local.named:1.0.0", "not a ref"] do
-      assert {:error, :key_tool_not_named} = Opus.run_root(narrowed, :default, ref, %{}, [])
-      assert {:error, :key_tool_not_named} = Opus.start_root(narrowed, :default, ref, %{}, [])
+      assert {:error, :key_tool_not_named} = Opus.run_root(narrowed, ref, %{}, [])
+      assert {:error, :key_tool_not_named} = Opus.start_root(narrowed, ref, %{}, [])
     end
 
     # The named tool at any version, and any tool under a key with no
@@ -110,7 +119,7 @@ defmodule OpusTest do
           {open, "r:local.off-graph:1.0.0"},
           {issuer, "r:local.off-graph:1.0.0"}
         ] do
-      assert {:error, :execution_unavailable} = Opus.run_root(run_ctx, :default, ref, %{}, [])
+      assert {:error, :execution_unavailable} = Opus.run_root(run_ctx, ref, %{}, [])
     end
 
     assert Arca.Repo.all(Arca.Schemas.Execution) == []
@@ -136,7 +145,7 @@ defmodule OpusTest do
     :ok = Sanctum.ApiKey.revoke(issuer, "gone")
 
     assert {:error, :invalid_api_key} =
-             Opus.run_root(key_ctx, :default, "r:local.named:1.0.0", %{}, [])
+             Opus.run_root(key_ctx, "r:local.named:1.0.0", %{}, [])
   end
 
   test "a configured worker service that does not answer leaves execution unavailable", %{

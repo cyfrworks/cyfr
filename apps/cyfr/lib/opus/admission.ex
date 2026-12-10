@@ -6,15 +6,18 @@ defmodule Opus.Admission do
   Whether and how an execution runs, decided before anything runs: the
   authority it runs under, and the admission of one run under it.
 
-  A root selects a profile for its reference and loads that profile's head
-  consent into a `Prima.Authority`, fail-closed (`authority_for/4`,
-  `authority_and_stamp_for/4`, `root_edge/4`). A child advances its
-  caller's authority through the transition relation and runs under the
-  child authority that falls out — bound, or zero (`step_invoke/4`).
+  A root stands on its manifest (`root/3`): its activation graph is read
+  (`Compendium.resolve_verified_activation/2`), each edge of it is built
+  from its manifest (`Sanctum.Authority.Manifest`) and the root
+  `Prima.Authority` is built over that, naming no profile, consent or
+  account. A child advances its caller's authority through the transition
+  relation and runs under the child authority that falls out
+  (`step_invoke/4`): an invoke no edge declares is refused.
 
-  A child never selects or loads a profile: profile resolution is
-  unreachable from `step_invoke/4`, so a running chain cannot root a
-  fresh authority of its own choosing.
+  A run's `connection` names one of the person's own live vault entries
+  (`connection/2`): a root's admission and a child's step refuse any other
+  name `:connection_not_granted`, and the name rides to the run's
+  attempt, where a credential line applies it.
 
   Every resolver-supplied transition input — the target's activation
   digest, the calling node's declared needs — is derived here or passed in
@@ -22,7 +25,7 @@ defmodule Opus.Admission do
   them.
 
   A run is admitted by `admit/4`: its call document read, its reference
-  resolved to a reagent, its consented limits, rates and policy enforced, its bytes fetched and their
+  resolved to a reagent, its manifest's limits and rates and the policy enforced, its bytes fetched and their
   attestation checked, its row admitted for the worker service it is
   dispatched to and its `Opus.Attempt` opened. The cached standing is
   a fast path and never the authority: the transaction that admits the
@@ -31,16 +34,13 @@ defmodule Opus.Admission do
   stage after the row is built closes the row failed
   (`Opus.Close`) before it answers. `Opus.Dispatch`
   signs the run's assignment and starts it on the worker service, or claims
-  it for a runner that already runs; the run's vault edge is unsealed when
-  its runner attaches.
+  it for a runner that already runs.
   """
 
   require Logger
 
   alias Prima.Authority
-  alias Prima.Authority.Blob
   alias Prima.Authority.Blob.Edge
-  alias Prima.Authority.RootSelect
   alias Opus.{Artifacts, Assignments, Attempt, Attestation, Close}
   alias Opus.{Record, Telemetry}
   alias Sanctum.Context
@@ -49,24 +49,25 @@ defmodule Opus.Admission do
   The decision produced for one in-chain invocation. `slot` is the key
   its step took a slot of the root's budget under, which the caller holds
   and must release (`Sanctum.Authority.release_invoke/2`), or nil: a root
-  edge's step takes none.
+  edge's step takes none. `connection` is the vault entry the child's run
+  uses, by name, or nil.
   """
   @type child_decision :: %{
           authority: Authority.t(),
           entry: map() | nil,
           reference: String.t(),
           need: String.t() | nil,
-          bound?: boolean(),
+          connection: String.t() | nil,
           slot: Sanctum.Authority.BudgetGuard.key() | nil
         }
 
-  @typedoc "A loaded root: its authority, the activation stamp the loader verified and the profile selected."
-  @type root :: %{authority: Authority.t(), stamp: map() | nil, profile: map()}
+  @typedoc "A built root: its authority and the activation it was built from."
+  @type root :: %{authority: Authority.t(), stamp: map()}
 
   @typedoc """
   An admitted run: its execution id, its open attempt, what its assignment
   is signed from (`t:Opus.Assignments.admitted/0`), its
-  consented timeout and the state its waiter (`Opus.Dispatch`) closes it
+  timeout and the state its waiter (`Opus.Dispatch`) closes it
   lost with.
   """
   @type admitted :: %{
@@ -78,114 +79,95 @@ defmodule Opus.Admission do
         }
 
   @doc """
-  Load the root authority a reference would execute under, without
-  executing anything.
+  Build the root authority a run of `reference` stands on, without
+  running anything: the reagent's activation graph as it resolves now,
+  every node of it verified (`Compendium.resolve_verified_activation/2`),
+  each edge built from its manifest (`Sanctum.Authority.Manifest`), under
+  the platform ceiling. Answers the authority and the stamp a root row
+  records beside it, the graph and its digest.
 
-  `profile_selector` is a `t:Prima.Authority.RootSelect.selector/0`:
-  `{:id, _}` or `{:label, _}` to pin, `:default` for the single active
-  owner profile — which fails on ambiguity rather than choosing.
+  Options: `:budget_id`, the reservation the authority's budget names (a
+  turn resumed or taken over charges the one it was admitted with), and
+  `:connection`, the vault entry the run uses, which must be one of the
+  person's own live entries (`connection/2`), refused
+  `{:error, :connection_not_granted}` before anything else is read.
 
-  Each run a turn of Aqua's starts roots here, on its reagent's own
-  grant: a model's call and describe under the profile the turn pinned
-  for its brain (`{:id, pinned}`), a hand or a launched app under its
-  own. The policy that decides a call (`Aqua.Loop.Policy`) never
-  supplies authority.
-
-  ## Options
-
-  - `:route` — `:public` or `:protected` for routed ingresses; public
-    selection ignores authentication entirely and the selector is unused.
-  - `:live_shape_digest`, `:budget_id` —
-    see `Sanctum.Consent.Loader.load_root/3`.
-  - `:connection` — the account the root's own calls name: the root's
-    vault is the named binding its profile's ingress holds under that
-    name, with its own binding key, and a name the ingress does not bind
-    is `{:error, :connection_not_granted}` before anything runs
-    (`Prima.Authority.root/3`). Absent or nil, the ingress's default.
-
-  A context carrying `approved_entry` (`Sanctum.Context`, set by
-  `Aqua.Launch` alone, for a launch naming an account) roots only where
-  the loaded root's binding names
-  that entry under the name its binding stored. Another entry, another
-  stored name, a vault that binds none, or a name the ingress no longer
-  binds is `{:error, :approved_entry_moved}` before anything runs, in
-  place of `:connection_not_granted`.
-
-  The graph of reagents the consent is judged against is read before the
-  loader is asked (`Compendium.resolve_verified_activation/2`). One that
-  cannot be read right now is `{:error, {:unavailable, "The graph of
-  reagents this run needs"}}`, and one whose stored rows do not hash, or a node of which
-  holds a stored manifest that does not decode, is
-  `{:error, {:corrupt, {:entry_graph, ref}}}`, `ref` the root's own
-  reference: an outage and damage, never a setup to make.
-
-  The selected profile's own stored grant, or the release it runs, that
-  the loader cannot trust (`Sanctum.Consent.Loader.damage?/1`) is damage
-  in the loader's one reading of it
-  (`Sanctum.Consent.Loader.damage_refusal/3`), never the loader's own
-  term: a profile and head that cannot root an authority is
-  `{:error, {:corrupt, {:profile, id}}}`; a running release that does not
-  re-derive from its row is `{:error, {:corrupt, {:entry_graph,
-  ref}}}`, `ref` the root's own reference; and an active profile with
-  no head, or a head whose bytes fail their digest or do not parse, whose
-  revision, bindings or stored references do not agree, or whose grant
-  holds no node or ingress of its own, is `{:error, {:head_corrupt, id}}`,
-  `id` the profile's. A lender's refusals and every other answer of the
-  loader stand as the loader gave them.
+  A graph that cannot be read right now is `{:error, {:unavailable, "The
+  graph of reagents this run needs"}}`. One whose stored rows do not hash,
+  a node of which holds a stored manifest that does not decode, or a node
+  whose release digest does not re-derive from its row (which raises the
+  integrity alarm), is `{:error, {:corrupt, {:entry_graph, ref}}}`, `ref`
+  the root's own reference. A dependency the registry does not hold is
+  `{:error, {:not_found, {:entry, ref}}}`, naming it.
   """
-  @spec authority_for(Context.t(), RootSelect.selector(), String.t(), keyword()) ::
-          {:ok, Authority.t()} | {:error, term()}
-  def authority_for(%Context{} = ctx, profile_selector, reference, opts \\ []) do
-    with {:ok, %{authority: authority}} <-
-           authority_and_stamp_for(ctx, profile_selector, reference, opts) do
-      {:ok, authority}
+  @spec root(Context.t(), String.t(), keyword()) :: {:ok, root()} | {:error, term()}
+  def root(%Context{} = ctx, reference, opts \\ []) do
+    with {:ok, name_ref} <- name_level(reference),
+         :ok <- connection(ctx, Keyword.get(opts, :connection)),
+         {:ok, entry_ref, entry} <- inspect_entry(ctx, reference),
+         {:ok, running} <- verified_activation(ctx, entry_ref, entry),
+         {:ok, blob} <- Sanctum.Authority.Manifest.build(ctx, running.graph, name_ref),
+         {:ok, authority} <-
+           Authority.root(%{source_ref: name_ref, activation: running.graph}, blob,
+             ceiling: Sanctum.Policy.Ceiling.platform_ceiling(),
+             budget_id: Keyword.get(opts, :budget_id)
+           ) do
+      {:ok,
+       %{
+         authority: authority,
+         stamp: %{activation_digest: running.digest, activation_graph: running.graph}
+       }}
     end
   end
 
   @doc """
-  `authority_for/4` with what a root row records beside the authority:
-  the activation stamp the loader verified and the profile selected.
+  The root authority a run of `reference` stands on (`root/3`). The
+  selector is not read: a run names no profile.
   """
-  @spec authority_and_stamp_for(Context.t(), RootSelect.selector(), String.t(), keyword()) ::
-          {:ok, root()} | {:error, term()}
-  def authority_and_stamp_for(%Context{} = ctx, profile_selector, reference, opts \\ []) do
-    {select, pinned} =
-      case {Keyword.get(opts, :route), profile_selector} do
-        {nil, {:id, id}} -> {&RootSelect.select(&1, profile_selector), id}
-        {nil, _selector} -> {&RootSelect.select(&1, profile_selector), nil}
-        {route, _selector} -> {&RootSelect.select_for_route(&1, route, ctx.authenticated), nil}
-      end
-
-    load(ctx, reference, select, pinned, opts)
+  @spec authority_for(Context.t(), term(), String.t(), keyword()) ::
+          {:ok, Authority.t()} | {:error, term()}
+  def authority_for(%Context{} = ctx, _selector, reference, opts \\ []) do
+    with {:ok, %{authority: authority}} <- root(ctx, reference, opts), do: {:ok, authority}
   end
 
   @doc """
-  Root at a profile's source and step one edge from it — the routed
-  ingress shape: a tincture, whose profile owns the authority, invoking
-  one of its dependencies. Answers the root and the decision for
-  `reference` under it: bound to the source→dependency edge, inert, or
-  denied exactly as the transition relation decides.
+  Whether `name`, a run's, a launch's or a child invoke's `connection`,
+  may be the vault entry its run uses: nil names none, and any other name
+  must be one of the person's own live entries (`Sanctum.Vault.list/1`),
+  else `{:error, :connection_not_granted}`. A vault that cannot be read
+  is `{:error, {:unavailable, "Vault"}}`.
+  """
+  @spec connection(Context.t(), String.t() | nil) ::
+          :ok | {:error, :connection_not_granted | {:unavailable, String.t()}}
+  def connection(%Context{}, nil), do: :ok
 
-  `opts[:route]` is required — `:public` | `:protected` — and is the
-  profile selection, public-first: authentication never upgrades a public
-  route. There is no selector to fall back to, so a call without a route
-  raises. `opts[:need]` names the edge's need; the other options are
-  `authority_for/4`'s. The dependency runs as the root execution, and a
-  root holds no slot of its own budget, so the step charges nothing.
+  def connection(%Context{} = ctx, name) when is_binary(name) do
+    case Sanctum.Vault.list(ctx) do
+      {:ok, entries} ->
+        if Enum.any?(entries, &(&1.name == name)),
+          do: :ok,
+          else: {:error, :connection_not_granted}
+
+      {:error, _unread} ->
+        {:error, {:unavailable, "Vault"}}
+    end
+  end
+
+  def connection(%Context{}, _not_a_name), do: {:error, :connection_not_granted}
+
+  @doc """
+  Root at a tincture's own manifest and step one edge from it: the
+  tincture invoking one of its dependencies. Answers the root (`root/3`
+  of `source_ref`) and the decision for `reference` under it, bound to
+  the source→dependency edge or denied exactly as the transition relation
+  decides. `opts[:need]` names the edge's need. The dependency runs as
+  the root execution, and a root holds no slot of its own budget, so the
+  step charges nothing.
   """
   @spec root_edge(Context.t(), String.t(), String.t(), keyword()) ::
           {:ok, %{root: root(), decision: child_decision()}} | {:error, term()}
   def root_edge(%Context{} = ctx, source_ref, reference, opts) do
-    route = Keyword.fetch!(opts, :route)
-
-    with {:ok, root} <-
-           load(
-             ctx,
-             source_ref,
-             &RootSelect.select_for_route(&1, route, ctx.authenticated),
-             nil,
-             opts
-           ),
+    with {:ok, root} <- root(ctx, source_ref, Keyword.take(opts, [:budget_id])),
          {:ok, decision} <-
            step_invoke(root.authority, reference, Keyword.get(opts, :need),
              ctx: ctx,
@@ -202,11 +184,12 @@ defmodule Opus.Admission do
 
   Required option: `:ctx`. `:declared_needs` is host-threaded by the
   caller's attempt. Every invocation steps as a call (`:call`): a child
-  is one async call its guest awaits or drops.
-  `:connection` is the account the call asks its edge for: the child
-  holds that account's binding, or the edge's default for nil (the
-  default), and an account the edge does not bind is denied
-  `:connection_not_granted` (`Prima.Authority.Transition`). A step that
+  is one async call its guest awaits or drops. An invoke no edge of the
+  caller's manifest declares is denied (`Prima.Authority.Transition`).
+  `:connection` is the vault entry the child's run uses, by name: one
+  that is none of the person's own live entries is refused
+  `{:invoke_denied, :connection_not_granted}` before the step
+  (`connection/2`), and any other rides on the decision. A step that
   starts a child charges the root's invoke budget
   under the key its decision names as `slot`: the child's charge id
   (`opts[:charge]`) where it has one, so the settlement that gives back the
@@ -219,9 +202,11 @@ defmodule Opus.Admission do
           {:ok, child_decision()} | {:error, term()}
   def step_invoke(%Authority{} = authority, reference, need, opts) do
     ctx = Keyword.fetch!(opts, :ctx)
+    connection = Keyword.get(opts, :connection)
 
     with {:ok, name_ref} <- name_level(reference),
-         {:ok, need} <- validate_need(need) do
+         {:ok, need} <- validate_need(need),
+         :ok <- invoke_connection(ctx, connection) do
       entry =
         case inspect_entry(ctx, reference) do
           {:ok, _ref, entry} -> entry
@@ -233,17 +218,22 @@ defmodule Opus.Admission do
          %{
            reference: name_ref,
            need: need,
-           # `inspect_entry/2` answers string keys; a nil digest drops
-           # a bound child to zero authority.
+           # `inspect_entry/2` answers string keys.
            activation_digest: entry && entry["release_digest"],
-           declared_needs: Keyword.get(opts, :declared_needs, []),
-           connection: Keyword.get(opts, :connection)
+           declared_needs: Keyword.get(opts, :declared_needs, [])
          }}
 
       as_root? = Keyword.get(opts, :as_root, false)
 
       slot = if not as_root?, do: slot_key(opts)
-      decision = %{entry: entry, reference: reference, need: need, slot: slot}
+
+      decision = %{
+        entry: entry,
+        reference: reference,
+        need: need,
+        connection: connection,
+        slot: slot
+      }
 
       outcome =
         if as_root?,
@@ -251,11 +241,17 @@ defmodule Opus.Admission do
           else: Sanctum.Authority.step(ctx.instance, authority, :call, target, {:guarded, slot})
 
       case outcome do
-        {:child, child} -> {:ok, Map.merge(decision, %{authority: child, bound?: true})}
-        {:child_zero, zero} -> {:ok, Map.merge(decision, %{authority: zero, bound?: false})}
+        {:child, child} -> {:ok, Map.put(decision, :authority, child)}
         {:deny, reason} -> {:error, {:invoke_denied, reason}}
         {:invalid, reason} -> {:error, {:invoke_invalid, reason}}
       end
+    end
+  end
+
+  defp invoke_connection(ctx, connection) do
+    case connection(ctx, connection) do
+      {:error, :connection_not_granted} -> {:error, {:invoke_denied, :connection_not_granted}}
+      answer -> answer
     end
   end
 
@@ -333,12 +329,11 @@ defmodule Opus.Admission do
   letter `r` (a tincture is never run here, refused
   `{:invalid_reference, sentence}` with no row); the row's release
   digest, a root's or a child's, must re-derive from its digest and
-  manifest, as each node of a root's static graph must when its consent
-  loads (refused `{:corrupt, {:entry_graph, ref}}` with no row, `ref` its
-  own reference); the node's consented timeout must parse; the input's
+  manifest, as each node of a root's graph must when its root is built
+  (refused `{:corrupt, {:entry_graph, ref}}` with no row, `ref` its
+  own reference); the node's timeout must parse; the input's
   bytes (`Prima.Call.encode/1`) must fit the node's `max_request_size`;
-  the node's rate bucket (and, for a public profile, the profile's and
-  the caller's address buckets) must have room;
+  the node's rate bucket must have room;
   the policy consultation is recorded; the bytes must match the registry
   digest and their attestation must satisfy `opts[:verify]` and the
   signed-pulls setting; the row is admitted with its barriers, the last
@@ -350,12 +345,14 @@ defmodule Opus.Admission do
   raise closes the row failed), `:verify`, `:execution_id`,
   `:parent_execution_id`, `:child_key` (the key the parent's runner minted
   for this child, which the row carries), `:root_execution_id`,
-  `:profile_id`, `:retention_class`, `:retained_input`, `:schedule_id`,
+  `:connection` (the vault entry the run uses, by name, which its attempt
+  applies at a credential line and a child's key keeps),
+  `:retention_class`, `:retained_input`, `:schedule_id`,
   `:turn_id` (the turn of Aqua's a root runs for, which its row names)
   and `:read_threads` (that turn's, which the root is seeded with),
   `:caller` (the tincture or webhook a root records as its caller, which
   only its ingress hands in: `Opus.Record.new/4`), `:activation_stamp`,
-  `:activation_digest`, `:dep_ref`, `:need`, `:client_ip`, the barriers
+  `:activation_digest`, `:dep_ref`, `:need`, the barriers
   `:charge`, `:step` (`%{id, generation}`, the loop step a child or a
   turn's run is bound to), `:occurrence_id` and `:parent_attempt` (the attempt
   of `:parent_execution_id` a child is admitted under), `:step_spans`,
@@ -380,11 +377,6 @@ defmodule Opus.Admission do
   to answer with that child (`Arca.Execution.child_by_key/3`). Any other
   later refusal closes the row failed first and answers what
   `Opus.Close.fail/3` answers.
-
-  The context the run is admitted with, which its row, its close and its
-  attempt carry on, holds no `approved_entry` (`Sanctum.Context`): a
-  launch's is compared where its root is loaded (`authority_for/4`) and
-  consumed here.
   """
   @spec admit(Context.t(), String.t(), map(), keyword()) :: {:ok, admitted()} | {:error, term()}
   def admit(%Context{} = ctx, reference, input, opts)
@@ -405,16 +397,12 @@ defmodule Opus.Admission do
 
   defp admit_held(ctx, reference, input, opts) do
     ctx = if ctx.request_id, do: ctx, else: %{ctx | request_id: Prima.UUID7.request_id()}
-    # A launch's entry was compared where its root was loaded;
-    # the context the run carries on (its row, its close, its attempt and
-    # so its chain, its children and its calls) holds none, so nothing
-    # later in the run compares against it.
-    #
-    # A launch's stamp seeds the root's row and is cleared the
-    # same way: it reaches the record as an option taken off the
-    # context here alone, never from the caller's options.
+    # A launch's stamp seeds the root's row: it reaches the record as an
+    # option taken off the context here alone, never from the caller's
+    # options, and the context the run carries on (its row, its close, its
+    # attempt and so its chain, its children and its calls) holds none.
     launch = if is_nil(opts[:parent_execution_id]), do: ctx.launch
-    ctx = %{ctx | approved_entry: nil, launch: nil}
+    ctx = %{ctx | launch: nil}
     opts = opts |> Keyword.delete(:launch) |> launch_opts(launch)
     admit_owned(ctx, reference, input, opts)
   end
@@ -441,7 +429,6 @@ defmodule Opus.Admission do
           ctx: ctx,
           record: record,
           step_spans: opts[:step_spans],
-          setup_stream: opts[:root_execution_id] || opts[:parent_execution_id],
           signature_verified: entry["signature_verified"] || false,
           admission:
             opts
@@ -457,8 +444,7 @@ defmodule Opus.Admission do
             |> Keyword.merge(
               grant: grant,
               retention_class: opts[:retention_class] || Record.default_retention_class(ctx),
-              reservation: reservation(opts),
-              consent_id: root_consent(opts)
+              reservation: reservation(opts)
             )
         }
       }
@@ -516,10 +502,10 @@ defmodule Opus.Admission do
   # The row a run is admitted from is the one its assignment is signed
   # from, its count of libraries among it, so its release digest must
   # re-derive from its digest and manifest (`Compendium.release_integrity/1`),
-  # the check the consent loader makes of each node of a root's static
-  # graph. A dynamic child lies outside that graph, so the row is checked
-  # here for every run, root and child alike; one that does not re-derive
-  # raises the root's integrity alarm (`Sanctum.Consent.Loader.integrity_alarm/2`),
+  # the check `root/3` makes of each node of a root's graph. A child's row
+  # is read again at its admission, so the row is checked here for every
+  # run, root and child alike; one that does not re-derive raises the
+  # integrity alarm (`Sanctum.Consent.Loader.integrity_alarm/2`),
   # by the executions the run is admitted under, and is the run's damaged
   # graph of reagents.
   defp intact(ctx, entry_ref, entry, opts) do
@@ -584,9 +570,6 @@ defmodule Opus.Admission do
         parent_execution_id: opts[:parent_execution_id],
         child_key: opts[:child_key],
         root_execution_id: opts[:root_execution_id],
-        # A child walks its parent's authority and roots no profile of its
-        # own, so it records none.
-        profile_id: opts[:profile_id],
         schedule_id: opts[:schedule_id],
         # A root a turn started names its turn and is seeded with the
         # turn's read threads; a child is given its parent's where it is
@@ -602,15 +585,6 @@ defmodule Opus.Admission do
     |> Record.new(reference, call, record_opts)
     |> Map.merge(resolution)
     |> stamp_activation(ctx, entry, opts)
-  end
-
-  # The consent revision a root's authority was loaded at; a child, like
-  # its profile, records none.
-  defp root_consent(opts) do
-    case {opts[:parent_execution_id], opts[:authority]} do
-      {nil, %Authority{consent_id: consent_id}} -> consent_id
-      _child_or_none -> nil
-    end
   end
 
   # A root mints its invocation reservation at admission, from the budget
@@ -631,8 +605,8 @@ defmodule Opus.Admission do
   # records nothing and never fails the run.
   defp stamp_activation(record, ctx, entry, opts) do
     cond do
-      # An authority-rooted execution resolved and verified its activation
-      # in the consent loader; the row records what was authorized.
+      # A root resolved and verified its activation where its authority
+      # was built (`root/3`); the row records what it stands on.
       stamp = opts[:activation_stamp] ->
         case Compendium.encode_activation_graph(stamp.activation_graph) do
           {:ok, encoded} ->
@@ -666,7 +640,7 @@ defmodule Opus.Admission do
       record
   end
 
-  # Capability was computed once at consent time and frozen into the
+  # Capability was built once from the manifests and frozen into the
   # authority: limits come from the current node, resources from the
   # current edge, and nothing is re-resolved here. A missing authority is
   # a caller bug and raises rather than running with ambient permissions.
@@ -685,13 +659,12 @@ defmodule Opus.Admission do
     limits = Authority.limits(authority)
     edge = edge_resources(authority)
 
-    # An unparseable consented timeout refuses the run: a default would run
-    # the node under a ceiling nobody consented to.
-    with {:ok, timeout_ms} <- node_timeout_ms(limits, run.entry_ref, authority),
+    # An unparseable timeout refuses the run: a default would run the node
+    # under a ceiling its manifest never declared.
+    with {:ok, timeout_ms} <- node_timeout_ms(limits, run.entry_ref),
          {:ok, timeout_ms, deadline} <- within_parent_deadline(run, timeout_ms),
          :ok <- check_input_size(run, input, limits),
-         :ok <- check_rate(run, run.entry_ref, limits),
-         :ok <- check_public_rate_buckets(run, authority, limits) do
+         :ok <- check_rate(run, run.entry_ref, limits) do
       Sanctum.Policy.Enforcement.record(
         Map.merge(
           %{
@@ -713,24 +686,21 @@ defmodule Opus.Admission do
     end
   end
 
-  # A consented timeout that does not parse is a damaged profile row:
-  # nothing the caller can change, and no default stands in for it.
-  defp node_timeout_ms(limits, entry_ref, authority) do
+  # A timeout that does not parse is a damaged graph of reagents: nothing
+  # the caller can change, and no default stands in for it.
+  defp node_timeout_ms(limits, entry_ref) do
     case Prima.Limits.timeout_ms(limits) do
       {:ok, ms} ->
         {:ok, ms}
 
       {:error, reason} ->
-        Logger.error(
-          "[Opus.Admission] the consented timeout for #{entry_ref} does not parse: " <>
-            reason
-        )
+        Logger.error("[Opus.Admission] the timeout for #{entry_ref} does not parse: " <> reason)
 
-        {:error, {:corrupt, {:profile, authority.profile_id}}}
+        {:error, {:corrupt, {:entry_graph, entry_ref}}}
     end
   end
 
-  # A child's timeout is the smaller of its own consented timeout and what
+  # A child's timeout is the smaller of its own timeout and what
   # remains of its parent's subtree deadline, and its deadline is the
   # parent's at most, so no descendant outlives the subtree; a parent whose
   # deadline has passed admits nothing. One clock read decides both.
@@ -750,17 +720,14 @@ defmodule Opus.Admission do
     end
   end
 
-  # Runtime facts; attribution is joined from the immutable consent rows on
-  # read.
+  # Runtime facts of the authority the run was admitted under.
   defp authority_audit(run, %Authority{} = authority) do
     %{
-      consent_id: authority.consent_id,
       activation_digest: run.opts[:activation_digest],
       dep_ref: run.opts[:dep_ref],
       need: run.opts[:need],
       cursor_state: cursor_state(authority.cursor),
-      chain: authority.chain,
-      value_source: value_source(authority.resources)
+      chain: authority.chain
     }
   end
 
@@ -769,11 +736,6 @@ defmodule Opus.Admission do
 
   defp cursor_state({:bound, node}), do: "bound:" <> node
   defp cursor_state(:unbound), do: "unbound"
-
-  defp value_source(%Edge{vault: %{entry_id: entry_id}}),
-    do: Prima.VaultRef.build(entry_id)
-
-  defp value_source(_resources), do: nil
 
   # The enforced edge and limits, for forensic replay of what a run was
   # allowed to do. The key names are stable serialization labels that audit
@@ -845,21 +807,6 @@ defmodule Opus.Admission do
         {:error, {:invalid_argument, "Input must be JSON-serializable"}}
     end
   end
-
-  # A public profile's run draws on two more buckets: per caller address for
-  # fairness, and per (profile, node) so an address-hopping crowd cannot
-  # multiply the credential and spend exposure. An owner profile's run
-  # draws on the node bucket alone.
-  defp check_public_rate_buckets(run, %Authority{profile_kind: :public} = authority, limits) do
-    node = run.entry_ref
-    ip = run.opts[:client_ip] || "unknown"
-
-    with :ok <- check_rate(run, "pub:#{authority.profile_id}:#{node}", limits) do
-      check_rate(run, "pub:#{authority.profile_id}:#{node}:#{ip}", limits)
-    end
-  end
-
-  defp check_public_rate_buckets(_run, _authority, _limits), do: :ok
 
   # Buckets key on the {athanor, bucket} pair, so every credential of an
   # athanor shares them, in the CYFR's file, which is where the count
@@ -1082,6 +1029,9 @@ defmodule Opus.Admission do
         # The release admitted, as the row the executable was selected from
         # names it: what a question the run asks is bound to.
         release_digest: run.entry["release_digest"],
+        # The vault entry the run uses, by name, applied at a credential
+        # line no other entry is chosen for.
+        connection: run.opts[:connection],
         held_invoke: run.opts[:held_invoke],
         charge: if(run.opts[:held_invoke], do: run.opts[:charge]),
         # What the attempt's assignment is signed from, kept so a child
@@ -1137,7 +1087,10 @@ defmodule Opus.Admission do
       deadline: run.deadline,
       step: run.opts[:step],
       service: run.opts[:service_id],
-      boot: run.opts[:boot_id] || run.activation
+      boot: run.opts[:boot_id] || run.activation,
+      # Kept with the run so a repeat under a child's key compares the
+      # connection it names with this one (`Opus.Host.Children`).
+      connection: run.opts[:connection]
     }
   end
 
@@ -1181,69 +1134,6 @@ defmodule Opus.Admission do
     end
   end
 
-  defp load(ctx, reference, select, pinned, opts) do
-    with {:ok, name_ref} <- name_level(reference),
-         {:ok, entries} <- read_profiles(ctx, name_ref),
-         {:ok, candidates} <- RootSelect.candidates(entries, pinned),
-         {:ok, profile} <- select.(candidates),
-         {:ok, _ref, entry} <- inspect_entry(ctx, reference),
-         {:ok, authority, stamp} <-
-           ctx
-           |> approved_root(load_authority(ctx, profile, entry, opts))
-           |> at_revision(opts[:consent_id]) do
-      {:ok, %{authority: authority, stamp: stamp, profile: profile}}
-    end
-  end
-
-  # A retry roots only at the consent revision its failed run rooted at
-  # (`execution.retry`, `:consent_id`): a grant changed since is not the
-  # one the person ran it under, so it is refused before anything starts.
-  defp at_revision(loaded, nil), do: loaded
-
-  defp at_revision({:ok, authority, _stamp} = loaded, consent_id) when is_binary(consent_id) do
-    if authority.consent_id == consent_id, do: loaded, else: {:error, :retry_grant_moved}
-  end
-
-  defp at_revision(refused, _consent_id), do: refused
-
-  # A launch roots only on the account its decision
-  # resolved (the context's `approved_entry`, which `Aqua.Launch` alone
-  # sets), judged on the loader's own answer: the same read of the head
-  # that picked the root's named binding, with none between. The root's
-  # binding must name that entry under the name its binding stored.
-  # Another entry, another stored name, a vault that binds none, or a name
-  # the ingress no longer binds at all (`:connection_not_granted` from the
-  # pick) is the same stale launch, refused before anything starts.
-  defp approved_root(%Context{approved_entry: nil}, loaded), do: loaded
-
-  defp approved_root(%Context{approved_entry: approved}, {:ok, authority, _stamp} = loaded) do
-    if approved_binding?(authority, approved),
-      do: loaded,
-      else: {:error, :approved_entry_moved}
-  end
-
-  defp approved_root(_ctx, {:error, :connection_not_granted}), do: {:error, :approved_entry_moved}
-  defp approved_root(_ctx, refused), do: refused
-
-  # The binding's key spells the name it was stored under
-  # (`Prima.Authority.Blob.binding_key/3`), compared exactly: a name the
-  # head now stores in another case is another stored name.
-  defp approved_binding?(
-         %Authority{resources: %Edge{vault: %{entry_id: entry, binding_key: key}}},
-         %{entry: entry, name: name}
-       ),
-       do: match?({:ok, {_node, _edge, ^name}}, Blob.parse_binding_key(key))
-
-  defp approved_binding?(_authority, _approved), do: false
-
-  defp read_profiles(ctx, name_ref) do
-    case Sanctum.Consent.profiles(ctx, name_ref) do
-      {:ok, entries} -> {:ok, entries}
-      {:error, :unavailable} -> {:error, {:unavailable, "Consent profiles"}}
-      {:error, _no_tenant} = refusal -> refusal
-    end
-  end
-
   defp name_level(reference) do
     case Prima.EntryRef.to_name_ref(reference) do
       {:ok, name_ref} -> {:ok, name_ref}
@@ -1281,88 +1171,40 @@ defmodule Opus.Admission do
     }
   end
 
-  defp load_authority(ctx, profile, entry, opts) do
-    with {:ok, live} <- live_activation(ctx, entry) do
-      # An unchanged live shape permits versionless consent. Derivation failure
-      # leaves the shape unknown and requires fresh consent.
-      opts =
-        Keyword.put_new_lazy(opts, :live_shape_digest, fn ->
-          case Sanctum.Consent.ShapeDerivation.live_digest(ctx, profile.source_ref) do
-            {:ok, digest} -> digest
-            {:error, _} -> nil
-          end
-        end)
-
-      ctx
-      |> Sanctum.Consent.Loader.load_root(
-        profile,
-        [live: live, shape_diff: shape_diff_fn(ctx, profile)] ++
-          Keyword.take(opts, [:live_shape_digest, :budget_id, :connection])
-      )
-      |> case do
-        {:error, reason} ->
-          {:error, root_refusal(reason, profile.id, entry_ref(entry))}
-
-        loaded ->
-          loaded
-      end
-    end
-  end
-
-  # The root load's answer for the loader's refusal `reason` of the profile
-  # `profile_id`, rooting the reagent `source_ref`: its own grant, or the
-  # release it runs, read damaged (`Sanctum.Consent.Loader.damage?/1`) is
-  # the loader's one reading of that damage
-  # (`Sanctum.Consent.Loader.damage_refusal/3`), a reason the router
-  # answers typed, in class `corrupt` and its own sentence, never as an
-  # outcome that could not be confirmed. Any other reason stands.
-  defp root_refusal(reason, profile_id, source_ref) do
-    if Sanctum.Consent.Loader.damage?(reason),
-      do: Sanctum.Consent.Loader.damage_refusal(reason, profile_id, source_ref),
-      else: reason
-  end
-
-  # The graph of reagents the loader judges the consent against, or why it
-  # cannot be judged, decided before the loader is asked. A graph the
-  # store could not give right now (its projection not caught up, or a
-  # store that did not answer) is an outage, and one whose stored rows do
-  # not hash (a release digest or name that is not text, which only a row
-  # written outside the publish path carries) or a node of which holds a
-  # stored manifest that does not decode is damage: neither is a setup to
-  # make. An incomplete graph is the loader's to judge.
-  defp live_activation(ctx, entry) do
+  # The graph of reagents a root is built over, every node verified. A
+  # graph the store could not give right now (its projection not caught
+  # up, or a store that did not answer) is an outage; one whose stored
+  # rows do not hash (a release digest or name that is not text, which
+  # only a row written outside the publish path carries), a node of which
+  # holds a stored manifest that does not decode, or a node whose release
+  # digest does not re-derive from its row is damage, the last raising the
+  # integrity alarm; a dependency the registry does not hold is not found.
+  defp verified_activation(ctx, entry_ref, entry) do
     case Compendium.resolve_verified_activation(ctx, activation_row(entry)) do
-      {:ok, _} = verified ->
-        {:ok, verified}
+      {:ok, %{nodes: nodes} = running} ->
+        case for({node, %{integrity: :mismatch}} <- nodes, do: node) do
+          [] ->
+            {:ok, running}
 
-      {:error, {:incomplete, _}} = incomplete ->
-        {:ok, incomplete}
+          mismatched ->
+            :ok =
+              Sanctum.Consent.Loader.integrity_alarm(mismatched, %{
+                athanor_id: ctx.athanor_id,
+                root_execution_id: nil,
+                parent_execution_id: nil
+              })
+
+            {:error, {:corrupt, {:entry_graph, entry_ref}}}
+        end
+
+      {:error, {:incomplete, {:unresolvable_dependency, node}}} ->
+        {:error, {:not_found, {:entry, node}}}
 
       {:error, outage} when outage in [:projection_unavailable, :unavailable, :database_error] ->
         {:error, {:unavailable, "The graph of reagents this run needs"}}
 
-      {:error, {:invalid_graph, _}} ->
-        {:error, {:corrupt, {:entry_graph, entry_ref(entry)}}}
-
-      {:error, {:corrupt, {:manifest, _node_key}}} ->
-        {:error, {:corrupt, {:entry_graph, entry_ref(entry)}}}
-
-      # `:no_athanor` among them, which never reaches here: the profile
-      # read before it refuses a context with no athanor.
-      {:error, _other} ->
-        {:ok, {:error, {:incomplete, :invalid_graph}}}
-    end
-  end
-
-  # Only called when the loader has already decided re-consent is needed,
-  # so the delta sheet can show what changed rather than the whole grant.
-  # A head that cannot be read shows nothing; the loader's refusal stands.
-  defp shape_diff_fn(ctx, profile) do
-    fn ->
-      case held_diff(ctx, profile.id, profile.source_ref) do
-        {:error, {:head, _unread}} -> {:ok, []}
-        diff_or_damage -> diff_or_damage
-      end
+      {:error, _damaged_or_incomplete} ->
+        {:error, {:corrupt, {:entry_graph, entry_ref}}}
     end
   end
 

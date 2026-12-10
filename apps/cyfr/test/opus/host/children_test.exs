@@ -16,7 +16,10 @@ defmodule Opus.Host.ChildrenTest do
   admit nothing. A child is admitted under the key its runner minted, and
   its row decides a repeat: the same key answers the same child again and
   admits nothing more, a different key admits another child, and a key
-  whose child ended is lost. Nothing the runner sends stands in for the
+  whose child ended is lost. A child's `connection` names one of the
+  person's own live vault entries, or it is refused `connection_not_granted`
+  and nothing is admitted; its key keeps the name, and no secret crosses
+  with the answer. Nothing the runner sends stands in for the
   authority or the lineage: a widened authority in a body grants nothing,
   a tampered assignment does not attach, and a tool call's lineage is the
   header's.
@@ -132,11 +135,10 @@ defmodule Opus.Host.ChildrenTest do
   end
 
   # A root authority bound at the caller: `tools` on its ingress edge,
-  # `edges` its consented invoke targets, `kind: :public` for edge_only.
+  # `edges` the invoke targets its manifest declares.
   defp authority(opts) do
     tools = Keyword.get(opts, :tools, [])
     edges = Keyword.get(opts, :edges, %{})
-    kind = Keyword.get(opts, :kind, :owner)
 
     nodes =
       Map.new([@caller | Map.keys(edges)], fn node ->
@@ -151,11 +153,7 @@ defmodule Opus.Host.ChildrenTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-children",
-          consent_id: "consent-children",
           source_ref: @caller,
-          kind: kind,
-          invoke_mode: if(kind == :public, do: :edge_only, else: :open_inert),
           activation: %{@caller => Prima.Digest.sha256("children-caller")}
         },
         blob,
@@ -215,6 +213,27 @@ defmodule Opus.Host.ChildrenTest do
       Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), authority.budget.id)
 
     charges
+  end
+
+  # A live vault entry of the person's, by name, entered as its person
+  # confirms it.
+  defp vault_entry!(ctx, name) do
+    params = %{
+      name: name,
+      kind: "api_key",
+      fields: %{"api_key" => "sk-children"},
+      destination: %{"hosts" => ["api.example.com"], "scheme" => "https"}
+    }
+
+    entering =
+      Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
+        operation: "vault.create",
+        arguments: params,
+        resource: name
+      })
+
+    {:ok, entry} = Sanctum.Vault.create(entering, params)
+    entry
   end
 
   defp children_of(fixture) do
@@ -323,7 +342,7 @@ defmodule Opus.Host.ChildrenTest do
     end
 
     test "an authority the runner widens grants nothing", %{ctx: ctx} do
-      authority = authority(kind: :public)
+      authority = authority([])
       fixture = caller!(ctx, authority)
 
       widened =
@@ -350,7 +369,7 @@ defmodule Opus.Host.ChildrenTest do
       fixture =
         AttemptFixtures.attached!(
           ctx: Sanctum.TestContext.local(:api),
-          authority: authority(kind: :public),
+          authority: authority([]),
           attach: false
         )
 
@@ -367,25 +386,54 @@ defmodule Opus.Host.ChildrenTest do
       Attempt.refuse(fixture.pid, "not started")
     end
 
-    test "a bound edge whose target does not resolve is setup_required with its remediation",
+    test "a declared edge whose target does not resolve is refused at the child's admission, " <>
+           "with no remediation",
          %{ctx: ctx} do
       missing = "r:local.children-missing"
       fixture = caller!(ctx, authority(edges: %{missing => %{}}))
 
-      assert %{
-               "error" => "guest_error",
-               "type" => "setup_required",
-               "message" => message,
-               "remediation" => remediation
-             } = admit(fixture, "#{missing}:1.0.0", %{})
+      assert %{"error" => "guest_error", "type" => "dispatch_error"} =
+               answer = admit(fixture, "#{missing}:1.0.0", %{})
 
-      assert message =~ missing
-
-      assert Enum.sort(Map.keys(remediation)) ==
-               ["entry_ref", "issues", "message", "profile_id"]
-
-      assert remediation["entry_ref"] =~ missing
+      refute Map.has_key?(answer, "remediation")
       assert children_of(fixture) == []
+    end
+
+    test "a connection that is none of the person's own live entries is refused " <>
+           "connection_not_granted and admits nothing, even beside an entry of theirs",
+         %{ctx: ctx} do
+      _own = vault_entry!(ctx, "children-own")
+      fixture = caller!(ctx, authority(edges: %{@target => %{}}))
+
+      assert %{"error" => "guest_error", "type" => "connection_not_granted"} =
+               admit(fixture, "#{@target}:1.0.0", %{}, extra: %{"connection" => "not-mine"})
+
+      assert children_of(fixture) == []
+      assert Sanctum.TestContext.invoke_budget(fixture.authority).in_flight == 0
+    end
+
+    test "a connection naming the person's own entry admits the child, its answer carries no " <>
+           "secret, and its key keeps the name",
+         %{ctx: ctx} do
+      _own = vault_entry!(ctx, "children-mine")
+      fixture = caller!(ctx, authority(edges: %{@target => %{}}))
+      key = child_key()
+      named = %{"connection" => "children-mine"}
+
+      assert %{"ok" => answer} =
+               admit(fixture, "#{@target}:1.0.0", %{}, child_key: key, extra: named)
+
+      refute Map.has_key?(answer, "secrets")
+      child = child!(fixture, answer)
+
+      assert %{"ok" => _again} =
+               admit(fixture, "#{@target}:1.0.0", %{}, child_key: key, extra: named)
+
+      assert %{"error" => "guest_error", "type" => "invalid_request"} =
+               admit(fixture, "#{@target}:1.0.0", %{}, child_key: key)
+
+      assert children_of(fixture) == [child.execution_id]
+      assert %{"ok" => _} = fail!(child, "done")
     end
   end
 

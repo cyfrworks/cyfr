@@ -90,11 +90,6 @@ defmodule Opus.Providers.Feed do
               description:
                 "bind: the reagent, versionless (e.g. 'r:local.http'); its installed version is pinned"
             ),
-            Arg.new("profile_id", :string,
-              required: true,
-              description:
-                "bind: the profile the feed runs under; its grant must admit runs on a schedule"
-            ),
             Arg.new("function", :string,
               required: true,
               description:

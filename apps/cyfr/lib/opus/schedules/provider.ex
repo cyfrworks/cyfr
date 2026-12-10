@@ -34,7 +34,7 @@ defmodule Opus.Schedules.Provider do
       schedule that failed before it claimed any occurrence is told with
       no `occurrence_id`, a change that names no item.
 
-  Neither carries a schedule's input, metadata, profile, pinned
+  Neither carries a schedule's input, metadata, pinned
   reference, maker or feed columns.
 
   ## A reagent's call
@@ -51,7 +51,7 @@ defmodule Opus.Schedules.Provider do
 
   A schedule may hold a line for Aqua instead of a reagent's call: reference
   `agent:local.aqua` (`Arca.CronSchedule.aqua_line/0`) and input
-  `{"line": text}`, binding no profile, since each fire is a turn of Aqua
+  `{"line": text}`, since each fire is a turn of Aqua
   as the schedule's person, with nobody present (`Aqua.ScheduleTurns`).
   What Aqua reads when one fires is its line, its time and its room
   (`thread_id`, set at create and never changed). Only that person makes
@@ -162,8 +162,7 @@ defmodule Opus.Schedules.Provider do
   @impl true
   def tools do
     alias Prima.{Arg, Operation}
-    # create/update also require the registration's consent binding —
-    # a conditional Authz check that stays in the handler.
+
     [
       Operation.tool(
         [
@@ -189,10 +188,6 @@ defmodule Opus.Schedules.Provider do
                 required: true,
                 description:
                   "The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)"
-              ),
-              Arg.new("profile_id", :string,
-                description:
-                  "Profile the schedule fires under; its consent authorizes the binding (create, required for a reagent, refused for a line for Aqua; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument."
               ),
               Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
               Arg.new("metadata", {:map, Arg.new(nil, :json)},
@@ -273,11 +268,7 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("reference", :string,
                 description:
-                  "The reagent's reference to run under the schedule's profile, or agent:local.aqua for a line for Aqua"
-              ),
-              Arg.new("profile_id", :string,
-                description:
-                  "Profile the schedule fires under; its consent authorizes the binding (create, required; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument."
+                  "The reagent's reference to run, or agent:local.aqua for a line for Aqua"
               ),
               Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
               Arg.new("metadata", {:map, Arg.new(nil, :json)},
@@ -299,7 +290,7 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("definition", :string,
                 description:
-                  "The schedule's definition as read (get/list answer it): the update is refused as changed when its name, time, reference, profile, input or missed-run policy moved since; a fire or a pause does not move it"
+                  "The schedule's definition as read (get/list answer it): the update is refused as changed when its name, time, reference, input or missed-run policy moved since; a fire or a pause does not move it"
               )
             ],
             kind: :write,
@@ -381,7 +372,6 @@ defmodule Opus.Schedules.Provider do
          :ok <- person(writer),
          :ok <- validate_required(args, ["name"]),
          {:ok, timing} <- timing(args, nil),
-         :ok <- no_profile(args),
          {:ok, missed} <- missed_runs(args, %{missed_runs: "skip", catch_up_limit: nil}),
          {:ok, input_json} <- aqua_input(args),
          :ok <- fire_fits(%{reference: @aqua_line, maker: writer.maker, input: input_json}) do
@@ -394,7 +384,6 @@ defmodule Opus.Schedules.Provider do
         resolved_reference: @aqua_line,
         input: input_json,
         metadata: metadata(args["metadata"]),
-        profile_id: nil,
         concurrency: args["concurrency"] || "forbid"
       }
 
@@ -406,13 +395,11 @@ defmodule Opus.Schedules.Provider do
     with {:ok, writer} <- writer(ctx, args),
          :ok <- validate_required(args, ["name", "reference"]),
          :ok <- no_other_agent(args["reference"]),
-         :ok <- profile_given(args),
          {:ok, timing} <- timing(args, nil),
          {:ok, missed} <- missed_runs(args, %{missed_runs: "skip", catch_up_limit: nil}),
          {:ok, reference, resolved_reference} <-
            resolve_for_schedule(ctx, args["reference"], "create schedule"),
          :ok <- verify_reagent_exists(ctx, resolved_reference),
-         :ok <- authorize_profile_binding(ctx, resolved_reference, args["profile_id"]),
          {:ok, input_json} <- call_input(args["input"]) do
       attrs = %{
         user_id: ctx.user_id,
@@ -423,7 +410,6 @@ defmodule Opus.Schedules.Provider do
         resolved_reference: resolved_reference,
         input: input_json,
         metadata: metadata(args["metadata"]),
-        profile_id: args["profile_id"],
         concurrency: args["concurrency"] || "forbid"
       }
 
@@ -906,7 +892,6 @@ defmodule Opus.Schedules.Provider do
       thread_id: schedule.thread_id,
       reference: schedule.reference,
       resolved_reference: schedule.resolved_reference,
-      profile_id: schedule.profile_id,
       definition: Arca.CronSchedule.definition(schedule),
       input: decode_stored(schedule.input, nil, "input"),
       metadata: decode_stored(schedule.metadata, nil, "metadata"),
@@ -981,12 +966,11 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  # Apply reagent existence and profile-consent checks when rebinding
-  # a schedule to a resolved version. Their refusals answer as themselves;
-  # only the store's write is rendered as a storage error.
+  # Apply the reagent existence check when rebinding a schedule to a
+  # resolved version. Its refusal answers as itself; only the store's
+  # write is rendered as a storage error.
   defp re_resolve_to(ctx, schedule, pinned, id) do
-    with :ok <- verify_reagent_exists(ctx, pinned),
-         :ok <- authorize_profile_binding(ctx, pinned, schedule.profile_id) do
+    with :ok <- verify_reagent_exists(ctx, pinned) do
       case Arca.CronSchedule.update(
              Sanctum.Context.actor(ctx),
              schedule.id,
@@ -1251,20 +1235,6 @@ defmodule Opus.Schedules.Provider do
   defp aqua_input(_args),
     do: {:error, {:invalid_argument, "A line for Aqua is the input {\"line\": text}"}}
 
-  defp no_profile(args) do
-    if args["profile_id"] in [nil, ""],
-      do: :ok,
-      else: {:error, {:invalid_argument, "A line for Aqua binds no profile"}}
-  end
-
-  # A reagent's schedule binds the profile it fires under.
-  defp profile_given(%{"profile_id" => profile_id})
-       when is_binary(profile_id) and profile_id != "",
-       do: :ok
-
-  defp profile_given(_args),
-    do: {:error, {:invalid_argument, "Missing required field: profile_id"}}
-
   # Aqua is the one agent a schedule holds a line for.
   defp no_other_agent(reference) do
     if Prima.AgentRef.agent_ref?(reference),
@@ -1276,7 +1246,7 @@ defmodule Opus.Schedules.Provider do
   # (`:reagent`), or an Aqua line's, which only the person changes. An
   # update that touches what an Aqua line's fire reads (its reference,
   # input or time), or makes a schedule one, is the person's; one that
-  # leaves it names the profile the reagent binds and the call it runs.
+  # leaves it names the call the reagent runs.
   defp aqua_update(writer, schedule, args) do
     aqua? = schedule.reference == @aqua_line
     to_aqua? = args["reference"] == @aqua_line
@@ -1293,9 +1263,6 @@ defmodule Opus.Schedules.Provider do
       touches? and not writer.person? ->
         {:error, :aqua_line_by_person}
 
-      leaving? and not is_binary(args["profile_id"]) ->
-        {:error, {:invalid_argument, "A reagent's schedule binds a profile"}}
-
       leaving? and not is_map_key(args, "input") ->
         {:error, {:invalid_argument, @call_input}}
 
@@ -1303,7 +1270,7 @@ defmodule Opus.Schedules.Provider do
         {:ok, :reagent}
 
       true ->
-        with :ok <- no_profile(args), do: line_update(args, aqua?)
+        line_update(args, aqua?)
     end
   end
 
@@ -1313,7 +1280,7 @@ defmodule Opus.Schedules.Provider do
     pinned =
       if aqua?,
         do: %{},
-        else: %{reference: @aqua_line, resolved_reference: @aqua_line, profile_id: nil}
+        else: %{reference: @aqua_line, resolved_reference: @aqua_line}
 
     if Map.has_key?(args, "input") or not aqua? do
       with {:ok, input_json} <- aqua_input(args),
@@ -1323,23 +1290,15 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  # The reference, profile and input an update writes, as its target is a
-  # reagent's (re-resolved and its binding authorized, as at create, and
-  # its input a call) or an Aqua line's.
+  # The reference and input an update writes, as its target is a
+  # reagent's (re-resolved as at create, and its input a call) or an Aqua
+  # line's.
   defp target_update(_ctx, _schedule, _args, update_attrs, {:aqua, attrs}),
     do: {:ok, Map.merge(update_attrs, attrs)}
 
-  defp target_update(ctx, schedule, args, update_attrs, :reagent) do
+  defp target_update(ctx, _schedule, args, update_attrs, :reagent) do
     with {:ok, update_attrs} <- maybe_resolve_reference(ctx, args, update_attrs),
-         :ok <- maybe_authorize_profile_binding(ctx, schedule, args, update_attrs),
-         {:ok, update_attrs} <- maybe_call_input(args, update_attrs) do
-      update_attrs =
-        if Map.has_key?(args, "profile_id"),
-          do: Map.put(update_attrs, :profile_id, args["profile_id"]),
-          else: update_attrs
-
-      {:ok, update_attrs}
-    end
+         do: maybe_call_input(args, update_attrs)
   end
 
   defp maybe_call_input(%{"input" => input}, update_attrs) do
@@ -1371,41 +1330,4 @@ defmodule Opus.Schedules.Provider do
   # Metadata as stored: an empty object, or none given, is none.
   defp metadata(metadata) when metadata == %{} or is_nil(metadata), do: nil
   defp metadata(metadata), do: safe_encode(metadata)
-
-  # Binding a schedule to a profile mints a standing, attacker-timed
-  # invocation conduit for that profile's authority — the consent
-  # authorization class gates it, not a permission a wildcard key holds.
-  # A reagent's schedule fires under its bound profile's consent or not
-  # at all: its create is refused without a `profile_id`
-  # (`profile_given/1`), the declaration refuses a nil one at update, and
-  # the table holds its column non-null for every row but an Aqua line's.
-  defp authorize_profile_binding(ctx, target_ref, profile_id) when is_binary(profile_id) do
-    case Sanctum.Consent.RegistrationBinding.authorize(ctx, target_ref, profile_id) do
-      :ok -> :ok
-      {:error, reason} -> {:error, Sanctum.Consent.RegistrationBinding.refusal(reason)}
-    end
-  end
-
-  # Re-pointing is the same act as binding: the gate runs against the
-  # target the row will have after this update — whether the update moves
-  # the profile, the reference, or both.
-  defp maybe_authorize_profile_binding(ctx, schedule, args, update_attrs) do
-    repointed? = Map.has_key?(update_attrs, :resolved_reference)
-
-    case Map.fetch(args, "profile_id") do
-      :error when not repointed? ->
-        :ok
-
-      fetched ->
-        profile_id =
-          case fetched do
-            {:ok, profile_id} -> profile_id
-            :error -> schedule.profile_id
-          end
-
-        target = Map.get(update_attrs, :resolved_reference, schedule.resolved_reference)
-
-        authorize_profile_binding(ctx, target, profile_id)
-    end
-  end
 end

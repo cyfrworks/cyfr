@@ -12,18 +12,19 @@ defmodule Opus do
   form, whatever case it holds (`Opus.Close.complete/3`); only CYFR's own
   error fails it.
 
-  Every way an execution starts is here. `run_root/5` is the external
-  ingress: the reference runs under the authority its selected profile's
-  consent grants; `start_root/5` roots the same way and answers once the
-  run is admitted, a task of its own carrying it to its end.
-  `run_root_edge/5` roots at a tincture's profile and runs one of its
-  dependencies under that edge. `run_child/5` and
-  `admit_child/5` are the in-chain entries: the target runs under the child
-  authority the caller's authority steps to, bound or zero. `run_child/5`
+  Every way an execution starts is here. `run_root/4` is the external
+  ingress: the reference runs under the authority its manifest builds
+  (`Opus.Admission.root/3`), naming no profile; `start_root/4` roots the
+  same way and answers once the run is admitted, a task of its own
+  carrying it to its end. `run_root_edge/5` roots at a tincture's
+  manifest and runs one of its dependencies under that edge.
+  `run_child/5` and `admit_child/5` are the in-chain entries: the target
+  runs under the child authority the caller's authority steps to, along
+  an edge its manifest declares. `run_child/5`
   runs it on a worker service and waits for it; `admit_child/5` admits a
   reagent's child for the runner that runs the reagent, which runs it.
   A turn of Aqua's holds no execution: each run it starts is a root of
-  `run_root/5`, naming its turn and its step. Every decision
+  `run_root/4`, naming its turn and its step. Every decision
   is taken before the run is dispatched (`Opus.Dispatch.run/4`,
   `Opus.Dispatch.claim/4`); a refusal runs nothing.
 
@@ -68,8 +69,6 @@ defmodule Opus do
     check: [aliases: true]
 
   alias Prima.Authority
-  alias Prima.Authority.{Blob, RootSelect}
-  alias Prima.Authority.Blob.Edge
 
   alias Opus.{
     Admission,
@@ -119,20 +118,16 @@ defmodule Opus do
   def service, do: Opus.Provider.service()
 
   @doc """
-  Root an execution chain under a profile's consent and run `reference`
-  with `input`, its call document, under the authority it grants.
-
-  `profile_selector` and the options `:route`, `:live_shape_digest`,
-  `:connection` and `:consent_id` are
-  `Opus.Admission.authority_for/4`'s: a `:connection` roots the run
-  under the named binding its profile's ingress holds under that name, and
-  a name the ingress does not bind is `{:error, :connection_not_granted}`
-  with nothing run; a `:consent_id` roots it only at that consent
-  revision, else `{:error, :retry_grant_moved}` with nothing run.
+  Root an execution chain at `reference` and run it with `input`, its call
+  document, under the authority its manifest builds
+  (`Opus.Admission.root/3`): no profile is named or read. A `:connection`
+  names the vault entry the run uses, one of the person's own live
+  entries, else `{:error, :connection_not_granted}` with nothing run; it
+  rides to the run's attempt, where a credential line applies it.
 
   A run a turn of Aqua's starts (a hand, a model's call or describe, a
   launched app) is rooted here like any other, on its reagent's own
-  grant, keyed by its athanor and counted against its cap: `:turn_id`
+  manifest, keyed by its athanor and counted against its cap: `:turn_id`
   names the turn, which its row and every descendant's carry, and
   `:step` (`%{id, generation}`) the turn's step it is bound to in its
   own admission (`Arca.TurnStorage.bind_child!/4`), refused
@@ -143,33 +138,34 @@ defmodule Opus do
   `:step_spans`, replacing any the caller set.
   Remaining options pass through to `Opus.Dispatch.run/4`.
   """
-  @spec run_root(Context.t(), RootSelect.selector(), String.t(), map(), keyword()) ::
-          {:ok, map()} | {:error, term()}
-  def run_root(%Context{} = ctx, profile_selector, reference, input, opts) do
+  @spec run_root(Context.t(), String.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def run_root(%Context{} = ctx, reference, input, opts) when is_binary(reference) do
     case Keyword.get(opts, :step) do
       %{} ->
         clock = step_clock(ctx, reference, input, opts)
 
         try do
-          run_root_now(
-            ctx,
-            profile_selector,
-            reference,
-            input,
-            Keyword.put(opts, :step_spans, clock)
-          )
+          run_root_now(ctx, reference, input, Keyword.put(opts, :step_spans, clock))
         after
           StepSpans.returned(clock)
         end
 
       nil ->
-        run_root_now(ctx, profile_selector, reference, input, opts)
+        run_root_now(ctx, reference, input, opts)
     end
   end
 
-  defp run_root_now(ctx, profile_selector, reference, input, opts) do
-    with {:ok, admitted, _execution_id} <-
-           admit_root(ctx, profile_selector, reference, input, opts),
+  @doc """
+  `run_root/4`, for a caller that still names a selector: the selector is
+  not read, since a run names no profile.
+  """
+  @spec run_root(Context.t(), term(), String.t(), map(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def run_root(%Context{} = ctx, _selector, reference, input, opts),
+    do: run_root(ctx, reference, input, opts)
+
+  defp run_root_now(ctx, reference, input, opts) do
+    with {:ok, admitted, _execution_id} <- admit_root(ctx, reference, input, opts),
          do: Dispatch.dispatch(admitted)
   end
 
@@ -183,18 +179,18 @@ defmodule Opus do
   end
 
   @doc """
-  Root a run as `run_root/5` does and answer once it is admitted, its row
+  Root a run as `run_root/4` does and answer once it is admitted, its row
   written and its attempt open: `{:ok, execution_id}`, or the refusal
-  `run_root/5` would answer before it, with nothing run. The run is
+  `run_root/4` would answer before it, with nothing run. The run is
   admitted and carried to its end by a task under `Opus.TaskSupervisor`,
   its waiter, as the scheduler's task carries a fired run, so it outlives
   the caller; its outcome is the run's own, on its row and its events. A
   task that cannot be started, or ends before it answers, answers
   `{:error, :execution_unavailable}`.
   """
-  @spec start_root(Context.t(), RootSelect.selector(), String.t(), map(), keyword()) ::
+  @spec start_root(Context.t(), String.t(), map(), keyword()) ::
           {:ok, String.t()} | {:error, term()}
-  def start_root(%Context{} = ctx, profile_selector, reference, input, opts) do
+  def start_root(%Context{} = ctx, reference, input, opts) do
     caller = self()
     answer = make_ref()
     logger_metadata = Prima.LoggerContext.capture()
@@ -202,7 +198,7 @@ defmodule Opus do
     run = fn ->
       Prima.LoggerContext.restore(logger_metadata)
 
-      case admit_root(ctx, profile_selector, reference, input, opts) do
+      case admit_root(ctx, reference, input, opts) do
         {:ok, admitted, execution_id} ->
           send(caller, {answer, {:ok, execution_id}})
           Dispatch.dispatch(admitted)
@@ -235,30 +231,26 @@ defmodule Opus do
     end
   end
 
-  # Everything `run_root/5` decides before the run is dispatched: the
+  # Everything `run_root/4` decides before the run is dispatched: the
   # admission of the run in the calling process, its waiter.
-  defp admit_root(ctx, profile_selector, reference, input, opts) do
+  defp admit_root(ctx, reference, input, opts) do
     # A key narrowed to named tools starts no other, before anything else
-    # about the run is asked. An athanor still being filled refuses as a
-    # turn does, with the fill asked for, and an unavailable executor
-    # refuses: both before any consent is resolved or any row is written.
-    # Dispatch checks the worker again when it runs.
+    # about the run is asked, and an unavailable executor refuses before
+    # any root is built or any row is written. Dispatch checks the worker
+    # again when it runs.
     with :ok <- Sanctum.ApiKey.admit_tool(ctx, {:reagent, reference}),
-         :ok <- Sanctum.Provisioning.ready(ctx),
          {:ok, _worker} <- Dispatch.worker(reference),
-         {:ok, %{authority: authority, stamp: stamp, profile: profile}} <-
-           Admission.authority_and_stamp_for(ctx, profile_selector, reference, opts) do
+         {:ok, %{authority: authority, stamp: stamp}} <-
+           Admission.root(ctx, reference, Keyword.take(opts, [:connection, :budget_id])) do
       exec_opts =
         opts
-        |> Keyword.drop([:route, :live_shape_digest, :connection, :consent_id])
+        |> Keyword.delete(:budget_id)
         |> Keyword.merge(
           authority: authority,
           activation_stamp: stamp,
           # A chain threads its activation identity to every descendant
           # row from this digest.
-          activation_digest: stamp.activation_digest,
-          # The row records the consent it ran under.
-          profile_id: profile.id
+          activation_digest: stamp.activation_digest
         )
 
       Dispatch.admit(ctx, reference, input, exec_opts)
@@ -266,24 +258,19 @@ defmodule Opus do
   end
 
   @doc """
-  Root at a profile's source and traverse one edge: a tincture, whose
-  profile owns the authority, invoking one of its dependencies. The
-  dependency runs as the root execution, bound to the tincture→dependency
-  edge's resources, or inert or denied exactly as the transition relation
-  decides (`Opus.Admission.root_edge/4`).
-
-  `:route` is required — `:public` or `:protected` — and is the profile
-  selection, public-first: authentication never upgrades a public route.
-  A call without a route raises. A key narrowed to named tools that does
+  Root at a tincture's manifest and traverse one edge: the tincture
+  invoking one of its dependencies. The dependency runs as the root
+  execution, bound to the tincture→dependency edge's resources, or denied
+  exactly as the transition relation decides
+  (`Opus.Admission.root_edge/4`). A key narrowed to named tools that does
   not name the tincture is `{:error, :key_tool_not_named}`, as at
-  `run_root/5`.
+  `run_root/4`.
   """
   @spec run_root_edge(Context.t(), String.t(), String.t(), map(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def run_root_edge(%Context{} = ctx, source_ref, reference, input, opts) when is_list(opts) do
     # The tincture is the root a key starts here, so a key narrowed to
-    # named tools opens only a listed tincture's route; what the tincture
-    # runs stands on the person's grant of it, as it does for the person.
+    # named tools opens only a listed tincture's route.
     with :ok <- Sanctum.ApiKey.admit_tool(ctx, {:reagent, source_ref}),
          {:ok, %{root: root, decision: decision}} <-
            Admission.root_edge(ctx, source_ref, reference, opts) do
@@ -292,45 +279,27 @@ defmodule Opus do
       dispatch_child(
         decision,
         input,
-        Keyword.merge(opts, ctx: ctx, activation_stamp: root.stamp, profile_id: root.profile.id),
+        Keyword.merge(opts, ctx: ctx, activation_stamp: root.stamp),
         &Dispatch.run/4
       )
     end
   end
 
   @doc """
-  Derive, without running anything, the authority a `run_root/5` of this
-  selector and reference would run under. See
-  `Opus.Admission.authority_for/4`.
+  The root authority a run of `reference` stands on
+  (`Opus.Admission.authority_for/4`): the selector is not read.
   """
-  @spec authority_for(Context.t(), RootSelect.selector(), String.t(), keyword()) ::
+  @spec authority_for(Context.t(), term(), String.t(), keyword()) ::
           {:ok, Authority.t()} | {:error, term()}
-  defdelegate authority_for(ctx, profile_selector, reference, opts \\ []), to: Admission
+  defdelegate authority_for(ctx, selector, reference, opts \\ []), to: Admission
 
   @doc """
   What the grant `profile_id` of `source_ref` leaves against what the
-  source asks for now, the diff a refusal for re-consent carries. See
-  `Opus.Admission.held_diff/3`.
+  source asks for now. See `Opus.Admission.held_diff/3`.
   """
   @spec held_diff(Context.t(), String.t(), String.t()) ::
           {:ok, [Sanctum.Consent.ShapeDiff.entry()]} | {:error, term()}
   defdelegate held_diff(ctx, profile_id, source_ref), to: Admission
-
-  @doc """
-  Why the name-level `source_ref` has no grant a run could stand on, once
-  `authority_for/4` finds none: `:revoked` when its person revoked it,
-  `:no_grant` when nobody granted it or a removal took it, as the record
-  of who revoked it says (`Sanctum.Consent.ungranted/2`). Narrowed to
-  `{:profile, id}`, the grant a turn pinned, it answers for that grant
-  alone: `:revoked` only when its person revoked that very grant.
-  """
-  @spec ungranted(Context.t(), String.t() | {:profile, String.t()}) ::
-          {:ok, :no_grant | :revoked} | {:error, :unavailable | :no_athanor}
-  def ungranted(%Context{} = ctx, source_ref) when is_binary(source_ref),
-    do: Sanctum.Consent.ungranted(ctx, source_ref)
-
-  def ungranted(%Context{} = ctx, {:profile, profile_id} = pinned) when is_binary(profile_id),
-    do: Sanctum.Consent.ungranted(ctx, pinned)
 
   @doc """
   Subscribe the calling process to an execution's event stream. Pass the
@@ -385,11 +354,10 @@ defmodule Opus do
   `:root_execution_id`, `:attempt` (the parent's attempt, which a child is
   admitted under), `:declared_needs` and `:activation_digest` are
   host-threaded by the caller. `:connection`
-  is the account the call asks its edge for
-  (`t:Prima.HostAPI.connection/0`), handed to the step
-  (`Opus.Admission.step_invoke/4`): nil, the default, holds the edge's
-  default binding, and an account the edge does not bind is refused
-  `{:invoke_denied, :connection_not_granted}` with no default in its
+  is the vault entry the child's run uses (`t:Prima.HostAPI.connection/0`),
+  by name: one that is none of the person's own live entries is refused
+  `{:invoke_denied, :connection_not_granted}` at the step
+  (`Opus.Admission.step_invoke/4`), and no other entry is used in its
   place.
   `:retained_input` is the call document the payload store keeps as the
   execution's input in place of `input`, for a request that carries
@@ -424,16 +392,14 @@ defmodule Opus do
   A child admitted for the runner that runs its parent: what
   `Opus.Dispatch.claim/4` answers, with `:input`, the call document the
   child was admitted with, whose bytes (`Prima.Call.encode/1`) its
-  assignment's `input_digest` binds.
-  Its `secrets` are what its edge discloses, disclosed fields and
-  provided values only: an attach-only entry or a share bound to it is
-  attached by CYFR to the requests it names a connection on.
+  assignment's `input_digest` binds. It carries no secret: only the
+  child's attempt hands one to its run, at a credential line.
   """
   @type admitted_child :: %{
-          assignment: Prima.Assignment.token(),
-          attempt_keys: Prima.WorkerAuth.attempt_keys(),
-          secrets: %{optional(String.t()) => String.t()},
-          input: Prima.Call.t()
+          :assignment => Prima.Assignment.token(),
+          :attempt_keys => Prima.WorkerAuth.attempt_keys(),
+          :input => Prima.Call.t(),
+          optional(atom()) => term()
         }
 
   @doc """
@@ -455,14 +421,11 @@ defmodule Opus do
   attempt's keys, its secrets and its input — for the runner that holds
   its claim on the caller's service and boot; a key whose child has ended
   is refused `:lost`, as is one another runner holds. A key names the
-  connection its child was admitted with, read from the key of the
-  binding the child holds (`Prima.Authority.Blob.parse_binding_key/1`: a
-  named binding's account, nil for any other), and nil for a self-call,
-  which crosses no edge and holds its caller's own binding: a repeat
-  naming another account, as account names compare
-  (`Prima.Authority.Blob.same_account_name?/2`), is refused
-  `{:child_key_reused, :connection}` and answers nothing of that child,
-  and one spelling the same account in another case is the same call.
+  connection its child was admitted with, kept with what its assignment is
+  signed from (`Opus.Admission.admit/4`): a repeat naming another, or
+  naming one where the child was admitted with none or the reverse, is
+  refused `{:child_key_reused, :connection}` and answers nothing of that
+  child.
   Two admissions racing under one key are decided by the row's unique
   index: the loser admits nothing, gives back what it charged and answers
   the winner's child, under the same rule.
@@ -522,14 +485,13 @@ defmodule Opus do
   end
 
   # The child already admitted under the key, handed to its runner again:
-  # its attempt answers what its assignment is signed from and its secrets
-  # while the calling runner holds its claim and the row is live
+  # its attempt answers what its assignment is signed from while the
+  # calling runner holds its claim and the row is live
   # (`Opus.Attempt.admitted/3`), and the assignment is signed
   # afresh from that; its keys derive from the same attempt. A repeat
-  # naming another connection than the child was admitted with by
-  # `caller` is refused before its assignment is signed or anything of it
-  # is answered.
-  defp admitted_child(caller, %{id: child_id}, opts) do
+  # naming another connection than the child was admitted with is refused
+  # before its assignment is signed or anything of it is answered.
+  defp admitted_child(_caller, %{id: child_id}, opts) do
     holder = %{
       service_id: Keyword.fetch!(opts, :service_id),
       boot_id: Keyword.fetch!(opts, :boot_id),
@@ -538,98 +500,37 @@ defmodule Opus do
 
     %Sanctum.Context{instance: instance} = Keyword.fetch!(opts, :ctx)
 
-    with {:ok, %{assignment: admitted, secrets: secrets}} <-
-           Attempt.admitted(instance, child_id, holder),
-         :ok <- same_connection(caller, admitted.authority, Keyword.get(opts, :connection)),
+    with {:ok, %{assignment: admitted}} <- Attempt.admitted(instance, child_id, holder),
+         :ok <- same_connection(admitted, Keyword.get(opts, :connection)),
          {:ok, issued} <- Assignments.issue(admitted) do
       {:ok,
        %{
          assignment: issued.assignment,
          attempt_keys: issued.attempt_keys,
-         secrets: secrets,
          input: admitted.input
        }}
     end
   end
 
-  # One account however it is spelled (`Blob.same_account_name?/2`): a
-  # repeat spelling the child's account in another case is the same call,
-  # and a key never stands for two children.
-  defp same_connection(caller, child, connection) do
-    if same_account?(admitted_connection(caller, child), connection),
+  # A key never stands for two children: the connection a repeat names is
+  # the one its child was admitted with, exactly.
+  defp same_connection(admitted, connection) do
+    if Map.get(admitted, :connection) == connection,
       do: :ok,
       else: {:error, {:child_key_reused, :connection}}
   end
-
-  defp same_account?(nil, nil), do: true
-
-  defp same_account?(admitted, named) when is_binary(admitted) and is_binary(named),
-    do: Blob.same_account_name?(admitted, named)
-
-  defp same_account?(_admitted, _named), do: false
-
-  # The account `caller` admitted `child` with. A self-call crosses no
-  # edge, so it picks no account (`Prima.Authority.Transition` denies one):
-  # its child holds its caller's own cursor and resources
-  # (`Prima.Authority.self_child/2`), and names none whatever account
-  # those carry from the edge that admitted the caller. Any other child
-  # holds the binding its call picked, whose key names the account
-  # (`<node>|<edge>|name:<account>`); a default binding, a provided value,
-  # no binding at all and a zero child name none.
-  defp admitted_connection(
-         %Authority{cursor: cursor, resources: resources},
-         %Authority{cursor: cursor, resources: resources}
-       ),
-       do: nil
-
-  defp admitted_connection(_caller, %Authority{
-         resources: %Edge{vault: %{binding_key: key}}
-       })
-       when is_binary(key) do
-    case Blob.parse_binding_key(key) do
-      {:ok, {_node, _edge, account}} -> account
-      :error -> nil
-    end
-  end
-
-  defp admitted_connection(_caller, _child), do: nil
 
   # A stepped invocation (`Opus.Admission.step_invoke/4`) run
   # under its child authority by `dispatch`. A decision whose step took a
   # slot (`slot`, its key) takes its charge row and holds the slot under
   # the guard until the child's attempt takes both over; a root edge's took
-  # none, so it holds and releases nothing.
-  #
-  # A bound target that no longer resolves is `setup_required`: the consent
-  # names a dependency the installed world cannot satisfy. An unresolvable
-  # unbound target proceeds to admission and is refused there.
+  # none, so it holds and releases nothing. A target that no longer
+  # resolves is refused by its admission.
   defp dispatch_child(decision, input, opts, dispatch) do
     ctx = Keyword.fetch!(opts, :ctx)
 
-    with :ok <- take_charge(decision, opts) do
-      if decision.bound? and is_nil(decision.entry) do
-        if decision.slot do
-          Sanctum.Authority.release_invoke(
-            ctx.instance,
-            decision.authority.budget.id,
-            decision.slot
-          )
-
-          Charge.give_back(decision.authority, opts)
-        end
-
-        {:error,
-         {:setup_required,
-          %{
-            profile_id: decision.authority.profile_id,
-            node_ref: decision.reference,
-            need: decision.need || "",
-            reason: :unresolvable_target
-          }}}
-      else
-        dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
-      end
-    end
+    with :ok <- take_charge(decision, opts),
+         do: dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
   end
 
   # The step took the slot guarded, so this process holds it from that
@@ -645,13 +546,10 @@ defmodule Opus do
     |> put(:child_key, Keyword.get(opts, :child_key))
     |> put(:activation_digest, Keyword.get(opts, :activation_digest))
     |> put(:activation_stamp, Keyword.get(opts, :activation_stamp))
-    |> put(:client_ip, Keyword.get(opts, :client_ip))
     |> put(:execution_id, Keyword.get(opts, :execution_id))
     # The tincture a tincture-invoked root names as its caller (`Opus.Tincture`).
     |> put(:caller, Keyword.get(opts, :caller))
-    # Only a root carries a profile; an in-chain child walks its parent's
-    # authority.
-    |> put(:profile_id, Keyword.get(opts, :profile_id))
+    |> put(:connection, decision.connection)
     # The edge authorizing this hop, for audit attribution.
     |> put(:dep_ref, decision.reference)
     |> put(:need, decision.need)
