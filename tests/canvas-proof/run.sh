@@ -341,6 +341,11 @@ answer_ask() {
     say)
       ANSWER="$(canvas_fixture say "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" text)")"
       ;;
+    shared)
+      # A shared thread of the person's made, posted to or archived, as the
+      # chat does each (the console's `shared_thread`).
+      ANSWER="$(console "shared_thread/$(asked "$ask" action)" "$(asked "$ask" arguments)")"
+      ;;
     failed_fire)
       rebound="$(bind_feed fire-check 1 '{"symbol":"FIRE"}' '[]' 'Fire check')"
       if printf '%s' "$rebound" | grep -q '"ok"'; then

@@ -1303,7 +1303,7 @@ async function stepAppOverCanvas(page, name) {
 // came; in the hand the lines stand on the shelf, none over it. The
 // canvas is `written`'s, working since `written_canvas`, whose page acts
 // on no press; `measure` is the measurement's, which needs its first
-// version unopened.
+// version unopened. Then the same for a chat on screen (`chatAfloat`).
 const FLOAT_MS = 8000;
 
 async function stepAquaAfloat(page, name, viewport) {
@@ -1362,19 +1362,138 @@ async function stepAquaAfloat(page, name, viewport) {
   const goneAfter = goneAt && goneAt - saidAt;
 
   const onShelf = viewport.posture !== "hand" || (line.shelf_top !== null && line.foot <= line.shelf_top);
-  note("aqua_afloat", name,
-    line.inert && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
-      JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
-      goneAfter !== null && goneAfter >= FLOAT_MS,
+  const held = line.inert && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
+    JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
+    goneAfter !== null && goneAfter >= FLOAT_MS;
+  await showCanvas(page, "start");
+  await archiveThread(page, "afloat");
+  const chat = await chatAfloat(page, viewport);
+  note("aqua_afloat", name, held && chat.held,
     {
       floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, shelf_top: line.shelf_top, on_the_shelf: onShelf },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua: { before: aquaBefore, after: aquaAfter },
       gone_after_ms: goneAfter,
+      chat: chat.detail,
     });
+}
+
+// A row of the list of threads pressed: on the desk the list stands beside
+// the canvas; in the hand it is the open panel's sheet while its root says
+// `list`, reached by the sheet's way back.
+async function pressInList(page, selector) {
+  const list = page.locator("#aqua-panel-list");
+  if (!(await list.isVisible())) {
+    if (!(await page.locator("#aqua-panel-sheet").count())) await page.locator("#aqua-panel-button").click();
+    await page.waitForSelector("#aqua-panel-sheet");
+    if (!(await list.isVisible())) await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
+    await list.waitFor({ state: "visible" });
+  }
+  await page.locator(selector).click();
+}
+
+// The chat's case: a shared thread of the person's (the console's
+// `shared_thread`), picked from the list, which opens the panel on its
+// chat, and the panel closed over it. A line of theirs posted there from
+// elsewhere floats in the same layer, as the chat draws it: under "You",
+// at a time the page shows in the browser's zone. The browser's hit test
+// at its words finds the canvas's frame and a press there reaches the
+// canvas's page; the line is gone 8 seconds after it came. A shared pick
+// draws the daily thread's canvas, the shipped one, which would act on the
+// press: the frame's window takes the press first, records it and keeps it
+// from the page. Archived, the chat is let go and the shell shows the
+// daily thread again.
+async function chatAfloat(page, viewport) {
+  const made = await ask({ op: "shared", action: "create", arguments: { title: "Floating chat" } });
+  if (!OK(made)) throw new Error(`the chat was not made: ${JSON.stringify(made)}`);
+  const chat = made.ok.id;
+  await pressInList(page, `#shared-thread-${chat} button`);
+  await page.waitForSelector('#aqua-panel-sheet[data-to="chat"] #shared-messages');
+  await page.locator("#aqua-panel-close").click();
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  await page.waitForSelector("#aqua-panel-afloat");
+  const shown = await lib.waitFor(async () => {
+    const s = await shownCanvasFrame(page);
+    return s && s.state === "live" ? s : null;
+  }, { timeoutMs: 15_000, stepMs: 50, what: "the chat's canvas shown live" });
+  await shown.frame.evaluate(() => {
+    window.__chatPresses = [];
+    window.__keep = (e) => {
+      window.__chatPresses.push({ type: e.type, x: Math.round(e.clientX), y: Math.round(e.clientY) });
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    };
+    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "touchstart", "touchend"]) {
+      window.addEventListener(type, window.__keep, true);
+    }
+  });
+
+  const said = `A floating chat line ${randomBytes(4).toString("hex")}`;
+  const posted = await ask({ op: "shared", action: "post", arguments: { thread: chat, content: said } });
+  if (!OK(posted)) throw new Error(`the chat's line was not posted: ${JSON.stringify(posted)}`);
+  const saidAt = Date.now();
+  const line = await lib.waitFor(() => page.evaluate((text) => {
+    const layer = document.getElementById("aqua-panel-afloat");
+    const el = layer && [...layer.querySelectorAll("[data-afloat-line]")].find((l) => l.textContent.includes(text));
+    const words = el && [...el.querySelectorAll("p")].find((p) => p.textContent.includes(text));
+    if (!words) return null;
+    const r = words.getBoundingClientRect();
+    const time = el.querySelector("time[data-local]");
+    const shelf = document.getElementById("canvas-shelf");
+    return {
+      inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
+      by: el.textContent.includes("You"), time: time ? time.textContent.trim() : null,
+      foot: Math.round(layer.getBoundingClientRect().bottom), shelf_top: shelf ? Math.round(shelf.getBoundingClientRect().top) : null,
+    };
+  }, said), { timeoutMs: 15_000, stepMs: 50, what: "the chat's line floating" });
+
+  const hit = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return {
+      in_layer: !!(el && el.closest("#aqua-panel-afloat")),
+      tag: el ? el.tagName.toLowerCase() : null,
+      frame: el && el.tagName === "IFRAME" ? el.getAttribute("data-frame-id") : null,
+    };
+  }, line);
+  const box = await shown.el.boundingBox();
+  if (viewport.posture === "hand") await page.touchscreen.tap(line.x, line.y);
+  else await page.mouse.click(line.x, line.y);
+  const at = { x: Math.round(line.x - box.x), y: Math.round(line.y - box.y) };
+  const presses = await lib.waitFor(async () => {
+    const seen = await shown.frame.evaluate(() => window.__chatPresses.slice()).catch(() => []);
+    return seen.some((p) => p.type === "pointerup") ? seen : null;
+  }, { timeoutMs: 5_000, stepMs: 50, what: "the press reaching the chat's canvas" }).catch(() => []);
+  const reached = presses.some((p) => p.type === "pointerdown" && near(p.x, at.x, 2) && near(p.y, at.y, 2));
+  const aqua = await aquaState(page);
+
+  const goneAfter = await lib.waitFor(() => page.evaluate((text) => {
+    const layer = document.getElementById("aqua-panel-afloat");
+    return layer && ![...layer.querySelectorAll("[data-afloat-line]")].some((l) => l.textContent.includes(text)) ? true : null;
+  }, said), { timeoutMs: FLOAT_MS + 10_000, stepMs: 100, what: "the chat's line gone" }).then(() => Date.now() - saidAt, () => null);
+  await shown.frame.evaluate(() => {
+    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "touchstart", "touchend"]) {
+      window.removeEventListener(type, window.__keep, true);
+    }
+  }).catch(() => null);
+
+  const archived = await ask({ op: "shared", action: "archive", arguments: { thread: chat } });
+  if (!OK(archived)) throw new Error(`the chat was not archived: ${JSON.stringify(archived)}`);
   await showCanvas(page, "start");
-  await archiveThread(page, "afloat");
+
+  const localTime = line.time !== null && !/UTC$/.test(line.time);
+  const onShelf = viewport.posture !== "hand" || (line.shelf_top !== null && line.foot <= line.shelf_top);
+  return {
+    held: line.inert && line.by && localTime && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
+      aqua.expanded === "false" && goneAfter !== null && goneAfter >= FLOAT_MS,
+    detail: {
+      floating: { layer_inert: line.inert, by_you: line.by, time: line.time, at: { x: line.x, y: line.y }, foot: line.foot, shelf_top: line.shelf_top, on_the_shelf: onShelf },
+      hit_test: hit,
+      press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
+      aqua,
+      gone_after_ms: goneAfter,
+    },
+  };
 }
 
 // attention_moves: the shipped canvas moves "Needs attention" out from
