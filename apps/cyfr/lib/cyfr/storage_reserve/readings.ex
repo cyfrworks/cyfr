@@ -18,9 +18,10 @@ defmodule Cyfr.StorageReserve.Readings do
   filesystems apart (`Cyfr.StorageReserve.Disk.device/1`). The first
   monitor in an interval to claim a filesystem reads it. One that finds
   it claimed waits for that reading, at most one reading's bound, and
-  answers it, or past the bound reads for itself. A reading that fails or
-  raises is its reader's alone, and every other monitor reads that
-  filesystem for itself for the rest of the interval. A path whose
+  answers it. A reading that fails or raises is its reader's alone, and
+  every monitor reads that filesystem for itself for the rest of the
+  interval; so does every monitor after a claim left unanswered past the
+  bound, its reader slow or gone, until that reading succeeds. A path whose
   identity cannot be read is read alone. So a fault of one reading, or a
   slow filesystem, reaches only the monitors that read it, as each did
   alone before.
@@ -147,8 +148,7 @@ defmodule Cyfr.StorageReserve.Readings do
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
-  # Awaited until `deadline`; a reading still claimed then is late, and
-  # the waiter reads for itself.
+  # Awaited until `deadline`; a reading still claimed then is late.
   defp awaited(table, key, read, deadline) do
     case look(table, key) do
       {:ok, _free} = kept ->
@@ -160,12 +160,21 @@ defmodule Cyfr.StorageReserve.Readings do
           Process.sleep(@look_ms)
           awaited(table, key, read, deadline)
         else
+          late(table, key)
           read.()
         end
 
       _failed_late_or_gone ->
         read.()
     end
+  end
+
+  # A claim not answered within the bound, its reader slow or gone, leaves
+  # the rest of the interval to each monitor alone, so none waits twice.
+  defp late(table, key) do
+    _late = :ets.select_replace(table, [{{key, :reading}, [], [{{{:const, key}, :alone}}]}])
+  rescue
+    ArgumentError -> 0
   end
 
   defp look(table, key) do

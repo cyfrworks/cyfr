@@ -1000,6 +1000,11 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
           # sleep-ok: a reading that takes its time, as on a hung filesystem, is what the test is about
           Process.sleep(ms)
           Disk.free_bytes(path)
+
+        {:hang, ms} ->
+          # sleep-ok: a hung filesystem's reading, failed at its bound, is what the test is about
+          Process.sleep(ms)
+          {:error, :unread}
       end
     end
 
@@ -1044,21 +1049,25 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
 
     # `instance`'s monitor over its own root, through the readings' table,
     # with the reserve directory when given; `n` tells two of one CYFR apart.
-    defp shared!(instance, root, directory \\ nil, n \\ 0) do
-      start_supervised!(
-        Supervisor.child_spec(
-          {Cyfr.StorageReserve,
-           instance: instance,
-           name: {:global, {__MODULE__, :shared, instance.id, n}},
-           bytes: @bytes,
-           directory: directory,
-           roots: [root],
-           disk: SharedDisk,
-           interval: :infinity},
-          id: {:shared, instance.id, n}
-        )
+    defp shared!(instance, root, directory \\ nil, n \\ 0),
+      do: start_supervised!(shared(instance, root, directory, n))
+
+    defp shared(instance, root, directory, n, restart \\ :permanent) do
+      Supervisor.child_spec(
+        {Cyfr.StorageReserve,
+         instance: instance,
+         name: {:global, {__MODULE__, :shared, instance.id, n}},
+         bytes: @bytes,
+         directory: directory,
+         roots: [root],
+         disk: SharedDisk,
+         interval: :infinity},
+        id: {:shared, instance.id, n},
+        restart: restart
       )
     end
+
+    defp since(began), do: System.monotonic_time(:millisecond) - began
 
     defp next!, do: Agent.update(__MODULE__.Clock, &(&1 + 1))
 
@@ -1129,7 +1138,7 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
       # B does not wait for a reading A's raise left claimed.
       began = System.monotonic_time(:millisecond)
       assert Cyfr.StorageReserve.poll(by_b) == :ok
-      assert System.monotonic_time(:millisecond) - began < 1_000
+      assert since(began) < 1_000
       assert {Process.alive?(by_a), Process.whereis(SharedDisk.table())} == {true, table}
     end
 
@@ -1168,6 +1177,55 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
       assert Task.await(waited, 5_000) == :ok
       assert System.monotonic_time(:millisecond) - began < 3_000
       assert Task.await(claimed, 5_000) == :ok
+      assert CountedDisk.reads() - reads == 3
+    end
+
+    # A's monitor holds the claim of the reserve directory's filesystem,
+    # which hangs: B's boot on another filesystem goes on, and a boot whose
+    # reserve directory is on the hung one is refused as alone.
+    test "a boot is not held behind a hung filesystem, and one whose reserve directory hangs is refused",
+         %{a: a, b: b, dir: dir} do
+      Disk.set_free(%{dir => 10 * @bytes, "/fs/other" => 10 * @bytes})
+      claimant = shared!(a, dir, nil, 1)
+
+      next!()
+      reads = CountedDisk.reads()
+      CountedDisk.fault(dir, [{:hang, 2_500}, {:hang, 2_500}])
+      claimed = Task.async(fn -> Cyfr.StorageReserve.poll(claimant) end)
+      reading!(reads + 1)
+
+      began = System.monotonic_time(:millisecond)
+      shared!(b, "/fs/other", nil, 1)
+      assert since(began) < 1_000
+
+      assert {:error, {{:storage_reserve_path, :no_free_space_reading}, _}} =
+               start_supervised(shared(b, "/fs/other", dir, 2))
+
+      assert Task.await(claimed, 5_000) == :depleted
+    end
+
+    # The claimant is killed mid-reading: B waits for its claim once, for the
+    # bound, and every reading after it in the interval is B's own at once.
+    test "a claim left by a monitor that dies mid-reading holds the others once, for the bound",
+         %{a: a, b: b} do
+      Disk.set_free(10 * @bytes)
+      claimant = start_supervised!(shared(a, "/fs/a", nil, 1, :temporary))
+      by_b = shared!(b, "/fs/b")
+
+      next!()
+      reads = CountedDisk.reads()
+      CountedDisk.fault("/fs/a", [{:slow, 10_000}])
+      send(claimant, :poll)
+      reading!(reads + 1)
+      Process.exit(claimant, :kill)
+
+      began = System.monotonic_time(:millisecond)
+      assert Cyfr.StorageReserve.poll(by_b) == :ok
+      assert since(began) in 2_000..2_999
+
+      began = System.monotonic_time(:millisecond)
+      assert Cyfr.StorageReserve.poll(by_b) == :ok
+      assert since(began) < 1_000
       assert CountedDisk.reads() - reads == 3
     end
 
