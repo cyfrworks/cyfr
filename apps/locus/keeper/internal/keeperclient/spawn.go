@@ -62,9 +62,12 @@ type Event struct {
 	UID     int
 	PID     int
 	Code    string
-	Stream  byte
-	Data    []byte
-	Exit    protocol.Exited
+	// Held is a spawn refused for room's account of its person's VM
+	// (protocol.CodeNoMemory).
+	Held   *protocol.Held
+	Stream byte
+	Data   []byte
+	Exit   protocol.Exited
 }
 
 var kindNames = map[EventKind]string{
@@ -507,12 +510,12 @@ func (s *Spawn) spawned(r protocol.Spawned) {
 // refused is the keeper's refusal of the spawn: one it made nothing of is
 // gone, and one it made (spawnID) is the keeper's to retire, followed by
 // its spawn id until its `released`, with nothing asked of it.
-func (s *Spawn) refused(code, spawnID string) {
+func (s *Spawn) refused(code, spawnID string, held *protocol.Held) {
 	if spawnID == "" {
 		s.c.forget(s, "")
 		s.mu.Lock()
 		s.refuseHeldLocked()
-		s.pushLocked(Event{Kind: EventRefused, Code: code})
+		s.pushLocked(Event{Kind: EventRefused, Code: code, Held: held})
 		s.mu.Unlock()
 		return
 	}
@@ -522,7 +525,7 @@ func (s *Spawn) refused(code, spawnID string) {
 	s.releaseSent = true
 	s.ending = true
 	s.refusedMade = true
-	s.pushLocked(Event{Kind: EventRefused, Code: code, SpawnID: spawnID})
+	s.pushLocked(Event{Kind: EventRefused, Code: code, SpawnID: spawnID, Held: held})
 	s.mu.Unlock()
 }
 

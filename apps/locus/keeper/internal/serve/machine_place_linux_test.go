@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -316,4 +317,78 @@ func anyUID(t *testing.T) {
 	saved := keptTaken
 	t.Cleanup(func() { keptTaken = saved })
 	keptTaken = func(*home.Kept) (map[int]bool, error) { return map[int]bool{}, nil }
+}
+
+// A start in a person's VM on a machine with room to spare: one that fits
+// is spawned, and one the VM has no room for, its guest's keeper refusing
+// its place for room, is refused for room once made with what holds the
+// VM (the guest's held, the person's own work there), not unavailable.
+// Only such a held passes: a guest's word of anyone else's work, of
+// nothing of the person's, of a need nothing stopped makes room for, or a
+// refusal of another cause or at another step, is its unavailability, so
+// no guest reads as the pool's refusal nor makes one of another cause
+// read as this one.
+func TestAStartItsVMHasNoRoomForIsRefusedForRoomWithWhatHoldsTheVM(t *testing.T) {
+	gib := uint64(1) << 30
+	theirs := []protocol.Holding{{Kind: protocol.KindProgram, Subject: "mcp_p-s1", Bytes: 5 * gib}, {Kind: protocol.KindTerminal, Subject: "mcp_t1", Bytes: 2 * gib}}
+	full := protocol.Held{Need: 384 << 20, Free: 128 << 20, Mine: theirs}
+	refusePlace := func(h protocol.Held) func(map[string]any) []any {
+		return func(req map[string]any) []any {
+			if req["type"] != protocol.TypePlace {
+				return nil
+			}
+			return []any{protocol.NewNoMemory(req["id"].(string), h)}
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		answer func(req map[string]any) []any
+		code   string
+	}{
+		{"the VM's own work fills it", refusePlace(full), protocol.CodeNoMemory},
+		{"a guest that names others' work", refusePlace(protocol.Held{Need: full.Need, Free: full.Free, Mine: theirs, Others: gib}), protocol.CodeUnavailable},
+		{"a guest that names nothing of the person's", refusePlace(protocol.Held{Need: full.Need, Free: full.Free}), protocol.CodeUnavailable},
+		{"a guest whose need nothing stopped makes room for", refusePlace(protocol.Held{Need: 8 * gib, Free: full.Free, Mine: theirs}), protocol.CodeUnavailable},
+		{"a guest refusing its place for another cause", func(req map[string]any) []any {
+			if req["type"] != protocol.TypePlace {
+				return nil
+			}
+			return []any{protocol.NewError(req["id"].(string), "", protocol.CodeUnavailable)}
+		}, protocol.CodeUnavailable},
+		{"a guest refusing its home for room", func(req map[string]any) []any {
+			if req["type"] != protocol.TypeHomeMake {
+				return nil
+			}
+			return []any{protocol.NewNoMemory(req["id"].(string), full)}
+		}, protocol.CodeUnavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			k := newVMKeeper(t)
+			k.disk(t, "ath_a", "vlt_a1")
+			k.session(t, "s1", "ath_a", "vlt_a1", nil)
+			k.guest.mu.Lock()
+			k.guest.answer = func(_ *fakeVM, req map[string]any) ([]any, bool) {
+				out := c.answer(req)
+				return out, out != nil
+			}
+			k.guest.mu.Unlock()
+			k.place(t, "p-s2", "ath_a")
+			k.s.handleSpawn(k.c, k.spawnReq("s2", "p-s2", "vlt_a1", nil))
+			m := k.next(t)
+			if m["type"] != "error" || m["id"] != "s2" || m["code"] != c.code || m["spawn_id"] == nil {
+				t.Fatalf("the start answered %v, want %s once made", m, c.code)
+			}
+			if c.code != protocol.CodeNoMemory {
+				if m["held"] != nil {
+					t.Fatalf("a refusal of another cause carried %v", m["held"])
+				}
+				return
+			}
+			got, _ := json.Marshal(m["held"])
+			want, _ := json.Marshal(full.Wire())
+			if string(got) != string(want) {
+				t.Fatalf("the refusal for room held %s, want the guest's %s", got, want)
+			}
+		})
+	}
 }

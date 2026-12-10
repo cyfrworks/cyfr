@@ -518,7 +518,9 @@ const (
 	// its athanor is under way: the start it is for holds again.
 	CodePacksBusy = "packs_busy"
 	// CodeNoMemory refuses a place the pool found no room for within
-	// RoomWait, or could never hold; its reply carries Held.
+	// RoomWait, or could never hold; its reply carries Held. A spawn in a
+	// person's VM whose guest refused its place so is refused so once
+	// made, carrying the guest's Held, its spawn id beside its id.
 	CodeNoMemory = "no_memory"
 )
 
@@ -1354,7 +1356,8 @@ type ErrorReply struct {
 	ID      string `json:"id,omitempty"`
 	SpawnID string `json:"spawn_id,omitempty"`
 	Code    string `json:"code"`
-	// Held is a CodeNoMemory refusal's account of the pool, and only its.
+	// Held is a CodeNoMemory refusal's account of the pool, or of the
+	// person's VM, and only its.
 	Held *Held `json:"held,omitempty"`
 }
 

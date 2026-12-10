@@ -965,6 +965,10 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 	}
 	if answer.Type != "placed" {
 		s.log.Warn("spawn %s refused: its VM's keeper refused its place: %s", sp.id, logx.Untrusted(answer.Code))
+		if answer.Held != nil && guestRoom(*answer.Held) {
+			sp.roomHeld = answer.Held
+			return protocol.CodeNoMemory
+		}
 		return protocol.CodeUnavailable
 	}
 	s.mu.Lock()
@@ -1237,6 +1241,26 @@ func (s *server) letGo(m *machine) {
 // guestCode is the code a refusal of the guest's keeper refuses its
 // session with here: its own where a role reads it as this keeper's, the
 // rest unavailable.
+// guestRoom is whether a guest's refusal of a place for room, h, is what
+// a person's own VM can hold: nothing of anyone else's, something of the
+// person's, and a need that stopping some of it makes room for. Only then
+// is it passed on as the room refusal, its figures shown to that person
+// alone (their session's open); any other is the guest's unavailability,
+// so no guest's word reads as the pool's or as anyone else's work.
+func guestRoom(h protocol.Held) bool {
+	// Each count is within a reading's bound (protocol.Held.Valid), so
+	// the free and the person's holdings, of fewer than 2^10 of them,
+	// sum within a uint64.
+	if h.Others != 0 || len(h.Mine) == 0 || len(h.Mine) >= 1<<10 {
+		return false
+	}
+	room := h.Free
+	for _, m := range h.Mine {
+		room += m.Bytes
+	}
+	return h.Need <= room
+}
+
 func guestCode(code string) string {
 	switch code {
 	case protocol.CodeHomeOverCap, protocol.CodeCapacity, protocol.CodeHostsUnresolved, protocol.CodeExecFailed,
@@ -1613,8 +1637,11 @@ type guestAnswer struct {
 	Bytes   uint64          `json:"bytes"`
 	Lesser  bool            `json:"lesser"`
 	CPUUs   uint64          `json:"cpu_us"`
-	// Code is a refusal's word, read from Raw.
-	Code string `json:"-"`
+	// Code is a refusal's word, read from Raw; Held a refusal for room's
+	// account, read as every reader of the keeper's replies reads one
+	// (protocol.ParseReply), nil for any line that reader refuses.
+	Code string         `json:"-"`
+	Held *protocol.Held `json:"-"`
 }
 
 // parseAnswer reads a guest's line.
@@ -1627,6 +1654,11 @@ func parseAnswer(line []byte) (guestAnswer, error) {
 	}
 	if a.Type == "error" {
 		_ = json.Unmarshal(a.Raw, &a.Code)
+		if r, err := protocol.ParseReply(line); err == nil && a.Code == protocol.CodeNoMemory {
+			if e, ok := r.(protocol.ErrorReply); ok {
+				a.Held = e.Held
+			}
+		}
 	}
 	return a, nil
 }

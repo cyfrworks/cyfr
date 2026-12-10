@@ -1564,8 +1564,16 @@ defmodule Prima.LocusBackendsTest do
       %{"spawn" => spawn, "place" => place} = @vectors["keeper_refusals"]
       passed = ~w(home_over_cap capacity hosts_unresolved guard_unavailable)
 
-      for %{"keeper_code" => k, "code" => code} <- spawn do
-        assert code == if(k in passed, do: k, else: "unavailable"), k
+      for %{"keeper_code" => k, "code" => code, "held" => held} <- spawn do
+        want =
+          cond do
+            k == "no_memory" -> {"capacity", true}
+            k in passed -> {k, false}
+            true -> {"unavailable", false}
+          end
+
+        assert {code, held} == want, k
+
         assert Enum.find(LocusBackends.classes(), &(Atom.to_string(&1) == code)), k
       end
 

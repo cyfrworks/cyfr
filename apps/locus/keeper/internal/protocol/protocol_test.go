@@ -482,6 +482,11 @@ func TestSharedInvalidRequestsAreRefusedWithTheirCode(t *testing.T) {
 func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 	code, signal := 1, "SIGKILL"
 	atCap, byMachine, byEither := MemoryCap, MemoryMachine, MemoryEither
+	// A spawn in a person's VM its guest found no room for, refused once
+	// made with the guest's held: the person's own work in the VM alone.
+	vmNoMemory := NewNoMemory("sp-9", Held{Need: 384 << 20, Free: 128 << 20,
+		Mine: []Holding{{Kind: KindProgram, Subject: "mcp_one", Bytes: 4608 << 20}, {Kind: KindTerminal, Subject: "mcp_two", Bytes: 3 << 30}}})
+	vmNoMemory.SpawnID = "00112233445566778899aabbccddeeff"
 	built := []any{
 		NewSpawned("7", "00112233445566778899aabbccddeeff", 20007, 41),
 		NewError("8", "", CodeCapacity),
@@ -521,6 +526,7 @@ func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 			Mine:   []Holding{{Kind: KindProgram, Subject: "mcp_one", Bytes: 384 << 20}, {Kind: KindComputer, Bytes: 368 << 20}, {Kind: KindRun, Bytes: 144 << 20}},
 			Others: 1536 << 20}),
 		NewNoMemory("pl-4", Held{Need: 800 << 20}),
+		vmNoMemory,
 		NewGiveWay("pl-2"),
 	}
 	want := loadVectors(t).Replies

@@ -135,8 +135,10 @@ defmodule Prima.LocusBackends do
   (`Prima.LocusPool`), and nothing here reports it. A sync's
   `athanor_memory_bytes`, a positive count of bytes, is the ceiling of the
   owner's athanor on what its sessions hold in that pool (absent: none but
-  the pool's). An open the pool finds no room for within its wait is
-  refused `capacity` with `held`, whose one definition is
+  the pool's). An open the pool finds no room for within its wait, or
+  whose person's VM has no room for it within the VM's own wait, is
+  refused `capacity` with `held` (for the VM, the person's own work in it
+  and what it leaves free, no one else's), whose one definition is
   `Prima.LocusPool`'s (`encode_held/1`). A `capacity` for the uids of
   the box's pool carries no `held`.
 
@@ -357,8 +359,9 @@ defmodule Prima.LocusBackends do
 
   The open is answered `resumed: false` once the keeper made the spawn,
   or refused as the keeper refused it: `home_over_cap`, `capacity`,
-  `hosts_unresolved` and `guard_unavailable` as they are, any other
-  keeper code `unavailable`. A refused place or spawn leaves nothing held
+  `hosts_unresolved` and `guard_unavailable` as they are, `no_memory`,
+  a start its person's VM had no room for, `capacity` with the keeper's
+  `held`, any other keeper code `unavailable`. A refused place or spawn leaves nothing held
   and is no crash.
 
   A program that loads packs (its sync's `packs`) has its person's packs

@@ -321,9 +321,8 @@ func reply(typ string, read map[string]any) (any, error) {
 		held, _ := read["held"].(*Held)
 		code := text("code")
 		_, named := read["id"]
-		_, made := read["spawn_id"]
 		switch {
-		case code == CodeNoMemory && (held == nil || !named || made):
+		case code == CodeNoMemory && (held == nil || !named):
 			return nil, errReply
 		case code != CodeNoMemory && held != nil:
 			return nil, errReply

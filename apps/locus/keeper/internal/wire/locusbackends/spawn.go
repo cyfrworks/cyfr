@@ -55,12 +55,17 @@ func Spawn(p Program, o *Open, env map[string]string, place, athanor string) pro
 }
 
 // spawnCodes are the keeper's spawn refusals a backends open answers as
-// they are; every other is unavailable.
+// they are; every other is unavailable but no_memory.
 var spawnCodes = []string{protocol.CodeHomeOverCap, protocol.CodeCapacity, protocol.CodeHostsUnresolved, protocol.CodeGuardUnavailable}
 
 // SpawnRefusal is the backends code an open answers when the keeper
-// refused its spawn with keeperCode. None is a crash.
+// refused its spawn with keeperCode: no_memory, a start in its person's VM
+// that VM had no room for, is capacity carrying the keeper's held, as a
+// place's is. None is a crash.
 func SpawnRefusal(keeperCode string) string {
+	if keeperCode == protocol.CodeNoMemory {
+		return "capacity"
+	}
 	if slices.Contains(spawnCodes, keeperCode) {
 		return keeperCode
 	}

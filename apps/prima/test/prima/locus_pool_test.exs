@@ -25,6 +25,15 @@ defmodule Prima.LocusPoolTest do
                |> Enum.filter(&(&1["code"] == "no_memory"))
                |> Enum.map(& &1["held"])
 
+  # The keeper's refusal of a start its person's VM had no room for: the
+  # one refusal for room made once spawned, so naming a spawn id.
+  @keeper_vm_held Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+                  |> File.read!()
+                  |> Jason.decode!()
+                  |> Map.fetch!("replies")
+                  |> Enum.filter(&(&1["code"] == "no_memory" and is_map_key(&1, "spawn_id")))
+                  |> Enum.map(& &1["held"])
+
   # The lines every reader of the keeper's replies refuses (the vector's
   # invalid_replies): each refusal for room among them carries a held that
   # read_held refuses as well.
@@ -396,7 +405,7 @@ defmodule Prima.LocusPoolTest do
 
   describe "what holds the pool" do
     test "the keeper's refusals for room read and write back to the same members" do
-      assert length(@keeper_held) == 2
+      assert length(@keeper_held) == 3
 
       for wire <- @keeper_held do
         assert {:ok, held} = LocusPool.read_held(wire)
@@ -411,6 +420,26 @@ defmodule Prima.LocusPoolTest do
                   %{kind: "run", subject: nil}
                 ]
               }} = LocusPool.read_held(hd(@keeper_held))
+    end
+
+    test "a start its person's VM had no room for reads the room sentence of the person's own work" do
+      assert [wire] = @keeper_vm_held
+      assert {:ok, held} = LocusPool.read_held(wire)
+      names = %{"mcp_one" => "fetch", "mcp_two" => "shell"}
+
+      sentence =
+        "This CYFR has not enough memory free. Of yours, fetch uses 4.5 GB and " <>
+          "shell uses 3.0 GB. Stop one on the Programs page, or wait."
+
+      assert LocusPool.refusal_sentence(held, names) == sentence
+
+      # The Programs page names the program's row; Aqua's crew names the
+      # member: each reads the same room sentence (Prima.Refusal).
+      for member <- ["fetch", "Scout"] do
+        assert Prima.Refusal.message({:program_full, member, held, names}) ==
+                 "#{member} could not start: this CYFR has not enough memory free. Of yours, " <>
+                   "fetch uses 4.5 GB and shell uses 3.0 GB. Stop one on the Programs page, or wait."
+      end
     end
 
     test "every held the keeper's invalid refusals for room carry is refused, a computer's with a subject among them" do
