@@ -18,9 +18,12 @@
 // with the viewport it was made in (`vw`, `vh`).
 // A gesture that does not settle (cancelled, its capture lost, the window
 // losing focus or hidden, the socket gone) ends there: the shield goes and
-// the panel stands where the last settled gesture left it. Docked, it
-// stands docked only on the desk with room beside the page's narrowest
-// width (geometry.js `pinned`), and floats otherwise. Standing docked it
+// the panel stands where the last settled gesture left it. On the desk the
+// area it may cover begins after the list of threads' column
+// (`#aqua-panel-list`, at the screen's left edge), as the page's does.
+// Docked, it stands docked only on the desk with room beside the page's
+// narrowest width after that column (geometry.js `pinned`), and floats
+// otherwise. Standing docked it
 // carries `data-aqua-pinned`, which aqua_panel.css draws it docked by, and
 // its width is written on the page's root (`--aqua-pinned`), which the
 // desktop's area, a Dashboard page and what opens over them take as their
@@ -40,13 +43,17 @@
 // panel closing removes it.
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
-// sends `toggle` on Ctrl+J while no modal prompt is open.
+// sends `toggle` on Ctrl+J while no modal prompt is open, and takes the
+// server's `aqua:list`: in the hand it sends `back`, so the sheet shows
+// the list; on the desk, where the list always stands, it puts the focus
+// in the list's search.
 
 import {area, dockResized, moved, opened, parseKept, pinned, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
 
 const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
+const LIST = "aqua-panel-list"
 const PINNED = "--aqua-pinned"
 
 // What a header press leaves alone: its own controls.
@@ -202,10 +209,15 @@ export const AquaPanel = {
     this.palette.observe(palette, {attributes: true, attributeFilter: ["data-open"]})
   },
 
+  // What the panel may cover: under the top bar, and on the desk after
+  // the list's column, so a docked panel leaves the page its narrowest
+  // width beside that column.
   space() {
     const bar = typeof document !== "undefined" && document.getElementById(TOP_BAR)
     const top = bar ? bar.getBoundingClientRect().bottom : 0
-    return area(window.innerWidth, window.innerHeight, top)
+    const whole = area(window.innerWidth, window.innerHeight, top)
+    const left = this.posture() === "desk" ? listColumn() : 0
+    return {...whole, x: whole.x + left, w: Math.max(0, whole.w - left)}
   },
 
   posture() {
@@ -360,6 +372,11 @@ export const AquaPanelKeys = {
       this.pushEvent("toggle", {})
     }
     window.addEventListener("keydown", this.onKey)
+    this.handleEvent("aqua:list", () => {
+      if (postureFor(window.innerWidth) === "hand") return this.pushEvent("back", {})
+      const list = typeof document !== "undefined" && document.getElementById(LIST)
+      if (list) focusIn(list, 'input[type="search"]')
+    })
   },
 
   destroyed() {
@@ -395,6 +412,13 @@ function focusIn(root, selector) {
 function focusButton() {
   const button = typeof document !== "undefined" && document.getElementById(BUTTON)
   if (button) button.focus()
+}
+
+// The list's column on the desk: from the screen's left edge to the
+// list's right, or none while no list is drawn.
+function listColumn() {
+  const list = typeof document !== "undefined" && document.getElementById(LIST)
+  return list ? Math.max(0, list.getBoundingClientRect().right) : 0
 }
 
 function buttonBox() {

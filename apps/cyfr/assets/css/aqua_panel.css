@@ -1,18 +1,49 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 CYFR Works Inc.
  *
- * The Aqua panel (PrismWeb.AquaPanelLive): floating, an overlay over the
- * page that takes no room from it; standing docked (`data-aqua-pinned`,
- * which the `AquaPanel` hook sets), the desktop's area, a Dashboard page
- * and what opens over them end before it (canvas_chrome.css). The hook
- * (js/aqua_panel/) writes its rectangle as four custom properties on the
- * panel's style; the values below are where it stands before the hook has
- * drawn it. Docked, it is sized from its left edge alone; in the hand it
- * is a sheet from the bottom, with a handle and no edges or dock control.
- * The hand starts under 768 CSS pixels, the width js/canvas/geometry.js
- * names. */
+ * The Aqua panel (PrismWeb.AquaPanelLive): the list of the person's
+ * threads and the one panel. On the desk the list (`#aqua-panel-list`)
+ * stands at the screen's left edge from the top bar down, whether or not
+ * the panel is open, its width the one custom property --thread-list (0 in
+ * the hand); the desktop's area, a Dashboard page, the shelf and the
+ * fallback's line begin after it (canvas_chrome.css). The panel
+ * (`#aqua-panel-sheet`), floating, is an overlay over the page that takes
+ * no room from it; standing docked (`data-aqua-pinned`, which the
+ * `AquaPanel` hook sets), the desktop's area, a Dashboard page and what
+ * opens over them end before it. The hook (js/aqua_panel/) writes its
+ * rectangle as four custom properties on the panel's style; the values
+ * below are where it stands before the hook has drawn it. Docked, it is
+ * sized from its left edge alone; in the hand it is a sheet from the
+ * bottom, with a handle and no edges or dock control, that shows the list
+ * while the panel's root says `data-showing="list"` and the thread picked
+ * otherwise, the way back to the list (`back`) drawn only there. The
+ * panel wears Aqua's colour on its Aqua tab and the people's on its chat
+ * tab (`data-to`). The hand starts under 768 CSS pixels, the width
+ * js/canvas/geometry.js names. */
+
+/* The list's column on the desk. */
+:root { --thread-list: 15rem; }
+
+#aqua-panel-list {
+  position: fixed;
+  z-index: 70;
+  top: 3rem;
+  bottom: 0;
+  left: 0;
+  width: var(--thread-list);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--color-border-default);
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+}
+
+/* The way back to the list: the hand's alone. */
+#aqua-panel-root [phx-click="back"] { display: none; }
 
 .aqua-panel {
+  --panel-tint: var(--color-accent-hover);
   --aqua-w: min(380px, calc(100vw - 2rem));
   --aqua-h: min(520px, calc(100vh - 11rem));
   --aqua-x: calc(100vw - 1rem - var(--aqua-w));
@@ -23,11 +54,20 @@
   width: var(--aqua-w);
   height: var(--aqua-h);
   border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--color-accent-hover) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--panel-tint) 35%, transparent);
   box-shadow:
     0 30px 80px rgb(0 0 0 / 0.65),
-    0 0 0 1px color-mix(in srgb, var(--color-accent-primary) 20%, transparent);
+    0 0 0 1px color-mix(in srgb, var(--panel-tint) 20%, transparent);
   transition: opacity 150ms ease-out;
+}
+
+/* The tab the panel shows wears its colour on the panel's box, its header
+ * and its tabs: Aqua's on the Aqua tab, the people's on the chat tab. */
+.aqua-panel[data-to="chat"] { --panel-tint: #38bdf8; }
+.aqua-panel [data-aqua-grip] { border-bottom-color: color-mix(in srgb, var(--panel-tint) 30%, var(--color-border-default)); }
+.aqua-panel [role="tab"][aria-selected="true"] {
+  color: var(--panel-tint);
+  box-shadow: inset 0 -2px 0 var(--panel-tint);
 }
 
 /* Floating on the desk while the person is not using it (the pointer and
@@ -162,6 +202,21 @@
 .aqua-panel-handle { display: none; }
 
 @media (width < 768px) {
+  :root { --thread-list: 0px; }
+
+  /* The list is the sheet's while the panel is open and its root says
+   * `list`, filling the screen as the sheet does at full height; the thread
+   * picked is the sheet's otherwise. */
+  #aqua-panel-list { display: none; }
+  #aqua-panel-root[data-showing="list"]:has(#aqua-panel-sheet) #aqua-panel-list {
+    display: flex;
+    inset: 0;
+    width: auto;
+    border-right-width: 0;
+  }
+  #aqua-panel-root[data-showing="list"] #aqua-panel-sheet { visibility: hidden; }
+  #aqua-panel-root [phx-click="back"] { display: grid; }
+
   .aqua-panel {
     --aqua-w: 100vw;
     --aqua-h: calc((100dvh - 3rem) * 0.75);

@@ -88,7 +88,7 @@ defmodule PrismWeb.OneModeTest do
   end
 
   describe "the shelf's right end" do
-    test "holds the gear to the Settings page, the chat and Aqua, the desktop's own",
+    test "holds the gear to the Settings page and the one nested panel, the desktop's own",
          %{conn: conn, athanor: athanor} do
       {view, html} = mount_desktop(conn)
 
@@ -97,7 +97,7 @@ defmodule PrismWeb.OneModeTest do
                ~s(#shelf-end #shelf-gear[href="/a/#{route(athanor)}/settings"][data-phx-link="redirect"])
              )
 
-      assert find_live_child(view, "chat-overlay")
+      refute find_live_child(view, "chat-overlay")
       assert find_live_child(view, "aqua-panel")
       assert html =~ ~s(phx-hook="ShellPage")
     end

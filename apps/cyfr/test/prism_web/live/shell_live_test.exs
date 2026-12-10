@@ -303,75 +303,207 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     assert Enum.any?(head.vault_refs, &(&1.vault_entry_id == entry.id))
   end
 
-  # The desktop's two overlays, each once it has reported in to the shell.
-  defp overlays!(view) do
+  # Aqua's panel, the desktop's one nested view, once it has reported in.
+  defp panel!(view) do
     panel = find_live_child(view, "aqua-panel")
-    chat = find_live_child(view, "chat-overlay")
     render(panel)
-    render(chat)
     _ = render(view)
-    {panel, chat}
+    panel
+  end
+
+  # This test's process stands in for Aqua's panel: the shell sends it what
+  # it sends the panel, and takes from it what the panel sends.
+  defp stand_in!(view) do
+    _ = panel!(view)
+    send(view.pid, {:aqua_panel, self()})
+    _ = render(view)
+    view
+  end
+
+  # The thread the person picked, which the shell holds apart from the
+  # canvas it draws.
+  defp picked(view), do: assigns(view).shown
+  defp drawn(view), do: Prism.Frames.visible_canvas(assigns(view).frames)
+  defp flash(view), do: Phoenix.Flash.get(assigns(view).flash, :error)
+  defp address(view, id), do: PrismWeb.DesktopLive.thread_path(assigns(view).athanor_route, id)
+
+  # A workspace thread of the person's titled `title`.
+  defp workspace!(ctx, user, title) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: title,
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: user.user_id,
+          content: title,
+          payload: %{"ask" => title}
+        },
+        pointer: %{author: user.user_id, sent_by: "person", content: title, payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: user.user_id,
+        origin: :interactive
+      })
+
+    workspace
+  end
+
+  # A shared thread `owner` made, which the person `user` sits in too.
+  defp seated!(owner, user, title) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, owner.user_id, title)
+
+    if owner.user_id != user.user_id,
+      do:
+        {:ok, :added} =
+          Sanctum.SharedThreads.add(instance, owner.user_id, thread.id, user_id: user.user_id)
+
+    thread
   end
 
   describe "the shell's key threads" do
-    test "without a ref opens Aqua's panel on the whole list of the person's threads",
+    test "without a ref opens the one panel on its list; there is no chat beside it",
          %{conn: conn} do
       view = shell!(conn)
-      {panel, chat} = overlays!(view)
-      refute has_element?(panel, "#aqua-panel-threads")
+      assert panel!(view)
+      refute find_live_child(view, "chat-overlay")
+
+      stand_in!(view)
+      assert_receive {:shown, "daily"}
 
       render_hook(view, "shell_key", %{"key" => "threads"})
-
-      wait_until(fn -> has_element?(panel, "#aqua-panel-threads") end, 5_000, "All threads")
-      refute has_element?(chat, "#chat-sheet")
+      assert_receive {:open, :list, nil}
+      refute has_element?(view, "#chat-sheet")
     end
 
-    test "with a ref opens a shared thread the person sits in in Chat, and any other in the " <>
-           "panel, which reads it under the person's own athanor",
+    test "with a ref asks the panel to pick it, and answers with the address of the thread " <>
+           "picked, so a reload replays no pick the person has left",
          %{conn: conn, ctx: ctx, user: user} do
-      {:ok, plans} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-
-      {:ok, team} =
-        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Team")
-
-      stranger = test_user()
-
-      {:ok, theirs} =
-        Sanctum.SharedThreads.create(
-          Arca.Test.SuiteBoot.instance(),
-          stranger.user_id,
-          "Not the person's"
-        )
-
-      view = shell!(conn)
-      {panel, chat} = overlays!(view)
+      plans = workspace!(ctx, user, "Plans")
+      team = seated!(user, user, "Team")
+      view = conn |> shell!() |> stand_in!()
+      today = address(view, "daily")
 
       render_hook(view, "shell_key", %{"key" => "threads", "ref" => team.id})
+      assert_receive {:open, :list, ref} when ref == team.id
+      assert_push_event(view, "navigate", %{to: ^today, replace: true})
 
-      wait_until(
-        fn -> find_live_child(chat, "chat-thread-" <> team.id) != nil end,
-        5_000,
-        "the shared thread in Chat"
-      )
+      # The panel's pick of it: the shell picks the shared thread, draws the
+      # daily thread's canvas, and the address names the shared thread.
+      send(view.pid, {:show_thread, team.id})
+      _ = render(view)
+      assert picked(view) == team.id
+      assert drawn(view) == "daily"
+      assert_receive {:shown, id} when id == team.id
+      to = address(view, team.id)
+      assert to =~ "/workspace/" <> team.id
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
 
-      refute has_element?(panel, "#aqua-panel-sheet")
+      # One of the person's own, picked the same way.
+      send(view.pid, {:show_thread, plans.id})
+      _ = render(view)
+      assert picked(view) == plans.id
+      assert assigns(view).previous == team.id
+    end
+
+    test "a shared thread picked shows again at a reload of its address, and a reload after a " <>
+           "later pick shows the later one",
+         %{conn: conn, ctx: ctx, user: user} do
+      plans = workspace!(ctx, user, "Plans")
+      team = seated!(user, user, "Team")
+
+      view = shell!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => team.id, "first" => true})
+      assert picked(view) == team.id
+      assert drawn(view) == "daily"
+      assert assigns(view).previous == nil
+
+      # The page's address after a later pick, the panel's, names that one.
+      send(view.pid, {:show_thread, plans.id})
+      _ = render(view)
+      assert picked(view) == plans.id
+      to = address(view, plans.id)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+
+      reloaded = shell!(conn)
+      render_hook(reloaded, "switch_canvas", %{"canvas" => plans.id, "first" => true})
+      assert picked(reloaded) == plans.id
+    end
+
+    # The panel's own part: its list's pick, through the real panel.
+    test "with a shared ref, the panel picks it and the address names it; with an own ref, that one",
+         %{conn: conn, ctx: ctx, user: user} do
+      plans = workspace!(ctx, user, "Plans")
+      team = seated!(user, user, "Team")
+      view = shell!(conn)
+      _ = panel!(view)
+
+      render_hook(view, "shell_key", %{"key" => "threads", "ref" => team.id})
+      wait_until(fn -> render(view) && picked(view) == team.id end, 5_000, "the shared pick")
+      to = address(view, team.id)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
 
       render_hook(view, "shell_key", %{"key" => "threads", "ref" => plans.id})
-
-      wait_until(
-        fn -> match?(%{id: id} when id == plans.id, panel_thread(panel)) end,
-        5_000,
-        "the athanor's thread in the panel"
-      )
-
-      # A shared thread the person does not sit in is no seat of theirs:
-      # it is not opened in Chat, and the panel finds nothing of theirs by it.
-      render_hook(view, "shell_key", %{"key" => "threads", "ref" => theirs.id})
-      _ = render(panel)
-      refute find_live_child(chat, "chat-thread-" <> theirs.id)
-      refute match?(%{id: id} when id == theirs.id, panel_thread(panel))
+      wait_until(fn -> render(view) && picked(view) == plans.id end, 5_000, "the own pick")
     end
   end
 
-  defp panel_thread(panel), do: :sys.get_state(panel.pid).socket.assigns.thread
+  # A pick reads a shared thread under the person's own seat each time it
+  # is asked, never as a list held it.
+  describe "a shared thread's pick" do
+    test "is refused for a thread the person holds no seat in, and for one whose seat went " <>
+           "since with no word reaching the shell, as a missing thread is",
+         %{conn: conn, user: user} do
+      stranger = test_user()
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, theirs} = Sanctum.SharedThreads.create(instance, stranger.user_id, "Not the person's")
+      team = seated!(stranger, user, "Team")
+
+      view = shell!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => theirs.id})
+      assert picked(view) == "daily"
+      assert flash(view) == "This workspace thread is not here."
+
+      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      assert picked(view) == team.id
+      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      render_hook(view, "lv:clear-flash", %{"key" => "error"})
+
+      # The seat ends in the store alone: nothing is announced to the shell.
+      {:ok, _left} =
+        Arca.SharedThreadMembers.leave(Prima.Actor.system(instance), team.id, user.user_id)
+
+      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      assert picked(view) == "daily"
+      assert flash(view) == "This workspace thread is not here."
+
+      # A panel's ask of it says nothing.
+      render_hook(view, "lv:clear-flash", %{"key" => "error"})
+      send(view.pid, {:show_thread, team.id})
+      _ = render(view)
+      assert picked(view) == "daily"
+      assert flash(view) == nil
+    end
+
+    test "is refused for a thread closed, in Chat's words", %{conn: conn, user: user} do
+      instance = Arca.Test.SuiteBoot.instance()
+      team = seated!(user, user, "Team")
+      {:ok, _closed} = Sanctum.SharedThreads.archive(instance, user.user_id, team.id)
+
+      view = shell!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      assert picked(view) == "daily"
+      assert flash(view) == "That thread has been archived."
+
+      render_hook(view, "lv:clear-flash", %{"key" => "error"})
+      send(view.pid, {:show_thread, team.id})
+      _ = render(view)
+      assert picked(view) == "daily"
+      assert flash(view) == "That thread has been archived."
+    end
+  end
 end

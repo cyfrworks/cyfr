@@ -33,8 +33,8 @@ defmodule PrismWeb.ShellLive do
 
   @moduledoc """
   The Prism shell, the person's screen: the canvas of each of their
-  threads, the tinctures opened over them, the system layer, the shelf's own controls (the gear,
-  the chat and Aqua) and, when no canvas runs, the tincture picker. It
+  threads, the tinctures opened over them, the system layer, the shelf's own controls (the gear
+  and Aqua's panel) and, when no canvas runs, the tincture picker. It
   fills the screen under the top bar.
 
   It is no route's page. The `:athanor` session's root layout renders it
@@ -48,14 +48,13 @@ defmodule PrismWeb.ShellLive do
 
   The shelf's right end is the shell's (`#shelf-end`): the gear, a link to
   the Dashboard's Settings page, which opens as an overlay over the desktop
-  (`PrismWeb.Layouts`); the chat (`PrismWeb.ChatOverlayLive`), CYFR's own
-  overlay of the person's shared threads and pairs, with its unread count;
-  and Aqua (`PrismWeb.AquaPanelLive`). The two overlays are this view's
-  nested LiveViews, so they too stay while the pages change. The chat
-  tells Aqua's panel the shared thread it has open on this view's own
-  topic (`PrismWeb.RoomFeed`), and a desktop's `ask` reaches the panel on
-  another (`Cyfr.Bus.aqua_ask/1`); neither gets a frame's port, and no
-  message body enters a frame.
+  (`PrismWeb.Layouts`); and Aqua's panel (`PrismWeb.AquaPanelLive`), CYFR's
+  one panel, which holds the list of the person's threads at the screen's
+  left edge and, for the thread picked, its Aqua tab and, for a shared
+  thread, its chat tab. The panel is this view's nested LiveView, so it
+  too stays while the pages change. A desktop's `ask` reaches the panel
+  on its own topic (`Cyfr.Bus.aqua_ask/1`); it gets no frame's port, and
+  no message body enters a frame.
 
   The document's end ends the shell: `terminate/2` writes any gesture
   still waiting to be written (once more on the newer layout when another
@@ -133,30 +132,50 @@ defmodule PrismWeb.ShellLive do
   browser view's gestures, written to the arrangement as the browser
   view's are.
 
+  The thread on screen is the person's pick, which this view holds apart
+  from the canvas it draws: `daily`, a workspace thread's id, or the id
+  of a shared thread they hold a seat in. A shared pick draws the daily
+  thread's canvas and arrangement, with no playground window over it,
+  since a shared thread runs no canvas of its own. Only a pick changes
+  it: a refresh of the arrangement, or a page closing over the canvas,
+  draws the pick's canvas again.
+
   The person moves between threads with `Ctrl+Alt+ArrowLeft` and
   `Ctrl+Alt+ArrowRight`, or a horizontal swipe on the canvas's edge strip,
-  each sent as `switch_canvas`, with no wrap at either end; the same keys
+  each sent as `switch_canvas`, with no wrap at either end and no move
+  from a pick the list does not hold; the same keys
   pressed inside a frame act as they do on the page, the frame's bridge
   handing them to the page's chord (the frame's `key` verb, which reaches
-  no view). A workspace
-  thread's address (`/a/<athanor>/workspace/<id>`, `PrismWeb.DesktopLive`)
+  no view). A thread's address (`/a/<athanor>/workspace/<id>`,
+  `PrismWeb.DesktopLive`), a shared thread's as a workspace thread's,
   names its thread, which the shell's page hook sends as `switch_canvas`,
-  and Aqua's panel asks for the thread a press in it reaches, or one a
+  and Aqua's panel picks the thread a press in it reaches, or one a
   turn of Aqua's shows (`{:show_thread, subject}`); Aqua may name
-  `previous`, the thread this screen showed before the one it shows,
+  `previous`, the pick before the one shown, a shared thread too,
   which the view holds and stores nowhere. A workspace thread, named or
   the one a direction reaches, is shown only as the lookup by its id finds it
-  (`Aqua.workspace_thread/2`), never as the list held it. Naming the
-  thread shown places it as it now stands. Nothing else switches the
+  (`Aqua.workspace_thread/2`), never as the list held it; an archived
+  workspace thread of the person's own, named, is shown and held beside
+  the list, which it never joins, so the keys and the swipe pass it by.
+  A shared thread is picked only as the person's own seat reads it when
+  it is asked (`Sanctum.SharedThreads.get/3`): one closed is refused
+  with "That thread has been archived.", and one with no seat of theirs
+  answers as a missing workspace thread. Naming the
+  thread picked places it as it now stands. Nothing else switches the
   screen. After a move by a direction or the panel the page's address
-  names the thread then shown, in place of the one before it; Aqua's
-  panel is told each thread shown (`{:shown, subject}`) and follows it.
+  names the thread then picked, in place of the one before it; Aqua's
+  panel is told each thread picked (`{:shown, subject}`) and follows it.
+  A seat that ends or a shared thread closed reaches this view on the
+  person's `Cyfr.Bus.shared_threads/1` topic (`Cyfr.Bus.SharedThreadChanged`):
+  a shared pick or `previous` no longer seated or closed is let go, the
+  screen showing `previous` when it still stands and the daily thread
+  otherwise, and `previous` no longer names it.
   A Dashboard page's close and the brand in the top bar push
-  `show_canvas` to this view: the thread shown is asked as a press in
+  `show_canvas` to this view: the thread picked is asked as a press in
   Aqua's panel asks it, so the page closes onto its canvas at its
   address, and a reload shows that thread.
   Which thread is shown is this view's alone. Its hook keeps a mirror in
-  the page's history entry, the workspace thread's id and nothing else,
+  the page's history entry, the thread's id and nothing else,
   written only from what this view tells it (`thread_shown`), and hands
   it back as `switch_canvas` marked `held` when the shell begins, at a
   reload or a rejoin, on a Dashboard page's address, which names no
@@ -204,12 +223,14 @@ defmodule PrismWeb.ShellLive do
 
   The key `threads` opens the person's threads, from a desktop's
   `settings` and from a desktop address with `?shell=threads&ref=<id>`
-  (the palette's threads), handed here as `shell_key`: without a `ref`,
-  Aqua's panel on All threads; with one, a shared thread the person sits
-  in opens in the chat, decided by the list of their seats
-  (`Sanctum.SharedThreads.listed/1`), and any other id in Aqua's
-  panel, which reads it under the person's own athanor. The panel asks
-  for a shared thread its list holds the same way (`{:open_chat, ref}`).
+  (the palette's threads), handed here as `shell_key`: this view sends
+  Aqua's panel `{:open, :list, ref}`, and the panel picks the thread a
+  `ref` names, a shared thread or one of the person's own, read as any
+  pick is. An address's `ref` is answered with the pick's own address in
+  its place, so a reload replays no pick the person has left. A
+  canvas's `settings` of `aqua` and of `chat` send the panel
+  `{:open, :aqua, ref}` and `{:open, :chat, ref}`; the panel's tab is
+  its own, and this view never reads it.
 
   A canvas frame is a page like any tincture's: its messages over the
   port its bridge hands it are the shell verbs of `Prima.TinctureWire`,
@@ -240,10 +261,10 @@ defmodule PrismWeb.ShellLive do
   for the person's UI mode (`PrismWeb.Nav`) as the overlay over the
   desktop: the view pushes `navigate` to its own hook (`ShellPage`, on
   `#shell-page`), which moves the page's LiveView there, so the canvas
-  that asked keeps running under it; `chat` opens the chat overlay and
-  `aqua` Aqua's panel in place, each at the thread a `ref` names when
-  the person's own seat reads it there (a shared thread they sit in, a
-  thread of their own), and a Dashboard page ignores a `ref` but
+  that asked keeps running under it; `chat` opens Aqua's panel in place
+  on its chat tab and `aqua` on its Aqua tab, each at the thread a `ref`
+  names when the person's own seat reads it there (a shared thread they
+  sit in, a thread of their own), and a Dashboard page ignores a `ref` but
   Executions, which opens at the run it names in either UI mode. A
   canvas runs no operation and asks the person for none: its `request`
   is dropped, told `cancelled` from a hidden canvas as its other acts
@@ -422,7 +443,7 @@ defmodule PrismWeb.ShellLive do
   heard by the shell's own hook (`ShellPage`, on `#shell-page`, an empty
   element of its own), which hands this view a key typed on the desktop as
   `keynav` and keeps every key typed into a field or inside what stands
-  over the desktop (a Dashboard page, the top bar, the chat, Aqua) for
+  over the desktop (a Dashboard page, the top bar, Aqua's panel) for
   that, so no key typed there launches or closes an app. The system layer
   (`PrismWeb.SystemLayer`) is mounted above them.
 
@@ -519,6 +540,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:document, nil)
       |> assign(:daily_canvas, nil)
       |> assign(:threads, nil)
+      |> assign(:archived, %{})
       |> assign(:arrangements, %{})
       |> assign(:pending, [])
       |> assign(:write_timer, nil)
@@ -550,8 +572,6 @@ defmodule PrismWeb.ShellLive do
       |> assign(:prefs_held, %{})
       |> assign(:chrome, nil)
       |> assign(:aqua_ask, Cyfr.Bus.aqua_ask(socket.id))
-      |> assign(:room_feed, PrismWeb.RoomFeed.topic(socket.id))
-      |> assign(:chat_overlay, nil)
       |> assign(:aqua_panel, nil)
       |> assign(:browser_shown, %{})
       |> assign(:playground_pages, %{})
@@ -567,9 +587,10 @@ defmodule PrismWeb.ShellLive do
         # a context whose athanor is no longer active, to the athanor's
         # tinctures so an install or a removal is listed and each canvas
         # decided again, to the person's own layout topic so a layout
-        # published anywhere is read again, and to their list of threads,
+        # published anywhere is read again, to their list of threads,
         # so a thread new, renamed, given another canvas or archived is
-        # read again.
+        # read again, and to their shared threads, so a seat that ends
+        # or a thread closed leaves the screen.
         ctx = socket.assigns.context
 
         if ctx.athanor_id do
@@ -582,6 +603,7 @@ defmodule PrismWeb.ShellLive do
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, ctx.user_id))
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, ctx.user_id))
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.files(actor))
+            Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
           end
         end
 
@@ -653,13 +675,12 @@ defmodule PrismWeb.ShellLive do
   def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, assign(socket, :covered, covered_at?(path))}
 
-  # The canvas this screen shows, asked by a page's close or the brand:
-  # the thread shown asked as a press in Aqua's panel asks it
-  # (`shown_asked/2`), so a page over it moves to its address, as a new
-  # entry, and closes.
-  # A screen that shows no canvas yet sends the page to the desktop's.
+  # The thread this screen shows, asked by a page's close or the brand:
+  # the pick asked as a press in Aqua's panel asks it (`shown_asked/2`),
+  # so a page over it moves to its address, as a new entry, and closes.
+  # A screen that shows no thread yet sends the page to the desktop's.
   def handle_event("show_canvas", _params, socket) do
-    case Frames.visible_canvas(socket.assigns.frames) do
+    case socket.assigns.shown do
       nil -> {:noreply, push_event(socket, "navigate", %{to: shown_path(socket)})}
       subject -> {:noreply, shown_asked(socket, subject)}
     end
@@ -907,15 +928,16 @@ defmodule PrismWeb.ShellLive do
 
   def handle_event("grant_again", _params, socket), do: {:noreply, socket}
 
-  # A workspace thread's address names its thread, which the shell's hook
-  # hands here: it is shown as the lookup admits it. The hook mounts after
-  # this view's connected mount, which reads the layout and the list of
-  # threads first. The person moves to another thread by the chord or the
-  # edge strip, which name a direction, nothing past either end, and the
-  # page's address follows the thread then shown (`follow_address/1`). A
-  # thread the lookup refuses (no thread, archived, deleted, another
-  # athanor's) moves nothing: the person is told so, and the address
-  # follows the thread still shown. The address the page opened at
+  # A thread's address names its thread, which the shell's hook hands
+  # here: it is shown as the lookup admits it. The hook mounts after this
+  # view's connected mount, which reads the layout and the list of threads
+  # first. The person moves to another thread by the chord or the edge
+  # strip, which name a direction, nothing past either end, and the page's
+  # address follows the thread then shown (`follow_address/1`). A thread
+  # the lookup refuses (no thread, deleted, another athanor's, a shared
+  # thread the person holds no seat in) moves nothing: the person is told
+  # so, and the address follows the thread still shown; a shared thread
+  # closed is refused in Chat's words. The address the page opened at
   # (`first`) names the screen's first thread, no move from the daily
   # thread its mount placed, so it leaves no `previous`.
   #
@@ -929,12 +951,15 @@ defmodule PrismWeb.ShellLive do
 
   def handle_event("switch_canvas", %{"canvas" => _named} = params, socket) do
     case switch_target(socket, params) do
-      {%{assigns: %{covered: true}} = socket, nil} ->
+      {%{assigns: %{covered: true}} = socket, refused} when not is_binary(refused) ->
         {:noreply, socket}
 
       {%{assigns: %{arrangement: [_ | _]}} = socket, nil} ->
         {:noreply,
          socket |> put_flash(:error, "This workspace thread is not here.") |> follow_address()}
+
+      {socket, {:refused, sentence}} ->
+        {:noreply, socket |> put_flash(:error, sentence) |> follow_address()}
 
       target ->
         {:noreply, target |> switch_canvas() |> first_shown(params)}
@@ -946,9 +971,16 @@ defmodule PrismWeb.ShellLive do
 
   # The person's threads, by the key `threads` from a canvas address
   # (`?shell=threads&ref=<id>`, the palette's), as the `settings` of
-  # `threads` opens them.
-  def handle_event("shell_key", %{"key" => "threads"} = params, socket),
-    do: {:noreply, settings(socket, "threads", params["ref"])}
+  # `threads` opens them. The hook sends the address's ask again at each
+  # mount, so one with a `ref` is answered with the pick's own address in
+  # its place, as a switch the address did not ask for is: a reload
+  # replays no pick the person has left.
+  def handle_event("shell_key", %{"key" => "threads", "ref" => ref}, socket)
+      when is_binary(ref),
+      do: {:noreply, socket |> settings("threads", ref) |> follow_address()}
+
+  def handle_event("shell_key", %{"key" => "threads"}, socket),
+    do: {:noreply, settings(socket, "threads", nil)}
 
   def handle_event("close_large_view", _params, socket),
     do: {:noreply, assign(socket, :large_view, nil)}
@@ -1833,19 +1865,14 @@ defmodule PrismWeb.ShellLive do
   defp file_url(socket, %{post: post, stored_name: stored_name}),
     do: PrismWeb.ThreadPaneLive.attachment_path(socket.assigns.athanor_route, post, stored_name)
 
-  # CYFR's own overlays on the desktop, which open in place, the canvas
-  # running under them: `chat` the chat, at the shared thread `ref` names
-  # when the person sits in it, and `aqua` Aqua's panel, on the thread
-  # shown, or at the thread or card of the person's athanor `ref` names,
-  # whose thread the panel asks this view to show. Each overlay reads the
-  # thread under the person's own seat.
-  defp settings(%{assigns: %{chat_overlay: pid}} = socket, "chat", ref) when is_pid(pid) do
-    send(pid, if(ref, do: {:open, ref}, else: :open))
-    socket
-  end
-
-  defp settings(%{assigns: %{aqua_panel: pid}} = socket, "aqua", ref) when is_pid(pid) do
-    send(pid, if(ref, do: {:open, ref}, else: :open))
+  # Aqua's panel, CYFR's own on the desktop, which opens in place, the
+  # canvas running under it: `aqua` on its Aqua tab and `chat` on its chat
+  # tab, on the thread shown, or at the thread `ref` names, which the
+  # panel picks (`{:show_thread, ref}`), read under the person's own
+  # seat. The panel's tab is its own: this view never reads it.
+  defp settings(%{assigns: %{aqua_panel: pid}} = socket, tab, ref)
+       when tab in ["aqua", "chat"] and is_pid(pid) do
+    send(pid, {:open, String.to_existing_atom(tab), ref})
     socket
   end
 
@@ -1857,29 +1884,12 @@ defmodule PrismWeb.ShellLive do
     })
   end
 
-  # The person's threads: without a `ref` Aqua's panel on All threads;
-  # with one, a shared thread the person sits in opens in the chat, read
-  # under their seat, and any other id in the panel, which reads it under
-  # their own athanor and opens on today's thread when it names none of
-  # theirs.
-  defp settings(%{assigns: %{aqua_panel: pid}} = socket, "threads", nil) when is_pid(pid) do
-    send(pid, :threads)
+  # The person's threads: the panel on its list, and with a `ref` the
+  # thread it names picked, a shared thread or one of the person's own
+  # alike, each read as any pick is.
+  defp settings(%{assigns: %{aqua_panel: pid}} = socket, "threads", ref) when is_pid(pid) do
+    send(pid, {:open, :list, ref})
     socket
-  end
-
-  defp settings(socket, "threads", ref) when is_binary(ref) do
-    case Sanctum.SharedThreads.listed(
-           socket.assigns.context.instance,
-           socket.assigns.context.user_id
-         ) do
-      {:ok, shared} ->
-        if Enum.any?(shared, &(&1.id == ref)),
-          do: settings(socket, "chat", ref),
-          else: settings(socket, "aqua", ref)
-
-      {:error, _unread} ->
-        settings(socket, "aqua", ref)
-    end
   end
 
   # The Aqua page at its programs and keys, opened as the overlay over the
@@ -2399,9 +2409,11 @@ defmodule PrismWeb.ShellLive do
 
   # The playground window of the thread shown: where its document places
   # it, or where its canvas declares it, while the canvas declares one and
-  # the thread has a page; nil otherwise.
-  defp playground_window(%{frames: frames} = assigns) do
+  # the thread has a page; nil otherwise, and while the pick is a shared
+  # thread, whose canvas is another thread's.
+  defp playground_window(%{frames: frames, shown: pick} = assigns) do
     with subject when is_binary(subject) <- Frames.visible_canvas(frames),
+         ^pick <- subject,
          %{} = declared <- declared_playground(assigns, subject),
          %{} = document <- arranged(assigns, subject),
          %{credential: credential, reload: reload} <-
@@ -2426,10 +2438,17 @@ defmodule PrismWeb.ShellLive do
   end
 
   # Whether thread `subject` has a playground page, read when the screen
-  # comes to show it, with a credential minted for it when it has.
+  # comes to show it, with a credential minted for it when it has. A
+  # subject no playground is kept for, a shared thread, has none to read.
   defp read_playground(%{assigns: %{shown: subject}} = socket, subject), do: socket
 
   defp read_playground(socket, subject) do
+    if Prima.TinctureUrl.playground_thread?(subject),
+      do: read_page(socket, subject),
+      else: socket
+  end
+
+  defp read_page(socket, subject) do
     actor = Sanctum.Context.actor(socket.assigns.context)
     path = Enum.join(Prima.TinctureUrl.playground_file(subject), "/")
 
@@ -2723,41 +2742,47 @@ defmodule PrismWeb.ShellLive do
   # it if that changed (`tell_changed/1`).
   defp place(socket), do: socket |> arrange() |> tell_changed()
 
-  # Hold the frames the arrangement of the thread shown places, and its
-  # canvas: the daily thread's before any is shown, and once the thread
-  # shown leaves the list.
+  # Hold the frames the arrangement of the pick's canvas places, and that
+  # canvas: the pick is kept, a shared thread's too; the daily thread is
+  # shown before any pick, and once the thread picked leaves the list.
   defp arrange(%{assigns: %{arrangement: nil}} = socket), do: socket
 
-  defp arrange(%{assigns: %{arrangement: entries, frames: frames}} = socket) do
-    visible = Frames.visible_canvas(frames)
-
-    if Enum.any?(entries, &(&1.id == visible)),
-      do: show_subject(socket, visible),
+  defp arrange(%{assigns: %{arrangement: entries, shown: pick}} = socket) do
+    if shared?(pick) or Enum.any?(entries, &(&1.id == pick)),
+      do: show_subject(socket, pick),
       else: show_subject(socket, "daily")
   end
 
-  # Thread `subject` shown: a workspace thread's arrangement read when it
-  # is not held yet (`read_held/2`), the apps it places held and every
-  # other thread's canvas and apps hidden (`Prism.Frames.show_thread/6`),
-  # and its canvas decided (`show_canvas/1`).
+  # Thread `subject` picked: the canvas it draws (`drawn/1`), a workspace
+  # thread's arrangement read when it is not held yet (`read_held/2`),
+  # the apps it places held and every other thread's canvas and apps
+  # hidden (`Prism.Frames.show_thread/6`), and that canvas decided
+  # (`show_canvas/1`).
   defp show_subject(socket, subject) do
-    socket = socket |> read_held(subject) |> read_playground(subject)
+    canvas = drawn(subject)
+    socket = socket |> read_held(canvas) |> read_playground(subject)
     %{context: ctx, posture: posture} = socket.assigns
-    arrangement = thread_arrangement(socket.assigns, subject)
+    arrangement = thread_arrangement(socket.assigns, canvas)
 
     socket
-    |> frames(&Frames.show_thread(ctx, &1, subject, arrangement, cards(socket), posture))
+    |> frames(&Frames.show_thread(ctx, &1, canvas, arrangement, cards(socket), posture))
     |> show_canvas()
     |> tell_panel(subject)
   end
 
+  # The canvas a pick draws: its own, and the daily thread's for a shared
+  # thread, which runs none of its own.
+  defp drawn(subject), do: if(shared?(subject), do: "daily", else: subject)
+
+  defp shared?(subject), do: Prima.UUID7.id?(subject, "sth")
+
   # Aqua's panel speaks to the thread shown: it is told each thread the
-  # screen comes to show, and the one shown when it reports in. The thread
-  # left is this screen's `previous`, kept nowhere but here, so a reload
-  # starts with none.
-  # The page's history entry is told too (`thread_shown`, the workspace
-  # thread's id, nil for the daily thread), which the hook keeps there as
-  # a mirror of this view's own.
+  # screen comes to show, and the one shown when it reports in. The pick
+  # left, a shared thread too, is this screen's `previous`, kept nowhere
+  # but here, so a reload starts with none.
+  # The page's history entry is told too (`thread_shown`, the thread's
+  # id, nil for the daily thread), which the hook keeps there as a mirror
+  # of this view's own.
   defp tell_panel(%{assigns: %{shown: subject}} = socket, subject), do: socket
 
   defp tell_panel(%{assigns: %{aqua_panel: pid}} = socket, subject) when is_pid(pid) do
@@ -2777,14 +2802,14 @@ defmodule PrismWeb.ShellLive do
   defp switch_followed(socket, params),
     do: followed(socket, &(&1 |> switch_target(params) |> switch_canvas()))
 
-  # A change the page's address did not ask for (a switch, or the thread
-  # shown leaving the list): when it shows another thread, the address
-  # follows it.
+  # A change the page's address did not ask for (a switch, the thread
+  # shown leaving the list, a seat that ends): when it picks another
+  # thread, the address follows it.
   defp followed(socket, change) do
-    leaving = Frames.visible_canvas(socket.assigns.frames)
+    leaving = socket.assigns.shown
     socket = change.(socket)
 
-    if Frames.visible_canvas(socket.assigns.frames) == leaving,
+    if socket.assigns.shown == leaving,
       do: socket,
       else: follow_address(socket)
   end
@@ -2796,29 +2821,29 @@ defmodule PrismWeb.ShellLive do
   # would leave the entry under the page, that same address, twice, and
   # LiveView takes no Back to the address it is at.
   defp shown_asked(socket, subject) do
-    leaving = Frames.visible_canvas(socket.assigns.frames)
+    leaving = socket.assigns.shown
     socket = switch_followed(socket, %{"canvas" => subject})
 
-    if socket.assigns.covered and leaving == subject and
-         Frames.visible_canvas(socket.assigns.frames) == subject,
-       do: push_event(socket, "navigate", %{to: shown_path(socket)}),
-       else: socket
+    if socket.assigns.covered and leaving == subject and socket.assigns.shown == subject,
+      do: push_event(socket, "navigate", %{to: shown_path(socket)}),
+      else: socket
   end
 
-  # The page moves to the address of the thread shown, in the current
+  # The page moves to the address of the thread picked, in the current
   # address's place, so a reload shows that thread, and a Dashboard page
   # over the canvas closes.
   defp follow_address(socket) do
-    case Frames.visible_canvas(socket.assigns.frames) do
+    case socket.assigns.shown do
       nil -> socket
       _subject -> push_event(socket, "navigate", %{to: shown_path(socket), replace: true})
     end
   end
 
-  # The address of the thread this screen shows (`PrismWeb.DesktopLive`'s
-  # `thread_path/2`), the desktop's own before it shows one.
+  # The address of the thread this screen picked (`PrismWeb.DesktopLive`'s
+  # `thread_path/2`), a shared thread's as a workspace thread's, the
+  # desktop's own before it shows one.
   defp shown_path(socket) do
-    case Frames.visible_canvas(socket.assigns.frames) do
+    case socket.assigns.shown do
       nil -> PrismWeb.DesktopLive.path(socket.assigns.athanor_route)
       subject -> PrismWeb.DesktopLive.thread_path(socket.assigns.athanor_route, subject)
     end
@@ -2847,20 +2872,20 @@ defmodule PrismWeb.ShellLive do
   end
 
   # What the canvas layer and the shell's decisions read, one entry per
-  # thread in the list's order, the daily thread first: its subject
-  # (`id`), its title, the canvas it runs (`tincture`) and the apps its
-  # arrangement places in the posture, none for a thread whose
-  # arrangement is not read. Nil until the layout is read.
+  # thread in the list's order, the daily thread first and an archived
+  # thread picked last: its subject (`id`), its title, the canvas it runs
+  # (`tincture`) and the apps its arrangement places in the posture, none
+  # for a thread whose arrangement is not read. Nil until the layout is
+  # read.
   defp entries(%{assigns: %{document: nil}} = socket), do: assign(socket, :arrangement, nil)
 
   defp entries(socket) do
-    %{document: document, posture: posture, daily_canvas: daily, threads: threads} =
-      socket.assigns
+    %{document: document, posture: posture, daily_canvas: daily} = socket.assigns
 
     held = socket.assigns.arrangements
 
     workspace =
-      for %{id: id, title: title, canvas: canvas} <- threads || [] do
+      for %{id: id, title: title, canvas: canvas} <- held_threads(socket.assigns) do
         apps =
           case Map.get(held, id) do
             %{arrangement: arrangement} -> posture_apps(arrangement, posture)
@@ -3323,45 +3348,60 @@ defmodule PrismWeb.ShellLive do
   # ---- switching -------------------------------------------------------------
 
   # The thread a switch names, with the view that names it: the daily
-  # thread, a workspace thread by its id, or the one before or after the
-  # thread shown, nothing past either end. A workspace thread, named or
-  # the one a direction reaches, is shown only as the lookup finds it
-  # (`looked_up/2`).
+  # thread, a workspace or a shared thread by its id, or the one before
+  # or after the pick in the list of threads, nothing past either end and
+  # nothing from a pick that list does not hold, a shared or an archived
+  # thread. A workspace thread, named or the one a direction reaches, is
+  # shown only as the lookup finds it (`looked_up/3`), and a shared thread
+  # only as the person's own seat reads it (`seated/2`). A refusal to
+  # tell the person is `{:refused, sentence}`.
   defp switch_target(%{assigns: %{arrangement: nil}} = socket, _params), do: {socket, nil}
 
   defp switch_target(socket, %{"canvas" => "daily"}), do: {socket, "daily"}
 
-  defp switch_target(socket, %{"canvas" => id}) when is_binary(id), do: looked_up(socket, id)
+  defp switch_target(socket, %{"canvas" => id}) when is_binary(id) do
+    if shared?(id), do: seated(socket, id), else: looked_up(socket, id, :named)
+  end
 
-  defp switch_target(%{assigns: %{arrangement: entries, frames: frames}} = socket, %{
+  defp switch_target(%{assigns: %{threads: threads, shown: pick}} = socket, %{
          "direction" => direction
        })
        when direction in ["previous", "next"] do
-    ids = Enum.map(entries, & &1.id)
+    ids = ["daily" | Enum.map(threads || [], & &1.id)]
     step = if direction == "next", do: 1, else: -1
 
-    case Enum.find_index(ids, &(&1 == Frames.visible_canvas(frames))) do
+    case Enum.find_index(ids, &(&1 == pick)) do
       nil -> {socket, nil}
       index when index + step < 0 -> {socket, nil}
-      index -> switch_target(socket, %{"canvas" => Enum.at(ids, index + step)})
+      index -> walked(socket, Enum.at(ids, index + step))
     end
   end
 
   defp switch_target(socket, _params), do: {socket, nil}
 
+  defp walked(socket, "daily"), do: {socket, "daily"}
+  defp walked(socket, nil), do: {socket, nil}
+  defp walked(socket, id), do: looked_up(socket, id, :walked)
+
   # A workspace thread read by its id under the person's context
   # (`Aqua.workspace_thread/2`), never taken from the list as held: one
-  # found as the list holds it is shown; one found otherwise, new to the
-  # list or with another title or canvas, has the list read whole again
-  # (`read_threads/1`) and is shown from it; one archived, of another
-  # athanor, of another CYFR or of no thread is shown nowhere and leaves
-  # the list if it held it.
-  defp looked_up(socket, id) do
-    held = Enum.find(socket.assigns.threads, &(&1.id == id))
+  # found as this view holds it is shown; one archived and named is held
+  # beside the list (`archived`), out of the walk of the keys and the
+  # swipe, and shown; one found otherwise, new to the list, with another
+  # title or canvas, or archived and reached by a direction, has the list
+  # read whole again (`read_threads/1`) and is shown from it; one of
+  # another athanor, of another CYFR or of no thread is shown nowhere and
+  # leaves the list if it held it.
+  defp looked_up(socket, id, how) do
+    %{threads: threads, archived: archived} = socket.assigns
+    held = Enum.find(threads, &(&1.id == id)) || Map.get(archived, id)
 
     case Aqua.workspace_thread(socket.assigns.context, id) do
       {:ok, ^held} ->
         {socket, id}
+
+      {:ok, %{archived: true} = thread} when how == :named ->
+        {socket |> update(:archived, &Map.put(&1, id, thread)) |> read_threads() |> entries(), id}
 
       {:ok, _new_or_changed} ->
         socket = socket |> read_threads() |> entries()
@@ -3375,6 +3415,20 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # A shared thread read under the person's own seat each time it is
+  # asked (`Sanctum.SharedThreads.get/3`), never as a list held it: an
+  # open one is picked; a closed one is refused in Chat's words; one they
+  # hold no seat in, or no thread, answers as a missing workspace thread.
+  defp seated(socket, id) do
+    %{instance: instance, user_id: user_id} = socket.assigns.context
+
+    case Sanctum.SharedThreads.get(instance, user_id, id) do
+      {:ok, %{status: "active"}} -> {socket, id}
+      {:ok, _closed} -> {socket, {:refused, "That thread has been archived."}}
+      {:error, _unseated} -> {socket, nil}
+    end
+  end
+
   # The address the page opened at shows the screen's first thread, which
   # it came to from no other.
   defp first_shown(socket, %{"first" => true}), do: assign(socket, :previous, nil)
@@ -3382,21 +3436,31 @@ defmodule PrismWeb.ShellLive do
 
   defp switch_canvas({socket, nil}), do: socket
 
-  # The thread shown, named again, is placed as it now stands, so a canvas
-  # it runs since it was drawn opens at once.
-  defp switch_canvas({socket, subject}) do
-    %{context: ctx, frames: frames} = socket.assigns
-    leaving = Frames.visible_canvas(frames)
+  defp switch_canvas({socket, {:refused, sentence}}), do: put_flash(socket, :error, sentence)
 
-    if subject == leaving do
-      place(socket)
-    else
-      socket
-      |> forget_refusal(leaving, :ungranted)
-      |> frames(&CanvasValidation.cancel(ctx, &1, leaving))
-      |> read_held(subject)
-      |> drop_outdated(subject)
-      |> show_subject(subject)
+  # The thread picked, named again, is placed as it now stands, so a
+  # canvas it runs since it was drawn opens at once. A pick that draws the
+  # canvas drawn now (the daily thread's, for a shared thread) moves the
+  # pick alone.
+  defp switch_canvas({socket, subject}) do
+    %{context: ctx, frames: frames, shown: pick} = socket.assigns
+    leaving = Frames.visible_canvas(frames)
+    canvas = drawn(subject)
+
+    cond do
+      subject == pick ->
+        place(socket)
+
+      canvas == leaving ->
+        show_subject(socket, subject)
+
+      true ->
+        socket
+        |> forget_refusal(leaving, :ungranted)
+        |> frames(&CanvasValidation.cancel(ctx, &1, leaving))
+        |> read_held(canvas)
+        |> drop_outdated(canvas)
+        |> show_subject(subject)
     end
   end
 
@@ -3450,8 +3514,13 @@ defmodule PrismWeb.ShellLive do
 
     socket =
       case Aqua.workspace_threads(ctx) do
-        {:ok, threads} -> assign(socket, :threads, threads)
-        {:error, _unread} -> update(socket, :threads, &(&1 || []))
+        {:ok, threads} ->
+          socket
+          |> assign(:threads, threads)
+          |> update(:archived, &Map.drop(&1, Enum.map(threads, fn t -> t.id end)))
+
+        {:error, _unread} ->
+          update(socket, :threads, &(&1 || []))
       end
 
     now = running(socket.assigns)
@@ -3465,9 +3534,15 @@ defmodule PrismWeb.ShellLive do
     end)
   end
 
-  # The canvas each thread runs, by subject.
-  defp running(%{daily_canvas: daily, threads: threads}),
-    do: threads |> List.wrap() |> Map.new(&{&1.id, &1.canvas}) |> Map.put("daily", daily)
+  # The canvas each thread runs, by subject, an archived thread picked
+  # among them, so a read of the list keeps it.
+  defp running(%{daily_canvas: daily} = assigns),
+    do: assigns |> held_threads() |> Map.new(&{&1.id, &1.canvas}) |> Map.put("daily", daily)
+
+  # The workspace threads this view holds: the list, then each archived
+  # thread picked, which never joins it.
+  defp held_threads(%{threads: threads, archived: archived}),
+    do: List.wrap(threads) ++ Map.values(archived)
 
   # A workspace thread the list announced, new, active, renamed, given
   # another canvas, archived or gone: the list is read whole again, so its
@@ -3500,12 +3575,44 @@ defmodule PrismWeb.ShellLive do
   defp drop_thread(socket, thread) do
     socket
     |> update(:threads, &Enum.reject(&1 || [], fn t -> t.id == thread end))
+    |> update(:archived, &Map.delete(&1, thread))
     |> update(:fallbacks, &Map.delete(&1, thread))
     |> update(:spent, &MapSet.delete(&1, thread))
     |> update(:arrangements, &Map.delete(&1, thread))
     |> forget_pending(thread)
     |> frames(&Frames.discard_thread(socket.assigns.context, &1, thread))
   end
+
+  # A shared thread `id` changed: as the pick or `previous`, read again
+  # under the person's seat. One no longer seated or closed is let go: as
+  # `previous` it is forgotten; as the pick, `previous` is picked in its
+  # place when it still stands, else the daily thread, and neither names
+  # it after. A read the store does not answer keeps it.
+  defp seat_changed(%{assigns: %{shown: pick, previous: previous}} = socket, id)
+       when id in [pick, previous] do
+    %{instance: instance, user_id: user_id} = socket.assigns.context
+
+    case Sanctum.SharedThreads.get(instance, user_id, id) do
+      {:ok, %{status: "active"}} -> socket
+      {:error, {:unavailable, _what}} -> socket
+      _closed_or_unseated -> unseat(socket, id)
+    end
+  end
+
+  defp seat_changed(socket, _id), do: socket
+
+  defp unseat(%{assigns: %{shown: id, previous: previous}} = socket, id) do
+    {socket, back} =
+      case previous && switch_target(socket, %{"canvas" => previous}) do
+        {socket, back} when is_binary(back) -> {socket, back}
+        {socket, _refused} -> {socket, "daily"}
+        nil -> {socket, "daily"}
+      end
+
+    {socket, back} |> switch_canvas() |> assign(:previous, nil)
+  end
+
+  defp unseat(socket, _previous), do: assign(socket, :previous, nil)
 
   # ---- the fallback ----------------------------------------------------------
 
@@ -4224,37 +4331,28 @@ defmodule PrismWeb.ShellLive do
 
   def system_layer_report(_id, _outcome, _socket), do: :pass
 
-  # The refresh's answer, taken only under the focus it was started for.
-  # The chat overlay and Aqua's panel report in once connected: a
-  # desktop's `settings` of `chat` or `aqua` opens them.
-  @impl true
-  def handle_info({:chat_overlay, pid}, socket) when is_pid(pid),
-    do: {:noreply, assign(socket, :chat_overlay, pid)}
-
   # The browser view of a thread says whether it has anything to show:
   # its window is drawn around it only then.
+  @impl true
   def handle_info({:browser_shown, thread, shown}, socket)
       when is_binary(thread) and is_boolean(shown),
       do: {:noreply, update(socket, :browser_shown, &Map.put(&1, thread, shown))}
 
+  # Aqua's panel reports in once connected: a desktop's `settings` of
+  # `aqua`, `chat` or `threads` opens it.
   def handle_info({:aqua_panel, pid}, socket) when is_pid(pid) do
     if subject = socket.assigns.shown, do: send(pid, {:shown, subject})
     {:noreply, assign(socket, :aqua_panel, pid)}
   end
 
-  # Aqua's panel asks for a shared thread its list of threads holds: the
-  # chat opens at it, read under the person's own seat.
-  def handle_info({:open_chat, ref}, socket) when is_binary(ref),
-    do: {:noreply, settings(socket, "chat", ref)}
-
-  # Aqua's panel asks to show a thread, `daily` or a workspace thread's
-  # id, on the person's press or for Aqua's turn: shown as the lookup
-  # admits it, and the page moves to its address. This screen alone moves.
-  # The thread already shown, asked while a page covers its canvas, moves
-  # the page to its address too, which closes the page (`shown_asked/2`).
-  # Aqua may also name `previous`, the thread this screen showed before
-  # the one it shows, held in this view alone and shown as the lookup
-  # still admits it; a screen that showed none stays.
+  # Aqua's panel picks a thread, `daily`, a workspace thread's id or a
+  # shared thread's, on the person's press or for Aqua's turn: shown as
+  # the lookup admits it, and the page moves to its address. This screen
+  # alone moves. The thread already picked, asked while a page covers its
+  # canvas, moves the page to its address too, which closes the page
+  # (`shown_asked/2`). Aqua may also name `previous`, the pick before the
+  # one shown, held in this view alone and picked as the lookup still
+  # admits it; a screen that showed none stays.
   def handle_info({:show_thread, "previous"}, socket) do
     case socket.assigns.previous do
       nil -> {:noreply, socket}
@@ -4378,9 +4476,23 @@ defmodule PrismWeb.ShellLive do
   # one that left the list, has the list read whole again
   # (`thread_announced/1`), and the address follows when the thread shown
   # left it.
-  def handle_info(%Cyfr.Bus.ThreadListed{kind: kind}, socket)
-      when kind in [:workspace, :removed],
-      do: {:noreply, followed(socket, &thread_announced/1)}
+  def handle_info(%Cyfr.Bus.ThreadListed{kind: :workspace}, socket),
+    do: {:noreply, followed(socket, &thread_announced/1)}
+
+  # A thread gone: an archived thread picked goes with it.
+  def handle_info(%Cyfr.Bus.ThreadListed{kind: :removed, id: id}, socket) do
+    socket = update(socket, :archived, &Map.delete(&1, id))
+    {:noreply, followed(socket, &thread_announced/1)}
+  end
+
+  # A shared thread the person sat in changed (`:changed`: its title, its
+  # status or its people): a shared pick or `previous` is read again under
+  # their seat, and one no longer seated or closed is let go
+  # (`seat_changed/2`), the address following the pick.
+  def handle_info(%Cyfr.Bus.SharedThreadChanged{kind: :changed, thread_id: id}, socket),
+    do: {:noreply, followed(socket, &seat_changed(&1, id))}
+
+  def handle_info(%Cyfr.Bus.SharedThreadChanged{}, socket), do: {:noreply, socket}
 
   def handle_info(%Cyfr.Bus.ThreadListed{}, socket), do: {:noreply, socket}
 
@@ -4657,14 +4769,13 @@ defmodule PrismWeb.ShellLive do
         Devices
       </button>
 
-      <%!-- The shelf's right end: the gear, the chat and Aqua, the shell's
+      <%!-- The shelf's right end: the gear and Aqua's panel, the shell's
            own, drawn above the shelf and outside it (whose backdrop filter
-           would make it the containing block of the overlays' fixed
-           panels). The gear opens the Dashboard's Settings page as the
-           overlay over the desktop, a move of the page alone. The two
-           overlays are nested views of the desktop, so a move between pages
-           leaves them as they are; their containers add no box, so their
-           buttons stand in this row. --%>
+           would make it the containing block of the panel's fixed boxes).
+           The gear opens the Dashboard's Settings page as the overlay over
+           the desktop, a move of the page alone. The panel is a nested view
+           of the desktop, so a move between pages leaves it as it is; its
+           container adds no box, so its button stands in this row. --%>
       <div id="shelf-end" class="shelf-end">
         <.link
           id="shelf-gear"
@@ -4675,19 +4786,6 @@ defmodule PrismWeb.ShellLive do
         >
           <.icon name="cog" class="h-4 w-4" />
         </.link>
-        {live_render(@socket, PrismWeb.ChatOverlayLive,
-          id: "chat-overlay",
-          container: {:div, class: "contents"},
-          session:
-            Map.merge(
-              %{
-                "room_feed" => @room_feed,
-                "entry" => @request_entry,
-                "peer" => @request_peer
-              },
-              CyfrWeb.ContextGuard.view_session(@instance)
-            )
-        )}
         {live_render(@socket, PrismWeb.AquaPanelLive,
           id: "aqua-panel",
           container: {:div, class: "contents"},
@@ -4695,7 +4793,6 @@ defmodule PrismWeb.ShellLive do
             Map.merge(
               %{
                 "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
-                "room_feed" => @room_feed,
                 "aqua_ask" => @aqua_ask,
                 "entry" => @request_entry,
                 "peer" => @request_peer

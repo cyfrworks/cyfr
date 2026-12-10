@@ -88,7 +88,7 @@ The bundled reagents are granted at your first sign-in. The **Compendium** page 
 
 ## Prism
 
-Prism is one screen at CYFR's address: `/` is your canvas, and every page opens over it. The shelf along the bottom holds the chat, Aqua's panel and the gear, which opens the pages. Aqua answers in your daily thread, one a day on every device, and writes its work there as cards you answer or dismiss; it answers only once it runs on a crew member (**Set up Aqua**, above). People talk in shared threads, where nothing runs: Aqua reads one only when you ask, and what it reads goes to the provider of its model. The **Aqua** page holds Aqua's soul, its crew and its scrolls. A scroll is a set of written instructions Aqua follows.
+Prism is one screen at CYFR's address: `/` is your canvas, and every page opens over it. Your threads stand in one list on the left, your own and the ones you share with people; the shelf along the bottom holds one button for the one panel, where the thread you picked has its Aqua tab and, shared, its chat tab, and the gear, which opens the pages. Aqua answers in your daily thread, one a day on every device, and writes its work there as cards you answer or dismiss; it answers only once it runs on a crew member (**Set up Aqua**, above). People talk in shared threads, where nothing runs: Aqua reads one only when you ask, and what it reads goes to the provider of its model. The **Aqua** page holds Aqua's soul, its crew and its scrolls. A scroll is a set of written instructions Aqua follows.
 
 ## Using Reagents and Tinctures
 

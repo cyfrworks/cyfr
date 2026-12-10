@@ -12,10 +12,11 @@ defmodule PrismWeb.DesktopLive do
   that thread's address (`thread_path/2`; `PrismWeb.ShellLive`,
   `show_canvas`).
 
-  A workspace thread's address, `/a/<athanor>/workspace/<id>`
-  (`thread_path/2`), is this page too: the desktop's own hook reads the
-  thread from it and the shell shows that thread's canvas, as its lookup
-  admits it (`PrismWeb.ShellLive`), so the page does nothing with it.
+  A thread's address, `/a/<athanor>/workspace/<id>` (`thread_path/2`), a
+  workspace thread's or a shared thread's, is this page too: the desktop's
+  own hook reads the thread from it and the shell picks that thread, as
+  its lookup admits it (`PrismWeb.ShellLive`), so the page does nothing
+  with it.
 
   `?publisher=<p>&tincture_name=<n>` (the palette's and Aqua's
   `ui.tincture.focus`) asks the desktop to open that tincture; the
@@ -83,9 +84,10 @@ defmodule PrismWeb.DesktopLive do
   end
 
   @doc """
-  The address of thread `subject` in the athanor `route` names: a
-  workspace thread's own, `/a/<route>/workspace/<id>`, and the daily
-  thread's, the desktop's (`path/1`).
+  The address of thread `subject` in the athanor `route` names: any
+  thread's id, a workspace thread's or a shared thread's,
+  `/a/<route>/workspace/<id>`, and the daily thread's, the desktop's
+  (`path/1`).
   """
   @spec thread_path(String.t() | nil, String.t()) :: String.t()
   def thread_path(route, "daily"), do: path(route)
