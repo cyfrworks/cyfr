@@ -400,7 +400,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Questions` asks a manual turn's step and reads its decision " <>
           "(`Aqua.Loop`), and reads the entries a person's standing answers allow a " <>
           "launch (`Aqua.Hands`) and those a card would offer a brain's need " <>
-          "(`Aqua.Models`); `Sanctum.Vault` is the launch's read of the person's own " <>
+          "(`Aqua.Models`), and asks whether the host would allow each line of a brain's " <>
+          "console read at once (`Aqua.Models`); `Sanctum.Vault` is the launch's read of " <>
+          "the person's own " <>
           "entries by name (`Aqua.Hands`), never a value. " <>
           "`Sanctum.Gate` is the gate a turn's tool calls pass. `Sanctum.Catalog` is the " <>
           "table's tool definitions, kinds and actions the assistant reads, and " <>
@@ -2113,11 +2115,11 @@ defmodule Cyfr.Boundaries do
     # person's standing answers allow a launch (`Aqua.Hands`), asks a
     # manual turn's step and reads its decision (`Aqua.Loop`), and reads
     # the entries a card would offer a brain's need, the card's own rule,
-    # for a model's row, and the standing answers that let a brain's
-    # console read run (`Aqua.Models`).
+    # for a model's row, and whether the host would allow each line of a
+    # brain's console read at once (`allows/4`, `Aqua.Models`).
     "Sanctum.Questions" => [
       allowed_entries: 3,
-      answers: 3,
+      allows: 4,
       ask: 4,
       ask_step: 3,
       decision: 2,
