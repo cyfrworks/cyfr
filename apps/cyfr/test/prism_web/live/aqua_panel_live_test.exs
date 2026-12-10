@@ -2626,6 +2626,156 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+
+    # A chat's line in the floating layer.
+    defp chat_afloat(line), do: "#aqua-panel-afloat-line-chat-" <> line.id
+
+    # The panel closed with the chat `thread` on screen: picked from the
+    # list, read there, and the panel closed over it.
+    defp closed_on!(view, user, thread) do
+      {panel, _html} = open_panel(view)
+      panel |> element("#shared-thread-#{thread.id} button") |> render_click()
+      external!(panel, thread)
+      wait_until(fn -> match?(%{unread: 0}, listed_row(user, thread)) end, 5_000, "the chat read")
+      panel |> element("#aqua-panel-close") |> render_click()
+      refute has_element?(panel, "#aqua-panel-afloat [data-afloat-line]")
+      panel
+    end
+
+    test "a chat's line arriving while the panel is closed on that chat floats as the chat draws it, beside today's lines; it stays unread, and opening the chat reads it",
+         %{conn: conn, me: me, user: user, other: other, team: team} do
+      view = desktop!(conn)
+      panel = closed_on!(view, user, team)
+
+      {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
+
+      wait_until(
+        fn -> has_element?(panel, chat_afloat(said) <> "[data-afloat-line]", "on my way") end,
+        5_000,
+        "the chat's line floating"
+      )
+
+      # Drawn as the chat draws it: under its writer's name, at a time the
+      # browser shows in the reader's zone.
+      assert has_element?(panel, chat_afloat(said), named(other))
+
+      assert has_element?(
+               panel,
+               chat_afloat(said) <> ~s([phx-hook="LocalTimes"] time[data-local])
+             )
+
+      # Today's lines go on floating beside it.
+      post = fire!(me, today!(me), "Morning brief")
+      wait_until(fn -> has_element?(panel, afloat(post)) end, 5_000, "today's post floating")
+      assert has_element?(panel, chat_afloat(said))
+
+      # Floated, not read: the chat's row counts it, and so does the button.
+      assert %{unread: 1} = listed_row(user, team)
+      assert has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread="1"]))
+
+      wait_until(
+        fn -> render(panel) && has_element?(panel, "#aqua-panel-unread", "2") end,
+        5_000,
+        "the chat's line and today's post counted"
+      )
+
+      # Opened: the panel shows the chat and reads it, as it always has.
+      panel |> element("#aqua-panel-button") |> render_click()
+      external!(panel, team)
+      refute has_element?(panel, "#aqua-panel-afloat")
+      wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a line of another shared thread does not float, nor one of a thread the person holds no seat in",
+         %{conn: conn, user: user, other: other, team: team} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Second thread")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance(), user.user_id, second.id, user_id: other.user_id)
+
+      stranger = test_user()
+      {:ok, theirs} = Sanctum.SharedThreads.create(instance(), stranger.user_id, "Theirs")
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), stranger.user_id, theirs.id, "private")
+
+      panel = closed_on!(desktop!(conn), user, team)
+
+      {:ok, elsewhere} =
+        Sanctum.SharedThreads.post(instance(), other.user_id, second.id, "over here")
+
+      # The panel hears the chat's line after the other, so it has taken it.
+      {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
+      wait_until(fn -> has_element?(panel, chat_afloat(said)) end, 5_000, "the chat's line")
+      refute has_element?(panel, chat_afloat(elsewhere))
+      refute has_element?(panel, "#aqua-panel-afloat", "over here")
+
+      # A thread the person has no seat in, though the screen named it and
+      # a line of it were announced: it answers as one that does not exist.
+      send(panel.pid, {:shown, theirs.id})
+      send(panel.pid, Cyfr.Bus.SharedThreadChanged.new(:posted, user.user_id, theirs.id))
+      render(panel)
+      refute has_element?(panel, "#aqua-panel-afloat", "private")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "when the person's seat in the chat ends while the panel is closed on it, its floating line is taken down and the next does not float",
+         %{conn: conn, user: user, other: other, team: team} do
+      panel = closed_on!(desktop!(conn), user, team)
+      {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
+      wait_until(fn -> has_element?(panel, chat_afloat(said)) end, 5_000, "the chat's line")
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, team.id, user_id: user.user_id)
+
+      wait_until(
+        fn -> render(panel) && not has_element?(panel, chat_afloat(said)) end,
+        5_000,
+        "the line taken down"
+      )
+
+      # A line after the seat's end, though the screen still named the
+      # chat and its line were announced, does not float.
+      {:ok, later} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "gone?")
+      send(panel.pid, {:shown, team.id})
+      send(panel.pid, Cyfr.Bus.SharedThreadChanged.new(:posted, user.user_id, team.id))
+      render(panel)
+      refute has_element?(panel, chat_afloat(later))
+      refute has_element?(panel, "#aqua-panel-afloat", "gone?")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "when the chat is archived while the panel is closed on it, its floating line is taken down and the next does not float",
+         %{conn: conn, user: user, other: other, team: team} do
+      panel = closed_on!(desktop!(conn), user, team)
+      {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
+      wait_until(fn -> has_element?(panel, chat_afloat(said)) end, 5_000, "the chat's line")
+      {:ok, last} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "last word")
+      wait_until(fn -> has_element?(panel, chat_afloat(last)) end, 5_000, "the second line")
+
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+
+      wait_until(
+        fn ->
+          (render(panel) &&
+             not has_element?(panel, chat_afloat(said))) and
+            not has_element?(panel, chat_afloat(last))
+        end,
+        5_000,
+        "the lines taken down"
+      )
+
+      # Announced again with the screen on it: archived, it answers as a
+      # thread that does not exist.
+      send(panel.pid, {:shown, team.id})
+      send(panel.pid, Cyfr.Bus.SharedThreadChanged.new(:posted, user.user_id, team.id))
+      render(panel)
+      refute has_element?(panel, "#aqua-panel-afloat [data-afloat-line]")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 
   # At any instant these two zones are on different dates, the eastern

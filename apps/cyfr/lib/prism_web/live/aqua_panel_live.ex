@@ -137,7 +137,13 @@ defmodule PrismWeb.AquaPanelLive do
   (`PrismWeb.ThreadPaneLive.line/1`) and the text being written by its
   `writing/1`; the floating layer is inert, so the page under it takes
   every press, and it reads, sends and marks nothing: a line that only
-  floated stays unread. Another thread's lines count on the button.
+  floated stays unread. With a chat on screen, today's lines float and the
+  chat's beside them: each heard of on the person's shared threads' topic,
+  as the chat hears it, read once through their own seat
+  (`Sanctum.SharedThreads.tail/4`) and drawn by the chat's own rule
+  (`PrismWeb.SharedThreadLive.line/1`); once they no longer sit in it, or
+  it is archived, what of it floats is taken down. Another thread's lines
+  count on the button.
 
   Nested in the desktop, which stays while the person moves between the
   pages drawn over it, so the panel stays open across them; it remounts
@@ -163,7 +169,7 @@ defmodule PrismWeb.AquaPanelLive do
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.{ThreadEvent, ThreadListed}
   alias Phoenix.LiveView.JS
-  alias PrismWeb.{SystemLayer, ThreadPaneLive}
+  alias PrismWeb.{SharedThreadLive, SystemLayer, ThreadPaneLive}
   alias Sanctum.Tenancy.Athanors
 
   @kept_ttl_ms :timer.hours(24)
@@ -171,6 +177,9 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The thread's events after which its steps are read again.
   @step_events [:message, :tool_activity, :turn_started, :turn_paused, :turn_finished]
+
+  # The newest lines of a chat one read floats, at most.
+  @chat_tail 20
 
   on_mount {CyfrWeb.ContextGuard, :protected}
 
@@ -211,6 +220,10 @@ defmodule PrismWeb.AquaPanelLive do
       |> stream(:afloat, [])
       |> assign(:afloat_works, %{})
       |> assign(:writing, {nil, Aqua.stream_new()})
+      # The chat whose new lines float, `%{id, seq, lines}`: the newest seq
+      # floated (nil until a line is heard after a close or a turn of the
+      # screen to it) and the lines of it floating, to take down.
+      |> assign(:afloat_chat, nil)
       |> assign(:notice, nil)
       # The External rows, nil until a reading of them succeeds, and the
       # people the person shares a thread with.
@@ -564,7 +577,78 @@ defmodule PrismWeb.AquaPanelLive do
     |> stream(:afloat, [], reset: true)
     |> assign(:afloat_works, %{})
     |> assign(:writing, {nil, Aqua.stream_new()})
+    |> assign(:afloat_chat, nil)
   end
+
+  # A line posted to the chat on screen while the panel is closed floats
+  # beside Aqua's, drawn as the chat draws it
+  # (`PrismWeb.SharedThreadLive.line/1`) under the name the person's list
+  # knows its writer by. Its newest lines are read once, through the
+  # person's own seat (`Sanctum.SharedThreads.tail/4`): a thread they no
+  # longer sit in, or one archived, answers as a missing one, and what of
+  # it floats is taken down. The first line heard since the panel closed,
+  # or since the screen turned to the chat, floats alone; each later read
+  # floats what landed after the newest that floated. Nothing is marked.
+  defp float_chat(%{assigns: %{phase: :ready, open: false, screen: id}} = socket, id) do
+    ctx = socket.assigns.context
+
+    case Sanctum.SharedThreads.tail(ctx.instance, ctx.user_id, id, @chat_tail) do
+      {:ok, %{messages: rows}} -> put_chat(socket, id, rows)
+      {:error, {:not_found, _what, _id}} -> take_down(socket, id)
+      {:error, _unread} -> socket
+    end
+  end
+
+  defp float_chat(socket, _id), do: socket
+
+  defp put_chat(socket, id, rows) do
+    chat =
+      case socket.assigns.afloat_chat do
+        %{id: ^id} = chat -> chat
+        _none -> %{id: id, seq: nil, lines: []}
+      end
+
+    new = if chat.seq, do: Enum.filter(rows, &(&1.seq > chat.seq)), else: Enum.take(rows, -1)
+    names = Map.new(socket.assigns.people, &{&1.user_id, &1.label})
+    user_id = socket.assigns.context.user_id
+
+    lines =
+      for msg <- new do
+        %{
+          id: "chat-" <> msg.id,
+          chat: msg,
+          name: SharedThreadLive.author(msg, names, user_id),
+          thread_id: id
+        }
+      end
+
+    seq = if new == [], do: chat.seq, else: List.last(new).seq
+    kept = Enum.take(chat.lines ++ Enum.map(lines, & &1.id), -@chat_tail)
+
+    lines
+    |> Enum.reduce(socket, &stream_insert(&2, :afloat, &1))
+    |> assign(:afloat_chat, %{chat | seq: seq, lines: kept})
+  end
+
+  # The chat whose lines float is no longer the person's to read: what of
+  # it floats is taken down, and nothing more of it floats until a line of
+  # it is heard afresh.
+  defp take_down(%{assigns: %{afloat_chat: %{id: id, lines: lines}}} = socket, id) do
+    lines
+    |> Enum.reduce(socket, &stream_delete(&2, :afloat, %{id: &1}))
+    |> assign(:afloat_chat, nil)
+  end
+
+  defp take_down(socket, _id), do: socket
+
+  # The screen turned from the chat whose lines float: what floats of it
+  # fades as it would, and a line of it heard after the screen comes back
+  # floats alone, as after a close.
+  defp left_chat(%{assigns: %{afloat_chat: %{id: id} = chat}} = socket, subject)
+       when id != subject,
+       do: assign(socket, :afloat_chat, %{chat | seq: nil})
+
+  defp left_chat(socket, _subject), do: socket
 
   # The steps of the workspace thread shown, while the panel is open on
   # its steps tab; a closed panel reads none, and opens on the thread's
@@ -907,21 +991,29 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp tell_pane(socket), do: socket
 
-  # The External thread on screen moved: renamed, archived, or no longer
-  # the person's.
+  # A shared thread the panel holds moved: the External thread picked,
+  # renamed, archived or no longer the person's, or the chat whose lines
+  # float, taken down when it is no longer theirs to read.
   defp reread(socket, id) do
     case PrismWeb.Ops.call_tool(socket, "shared_thread/get", %{"thread" => id}) do
-      {:ok, %{status: "active"} = thread} ->
-        update(socket, :external, &%{&1 | label: shared_label(thread)})
+      {:ok, %{status: "active"} = thread} -> relabel(socket, thread)
+      {:ok, _archived} -> gone(socket, id, "That thread has been archived.")
+      {:error, {:unavailable, _what}} -> socket
+      {:error, _gone} -> gone(socket, id, "You are no longer in that thread.")
+    end
+  end
 
-      {:ok, _archived} ->
-        socket |> drop_external() |> assign(:error, "That thread has been archived.")
+  defp relabel(%{assigns: %{external: %{id: id}}} = socket, %{id: id} = thread),
+    do: update(socket, :external, &%{&1 | label: shared_label(thread)})
 
-      {:error, {:unavailable, _what}} ->
-        socket
+  defp relabel(socket, _thread), do: socket
 
-      {:error, _gone} ->
-        socket |> drop_external() |> assign(:error, "You are no longer in that thread.")
+  defp gone(socket, id, sentence) do
+    socket = take_down(socket, id)
+
+    case socket.assigns.external do
+      %{id: ^id} -> socket |> drop_external() |> assign(:error, sentence)
+      _other -> socket
     end
   end
 
@@ -1337,7 +1429,9 @@ defmodule PrismWeb.AquaPanelLive do
   # A pick waiting on the shell goes when the shell shows another thread,
   # which is how it answers a pick it refuses.
   def handle_info({:shown, subject}, socket) when is_binary(subject) do
-    socket = socket |> assign(:screen, subject) |> drop_other_pick(subject)
+    socket =
+      socket |> assign(:screen, subject) |> drop_other_pick(subject) |> left_chat(subject)
+
     socket = if shared?(subject), do: assign(socket, :last_external, subject), else: socket
 
     case socket.assigns do
@@ -1413,16 +1507,22 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
 
-  # A line posted to the chat in sight is read as it lands; any other
-  # change, the person's own mark moving included, reads the External rows
-  # again, and the chat picked again under their seat: renamed, archived,
-  # or no longer theirs.
+  # Every change, the person's own mark moving included, reads the
+  # External rows again. A line posted to the chat in sight is read as it
+  # lands, and one posted to the chat on screen while the panel is closed
+  # floats (`float_chat/2`). Any other change of the chat picked, or of
+  # the chat whose lines float, reads it again under the person's seat:
+  # renamed, archived, or no longer theirs.
   def handle_info(%Cyfr.Bus.SharedThreadChanged{kind: kind, thread_id: id}, socket) do
+    socket = read_external(socket)
+
     socket =
-      case socket.assigns.external do
-        %{id: ^id} when kind == :posted -> socket |> read_external() |> mark_read()
-        %{id: ^id} when kind == :changed -> socket |> read_external() |> reread(id)
-        _other -> read_external(socket)
+      case {kind, socket.assigns} do
+        {:posted, %{external: %{id: ^id}}} -> socket |> mark_read() |> float_chat(id)
+        {:posted, _assigns} -> float_chat(socket, id)
+        {:changed, %{external: %{id: ^id}}} -> reread(socket, id)
+        {:changed, %{afloat_chat: %{id: ^id}}} -> reread(socket, id)
+        _other -> socket
       end
 
     {:noreply, socket}
@@ -2248,15 +2348,24 @@ defmodule PrismWeb.AquaPanelLive do
         class="aqua-afloat"
       >
         <div id="aqua-panel-afloat-lines" phx-update="stream">
-          <div :for={{dom_id, row} <- @streams.afloat} id={dom_id} data-afloat-line>
-            <ThreadPaneLive.line
-              dom="aqua-panel-afloat"
-              msg={row}
-              members={%{}}
-              context={@context}
-              athanor_route={Athanors.route_slug(@athanor)}
-              works={@afloat_works}
-            />
+          <div
+            :for={{dom_id, row} <- @streams.afloat}
+            id={dom_id}
+            data-afloat-line
+            phx-hook={chat_line?(row) && "LocalTimes"}
+          >
+            <%= if chat_line?(row) do %>
+              <SharedThreadLive.line msg={row.chat} name={row.name} thread_id={row.thread_id} />
+            <% else %>
+              <ThreadPaneLive.line
+                dom="aqua-panel-afloat"
+                msg={row}
+                members={%{}}
+                context={@context}
+                athanor_route={Athanors.route_slug(@athanor)}
+                works={@afloat_works}
+              />
+            <% end %>
           </div>
         </div>
         <div id="aqua-panel-afloat-writing" data-afloat-writing>
@@ -2286,6 +2395,9 @@ defmodule PrismWeb.AquaPanelLive do
       "flex min-h-7 w-full min-w-0 items-center gap-1.5 px-3 py-1 text-left text-xs hover:bg-surface-overlay hover:text-text-primary",
       if(marked?, do: "bg-surface-overlay text-text-primary", else: "text-text-secondary")
     ]
+
+  # A floating line of a chat (`float_chat/2`), not of Aqua's thread.
+  defp chat_line?(row), do: is_map_key(row, :chat)
 
   # Whom the box sends to now: an External thread on its chat tab, or Aqua.
   defp sends_to(%{label: label}, "chat"), do: label

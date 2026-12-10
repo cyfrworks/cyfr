@@ -505,6 +505,45 @@ defmodule PrismWeb.SharedThreadLive do
   defp attachment_path(thread_id, message_id, %{"stored_name" => stored}),
     do: "/shared/#{thread_id}/attachments/#{message_id}/#{URI.encode(stored)}"
 
+  @doc """
+  Who wrote `msg`, as the person `user_id` reads it: "You" for their own
+  line, else the name `names` holds for its author.
+  """
+  @spec author(%{author: String.t()}, %{String.t() => String.t()}, String.t()) :: String.t()
+  def author(%{author: user_id}, _names, user_id), do: "You"
+  def author(%{author: author}, names, _user_id), do: Map.get(names, author, "Someone")
+
+  attr :msg, :map, required: true
+  attr :name, :string, required: true
+  attr :thread_id, :string, required: true
+
+  @doc """
+  A line of the chat as it draws it: who wrote it (`name`, credited as
+  `PrismWeb.People.credit/2` credits a copy of their assistant's line),
+  when, in the reader's zone once a `LocalTimes` hook around it has run,
+  its words and its files. The panel's floating lines
+  (`PrismWeb.AquaPanelLive`) draw a chat's line by it too.
+  """
+  def line(assigns) do
+    ~H"""
+    <p class="text-xs text-gray-500">
+      <span class="font-medium text-gray-300">{People.credit(@name, @msg.shared_agent)}</span>
+      <.local_time at={DateTime.to_iso8601(@msg.inserted_at)} />
+    </p>
+    <p :if={@msg.content != ""} class="whitespace-pre-wrap text-gray-200">{@msg.content}</p>
+    <ul :if={@msg.attachments != []} class="mt-1 flex flex-wrap gap-1">
+      <li :for={ref <- @msg.attachments}>
+        <a
+          href={attachment_path(@thread_id, @msg.id, ref)}
+          class="rounded bg-gray-800 px-2 py-0.5 text-xs text-blue-300 hover:text-blue-200"
+        >
+          {ref["filename"]}
+        </a>
+      </li>
+    </ul>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -725,29 +764,7 @@ defmodule PrismWeb.SharedThreadLive do
         aria-live="polite"
       >
         <div :for={{dom_id, msg} <- @streams.messages} id={dom_id} class="text-sm">
-          <p class="text-xs text-gray-500">
-            <span class="font-medium text-gray-300">
-              {People.credit(
-                if(msg.author == @context.user_id,
-                  do: "You",
-                  else: Map.get(@names, msg.author, "Someone")
-                ),
-                msg.shared_agent
-              )}
-            </span>
-            <.local_time at={DateTime.to_iso8601(msg.inserted_at)} />
-          </p>
-          <p :if={msg.content != ""} class="whitespace-pre-wrap text-gray-200">{msg.content}</p>
-          <ul :if={msg.attachments != []} class="mt-1 flex flex-wrap gap-1">
-            <li :for={ref <- msg.attachments}>
-              <a
-                href={attachment_path(@thread_id, msg.id, ref)}
-                class="rounded bg-gray-800 px-2 py-0.5 text-xs text-blue-300 hover:text-blue-200"
-              >
-                {ref["filename"]}
-              </a>
-            </li>
-          </ul>
+          <.line msg={msg} name={author(msg, @names, @context.user_id)} thread_id={@thread_id} />
         </div>
       </div>
 
