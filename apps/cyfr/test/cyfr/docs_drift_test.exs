@@ -1613,6 +1613,10 @@ defmodule Cyfr.DocsDriftTest do
     assert_action_table("### The vault (`vault` tool)", "vault")
   end
 
+  test "the guide's questions table is the question tool's operations" do
+    assert_action_table("### Questions (`question` tool)", "question")
+  end
+
   test "the guide's cards table is the card tool's operations" do
     assert_action_table("### Cards (`card` tool)", "card")
   end
@@ -1830,7 +1834,7 @@ defmodule Cyfr.DocsDriftTest do
     assert tags == ["confirmation_required"]
 
     documented =
-      for [error, payload | _] <- guide_table("### Readiness and typed errors") do
+      for [error, payload | _] <- guide_table("### Typed errors") do
         [tag] = backquoted(error)
         [keys] = backquoted(payload)
         {tag, keys |> String.trim_leading("{") |> String.trim_trailing("}") |> split_keys()}
@@ -1848,12 +1852,12 @@ defmodule Cyfr.DocsDriftTest do
 
     [_, section] =
       Regex.run(
-        ~r/^### Readiness and typed errors\n(.*?)(?=^### )/ms,
+        ~r/^### Typed errors\n(.*?)(?=^### )/ms,
         SourceTree.read(@integration_guide)
       )
 
     [paragraph] =
-      Regex.run(~r/^On the MCP wire each arrives .*$/m, section) ||
+      Regex.run(~r/^On the MCP wire it arrives .*$/m, section) ||
         flunk("the typed errors have no paragraph naming their MCP codes")
 
     pairs = Regex.scan(~r/`(-335\d\d)` \(`(\w+)`\)/, paragraph, capture: :all_but_first)
