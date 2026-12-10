@@ -1027,10 +1027,7 @@ defmodule Arca.Adapters.Local do
 
   defp seed_root_path!(seed_root) do
     if seed_root in Arca.Storage.seed_roots() do
-      :arca
-      |> Application.fetch_env!(:seed_path)
-      |> Path.expand()
-      |> Path.join(seed_root)
+      Path.join(Path.expand(Application.fetch_env!(:arca, :seed_path)), seed_root)
     else
       raise ArgumentError, "unknown seed root: #{Prima.LoggerContext.shape(seed_root)}"
     end

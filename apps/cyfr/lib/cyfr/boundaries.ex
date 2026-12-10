@@ -435,7 +435,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
         Sanctum.RegistryCredentials Sanctum.SignIn Sanctum.Streams Sanctum.TinctureAuth
-        Sanctum.VaultReader Sanctum.Webhook
+        Sanctum.Webhook
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
@@ -2113,9 +2113,11 @@ defmodule Cyfr.Boundaries do
     # person's standing answers allow a launch (`Aqua.Hands`), asks a
     # manual turn's step and reads its decision (`Aqua.Loop`), and reads
     # the entries a card would offer a brain's need, the card's own rule,
-    # for a model's row (`Aqua.Models`).
+    # for a model's row, and the standing answers that let a brain's
+    # console read run (`Aqua.Models`).
     "Sanctum.Questions" => [
       allowed_entries: 3,
+      answers: 3,
       ask: 4,
       ask_step: 3,
       decision: 2,
@@ -2198,7 +2200,6 @@ defmodule Cyfr.Boundaries do
     # becomes when it is made a tool server elsewhere.
     "Sanctum.ToolServerDigest" => [
       definition: 1,
-      descriptions_digest: 2,
       from_server: 1,
       normalize_input_schema: 1,
       recorded: 1,

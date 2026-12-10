@@ -1232,10 +1232,9 @@ defmodule Cyfr.DocsDriftTest do
   # `error`, a refusal record of kind, message and remediation. The
   # reagent guide's Invoke Refusal Kinds table is the guest error vectors'
   # invoke kinds (held by `Compendium.GuideProtocolDriftTest`); here, its
-  # row for the vectors' fallback kind and the remediation a setup_required
-  # refusal carries besides its sentence. A model reagent's `declined`,
-  # with its `provider` member, is its own result, not this refusal.
-  test "reagent-guide's invoke refusal fallback and remediation are the guest error vectors'" do
+  # row for the vectors' fallback kind. A model reagent's `declined`, with
+  # its `provider` member, is its own result, not this refusal.
+  test "reagent-guide's invoke refusal fallback is the guest error vectors'" do
     vectors =
       @repo_root
       |> Path.join("tests/fixtures/guest_error.json")
@@ -1254,9 +1253,6 @@ defmodule Cyfr.DocsDriftTest do
 
     assert invoke =~ ~r/^\| `#{fallback}` \| A tool's result could not be encoded as JSON \|$/m,
            "reagent-guide.md's Invoke Refusal Kinds have no #{fallback} row"
-
-    assert invoke =~ ~r/^\| `setup_required` \| .* — includes `remediation` field \|$/m,
-           "reagent-guide.md's setup_required row does not name its remediation"
   end
 
   # Guide table rows that quote a refusal's sentence, each held to

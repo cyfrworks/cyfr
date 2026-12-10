@@ -6,7 +6,7 @@ defmodule Prima.TinctureUrl do
   The shape of a tincture's URLs, written once here and composed, never
   spelled out again.
 
-    * `/t/:athanor/:publisher/:name` — the tincture's public URL. Two
+    * `/t/:athanor/:publisher/:name` — the tincture's address. Two
       sides agree on it: the console and the controller build the href a
       browser follows, the registry stores it on an entry, and the
       assistant's visibility tool tells a person where their tincture is.
