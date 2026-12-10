@@ -217,6 +217,12 @@ defmodule Aqua.Providers.Aqua do
               description:
                 "update only: tools to take off the soul's list as it is when the write lands. Not with tools."
             ),
+            Arg.new("tools_mode", :string,
+              nullable: true,
+              enum: ~w(automatic manual),
+              description:
+                "update only, the soul ('aqua'): 'manual' asks the person on a card before each tool call; 'automatic', the mode when none is set (null sets it), uses the tools without asking. A crew member runs under the soul's."
+            ),
             Arg.new("content", :string,
               bulk: true,
               description:
@@ -550,6 +556,7 @@ defmodule Aqua.Providers.Aqua do
               disabled: agent.disabled
             })
             |> Map.merge(seat_fields(agent))
+            |> Map.merge(soul_fields(agent))
             |> then(
               &if(is_binary(agent.prompt), do: Map.put(&1, :content, agent.prompt), else: &1)
             )
@@ -607,7 +614,8 @@ defmodule Aqua.Providers.Aqua do
          options: agent.options,
          disabled: agent.disabled
        })
-       |> Map.merge(seat_fields(agent))}
+       |> Map.merge(seat_fields(agent))
+       |> Map.merge(soul_fields(agent))}
     else
       {:error, :not_found} ->
         {:error, {:not_found, "Soul, crew member or guide", name}}
@@ -1500,6 +1508,13 @@ defmodule Aqua.Providers.Aqua do
     |> maybe_update(args, "disabled", :disabled, false)
     |> maybe_update(args, "member", :member, nil)
     |> then(fn a ->
+      case Map.fetch(args, "tools_mode") do
+        {:ok, "manual"} -> %{a | tools_mode: :manual}
+        {:ok, _automatic_or_nil} -> %{a | tools_mode: :automatic}
+        :error -> a
+      end
+    end)
+    |> then(fn a ->
       case args["content"] do
         content when is_binary(content) -> %{a | prompt: content}
         _ -> a
@@ -1682,6 +1697,14 @@ defmodule Aqua.Providers.Aqua do
 
   defp seat_fields(_crew), do: %{}
 
+  # The soul's tools mode, which its file holds and a crew member runs
+  # under (`Aqua.Files.Agent`): answered on the soul alone.
+  defp soul_fields(agent) do
+    if AquaPath.soul?(agent.name),
+      do: %{tools_mode: Atom.to_string(agent.tools_mode)},
+      else: %{}
+  end
+
   # The soul's own read, out of the list's per-agent errors: a soul whose
   # file the store could not give, or which does not parse, is refused
   # with that error.
@@ -1754,7 +1777,10 @@ defmodule Aqua.Providers.Aqua do
   # a write that names some for it is refused, never dropped.
   defp no_crew_tools(name, args) do
     if not AquaPath.soul?(name) and
-         Enum.any?(["tools", "tools_add", "tools_remove"], &(not is_nil(args[&1]))),
+         Enum.any?(
+           ["tools", "tools_add", "tools_remove", "tools_mode"],
+           &(not is_nil(args[&1]))
+         ),
        do:
          {:error,
           {:invalid_argument,
