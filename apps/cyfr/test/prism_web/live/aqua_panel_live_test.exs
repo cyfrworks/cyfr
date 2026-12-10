@@ -3276,6 +3276,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel |> element("#aqua-panel-error") |> render_click()
       refute has_element?(panel, "#aqua-panel-error")
 
+      # The screen named as showing it: the panel reads it again under the
+      # person's seat when the shell shows it, and turns to nothing of it.
+      send(panel.pid, {:shown, theirs.id})
+      assert has_element?(panel, "#aqua-panel-error", "That thread cannot be opened")
+      refute render(panel) =~ "Theirs #{stranger.namespace}"
+      refute find_live_child(panel, "chat-thread-" <> theirs.id)
+
+      panel |> element("#aqua-panel-error") |> render_click()
       panel |> element("#new-with-people") |> render_click()
 
       html =
