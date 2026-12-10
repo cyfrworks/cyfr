@@ -123,6 +123,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         close: close,
         stream_id: Keyword.get(opts, :stream_id, record.id),
         declared_needs: Keyword.get(opts, :declared_needs, []),
+        connection: Keyword.get(opts, :connection),
         activation_digest: Keyword.get(opts, :activation_digest),
         service_id: service_id,
         boot_id: boot_id,

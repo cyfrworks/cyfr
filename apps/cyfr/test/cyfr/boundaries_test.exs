@@ -864,15 +864,15 @@ defmodule Cyfr.BoundariesTest do
 
     # The vault decides the value an attached request carries; the control
     # plane's transport is its one caller, and reaches nothing else of it.
-    test "the host reaches the attach decision for resolve/5 alone, from the attached request" do
-      assert Boundaries.sanctum_exports()["Sanctum.Attach"] == [resolve: 5]
+    test "the host reaches the attach decision for the chosen entry alone, check/4 and attach/5" do
+      assert Boundaries.sanctum_exports()["Sanctum.Attach"] == [attach: 5, check: 4]
 
       reached =
         for {"Sanctum.Attach", function, arity} <- host_sanctum_reaches(),
             uniq: true,
             do: {function, arity}
 
-      assert reached == [resolve: 5]
+      assert Enum.sort(reached) == [attach: 5, check: 4]
 
       assert [row] =
                for(
@@ -884,11 +884,11 @@ defmodule Cyfr.BoundariesTest do
       assert "apps/cyfr/lib/opus/**/*.ex" in row.from
       assert row.reason =~ "`Sanctum.Attach` is `Opus.Host.AttachedFetch`'s one resolution"
 
-      # The reader's seam it shares stays inside Sanctum: the host reads
-      # material by consent through the disclosed dispense alone.
+      # The reader's seam it shares stays inside Sanctum: the host reads a
+      # chosen entry's material through the secret and the token alone.
       assert Boundaries.sanctum_exports()["Sanctum.VaultReader"][:load_and_unseal] == nil
-      assert Boundaries.sanctum_exports()["Sanctum.VaultReader"][:fetch] == 3
-      assert Boundaries.sanctum_exports()["Sanctum.VaultReader"][:oauth_token] == 4
+      assert Boundaries.sanctum_exports()["Sanctum.VaultReader"][:secret] == 3
+      assert Boundaries.sanctum_exports()["Sanctum.VaultReader"][:token] == 3
     end
 
     # A canvas activation spends the validation credential its trial ran

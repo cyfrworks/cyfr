@@ -584,7 +584,7 @@ defmodule Cyfr.Boundaries do
         Sanctum.DeviceUnlock Sanctum.Egress
         Sanctum.ExecutionStanding Sanctum.Gate
         Sanctum.Network Sanctum.Proxy Sanctum.Refusals Sanctum.Resources
-        Sanctum.RunningTasks Sanctum.TinctureAccess
+        Sanctum.RunningTasks
         Sanctum.TinctureAuth Sanctum.ToolServerDigest Sanctum.Unauthorized
         Sanctum.UnauthorizedError Sanctum.Vault Sanctum.Vault.OAuthGrant Sanctum.VaultReader
         Sanctum.Visibility Sanctum.Webhook Sanctum.Mount
@@ -1948,8 +1948,9 @@ defmodule Cyfr.Boundaries do
       recovery: 2
     ],
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
-    "Sanctum.Attach" => [resolve: 5],
+    "Sanctum.Attach" => [attach: 5, check: 4],
     "Sanctum.Authority" => [release_invoke: 3, step: 5, take_over_invoke: 4],
+    "Sanctum.Authority.Manifest" => [build: 3],
     "Sanctum.BearerToken" => [read: 1],
     # `stands?/1`: a program's terminal session belongs to a person, not
     # to a browser credential, and ends when that person no longer stands,
@@ -2052,14 +2053,7 @@ defmodule Cyfr.Boundaries do
     # Admission reads the loader's own-head damage through its one
     # definition, the family and the refusal each member answers, and
     # raises a dynamic child's integrity alarm through the root's.
-    "Sanctum.Consent.Loader" => [
-      damage?: 1,
-      damage_refusal: 3,
-      integrity_alarm: 2,
-      load_root: 3,
-      pinned_intact?: 2
-    ],
-    "Sanctum.Consent.RegistrationBinding" => [authorize: 3, refusal: 1],
+    "Sanctum.Consent.Loader" => [integrity_alarm: 2],
     "Sanctum.Consent.ShapeDerivation" => [live_digest: 2, manifest_blocks: 2],
     "Sanctum.Consent.ShapeDiff" => [compute: 3],
     "Sanctum.Context" => [
@@ -2131,12 +2125,13 @@ defmodule Cyfr.Boundaries do
       track: 3
     ],
     "Sanctum.Namespace" => [lookup_status: 2],
-    "Sanctum.Mount" => [granted_to: 3, orphaned_homes: 2],
+    "Sanctum.Mount" => [orphaned_homes: 2],
     "Sanctum.Network" => [pin: 2, validate_redirect_url: 2],
     # The setup page's and the not-set-up notice's reads of the setup token,
     # and the opening's and an operator's write of it (`Cyfr.Instances`).
     "Sanctum.Newcomer" => [put_setup_token: 2, setup_open: 2, setup_state: 1],
     "Sanctum.Pairing" => [actions: 0, can_confirm?: 1, restore_checklist: 1],
+    "Sanctum.Policy.Ceiling" => [platform_ceiling: 0],
     "Sanctum.Policy.Enforcement" => [record: 1],
     "Sanctum.PolicyLog" => [list: 2],
     "Sanctum.Provisioning" => [
@@ -2147,7 +2142,6 @@ defmodule Cyfr.Boundaries do
       lost: 1,
       mark_filled: 2,
       mint_per_hour_range: 0,
-      ready: 1,
       record_failure: 5,
       seed_ctx: 2,
       settle: 5,
@@ -2183,7 +2177,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Questions" => [
       ask: 4,
       ended: 4,
-      find: 4,
+      recipient: 1,
       wait: 4,
       waiting: 1
     ],
@@ -2237,7 +2231,7 @@ defmodule Cyfr.Boundaries do
       public_name: 2,
       put_prefs: 3
     ],
-    "Sanctum.TinctureAccess" => [get_private: 3, get_public: 3, public_context: 2],
+    "Sanctum.TinctureAccess" => [get_private: 3],
     "Sanctum.TinctureAuth" => [
       consume_validation: 3,
       frame_binding: 2,
@@ -2267,13 +2261,12 @@ defmodule Cyfr.Boundaries do
       tool_patterns: 1
     ],
     "Sanctum.Unauthorized" => [message: 1, reason?: 1],
-    "Sanctum.Vault" => [destination_matches?: 3, disclosed?: 2],
+    "Sanctum.Vault" => [destination_matches?: 3, disclosed?: 2, list: 1],
     "Sanctum.Vault.OAuthGrant" => [complete: 4, redirect_uri: 1],
     "Sanctum.VaultReader" => [
-      disclosed?: 2,
-      fetch: 3,
-      oauth_token: 4,
       revisions: 3,
+      secret: 3,
+      token: 3,
       unseal_disclosed: 3,
       unseal_for: 4,
       usable: 4
@@ -2907,9 +2900,7 @@ defmodule Cyfr.Boundaries do
       plane: :external,
       origin: :none
     },
-    # The tincture routes: a tincture the address does not resolve, and the
-    # routes' rate limit.
-    %{module: Emissary.Web.TinctureController, site: :index, plane: :external, origin: :none},
+    # The tincture routes' rate limit.
     %{module: CyfrWeb.Plugs.TinctureRateLimit, site: :call, plane: :external, origin: :none},
     # The tincture data routes: a request with no frame credential and no
     # public tincture, a credential that no longer stands, an undeclared

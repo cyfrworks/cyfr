@@ -223,9 +223,6 @@ defmodule Opus.Attempt do
   @owner_check_ms 1_000
   # A root's asks a minute in this BEAM, shared by every run under it.
   @asks_per_window 60
-  # The failure a run ends with when a line no answer covers stops it
-  # unwatched.
-  @asked "asked"
   @ask_window_ms 60_000
 
   @redacted "[REDACTED]"
@@ -1955,7 +1952,9 @@ defmodule Opus.Attempt do
     case Host.Question.decide(question(state), ask_no, request) do
       :left ->
         close_run(state, fn _result -> {:error, :asked} end, fn ->
-          Close.fail(state.close, masking_set(state), @asked)
+          # Recorded as `Opus.Close.stopped_at_line/0`'s sentence; a child
+          # that stops so ends its root.
+          Close.fail(state.close, masking_set(state), :asked)
         end)
 
       decision ->

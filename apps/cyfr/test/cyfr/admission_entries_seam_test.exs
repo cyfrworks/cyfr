@@ -82,7 +82,6 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {CyfrWeb.Plugs.MCPRateLimit, :call} => :mcp_rate_limited,
     {Emissary.Web.Plugs.MCPRequestMetadata, :call} => :missing_protocol_header,
     {CyfrWeb.Ingress, :call} => :slot_lost,
-    {Emissary.Web.TinctureController, :index} => :tincture_index_unknown,
     {CyfrWeb.Plugs.TinctureRateLimit, :call} => :tincture_rate_limited,
     {Emissary.Web.TinctureDataController, :invoke} => :tincture_data_invoke_no_frame,
     {Emissary.Web.TinctureDataController, :system_action} => :tincture_data_action_no_frame,
@@ -358,12 +357,6 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   # ==========================================================================
   # Drivers: the tincture routes
   # ==========================================================================
-
-  def tincture_index_unknown(conn, _ctx) do
-    conn = get(conn, "/t/@test/local/" <> unique("no-such-tincture"))
-    assert conn.status == 404
-    {request_id_of(conn), refused(api_class(conn), :none)}
-  end
 
   # A data request with no frame credential and no public tincture: the
   # wire's own refusal, whose class the row carries.

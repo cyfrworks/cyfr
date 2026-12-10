@@ -78,7 +78,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # expression, a reference that does not resolve) and the cap reached.
     "apps/cyfr/lib/opus/schedules/provider.ex" => 3,
     # Among them a call from no chain asking for the chain's runs.
-    "apps/cyfr/lib/opus/provider.ex" => 10,
+    "apps/cyfr/lib/opus/provider.ex" => 7,
     # An upstream registry's own diagnostics, which are its words and not
     # this vocabulary's, among them a pulled reagent's WIT layer that names
     # an unsafe path and a layer that is not a gzip or tar archive: what the
