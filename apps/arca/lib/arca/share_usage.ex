@@ -29,9 +29,8 @@ defmodule Arca.ShareUsage do
   day admit one. `reset_at` is the next UTC midnight after the claimed
   day.
 
-  `usage/3` is the owner's read, `used_today/3` one person's count of
-  today and `within_caps/3` whether a claim by them would be within the
-  caps now, the claim's own rule; `sweep/1` deletes the rows of days older than thirty-five, in
+  `usage/3` is the owner's read and `used_today/3` one person's count of
+  today; `sweep/1` deletes the rows of days older than thirty-five, in
   every athanor.
   """
 
@@ -125,51 +124,6 @@ defmodule Arca.ShareUsage do
   end
 
   @doc """
-  Whether a claim of the share `share_id` of the actor's athanor by
-  `user_id` would be within its caps now: `{:ok, false}` once the
-  share's total or the person's use today has reached a set cap, as
-  `claim/4` would refuse it, and `{:ok, true}` otherwise; nothing is
-  counted, and the claim still decides. `{:error, :not_found}` for a
-  share the athanor does not hold.
-  """
-  @spec within_caps(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, boolean()} | {:error, :not_found | :no_athanor | term()}
-  def within_caps(%Prima.Actor{athanor_id: athanor_id} = actor, share_id, user_id)
-      when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
-    Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.within_caps", fn ->
-      caps =
-        from(s in Share, where: s.id == ^share_id, select: {s.person_daily, s.total_daily})
-        |> Arca.QueryHelpers.where_athanor(athanor_id)
-        |> Arca.Repo.one()
-
-      case caps do
-        nil ->
-          {:error, :not_found}
-
-        {person_cap, total_cap} ->
-          day = DateTime.to_date(Arca.ServerMetaStorage.now!())
-          total = count_on(athanor_id, share_id, @total, day)
-          person = count_on(athanor_id, share_id, user_id, day)
-          {:ok, not (reached?(total, total_cap) or reached?(person, person_cap))}
-      end
-    end)
-  end
-
-  def within_caps(%Prima.Actor{}, share_id, user_id)
-      when is_binary(share_id) and is_binary(user_id),
-      do: {:error, :no_athanor}
-
-  defp count_on(athanor_id, share_id, user_id, day) do
-    from(u in Usage,
-      where: u.share_id == ^share_id and u.user_id == ^user_id and u.day == ^day,
-      select: u.count
-    )
-    |> Arca.QueryHelpers.where_athanor(athanor_id)
-    |> Arca.Repo.one()
-    |> Kernel.||(0)
-  end
-
-  @doc """
   The share's use over the last `days` days (today included, on the
   database's date), for its owner: each person's count by day (`people`)
   and the share's day totals (`totals`), oldest first.
@@ -220,7 +174,16 @@ defmodule Arca.ShareUsage do
       when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
     Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.used_today", fn ->
       day = DateTime.to_date(Arca.ServerMetaStorage.now!())
-      {:ok, count_on(athanor_id, share_id, user_id, day)}
+
+      count =
+        from(u in Usage,
+          where: u.share_id == ^share_id and u.user_id == ^user_id and u.day == ^day,
+          select: u.count
+        )
+        |> Arca.QueryHelpers.where_athanor(athanor_id)
+        |> Arca.Repo.one()
+
+      {:ok, count || 0}
     end)
   end
 
