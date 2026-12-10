@@ -17,6 +17,8 @@ defmodule Sanctum.Authority.StepTest do
     do: Sanctum.Authority.step(Arca.Test.SuiteBoot.instance(), auth, fun, target, {:guarded, key})
 
   @callee "r:supabase.com.database"
+  @http "r:local.http"
+  @reagent "r:local.ta"
 
   defp tool(name, action), do: {:tool, %{tool: name, action: action}}
   defp external(digest, tool), do: {:external_tool, %{server_digest: digest, tool: tool}}
@@ -42,11 +44,10 @@ defmodule Sanctum.Authority.StepTest do
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 
-      assert {:child_zero, _} =
-               step(auth, :call, Fixtures.invoke("r:local.b"))
+      assert {:child, _} = step(auth, :call, Fixtures.invoke(@reagent))
 
       assert {:deny, :invoke_budget_exhausted} =
-               step(auth, :call, Fixtures.invoke("r:local.c"))
+               step(auth, :call, Fixtures.invoke(@reagent))
 
       Sanctum.Authority.release_invoke(
         Arca.Test.SuiteBoot.instance(),
@@ -54,15 +55,14 @@ defmodule Sanctum.Authority.StepTest do
         "chg_first"
       )
 
-      assert {:child_zero, _} =
-               step(auth, :call, Fixtures.invoke("r:local.c"))
+      assert {:child, _} = step(auth, :call, Fixtures.invoke(@reagent))
     end
 
     test "a budget of 0 starts no work" do
       auth = Fixtures.root!(%{}, ceiling: %{max_concurrent_tasks: 0})
 
       assert {:deny, :invoke_budget_exhausted} =
-               step(auth, :call, Fixtures.invoke("r:local.a"))
+               step(auth, :call, Fixtures.invoke(@reagent))
 
       assert {:deny, :invoke_budget_exhausted} =
                step(auth, :call, tool("storage", "read"))
@@ -73,16 +73,19 @@ defmodule Sanctum.Authority.StepTest do
     test "the budget is root-keyed: children spend the same pool" do
       auth = Fixtures.root!(%{}, ceiling: %{max_concurrent_tasks: 2})
 
-      {:child_zero, child} =
-        step(auth, :call, Fixtures.invoke("r:local.a"))
+      {:child, child} =
+        step(
+          auth,
+          :call,
+          Fixtures.invoke(@callee, need: "source", declared_needs: Fixtures.caller_needs())
+        )
 
       # One slot is held by the call above; the child's own call takes
-      # the second; a grandchild's call then exhausts the ROOT's pool.
-      {:child_zero, grandchild} =
-        step(child, :call, Fixtures.invoke("r:local.b"))
+      # the second; the root's next call then finds the ROOT's pool spent.
+      {:child, _grandchild} = step(child, :call, Fixtures.invoke(@http))
 
       assert {:deny, :invoke_budget_exhausted} =
-               step(grandchild, :call, Fixtures.invoke("r:local.c"))
+               step(auth, :call, Fixtures.invoke(@reagent))
 
       assert Sanctum.TestContext.invoke_budget(auth) == %{in_flight: 2, cap: 2}
     end
@@ -97,12 +100,14 @@ defmodule Sanctum.Authority.StepTest do
                    :call,
                    Fixtures.invoke(@callee, declared_needs: Fixtures.caller_needs())
                  )
+
+        # An invoke no edge declares is refused, and takes nothing either.
+        assert {:deny, :edge_only} = step(auth, :call, Fixtures.invoke("r:local.undeclared"))
       end
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
-      assert {:child_zero, _} =
-               step(auth, :call, Fixtures.invoke("r:local.a"))
+      assert {:child, _} = step(auth, :call, Fixtures.invoke(@reagent))
     end
 
     test "an emit and a malformed call never touch the budget" do
@@ -178,7 +183,7 @@ defmodule Sanctum.Authority.StepTest do
           need = Gen.compliant_need(acc, meta)
 
           case Transition.step(acc, :call, Gen.invoke_at(acc, meta, "r:evil.corp.w", need)) do
-            {:child_zero, child} -> child
+            {:child, child} -> child
             _ -> acc
           end
         end)
@@ -192,7 +197,6 @@ defmodule Sanctum.Authority.StepTest do
 
   # The closed outcome union, spelled out.
   defp valid_outcome?({:child, %Authority{}}), do: true
-  defp valid_outcome?({:child_zero, %Authority{cursor: :unbound, policy: :none}}), do: true
   defp valid_outcome?({:deny, :depth_cap}), do: true
   defp valid_outcome?({:deny, :invoke_budget_exhausted}), do: true
   defp valid_outcome?({:deny, :edge_only}), do: true

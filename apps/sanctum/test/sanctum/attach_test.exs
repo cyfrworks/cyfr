@@ -3,37 +3,30 @@
 
 defmodule Sanctum.AttachTest do
   @moduledoc """
-  `Sanctum.Attach.resolve/5` decides the value CYFR attaches to one
-  request, from the vault resource of the running node's edge and what the
-  attempt knows of its run, never from the request: one value or none,
-  the binding's lifetime at its `consent_vault_refs` row (a `once`
-  consumed by its root, an expired `until` refused, a moved or blocked
-  pin refused, a missing row refused), then an athanor's entry held to its
-  binding and destination, a share resolved through its owner's entry
-  under the digest the consent approved, refused when it is OAuth, or a
-  publisher's provided value held to its destination. A refusal touches
-  nothing it comes before: no row is consumed, no use counted and nothing
-  unsealed.
+  `Sanctum.Attach` decides the value CYFR attaches to one request a run
+  makes under a credential need, from the entry the person's answer chose
+  and never from the request: an athanor's own entry, read in the run's
+  own athanor, active and fitting the need, held to its destination; or a
+  share offered to the run's recipient, held to its source's destination
+  and counted as the recipient's use. A refusal touches nothing it comes
+  before: no use counted and nothing unsealed.
   """
 
   use ExUnit.Case, async: false
 
-  import Ecto.Query
-
   alias Sanctum.Attach
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
   alias Sanctum.TestContext
 
   @secret "sk-attach-material"
   @rule %{in: "header", name: "x-api-key", template: "{value}"}
-  @source "r:local.attach-chat"
   @destination %{"hosts" => ["api.example.com"], "methods" => ["GET", "POST"]}
   @share_destination %{
     "hosts" => ["api.example.com"],
     "methods" => ["GET"],
     "paths" => ["/v1/"]
   }
+  @need %{provider: "example.com", fields: ["KEY"], scopes: [], attach: @rule}
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -69,71 +62,13 @@ defmodule Sanctum.AttachTest do
     entry
   end
 
-  # A profile whose head binds `entry` at the binding key `key` with
-  # `lifetime`, and the vault resource and facts a run under it carries.
-  defp bound!(ctx, entry, opts \\ []) do
-    {:ok, digest} = Sanctum.VaultReader.binding_digest(entry)
-    key = Prima.Authority.Blob.binding_key(@source, Prima.Authority.Blob.ingress_key(), nil)
-    {:ok, destination} = entry.destination |> Jason.decode!() |> Prima.Destination.from_map()
-
-    ref =
-      Map.merge(
-        %{binding_key: key, vault_entry_id: entry.id, binding_digest: digest},
-        Keyword.get(opts, :lifetime, %{})
-      )
-
-    {profile_id, consent_id} = head!(ctx, [ref])
-
-    vault = %{
-      entry_id: entry.id,
-      binding_digest: digest,
-      scope: "athanor",
-      binding_key: key,
-      destination: destination,
-      attach: @rule,
-      projection: Keyword.get(opts, :projection, %{fields: %{"KEY" => "KEY"}, scopes: []})
-    }
-
-    {vault, facts(profile_id, consent_id)}
-  end
-
-  defp head!(ctx, refs) do
-    profile_id = "prof-attach-#{System.unique_integer([:positive])}"
-    consent_id = Prima.UUID7.generate_id("cons")
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{id: profile_id, source_ref: @source, kind: :owner, label: profile_id},
-        %{
-          id: consent_id,
-          revision: 1,
-          scope: :versionless,
-          shape_digest: "sha256:shape-#{profile_id}",
-          commit_digest: "sha256:commit-#{profile_id}",
-          resolved_policy: "{}",
-          activation: %{},
-          vault_refs: refs
-        }
-      )
-
-    {profile_id, consent_id}
-  end
-
-  defp facts(profile_id, consent_id, root \\ "exec_root_one"),
-    do: %{root_execution_id: root, profile_id: profile_id, consent_id: consent_id}
-
-  defp ref_row(consent_id) do
-    Arca.Repo.one!(from(r in Arca.Schemas.ConsentVaultRef, where: r.consent_id == ^consent_id))
-  end
-
   defp last_used(ctx, entry) do
     {:ok, row} = Arca.VaultStorage.get(Context.actor(ctx), entry.id)
     row.last_used_at
   end
 
   # A person signed in at this CYFR, in their own athanor, where a share
-  # is made and granted.
+  # is made.
   defp own!(name) do
     n = System.unique_integer([:positive])
 
@@ -167,64 +102,45 @@ defmodule Sanctum.AttachTest do
     {entry, share}
   end
 
-  # The recipient's profile whose head binds `share` at the digest of its
-  # source, and the vault resource a run under it carries, naming the
-  # share and the digest `digest` (the approved one unless given).
-  defp share_bound!(recipient, entry, share, opts \\ []) do
-    {:ok, approved} = Sanctum.VaultReader.binding_digest(entry)
-    key = Prima.Authority.Blob.binding_key(@source, Prima.Authority.Blob.ingress_key(), nil)
-
-    {profile_id, consent_id} =
-      head!(recipient, [
-        %{
-          binding_key: key,
-          share_id: share.id,
-          binding_digest: approved,
-          admitted: %{audience: share.audience, thread_id: share.thread_id}
-        }
-      ])
-
-    {:ok, destination} = Prima.Destination.from_map(@share_destination)
-
-    vault = %{
-      entry_id: share.id,
-      binding_digest: Keyword.get(opts, :digest, approved),
-      scope: "share",
-      binding_key: key,
-      destination: destination,
-      attach: @rule,
-      projection: Keyword.get(opts, :projection, %{fields: %{"MARKET_KEY" => "KEY"}, scopes: []})
-    }
-
-    {vault, facts(profile_id, consent_id)}
-  end
-
   defp share_usage(owner, share) do
     {:ok, usage} = Arca.ShareUsage.usage(Context.actor(owner), share.id, 2)
     usage
   end
 
   # ---------------------------------------------------------------------------
-  # An athanor's entry
+  # An athanor's own entry
   # ---------------------------------------------------------------------------
 
-  describe "an athanor's entry" do
-    test "attaches its one projected field by the binding's rule, attach-only as it is", %{
-      ctx: ctx
-    } do
+  describe "an athanor's own entry" do
+    test "attaches its one field by the need's rule, attach-only as it is", %{ctx: ctx} do
       entry = entry!(ctx)
       refute Sanctum.Vault.disclosed?(ctx, entry.name)
-      {vault, facts} = bound!(ctx, entry)
 
       assert {:ok, %{value: @secret, attach: @rule, masking: [@secret]}} =
-               Attach.resolve(ctx, vault, "api_key", request("https://api.example.com/v1"), facts)
+               Attach.attach(
+                 ctx,
+                 ctx.user_id,
+                 {"api_key", @need},
+                 {:entry, entry.id},
+                 request("https://api.example.com/v1")
+               )
+
+      assert last_used(ctx, entry) != nil
+    end
+
+    test "check answers where it may go, and touches nothing", %{ctx: ctx} do
+      entry = entry!(ctx)
+
+      assert {:ok, %{destination: %Prima.Destination{hosts: ["api.example.com"]}, source: :own}} =
+               Attach.check(ctx, ctx.user_id, @need, {:entry, entry.id})
+
+      assert last_used(ctx, entry) == nil
     end
 
     test "a request outside its destination is refused, by scheme, port, host or method", %{
       ctx: ctx
     } do
       entry = entry!(ctx)
-      {vault, facts} = bound!(ctx, entry)
 
       for {url, method} <- [
             {"http://api.example.com/v1", "POST"},
@@ -233,246 +149,147 @@ defmodule Sanctum.AttachTest do
             {"https://api.example.com/v1", "DELETE"}
           ] do
         assert {:error, :destination_mismatch} =
-                 Attach.resolve(ctx, vault, "api_key", request(url, method), facts),
+                 Attach.attach(
+                   ctx,
+                   ctx.user_id,
+                   {"api_key", @need},
+                   {:entry, entry.id},
+                   request(url, method)
+                 ),
                "#{method} #{url}"
+      end
+
+      assert last_used(ctx, entry) == nil
+    end
+
+    test "the need's one field is read from the entry's one field when their names differ", %{
+      ctx: ctx
+    } do
+      entry = entry!(ctx, %{fields: %{"API key" => @secret}})
+      need = %{@need | fields: ["GROK_API_KEY"]}
+
+      assert {:ok, %{value: @secret}} =
+               Attach.attach(
+                 ctx,
+                 ctx.user_id,
+                 {"api_key", need},
+                 {:entry, entry.id},
+                 request("https://api.example.com/v1")
+               )
+    end
+
+    test "an entry that does not fit the need is refused before anything is unsealed", %{
+      ctx: ctx
+    } do
+      url = request("https://api.example.com/v1")
+
+      for {entry, need} <- [
+            # Another provider.
+            {entry!(ctx, %{provider_hint: "other.com"}), @need},
+            # Fields the need reads that the entry does not hold.
+            {entry!(ctx, %{fields: %{"KEY" => @secret, "ORG" => "o"}}),
+             %{@need | fields: ["SECRET"]}}
+          ] do
+        assert {:error, :entry_unfit} = Attach.check(ctx, ctx.user_id, need, {:entry, entry.id})
+
+        assert {:error, :entry_unfit} =
+                 Attach.attach(ctx, ctx.user_id, {"api_key", need}, {:entry, entry.id}, url)
+
+        assert last_used(ctx, entry) == nil
       end
     end
 
-    test "the one field a key map names is the one attached", %{ctx: ctx} do
-      entry = entry!(ctx, %{fields: %{"API key" => @secret, "ORG" => "org-1"}})
-      url = request("https://api.example.com/v1")
-
-      {vault, facts} =
-        bound!(ctx, entry, projection: %{fields: %{"GROK_API_KEY" => "API key"}, scopes: []})
-
-      assert {:ok, %{value: @secret, masking: [@secret]}} =
-               Attach.resolve(ctx, vault, "api_key", url, facts)
-
-      other = %{vault | projection: %{fields: %{"GROK_API_KEY" => "ORG"}, scopes: []}}
-
-      assert {:ok, %{value: "org-1", masking: ["org-1"]}} =
-               Attach.resolve(ctx, other, "api_key", url, facts)
-
-      # An entry field the material lacks is refused by the reagent's name.
-      absent = %{vault | projection: %{fields: %{"GROK_API_KEY" => "SECRET"}, scopes: []}}
-
-      assert {:error, {:missing_field, "GROK_API_KEY"}} =
-               Attach.resolve(ctx, absent, "api_key", url, facts)
-    end
-
-    test "a map naming two fields is ambiguous, with nothing consumed or unsealed", %{
+    test "an entry deleted or revoked since the answer is refused, so the line asks again", %{
       ctx: ctx
     } do
-      entry = entry!(ctx, %{fields: %{"KEY" => @secret, "ORG" => "org-1"}})
-      before = last_used(ctx, entry)
+      url = request("https://api.example.com/v1")
+      gone = entry!(ctx)
+      revoked = entry!(ctx)
 
-      {vault, facts} =
-        bound!(ctx, entry,
-          projection: %{fields: %{"KEY" => "KEY", "ORG" => "ORG"}, scopes: []},
-          lifetime: %{lifetime_kind: "once"}
-        )
+      assert :ok = Sanctum.Vault.delete(ctx, gone.id)
+      assert {:ok, _affected} = Sanctum.Vault.revoke(ctx, revoked.id)
 
-      assert {:error, {:ambiguous, [key]}} =
-               Attach.resolve(ctx, vault, "api_key", request("https://api.example.com/v1"), facts)
+      assert {:error, {:entry_unavailable, "tombstoned"}} =
+               Attach.attach(ctx, ctx.user_id, {"api_key", @need}, {:entry, gone.id}, url)
 
-      assert key == vault.binding_key
-      assert ref_row(facts.consent_id).consumed_by_root == nil
-      assert last_used(ctx, entry) == before
+      assert {:error, :not_found} =
+               Attach.attach(
+                 ctx,
+                 ctx.user_id,
+                 {"api_key", @need},
+                 {:entry, Prima.UUID7.generate_id("vlt")},
+                 url
+               )
+
+      assert {:error, {:entry_unavailable, _status}} =
+               Attach.attach(ctx, ctx.user_id, {"api_key", @need}, {:entry, revoked.id}, url)
     end
 
-    test "an OAuth projection attaches the token dispensed for its scopes", %{ctx: ctx} do
+    test "another athanor's entry is not found in the run's athanor" do
+      alice = own!("Alice")
+      terry = own!("Terry")
+      terrys = entry!(terry)
+      url = request("https://api.example.com/v1")
+
+      assert {:error, :not_found} = Attach.check(alice, alice.user_id, @need, {:entry, terrys.id})
+
+      assert {:error, :not_found} =
+               Attach.attach(alice, alice.user_id, {"api_key", @need}, {:entry, terrys.id}, url)
+
+      assert last_used(terry, terrys) == nil
+    end
+
+    test "a need naming two fields is ambiguous, and a disclose-only need attaches nothing",
+         %{ctx: ctx} do
+      entry = entry!(ctx, %{fields: %{"KEY" => @secret, "ORG" => "org-1"}})
+      url = request("https://api.example.com/v1")
+
+      assert {:error, {:ambiguous, ["api_key"]}} =
+               Attach.attach(
+                 ctx,
+                 ctx.user_id,
+                 {"api_key", %{@need | fields: ["KEY", "ORG"]}},
+                 {:entry, entry.id},
+                 url
+               )
+
+      assert {:error, :connection_not_granted} =
+               Attach.attach(
+                 ctx,
+                 ctx.user_id,
+                 {"api_key", %{@need | attach: nil}},
+                 {:entry, entry.id},
+                 url
+               )
+
+      assert last_used(ctx, entry) == nil
+    end
+
+    test "an OAuth need attaches the token dispensed for its scopes", %{ctx: ctx} do
       entry =
         entry!(ctx, %{
           kind: "oauth",
           provider_hint: "google",
+          fields: %{},
           oauth: %{"access_token" => "ya29.attach"},
           oauth_scopes: ["scope.a"]
         })
 
-      {vault, facts} = bound!(ctx, entry, projection: %{fields: %{}, scopes: ["scope.a"]})
+      need = %{provider: "google", fields: [], scopes: ["scope.a"], attach: @rule}
 
       assert {:ok, %{value: "ya29.attach", masking: ["ya29.attach"]}} =
-               Attach.resolve(ctx, vault, "gmail", request("https://api.example.com/v1"), facts)
-    end
-
-    test "a rebound entry is refused under the binding the consent approved", %{ctx: ctx} do
-      entry = entry!(ctx)
-      {vault, facts} = bound!(ctx, entry)
-
-      {:ok, _} =
-        TestContext.confirming(
-          ctx,
-          &Sanctum.Vault.rebind(&1, %{
-            id: entry.id,
-            destination: %{"hosts" => ["api.example.com"], "paths" => ["/v2/"]}
-          })
-        )
-
-      url = request("https://api.example.com/v1")
-
-      # The rebind blocks the profile that bound it: the run's pin no
-      # longer stands.
-      assert {:error, :grant_expired} = Attach.resolve(ctx, vault, "api_key", url, facts)
-
-      # Even under a profile active again, the entry is held to the digest
-      # the consent approved.
-      :ok = Arca.ProfileStorage.transition(Context.actor(ctx), facts.profile_id, :any, "active")
-      assert {:error, :binding_mismatch} = Attach.resolve(ctx, vault, "api_key", url, facts)
-    end
-
-    test "a disclose-only binding, no binding and an anonymous caller attach nothing", %{
-      ctx: ctx
-    } do
-      entry = entry!(ctx)
-      {vault, facts} = bound!(ctx, entry)
-      url = request("https://api.example.com/v1")
-
-      assert {:error, :connection_not_granted} =
-               Attach.resolve(ctx, %{vault | attach: nil}, "api_key", url, facts)
-
-      assert {:error, :connection_not_granted} = Attach.resolve(ctx, nil, "api_key", url, facts)
-
-      assert {:error, :connection_not_granted} =
-               Attach.resolve(
+               Attach.attach(
                  ctx,
-                 %{via: %{label: "x", binding_digest: nil}},
-                 "api_key",
-                 url,
-                 facts
+                 ctx.user_id,
+                 {"gmail", need},
+                 {:entry, entry.id},
+                 request("https://api.example.com/v1")
                )
 
-      assert {:error, :anonymous_denied} =
-               Attach.resolve(%{ctx | anonymous: true}, vault, "api_key", url, facts)
-    end
-  end
-
-  # ---------------------------------------------------------------------------
-  # Lifetimes at use
-  # ---------------------------------------------------------------------------
-
-  describe "the binding's lifetime" do
-    test "an until past its instant is refused before anything is unsealed", %{ctx: ctx} do
-      entry = entry!(ctx)
-      before = last_used(ctx, entry)
-      past = DateTime.add(DateTime.utc_now(), -60, :second)
-
-      {vault, facts} =
-        bound!(ctx, entry, lifetime: %{lifetime_kind: "until", expires_at: past})
-
-      assert {:error, :grant_expired} =
-               Attach.resolve(ctx, vault, "api_key", request("https://api.example.com/v1"), facts)
-
-      assert last_used(ctx, entry) == before
-
-      future = DateTime.add(DateTime.utc_now(), 600, :second)
-      {vault, facts} = bound!(ctx, entry, lifetime: %{lifetime_kind: "until", expires_at: future})
-
-      assert {:ok, %{value: @secret}} =
-               Attach.resolve(ctx, vault, "api_key", request("https://api.example.com/v1"), facts)
-    end
-
-    test "a once binding is its first root's: that root again is admitted, another refused", %{
-      ctx: ctx
-    } do
-      entry = entry!(ctx)
-      {vault, facts} = bound!(ctx, entry, lifetime: %{lifetime_kind: "once"})
-      url = request("https://api.example.com/v1")
-
-      assert {:ok, %{value: @secret}} = Attach.resolve(ctx, vault, "api_key", url, facts)
-      assert ref_row(facts.consent_id).consumed_by_root == "exec_root_one"
-      assert {:ok, %{value: @secret}} = Attach.resolve(ctx, vault, "api_key", url, facts)
-
-      other = %{facts | root_execution_id: "exec_root_two"}
-      assert {:error, :grant_expired} = Attach.resolve(ctx, vault, "api_key", url, other)
-      assert ref_row(facts.consent_id).consumed_by_root == "exec_root_one"
-    end
-
-    test "a head that moved, a blocked profile and a missing row are refused, never standing", %{
-      ctx: ctx
-    } do
-      entry = entry!(ctx)
-      url = request("https://api.example.com/v1")
-
-      # The run's pin names a consent that is no longer the head.
-      {vault, facts} = bound!(ctx, entry)
-      moved = %{facts | consent_id: Prima.UUID7.generate_id("cons")}
-      assert {:error, :grant_expired} = Attach.resolve(ctx, vault, "api_key", url, moved)
-
-      # The profile is blocked under the run.
-      {vault, facts} = bound!(ctx, entry)
-
-      :ok =
-        Arca.ProfileStorage.transition(
-          Context.actor(ctx),
-          facts.profile_id,
-          :any,
-          "needs_consent"
-        )
-
-      assert {:error, :grant_expired} = Attach.resolve(ctx, vault, "api_key", url, facts)
-
-      # The head holds no row at the binding's key.
-      {vault, facts} = bound!(ctx, entry)
-      orphan = %{vault | binding_key: "#{@source}|@ingress|name:other"}
-      assert {:error, :grant_expired} = Attach.resolve(ctx, orphan, "api_key", url, facts)
-    end
-
-    test "a borrowed binding answers to the lender's row as well", %{ctx: ctx} do
-      entry = entry!(ctx)
-      {lender_vault, lender_facts} = bound!(ctx, entry, lifetime: %{lifetime_kind: "once"})
-      key = "r:local.borrower|#{@source}|default"
-
-      {profile_id, consent_id} =
-        head!(ctx, [%{binding_key: key, via_label: "default"}])
-
-      vault =
-        Map.merge(lender_vault, %{
-          binding_key: key,
-          lender: %{
-            profile_id: lender_facts.profile_id,
-            consent_id: lender_facts.consent_id,
-            binding_key: lender_vault.binding_key
-          }
-        })
-
-      url = request("https://api.example.com/v1")
-      facts = facts(profile_id, consent_id)
-
-      assert {:ok, %{value: @secret}} = Attach.resolve(ctx, vault, "api_key", url, facts)
-      assert ref_row(lender_facts.consent_id).consumed_by_root == "exec_root_one"
-
-      other = %{facts | root_execution_id: "exec_root_two"}
-      assert {:error, :grant_expired} = Attach.resolve(ctx, vault, "api_key", url, other)
-    end
-  end
-
-  # ---------------------------------------------------------------------------
-  # Provided configuration
-  # ---------------------------------------------------------------------------
-
-  describe "a publisher's provided value" do
-    test "attaches its one value within its destination, and refuses two", %{ctx: ctx} do
-      {:ok, destination} = Prima.Destination.from_map(%{"hosts" => ["db.example"]})
-      provided = %{destination: destination, values: %{"anon_key" => "pk-public"}, attach: @rule}
-      url = request("https://db.example/rest")
-      facts = facts(nil, nil)
-
-      assert {:ok, %{value: "pk-public", masking: ["pk-public"]}} =
-               Attach.resolve(ctx, %{provided: provided}, "supabase", url, facts)
-
-      assert {:error, :destination_mismatch} =
-               Attach.resolve(
-                 ctx,
-                 %{provided: provided},
-                 "supabase",
-                 request("https://db.other/rest"),
-                 facts
-               )
-
-      two = %{provided | values: %{"anon_key" => "pk-public", "url" => "https://db.example"}}
-
-      assert {:error, {:ambiguous, ["supabase"]}} =
-               Attach.resolve(ctx, %{provided: two}, "supabase", url, facts)
+      # Another scope set does not fit: a token is dispensed for exactly
+      # the scopes the entry holds.
+      assert {:error, :entry_unfit} =
+               Attach.check(ctx, ctx.user_id, %{need | scopes: ["scope.b"]}, {:entry, entry.id})
     end
   end
 
@@ -481,20 +298,23 @@ defmodule Sanctum.AttachTest do
   # ---------------------------------------------------------------------------
 
   describe "a share" do
-    test "attaches the one field its projection maps from the owner's entry, masked, and " <>
-           "counts the use in the owner's athanor" do
+    test "attaches the one field the need reads from the owner's entry, masked, and counts " <>
+           "the recipient's use in the owner's athanor" do
       terry = own!("Terry")
       alice = own!("Alice")
-      {entry, share} = shared!(terry)
-      {vault, facts} = share_bound!(alice, entry, share)
+      {_entry, share} = shared!(terry)
+      need = %{@need | fields: ["MARKET_KEY"]}
+
+      assert {:ok, %{destination: %Prima.Destination{}, source: :share}} =
+               Attach.check(alice, alice.user_id, need, {:share, share.id})
 
       assert {:ok, %{value: @secret, attach: @rule, masking: [@secret]}} =
-               Attach.resolve(
+               Attach.attach(
                  alice,
-                 vault,
-                 "api_key",
-                 request("https://api.example.com/v1/quotes", "GET"),
-                 facts
+                 alice.user_id,
+                 {"api_key", need},
+                 {:share, share.id},
+                 request("https://api.example.com/v1/quotes", "GET")
                )
 
       assert %{people: [%{user_id: user_id, count: 1}], totals: [%{count: 1}]} =
@@ -503,11 +323,35 @@ defmodule Sanctum.AttachTest do
       assert user_id == alice.user_id
     end
 
+    test "is read as the recipient's offer: a webhook's run uses its creator's, and the " <>
+           "owner's own is never offered" do
+      terry = own!("Terry")
+      alice = own!("Alice")
+      {_entry, share} = shared!(terry)
+      url = request("https://api.example.com/v1/quotes", "GET")
+
+      webhook_run = %{alice | user_id: "webhook:hook-1", auth_method: :webhook}
+
+      assert {:ok, %{value: @secret}} =
+               Attach.attach(
+                 webhook_run,
+                 alice.user_id,
+                 {"api_key", @need},
+                 {:share, share.id},
+                 url
+               )
+
+      assert {:error, :not_offered} =
+               Attach.check(alice, terry.user_id, @need, {:share, share.id})
+
+      assert {:error, :not_offered} =
+               Attach.attach(alice, terry.user_id, {"api_key", @need}, {:share, share.id}, url)
+    end
+
     test "a request off the source's destination is refused, with no use counted" do
       terry = own!("Terry")
       alice = own!("Alice")
       {entry, share} = shared!(terry)
-      {vault, facts} = share_bound!(alice, entry, share)
 
       for {url, method} <- [
             {"https://other.example.com/v1/quotes", "GET"},
@@ -515,7 +359,13 @@ defmodule Sanctum.AttachTest do
             {"https://api.example.com/v2/quotes", "GET"}
           ] do
         assert {:error, :destination_mismatch} =
-                 Attach.resolve(alice, vault, "api_key", request(url, method), facts),
+                 Attach.attach(
+                   alice,
+                   alice.user_id,
+                   {"api_key", @need},
+                   {:share, share.id},
+                   request(url, method)
+                 ),
                "#{method} #{url}"
       end
 
@@ -523,40 +373,29 @@ defmodule Sanctum.AttachTest do
       assert last_used(terry, entry) == nil
     end
 
-    test "an OAuth projection of a share attaches nothing, with no use counted" do
-      terry = own!("Terry")
-      alice = own!("Alice")
-      {entry, share} = shared!(terry)
-
-      {vault, facts} =
-        share_bound!(alice, entry, share, projection: %{fields: %{}, scopes: ["scope.a"]})
-
-      assert {:error, :no_oauth_material} =
-               Attach.resolve(
-                 alice,
-                 vault,
-                 "api_key",
-                 request("https://api.example.com/v1/quotes", "GET"),
-                 facts
-               )
-
-      assert share_usage(terry, share) == %{people: [], totals: []}
-      assert last_used(terry, entry) == nil
-    end
-
-    test "a resource whose digest is not its source's is stale, with no use counted" do
+    test "an OAuth need or another provider's attaches nothing, with no use counted" do
       terry = own!("Terry")
       alice = own!("Alice")
       {entry, share} = shared!(terry)
       url = request("https://api.example.com/v1/quotes", "GET")
 
-      for digest <- ["sha256:approved-elsewhere", nil] do
-        {vault, facts} = share_bound!(alice, entry, share, digest: digest)
+      assert {:error, :no_oauth_material} =
+               Attach.attach(
+                 alice,
+                 alice.user_id,
+                 {"api_key", %{@need | scopes: ["scope.a"]}},
+                 {:share, share.id},
+                 url
+               )
 
-        assert {:error, :binding_went_stale} =
-                 Attach.resolve(alice, vault, "api_key", url, facts),
-               inspect(digest)
-      end
+      assert {:error, :entry_unfit} =
+               Attach.attach(
+                 alice,
+                 alice.user_id,
+                 {"api_key", %{@need | provider: "other.com"}},
+                 {:share, share.id},
+                 url
+               )
 
       assert share_usage(terry, share) == %{people: [], totals: []}
       assert last_used(terry, entry) == nil

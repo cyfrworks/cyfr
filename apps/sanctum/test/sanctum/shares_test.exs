@@ -311,7 +311,7 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry)
 
       assert {:error, :anonymous_denied} =
-               resolve(%{alice | anonymous: true}, share, digest!(entry))
+               resolve(%{alice | authenticated: false}, share, digest!(entry))
 
       :ok = deny!(alice)
 
@@ -628,15 +628,15 @@ defmodule Sanctum.SharesTest do
                Shares.offered_with_use(bob)
     end
 
-    test "an anonymous caller, and one no person row names, is offered nothing and binds and " <>
+    test "an unauthenticated caller, and one no person row names, is offered nothing and binds and " <>
            "resolves nothing",
          %{terry: terry, alice: alice} do
       entry = key!(terry)
       share = share!(terry, entry)
-      anonymous = %{alice | anonymous: true}
+      unauthenticated = %{alice | authenticated: false}
       stranger = %{alice | user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix())}
 
-      for {ctx, refusal} <- [{anonymous, :anonymous_denied}, {stranger, :denied}] do
+      for {ctx, refusal} <- [{unauthenticated, :anonymous_denied}, {stranger, :denied}] do
         assert {:error, ^refusal} = Shares.offered(ctx)
         assert {:error, ^refusal} = Shares.offered_with_use(ctx)
         assert {:error, ^refusal} = Shares.binding(ctx, share.id)

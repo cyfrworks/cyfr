@@ -15,8 +15,7 @@ defmodule Sanctum.ProviderDispatchContractTest do
   alias Sanctum.Provider
 
   @tool_names ~w(session athanor shared_thread invitation door oauth key
-                  tincture_visibility webhook vault profile pairing
-                  confirmation share question)
+                  webhook vault pairing confirmation share question)
 
   @action_enums %{
     "session" => [
@@ -60,7 +59,6 @@ defmodule Sanctum.ProviderDispatchContractTest do
     ],
     "oauth" => ["set_client", "list", "delete_client"],
     "key" => ["create", "get", "list", "revoke", "rotate", "reenable"],
-    "tincture_visibility" => ["get"],
     "webhook" => ["create", "list", "get", "update", "revoke", "rotate", "reenable"],
     "vault" => [
       "list",
@@ -74,7 +72,6 @@ defmodule Sanctum.ProviderDispatchContractTest do
       "revoke",
       "delete"
     ],
-    "profile" => ["plan", "preview", "commit", "grant", "publish", "list", "grants", "revoke"],
     "pairing" => [
       "renew",
       "remove",
@@ -98,13 +95,10 @@ defmodule Sanctum.ProviderDispatchContractTest do
     "door" => "Unknown action: door.___no_such_action___",
     "oauth" => "Invalid oauth action. Use: set_client, list, or delete_client",
     "key" => "Invalid key action. Use: create, get, list, revoke, rotate, or reenable",
-    "tincture_visibility" => "Invalid tincture_visibility action. Use: get",
     "webhook" =>
       "Invalid webhook action. Use: create, list, get, update, revoke, rotate, or reenable",
     "vault" =>
       "Invalid vault action. Use: list, status, set_default, create, rename, rotate, rebind, authorize, revoke, or delete",
-    "profile" =>
-      "Invalid profile action. Use: plan, preview, commit, grant, publish, list, grants, or revoke",
     "pairing" => "Unknown action: pairing.___no_such_action___",
     "confirmation" => "Unknown action: confirmation.___no_such_action___",
     "share" =>

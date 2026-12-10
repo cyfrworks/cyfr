@@ -15,7 +15,7 @@ defmodule SanctumTest do
     end
   end
 
-  # Tincture contexts must have a nonblank namespace and remain tenant-scoped.
+  # A tincture context is its signed-in person's, and stays tenant-scoped.
   describe "build_tincture_context/2" do
     @tincture %{publisher: "alice", name: "widget"}
 
@@ -30,7 +30,6 @@ defmodule SanctumTest do
       refute ctx.scope == :platform
       assert ctx.auth_method == :tincture
       assert ctx.authenticated == true
-      refute ctx.anonymous
       # The invoker's execution is exactly as strong as the invoker — the
       # caller's own permission set rides through, no minting.
       assert MapSet.equal?(ctx.permissions, caller.permissions)
@@ -50,10 +49,9 @@ defmodule SanctumTest do
       ctx = Sanctum.build_tincture_context(caller, @tincture)
 
       assert MapSet.equal?(ctx.permissions, MapSet.new([:execute]))
-      refute ctx.anonymous
     end
 
-    test "public/unauthenticated caller: dedicated namespace, execute-only, anonymous" do
+    test "a caller who is not signed in is refused: a tincture opens for a person alone" do
       caller =
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
@@ -61,28 +59,8 @@ defmodule SanctumTest do
           scope: :athanor
         )
 
-      ctx = Sanctum.build_tincture_context(caller, @tincture)
-
-      assert ctx.namespace == "_tincture"
-      assert ctx.user_id == "tincture:alice.widget"
-      assert ctx.scope == :athanor
-      assert ctx.authenticated == true
-      assert ctx.anonymous
-      assert MapSet.equal?(ctx.permissions, MapSet.new([:execute]))
-    end
-
-    test "namespace is never nil or empty for either caller shape" do
-      for caller <- [
-            Sanctum.TestContext.local(),
-            Context.build(
-              instance: Arca.Test.SuiteBoot.instance(),
-              authenticated: false,
-              scope: :athanor
-            )
-          ] do
-        ctx = Sanctum.build_tincture_context(caller, @tincture)
-        refute is_nil(ctx.namespace)
-        refute ctx.namespace == ""
+      assert_raise FunctionClauseError, fn ->
+        Sanctum.build_tincture_context(caller, @tincture)
       end
     end
   end

@@ -249,7 +249,6 @@ defmodule Sanctum.PairingTest do
         ctx(auth_method: :webhook),
         ctx(auth_method: :scheduled),
         ctx(auth_method: :system),
-        ctx(auth_method: :session, anonymous: true),
         Context.build(%{instance: instance(), auth_method: :session, authenticated: false})
       ]
 

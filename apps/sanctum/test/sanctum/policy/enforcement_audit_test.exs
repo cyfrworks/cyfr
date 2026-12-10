@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Sanctum.Policy.EnforcementAuditTest do
-  # Store runtime facts and join attribution from the immutable consent on read.
+  # A policy line stores the runtime facts of its decision.
   use ExUnit.Case, async: false
 
   alias Sanctum.Policy.Enforcement
@@ -13,46 +13,9 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     {:ok, ctx: Sanctum.TestContext.local()}
   end
 
-  defp seed_consent!(ctx) do
-    profile_id = "prof-audit-#{System.unique_integer([:positive])}"
-
-    {:ok, consent} =
-      Arca.ConsentStorage.mint_profile_with_revision(
-        ctx.instance,
-        %{
-          id: profile_id,
-          athanor_id: ctx.athanor_id,
-          source_ref: "r:local.audited",
-          kind: "owner",
-          label: "default",
-          status: "active"
-        },
-        %{
-          athanor_id: ctx.athanor_id,
-          profile_id: profile_id,
-          revision: 1,
-          scope: "versionless",
-          pinned_version: "",
-          invoke_mode: "open_inert",
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256("{}"),
-          resolved_policy: "{}",
-          activation: "{}",
-          granted_by: "operator@example",
-          granted_via: "interactive"
-        },
-        []
-      )
-
-    consent
-  end
-
   defp in_athanor(ctx), do: Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id)
 
   test "the runtime facts are stored on the row", %{ctx: ctx} do
-    consent = seed_consent!(ctx)
-
     :ok =
       Enforcement.record(%{
         ctx: ctx,
@@ -60,7 +23,6 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
         event_type: :policy_consultation,
         decision: :allowed,
         execution_id: "exec_audit",
-        consent_id: consent.id,
         activation_digest: "sha256:activation",
         dep_ref: "r:local.gmail",
         need: "@ingress",
@@ -71,7 +33,6 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
 
     {:ok, [row]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1)
 
-    assert row.consent_id == consent.id
     assert row.activation_digest == "sha256:activation"
     assert row.dep_ref == "r:local.gmail"
     assert row.need == "@ingress"
@@ -81,31 +42,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     assert Jason.decode!(row.chain) == ["r:local.audited", "r:local.gmail"]
   end
 
-  test "attribution is joined from the consent, not copied", %{ctx: ctx} do
-    consent = seed_consent!(ctx)
-
-    :ok =
-      Enforcement.record(%{
-        ctx: ctx,
-        entry_ref: "r:local.gmail",
-        event_type: :policy_consultation,
-        decision: :allowed,
-        consent_id: consent.id
-      })
-
-    {:ok, [plain]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1)
-    refute Map.has_key?(plain, :consent)
-
-    {:ok, [joined]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1, with_consent: true)
-
-    assert joined.consent.granted_by == "operator@example"
-    assert joined.consent.granted_via == "interactive"
-    assert joined.consent.revision == 1
-    assert joined.consent.profile_kind == "owner"
-    assert joined.consent.source_ref == "r:local.audited"
-  end
-
-  test "a record naming no consent or chain carries none of it and records all the same",
+  test "a record naming no chain carries none of it and records all the same",
        %{ctx: ctx} do
     :ok =
       Enforcement.record(%{
@@ -118,13 +55,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
 
     {:ok, [row]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1)
 
-    assert row.consent_id == nil
     assert row.chain == nil
     assert row.decision == "denied"
-
-    # The join is a no-op for rows with no consent.
-    {:ok, [unjoined]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1, with_consent: true)
-
-    refute Map.has_key?(unjoined, :consent)
   end
 end

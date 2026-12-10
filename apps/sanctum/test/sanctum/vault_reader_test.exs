@@ -146,13 +146,6 @@ defmodule Sanctum.VaultReaderTest do
                VaultReader.fetch(ctx, resource, @dispense)
     end
 
-    test "anonymous callers are refused before any load", %{ctx: ctx} do
-      {_entry, resource} = mint_material_entry(ctx, %{"k" => "v"})
-
-      assert {:error, :anonymous_denied} =
-               VaultReader.fetch(%{ctx | anonymous: true}, resource, @dispense)
-    end
-
     test "a non-active entry is unavailable", %{ctx: ctx} do
       {_entry, resource} = mint_material_entry(ctx, %{"k" => "v"}, %{status: "needs_reauth"})
 
@@ -355,12 +348,11 @@ defmodule Sanctum.VaultReaderTest do
       refute VaultReader.disclosed?(ctx, attached)
     end
 
-    test "a binding that hands nothing over discloses nothing: an anonymous caller, a missing, " <>
-           "revoked or rebound entry",
+    test "a binding that hands nothing over discloses nothing: a missing, revoked or rebound " <>
+           "entry",
          %{ctx: ctx} do
       {_entry, resource} = scopes_only(ctx, false)
       assert VaultReader.disclosed?(ctx, resource)
-      refute VaultReader.disclosed?(%{ctx | anonymous: true}, resource)
       refute VaultReader.disclosed?(ctx, %{resource | entry_id: Prima.UUID7.generate_id("vlt")})
 
       {revoked, resource} = scopes_only(ctx, false)
@@ -903,17 +895,102 @@ defmodule Sanctum.VaultReaderTest do
 
       assert last_used_at(ctx, entry) == before
     end
+  end
 
-    test "anonymous callers are refused before any load", %{ctx: ctx} do
-      {_entry, resource} =
-        mint_material_entry(ctx, %{}, %{
-          provider_hint: "google",
-          oauth: @valid_oauth,
-          oauth_scopes: @readonly
+  describe "the chosen entry" do
+    @need %{provider: "example.com", fields: ["anon_key"], scopes: [], attach: nil}
+
+    test "secret/3 answers the need's fields from the person's chosen own entry", %{ctx: ctx} do
+      {entry, _resource} =
+        mint_material_entry(ctx, %{"anon_key" => "anon", "service_key" => "SECRET"}, %{
+          provider_hint: "example.com"
         })
 
-      assert {:error, :anonymous_denied} =
-               VaultReader.oauth_token(%{ctx | anonymous: true}, resource, "google", @dispense)
+      assert {:ok, %{"anon_key" => "anon"} = fields} = VaultReader.secret(ctx, entry.id, @need)
+      assert map_size(fields) == 1
+      assert last_used_at(ctx, entry) != nil
+    end
+
+    test "an attach-only entry's secret never crosses, refused before it is unsealed",
+         %{ctx: ctx} do
+      {entry, _resource} =
+        mint_material_entry(ctx, %{"anon_key" => "anon"}, %{
+          provider_hint: "example.com",
+          attach_only: true
+        })
+
+      assert {:error, :disclosure_refused} = VaultReader.secret(ctx, entry.id, @need)
+      assert last_used_at(ctx, entry) == nil
+    end
+
+    test "an entry of another provider, or lacking the need's fields, does not fit", %{ctx: ctx} do
+      {other, _} =
+        mint_material_entry(ctx, %{"anon_key" => "a"}, %{provider_hint: "other.com"})
+
+      {fewer, _} =
+        mint_material_entry(ctx, %{"url" => "u", "key" => "k"}, %{provider_hint: "example.com"})
+
+      refute VaultReader.fits?(other, @need)
+      refute VaultReader.fits?(fewer, @need)
+      assert {:error, :entry_unfit} = VaultReader.secret(ctx, other.id, @need)
+      assert {:error, :entry_unfit} = VaultReader.secret(ctx, fewer.id, @need)
+      assert last_used_at(ctx, other) == nil
+      assert last_used_at(ctx, fewer) == nil
+    end
+
+    test "an entry another athanor holds is not found, and nothing of it is read", %{ctx: ctx} do
+      {_ctx, other_ctx} = Sanctum.TestContext.two_contexts()
+
+      {theirs, _} =
+        mint_material_entry(other_ctx, %{"anon_key" => "theirs"}, %{provider_hint: "example.com"})
+
+      assert {:error, :not_found} = VaultReader.chosen(ctx, theirs.id, @need)
+      assert {:error, :not_found} = VaultReader.secret(ctx, theirs.id, @need)
+      assert last_used_at(other_ctx, theirs) == nil
+    end
+
+    test "a revoked entry is unavailable, so its line asks again", %{ctx: ctx} do
+      {entry, _} =
+        mint_material_entry(ctx, %{"anon_key" => "a"}, %{
+          provider_hint: "example.com",
+          status: "revoked"
+        })
+
+      assert {:error, {:entry_unavailable, "revoked"}} = VaultReader.secret(ctx, entry.id, @need)
+    end
+
+    test "token/3 dispenses for the need's provider and exactly its scopes, from a disclosed " <>
+           "entry",
+         %{ctx: ctx} do
+      oauth = %{provider: "google", fields: [], scopes: ["gmail.readonly"], attach: nil}
+
+      {entry, _} =
+        mint_material_entry(ctx, %{}, %{
+          provider_hint: "google",
+          oauth: %{"access_token" => "tok-chosen"},
+          oauth_scopes: Jason.encode!(["gmail.readonly"])
+        })
+
+      assert {:ok, "tok-chosen"} = VaultReader.token(ctx, entry.id, oauth)
+
+      assert {:error, :entry_unfit} =
+               VaultReader.token(ctx, entry.id, %{oauth | scopes: ["gmail.send"]})
+
+      assert {:error, :entry_unfit} =
+               VaultReader.token(ctx, entry.id, %{oauth | provider: "github"})
+
+      assert {:error, :no_oauth_material} =
+               VaultReader.token(ctx, entry.id, %{oauth | scopes: []})
+
+      {attached, _} =
+        mint_material_entry(ctx, %{}, %{
+          provider_hint: "google",
+          oauth: %{"access_token" => "tok-attached"},
+          oauth_scopes: Jason.encode!(["gmail.readonly"]),
+          attach_only: true
+        })
+
+      assert {:error, :disclosure_refused} = VaultReader.token(ctx, attached.id, oauth)
     end
   end
 

@@ -815,7 +815,6 @@ defmodule Sanctum.ContextTest do
                instance: @instance,
                athanor_id: "ath_1",
                plane: :external,
-               anonymous: false,
                user_id: "user_1",
                request_id: "req_1",
                authenticated: true,
@@ -854,19 +853,6 @@ defmodule Sanctum.ContextTest do
       assert_raise ArgumentError, fn -> Context.build(Keyword.put(@external, :call_id, 1)) end
     end
 
-    test "marks an anonymous caller that still has a tenant" do
-      ctx =
-        @external
-        |> Keyword.merge(user_id: "tincture:public/echo", auth_method: :tincture, anonymous: true)
-        |> Context.build()
-
-      actor = Context.actor(ctx)
-
-      assert actor.anonymous
-      assert actor.athanor_id == "ath_1"
-      assert tenant_resolved?(actor)
-    end
-
     test "a context without an athanor projects athanor_id: nil, never a sentinel" do
       for ctx <- [
             Context.build(
@@ -881,7 +867,6 @@ defmodule Sanctum.ContextTest do
         actor = Context.actor(ctx)
 
         assert is_nil(actor.athanor_id)
-        refute actor.anonymous
         refute tenant_resolved?(actor)
       end
     end

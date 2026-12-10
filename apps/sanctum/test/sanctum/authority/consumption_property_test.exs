@@ -44,16 +44,13 @@ defmodule Sanctum.Authority.ConsumptionPropertyTest do
         end
       end
 
-      # Zero children consume nothing at all.
-      {:child_zero, zero} =
-        Transition.step(
-          auth,
-          :call,
-          Gen.invoke_at(auth, meta, "r:evil.corp.x", Gen.compliant_need(auth, meta))
-        )
-
-      assert zero.resources == :none
-      assert zero.consent_id == nil
+      # An invoke no edge declares starts nothing at all.
+      assert {:deny, :edge_only} =
+               Transition.step(
+                 auth,
+                 :call,
+                 Gen.invoke_at(auth, meta, "r:evil.corp.x", Gen.compliant_need(auth, meta))
+               )
     end
   end
 end

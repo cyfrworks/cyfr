@@ -591,7 +591,7 @@ defmodule Sanctum.Consent.AuthzTest do
       end
     end
 
-    test "an unauthenticated or anonymous caller cannot consent" do
+    test "an unauthenticated caller cannot consent" do
       unauthenticated =
         Context.build(%{
           instance: SuiteBoot.instance(),
@@ -600,9 +600,6 @@ defmodule Sanctum.Consent.AuthzTest do
         })
 
       assert Authz.authorize(unauthenticated, request()) == {:error, :not_authenticated}
-
-      anonymous = ctx(auth_method: :session, anonymous: true)
-      assert Authz.authorize(anonymous, request()) == {:error, :anonymous}
     end
 
     test "the guest plane is refused before anything else is considered" do
@@ -1074,9 +1071,6 @@ defmodule Sanctum.Consent.AuthzTest do
 
       assert Authz.confirm(%{session_ctx | authenticated: false}, :credential_entry, change()) ==
                {:error, :not_authenticated}
-
-      assert Authz.confirm(%{session_ctx | anonymous: true}, :credential_entry, change()) ==
-               {:error, :anonymous}
 
       assert Authz.confirm(ctx(auth_method: :session), :credential_entry, change()) ==
                {:error, {:surface_not_permitted, :session}}

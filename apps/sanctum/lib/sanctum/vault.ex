@@ -742,13 +742,26 @@ defmodule Sanctum.Vault do
   defp default_view(%{provider_hint: hint, vault_entry_id: id}) when is_binary(id),
     do: {hint, %{vault_entry_id: id}}
 
+  @doc """
+  Whether `name` keeps the vault's name rule: non-empty text of at most
+  `Prima.Confirmation.Preview.max_text/0` bytes, the resource every
+  confirmation about its entry previews. A run's, a launch's and a child
+  invoke's `connection` names an entry by it, and is held to it before it
+  is looked up.
+  """
+  @spec valid_name?(term()) :: boolean()
+  def valid_name?(name),
+    do:
+      is_binary(name) and name != "" and
+        Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text())
+
   # A name is the resource every confirmation about its entry previews
   # (`Prima.Confirmation.Preview`): create's confirmation holds it to the
   # preview's text rule before anything is stored, and a rename is held to
   # the same rule, so no entry carries a name its later rotation, rebind or
   # grant could not ask about.
   defp previewable_name(name) do
-    if Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text()),
+    if valid_name?(name),
       do: :ok,
       else: {:error, {:invalid_argument, @name_rule}}
   end

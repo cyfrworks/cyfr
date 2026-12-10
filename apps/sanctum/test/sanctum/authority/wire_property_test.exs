@@ -23,7 +23,6 @@ defmodule Sanctum.Authority.WirePropertyTest do
         Enum.scan(program, auth, fn {fun, target, need}, acc ->
           case Authority.Transition.step(acc, fun, Gen.invoke_at(acc, meta, target, need)) do
             {:child, child} -> child
-            {:child_zero, child} -> child
             _ -> acc
           end
         end)

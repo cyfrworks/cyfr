@@ -28,7 +28,6 @@ defmodule Sanctum.Gate.ReducesAuthorityRosterTest do
     invitation.revoke
     key.revoke
     pairing.remove
-    profile.revoke
     program.stop
     session.end
     session.lock

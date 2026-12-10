@@ -44,9 +44,9 @@ defmodule Sanctum.Authority.SelfInvocationPropertyTest do
       }
 
       case Transition.step(auth, :call, {:invoke, upgraded}) do
-        {:child_zero, zero_child} ->
-          assert zero_child.cursor == :unbound
-          assert zero_child.resources == :none
+        {:deny, :edge_only} ->
+          # No edge declares the other release: it starts nothing.
+          :ok
 
         {:deny, {:need, :required}} ->
           # A different activation uses ordinary need-dispatch rules.
@@ -70,7 +70,8 @@ defmodule Sanctum.Authority.SelfInvocationPropertyTest do
           {:invoke, %{reference: node, need: nil, activation_digest: nil, declared_needs: []}}
         )
 
-      assert {:child_zero, _} = outcome
+      # No inheritance, and no edge declares it: nothing starts.
+      assert {:deny, :edge_only} = outcome
     end
   end
 end
