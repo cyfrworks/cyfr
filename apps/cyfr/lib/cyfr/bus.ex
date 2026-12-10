@@ -544,7 +544,12 @@ defmodule Cyfr.Bus do
       match: {:prefix, "sanctum:shared_threads:"},
       template: "sanctum:shared_threads:<user_id>",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.VaultLive"],
+      consumers: [
+        "PrismWeb.AquaPanelLive",
+        "PrismWeb.SharedThreadLive",
+        "PrismWeb.ShellLive",
+        "PrismWeb.VaultLive"
+      ],
       reason:
         "the subject is the person: a shared thread is no athanor's, so its change is told " <>
           "to each of its people on their own topic"
