@@ -645,7 +645,6 @@
 0.1	apps/cyfr/test/prism/appearance_test.exs
 0.1	apps/cyfr/test/prism/arrangement_test.exs
 4.9	apps/cyfr/test/prism/canvas_validation_test.exs
-0.1	apps/cyfr/test/prism/consent_choices_test.exs
 0.0	apps/cyfr/test/prism/fallback_test.exs
 0.0	apps/cyfr/test/prism/frames_test.exs
 0.0	apps/cyfr/test/prism/mode_test.exs
@@ -674,7 +673,6 @@
 10.5	apps/cyfr/test/prism_web/live/canvas_live_test.exs
 7.2	apps/cyfr/test/prism_web/live/command_palette_test.exs
 16.0	apps/cyfr/test/prism_web/live/compendium_live_test.exs
-2.2	apps/cyfr/test/prism_web/live/consent_sheet_component_test.exs
 0.6	apps/cyfr/test/prism_web/live/desktop_archive_test.exs
 2.5	apps/cyfr/test/prism_web/live/enforcements_live_test.exs
 33.2	apps/cyfr/test/prism_web/live/entry_live_test.exs
