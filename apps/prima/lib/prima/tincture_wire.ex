@@ -733,14 +733,12 @@ defmodule Prima.TinctureWire do
   defp public(_fields, %{"public" => _other}), do: {:error, @public_refusal}
   defp public(fields, _body), do: {:ok, fields}
 
-  defp reagent_ref(ref) when is_binary(ref) do
-    case Prima.EntryRef.parse(ref) do
+  defp reagent_ref(ref) do
+    case is_binary(ref) and Prima.EntryRef.parse(ref) do
       {:ok, %{kind: "r"}} -> {:ok, ref}
       _other -> {:error, "ref must be a reagent's reference"}
     end
   end
-
-  defp reagent_ref(_ref), do: {:error, "ref must be a reagent's reference"}
 
   defp function(function) do
     if function_name?(function),
