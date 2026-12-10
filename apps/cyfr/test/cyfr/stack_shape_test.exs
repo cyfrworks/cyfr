@@ -280,7 +280,7 @@ defmodule Cyfr.StackShapeTest do
       "restart" => "unless-stopped",
       "ulimits" => @no_core_dump,
       "logging" => @hardening["logging"],
-      "deploy" => %{"resources" => %{"limits" => %{"memory" => "32M"}}}
+      "deploy" => %{"resources" => %{"limits" => %{"memory" => "256M"}}}
     }
   end
 

@@ -495,10 +495,14 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    # Its memory grows with the spaces it routes, and a guard ended for
+    # memory ends every routed session on the machine. Measured with a
+    # person's VM each: a peak of 18.0 MiB with none and 30.6 MiB with 25,
+    # about 0.5 MiB a VM, so 256 MiB holds (256 - 18) / 0.5, about 470.
     deploy:
       resources:
         limits:
-          memory: 32M
+          memory: 256M
 
   # The link service: cyfr-link, from the cyfr image, as its app user. It
   # reads its own settings alone, never the whole .env: the tunnel key
