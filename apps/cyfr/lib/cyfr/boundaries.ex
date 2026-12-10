@@ -465,8 +465,7 @@ defmodule Cyfr.Boundaries do
           "namespace a token mint names recorded by it (`record_namespace/2`), and the " <>
           "caller's standing read again by `Sanctum.Caller` (`revalidate_session/1`) " <>
           "before the answer's tokens are stored. " <>
-          "Removing an entry's last version revokes its profiles " <>
-          "(`Sanctum.Consent.revoke_source/2`) and disables its webhooks " <>
+          "Removing an entry's last version disables its webhooks " <>
           "(`Sanctum.Webhook.disable_for_entry/2`). " <>
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
           "credential its trial ran under (`consume_validation/3`, from " <>
@@ -2040,7 +2039,6 @@ defmodule Cyfr.Boundaries do
       head_stands: 4,
       profiles: 2,
       request_preview: 4,
-      revoke_source: 2,
       row_binding: 3,
       tincture_grant: 2,
       ungranted: 2,
@@ -2144,11 +2142,8 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Provisioning" => [
       athanor: 2,
       await_claim: 6,
-      bootstrap_consents: 2,
-      bootstrap_consents_for: 3,
       bounded_work: 3,
       filled_athanors: 1,
-      holding: 3,
       lost: 1,
       mark_filled: 2,
       mint_per_hour_range: 0,

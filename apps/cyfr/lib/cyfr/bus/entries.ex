@@ -8,8 +8,8 @@ defmodule Cyfr.Bus.Entries do
   registry, or the registry otherwise changed. The console's readers
   re-read the registry on any kind. `installed`, `removed` and `pushed`
   name the version (`ref`, `name`, `version`), its `ref` the versionless
-  reference whose letter is the entry's kind; `icon`, `update_available`
-  and `grant_current` are what the listing reads for a version, carried
+  reference whose letter is the entry's kind; `icon` and
+  `update_available` are what the listing reads for a version, carried
   only where a reader of the listing built the payload
   (`entries.changes`' refresh), and nil on the bridge's live events.
   `changed` asks a reader to read again: after a grant of an entry moved
@@ -23,7 +23,7 @@ defmodule Cyfr.Bus.Entries do
   alias Cyfr.Bus.Payload
 
   @kinds [:installed, :removed, :pushed, :changed]
-  @fields [:ref, :name, :icon, :version, :update_available, :grant_current]
+  @fields [:ref, :name, :icon, :version, :update_available]
 
   @enforce_keys [:athanor_id, :kind]
   defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
@@ -40,8 +40,7 @@ defmodule Cyfr.Bus.Entries do
           name: String.t() | nil,
           icon: String.t() | nil,
           version: String.t() | nil,
-          update_available: boolean() | nil,
-          grant_current: boolean() | nil
+          update_available: boolean() | nil
         }
 
   @doc "The closed union of what this payload says happened."
