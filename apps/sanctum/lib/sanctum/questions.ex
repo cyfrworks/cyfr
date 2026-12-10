@@ -461,6 +461,26 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
+  The own entries and shares a card of a `credential` or `secret` line
+  (`kind`) would offer the context's recipient for the declared need
+  `need` (`Prima.Manifest.Needs.from_manifest/1`'s), ranked as the module
+  doc ranks them, whatever any answer allows: `{:ok, entries}`, `[]` when
+  none fits. A context with no recipient is offered none. What a reader
+  says of whether a need can be met at all, before anything asks.
+  """
+  @spec offered_entries(Context.t(), map(), :credential | :secret) ::
+          {:ok, [map()]} | {:error, :unavailable}
+  def offered_entries(%Context{} = ctx, need, kind) when is_map(need) and kind in @with_entry do
+    with {:ok, recipient} <- asked(recipient(ctx)),
+         {:ok, sources} <- sources(ctx, recipient) do
+      {:ok, ranked(sources, need, kind, [])}
+    else
+      {:error, :none} -> {:ok, []}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
   The digest a standing answer for a line other than `ask` is given
   under: SHA-256 of the line's text, as lowercase hexadecimal.
   """
