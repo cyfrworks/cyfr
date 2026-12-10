@@ -342,7 +342,11 @@ export const AquaFloat = {
     this.onResize = () => this.draw()
     window.addEventListener("resize", this.onResize)
     this.watch = new MutationObserver((records) => {
-      for (const record of records) this.changed(record)
+      let put = false
+      for (const record of records) put = this.changed(record) || put
+      // The shelf and the button may have been drawn after the layer
+      // mounted: a line put stands the layer again, before it is painted.
+      if (put) this.draw()
     })
     this.watch.observe(this.el, {childList: true, subtree: true, characterData: true, attributes: true})
     this.draw()
@@ -362,13 +366,15 @@ export const AquaFloat = {
   },
 
   // A line put, or changed anywhere inside, stays FLOAT_MS more. A line
-  // taken away changes only the list around it, which is no line.
+  // taken away changes only the list around it, which is no line. Answers
+  // whether a line was put.
   changed(record) {
     const added = record.type === "childList" ? Array.from(record.addedNodes) : []
     for (const node of [record.target, ...added]) {
       const line = lineOf(node)
       if (line) this.keep(line)
     }
+    return added.some((node) => lineOf(node) === node)
   },
 
   keep(line) {
@@ -479,7 +485,8 @@ function place(el, box) {
   el.style.setProperty("--aqua-h", `${box.h}px`)
 }
 
-// The top of the shelf along the screen's foot, or nothing without one.
+// The top of the shelf along the screen's foot, or nothing while none is
+// drawn.
 function shelfTop() {
   const shelf = typeof document !== "undefined" && document.getElementById(SHELF)
   return shelf ? shelf.getBoundingClientRect().top : undefined

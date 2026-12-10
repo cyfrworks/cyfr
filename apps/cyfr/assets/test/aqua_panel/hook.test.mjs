@@ -730,4 +730,17 @@ describe("the closed panel's floating lines", () => {
     globalThis.document = {getElementById: (id) => (id === "canvas-shelf" ? shelf : null)}
     assert.deepEqual(floating({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 0, y: 148, w: 390, h: 600})
   })
+
+  test("a line put stands it again: a shelf drawn after it mounted is stood on", () => {
+    screen(390, 800)
+    let shelf = null
+    globalThis.document = {getElementById: (id) => (id === "canvas-shelf" ? shelf : null)}
+    const f = floating()
+    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "no shelf yet: on the screen's foot")
+    shelf = {getBoundingClientRect: () => ({top: 748, bottom: 800})}
+    f.change(line(), "characterData")
+    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "a line changed does not move it")
+    f.put(line())
+    assert.deepEqual(f.drawn(), {x: 0, y: 148, w: 390, h: 600})
+  })
 })

@@ -63,6 +63,12 @@
 #       thread's turn is left accepted: nothing runs it. Answers the
 #       thread's id, title, canvas and state.
 #
+#   say TOKEN TEXT
+#       A line TEXT of the person's on today's daily thread, written as a
+#       line the person says elsewhere lands (`Aqua.Tape.append/3`, which
+#       announces it on the thread's topic), opening no turn: what the
+#       closed panel floats. Answers the line's id.
+#
 #   write TOKEN CANVAS KIND DESKTOP_JSON
 #       A new version of the canvas CANVAS written with `canvas.write`,
 #       through `console`: its page the files KIND names (below), on the
@@ -670,6 +676,19 @@ fn args ->
           canvas: thread.canvas,
           state: thread.workspace_state
         })
+
+      ["say", token, text] ->
+        ctx = establish.(token)
+        {:ok, daily} = Arca.ThreadStorage.daily(Sanctum.Context.actor(ctx), Aqua.Day.today(ctx))
+
+        {:ok, row} =
+          Aqua.Tape.append(ctx, daily.id, %{
+            author: ctx.user_id,
+            sent_by: Aqua.Runner.Admission.person(),
+            content: text
+          })
+
+        answer.(%{ok: %{message_id: row.id}})
 
       ["write", token, canvas, kind, desktop] ->
         {template, files} = {"vanilla", canvas_files.(kind)}

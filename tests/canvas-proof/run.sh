@@ -362,9 +362,7 @@ answer_ask() {
       ANSWER="$(canvas_fixture questions_end "$TOKEN" "$(asked "$ask" runs)")"
       ;;
     say)
-      # A line the person says from elsewhere, which joins today's daily
-      # thread (`thread.send`), for the closed panel to float.
-      ANSWER="$(console thread/send "{\"message\":\"$(asked "$ask" text)\"}")"
+      ANSWER="$(canvas_fixture say "$TOKEN" "$(asked "$ask" text)")"
       ;;
     failed_fire)
       rebound="$(bind_feed fire-check 1 '{"symbol":"FIRE"}' '[]' 'Fire check')"

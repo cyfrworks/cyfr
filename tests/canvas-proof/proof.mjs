@@ -1330,11 +1330,12 @@ async function stepAppOverCanvas(page, name) {
 }
 
 // aqua_afloat: with Aqua's panel closed, a line the person says from
-// elsewhere (run.sh `say`, through `thread.send`) floats over the shown
+// elsewhere (fixture.exs `say`) floats over the shown
 // canvas as text in a layer that takes no press: the browser's hit test at
 // the line finds the canvas's frame, a press there reaches the canvas's
 // page, the panel stays closed, and the line is gone 8 seconds after it
-// came. The canvas is `measure`'s, whose page acts on no press.
+// came; in the hand the lines stand on the shelf, none over it. The
+// canvas is `measure`'s, whose page acts on no press.
 const FLOAT_MS = 8000;
 
 async function stepAquaAfloat(page, name, viewport) {
@@ -1359,7 +1360,11 @@ async function stepAquaAfloat(page, name, viewport) {
     const words = el && [...el.querySelectorAll("span")].find((s) => s.textContent.includes(text));
     if (!words) return null;
     const r = words.getBoundingClientRect();
-    return { inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+    const shelf = document.getElementById("canvas-shelf");
+    return {
+      inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
+      foot: Math.round(layer.getBoundingClientRect().bottom), shelf_top: shelf ? Math.round(shelf.getBoundingClientRect().top) : null,
+    };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the said line floating" });
 
   // Where a press at the line's words lands, as the browser decides it.
@@ -1388,12 +1393,13 @@ async function stepAquaAfloat(page, name, viewport) {
   }, said), { timeoutMs: FLOAT_MS + 10_000, stepMs: 100, what: "the line gone" }).then(() => Date.now(), () => null);
   const goneAfter = goneAt && goneAt - saidAt;
 
+  const onShelf = viewport.posture !== "hand" || (line.shelf_top !== null && line.foot <= line.shelf_top);
   note("aqua_afloat", name,
-    line.inert && !hit.in_layer && hit.frame === shown.id && reached &&
+    line.inert && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
       JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
       goneAfter !== null && goneAfter >= FLOAT_MS,
     {
-      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y } },
+      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, shelf_top: line.shelf_top, on_the_shelf: onShelf },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua: { before: aquaBefore, after: aquaAfter },
