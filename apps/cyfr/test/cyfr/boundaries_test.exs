@@ -1918,13 +1918,12 @@ defmodule Cyfr.BoundariesTest do
       end
     end
 
-    # The assistant reads two things of the consent plane: what a source
-    # declares, through consent's derivation, and which accounts an app's
-    # own profile binds, through its accounts read. The facade itself, the
-    # loader and the plane that writes a consent stay out of reach, and the
-    # row allows those two alone, so a later reach fails rather than rides.
-    test "the assistant reads consent's derivation and its accounts read, and nothing else of " <>
-           "the consent plane" do
+    # The assistant reads one thing of the consent plane: what a source
+    # declares, through consent's derivation. The facade itself, the
+    # accounts read, the loader and the plane that writes a consent stay out
+    # of reach, and the row allows that one alone, so a later reach fails
+    # rather than rides.
+    test "the assistant reads consent's derivation, and nothing else of the consent plane" do
       row =
         Enum.find(
           Boundaries.surfaces(),
@@ -1944,13 +1943,14 @@ defmodule Cyfr.BoundariesTest do
          ''')}
       ]
 
-      assert Boundaries.surface_violations(row, planted) ==
-               ["Sanctum.Consent", "Sanctum.Consent.Commit", "Sanctum.Consent.Loader"]
-
-      assert Enum.sort(row.allow) == [
+      assert Boundaries.surface_violations(row, planted) == [
+               "Sanctum.Consent",
                "Sanctum.Consent.Accounts",
-               "Sanctum.Consent.ShapeDerivation"
+               "Sanctum.Consent.Commit",
+               "Sanctum.Consent.Loader"
              ]
+
+      assert row.allow == ["Sanctum.Consent.ShapeDerivation"]
     end
 
     # The accounts read is read-only by construction: every module it calls,

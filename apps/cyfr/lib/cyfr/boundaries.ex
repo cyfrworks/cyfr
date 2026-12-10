@@ -383,8 +383,9 @@ defmodule Cyfr.Boundaries do
       allow: ~w(
         Sanctum Sanctum.Annotations Sanctum.Catalog Sanctum.Consent Sanctum.Context
         Sanctum.Decisions Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate
-        Sanctum.Provisioning Sanctum.Proxy Sanctum.Refusals Sanctum.RunningTasks
-        Sanctum.SharedThreads Sanctum.Tenancy Sanctum.VirtualTools
+        Sanctum.Provisioning Sanctum.Proxy Sanctum.Questions Sanctum.Refusals
+        Sanctum.RunningTasks Sanctum.SharedThreads Sanctum.Tenancy Sanctum.Vault
+        Sanctum.VirtualTools
       ),
       reason:
         "`Sanctum.Provisioning` is `Aqua.AgentConfig`'s in-process agent read " <>
@@ -399,6 +400,11 @@ defmodule Cyfr.Boundaries do
           "over the stamp the turn stores, handed to the turn's writes. " <>
           "`Sanctum.Consent` is the assistant's read of what a source declares, through " <>
           "consent's own derivation (`Aqua.ConsentStatus`); the row below narrows it. " <>
+          "`Sanctum.Questions` asks a manual turn's step and reads its decision " <>
+          "(`Aqua.Loop`), and reads the entries a person's standing answers allow a " <>
+          "launch (`Aqua.Hands`) and those a card would offer a brain's need " <>
+          "(`Aqua.Models`); `Sanctum.Vault` is the launch's read of the person's own " <>
+          "entries by name (`Aqua.Hands`), never a value. " <>
           "`Sanctum.Gate` is the gate a turn's tool calls pass. `Sanctum.Catalog` is the " <>
           "table's tool definitions, kinds and actions the assistant reads, and " <>
           "`Sanctum.Annotations` an action's declared kind and recovery. " <>
