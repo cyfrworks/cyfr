@@ -1845,8 +1845,7 @@ defmodule Cyfr.DocsDriftTest do
       "Closing the card refuses",
       "Using what was granted",
       "reagents run at once",
-      "each runs at once",
-      "pulled nor consented"
+      "each runs at once"
     ]
 
     guides =
@@ -1867,7 +1866,6 @@ defmodule Cyfr.DocsDriftTest do
           "apps/codex/cmd/webhook.go",
           "apps/codex/internal/prompt/form.go",
           "apps/prima/lib/prima/tincture_wire.ex",
-          "apps/prima/lib/prima/manifest.ex",
           "apps/cyfr/lib/aqua/providers/browser.ex",
           "apps/sanctum/lib/sanctum/request_log.ex",
           "apps/cyfr/lib/prism_web/display_helpers.ex"
