@@ -335,13 +335,14 @@ defmodule Sanctum.QuestionsTest do
     reagent.release_digest
   end
 
-  # An own API key entry for api.example.com, attach-only, holding `key`.
-  defp vault_entry!(ctx, name) do
+  # An own API key entry for api.example.com, attach-only, holding `key`,
+  # labelled for the provider `example.com` unless `provider` says another.
+  defp vault_entry!(ctx, name, provider \\ "example.com") do
     {:ok, entry} =
       Arca.VaultStorage.put(Context.actor(ctx), %{
         name: name,
         kind: "api_key",
-        provider_hint: "example.com",
+        provider_hint: provider,
         sealed_payload: "sealed-bytes",
         binding_digest: "sha256:d0",
         field_names: ~s(["key"]),
@@ -827,6 +828,26 @@ defmodule Sanctum.QuestionsTest do
       assert [%{vault_entry_id: kept}] = standing(person.ctx, "local", "mailer")
       assert kept == second.id
       assert {:answer, {:allowed, %{vault_entry_id: ^kept}}} = ask.(run.(), 1, nil)
+    end
+
+    test "a card offers the entries the attach admits: one labelled for another provider " <>
+           "is neither offered nor taken",
+         person do
+      release = ship_needing!(person.ctx)
+      fitting = vault_entry!(person.ctx, "fitting")
+      other = vault_entry!(person.ctx, "other", "elsewhere.com")
+      line = {:credential, {"key", "api.example.com"}}
+      run = run!(person, reference: @mailer, release: release)
+
+      assert {:pending, ref} = credential(person, run, 1, line, nil)
+
+      assert {:ok, [%{ref: ^ref, entries: [%{vault_entry_id: offered}]}]} =
+               Questions.pending(person.ctx, ref)
+
+      assert offered == fitting.id
+
+      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+               Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: other.id})
     end
 
     test "an unwatched run's uncovered ask is answered asked; its left question takes always " <>

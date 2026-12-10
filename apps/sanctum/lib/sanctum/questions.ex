@@ -82,10 +82,10 @@ defmodule Sanctum.Questions do
   several ask. An allowed entry counts while it is live: an own entry
   still active, a share still offered to the recipient
   (`Sanctum.Shares.offered_with_use/1`). The entries a card offers are
-  every fitting one, the allowed first, then ranked as the grant sheet
-  ranked them: the need's provider label, the fit, own before shared,
-  the name and the id; the athanor's default for the provider is marked
-  as a suggestion.
+  every one `Sanctum.VaultReader.fits?/2` admits for the need (its
+  provider, fields and scopes) whose destination serves it, the allowed
+  first, then the fit, own before shared, the name and the id; the
+  athanor's default for the provider is marked as a suggestion.
 
   A person removes one (`forget/2`); a reagent's go in the transaction
   that removes its last installed release (`Arca.EntryStorage`). A
@@ -1103,11 +1103,12 @@ defmodule Sanctum.Questions do
   # The entries a card offers for `need` (`Prima.Manifest.Needs.from_manifest/1`'s)
   # on a line of `kind`, each marked `allowed` when one of `allowed` names
   # it and `suggested` when it is the athanor's default for the need's
-  # provider: the allowed first, then the grant sheet's order, the need's
-  # own provider label first, an exact fit before a wildcard one, an own
-  # entry before a share, then name and id, so the order is total. A
-  # `secret` line, whose material the reagent reads itself, is met by a
-  # disclosed own entry alone.
+  # provider: the allowed first, then an exact fit before a wildcard one,
+  # an own entry before a share, then name and id, so the order is total.
+  # A candidate is one `Sanctum.VaultReader.fits?/2` admits, the fit the
+  # attach checks again at use, so a picked entry never asks its line
+  # again for not fitting. A `secret` line, whose material the reagent
+  # reads itself, is met by a disclosed own entry alone.
   defp ranked(sources, need, kind, allowed) do
     default = Map.get(sources.defaults, need.qualifier)
 
@@ -1147,12 +1148,10 @@ defmodule Sanctum.Questions do
         entry_id: entry.id,
         name: entry.name,
         provider: entry.provider_hint,
-        fit: fit(need, entry),
-        label_match: entry.provider_hint != "" and entry.provider_hint == need.qualifier
+        fit: fit(need, entry)
       }
 
-    if candidate.fit != nil and fields?(entry.field_names, need) and
-         scopes?(entry.kind, entry.oauth_scopes, need) and
+    if candidate.fit != nil and fits?(entry, need) and
          (not entry.attach_only or not reads_itself),
        do: [candidate],
        else: []
@@ -1169,15 +1168,13 @@ defmodule Sanctum.Questions do
         owner: share.owner,
         provider: share.provider_hint,
         fit: fit(need, share),
-        label_match: share.provider_hint != "" and share.provider_hint == need.qualifier,
         used_today: Map.get(share, :used_today),
         person_daily: Map.get(share, :person_daily)
       }
 
-    if candidate.fit != nil and fields?(share.field_names, need) and
-         scopes?(share.kind, [], need),
-       do: [candidate],
-       else: []
+    if candidate.fit != nil and fits?(share, need),
+      do: [candidate],
+      else: []
   end
 
   # How an entry of the need's kind serves it by where it may go
@@ -1193,25 +1190,20 @@ defmodule Sanctum.Questions do
 
   defp fit(_need, _entry), do: nil
 
-  # The entry holds every field the need reads, or the need reads one
-  # field and the entry holds one; an entry holding none meets no need
-  # that reads a field.
-  defp fields?(field_names, %{fields: fields}) do
-    names = Enum.uniq(field_names)
-
-    Enum.all?(fields, &(&1 in names)) or match?({[_], [_]}, {fields, names})
+  # The one fit a credential line's entry is held to, at the card and at
+  # the attach: the need's provider (its type's qualifier), its fields
+  # and, for OAuth, exactly its scopes.
+  defp fits?(entry_or_share, need) do
+    Sanctum.VaultReader.fits?(entry_or_share, %{
+      provider: need.qualifier,
+      fields: need.fields,
+      scopes: need.scopes
+    })
   end
 
-  # An OAuth entry holds exactly the need's scopes: its token is dispensed
-  # for every scope it holds, never fewer.
-  defp scopes?("oauth", scopes, need),
-    do: Enum.sort(Enum.uniq(scopes)) == Enum.sort(Enum.uniq(need.scopes))
-
-  defp scopes?(_kind, _scopes, _need), do: true
-
   defp rank(candidate) do
-    {not candidate.label_match, candidate.fit == "wildcard", source_rank(candidate.source),
-     candidate.name, candidate_id(candidate)}
+    {candidate.fit == "wildcard", source_rank(candidate.source), candidate.name,
+     candidate_id(candidate)}
   end
 
   defp source_rank("own"), do: 0
