@@ -1033,6 +1033,23 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
     defdelegate allocate(file, bytes), to: CountedDisk
   end
 
+  defmodule GatedDisk do
+    @moduledoc false
+    # The counted Disk, each reader held at the filesystem's identity until
+    # the test sets its gate (an atomics flag in the reader's dictionary),
+    # spinning so that readers on every scheduler leave it at once.
+    def device(_path) do
+      gate = Process.get(:gate)
+      send(Cyfr.StorageReserveTwoCyfrsTest.Gate, {:at_gate, self()})
+      held(gate)
+    end
+
+    defp held(gate), do: if(:atomics.get(gate, 1) == 1, do: {:ok, :gated}, else: held(gate))
+
+    defdelegate free_bytes(path), to: CountedDisk
+    defdelegate allocate(file, bytes), to: CountedDisk
+  end
+
   describe "the machine's readings" do
     # The readings over the counted Disk, in an interval the test moves.
     setup do
@@ -1122,6 +1139,78 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
 
       assert {poll_both(by_a, by_b), CountedDisk.reads() - reads, held?(dir)} ==
                {{:ok, :ok}, 1, true}
+    end
+
+    # B arrives while A's claim of the reserve directory's filesystem is
+    # being read, and that reading fails: B reads for itself, not A's failure.
+    test "a waiter whose claimant's reading fails reads for itself, and the file stays",
+         %{a: a, b: b, dir: dir} do
+      Disk.set_free(10 * @bytes)
+      claimant = shared!(a, "/fs/a", dir)
+      waiter = shared!(b, "/fs/b", dir)
+      assert held?(dir)
+
+      next!()
+      reads = CountedDisk.reads()
+      CountedDisk.fault(dir, [{:hang, 500}])
+      send(claimant, :poll)
+      reading!(reads + 1)
+      assert [{_key, :reading}] = :ets.tab2list(SharedDisk.table())
+
+      waited = Cyfr.StorageReserve.poll(waiter)
+      assert {:sys.get_state(claimant).latch, waited, held?(dir)} == {:depleted, :ok, true}
+    end
+
+    # Every monitor of a machine polls at the same boundary. In each of
+    # twenty intervals the readers are held at the filesystem's identity and
+    # let go together, so they reach the claim at once: one claims, and the
+    # others wait for its reading, whichever order they come in.
+    test "readers at once on one filesystem make one reading an interval, and every one answers it" do
+      Disk.set_free(10 * @bytes)
+      Process.register(self(), __MODULE__.Gate)
+
+      for interval <- 1..20 do
+        reads = CountedDisk.reads()
+        CountedDisk.fault("/fs/gated", [{:slow, 50}])
+        gate = :atomics.new(1, [])
+
+        readers =
+          for _reader <- 1..16 do
+            Task.async(fn ->
+              Process.put(:gate, gate)
+
+              Cyfr.StorageReserve.Readings.free_bytes("/fs/gated",
+                table: SharedDisk.table(),
+                disk: GatedDisk,
+                interval: fn -> interval end
+              )
+            end)
+          end
+
+        for _reader <- readers, do: assert_receive({:at_gate, _reader}, 5_000)
+        :atomics.put(gate, 1, 1)
+        answers = Enum.map(readers, &Task.await(&1, 5_000))
+
+        assert {interval, Enum.uniq(answers), CountedDisk.reads() - reads} ==
+                 {interval, [{:ok, 10 * @bytes}], 1}
+      end
+    end
+
+    # The table's owner ends while A's claimed reading is under way: A keeps
+    # nothing, and answers its own reading.
+    test "a claimant whose table ends before it keeps its reading answers that reading",
+         %{a: a} do
+      Disk.set_free(10 * @bytes)
+      claimant = shared!(a, "/fs/a")
+
+      next!()
+      reads = CountedDisk.reads()
+      CountedDisk.fault("/fs/a", [{:slow, 300}])
+      claimed = Task.async(fn -> Cyfr.StorageReserve.poll(claimant) end)
+      reading!(reads + 1)
+      stop_supervised!(Cyfr.StorageReserve.Readings)
+
+      assert Task.await(claimed, 5_000) == :ok
     end
 
     test "a reading that raises is its reader's alone: that monitor lives, the other reads for itself",
