@@ -255,6 +255,13 @@ defmodule PrismWeb.ShellDesktopTest do
   end
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
+
+  # The panel picks the thread a ref names (`{:show_thread, ref}`), which
+  # the shell then holds.
+  defp picked!(view, id) do
+    wait_until(fn -> render(view) && assigns(view).shown == id end, 5_000, "the pick of #{id}")
+  end
+
   defp frames(view), do: assigns(view).frames
   defp canvas(view, subject \\ "daily"), do: Frames.get(frames(view), {:canvas, subject})
   defp dropped(view), do: Frames.dropped(frames(view))
@@ -1289,26 +1296,34 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{id: ^main, state: :live} = canvas(view)
     end
 
-    test "settings of chat opens the chat overlay in place",
+    test "settings of chat opens the panel in place, on its list while no External thread is " <>
+           "picked",
          %{conn: conn} do
       view = shell!(conn)
       main = canvas(view).id
-      chat = find_live_child(view, "chat-overlay")
-      # The overlay has reported in once it rendered connected.
-      render(chat)
+      panel = find_live_child(view, "aqua-panel")
+      # The panel has reported in once it rendered connected.
+      render(panel)
       _ = render(view)
-      refute has_element?(chat, "#chat-sheet")
+      refute find_live_child(view, "chat-overlay")
+      refute has_element?(panel, "#aqua-panel-sheet")
 
       verb!(view, main, :settings, %{"page" => "chat"})
       _ = render(view)
 
-      assert has_element?(chat, "#chat-sheet")
-      assert has_element?(chat, ~s(#chat-button[aria-expanded="true"]))
+      wait_until(
+        fn -> has_element?(panel, "#aqua-panel-sheet") end,
+        5_000,
+        "the panel open"
+      )
+
+      assert_push_event(panel, "aqua:list", %{})
       refute_push_event(view, "navigate", _)
       assert %{id: ^main, state: :live} = canvas(view)
     end
 
-    test "settings of aqua with a ref opens Aqua's panel at that thread of the person's own, and at today's otherwise",
+    test "settings of aqua or chat with a ref picks that thread: the panel opens on the tab asked, " <>
+           "an own thread and a shared one alike",
          %{conn: conn, ctx: ctx, user: user} do
       {:ok, plans} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
 
@@ -1325,19 +1340,60 @@ defmodule PrismWeb.ShellDesktopTest do
       render(panel)
       _ = render(view)
 
+      # A daily thread of the person's is picked as the daily thread's
+      # canvas, the panel on that day.
       verb!(view, main, :settings, %{"page" => "aqua", "ref" => plans.id})
-      _ = render(view)
-      assert has_element?(panel, "#aqua-panel-sheet")
+      picked!(view, "daily")
       assert %{id: id} = :sys.get_state(panel.pid).socket.assigns.thread
       assert id == plans.id
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
 
-      # A shared thread is not one of the person's own with Aqua: the
-      # panel turns to today's.
+      # A shared thread is picked on its Aqua tab where the panel once fell
+      # back to today's.
       verb!(view, main, :settings, %{"page" => "aqua", "ref" => theirs.id})
+      picked!(view, theirs.id)
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
+
+      verb!(view, main, :settings, %{"page" => "chat", "ref" => theirs.id})
       _ = render(view)
-      {:ok, today} = Aqua.Day.current(%{ctx | user_id: user.user_id})
-      assert %{id: today_id} = :sys.get_state(panel.pid).socket.assigns.thread
-      assert today_id == today.id
+
+      wait_until(
+        fn -> has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"])) end,
+        5_000,
+        "the panel's chat tab"
+      )
+
+      assert assigns(view).shown == theirs.id
+    end
+
+    test "settings sends the panel the tab and the thread it names, and the threads key its list",
+         %{conn: conn, user: user} do
+      {:ok, team} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Team")
+
+      view = shell!(conn)
+      main = canvas(view).id
+      render(find_live_child(view, "aqua-panel"))
+      # This test's process stands in for the panel.
+      send(view.pid, {:aqua_panel, self()})
+      _ = render(view)
+
+      for {page, ref, tab} <- [
+            {"aqua", nil, :aqua},
+            {"chat", nil, :chat},
+            {"aqua", team.id, :aqua},
+            {"chat", team.id, :chat},
+            {"threads", team.id, :list}
+          ] do
+        verb!(
+          view,
+          main,
+          :settings,
+          if(ref, do: %{"page" => page, "ref" => ref}, else: %{"page" => page})
+        )
+
+        assert_receive {:open, ^tab, ^ref}
+      end
     end
 
     test "settings of aqua at a workspace thread shows its canvas, the address names it, and the panel opens on it; a card's id names no thread",
@@ -1548,7 +1604,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert locale.() == "de-DE"
     end
 
-    test "settings of chat with a ref opens the chat at that shared thread, read under the person's seat",
+    test "settings of chat with a ref opens the panel's chat tab at that shared thread, read under the person's seat",
          %{conn: conn, user: user} do
       {:ok, plans} =
         Sanctum.SharedThreads.create(
@@ -1568,19 +1624,26 @@ defmodule PrismWeb.ShellDesktopTest do
 
       view = shell!(conn)
       main = canvas(view).id
-      chat = find_live_child(view, "chat-overlay")
-      render(chat)
+      panel = find_live_child(view, "aqua-panel")
+      render(panel)
       _ = render(view)
 
       verb!(view, main, :settings, %{"page" => "chat", "ref" => plans.id})
-      _ = render(view)
-      assert has_element?(chat, "#chat-sheet")
-      assert find_live_child(chat, "chat-thread-" <> plans.id)
+      picked!(view, plans.id)
 
+      wait_until(
+        fn -> has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"])) end,
+        5_000,
+        "the panel's chat tab"
+      )
+
+      # One the person holds no seat in is no pick of theirs: the screen
+      # stays on the thread picked, and nothing of it is drawn.
       verb!(view, main, :settings, %{"page" => "chat", "ref" => theirs.id})
-      assert render(chat) =~ "That thread cannot be opened"
-      refute find_live_child(chat, "chat-thread-" <> theirs.id)
-      refute render(chat) =~ "Not yours"
+      _ = render(panel)
+      _ = render(view)
+      assert assigns(view).shown == plans.id
+      refute render(panel) =~ "Not yours"
     end
 
     test "open carries a subject of a kind the app declares to its handshake, and refuses any other, saying why only to a frame told the tincture",

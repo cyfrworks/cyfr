@@ -3,148 +3,151 @@
 
 defmodule PrismWeb.AquaPanelLive do
   @moduledoc """
-  The person's own Aqua, over the desktop and every page drawn over it: a
-  button at the shelf's right end and, opened, a panel onto a thread of
-  their own athanor, open as `PrismWeb.ThreadPaneLive`.
+  The person's list of threads and the one panel that talks to the thread
+  picked, over the desktop and every page drawn over it.
 
-  The panel speaks to the thread on screen. The shell
-  (`PrismWeb.ShellLive`) tells it each thread the screen comes to show,
-  `{:shown, subject}`: on the daily thread's canvas the panel shows
-  today's daily thread, and on a workspace thread's canvas that thread, so
-  a send from it lands there. A thread the panel shows already that
-  belongs to the thread shown stays: an earlier day on the daily thread's
-  canvas, a crew member's thread in its room's. Opened, the panel shows
-  the thread on screen. A press that reaches a thread here asks the shell
-  to show that thread's canvas, `{:show_thread, subject}`, on this screen
-  alone, and the panel turns to it: a workspace thread of the list or of
-  All threads, a card's Open in the pane, Today, and a crew member's
-  thread, whose room's canvas is shown.
-  A thread Aqua's turn shows (`ui.thread.show`), which the pane hands on,
-  is asked of the shell as it is named, `daily`, `previous` or a workspace
-  thread's id, and the panel follows the screen. A page the pane hands on
-  to open (`{:open_page, href}`, the Schedules form Aqua filled) is asked
-  of the shell, which opens it over the canvas as it opens any page.
+  The list (`#aqua-panel-list`) is drawn whether or not the panel is open,
+  under three headings. Daily is one row, today's daily thread, with its
+  new posts and Needs you. Workspaces holds every workspace thread of the
+  person's not archived, the latest activity first, whatever their state
+  and whatever they have read, from their list of threads read whole
+  (`Aqua.threads/2` with `kind: :workspace` and `archived: false`, which
+  no window cuts): each by its title, its state
+  (`PrismWeb.DisplayHelpers.work_state/1`) and how many posts are new.
+  External holds the threads they share with people
+  (`Sanctum.SharedThreads.listed/2`): each pair by the other person's
+  name, marked DM, then the rest by title, each with its unread count; the
+  people they share a thread with, a click on whom finds or makes the pair
+  of the two of them (`shared_thread.pair`) and picks it; and "New thread
+  with people", which makes a thread with a title (`shared_thread.create`)
+  and adds the people named (`shared_thread.add`), off the view's process,
+  saying who could not be added. The list marks the thread the screen
+  shows, and on the daily thread's canvas the day the pane shows.
+
+  A search box narrows the whole list to the threads whose label holds
+  what is typed (`Aqua.threads/2`'s `title:`, matched over every thread of
+  theirs, a pair by the other person's name): earlier days, archived
+  threads and shared ones among them, each marked. The control at the
+  list's foot shows every thread unfiltered. A workspace thread's row there
+  shows its tags: a press on one narrows the list to the threads that carry
+  it (`tag:`), the tag shown beside the title typed with its way out, and
+  the row's edit writes its whole list through the person's own action
+  (`thread.tags`), saying a refusal under the box; an edit that takes the
+  tag the list is narrowed to off the last thread carrying it widens the
+  list again. A slow search holds the panel's own events until it answers;
+  the pane and the chat take their own.
+
+  The list is kept current whether the panel is open or not: the workspace
+  threads are read again when the person's list announces a workspace
+  thread or a removal (`Cyfr.Bus.ThreadListed`), Needs you as the daily
+  thread's cards move (`Cyfr.Bus.cards/2`'s `daily`), and the External rows
+  on every change of the person's shared threads
+  (`Cyfr.Bus.SharedThreadChanged`, their own read mark's moves included),
+  never polled.
+
+  Every row is a pick. The shell (`PrismWeb.ShellLive`) owns what the
+  screen shows and tells the panel each subject it shows,
+  `{:shown, subject}`: `daily`, a workspace thread's id or a shared
+  thread's. A pick of a thread of the person's athanor turns the panel at
+  once and asks the shell to show the canvas it lives in,
+  `{:show_thread, subject}`: a workspace thread's own, the daily thread's
+  for a daily thread, its room's for a crew member's thread. A pick of an
+  External thread reads it under the person's own seat
+  (`shared_thread.get`) and asks the shell to show it; the panel turns to
+  it when the shell answers. A thread the panel shows already that belongs
+  to the thread shown stays: an earlier day on the daily thread's canvas, a
+  crew member's thread in its room's. A thread Aqua's turn shows
+  (`ui.thread.show`), which the pane hands on, is asked of the shell as it
+  is named, and the panel follows the screen. A page the pane hands on to
+  open (`{:open_page, href}`) is asked of the shell, which opens it over the
+  canvas as it opens any page.
+
+  On a thread of the person's athanor the panel is the thread, open as
+  `PrismWeb.ThreadPaneLive`. On an External thread it has two tabs: the
+  chat, `PrismWeb.SharedThreadLive` under the person's own seat, which
+  holds every sharing act as a plain click in CYFR's code; and Aqua, the
+  pane on today's daily thread. A pick shows the chat. A tab pressed turns
+  the whole panel, its colour (`data-to`) and its box; the other view stays
+  mounted, hidden, keeping its draft. The one button (`#aqua-panel-button`)
+  opens and closes the panel and names whom the box sends to now, with the
+  sum of today's new posts and the External threads holding unread lines.
+
+  The pane is told the External thread picked and the threads it can paste
+  into, `{:room, room, paste_to}`, at mount in its session and whenever
+  either changes: `room` is `%{"shared_thread_id", "title"}` or nil, and
+  `paste_to` every External thread of the person's in that shape, the last
+  picked first. It is told whether it is in sight, `{:in_sight, boolean}`:
+  not while the chat tab, the Steps tab, the hand's list or a closed panel
+  hides it. The chat's read mark (`Sanctum.SharedThreads.mark_read/3`)
+  moves to its newest line when the chat comes into sight and as lines
+  land while it shows. A seat's end or a thread's close drops the thread
+  from the rows, from the pane's choices and its room, and says why.
 
   Today's daily thread is made through the tool a headless client asks
   (`thread.today`). Only the person opening the panel on it makes it,
   here: the button, Ctrl+J, a panel a reload finds open, the desktop
   opening it on no thread, the daily thread's canvas shown while it is
-  open, and its Today control; loading the desktop makes nothing.
-  Earlier days are one step back by date: the
-  header names the day shown by its date
-  (`PrismWeb.DisplayHelpers.day_name/1`), its back control goes to the nearest
-  earlier day that has a thread (`Arca.ThreadStorage.adjacent_day/3`),
-  and its forward control and Today return.
+  open, an External thread's Aqua tab, and Today; loading the desktop makes
+  nothing. Earlier days are one step back by date: the header names the
+  day shown by its date (`PrismWeb.DisplayHelpers.day_name/1`), its back
+  control goes to the nearest earlier day that has a thread
+  (`Arca.ThreadStorage.adjacent_day/3`), and its forward control and Today
+  return. Today's count is read without making the thread, today's date in
+  the person's zone (`Aqua.today/1`, `Arca.ThreadStorage.day/2`), and kept
+  current from their list's announcements; the pane moves the read mark
+  while it shows a thread. The panel follows the person's day: at each
+  announcement of a daily thread it reads again the date now in their
+  stored zone, so today moves forwards past midnight and backwards after a
+  change of zone. Following it makes no thread. While the athanor's
+  seeding has not finished the panel says so and offers to try it again
+  (`athanor.provision`).
 
-  The button carries how many of today's posts the person has not seen
-  (`Arca.ThreadStorage.unread/2`), none while today has no thread. It is
-  read without making the thread, today's date in the person's zone
-  (`Aqua.today/1`, `Arca.ThreadStorage.day/2`), and kept current from
-  their list's announcements (`Cyfr.Bus.ThreadListed`, on their
-  `Cyfr.Bus.threads/2` topic); the pane moves the read mark while it shows
-  a thread. The panel follows the person's day: at each announcement of a
-  daily thread it reads again the date now in their stored zone, so today
-  moves forwards past midnight and backwards after a change of zone, and
-  the thread of that date, made since by a send or a fire, is today's.
-  Following it makes no thread.
+  On a workspace thread the panel has two tabs, the thread's posts and its
+  steps (`Aqua.steps/3`, worded by Aqua), read when the steps tab opens and
+  again as the thread's events arrive while it is open.
 
-  Opened beside a shared thread (the chat overlay, `PrismWeb.ChatOverlayLive`,
-  tells it what it has open through `PrismWeb.RoomFeed`), a send from here
-  carries a bounded excerpt of what was said there as context for the
-  turn when the person ticks the pane's box for it — read under the
-  person's own seat, into the daily thread only, kept by no row of CYFR's
-  and by a program brain's session as `Aqua.RoomExcerpt` says — and an
-  answer can be pasted onto the shared thread, attributed to the person.
-  The pane does both and names the shared thread. A crew member's thread
-  is reached from its room. While the athanor's seeding has not finished
-  the panel says so and offers to try it again (`athanor.provision`).
-
-  The panel lists every workspace thread of the person's not archived, the
-  latest activity first, whatever their state and whatever they have
-  read, from their list of threads read whole (`Aqua.threads/2` with
-  `kind: :workspace` and `archived: false`, which no window cuts): each by
-  its title, its state (`PrismWeb.DisplayHelpers.work_state/1`) and how
-  many posts are new. One stays until it is archived. Its All threads
-  control opens the whole list inside the panel: the daily, workspace and
-  shared threads, an archived one marked, with a box that narrows it to
-  the threads whose title holds what is typed (`Aqua.threads/2`'s
-  `title:`, matched over every thread of theirs). A workspace thread's row
-  there shows its tags: a press on one narrows the list to the threads
-  that carry it (`tag:`), the tag shown beside the title typed with its
-  way out, and the row's edit writes its whole list through the person's
-  own action (`thread.tags`), saying a refusal under the box; an edit that
-  takes the tag the list is narrowed to off the last thread carrying it
-  widens the list again. A tag
-  carried only by threads behind the list's window is offered by no row
-  until the title typed brings one forward. A thread of the athanor
-  chosen there is reached as any thread here is; a shared one opens in
-  Chat, which the desktop opens at it. Both lists are read when they open
-  and again, while the panel is open, when the person's list announces a
-  workspace thread or a removal (a crew member's thread under one
-  announces it too).
-
-  On a workspace thread the panel has two tabs, the thread's posts and
-  its steps (`Aqua.steps/3`, worded by Aqua), read when the steps tab
-  opens and again as the thread's events arrive while it is open.
-
-  The desktop opens it for a canvas's `settings` of `aqua`, on the thread
-  on screen, or at what a `ref` names: any thread of the person's
-  athanor, an earlier day's or a crew member's included, reached as a
-  press reaches it, any other id on the thread on screen; and for its page
-  key `threads` without a `ref`, on All threads.
-
-  While a card of the daily thread waits on the person, the open panel
-  says Needs you: beside the day's name while a daily thread is shown,
-  and on Today while another thread is. Either, pressed, shows the daily
-  thread's canvas, where the card waits, as a press on a thread does. It
-  is read from the daily thread's cards (`Aqua.cards_counts/2`, every
-  day's through the daily thread held, today's or the one shown) when the
-  panel opens, and again as the daily thread's cards move
-  (`Cyfr.Bus.cards/2`'s `daily`); a closed panel reads none.
+  The shell opens it, `{:open, tab, ref}`, for a canvas's settings: `ref`
+  a pick, or nil for the thread on screen; `tab` `:list`, which pushes
+  `aqua:list` (the hook shows the hand's list, or focuses the search on
+  the desk), `:aqua`, an External thread's Aqua tab, or `:chat`, its chat
+  tab, the list when no External thread is picked. A `ref` naming none of
+  the person's threads opens on the pick.
 
   A page may ask it about something it shows (`Cyfr.Bus.AquaAsk`, on the
   page's own topic the session names, `aqua_ask`): a closed panel opens on
-  the thread on screen, and its pane takes Prism's sentence after the
-  draft the person has, attaching and sending nothing.
+  the thread on screen, an External thread on its Aqua tab, and its pane
+  takes Prism's sentence after the draft the person has, attaching and
+  sending nothing.
 
   Floating, the panel is an overlay that takes no room from the page;
   docked, on the desk with room for the page's narrowest width beside it,
   the desktop, the page over it and what opens over them end before it
   (`assets/js/aqua_panel/`), and with less room it floats. Its order among
-  the desktop's layers is `PrismWeb.CanvasLive`'s: above the frames, the
-  shelf and a Dashboard page's overlay, its button at the shelf's right end
-  (66) and the panel at 70 with the thread's menu inside it, under the top
-  bar's menus (71), the drawer (72), the command palette (80) and the
-  system layer's prompts, which the browser draws in its top layer above
-  every z-index. The thread's menu
-  closes when the palette opens and goes with the panel when it closes.
-  On the desk it moves and resizes
-  (`AquaPanel`, `assets/js/aqua_panel/`, which reports each settled
-  gesture as `place`) and docks to the right edge as a full-height
-  sidebar (`dock`); in the hand it is a sheet from the bottom. Ctrl+J
-  (`toggle`, from the `AquaPanelKeys` hook) opens and closes it, Escape
-  from inside closes it, and a click elsewhere leaves it open.
+  the desktop's layers is `PrismWeb.CanvasLive`'s. On the desk it moves and
+  resizes (`AquaPanel`, which reports each settled gesture as `place`) and
+  docks to the right edge as a full-height sidebar (`dock`); in the hand
+  it is a sheet that shows the list or the pick (`data-showing`), with a
+  way back (`back`). Ctrl+J (`toggle`, from the `AquaPanelKeys` hook)
+  opens and closes it, Escape from inside closes it, and a click
+  elsewhere leaves it open.
 
-  Nested in the desktop (`PrismWeb.ShellLive`), which stays while the
-  person moves between the pages drawn over it, so the panel stays open
-  across them; it remounts with the document. Whether it is open, where
-  it stands, its size and whether it is docked are kept per browser
-  session (`Arca.Cache`, under a hash of the session token), so the panel
-  a person left open is the panel they find after a reload, on today's
-  thread. Nothing here reads the page's focus: the panel establishes the
-  session itself and narrows to the person's own athanor. A person with no
-  athanor of their own has no panel.
+  Nested in the desktop, which stays while the person moves between the
+  pages drawn over it, so the panel stays open across them; it remounts
+  with the document. Whether it is open, where it stands, its size and
+  whether it is docked are kept per browser session (`Arca.Cache`, under a
+  hash of the session token), so the panel a person left open is the panel
+  they find after a reload, on today's thread. The panel establishes the
+  session itself and narrows to the person's own athanor
+  (`CyfrWeb.ContextGuard.refocus/2`). A person with no athanor of their
+  own has no panel. The dead render is the button alone; the athanor, the
+  list and the kept state are read on the connected mount, once.
 
-  The dead render is the button alone; the athanor, today's count and the
-  kept state are read on the connected mount, once.
-  `CyfrWeb.ContextGuard` establishes the session and keeps the panel's
-  context current; the panel's move to the person's own athanor goes back
-  through it (`refocus/2`).
-
-  A grant the pane's turn needs is asked in the panel's own system layer
-  (`PrismWeb.SystemLayer`, DOM id `system-layer-panel`), under the
-  panel's context, the person's own athanor. That layer opens no stream (`listen: false`): the page's own layer shows the
-  person's confirmations, and none is drawn twice.
+  The asks of both views, the pane's grants and yes-or-no and the chat's
+  Remove, Archive and Leave, are placed on the panel's own system layer
+  (`PrismWeb.SystemLayer`, DOM id `system-layer-panel`), under the panel's
+  context, each answer reaching the view that asked. That layer opens no
+  stream (`listen: false`): the page's own layer shows the person's
+  confirmations, and none is drawn twice.
   """
 
   use PrismWeb, :live_view
@@ -169,7 +172,6 @@ defmodule PrismWeb.AquaPanelLive do
   @impl true
   def mount(_params, session, socket) do
     token = CyfrWeb.SessionCookie.token(session, socket.assigns.context.instance)
-    room_feed = session["room_feed"]
     aqua_ask = session["aqua_ask"]
 
     socket =
@@ -188,8 +190,6 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:works, [])
       |> assign(:all, nil)
       |> assign(:pane, nil)
-      |> assign(:room, session["room"])
-      |> assign(:room_feed, room_feed)
       |> assign(:ui_mode, session["ui_mode"])
       |> assign(:asked, nil)
       |> assign(:daily_waits, false)
@@ -198,13 +198,44 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:steps, nil)
       |> assign(:followed, nil)
       |> assign(:notice, nil)
+      # The External rows, nil until a reading of them succeeds, and the
+      # people the person shares a thread with.
+      |> assign(:externals, nil)
+      |> assign(:people, [])
+      # The External thread picked, `%{id, kind, label}`; the tab it shows,
+      # "chat" or "aqua"; a pick waiting on the shell, `{id, tab}`; and the
+      # one picked last, first among the pane's choices to paste into.
+      |> assign(:external, nil)
+      |> assign(:to, "aqua")
+      |> assign(:pending, nil)
+      |> assign(:last_external, nil)
+      # What the hand's sheet shows, the list or the pick.
+      |> assign(:showing, "thread")
+      |> assign(:with_people?, false)
+      # A thread with people being made, until its answer comes.
+      |> assign(:creating?, false)
+      |> assign(:error, nil)
+      # The names a new thread could not add, each with why, until each is
+      # added there, another External thread is picked or it is dismissed.
+      |> assign(:unadded, [])
+      # What the pane was last told, `{room, paste_to}` and in sight.
+      |> assign(:told_room, nil)
+      |> assign(:told_sight, nil)
+      # The asks each chat placed on the layer, by the chat's process.
+      |> assign(:chat_asks, %{})
 
     if connected?(socket) do
-      if is_binary(room_feed), do: PrismWeb.RoomFeed.subscribe(room_feed)
       if is_binary(aqua_ask), do: Cyfr.Bus.subscribe_page(aqua_ask)
-      # The desktop opens the panel for a canvas's `settings` of `aqua`.
+      # The desktop opens the panel for a canvas's settings.
       if pid = socket.parent_pid, do: send(pid, {:aqua_panel, self()})
-      {:ok, socket |> own(token) |> restore(), layout: false}
+
+      socket =
+        socket
+        |> own(token)
+        |> restore()
+        |> attach_hook(:tell_pane, :after_render, &tell_pane/1)
+
+      {:ok, socket, layout: false}
     else
       {:ok, socket, layout: false}
     end
@@ -219,12 +250,14 @@ defmodule PrismWeb.AquaPanelLive do
          {:ok, focused} <- Sanctum.Context.focus(ctx, athanor),
          {:ok, refocused} <- CyfrWeb.ContextGuard.refocus(socket, focused) do
       # The athanor's own notifications: its seeding ending, or a rename,
-      # read again so the line saying it is still being set up goes. And
-      # the person's list of threads, which keeps the button's count.
+      # read again so the line saying it is still being set up goes. The
+      # person's list of threads, which keeps the counts and the rows; the
+      # daily thread's cards; and the person's shared threads.
       actor = Sanctum.Context.actor(focused)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, focused.user_id))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
+      Cyfr.Bus.subscribe_global(focused.instance, Cyfr.Bus.shared_threads(focused.user_id))
 
       refocused
       |> assign(:phase, :ready)
@@ -240,9 +273,11 @@ defmodule PrismWeb.AquaPanelLive do
   # docked
   # ============================================================================
 
-  # Closed, the panel reads today's count alone; a panel the session left
-  # open is opened again.
+  # The list is read whether the panel is open or not; a panel the session
+  # left open is opened again, and a closed one reads today's count.
   defp restore(%{assigns: %{phase: :ready, kept: key}} = socket) do
+    socket = read_external(socket)
+
     case Arca.Cache.get(key) do
       {:ok, %{open: open} = kept} ->
         socket =
@@ -250,14 +285,16 @@ defmodule PrismWeb.AquaPanelLive do
           |> assign(:place, kept[:place])
           |> assign(:docked, kept[:docked] == true)
 
-        if open, do: open_on(socket, nil), else: count_today(socket)
+        if open, do: open_on(socket, nil), else: read_closed(socket)
 
       _ ->
-        count_today(socket)
+        read_closed(socket)
     end
   end
 
   defp restore(socket), do: socket
+
+  defp read_closed(socket), do: socket |> count_today() |> read_works() |> read_waits()
 
   defp remember(%{assigns: %{kept: key} = assigns} = socket) do
     kept = %{open: assigns.open, place: assigns.place, docked: assigns.docked}
@@ -327,10 +364,8 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The panel opens on what `ref` names in the person's athanor, reading
   # today's as it stands: a thread, reached as a press reaches it; with no
-  # `ref`, or one naming no thread of theirs, on the thread on screen. The
-  # workspace threads and whether a daily card waits are read when it
-  # opens, and the workspace threads again whenever it turns: closed, the
-  # panel costs the page nothing.
+  # `ref`, or one naming no thread of theirs, on the thread on screen.
+  # Whether a daily card waits is read when it opens.
   defp open_on(socket, ref) do
     socket = assign(socket, :open, true)
 
@@ -344,9 +379,8 @@ defmodule PrismWeb.AquaPanelLive do
   # Whether a card of the daily thread waits on the person, read through
   # a daily thread, since any one reads every day's cards: the one the
   # panel holds, today's or the one shown, or else the newest before
-  # today; with none, or unread, what was held stands. A closed panel
-  # reads nothing.
-  defp read_waits(%{assigns: %{open: true} = assigns} = socket) do
+  # today; with none, or unread, what was held stands.
+  defp read_waits(%{assigns: assigns} = socket) do
     daily =
       assigns.today || if(daily?(assigns.thread), do: assigns.thread) ||
         earlier_daily(socket)
@@ -356,8 +390,6 @@ defmodule PrismWeb.AquaPanelLive do
       _unread -> socket
     end
   end
-
-  defp read_waits(socket), do: socket
 
   defp earlier_daily(socket) do
     case Threads.adjacent_day(actor(socket), Aqua.today(socket.assigns.context), :before) do
@@ -372,8 +404,8 @@ defmodule PrismWeb.AquaPanelLive do
   # room's for a crew member's thread.
   defp reach(socket, thread) do
     case lives_in(socket, thread) do
-      nil -> show(socket, thread)
-      subject -> socket |> ask_screen(subject) |> show(thread)
+      nil -> turn_own(socket, thread)
+      subject -> socket |> ask_screen(subject) |> turn_own(thread)
     end
   end
 
@@ -396,21 +428,38 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp lives_in(_socket, _thread), do: nil
 
-  # The thread on screen: today's for the daily thread, made if none; a
-  # workspace thread's own, or today's when it is no longer found.
-  defp show_screen(%{assigns: %{screen: "daily"}} = socket), do: show_today(socket)
+  # The thread on screen: today's for the daily thread, made if none; an
+  # External thread's two tabs; a workspace thread's own, or today's when it
+  # is no longer found.
+  defp show_screen(%{assigns: %{screen: "daily"}} = socket), do: own_today(socket)
 
   defp show_screen(%{assigns: %{screen: id}} = socket) do
-    case own_thread(socket, id) do
-      %{} = thread -> show(socket, thread)
-      nil -> show_today(socket)
+    cond do
+      shared?(id) ->
+        turn_external(socket, id)
+
+      thread = own_thread(socket, id) ->
+        turn_own(socket, thread)
+
+      true ->
+        own_today(socket)
     end
+  end
+
+  defp own_today(socket) do
+    socket = make_today(socket)
+    turn_own(socket, socket.assigns.today)
   end
 
   defp show_today(socket) do
     socket = make_today(socket)
     show(socket, socket.assigns.today)
   end
+
+  # A thread of the person's athanor picked: the panel leaves any External
+  # thread and shows it.
+  defp turn_own(socket, thread),
+    do: socket |> drop_external() |> assign(:showing, "thread") |> show(thread)
 
   defp show(socket, thread) do
     socket
@@ -492,22 +541,28 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # All threads, open: the whole list, narrowed to the title typed and the
+  # The search, open: the whole list, narrowed to the title typed and the
   # tag pressed, read again under the panel's context.
   defp read_all(%{assigns: %{all: %{}}} = socket), do: change_all(socket, %{})
   defp read_all(socket), do: socket
 
-  defp read_works_if_open(%{assigns: %{open: true}} = socket),
-    do: socket |> read_works() |> read_all()
+  defp read_list(socket), do: socket |> read_works() |> read_all()
 
-  defp read_works_if_open(socket), do: socket
-
-  # The list's state: the title typed, the tag pressed, the threads read,
-  # and the one thread whose tags are being edited with its refusal.
-  defp show_all(socket),
+  # The search's state: the title typed, the tag pressed, the threads read,
+  # the one thread whose tags are being edited with its refusal, and
+  # whether the foot's control opened it (`every`), which an empty box
+  # keeps open.
+  defp show_all(socket, every),
     do:
       read_all(
-        assign(socket, :all, %{title: nil, tag: nil, threads: [], editing: nil, refused: nil})
+        assign(socket, :all, %{
+          title: nil,
+          tag: nil,
+          threads: [],
+          editing: nil,
+          refused: nil,
+          every: every
+        })
       )
 
   # The list changed by `changes` and read under the panel's context: the
@@ -578,6 +633,290 @@ defmodule PrismWeb.AquaPanelLive do
   defp switch_pane(socket, _thread), do: socket
 
   # ============================================================================
+  # External threads
+  # ============================================================================
+
+  # A shared thread's id: what the shell shows for one.
+  defp shared?(id), do: is_binary(id) and String.starts_with?(id, "sth_")
+
+  # The active shared threads the person sits in, pairs first by the other
+  # person's name, then the rest by title, each with how many lines were
+  # posted after the person's read mark; and the people they share a
+  # thread with. A list that cannot be read is said and the rows stay as
+  # they were; a reading that succeeds leaves what was said standing until
+  # the person dismisses it.
+  defp read_external(socket) do
+    ctx = socket.assigns.context
+
+    socket =
+      case Sanctum.SharedThreads.listed(ctx.instance, ctx.user_id) do
+        {:ok, listings} ->
+          rows =
+            for listing <- listings do
+              %{
+                id: listing.id,
+                pair?: listing.with != nil,
+                label: shared_label(listing),
+                unread: listing.unread || 0
+              }
+            end
+            |> Enum.sort_by(&{not &1.pair?, String.downcase(&1.label)})
+
+          assign(socket, :externals, rows)
+
+        {:error, reason} ->
+          assign(
+            socket,
+            :error,
+            "Your shared threads could not be read: #{error_message(reason)}"
+          )
+      end
+
+    case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
+      {:ok, people} ->
+        assign(
+          socket,
+          :people,
+          for(
+            person <- people,
+            do: %{user_id: person.user_id, label: PrismWeb.People.label(person, ctx)}
+          )
+        )
+
+      {:error, _unread} ->
+        socket
+    end
+  end
+
+  # A shared thread by the name a person reads: a pair by the other
+  # person's, any other by its title.
+  defp shared_label(%{with: %{name: name}}) when is_binary(name), do: name
+  defp shared_label(%{title: title}) when is_binary(title), do: title
+  defp shared_label(_thread), do: "Thread"
+
+  # A shared thread read under the person's own seat, when it is asked:
+  # one they do not sit in answers as a missing one.
+  defp read_shared(socket, id) do
+    case PrismWeb.Ops.call_tool(socket, "shared_thread/get", %{"thread" => id}) do
+      {:ok, %{status: "active"} = thread} -> {:ok, thread}
+      {:ok, _archived} -> {:error, "That thread has been archived."}
+      {:error, reason} -> {:error, "That thread cannot be opened: #{error_message(reason)}"}
+    end
+  end
+
+  # An External thread picked, on the tab `to`: read under the seat, then
+  # asked of the shell, the panel opening on it when the shell shows it;
+  # already on screen, the panel turns to it at once, opening if closed.
+  defp pick_external(socket, id, to) do
+    case read_shared(socket, id) do
+      {:ok, _thread} ->
+        socket = socket |> assign(:pending, {id, to}) |> assign(:unadded, [])
+
+        cond do
+          socket.assigns.screen != id -> ask_screen(socket, id)
+          socket.assigns.open -> turn_external(socket, id)
+          true -> socket |> open_on(nil) |> remember()
+        end
+
+      {:error, sentence} ->
+        assign(socket, :error, sentence)
+    end
+  end
+
+  # The panel turned to the External thread on screen: its chat, read again
+  # under the person's seat, and its Aqua tab, the pane on today's daily
+  # thread, made if none.
+  defp turn_external(socket, id) do
+    case read_shared(socket, id) do
+      {:ok, thread} ->
+        socket
+        |> assign(:external, %{id: thread.id, kind: thread.kind, label: shared_label(thread)})
+        |> assign(:to, pending_tab(socket.assigns, "chat"))
+        |> assign(:pending, nil)
+        |> assign(:showing, "thread")
+        |> assign(:error, nil)
+        |> assign(:last_external, thread.id)
+        |> show_today()
+        |> mark_read()
+
+      {:error, sentence} ->
+        socket |> assign(:pending, nil) |> assign(:error, sentence)
+    end
+  end
+
+  # A chat's ask placed on the layer, its process watched once.
+  defp hold_ask(socket, pid, prompt) do
+    case SystemLayer.Prompt.id_of(prompt) do
+      nil ->
+        socket
+
+      id ->
+        asks = socket.assigns.chat_asks
+        unless Map.has_key?(asks, pid), do: Process.monitor(pid)
+        assign(socket, :chat_asks, Map.update(asks, pid, [id], &[id | &1]))
+    end
+  end
+
+  defp drop_external(socket),
+    do: socket |> assign(:external, nil) |> assign(:to, "aqua") |> assign(:pending, nil)
+
+  defp drop_other_pick(%{assigns: %{pending: {subject, _to}}} = socket, subject), do: socket
+  defp drop_other_pick(socket, _subject), do: assign(socket, :pending, nil)
+
+  # The tab a pick waiting on the shell asks for, else `default`.
+  defp pending_tab(%{pending: {_id, to}}, _default), do: to
+  defp pending_tab(_assigns, default), do: default
+
+  # The person has the chat in front of them: everything in it is read. A
+  # mark that cannot move is left for the next showing; the count stays as
+  # the store last said.
+  defp mark_read(%{assigns: %{external: %{id: id}} = assigns} = socket) do
+    if chat_in_sight?(assigns) do
+      ctx = socket.assigns.context
+
+      case Sanctum.SharedThreads.mark_read(ctx.instance, ctx.user_id, id) do
+        :ok -> update(socket, :externals, &read_row(&1, id))
+        {:error, _not_marked} -> socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp mark_read(socket), do: socket
+
+  defp read_row(nil, _id), do: nil
+  defp read_row(rows, id), do: Enum.map(rows, &if(&1.id == id, do: %{&1 | unread: 0}, else: &1))
+
+  defp chat_in_sight?(%{open: true, showing: "thread", to: "chat", external: %{}}), do: true
+  defp chat_in_sight?(_assigns), do: false
+
+  # The pane shows: the panel open on a thread, its posts tab, and on an
+  # External thread its Aqua tab.
+  defp in_sight?(%{open: true, showing: "thread", tab: "thread"} = assigns),
+    do: is_nil(assigns.external) or assigns.to == "aqua"
+
+  defp in_sight?(_assigns), do: false
+
+  defp room(%{id: id, label: label}), do: %{"shared_thread_id" => id, "title" => label}
+  defp room(nil), do: nil
+
+  # Every External thread the pane can paste into, the last picked first.
+  defp paste_to(%{externals: rows, last_external: last}) do
+    {first, rest} = Enum.split_with(rows || [], &(&1.id == last))
+    Enum.map(first ++ rest, &room/1)
+  end
+
+  # After each render: the pane is told the room and its choices, and
+  # whether it is in sight, whenever either changed since it was last told.
+  defp tell_pane(%{assigns: %{pane: pid} = assigns} = socket) when is_pid(pid) do
+    room = {room(assigns.external), paste_to(assigns)}
+    sight = in_sight?(assigns)
+
+    socket =
+      if assigns.told_room == room do
+        socket
+      else
+        send(pid, {:room, elem(room, 0), elem(room, 1)})
+        assign(socket, :told_room, room)
+      end
+
+    if assigns.told_sight == sight do
+      socket
+    else
+      send(pid, {:in_sight, sight})
+      assign(socket, :told_sight, sight)
+    end
+  end
+
+  defp tell_pane(socket), do: socket
+
+  # The External thread on screen moved: renamed, archived, or no longer
+  # the person's.
+  defp reread(socket, id) do
+    case PrismWeb.Ops.call_tool(socket, "shared_thread/get", %{"thread" => id}) do
+      {:ok, %{status: "active"} = thread} ->
+        update(socket, :external, &%{&1 | label: shared_label(thread)})
+
+      {:ok, _archived} ->
+        socket |> drop_external() |> assign(:error, "That thread has been archived.")
+
+      {:error, {:unavailable, _what}} ->
+        socket
+
+      {:error, _gone} ->
+        socket |> drop_external() |> assign(:error, "You are no longer in that thread.")
+    end
+  end
+
+  # The thread and its people, off the event and run to its end: a thread
+  # made, or a person added, stays made if the person leaves.
+  defp create(socket, title, names) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+
+    socket
+    |> assign(:creating?, true)
+    |> assign(:error, nil)
+    |> start_async(
+      :create,
+      fn -> {tag, run_to_end(ctx.instance, fn -> made(ctx, title, names) end)} end,
+      supervisor: Prism.TaskSupervisor
+    )
+  end
+
+  defp made(ctx, title, names) do
+    with {:ok, %{id: id}} <- call_tool(ctx, "shared_thread/create", %{"title" => title}) do
+      unadded =
+        for name <- names,
+            {:error, reason} <-
+              [call_tool(ctx, "shared_thread/add", %{"thread" => id, "handle" => name})],
+            do: {name, error_message(reason)}
+
+      {:ok, id, unadded}
+    end
+  end
+
+  defp created(socket, {:ok, id, unadded}) do
+    socket
+    |> assign(:with_people?, false)
+    |> read_external()
+    |> pick_external(id, "chat")
+    |> assign(:unadded, unadded)
+  end
+
+  defp created(socket, {:error, reason}),
+    do: assign(socket, :error, "Could not make the thread: #{error_message(reason)}")
+
+  # The names a new thread could not add, each with why.
+  defp not_added([]), do: nil
+
+  defp not_added(unadded),
+    do:
+      "Not added: " <>
+        Enum.map_join(unadded, "; ", fn {name, reason} -> "#{name} (#{reason})" end)
+
+  # The names a person typed, by handle, split on commas and spaces. A name
+  # is lowercase letters and digits joined by single hyphens.
+  defp people_names(text) do
+    names =
+      text
+      |> String.split([",", " ", "\n"], trim: true)
+      |> Enum.map(&String.trim_leading(&1, "@"))
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.uniq()
+
+    case Enum.reject(names, &Prima.EntryRef.valid_personal_slug?/1) do
+      [] ->
+        {:ok, names}
+
+      [bad | _] ->
+        {:error,
+         "\"#{bad}\" is not a name: lowercase letters and digits joined by single hyphens, at most 39 characters."}
+    end
+  end
+
+  # ============================================================================
   # Events
   # ============================================================================
 
@@ -586,9 +925,11 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, socket |> open_on(nil) |> remember()}
   end
 
+  # Closed, the panel lets go of a pick still waiting on the shell, which
+  # would open it again.
   def handle_event("close", _params, socket) do
     {:noreply,
-     socket |> assign(:open, false) |> assign(:pane, nil) |> assign(:all, nil) |> remember()}
+     socket |> assign(:open, false) |> assign(:pane, nil) |> assign(:pending, nil) |> remember()}
   end
 
   def handle_event("toggle", params, %{assigns: %{open: true}} = socket),
@@ -606,6 +947,16 @@ defmodule PrismWeb.AquaPanelLive do
       :error -> {:noreply, socket}
     end
   end
+
+  # Back to the list, in the hand, where the pick took the sheet.
+  def handle_event("back", _params, socket), do: {:noreply, assign(socket, :showing, "list")}
+
+  # An External thread's tab pressed: its chat or the person's Aqua.
+  def handle_event("to", %{"to" => to}, %{assigns: %{external: %{}}} = socket)
+      when to in ["chat", "aqua"],
+      do: {:noreply, socket |> assign(:to, to) |> mark_read()}
+
+  def handle_event("to", _params, socket), do: {:noreply, socket}
 
   # One step back or forward by day, from a daily thread: to the nearest
   # day that has a thread, forward to today's when none lies between.
@@ -626,15 +977,20 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event(step, _params, socket) when step in ["day_before", "day_after"],
     do: {:noreply, socket}
 
-  # Today's daily thread, and the daily thread's canvas on screen.
+  # Today's daily thread, and the daily thread's canvas on screen: Today in
+  # the header, and the Daily row of the list. A closed panel makes no
+  # thread; it opens on today's next.
+  def handle_event("today", _params, %{assigns: %{open: true}} = socket),
+    do: {:noreply, socket |> ask_screen("daily") |> own_today()}
+
   def handle_event("today", _params, socket),
-    do: {:noreply, socket |> ask_screen("daily") |> show_today()}
+    do: {:noreply, socket |> ask_screen("daily") |> drop_external()}
 
   # The thread's posts or, on a workspace thread, its steps.
   def handle_event(
         "tab",
         %{"tab" => "steps"},
-        %{assigns: %{thread: %{kind: "workspace"}}} = socket
+        %{assigns: %{thread: %{kind: "workspace"}, external: nil}} = socket
       ),
       do: {:noreply, socket |> assign(:tab, "steps") |> read_steps()}
 
@@ -649,16 +1005,68 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  def handle_event("all_threads", _params, %{assigns: %{all: nil}} = socket),
-    do: {:noreply, show_all(socket)}
+  # An External row of the list, on its chat.
+  def handle_event("open_shared", %{"id" => id}, socket) when is_binary(id),
+    do: {:noreply, pick_external(socket, id, "chat")}
 
-  def handle_event("all_threads", _params, socket), do: {:noreply, assign(socket, :all, nil)}
+  # Click a person → the pair of the two of you, found or made, and picked.
+  # The tool decides reachability ("someone you already share a thread
+  # with").
+  def handle_event("open_dm", %{"user-id" => user_id}, socket) do
+    case call_tool(socket, "shared_thread/pair", %{"user" => user_id}) do
+      {:ok, %{id: id}} ->
+        {:noreply, socket |> read_external() |> pick_external(id, "chat")}
 
-  def handle_event("search_threads", params, %{assigns: %{all: %{}}} = socket) do
-    {:noreply, change_all(socket, %{title: asked_title(params["title"])})}
+      {:error, reason} ->
+        {:noreply, assign(socket, :error, "Could not open a pair: #{error_message(reason)}")}
+    end
   end
 
-  def handle_event("search_threads", _params, socket), do: {:noreply, socket}
+  def handle_event("toggle_with_people", _params, socket) do
+    {:noreply, update(socket, :with_people?, &(not &1))}
+  end
+
+  # A thread with people: its title, then each person named by their
+  # handle. The thread is made first; a name that cannot be added is said,
+  # and the thread is picked with whoever could be. Each name is asked of
+  # the registry, so the thread is made off the panel's process
+  # (`create/3`): the browser gives up on an event it waits on for 30
+  # seconds.
+  def handle_event("create_shared", _params, %{assigns: %{creating?: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("create_shared", %{"title" => title} = params, socket) do
+    case people_names(params["people"] || "") do
+      {:ok, names} -> {:noreply, create(socket, title, names)}
+      {:error, sentence} -> {:noreply, assign(socket, :error, sentence)}
+    end
+  end
+
+  def handle_event("dismiss_error", _params, socket),
+    do: {:noreply, socket |> assign(:error, nil) |> assign(:unadded, [])}
+
+  # The foot's control: every thread, unfiltered, or the list's headings
+  # again.
+  def handle_event("all_threads", _params, %{assigns: %{all: %{every: true}}} = socket),
+    do: {:noreply, assign(socket, :all, nil)}
+
+  def handle_event("all_threads", _params, socket), do: {:noreply, show_all(socket, true)}
+
+  # A title typed narrows the whole list; an empty box shows the headings
+  # again unless the foot's control or a tag holds the list open.
+  def handle_event("search_threads", params, %{assigns: %{all: %{}}} = socket) do
+    case {asked_title(params["title"]), socket.assigns.all} do
+      {nil, %{every: false, tag: nil}} -> {:noreply, assign(socket, :all, nil)}
+      {title, _all} -> {:noreply, change_all(socket, %{title: title})}
+    end
+  end
+
+  def handle_event("search_threads", params, socket) do
+    case asked_title(params["title"]) do
+      nil -> {:noreply, socket}
+      title -> {:noreply, socket |> show_all(false) |> change_all(%{title: title})}
+    end
+  end
 
   # A tag pressed narrows the list to the threads that carry it, and its
   # way out leaves the title typed.
@@ -705,24 +1113,16 @@ defmodule PrismWeb.AquaPanelLive do
       when event in ["tag_threads", "untag_threads", "edit_tags", "cancel_tags", "save_tags"],
       do: {:noreply, socket}
 
-  # A thread chosen from All threads, read under the panel's context: one
-  # of the athanor is reached as any thread here is, and a shared one the
-  # list holds opens in Chat, which the desktop opens at it.
-  def handle_event(
-        "choose_thread",
-        %{"id" => id},
-        %{assigns: %{all: %{threads: listed}}} = socket
-      )
+  # A thread found by the search picked, and the list gives way: one of
+  # the athanor's is reached as any thread here is, and a shared one is
+  # picked as an External row is.
+  def handle_event("choose_thread", %{"id" => id}, %{assigns: %{all: %{}}} = socket)
       when is_binary(id) do
+    socket = assign(socket, :all, nil)
+
     case own_thread(socket, id) do
-      %{} = thread ->
-        {:noreply, socket |> assign(:all, nil) |> reach(thread)}
-
-      nil ->
-        if Enum.any?(listed, &(&1.kind == :shared and &1.id == id)) and socket.parent_pid,
-          do: send(socket.parent_pid, {:open_chat, id})
-
-        {:noreply, assign(socket, :all, nil)}
+      %{} = thread -> {:noreply, reach(socket, thread)}
+      nil -> {:noreply, if(shared?(id), do: pick_external(socket, id, "chat"), else: socket)}
     end
   end
 
@@ -760,16 +1160,27 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # ============================================================================
-  # What the page shows, and what the pane tells the panel
-  # ============================================================================
-
   @impl true
-  def handle_info(%Cyfr.Bus.RoomInView{room: room}, socket),
-    do: {:noreply, assign(socket, :room, room)}
+  def handle_async(:create, {:ok, {tag, made}}, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        assign(socket, :creating?, false),
+        tag,
+        &{:noreply, created(&1, made)}
+      )
+
+  # Only the server stopping ends it (`run_to_end/2`).
+  def handle_async(:create, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  # ============================================================================
+  # What the screen shows, what the shell asks, and what the views inside
+  # tell the panel
+  # ============================================================================
 
   # The page asked about something it shows: a closed panel opens on the
-  # thread on screen, and the pane takes the sentence once it is live.
+  # thread on screen, an External thread on its Aqua tab, and the pane
+  # takes the sentence once it is live.
+  @impl true
   def handle_info(%Cyfr.Bus.AquaAsk{sentence: sentence}, %{assigns: %{phase: :ready}} = socket) do
     socket = assign(socket, :asked, sentence)
 
@@ -778,15 +1189,15 @@ defmodule PrismWeb.AquaPanelLive do
         do: socket,
         else: socket |> open_on(nil) |> remember()
 
-    {:noreply, pass_asked(socket)}
+    {:noreply, socket |> assign(:to, "aqua") |> assign(:showing, "thread") |> pass_asked()}
   end
 
   def handle_info(%Cyfr.Bus.AquaAsk{}, socket), do: {:noreply, socket}
 
-  # The pane is live: this is where a thread switch goes, and an ask
-  # waiting for it is handed over.
+  # The pane is live: this is where a thread switch goes, an ask waiting
+  # for it is handed over, and the room and its sight are told it again.
   def handle_info({:pane, _pane, {:ready, pid, thread_id}}, socket) do
-    socket = assign(socket, :pane, pid)
+    socket = assign(socket, pane: pid, told_room: nil, told_sight: nil)
     current = socket.assigns.thread && socket.assigns.thread.id
     socket = if current != thread_id, do: switch_pane(socket, socket.assigns.thread), else: socket
     {:noreply, pass_asked(socket)}
@@ -825,21 +1236,56 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info({:pane, _pane, _message}, socket), do: {:noreply, socket}
 
-  # The screen shows another thread: an open panel turns to it unless the
-  # thread it shows belongs there; a closed one opens on it next.
+  # The chat's yes or no (Remove, Archive, Leave): asked on the same layer,
+  # the outcome going back to the chat. The chat's process is watched, so
+  # an ask still open when the chat goes (another thread picked, the seat
+  # ended, the thread archived) goes with it: its yes would reach no one.
+  def handle_info({:prompt, pid, prompt}, socket) when is_pid(pid) do
+    {:noreply, socket |> SystemLayer.relay(pid, prompt, layer_id()) |> hold_ask(pid, prompt)}
+  end
+
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, %{assigns: %{chat_asks: asks}} = socket)
+      when is_map_key(asks, pid) do
+    for id <- Map.fetch!(asks, pid), do: send_update(SystemLayer, id: layer_id(), withdraw: id)
+    {:noreply, assign(socket, :chat_asks, Map.delete(asks, pid))}
+  end
+
+  # The chat added someone: a refusal of that name there is answered.
+  def handle_info({:person_added, id, name}, %{assigns: %{external: %{id: id}}} = socket),
+    do: {:noreply, update(socket, :unadded, &List.keydelete(&1, name, 0))}
+
+  # The screen shows another subject: the list marks it, and an open panel
+  # turns to it unless the thread it shows belongs there; a closed one
+  # opens on the External thread it picked, and on any other subject next.
+  # A pick waiting on the shell goes when the shell shows another thread,
+  # which is how it answers a pick it refuses.
   def handle_info({:shown, subject}, socket) when is_binary(subject) do
-    socket = assign(socket, :screen, subject)
+    socket = socket |> assign(:screen, subject) |> drop_other_pick(subject)
+    socket = if shared?(subject), do: assign(socket, :last_external, subject), else: socket
 
     case socket.assigns do
-      %{phase: :ready, open: true, thread: thread} ->
-        if thread && lives_in(socket, thread) == subject,
-          do: {:noreply, socket},
-          else: {:noreply, show_screen(socket)}
+      %{phase: :ready, open: true} = assigns ->
+        {:noreply, turn_to_screen(socket, assigns, subject)}
+
+      %{phase: :ready, pending: {^subject, _to}} ->
+        {:noreply, socket |> open_on(nil) |> remember()}
+
+      %{external: %{id: ^subject}} ->
+        {:noreply, socket}
 
       _closed ->
-        {:noreply, socket}
+        {:noreply, drop_external(socket)}
     end
   end
+
+  # The desktop opens the panel for a canvas's settings: at the pick `ref`
+  # names, on the tab `tab`.
+  def handle_info({:open, tab, ref}, %{assigns: %{phase: :ready}} = socket)
+      when tab in [:list, :aqua, :chat] and (is_binary(ref) or is_nil(ref)) do
+    {:noreply, socket |> open_at(tab, ref) |> remember()}
+  end
+
+  def handle_info({:open, _tab, _ref}, socket), do: {:noreply, socket}
 
   # The workspace thread shown moved: its steps are read again while the
   # steps tab is open.
@@ -849,39 +1295,6 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
-  # The desktop opens the panel (a canvas's `settings` of `aqua`): on the
-  # thread on screen, as the button does; once open, it stays as it is.
-  def handle_info(:open, %{assigns: %{phase: :ready, open: false}} = socket) do
-    {:noreply, socket |> open_on(nil) |> remember()}
-  end
-
-  def handle_info(:open, socket), do: {:noreply, socket}
-
-  # The desktop opens the panel on All threads (its page key `threads`):
-  # a closed panel opens on today's thread, as the button does, with the
-  # whole list over it.
-  def handle_info(:threads, %{assigns: %{phase: :ready}} = socket) do
-    socket =
-      if socket.assigns.open,
-        do: socket,
-        else: socket |> open_on(nil) |> remember()
-
-    {:noreply, show_all(socket)}
-  end
-
-  def handle_info(:threads, socket), do: {:noreply, socket}
-
-  # The desktop opens the panel at what a `ref` names (a canvas's
-  # `settings` of `aqua`): any thread of the person's athanor, read under
-  # their context, or the thread on screen when the id names none of
-  # theirs.
-  def handle_info({:open, thread_id}, %{assigns: %{phase: :ready}} = socket)
-      when is_binary(thread_id) do
-    {:noreply, socket |> open_on(thread_id) |> remember()}
-  end
-
-  def handle_info({:open, _thread_id}, socket), do: {:noreply, socket}
-
   # Today's count as the person's list announces it, a read mark moved
   # among the changes, with the day read again (`follow_day/3`).
   def handle_info(
@@ -890,10 +1303,9 @@ defmodule PrismWeb.AquaPanelLive do
       ),
       do: {:noreply, follow_day(socket, id, unread)}
 
-  # A workspace thread moved, was read or left: an open panel reads its
-  # list again.
+  # A workspace thread moved, was read or left: the list is read again.
   def handle_info(%ThreadListed{kind: :workspace}, %{assigns: %{phase: :ready}} = socket),
-    do: {:noreply, read_works_if_open(socket)}
+    do: {:noreply, read_list(socket)}
 
   # A thread deleted: today's is made again by the next open, and the
   # thread shown, or the room of the crew member's thread shown, leaves
@@ -908,16 +1320,33 @@ defmodule PrismWeb.AquaPanelLive do
     case socket.assigns do
       %{thread: %{id: ^id}} -> {:noreply, leave(socket, id)}
       %{thread: %{parent_id: ^id}} -> {:noreply, leave(socket, id)}
-      %{phase: :ready} -> {:noreply, read_works_if_open(socket)}
+      %{phase: :ready} -> {:noreply, read_list(socket)}
       _assigns -> {:noreply, socket}
     end
   end
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
 
-  # A card of the daily thread moved: whether one waits is read again
-  # while the panel is open.
-  def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, read_waits(socket)}
+  # A line posted to the chat in sight is read as it lands; any other
+  # change, the person's own mark moving included, reads the External rows
+  # again, and the chat picked again under their seat: renamed, archived,
+  # or no longer theirs.
+  def handle_info(%Cyfr.Bus.SharedThreadChanged{kind: kind, thread_id: id}, socket) do
+    socket =
+      case socket.assigns.external do
+        %{id: ^id} when kind == :posted -> socket |> read_external() |> mark_read()
+        %{id: ^id} when kind == :changed -> socket |> read_external() |> reread(id)
+        _other -> read_external(socket)
+      end
+
+    {:noreply, socket}
+  end
+
+  # A card of the daily thread moved: whether one waits is read again.
+  def handle_info(%Cyfr.Bus.Cards{}, %{assigns: %{phase: :ready}} = socket),
+    do: {:noreply, read_waits(socket)}
+
+  def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket}
 
   # The athanor moved: its seeding ended or it was renamed; read it again.
   def handle_info(
@@ -932,6 +1361,56 @@ defmodule PrismWeb.AquaPanelLive do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
   end
+
+  defp turn_to_screen(socket, assigns, subject) do
+    cond do
+      shared?(subject) and match?(%{id: ^subject}, assigns.external) ->
+        socket
+        |> assign(:to, pending_tab(assigns, assigns.to))
+        |> assign(:pending, nil)
+        |> assign(:showing, "thread")
+        |> mark_read()
+
+      is_nil(assigns.external) and assigns.thread != nil and
+          lives_in(socket, assigns.thread) == subject ->
+        socket
+
+      true ->
+        show_screen(socket)
+    end
+  end
+
+  # The panel opened at `ref` on `tab`: a thread of the person's athanor is
+  # reached, an External one picked; a `ref` naming none opens on the pick,
+  # open or not, where no `ref` leaves an open panel as it is.
+  defp open_at(socket, tab, ref) do
+    case own_thread(socket, ref) do
+      %{} ->
+        socket |> open_on(ref) |> on_tab(tab)
+
+      nil ->
+        socket =
+          if socket.assigns.open and (is_nil(ref) or shared?(ref)),
+            do: socket,
+            else: open_on(socket, nil)
+
+        if shared?(ref) do
+          socket
+          |> pick_external(ref, if(tab == :aqua, do: "aqua", else: "chat"))
+          |> then(&if(tab == :list, do: on_tab(&1, :list), else: &1))
+        else
+          on_tab(socket, tab)
+        end
+    end
+  end
+
+  defp on_tab(socket, :list), do: push_event(socket, "aqua:list", %{})
+
+  defp on_tab(%{assigns: %{external: %{}}} = socket, tab),
+    do: socket |> assign(:to, to_string(tab)) |> assign(:showing, "thread") |> mark_read()
+
+  defp on_tab(socket, :chat), do: on_tab(socket, :list)
+  defp on_tab(socket, :aqua), do: socket
 
   # The sentence goes to the pane once it is live: at once in an open
   # panel, and in one just opened when its pane reports in.
@@ -982,11 +1461,18 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   def render(assigns) do
+    assigns =
+      assigns
+      |> assign(:count, assigns.unread + unread_threads(assigns.externals))
+      |> assign(:marked_day, marked_day(assigns))
+      |> assign(:room, room(assigns.external))
+      |> assign(:paste_to, paste_to(assigns))
+      |> assign(:in_sight, in_sight?(assigns))
+
     ~H"""
-    <div id="aqua-panel-root" phx-hook="AquaPanelKeys">
-      <%!-- At the shelf's right end, after the chat's, in the shelf's
-            chrome (`.shelf-end-button`). The panel stands where the
-            moduledoc's order puts it. --%>
+    <div id="aqua-panel-root" phx-hook="AquaPanelKeys" data-showing={@showing}>
+      <%!-- At the shelf's right end, in the shelf's chrome
+            (`.shelf-end-button`): it names whom the box sends to now. --%>
       <button
         id="aqua-panel-button"
         type="button"
@@ -994,40 +1480,369 @@ defmodule PrismWeb.AquaPanelLive do
         aria-expanded={to_string(@open)}
         aria-controls={@open && "aqua-panel-sheet"}
         aria-keyshortcuts="Control+J"
-        title="Your own Aqua, on your own athanor wherever you are (Ctrl+J)"
+        title="Your threads and your own Aqua, wherever you are (Ctrl+J)"
         class="shelf-end-button"
       >
         <span class="aqua-panel-orb" aria-hidden="true"></span>
-        Aqua
+        <span class="shelf-end-name">{sends_to(@external, @to)}</span>
         <span
-          :if={@unread > 0}
+          :if={@count > 0}
           id="aqua-panel-unread"
           class="shelf-end-count"
-          aria-label={"#{@unread} new today"}
+          aria-label={"#{@count} new"}
         >
-          {@unread}
+          {@count}
         </span>
       </button>
 
-      <%!-- Escape from inside the sheet (the hook's: the thread's own view
-            keeps its keys from this view's bindings) and the × hand focus
-            back to the button. The composer's hook takes focus when the
-            sheet opens. Not modal, and NOT closed by a click elsewhere: the
-            page under it stays live on purpose — it is the room being read
-            and pasted into, and a click on the room to scroll or select a
-            line must not take the panel away — so nothing traps focus here
-            and nothing listens for a click outside. Its style is the hook's:
-            it draws the placement there, and the server's patches leave
-            it. --%>
+      <%!-- Its box is drawn from the first paint, so the column it takes
+            (aqua_panel.css) stands before the panel connects and nothing
+            beside it moves then; its rows come once connected. In the
+            hand, the sheet's while it shows the list: the focus comes here
+            from the way back, and its × and Escape close the panel, giving
+            the focus to the one button (the root's hook). --%>
+      <nav
+        id="aqua-panel-list"
+        aria-label="Your threads"
+        tabindex="-1"
+        class="aqua-panel-list flex flex-col text-text-primary focus:outline-none"
+      >
+        <div :if={@phase == :ready} class="flex shrink-0 items-center">
+          <form
+            id="aqua-panel-threads-search"
+            phx-change="search_threads"
+            phx-submit="search_threads"
+            class="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5"
+          >
+            <input
+              id="aqua-panel-search"
+              type="search"
+              name="title"
+              maxlength="100"
+              value={@all && @all.title}
+              placeholder="Find a thread"
+              aria-label="Find a thread by its name"
+              autocomplete="off"
+              phx-debounce="200"
+              class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:border-border-focus focus-visible:outline-none"
+            />
+            <%!-- The tag pressed, and its way out. --%>
+            <button
+              :if={@all && @all.tag}
+              id="aqua-panel-threads-tag"
+              type="button"
+              phx-click="untag_threads"
+              aria-label={"Clear " <> @all.tag}
+              class="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-[7px] border border-border-focus px-1.5 py-0.5 text-xs text-text-primary"
+            >
+              <span class="min-w-0 truncate">{@all.tag}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          </form>
+          <button
+            id="aqua-panel-list-close"
+            type="button"
+            phx-click={close_and_return()}
+            aria-label="Close"
+            title="Close (Esc)"
+            class="aqua-panel-ghost mr-2 text-sm"
+          >
+            ×
+          </button>
+        </div>
+
+        <p
+          :if={@error || @unadded != []}
+          id="aqua-panel-error"
+          role="alert"
+          phx-click="dismiss_error"
+          class="shrink-0 cursor-pointer border-y border-border-default bg-red-950/40 px-3 py-1.5 text-xs text-red-200"
+        >
+          {[@error, not_added(@unadded)] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
+        </p>
+
+        <div :if={@phase == :ready} class="min-h-0 flex-1 overflow-y-auto">
+          <%!-- What the search found, or every thread: the athanor's daily
+                and workspace threads, an archived one marked, and the
+                shared threads the person sits in. --%>
+          <section :if={@all} id="aqua-panel-threads" aria-label="Threads found">
+            <p :if={@all.threads == []} class="px-3 py-1 text-xs text-text-muted">
+              No thread found.
+            </p>
+            <ul class="py-0.5">
+              <li
+                :for={listed <- @all.threads}
+                id={"aqua-panel-thread-" <> listed.id}
+                data-kind={to_string(listed.kind)}
+                data-archived={to_string(listed.archived)}
+              >
+                <button
+                  type="button"
+                  phx-click="choose_thread"
+                  phx-value-id={listed.id}
+                  aria-current={listed_marked?(listed, @screen, @marked_day) && "true"}
+                  class="flex min-h-6 w-full min-w-0 items-center gap-1.5 px-3 text-left text-xs text-text-secondary hover:text-text-primary"
+                >
+                  <span class="min-w-0 truncate font-semibold">{listed_name(listed)}</span>
+                  <span :if={listed_kind(listed)} class="shrink-0 text-text-muted">
+                    {listed_kind(listed)}
+                  </span>
+                  <span :if={listed.archived} class="shrink-0 text-text-muted">Archived</span>
+                  <span
+                    :if={listed.unread > 0}
+                    class="shelf-end-count shrink-0"
+                    aria-label={"#{listed.unread} new"}
+                  >
+                    {listed.unread}
+                  </span>
+                </button>
+                <%!-- A workspace thread's tags, each pressed to narrow the
+                      list to it, and the edit of them. --%>
+                <div
+                  :if={listed.kind == :workspace and @all.editing != listed.id}
+                  class="flex flex-wrap items-center gap-1 px-3 pb-0.5"
+                >
+                  <button
+                    :for={tag <- listed.tags}
+                    type="button"
+                    phx-click="tag_threads"
+                    phx-value-tag={tag}
+                    data-tag={tag}
+                    aria-pressed={to_string(@all.tag == tag)}
+                    class="max-w-full truncate rounded-[7px] border border-border-default px-1.5 text-[11px] text-text-secondary hover:text-text-primary"
+                  >
+                    {tag}
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="edit_tags"
+                    phx-value-id={listed.id}
+                    data-edit-tags
+                    aria-label={"Edit the tags of " <> listed_name(listed)}
+                    class="px-0.5 text-[11px] text-text-muted hover:text-text-primary"
+                  >
+                    {if listed.tags == [], do: "Add tags", else: "Edit"}
+                  </button>
+                </div>
+                <form
+                  :if={@all.editing == listed.id}
+                  id={"aqua-panel-tags-" <> listed.id}
+                  phx-submit="save_tags"
+                  class="flex items-center gap-1 px-3 pb-1"
+                >
+                  <input type="hidden" name="thread" value={listed.id} />
+                  <input
+                    type="text"
+                    name="tags"
+                    value={Enum.join(listed.tags, ", ")}
+                    aria-label={"The tags of " <> listed_name(listed) <> ", a comma between each"}
+                    autocomplete="off"
+                    phx-mounted={JS.focus()}
+                    class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary focus-visible:border-border-focus focus-visible:outline-none"
+                  />
+                  <button type="submit" class="px-1 text-xs text-text-primary">Save</button>
+                  <button
+                    type="button"
+                    phx-click="cancel_tags"
+                    class="px-1 text-xs text-text-secondary hover:text-text-primary"
+                  >
+                    Cancel
+                  </button>
+                </form>
+                <p
+                  :if={@all.editing == listed.id and @all.refused}
+                  role="alert"
+                  class="px-3 pb-1 text-[11px] text-red-300"
+                >
+                  {@all.refused}
+                </p>
+              </li>
+            </ul>
+          </section>
+
+          <%= if is_nil(@all) do %>
+            <section id="aqua-panel-daily" aria-labelledby="aqua-panel-daily-heading">
+              <p id="aqua-panel-daily-heading" class={heading_class()}>Daily</p>
+              <button
+                id="aqua-panel-daily-row"
+                type="button"
+                phx-click="today"
+                aria-current={@day && @marked_day == @day && "true"}
+                class={row_class(@day && @marked_day == @day)}
+              >
+                <span class="min-w-0 truncate font-semibold">{@day && day_name(@day)}</span>
+                <span :if={@daily_waits} class="shrink-0 text-amber-300">Needs you</span>
+                <span
+                  :if={@unread > 0}
+                  class="shelf-end-count ml-auto shrink-0"
+                  aria-label={"#{@unread} new"}
+                >
+                  {@unread}
+                </span>
+              </button>
+            </section>
+
+            <%!-- Every workspace thread not archived, whatever its state; a
+                  press shows it here and on screen. --%>
+            <section id="aqua-panel-workspaces" aria-labelledby="aqua-panel-workspaces-heading">
+              <p id="aqua-panel-workspaces-heading" class={heading_class()}>Workspaces</p>
+              <ul :if={@works != []} id="aqua-panel-works" aria-label="Workspace threads">
+                <li :for={work <- @works} id={"aqua-panel-work-" <> work.id} data-state={work.state}>
+                  <button
+                    type="button"
+                    phx-click="show_thread"
+                    phx-value-id={work.id}
+                    title={work.title}
+                    aria-current={@screen == work.id && "true"}
+                    class={row_class(@screen == work.id)}
+                  >
+                    <span class="min-w-0 truncate font-semibold">{work.title}</span>
+                    <span class={[
+                      "shrink-0",
+                      if(work.waits_on_you, do: "text-amber-300", else: "text-text-muted")
+                    ]}>
+                      {work_state(work.state)}
+                    </span>
+                    <span
+                      :if={work.unread > 0}
+                      class="shelf-end-count shrink-0"
+                      aria-label={"#{work.unread} new"}
+                    >
+                      {work.unread}
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+
+            <section id="aqua-panel-external" aria-labelledby="aqua-panel-external-heading">
+              <div class="flex items-center justify-between pr-2">
+                <p id="aqua-panel-external-heading" class={heading_class()}>External</p>
+                <button
+                  type="button"
+                  id="new-with-people"
+                  phx-click="toggle_with_people"
+                  aria-expanded={to_string(@with_people?)}
+                  class="min-h-6 rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+                >
+                  + New thread with people
+                </button>
+              </div>
+              <form
+                :if={@with_people?}
+                id="new-shared-thread"
+                phx-submit="create_shared"
+                class="space-y-2 px-3 pb-2"
+              >
+                <input
+                  type="text"
+                  name="title"
+                  required
+                  maxlength="200"
+                  placeholder="Title"
+                  aria-label="Title"
+                  class="w-full rounded border border-border-default bg-surface-base px-2 py-1 text-xs text-text-primary placeholder-text-muted"
+                />
+                <input
+                  type="text"
+                  name="people"
+                  placeholder="Names, separated by commas"
+                  aria-label="People, by name"
+                  class="w-full rounded border border-border-default bg-surface-base px-2 py-1 text-xs text-text-primary placeholder-text-muted"
+                />
+                <button
+                  type="submit"
+                  disabled={@creating?}
+                  class="min-h-6 rounded bg-accent-primary px-2 py-1 text-xs text-white hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {if @creating?, do: "Starting the thread…", else: "Start the thread"}
+                </button>
+              </form>
+              <p :if={@externals == []} class="px-3 py-1 text-xs text-text-muted">
+                You share no thread with anyone yet.
+              </p>
+              <ul :if={@externals not in [nil, []]}>
+                <li :for={row <- @externals} id={"shared-thread-" <> row.id}>
+                  <button
+                    type="button"
+                    phx-click="open_shared"
+                    phx-value-id={row.id}
+                    aria-current={@screen == row.id && "true"}
+                    class={row_class(@screen == row.id)}
+                  >
+                    <span class={[
+                      "min-w-0 truncate",
+                      row.unread > 0 && "font-semibold text-text-primary"
+                    ]}>
+                      {row.label}
+                    </span>
+                    <span :if={row.pair?} class="text-[10px] text-text-muted">DM</span>
+                    <span
+                      :if={row.unread > 0}
+                      data-unread={row.unread}
+                      class="shelf-end-count ml-auto"
+                      aria-label={"#{row.unread} unread"}
+                    >
+                      {row.unread}
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+
+            <section
+              :if={@people != []}
+              id="aqua-panel-people"
+              aria-labelledby="aqua-panel-people-heading"
+            >
+              <p id="aqua-panel-people-heading" class={heading_class()}>People</p>
+              <ul>
+                <li :for={person <- @people}>
+                  <button
+                    type="button"
+                    phx-click="open_dm"
+                    phx-value-user-id={person.user_id}
+                    class={row_class(false)}
+                    title={"Message #{person.label}"}
+                  >
+                    <span class="truncate">{person.label}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+          <% end %>
+        </div>
+
+        <button
+          :if={@phase == :ready}
+          id="aqua-panel-all-threads"
+          type="button"
+          phx-click="all_threads"
+          aria-expanded={to_string(match?(%{every: true}, @all))}
+          aria-controls={@all && "aqua-panel-threads"}
+          class="flex min-h-6 w-full shrink-0 items-center border-t border-border-default px-3 text-left text-xs text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:text-text-primary"
+        >
+          All threads
+        </button>
+      </nav>
+
+      <%!-- Escape from inside the sheet (the hook's: the views inside keep
+            their keys from this view's bindings) and the × hand focus back
+            to the button. Not modal, and NOT closed by a click elsewhere:
+            the page under it stays live on purpose, so nothing traps focus
+            here and nothing listens for a click outside. Its style is the
+            hook's: it draws the placement there, and the server's patches
+            leave it. --%>
       <aside
         :if={@open}
         id="aqua-panel-sheet"
         role="dialog"
-        aria-label="Your Aqua"
+        aria-label={sheet_label(@external, @to)}
         tabindex="-1"
         phx-hook="AquaPanel"
         phx-mounted={JS.ignore_attributes(["style", "data-aqua-moving"])}
         data-docked={to_string(@docked)}
+        data-to={@to}
         data-x={@place && @place.x}
         data-y={@place && @place.y}
         data-w={@place && @place.w}
@@ -1056,72 +1871,119 @@ defmodule PrismWeb.AquaPanelLive do
           class="flex h-[42px] shrink-0 items-center gap-2 border-b border-border-default pl-3 pr-2"
           data-aqua-grip
         >
+          <%!-- In the hand, back to the list. --%>
+          <button
+            id="aqua-panel-back"
+            type="button"
+            phx-click="back"
+            class="aqua-panel-back aqua-panel-ghost text-sm"
+            aria-label="Back to your threads"
+            title="Back to your threads"
+          >
+            ‹
+          </button>
           <span class="aqua-panel-orb" aria-hidden="true"></span>
-          <span class="shrink-0 text-sm font-semibold">Aqua</span>
-          <%!-- The day shown, a step back or forward by day, and Today. --%>
-          <nav id="aqua-panel-day" aria-label="Days" class="ml-1 flex min-w-0 items-center gap-0.5">
-            <button
-              :if={daily?(@thread)}
-              id="aqua-panel-day-before"
-              type="button"
-              phx-click="day_before"
-              disabled={not @earlier}
-              aria-label="The day before"
-              title="The day before"
-              class="aqua-panel-ghost text-sm disabled:opacity-30"
-            >
-              ‹
-            </button>
-            <span
-              :if={@thread}
-              id="aqua-panel-day-name"
-              class="min-w-0 truncate text-xs text-text-secondary"
-            >
-              {thread_name(@thread)}
+          <%= if @external do %>
+            <span id="aqua-panel-external-name" class="min-w-0 truncate text-sm font-semibold">
+              {@external.label}
             </span>
-            <%!-- A press shows the daily thread's canvas, where the card
-                  waits, as a press on a thread reaches it. --%>
-            <button
-              :if={@daily_waits and daily?(@thread)}
-              id="aqua-panel-day-waits"
-              type="button"
-              phx-click="show_thread"
-              phx-value-id={@thread.id}
-              title="Show the daily thread's canvas, where the card waits"
-              class="shrink-0 text-xs text-amber-300 hover:underline"
+            <span :if={@external.kind == "pair"} class="shrink-0 text-[10px] text-text-muted">
+              DM
+            </span>
+            <%!-- The chat, or the person's Aqua reading it. --%>
+            <nav
+              id="aqua-panel-to"
+              role="tablist"
+              aria-label="Send to"
+              class="ml-1 flex shrink-0 items-center gap-0.5"
             >
-              Needs you
-            </button>
-            <button
-              :if={daily?(@thread)}
-              id="aqua-panel-day-after"
-              type="button"
-              phx-click="day_after"
-              disabled={today?(@thread, @today)}
-              aria-label="The day after"
-              title="The day after"
-              class="aqua-panel-ghost text-sm disabled:opacity-30"
-            >
-              ›
-            </button>
-            <button
-              :if={not today?(@thread, @today)}
-              id="aqua-panel-today"
-              type="button"
-              phx-click="today"
-              class="ml-0.5 shrink-0 rounded-[7px] border border-border-default px-1.5 py-[2px] text-xs text-text-secondary hover:text-text-primary focus-visible:border-border-focus focus-visible:outline-none"
-            >
-              Today<span
-                :if={@daily_waits and not daily?(@thread)}
-                id="aqua-panel-today-waits"
-                class="text-amber-300"
-              > · Needs you</span>
-            </button>
-          </nav>
+              <button
+                :for={{to, words} <- [{"chat", "Chat"}, {"aqua", "Aqua"}]}
+                id={"aqua-panel-to-" <> to}
+                type="button"
+                role="tab"
+                aria-selected={to_string(@to == to)}
+                phx-click="to"
+                phx-value-to={to}
+                class={[
+                  "rounded-[7px] border px-1.5 py-[2px] text-xs",
+                  if(@to == to,
+                    do: "border-border-focus text-text-primary",
+                    else: "border-border-default text-text-secondary hover:text-text-primary"
+                  )
+                ]}
+              >
+                {words}
+              </button>
+            </nav>
+          <% else %>
+            <span class="shrink-0 text-sm font-semibold">Aqua</span>
+            <%!-- The day shown, a step back or forward by day, and Today. --%>
+            <nav id="aqua-panel-day" aria-label="Days" class="ml-1 flex min-w-0 items-center gap-0.5">
+              <button
+                :if={daily?(@thread)}
+                id="aqua-panel-day-before"
+                type="button"
+                phx-click="day_before"
+                disabled={not @earlier}
+                aria-label="The day before"
+                title="The day before"
+                class="aqua-panel-ghost text-sm disabled:opacity-30"
+              >
+                ‹
+              </button>
+              <span
+                :if={@thread}
+                id="aqua-panel-day-name"
+                class="min-w-0 truncate text-xs text-text-secondary"
+              >
+                {thread_name(@thread)}
+              </span>
+              <%!-- A press shows the daily thread's canvas, where the card
+                    waits, as a press on a thread reaches it. --%>
+              <button
+                :if={@daily_waits and daily?(@thread)}
+                id="aqua-panel-day-waits"
+                type="button"
+                phx-click="show_thread"
+                phx-value-id={@thread.id}
+                title="Show the daily thread's canvas, where the card waits"
+                class="shrink-0 text-xs text-amber-300 hover:underline"
+              >
+                Needs you
+              </button>
+              <button
+                :if={daily?(@thread)}
+                id="aqua-panel-day-after"
+                type="button"
+                phx-click="day_after"
+                disabled={today?(@thread, @today)}
+                aria-label="The day after"
+                title="The day after"
+                class="aqua-panel-ghost text-sm disabled:opacity-30"
+              >
+                ›
+              </button>
+              <button
+                :if={not today?(@thread, @today)}
+                id="aqua-panel-today"
+                type="button"
+                phx-click="today"
+                class="ml-0.5 shrink-0 rounded-[7px] border border-border-default px-1.5 py-[2px] text-xs text-text-secondary hover:text-text-primary focus-visible:border-border-focus focus-visible:outline-none"
+              >
+                Today<span
+                  :if={@daily_waits and not daily?(@thread)}
+                  id="aqua-panel-today-waits"
+                  class="text-amber-300"
+                > · Needs you</span>
+              </button>
+            </nav>
+          <% end %>
           <span class="flex-1"></span>
           <%!-- The thread's model, soul or role and usage: the pane's menu,
                 which the panel's hook opens and closes. --%>
           <button
+            :if={is_nil(@external) or @to == "aqua"}
             id="aqua-panel-more"
             type="button"
             data-aqua-menu-toggle
@@ -1198,186 +2060,9 @@ defmodule PrismWeb.AquaPanelLive do
           {@notice}
         </p>
 
-        <%!-- Every workspace thread not archived, whatever its state; a
-              press shows it here and on screen. --%>
-        <ul
-          :if={@works != []}
-          id="aqua-panel-works"
-          aria-label="Workspace threads"
-          class="max-h-28 shrink-0 overflow-y-auto border-b border-border-default py-0.5"
-        >
-          <li :for={work <- @works} id={"aqua-panel-work-" <> work.id} data-state={work.state}>
-            <button
-              type="button"
-              phx-click="show_thread"
-              phx-value-id={work.id}
-              title={work.title}
-              class="flex min-h-6 w-full min-w-0 items-center gap-1.5 px-3 text-left text-xs text-text-secondary hover:text-text-primary"
-            >
-              <span class="min-w-0 truncate font-semibold">{work.title}</span>
-              <span class={[
-                "shrink-0",
-                if(work.waits_on_you, do: "text-amber-300", else: "text-text-muted")
-              ]}>
-                {work_state(work.state)}
-              </span>
-              <span
-                :if={work.unread > 0}
-                class="shelf-end-count shrink-0"
-                aria-label={"#{work.unread} new"}
-              >
-                {work.unread}
-              </span>
-            </button>
-          </li>
-        </ul>
-
-        <button
-          id="aqua-panel-all-threads"
-          type="button"
-          phx-click="all_threads"
-          aria-expanded={to_string(@all != nil)}
-          aria-controls={@all && "aqua-panel-threads"}
-          class="flex min-h-6 w-full shrink-0 items-center border-b border-border-default px-3 text-left text-xs text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:text-text-primary"
-        >
-          All threads
-        </button>
-
-        <%!-- Every thread of the person's: the athanor's daily and workspace
-              threads, an archived one marked, and the shared threads they
-              sit in, narrowed by a title typed. --%>
-        <section
-          :if={@all}
-          id="aqua-panel-threads"
-          aria-label="All threads"
-          class="flex max-h-[45%] shrink-0 flex-col border-b border-border-default"
-        >
-          <form
-            id="aqua-panel-threads-search"
-            phx-change="search_threads"
-            phx-submit="search_threads"
-            class="flex shrink-0 items-center gap-1.5 px-3 py-1"
-          >
-            <input
-              type="search"
-              name="title"
-              maxlength="100"
-              value={@all.title}
-              placeholder="Find a thread by its title"
-              aria-label="Find a thread by its title"
-              autocomplete="off"
-              phx-debounce="200"
-              class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:border-border-focus focus-visible:outline-none"
-            />
-            <%!-- The tag pressed, and its way out. --%>
-            <button
-              :if={@all.tag}
-              id="aqua-panel-threads-tag"
-              type="button"
-              phx-click="untag_threads"
-              aria-label={"Clear " <> @all.tag}
-              class="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-[7px] border border-border-focus px-1.5 py-0.5 text-xs text-text-primary"
-            >
-              <span class="min-w-0 truncate">{@all.tag}</span>
-              <span aria-hidden="true">×</span>
-            </button>
-          </form>
-          <p :if={@all.threads == []} class="px-3 py-1 text-xs text-text-muted">
-            No thread found.
-          </p>
-          <ul class="min-h-0 overflow-y-auto py-0.5">
-            <li
-              :for={listed <- @all.threads}
-              id={"aqua-panel-thread-" <> listed.id}
-              data-kind={to_string(listed.kind)}
-              data-archived={to_string(listed.archived)}
-            >
-              <button
-                type="button"
-                phx-click="choose_thread"
-                phx-value-id={listed.id}
-                class="flex min-h-6 w-full min-w-0 items-center gap-1.5 px-3 text-left text-xs text-text-secondary hover:text-text-primary"
-              >
-                <span class="min-w-0 truncate font-semibold">{listed_name(listed)}</span>
-                <span :if={listed_kind(listed)} class="shrink-0 text-text-muted">
-                  {listed_kind(listed)}
-                </span>
-                <span :if={listed.archived} class="shrink-0 text-text-muted">Archived</span>
-                <span
-                  :if={listed.unread > 0}
-                  class="shelf-end-count shrink-0"
-                  aria-label={"#{listed.unread} new"}
-                >
-                  {listed.unread}
-                </span>
-              </button>
-              <%!-- A workspace thread's tags, each pressed to narrow the
-                    list to it, and the edit of them. --%>
-              <div
-                :if={listed.kind == :workspace and @all.editing != listed.id}
-                class="flex flex-wrap items-center gap-1 px-3 pb-0.5"
-              >
-                <button
-                  :for={tag <- listed.tags}
-                  type="button"
-                  phx-click="tag_threads"
-                  phx-value-tag={tag}
-                  data-tag={tag}
-                  aria-pressed={to_string(@all.tag == tag)}
-                  class="max-w-full truncate rounded-[7px] border border-border-default px-1.5 text-[11px] text-text-secondary hover:text-text-primary"
-                >
-                  {tag}
-                </button>
-                <button
-                  type="button"
-                  phx-click="edit_tags"
-                  phx-value-id={listed.id}
-                  data-edit-tags
-                  aria-label={"Edit the tags of " <> listed_name(listed)}
-                  class="px-0.5 text-[11px] text-text-muted hover:text-text-primary"
-                >
-                  {if listed.tags == [], do: "Add tags", else: "Edit"}
-                </button>
-              </div>
-              <form
-                :if={@all.editing == listed.id}
-                id={"aqua-panel-tags-" <> listed.id}
-                phx-submit="save_tags"
-                class="flex items-center gap-1 px-3 pb-1"
-              >
-                <input type="hidden" name="thread" value={listed.id} />
-                <input
-                  type="text"
-                  name="tags"
-                  value={Enum.join(listed.tags, ", ")}
-                  aria-label={"The tags of " <> listed_name(listed) <> ", a comma between each"}
-                  autocomplete="off"
-                  phx-mounted={JS.focus()}
-                  class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary focus-visible:border-border-focus focus-visible:outline-none"
-                />
-                <button type="submit" class="px-1 text-xs text-text-primary">Save</button>
-                <button
-                  type="button"
-                  phx-click="cancel_tags"
-                  class="px-1 text-xs text-text-secondary hover:text-text-primary"
-                >
-                  Cancel
-                </button>
-              </form>
-              <p
-                :if={@all.editing == listed.id and @all.refused}
-                role="alert"
-                class="px-3 pb-1 text-[11px] text-red-300"
-              >
-                {@all.refused}
-              </p>
-            </li>
-          </ul>
-        </section>
-
         <%!-- On a workspace thread, its posts and its steps are two tabs. --%>
         <nav
-          :if={workspace?(@thread)}
+          :if={workspace?(@thread) and is_nil(@external)}
           id="aqua-panel-tabs"
           role="tablist"
           aria-label="This workspace thread"
@@ -1404,7 +2089,7 @@ defmodule PrismWeb.AquaPanelLive do
         </nav>
 
         <section
-          :if={@tab == "steps" and workspace?(@thread)}
+          :if={@tab == "steps" and workspace?(@thread) and is_nil(@external)}
           id="aqua-panel-steps"
           aria-label="Steps"
           class="min-h-0 flex-1 overflow-y-auto px-3 py-2"
@@ -1433,7 +2118,32 @@ defmodule PrismWeb.AquaPanelLive do
           </ol>
         </section>
 
-        <div class={["flex min-h-0 flex-1 flex-col", @tab == "steps" && "hidden"]}>
+        <%!-- An External thread's chat, under the person's own seat; hidden,
+              not unmounted, while its Aqua tab shows. --%>
+        <div
+          :if={@external}
+          id="aqua-panel-chat"
+          class={["flex min-h-0 flex-1 flex-col", @to != "chat" && "hidden"]}
+        >
+          {live_render(@socket, PrismWeb.SharedThreadLive,
+            id: "chat-thread-" <> @external.id,
+            container: {:div, class: "flex min-h-0 flex-1 flex-col"},
+            session:
+              Map.merge(
+                %{
+                  "thread_id" => @external.id,
+                  "entry" => @request_entry,
+                  "peer" => @request_peer
+                },
+                CyfrWeb.ContextGuard.view_session(@instance)
+              )
+          )}
+        </div>
+
+        <div class={[
+          "flex min-h-0 flex-1 flex-col",
+          (@tab == "steps" or (@external != nil and @to == "chat")) && "hidden"
+        ]}>
           {live_render(@socket, PrismWeb.ThreadPaneLive,
             id: "aqua-panel-pane",
             container: {:div, class: "flex min-h-0 flex-1 flex-col"},
@@ -1443,8 +2153,9 @@ defmodule PrismWeb.AquaPanelLive do
                   "athanor_id" => @athanor.id,
                   "thread_id" => @thread && @thread.id,
                   "ui_mode" => @ui_mode,
-                  "room_feed" => @room_feed,
                   "room" => @room,
+                  "paste_to" => @paste_to,
+                  "in_sight" => @in_sight,
                   "entry" => @request_entry,
                   "peer" => @request_peer
                 },
@@ -1469,6 +2180,37 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp close_and_return, do: JS.push("close") |> JS.focus(to: "#aqua-panel-button")
 
+  defp heading_class, do: "px-3 pb-0.5 pt-2 text-xs uppercase tracking-wider text-text-muted"
+
+  defp row_class(marked?),
+    do: [
+      "flex min-h-7 w-full min-w-0 items-center gap-1.5 px-3 py-1 text-left text-xs hover:bg-surface-overlay hover:text-text-primary",
+      if(marked?, do: "bg-surface-overlay text-text-primary", else: "text-text-secondary")
+    ]
+
+  # Whom the box sends to now: an External thread on its chat tab, or Aqua.
+  defp sends_to(%{label: label}, "chat"), do: label
+  defp sends_to(_external, _to), do: "Aqua"
+
+  defp sheet_label(%{label: label}, "chat"), do: label
+  defp sheet_label(_external, _to), do: "Your Aqua"
+
+  # How many of the person's External threads hold a line they have not
+  # had in sight.
+  defp unread_threads(rows), do: Enum.count(rows || [], &(&1.unread > 0))
+
+  # The day the list marks: on the daily thread's canvas, the daily thread
+  # the pane shows, else today's.
+  defp marked_day(%{screen: "daily", thread: %{kind: "daily", day: day}}), do: day
+  defp marked_day(%{screen: "daily", day: day}), do: day
+  defp marked_day(_assigns), do: nil
+
+  defp listed_marked?(%{kind: :daily, title: title}, _screen, day) do
+    day != nil and Date.from_iso8601(title || "") == {:ok, day}
+  end
+
+  defp listed_marked?(%{id: id}, screen, _day), do: id == screen
+
   defp daily?(thread), do: match?(%{kind: "daily"}, thread)
   defp workspace?(thread), do: match?(%{kind: "workspace"}, thread)
 
@@ -1489,8 +2231,9 @@ defmodule PrismWeb.AquaPanelLive do
   defp thread_name(%{kind: "crew", agent: agent}), do: "#{agent}'s thread"
   defp thread_name(%{title: title}), do: title
 
-  # A thread of All threads by its name: a daily thread by its day's date
-  # in words, a shared one with no title as what it is.
+  # A thread the search found by its name: a daily thread by its day's
+  # date in words, a pair by the other person's name, a shared one with no
+  # title as what it is.
   defp listed_name(%{kind: :daily, title: title}) do
     case Date.from_iso8601(title || "") do
       {:ok, day} -> day_name(day)
@@ -1498,9 +2241,11 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
+  defp listed_name(%{kind: :shared, with: %{name: name}}) when is_binary(name), do: name
   defp listed_name(%{kind: :shared, title: nil}), do: "A shared thread"
   defp listed_name(%{title: title}), do: title
 
+  defp listed_kind(%{kind: :shared, with: %{}}), do: "DM"
   defp listed_kind(%{kind: :shared}), do: "Shared"
   defp listed_kind(%{kind: :workspace, state: state}), do: work_state(state)
   defp listed_kind(_daily), do: nil

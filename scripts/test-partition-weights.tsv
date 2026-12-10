@@ -672,7 +672,6 @@
 0.5	apps/cyfr/test/prism_web/live/builds_live_test.exs
 9.7	apps/cyfr/test/prism_web/live/canvas_chrome_test.exs
 10.5	apps/cyfr/test/prism_web/live/canvas_live_test.exs
-4.1	apps/cyfr/test/prism_web/live/chat_overlay_live_test.exs
 7.2	apps/cyfr/test/prism_web/live/command_palette_test.exs
 16.0	apps/cyfr/test/prism_web/live/compendium_live_test.exs
 2.2	apps/cyfr/test/prism_web/live/consent_sheet_component_test.exs

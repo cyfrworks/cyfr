@@ -952,18 +952,20 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
       # The full frame and its capsule, the shell's own Devices control, the
-      # system layer and the shelf's right end, the gear, the chat and the
-      # assistant's panel, stay reachable. The top bar is the
-      # page's, outside the desktop.
+      # system layer and the shelf's right end, the gear and the one nested
+      # panel, stay reachable. The top bar is the page's, outside the
+      # desktop.
       refute has_element?(view, ~s([data-canvas-place="full"][inert]))
       refute has_element?(view, ~s([inert] button[phx-click="close_active_tincture"]))
 
       for reachable <-
-            ~w(#shell-devices #system-layer-desktop #shelf-end #shelf-gear #chat-overlay #aqua-panel) do
+            ~w(#shell-devices #system-layer-desktop #shelf-end #shelf-gear #aqua-panel) do
         assert has_element?(view, reachable), reachable
         refute has_element?(view, "[inert] #{reachable}"), reachable
         refute has_element?(view, "#{reachable}[inert]"), reachable
       end
+
+      refute has_element?(view, "#chat-overlay")
 
       render_click(view, "close_active_tincture", %{})
       refute has_element?(view, ~s([data-canvas-place="canvas"][inert]))
@@ -4745,6 +4747,43 @@ defmodule PrismWeb.ShellCanvasTest do
       refute render(view) =~ ~s(id="canvas-playground")
       # The bridge announces in order, so the other page's write was read.
       refute Map.has_key?(assigns(view).playground_pages, other)
+    end
+
+    test "a shared pick draws the daily canvas with no playground window; a layout read and " <>
+           "a page's close keep the pick, and previous returns to the thread before",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      playground_canvas!(ctx, user, athanor)
+      page!(ctx, "daily", @page)
+
+      {:ok, team} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Team")
+
+      view = shell!(conn)
+      settle!(view, fn -> playground_id(view) == "canvas-playground-0" end)
+      daily = canvas(view).id
+
+      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      assert assigns(view).shown == team.id
+      assert %{id: ^daily, visible: true} = canvas(view)
+      refute render(view) =~ ~s(id="canvas-playground")
+      refute Map.has_key?(assigns(view).playground_pages, team.id)
+
+      # The layout read again, and a page closing over the canvas: the pick
+      # stays, the daily thread's canvas drawn under it.
+      published!(view, ctx, user)
+      settle!(view, fn -> assigns(view).layout_changed == false end)
+      assert assigns(view).shown == team.id
+      refute render(view) =~ ~s(id="canvas-playground")
+
+      render_hook(view, "show_canvas", %{})
+      assert assigns(view).shown == team.id
+      assert %{id: ^daily, visible: true} = canvas(view)
+
+      # The thread before it.
+      send(view.pid, {:show_thread, "previous"})
+      settle!(view, fn -> assigns(view).shown == "daily" end)
+      assert assigns(view).previous == team.id
+      settle!(view, fn -> playground_id(view) != nil end)
     end
 
     test "a canvas that declares none draws no window, whatever page stands",

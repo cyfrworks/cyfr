@@ -76,7 +76,7 @@ if (!viewport) {
 
 const { sender: SENDER, recipient: RECIPIENT, outsider: OUTSIDER } = setup.people;
 const FOLDER = "data/reports";
-const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape"];
+const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape", "tabs"];
 
 // Each file is one line of ASCII of an exact length, so every count is
 // exact and the editor carries it unchanged.
@@ -342,24 +342,56 @@ async function threadPosition(page, post) {
   });
 }
 
+// The one panel (PrismWeb.AquaPanelLive) and the list of threads beside
+// it: on the desk the list stands at the screen's left edge; in the hand it
+// is the open panel's sheet while the panel's root says `list`.
+const present = (page, selector) => page.locator(selector).count().then((n) => n > 0);
+const chatTab = '#aqua-panel-sheet[data-to="chat"]';
+const aquaTab = '#aqua-panel-sheet[data-to="aqua"]';
+const tab = (page, name) => page.locator('#aqua-panel-sheet [role="tab"]', { hasText: name }).first();
+
+// The shared thread picked from the list, its chat tab shown.
+async function openShared(page) {
+  const list = page.locator("#aqua-panel-list");
+  if (!(await list.isVisible())) {
+    if (!(await present(page, "#aqua-panel-sheet"))) await page.locator("#aqua-panel-button").click();
+    await page.waitForSelector("#aqua-panel-sheet");
+    if (!(await list.isVisible())) await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
+    await list.waitFor({ state: "visible" });
+  }
+  await list.getByText(setup.thread.title).first().click();
+  await page.waitForSelector("#aqua-panel-sheet[data-to]");
+  if (!(await present(page, chatTab))) await tab(page, "Chat").click();
+  await page.waitForSelector(`${chatTab} #shared-messages`);
+}
+
+// Where the canvas begins and the list's column ends: one edge on the
+// desk, the screen's own in the hand, where the list takes no column.
+const canvasEdge = (page) => page.evaluate(() => {
+  const list = document.getElementById("aqua-panel-list")?.getBoundingClientRect();
+  const canvas = document.querySelector(".canvas-shell")?.getBoundingClientRect();
+  return { hand: window.innerWidth < 768, list_right: list ? list.right : null, canvas_left: canvas ? canvas.left : null };
+});
+const afterList = ({ hand, list_right, canvas_left }) =>
+  hand ? canvas_left === 0 : list_right > 0 && Math.abs(canvas_left - list_right) <= 1;
+
 async function checkThreadScroll(sender, recipient) {
   const views = [sender, recipient];
-  const openChat = (page) => page.locator("#chat-button").click();
-  const openThread = (page) => page.locator(`#shared-thread-${setup.thread.id} button`).click();
   const send = async (post) => {
     await sender.page.locator("#shared-input").fill(post);
     await sender.page.locator("#shared-composer button[type=submit]").click();
   };
 
+  const edges = [];
   for (const { page, person } of views) {
     await page.goto(`${base}/a/${encodeURIComponent(person.segment)}`);
     await page.waitForSelector(".phx-connected");
-    await openChat(page);
-    await openThread(page);
+    await openShared(page);
+    edges.push(await canvasEdge(page));
   }
 
   const history = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of earlier history`).join("\n");
-  const latest = "The newest post before closing Chat";
+  const latest = "The newest post before closing the panel";
   const files = Array.from({ length: 10 }, (_, i) => ({
     name: `${"m".repeat(17)}-${i}.txt`,
     mimeType: "text/plain",
@@ -371,8 +403,9 @@ async function checkThreadScroll(sender, recipient) {
   await send(latest);
   await Promise.all(views.map(({ page }) => threadPosition(page, latest)));
   for (const { page } of views) {
-    await page.locator("#chat-close").click();
-    await openChat(page);
+    await page.locator("#aqua-panel-close").click();
+    await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+    await openShared(page);
   }
   const reopened = await Promise.all(views.map(({ page }) => threadPosition(page, latest)));
 
@@ -391,77 +424,133 @@ async function checkThreadScroll(sender, recipient) {
   for (const { page } of views) {
     await page.reload();
     await page.waitForSelector(".phx-connected");
-    await openChat(page);
-    await openThread(page);
+    await openShared(page);
   }
   const reloaded = await Promise.all(views.map(({ page }) => threadPosition(page, next)));
 
+  // Narrowed to a phone's window, the panel is the hand's sheet: the file
+  // rows wrap taller where the panel was wider than the phone (the hand's
+  // sheet at 720x720), and the message list grows shorter where it was
+  // taller (the desk's floating panel, as narrow as the phone's): either
+  // moves what stands above the newest post.
   const fileRow = "#shared-messages ul";
-  const wideHeight = await recipient.page.locator(fileRow).evaluate((row) => row.offsetHeight);
+  const wide = await recipient.page.evaluate((fileRow) => ({
+    row: document.querySelector(fileRow)?.offsetHeight ?? 0,
+    list: document.getElementById("shared-messages")?.clientHeight ?? 0,
+  }), fileRow);
   await recipient.page.setViewportSize({ width: 320, height: 480 });
-  await recipient.page.waitForFunction(({ fileRow, wideHeight }) =>
-    document.querySelector(fileRow)?.offsetHeight > wideHeight, { fileRow, wideHeight });
+  await recipient.page.waitForFunction(({ fileRow, wide }) =>
+    document.querySelector(fileRow)?.offsetHeight > wide.row ||
+      document.getElementById("shared-messages")?.clientHeight < wide.list, { fileRow, wide });
   await recipient.page.evaluate(() => new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   }));
   const narrowed = await threadPosition(recipient.page, next);
 
-  row("thread_scroll", [...reopened, ...posted, ...reloaded, narrowed].every(
+  row("thread_scroll", edges.every(afterList) && [...reopened, ...posted, ...reloaded, narrowed].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the newest post is visible after reopening, Send from earlier history, reload, and narrowing the window",
-  { reopened, posted, reloaded, narrowed });
+  ), "the canvas begins after the list's column; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, and narrowing the window",
+  { edges, reopened, posted, reloaded, narrowed });
 }
 
-// chat_escape: Escape pressed with the focus inside Chat closes it and gives
-// the focus back to Chat's button, as its × does: from the write box and from
-// a button of the sheet. With the focus outside Chat, on its own button,
-// Escape leaves it open. With Aqua's panel open beside it, Escape inside Chat
-// closes Chat alone, and Escape inside the panel then closes the panel.
+// chat_escape: Escape pressed with the focus inside the panel's chat tab
+// closes the panel and gives the focus back to its one button, as its ×
+// does: from the chat's write box and from the ×. With the focus outside
+// the panel, on that button, Escape leaves it open. In the hand, where the
+// list is the open panel's sheet while it shows, the way back brings the
+// list in with the focus, and Escape there or the list's own × closes the
+// panel, the focus back on the one button.
 async function checkChatEscape({ page }) {
-  const present = (selector) => page.locator(selector).count().then((n) => n > 0);
   const becomes = (selector, want, what, timeoutMs = 5_000) =>
-    waitFor(async () => ((await present(selector)) === want ? true : null), { what, timeoutMs }).then(() => true, () => false);
-  const openChat = async () => {
-    if (!(await present("#chat-sheet"))) await page.locator("#chat-button").click();
-    await becomes("#chat-sheet", true, "Chat open");
-  };
+    waitFor(async () => ((await present(page, selector)) === want ? true : null), { what, timeoutMs }).then(() => true, () => false);
   const focused = () => page.evaluate(() => document.activeElement?.id || null);
   const escapeFrom = async (selector) => {
-    await openChat();
+    await openShared(page);
     await page.locator(selector).first().focus();
     const at = await focused();
     await page.keyboard.press("Escape");
-    const closed = await becomes("#chat-sheet", false, `Chat closed by Escape from ${selector}`);
+    const closed = await becomes("#aqua-panel-sheet", false, `the panel closed by Escape from ${selector}`);
     return { from: selector, focused_at_press: at, closed, focus_after: await focused() };
   };
 
-  const inside = [await escapeFrom("#shared-input"), await escapeFrom("#chat-close")];
+  const inside = [await escapeFrom("#shared-input"), await escapeFrom("#aqua-panel-close")];
 
-  await openChat();
-  await page.locator("#chat-button").focus();
+  await openShared(page);
+  await page.locator("#aqua-panel-button").focus();
   await page.keyboard.press("Escape");
-  const outside = { from: "#chat-button", open_after: !(await becomes("#chat-sheet", false, "Chat closed by Escape from outside it", 2_000)) };
+  const outside = {
+    from: "#aqua-panel-button",
+    open_after: !(await becomes("#aqua-panel-sheet", false, "the panel closed by Escape from outside it", 2_000)),
+  };
+  await page.locator("#aqua-panel-close").click();
+  await becomes("#aqua-panel-sheet", false, "the panel closed by its ×");
 
-  // Aqua's panel opened by its keys, Ctrl+J: in the hand Chat's sheet
-  // covers the shelf and its button.
-  await openChat();
-  await page.keyboard.press("Control+j");
-  const aquaOpened = await becomes("#aqua-panel-sheet", true, "Aqua's panel open beside Chat");
-  // The panel takes the focus as it opens; the press below starts in Chat.
-  await waitFor(() => page.evaluate(() => document.getElementById("aqua-panel-sheet")?.contains(document.activeElement) || null),
-    { what: "the focus in Aqua's panel as it opens", timeoutMs: 5_000 }).catch(() => null);
-  const fromChat = await escapeFrom("#shared-input");
-  const aquaStayed = await present("#aqua-panel-sheet");
-  await page.locator("#aqua-panel-close").focus();
-  await page.keyboard.press("Escape");
-  const aquaClosed = await becomes("#aqua-panel-sheet", false, "Aqua's panel closed by Escape from inside it");
-  const both = { aqua_opened: aquaOpened, chat: fromChat, aqua_stayed: aquaStayed, aqua_closed: aquaClosed };
+  const hand = viewport.width < 768;
+  const listed = [];
+  for (const by of hand ? ["Escape", "#aqua-panel-list-close"] : []) {
+    await page.locator("#aqua-panel-button").click();
+    await page.waitForSelector("#aqua-panel-sheet");
+    await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
+    await page.locator("#aqua-panel-list").waitFor({ state: "visible" });
+    const listFocused = await waitFor(async () => ((await focused()) === "aqua-panel-list" ? true : null),
+      { what: "the focus in the list the way back brought in", timeoutMs: 5_000 }).then(() => true, () => false);
+    if (by === "Escape") await page.keyboard.press("Escape");
+    else await page.locator(by).click();
+    const closed = await becomes("#aqua-panel-sheet", false, `the panel closed by ${by} from the list`);
+    listed.push({ by, list_focused: listFocused, closed, focus_after: await focused() });
+  }
 
   row("chat_escape",
-    inside.every((i) => i.closed && i.focus_after === "chat-button") && outside.open_after &&
-      aquaOpened && fromChat.closed && aquaStayed && aquaClosed,
-    "Escape with the focus inside Chat closes it, the focus back on Chat's button; outside Chat it leaves Chat open; with Aqua's panel open too, Escape inside Chat closes Chat alone and Escape inside the panel closes the panel",
-    { inside, outside, both });
+    inside.every((i) => i.closed && i.focus_after === "aqua-panel-button") && outside.open_after &&
+      listed.length === (hand ? 2 : 0) &&
+      listed.every((l) => l.list_focused && l.closed && l.focus_after === "aqua-panel-button"),
+    "Escape with the focus inside the panel's chat tab, or on its ×, closes the panel, the focus back on its one button; outside the panel it leaves it open; in the hand the list the way back brings in takes the focus, and Escape there or its × closes the panel, the focus back on the one button",
+    { inside, outside, listed });
+}
+
+// tabs: one draft typed in each of the panel's tabs, the tabs turned, one
+// box seen each time, and each draft, sent, found where its tab said: the
+// chat's in the shared thread, Aqua's in Aqua's own thread.
+async function checkTabs({ page }) {
+  const boxes = () => page.locator("#aqua-panel-sheet textarea:visible").count();
+  const turn = async (name, selector) => {
+    await tab(page, name).click();
+    await page.waitForSelector(selector);
+    return boxes();
+  };
+  const chatDraft = "A draft for the people in the thread";
+  const aquaDraft = "A draft for Aqua alone";
+
+  await openShared(page);
+  await page.locator("#shared-input").fill(chatDraft);
+  const counts = [await boxes()];
+  counts.push(await turn("Aqua", aquaTab));
+  await page.locator("#aqua-panel-pane-textarea").fill(aquaDraft);
+  counts.push(await turn("Chat", chatTab));
+  const keptChat = await page.locator("#shared-input").inputValue();
+  await page.locator("#shared-composer button[type=submit]").click();
+  await threadPosition(page, chatDraft);
+
+  counts.push(await turn("Aqua", aquaTab));
+  const keptAqua = await page.locator("#aqua-panel-pane-textarea").inputValue();
+  await page.locator("#aqua-panel-pane-composer button[type=submit]").click();
+  const inAqua = await waitFor(async () => ((await page.locator("#aqua-panel-pane-thread").innerText()).includes(aquaDraft) ? true : null),
+    { what: "Aqua's draft in Aqua's thread" }).then(() => true, () => false);
+  const aquaText = await page.locator("#aqua-panel-pane-thread").innerText();
+
+  counts.push(await turn("Chat", chatTab));
+  const chatText = await page.locator("#shared-messages").innerText();
+  await page.locator("#aqua-panel-close").click();
+
+  const where = {
+    chat_in_chat: chatText.includes(chatDraft), aqua_in_chat: chatText.includes(aquaDraft),
+    aqua_in_aqua: inAqua, chat_in_aqua: aquaText.includes(chatDraft),
+  };
+  row("tabs",
+    counts.every((n) => n === 1) && keptChat === chatDraft && keptAqua === aquaDraft &&
+      where.chat_in_chat && !where.aqua_in_chat && where.aqua_in_aqua && !where.chat_in_aqua,
+    "a draft typed in each of the panel's tabs stays there as the tabs turn, one box shows each time, and each, sent, lands where its tab said",
+    { counts, kept: { chat: keptChat, aqua: keptAqua }, where });
 }
 
 async function main() {
@@ -829,6 +918,7 @@ async function main() {
 
     await checkThreadScroll(sender, recipient);
     await checkChatEscape(sender);
+    await checkTabs(sender);
   } catch (error) {
     console.error(error);
     for (const view of [sender, recipient, outsider]) {

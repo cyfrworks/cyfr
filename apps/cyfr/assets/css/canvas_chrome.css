@@ -5,13 +5,13 @@
  * controls and the edges the shell draws around each window and tile,
  * outside the app's frame; the shield and snap preview the `Canvas` hook
  * shows while a gesture runs (js/canvas/windows.js); the shelf along the
- * bottom with its dots; the shelf's right end, the gear, the chat and
- * Aqua (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
+ * bottom with its dots; the shelf's right end, the gear and Aqua
+ * (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
  * overlay over it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
  * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the
  * shelf and a Dashboard page's overlay 65, the shell's chips on the shelf
- * and the buttons at its right end 66, the top bar 66, the chat's and
- * Aqua's panels 70, the top bar while one of its menus is open 71 and the
+ * and the buttons at its right end 66, the top bar 66, Aqua's list and
+ * panel 70, the top bar while one of its menus is open 71 and the
  * drawer 72.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
@@ -189,7 +189,7 @@
 
 /* The shelf: along the bottom, under the apps' area, which ends at its top
  * edge. Its left end is the shell's chips' room, its right end the room of
- * the gear, the chat and Aqua (#shelf-end). */
+ * the gear and Aqua's one button (#shelf-end). */
 .canvas-shelf {
   position: absolute;
   inset: auto 0 0 0;
@@ -210,14 +210,15 @@
 .canvas-shelf-chips { width: 11rem; flex-shrink: 0; }
 
 /* The shelf's right end, the shell's own and outside the shelf, whose
- * backdrop filter would otherwise be the containing block of the overlays'
- * fixed panels: the gear, the chat with its unread count and Aqua, in that
- * order, centred in the shelf's height. It sets no z-index, so the panels
- * inside it stack with the page; its buttons stand above the shelf. Its
- * room is one number at each width (a phone's below), wide enough for both
- * counts at two digits: the shelf ends before it, and so does the
- * fallback's line. */
-:root { --canvas-shelf-end: 17.5rem; }
+ * backdrop filter would otherwise be the containing block of the panel's
+ * fixed boxes: the gear and Aqua's one button, which names whom its box
+ * sends to and counts what is new, in that order, centred in the shelf's
+ * height. It sets no z-index, so the panel inside it stacks with the page;
+ * its buttons stand above the shelf. Its room is one number at each width
+ * (a phone's below), wide enough for the gear and the button with its
+ * name at its widest (.shelf-end-name) and its count at two digits: the
+ * shelf ends before it, and so does the fallback's line. */
+:root { --canvas-shelf-end: 15.5rem; }
 .shelf-end {
   position: absolute;
   right: 8px;
@@ -245,6 +246,14 @@
   cursor: pointer;
 }
 #shelf-gear { padding: 0; }
+/* The one button's name, a thread's title on its chat tab: one line, cut
+ * short at the width the right end's room is sized for. */
+.shelf-end-name {
+  max-width: 7.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .shelf-end-button:hover { background: var(--color-surface-overlay); color: var(--chrome-ink, var(--color-text-primary)); }
 .shelf-end-button[aria-expanded="true"] {
   border-color: color-mix(in srgb, var(--chrome-accent, var(--color-accent-hover)) 45%, transparent);
@@ -268,28 +277,31 @@
 :root[data-chrome-glyphs="square"] .shelf-end-button,
 :root[data-chrome-glyphs="pixel"] .shelf-end-button { border-radius: 0; }
 
-/* The desktop's area (PrismWeb.Layouts' root): under the top bar, ending
- * before Aqua's panel while it is docked, whose width its hook writes on
- * the root as --aqua-pinned (js/aqua_panel/); floating, the panel writes
- * none and stands over the area. The shelf and its right end are inside
- * it, so they end before the panel too. */
+/* The desktop's area (PrismWeb.Layouts' root): under the top bar,
+ * beginning after the list of threads' column on the desk (--thread-list,
+ * aqua_panel.css) and ending before Aqua's panel while it is docked, whose
+ * width its hook writes on the root as --aqua-pinned (js/aqua_panel/);
+ * floating, the panel writes none and stands over the area. The shelf and
+ * its right end are inside it, so they begin after the list and end before
+ * the panel too. */
 .canvas-shell {
   position: absolute;
-  inset: 3rem var(--aqua-pinned, 0px) 0 0;
+  inset: 3rem var(--aqua-pinned, 0px) 0 var(--thread-list, 0px);
 }
 
 /* A Dashboard page over the desktop (PrismWeb.Layouts): the apps' area,
  * from the top bar to the shelf, which stays in reach. In the hand the
- * whole area; on the desk a panel inset in it, ending before Aqua's docked
- * panel as the desktop's area does. Prism's own theme, never a desktop's
- * chrome. */
+ * whole area; on the desk a panel inset in it, beginning after the list's
+ * column and ending before Aqua's docked panel as the desktop's area does.
+ * Prism's own theme, never a desktop's chrome. */
 .settings-overlay {
   position: absolute;
   inset: 3rem 0 var(--canvas-shelf-height) 0;
 }
 @media (width >= 768px) {
   .settings-overlay {
-    inset: calc(3rem + 10px) calc(14px + var(--aqua-pinned, 0px)) calc(var(--canvas-shelf-height) + 10px) 14px;
+    inset: calc(3rem + 10px) calc(14px + var(--aqua-pinned, 0px)) calc(var(--canvas-shelf-height) + 10px)
+      calc(14px + var(--thread-list, 0px));
     border-radius: 14px;
     border: 1px solid var(--color-border-default);
     box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
@@ -350,10 +362,9 @@
  * one included, so each comes back with a tap: the chips' room narrows to
  * the Devices chip, an open app shows as its icon, its name in its title
  * and label, and the right end narrows to its icons: Aqua shows its orb
- * and count, its word kept as the button's name. Chat has no icon and
- * keeps its word. */
+ * and count, its word kept as the button's name. */
 @media (width < 768px) {
-  :root { --canvas-shelf-end: 13rem; }
+  :root { --canvas-shelf-end: 7.5rem; }
   #aqua-panel-button { font-size: 0; gap: 0; }
   #aqua-panel-button .shelf-end-count { margin-left: 6px; }
   .canvas-shelf { gap: 6px; }
@@ -368,11 +379,12 @@
  * fallback's line after them (PrismWeb.SystemLayer), and while it stands
  * the chips' room widens to hold it, so the open apps stand to
  * its right rather than under it. The line starts after the Devices chip
- * (4.75rem) and ends before the right end's room. */
+ * (4.75rem) and ends before the right end's room, inside the desktop's
+ * area: after the list's column and before a docked panel. */
 #shell:has(#canvas-shelf) #shell-devices,
 #shell:has(#canvas-shelf) #system-layer-desktop-notice { bottom: calc((var(--canvas-shelf-height) - 26px) / 2); }
-#system-layer-desktop-notice { width: min(30rem, 100vw - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end)); }
-#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + min(30rem, 100vw - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end))); }
+#system-layer-desktop-notice { width: min(30rem, 100vw - var(--thread-list, 0px) - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end)); }
+#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + min(30rem, 100vw - var(--thread-list, 0px) - var(--aqua-pinned, 0px) - 4.75rem - var(--canvas-shelf-end))); }
 
 /* A desktop's own colours: the lines and the quieter surfaces drawn from
  * its four, where the console's tokens draw them otherwise. */

@@ -183,36 +183,48 @@ describe("on the desk", () => {
     }
   })
 
-  test("docked, it leaves the page the desk's narrowest width: a drag stops there, and a " +
-    "window with no room for its least width beside the page shows it floating", () => {
+  test("docked, it leaves the page the desk's narrowest width after the list's column: a drag " +
+    "stops there, and a window with no room for its least width beside the page shows it floating", () => {
+    screen(1600, 800)
     const root = {}
+    // The list of threads stands at the screen's left edge, 240 pixels wide.
+    const LIST = 240
+    const list = {getBoundingClientRect: () => ({left: 0, right: LIST, top: 48, bottom: 800})}
     globalThis.document = {
       documentElement: {style: {setProperty: (k, v) => (root[k] = v), removeProperty: (k) => delete root[k]}},
-      getElementById: () => null,
+      getElementById: (id) => (id === "aqua-panel-list" ? list : null),
       addEventListener() {},
       removeEventListener() {}
     }
     try {
-      const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
-      gesture(p, edge("w"), [880, 300], [0, 300])
-      assert.deepEqual(p.drawn(), {x: 768, y: 0, w: 512, h: 800})
-      assert.deepEqual(root, {"--aqua-pinned": "512px"})
+      const p = panel({x: "400", y: "100", w: "400", h: "500", docked: "true"})
+      assert.deepEqual(p.drawn(), {x: 1200, y: 0, w: 400, h: 800})
+      gesture(p, edge("w"), [1200, 300], [0, 300])
+      // The page keeps 768 pixels after the list's column.
+      assert.deepEqual(p.drawn(), {x: LIST + 768, y: 0, w: 592, h: 800})
+      assert.deepEqual(root, {"--aqua-pinned": "592px"})
       assert.equal(p.el.dataset.aquaPinned, "true")
 
-      assert.deepEqual(p.pushed, [{event: "place", payload: {x: 100, y: 100, w: 512, h: 500, vw: 1280, vh: 800}}])
+      assert.deepEqual(p.pushed, [{event: "place", payload: {x: 400, y: 100, w: 592, h: 500, vw: 1600, vh: 800}}])
 
       // Narrowed under it past the room for its least width: it floats.
-      window.innerWidth = 768 + 299
+      window.innerWidth = LIST + 768 + 299
       windowListeners.resize()
-      assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 512, h: 500})
+      assert.deepEqual(p.drawn(), {x: 400, y: 100, w: 592, h: 500})
       assert.deepEqual(root, {})
       assert.equal(p.el.dataset.aquaPinned, undefined)
 
       // Widened to that room: docked again, as wide as the room.
-      window.innerWidth = 768 + 300
+      window.innerWidth = LIST + 768 + 300
       windowListeners.resize()
-      assert.deepEqual(p.drawn(), {x: 768, y: 0, w: 300, h: 800})
+      assert.deepEqual(p.drawn(), {x: LIST + 768, y: 0, w: 300, h: 800})
       assert.deepEqual(root, {"--aqua-pinned": "300px"})
+
+      // Floating, it stays out of the list's column.
+      p.el.dataset.docked = "false"
+      p.hook.updated()
+      gesture(p, GRIP, [500, 120], [0, 120])
+      assert.equal(p.drawn().x, LIST)
     } finally {
       delete globalThis.document
     }
@@ -481,7 +493,7 @@ describe("Ctrl+J", () => {
   test("sends toggle and keeps the browser's own binding off it", () => {
     const pushed = []
     const hook = Object.create(AquaPanelKeys)
-    Object.assign(hook, {el: {querySelector: () => null}, pushEvent: (event) => pushed.push(event)})
+    Object.assign(hook, {el: {querySelector: () => null}, pushEvent: (event) => pushed.push(event), handleEvent() {}})
     hook.mounted()
     let prevented = false
     windowListeners.keydown(key({ctrlKey: true, preventDefault: () => (prevented = true)}))
@@ -490,5 +502,130 @@ describe("Ctrl+J", () => {
     assert.equal(prevented, true)
     hook.destroyed()
     assert.equal(windowListeners.keydown, undefined)
+  })
+})
+
+describe("the server's aqua:list", () => {
+  function keys() {
+    const pushed = []
+    const handlers = {}
+    const hook = Object.create(AquaPanelKeys)
+    Object.assign(hook, {
+      el: {querySelector: () => null},
+      pushEvent: (event, payload) => pushed.push({event, payload}),
+      handleEvent: (event, fn) => (handlers[event] = fn)
+    })
+    hook.mounted()
+    return {hook, pushed, serve: () => handlers["aqua:list"]({})}
+  }
+
+  // The list's search, inside the list.
+  function listed() {
+    const search = {focused: false, focus() { this.focused = true }}
+    const list = {querySelector: (selector) => (selector === 'input[type="search"]' ? search : null)}
+    globalThis.document = {getElementById: (id) => (id === "aqua-panel-list" ? list : null)}
+    return search
+  }
+
+  afterEach(() => delete globalThis.document)
+
+  test("in the hand sends back, so the sheet shows the list", () => {
+    screen(390, 800)
+    const search = listed()
+    const k = keys()
+    k.serve()
+    assert.deepEqual(k.pushed, [{event: "back", payload: {}}])
+    assert.equal(search.focused, false)
+    k.hook.destroyed()
+  })
+
+  test("on the desk puts the focus in the list's search and sends nothing", () => {
+    const search = listed()
+    const k = keys()
+    k.serve()
+    assert.deepEqual(k.pushed, [])
+    assert.equal(search.focused, true)
+    k.hook.destroyed()
+  })
+})
+
+describe("the list in the hand, as the open panel's sheet", () => {
+  // The panel's root as the server renders it, showing `showing`, open
+  // (the sheet drawn) or closed; the list and the one button, each
+  // taking the focus.
+  function root({showing, open = true}) {
+    const pushed = []
+    const sheet = {contains: () => false}
+    const focused = []
+    const list = {id: "aqua-panel-list", focus: () => focused.push("list")}
+    const button = {focus: () => focused.push("button")}
+    globalThis.document = {
+      activeElement: null,
+      querySelector: () => null,
+      getElementById: (id) => ({"aqua-panel-list": list, "aqua-panel-button": button})[id] ?? null
+    }
+    const el = {dataset: {showing}, querySelector: (selector) => (selector === "#aqua-panel-sheet" && open ? sheet : null)}
+    const hook = Object.create(AquaPanelKeys)
+    Object.assign(hook, {el, pushEvent: (event, payload) => pushed.push({event, payload}), handleEvent() {}})
+    hook.mounted()
+    return {hook, el, pushed, focused}
+  }
+
+  const IN_LIST = {closest: (selector) => (selector === "#aqua-panel-list" ? {} : null)}
+  const escape = (event) => windowListeners.keydown({key: "Escape", target: IN_LIST, preventDefault() {}, ...event})
+
+  afterEach(() => delete globalThis.document)
+
+  test("Escape from inside it closes the panel and gives the focus to the one button, unless something inside took it", () => {
+    screen(390, 800)
+    const r = root({showing: "list"})
+    let prevented = false
+    escape({defaultPrevented: true})
+    escape({isComposing: true})
+    escape({target: OUTSIDE})
+    assert.deepEqual(r.pushed, [])
+    escape({preventDefault: () => (prevented = true)})
+    assert.equal(prevented, true)
+    assert.deepEqual(r.pushed, [{event: "close", payload: {}}])
+    assert.deepEqual(r.focused, ["button"])
+    r.hook.destroyed()
+  })
+
+  test("Escape in the list is nothing of the panel's on the desk, while the sheet shows the thread, or closed", () => {
+    for (const [width, showing, open] of [[1280, "list", true], [390, "thread", true], [390, "list", false]]) {
+      screen(width, 800)
+      const r = root({showing, open})
+      escape({})
+      assert.deepEqual(r.pushed, [], `${width} ${showing} ${open}`)
+      r.hook.destroyed()
+    }
+  })
+
+  test("the way back brings it in with the focus, the way back gone with the sheet's header; on the desk the focus stays", () => {
+    screen(390, 800)
+    const r = root({showing: "thread"})
+    r.el.dataset.showing = "list"
+    r.hook.updated()
+    assert.deepEqual(r.focused, ["list"])
+    r.hook.updated()
+    assert.deepEqual(r.focused, ["list"], "only as it comes in")
+    r.hook.destroyed()
+
+    screen(1280, 800)
+    const desk = root({showing: "thread"})
+    desk.el.dataset.showing = "list"
+    desk.hook.updated()
+    assert.deepEqual(desk.focused, [])
+    desk.hook.destroyed()
+  })
+
+  test("Ctrl+J from inside it closes the panel with the focus on the one button", () => {
+    screen(390, 800)
+    const r = root({showing: "list"})
+    globalThis.document.activeElement = IN_LIST
+    windowListeners.keydown({ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, key: "j", preventDefault() {}})
+    assert.deepEqual(r.pushed, [{event: "toggle", payload: {}}])
+    assert.deepEqual(r.focused, ["button"])
+    r.hook.destroyed()
   })
 })

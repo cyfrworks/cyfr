@@ -11,7 +11,7 @@ defmodule Cyfr.BusTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Bus
-  alias Cyfr.Bus.{Execution, Notify, Ping, Progress, RoomInView, Session, VaultEntry}
+  alias Cyfr.Bus.{AquaAsk, Execution, Notify, Ping, Progress, Session, VaultEntry}
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
   defp actor(athanor_id), do: Prima.Actor.in_athanor(instance(), athanor_id)
@@ -212,12 +212,12 @@ defmodule Cyfr.BusTest do
 
   describe "the page topics" do
     test "stay on this node and carry their own structs" do
-      room = Bus.room_feed("phx-1")
-      assert :ok = Bus.subscribe_page(room)
-      assert :ok = Bus.broadcast_page(room, RoomInView.new(%{"thread_id" => "t"}))
-      assert_receive %RoomInView{room: %{"thread_id" => "t"}}
+      page = Bus.aqua_ask("phx-1")
+      assert :ok = Bus.subscribe_page(page)
+      assert :ok = Bus.broadcast_page(page, AquaAsk.new("About the runs widget: "))
+      assert_receive %AquaAsk{sentence: "About the runs widget: "}
 
-      assert_raise ArgumentError, fn -> Bus.broadcast_page(room, Ping.new(room)) end
+      assert_raise ArgumentError, fn -> Bus.broadcast_page(page, Ping.new(page)) end
       assert_raise ArgumentError, fn -> Bus.subscribe_page(Bus.sessions()) end
     end
   end
@@ -393,11 +393,11 @@ defmodule Cyfr.BusTest do
     end
 
     test "of a page payload raises, and publishes once after the commit" do
-      topic = Bus.room_feed("phx-held")
+      topic = Bus.aqua_ask("phx-held")
       :ok = Bus.subscribe_page(topic)
-      in_view = RoomInView.new(%{"thread_id" => "held"})
+      asked = AquaAsk.new("About the held widget: ")
 
-      held(fn -> Bus.broadcast_page(topic, in_view) end, in_view)
+      held(fn -> Bus.broadcast_page(topic, asked) end, asked)
     end
   end
 
@@ -600,7 +600,7 @@ defmodule Cyfr.BusTest do
     test "refuses a key that is not a tenant row, or a subject its row does not take" do
       for {key, subject} <- [
             {:sessions, nil},
-            {:room_feed, "x"},
+            {:aqua_ask, "x"},
             {:no_such_topic, nil},
             {:mcp_servers, "x"},
             {:execution_events, nil},

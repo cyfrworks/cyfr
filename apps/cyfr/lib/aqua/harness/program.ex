@@ -75,9 +75,9 @@ defmodule Aqua.Harness.Program do
   follow. A post and a fresh session's context are in the words
   `Aqua.Reader` gives an API request, and what they bring in joins the
   turn before it is read. The post that opened the turn carries the room
-  excerpt the sender attached after its text, the one block an API
-  request carries (`Aqua.Loop.Request.excerpt_block/1`), and no other post
-  does. A post carries its files after its text as the
+  excerpt the sender attached after its text, in the outside frame, the
+  one block an API request carries (`Aqua.Loop.Request.excerpt_block/2`),
+  and no other post does. A post carries its files after its text as the
   API path words them (`Aqua.Loop.Turn.file_block/2`), an image or a PDF
   as itself where the wire carries its type; a file never refuses a
   post, and one past
@@ -1360,11 +1360,12 @@ defmodule Aqua.Harness.Program do
   # The room excerpt the sender attached, read when the turn was built
   # (`Aqua.Loop.Turn`, `Aqua.RoomExcerpt.read/2`, under the person's own
   # seat in that shared thread), goes after the text of the post that
-  # opened the turn, as an API request carries it after that message
-  # (`Aqua.Loop.Request.excerpt_block/1`); no other post carries it.
-  defp excerpt(%{spec: %{excerpt: excerpt}, turn: %{message_id: id}}, %{id: id})
+  # opened the turn, in the outside frame, as an API request carries it
+  # after that message (`Aqua.Loop.Request.excerpt_block/2`); no other
+  # post carries it.
+  defp excerpt(%{spec: %{excerpt: excerpt}, turn: %{message_id: id}} = work, %{id: id})
        when is_binary(excerpt),
-       do: [Aqua.Loop.Request.excerpt_block(excerpt)]
+       do: [Aqua.Loop.Request.excerpt_block(excerpt, Reader.token(work.ctx.instance))]
 
   defp excerpt(_work, _row), do: []
 
