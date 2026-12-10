@@ -579,13 +579,12 @@ defmodule Emissary.External.ReconcilerTest do
       actor = Sanctum.Context.actor(ctx)
       {:ok, row} = Arca.VaultStorage.get(actor, entry.id)
 
-      {:ok, _blocked} =
+      {:ok, _moved} =
         Arca.VaultStorage.move_binding(
           actor,
           entry.id,
           row.binding_digest,
-          %{field_names: Jason.encode!(["token", "scope"]), binding_digest: "sha256:rebound"},
-          "needs_consent"
+          %{field_names: Jason.encode!(["token", "scope"]), binding_digest: "sha256:rebound"}
         )
 
       {:ok, %{"rebound-token" => {^payload_rev, moved}}} =

@@ -101,7 +101,6 @@ defmodule Cyfr.Test.SandboxTest do
   alias Cyfr.Test.{Sandbox, TwoServices}
   alias Cyfr.Test.SandboxTest.WorkingView
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @endpoint CyfrWeb.Endpoint
 
@@ -909,7 +908,6 @@ defmodule Cyfr.Test.SandboxTest do
       ctx = Sanctum.TestContext.local(:api)
       Sanctum.TestContext.ready!(ctx.athanor_id)
       :ok = Probe.publish_probe!(ctx)
-      {:ok, _minted} = Bootstrap.run(ctx)
       {:ok, ctx: ctx, seen: seen}
     end
 
@@ -928,9 +926,7 @@ defmodule Cyfr.Test.SandboxTest do
         Task.Supervisor.start_child(Opus.TaskSupervisor, fn ->
           Process.delete(:"$callers")
 
-          Opus.run_root(ctx, :default, Probe.probe_ref(), Probe.held_input(),
-            execution_id: root_id
-          )
+          Opus.run_root(ctx, Probe.probe_ref(), Probe.held_input(), execution_id: root_id)
         end)
 
       assert_receive {:held, ^root_id, _call}, 30_000

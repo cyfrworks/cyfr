@@ -117,7 +117,6 @@ defmodule Cyfr.Test.AthanorFixturePurgeTest do
       assert during_counts["athanors"] == before_counts["athanors"] + 1
       assert during_counts["users"] == before_counts["users"] + 1
       assert during_counts["entries"] > before_counts["entries"]
-      assert during_counts["consents"] > before_counts["consents"]
       assert during_counts["storage_units"] > before_counts["storage_units"]
 
       :ok =

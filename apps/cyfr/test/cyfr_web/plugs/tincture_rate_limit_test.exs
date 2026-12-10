@@ -58,15 +58,10 @@ defmodule CyfrWeb.Plugs.TinctureRateLimitTest do
       |> Plug.Test.conn(path)
       |> CyfrWeb.Ingress.put_instance(Arca.Test.SuiteBoot.instance())
 
-  # A request on the tincture route, with the params its match binds.
-  defp build_conn(ip \\ {127, 0, 0, 1}, tincture \\ "test-app", publisher \\ "local") do
-    admitted("/t/home/#{publisher}/#{tincture}")
+  # A request on a tincture data route from `ip`.
+  defp build_conn(ip \\ {127, 0, 0, 1}) do
+    admitted("/_f/v1/invoke", :post)
     |> Map.put(:remote_ip, ip)
-    |> Map.put(:path_params, %{
-      "athanor" => "home",
-      "publisher" => publisher,
-      "tincture_name" => tincture
-    })
   end
 
   # A request the proxy listener accepted, the one listener whose
@@ -91,14 +86,6 @@ defmodule CyfrWeb.Plugs.TinctureRateLimitTest do
       assert Plug.Conn.get_resp_header(result, "retry-after") != []
     end
 
-    test "different tinctures have independent limits" do
-      for _ <- 1..3 do
-        TinctureRateLimit.call(build_conn({127, 0, 0, 1}, "app-a"), opts())
-      end
-
-      refute TinctureRateLimit.call(build_conn({127, 0, 0, 1}, "app-b"), opts()).halted
-    end
-
     test "different IPs have independent limits" do
       for _ <- 1..3 do
         TinctureRateLimit.call(build_conn({10, 0, 0, 1}), opts())
@@ -116,23 +103,8 @@ defmodule CyfrWeb.Plugs.TinctureRateLimitTest do
       refute TinctureRateLimit.call(build_conn(), opts(bucket: :test_asset)).halted
     end
 
-    test "two athanors hosting the same publisher and name have independent limits" do
-      for _ <- 1..3 do
-        TinctureRateLimit.call(build_conn({127, 0, 0, 3}), opts())
-      end
-
-      other =
-        {127, 0, 0, 3}
-        |> build_conn()
-        |> Map.update!(:path_params, &Map.put(&1, "athanor", "other"))
-
-      assert TinctureRateLimit.call(build_conn({127, 0, 0, 3}), opts()).halted
-      refute TinctureRateLimit.call(other, opts()).halted
-    end
-
-    # B holds A's athanor id: the same route from the same address at B
-    # has its own budget.
-    test "two CYFRs holding the same athanor, publisher and name have independent limits" do
+    # The same route from the same address at B has its own budget.
+    test "two CYFRs have independent limits for the same route and address" do
       b = %Prima.Instance{
         id: Prima.Instance.new_id(),
         activation: Prima.Instance.new_activation()
@@ -144,19 +116,6 @@ defmodule CyfrWeb.Plugs.TinctureRateLimitTest do
 
       assert TinctureRateLimit.call(build_conn({127, 0, 0, 8}), opts()).halted
       refute TinctureRateLimit.call(at_b, opts()).halted
-    end
-
-    test "routes without the tincture route's params key as unknown (per-IP)" do
-      conn =
-        admitted("/_f/v1/invoke", :post)
-        |> Map.put(:remote_ip, {127, 0, 0, 4})
-
-      for _ <- 1..3 do
-        refute TinctureRateLimit.call(conn, opts()).halted
-      end
-
-      assert TinctureRateLimit.call(conn, opts()).halted
-      refute TinctureRateLimit.call(Map.put(conn, :remote_ip, {127, 0, 0, 44}), opts()).halted
     end
 
     test "a private version's files key per asset credential, whatever the address" do

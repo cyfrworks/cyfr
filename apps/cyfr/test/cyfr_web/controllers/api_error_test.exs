@@ -37,7 +37,6 @@ defmodule CyfrWeb.ApiErrorTest do
     invalid_argument: 400,
     unauthenticated: 401,
     forbidden: 403,
-    consent_required: 403,
     confirmation_required: 428,
     not_found: 404,
     conflict: 409,

@@ -3,14 +3,15 @@
 
 defmodule Cyfr.IngressInventoryTest do
   @moduledoc """
-  Inventories execution entry points to verify credential-grant checks.
+  Inventories execution entry points to verify their credential checks.
 
   A runtime registry of ingresses would be architecture invented for a
   test. Instead the code is scanned for callers of the run family and
   compared against a literal allowlist — so a NEW ingress fails here
   until someone classifies it, which is the fail-closed direction. The
   second arm (`Opus.CredentialedIngressGateTest`) proves each
-  classified ingress yields no credentials without a profile.
+  classified ingress roots its run on its reagent's manifest, holding a
+  credential only through a need that manifest declares.
   """
 
   use ExUnit.Case, async: true
@@ -32,16 +33,20 @@ defmodule Cyfr.IngressInventoryTest do
     # console shell and `/mcp` render its outcomes; none calls run_root).
     "apps/cyfr/lib/opus/tincture.ex" => :tincture,
     # A press of a feed's action (`feed.press`), behind the gate call that
-    # asked for it, rooted at the feed binding's own profile.
+    # asked for it, rooted at its reagent's own manifest.
     "apps/cyfr/lib/opus/feeds.ex" => :feed,
     # A reagent's children run under the authority CYFR holds for the parent's
     # attempt, never their own, admitted for the parent's runner.
     "apps/cyfr/lib/opus/host/children.ex" => :in_chain,
     # A turn's runs: a model's call, a step's reagent and a launch, each a
-    # root under its reagent's own grant that names the turn (`Opus.run_root/5`).
+    # root on its reagent's own manifest that names the turn (`Opus.run_root/4`).
     "apps/cyfr/lib/aqua/harness/api.ex" => :turn,
     "apps/cyfr/lib/aqua/loop/binding.ex" => :turn,
-    "apps/cyfr/lib/aqua/loop/turn.ex" => :turn
+    "apps/cyfr/lib/aqua/loop/turn.ex" => :turn,
+    # The console's listing of a brain's models, a root on the brain's own
+    # manifest run as Aqua (`Opus.run_root/4` with `:aqua`), so the standing
+    # answer that covers a turn's model call covers it.
+    "apps/cyfr/lib/aqua/models.ex" => :aqua
   }
 
   @patterns [
@@ -83,7 +88,7 @@ defmodule Cyfr.IngressInventoryTest do
 
       #{unclassified |> MapSet.to_list() |> Enum.sort() |> Enum.join("\n  ")}
 
-    Every ingress must run under a consent-rooted authority. Add it to
+    Every ingress must run under the authority its manifest builds. Add it to
     @allowed here AND to the per-ingress credential gate in
     apps/cyfr/test/opus/credentialed_ingress_gate_test.exs.
     """
@@ -96,8 +101,8 @@ defmodule Cyfr.IngressInventoryTest do
   end
 
   # The ingresses proper. Each starts its root through `Opus`,
-  # which derives the authority a run is admitted under from the selected
-  # profile's consent; admitting or dispatching directly would skip that.
+  # which builds the authority a run is admitted under from its reagent's
+  # manifest; admitting or dispatching directly would skip that.
   @ingress_files ~w(
     apps/cyfr/lib/opus/provider.ex
     apps/cyfr/lib/opus/schedules/scheduler.ex
@@ -130,8 +135,8 @@ defmodule Cyfr.IngressInventoryTest do
 
              #{Enum.join(direct, "\n  ")}
 
-           A run started that way is admitted under an authority no consent
-           was loaded for.
+           A run started that way is admitted under an authority no manifest
+           built.
            """
   end
 

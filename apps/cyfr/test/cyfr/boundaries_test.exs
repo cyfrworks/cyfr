@@ -111,15 +111,6 @@ defmodule Cyfr.BoundariesTest do
 
   defp lines_read(scanned), do: Enum.sum(for {_path, lines} <- scanned, do: length(lines))
 
-  # The application a module is loaded from, nil for one no loaded
-  # application claims.
-  defp app_of(module) do
-    case :application.get_application(module) do
-      {:ok, app} -> app
-      :undefined -> nil
-    end
-  end
-
   # `.../Elixir.Cyfr.JCS.beam` is the module `Prima.JCS`. An Erlang module's
   # beam carries no prefix and yields its own name, which no layer claims.
   defp module_name(path),
@@ -497,7 +488,6 @@ defmodule Cyfr.BoundariesTest do
       # The one reader does name them, so a scan that found none above it
       # found none because there are none, not because it cannot see them.
       below = Boundaries.surface_reaches(row, names("apps/sanctum/lib/**/*.ex"))
-      assert MapSet.member?(below, "Arca.ConsentStorage")
       assert MapSet.member?(below, "Arca.RegistryTokenStorage")
       assert MapSet.member?(below, "Arca.Athanors")
       assert MapSet.member?(below, "Arca.DecisionLog")
@@ -505,10 +495,9 @@ defmodule Cyfr.BoundariesTest do
       assert MapSet.member?(below, "Arca.PolicyLog")
     end
 
-    test "the security-row roster is exactly the thirty-one stores and the transitions, each a module" do
+    test "the security-row roster is exactly the twenty-eight stores and the transitions, each a module" do
       assert Enum.sort(Boundaries.sanctum_only_storage()) ==
                Enum.sort(~w(
-                 Arca.ConsentStorage Arca.ConsentProofStorage Arca.ProfileStorage
                  Arca.VaultStorage Arca.SessionStorage
                  Arca.ApiKeyStorage Arca.RegistryTokenStorage Arca.ProviderCredentialStorage
                  Arca.WebhookStorage Arca.FrameCredentials Arca.PairedClients Arca.Users
@@ -937,20 +926,19 @@ defmodule Cyfr.BoundariesTest do
     # the shell's canvas validation mints, and nothing else mints one.
     test "the console mints a validation credential from the canvas validation alone" do
       assert Boundaries.sanctum_exports()["Sanctum.TinctureAuth"][:mint_validation_credential] ==
-               5
+               4
 
       callers =
         for path <- beams(:cyfr),
             Beams.production?(path),
-            {"Sanctum.TinctureAuth", :mint_validation_credential, 5} in sanctum_reaches(
+            {"Sanctum.TinctureAuth", :mint_validation_credential, 4} in sanctum_reaches(
               String.to_charlist(path)
             ),
             do: Path.basename(path, ".beam")
 
       assert callers == ["Elixir.Prism.CanvasValidation"]
 
-      # The frames read the grant revision a credential binds through the
-      # Compendium domain, never through consent's own entries.
+      # The console domain's code names nothing of `Sanctum.Consent`.
       prism =
         for path <- beams(:cyfr),
             Beams.production?(path),
@@ -971,7 +959,7 @@ defmodule Cyfr.BoundariesTest do
 
       assert "Sanctum.TinctureAuth" in row.allow
       refute "Sanctum.Consent" in row.allow
-      assert row.reason =~ "(`mint_validation_credential/5`)"
+      assert row.reason =~ "(`mint_validation_credential/4`)"
     end
 
     # A canvas's page reads the frame its path names under its asset
@@ -1569,13 +1557,13 @@ defmodule Cyfr.BoundariesTest do
          defmodule PrismWeb.PlantedLive do
            alias Arca.Execution
 
-           def public?(actor, ref), do: Arca.ConsentStorage.profiles(actor, ref)
+           def entry(actor, id), do: Arca.VaultStorage.get(actor, id)
            def run(actor, id), do: Execution.get(actor, id)
          end
          ''')}
       ]
 
-      assert Boundaries.surface_violations(row, planted) == ["Arca.ConsentStorage"]
+      assert Boundaries.surface_violations(row, planted) == ["Arca.VaultStorage"]
 
       # Standing is a security row too: a surface that asks the athanor
       # store whose athanor it is, rather than Sanctum, is refused.
@@ -1657,8 +1645,8 @@ defmodule Cyfr.BoundariesTest do
         {"apps/cyfr/lib/prism_web/live/planted_consent_live.ex",
          CodeLines.aliases(~S'''
          defmodule PrismWeb.PlantedConsentLive do
-           def public?(ctx, ref), do: Sanctum.Consent.profiles(ctx, ref)
-           def grant(ctx), do: Sanctum.Consent.Commit.commit(ctx, %{})
+           def waiting(ctx), do: Sanctum.Consent.waiting_confirmations(ctx)
+           def confirm(ctx), do: Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{})
          end
          ''')}
       ]
@@ -1916,72 +1904,6 @@ defmodule Cyfr.BoundariesTest do
         assert Boundaries.surface_violations(row, planted) ==
                  ["Opus.Admission", "Opus.Charge"]
       end
-    end
-
-    # The assistant reads one thing of the consent plane: what a source
-    # declares, through consent's derivation. The facade itself, the
-    # accounts read, the loader and the plane that writes a consent stay out
-    # of reach, and the row allows that one alone, so a later reach fails
-    # rather than rides.
-    test "the assistant reads consent's derivation, and nothing else of the consent plane" do
-      row =
-        Enum.find(
-          Boundaries.surfaces(),
-          &(&1.into == "Sanctum.Consent" and "apps/cyfr/lib/aqua/**/*.ex" in &1.from)
-        ) || flunk("no surface row fences the assistant out of the consent plane")
-
-      planted = [
-        {"apps/cyfr/lib/aqua/planted.ex",
-         CodeLines.aliases(~S'''
-         defmodule Aqua.Planted do
-           def declared(ctx, ref), do: Sanctum.Consent.ShapeDerivation.manifest_blocks(ctx, ref)
-           def account(ctx, ref), do: Sanctum.Consent.Accounts.resolve(ctx, :default, ref, "Work")
-           def grant(ctx), do: Sanctum.Consent.Commit.commit(ctx, %{})
-           def profiles(ctx, ref), do: Sanctum.Consent.profiles(ctx, ref)
-           def head(ctx, p, c), do: Sanctum.Consent.Loader.admitted_blob(ctx, p, c)
-         end
-         ''')}
-      ]
-
-      assert Boundaries.surface_violations(row, planted) == [
-               "Sanctum.Consent",
-               "Sanctum.Consent.Accounts",
-               "Sanctum.Consent.Commit",
-               "Sanctum.Consent.Loader"
-             ]
-
-      assert row.allow == ["Sanctum.Consent.ShapeDerivation"]
-    end
-
-    # The accounts read is read-only by construction: every module it calls,
-    # outside the contracts and the language's own runtime, is one of the
-    # reads it is documented to make, or the loader's one reading of a
-    # damaged head. A write added there fails here.
-    test "the assistant's accounts read calls only reads of the consent plane" do
-      beam =
-        :sanctum
-        |> Application.app_dir("ebin")
-        |> Path.join("Elixir.Sanctum.Consent.Accounts.beam")
-        |> String.to_charlist()
-
-      runtime = [:prima, :elixir, :stdlib, :kernel, :erts]
-
-      calls =
-        for {module, function, arity} <- Beams.reaches(beam),
-            module != Sanctum.Consent.Accounts,
-            app_of(module) not in runtime,
-            uniq: true,
-            do: "#{inspect(module)}.#{function}/#{arity}"
-
-      assert Enum.sort(calls) == [
-               "Arca.ConsentStorage.active_heads/2",
-               "Sanctum.Consent.Loader.admitted_blob/3",
-               "Sanctum.Consent.Loader.damage?/1",
-               "Sanctum.Consent.Loader.damage_refusal/3",
-               "Sanctum.Consent.head_consent/2",
-               "Sanctum.Consent.profiles/2",
-               "Sanctum.Context.actor/1"
-             ]
     end
 
     test "a domain that takes a connection is reported with its file and line" do

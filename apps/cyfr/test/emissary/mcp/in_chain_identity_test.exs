@@ -58,14 +58,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     {:ok, auth} =
       Authority.root(
-        %{
-          profile_id: "prof-matrix",
-          consent_id: "consent-matrix",
-          source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{node => "sha256:matrix"}
-        },
+        %{source_ref: node, activation: %{node => "sha256:matrix"}},
         blob,
         ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
       )

@@ -48,7 +48,7 @@ defmodule Cyfr.AdmissionOriginTest do
   origin and a child's its parent's, so a child of a scheduled root is
   `schedule` and never `interactive`; a frame's run is rooted under the
   frame path's origin; a webhook replayed carries the same origin under
-  the idempotency it already has; and a hidden frame its background grant
+  the idempotency it already has; and a hidden frame its background declaration
   keeps live is admitted on the frame path like a shown one.
   """
 
@@ -320,7 +320,6 @@ defmodule Cyfr.AdmissionOriginTest do
         resolved_reference: @dep_ref,
         # A reagent's schedule carries the call each fire runs.
         input: ~s({"function":"api#run","args":{}}),
-        profile_id: "prof_origin_dep",
         next_run_at: DateTime.add(DateTime.utc_now(), -5, :second),
         cap: 1_000
       })
@@ -463,9 +462,9 @@ defmodule Cyfr.AdmissionOriginTest do
       source = frame_source!()
       runnable_dep!(source)
 
-      node = tincture!(source, "origin-run", %{}, [%{"ref" => @dep, "reason" => "dep"}])
-      _owner = tincture_profile!(source, node, :owner)
-      frame = frame!(source, "origin-run", digest_of("origin-run"), 1)
+      tincture!(source, "origin-run", %{}, [%{"ref" => @dep, "reason" => "dep"}])
+      start_worker_once!()
+      frame = frame!(source, "origin-run", digest_of("origin-run"))
 
       body = TinctureWire.request(:invoke, %{ref: @dep_ref, function: "api#run", args: %{}})
       assert data(:invoke, body, bearer: frame.bearer).status == 200
@@ -547,10 +546,9 @@ defmodule Cyfr.AdmissionOriginTest do
       deps = [%{"ref" => "r:local.echo", "reason" => "echo"}]
       tincture!(source, name, block, deps)
       tincture!(source, name, block, deps, "2.0.0")
-      revision = granted!(source, name)
 
       for version <- ["1.0.0", "2.0.0"] do
-        frame = frame!(source, name, digest_of(name, version), revision, version)
+        frame = frame!(source, name, digest_of(name, version), version)
 
         request =
           TinctureWire.request(:action, %{
@@ -629,8 +627,8 @@ defmodule Cyfr.AdmissionOriginTest do
     test "a key's invoke of a tincture names the tincture, over the key behind it" do
       %{source: source} = seated!()
       runnable_dep!(source)
-      node = tincture!(source, "caller-key", %{}, [%{"ref" => @dep, "reason" => "dep"}])
-      _owner = tincture_profile!(source, node, :owner)
+      tincture!(source, "caller-key", %{}, [%{"ref" => @dep, "reason" => "dep"}])
+      start_worker_once!()
 
       {:ok, key} =
         Sanctum.TestContext.create_key(source, %{
@@ -703,7 +701,7 @@ defmodule Cyfr.AdmissionOriginTest do
   describe "a hidden frame" do
     @window %{x: 0, y: 0, w: 3000, h: 5000}
 
-    test "the shell suspends a hidden frame only when it holds no background grant" do
+    test "the shell suspends a hidden frame only when it declares no background" do
       # An app over the daily thread's canvas, shown, and two over a
       # workspace thread's, hidden.
       idle = {:app, "thread_work", "t:local.idle"}
@@ -722,11 +720,11 @@ defmodule Cyfr.AdmissionOriginTest do
       assert Prism.Frames.plan(frames) == [{:freeze, idle}]
     end
 
-    test "one its background grant keeps live is admitted as interactive; a suspended one is refused" do
+    test "one its background declaration keeps live is admitted as interactive; a suspended one is refused" do
       source = frame_source!()
       frame = frame!(source, "hidden-dash", declared!(source, "hidden-dash"))
 
-      # Hidden but standing, as its background grant leaves it: admitted on
+      # Hidden but standing, as its background declaration leaves it: admitted on
       # the frame path, and the origin says how, not that anyone watches.
       conn = action(frame.bearer, "system.status")
       assert conn.status == 200
@@ -777,14 +775,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
     {:ok, authority} =
       Authority.root(
-        %{
-          profile_id: "prof-origin",
-          consent_id: "consent-origin",
-          source_ref: @node,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{@node => "sha256:origin"}
-        },
+        %{source_ref: @node, activation: %{@node => "sha256:origin"}},
         blob,
         ceiling: Graph.ceiling()
       )
@@ -808,7 +799,7 @@ defmodule Cyfr.AdmissionOriginTest do
     :ok
   end
 
-  # A root authority bound at the parent reagent, consenting to invoke the
+  # A root authority bound at the parent reagent, whose graph lets it invoke the
   # target.
   defp parent_authority do
     nodes = %{
@@ -823,14 +814,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
     {:ok, authority} =
       Authority.root(
-        %{
-          profile_id: "prof-origin-parent",
-          consent_id: "consent-origin-parent",
-          source_ref: @parent,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{@parent => Prima.Digest.sha256("origin-parent")}
-        },
+        %{source_ref: @parent, activation: %{@parent => Prima.Digest.sha256("origin-parent")}},
         blob,
         ceiling: Graph.ceiling()
       )
@@ -848,42 +832,10 @@ defmodule Cyfr.AdmissionOriginTest do
     })
   end
 
-  # A reagent that runs: the dependency published, its profile's head
-  # consent activating it, and a scripted worker service answering its
-  # runs.
+  # A reagent that runs: the dependency published, which runs on its
+  # manifest, and a scripted worker service answering its runs.
   defp runnable!(ctx, script) do
     runnable_dep!(ctx)
-
-    :ok =
-      Sanctum.Test.ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof_origin_dep",
-          kind: :owner,
-          source_ref: @dep,
-          label: "default",
-          status: :active
-        },
-        %{
-          id: "consent-prof_origin_dep",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape-origin",
-          commit_digest: "sha256:commit-origin",
-          resolved_policy:
-            Jason.encode!(%{
-              "canonical" => "jcs-1",
-              "nodes" => %{
-                @dep => %{"limits" => Graph.limits_map(), "edges" => %{"@ingress" => %{}}}
-              }
-            }),
-          activation: %{@dep => digest_of("origin-dep")},
-          vault_refs: []
-        }
-      )
-
     start_supervised!({ScriptedWorker, ref: @dep_ref, script: script})
     ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
   end
@@ -909,7 +861,6 @@ defmodule Cyfr.AdmissionOriginTest do
             name: "origin-#{System.unique_integer([:positive])}",
             target_ref: @dep_ref,
             function: "api#run",
-            profile_id: "prof_origin_dep",
             replay_protection: "none"
           },
           Map.new(attrs)
@@ -1136,47 +1087,7 @@ defmodule Cyfr.AdmissionOriginTest do
     digest_of(name)
   end
 
-  # A profile of `kind` for the tincture `node`, whose head consent binds
-  # its edge to the dependency.
-  defp tincture_profile!(ctx, node, kind) do
-    id = "prof_#{kind}_#{System.unique_integer([:positive])}"
-    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, node)
-    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, entry)
-
-    :ok =
-      Sanctum.Test.ConsentFixtures.seed_head!(
-        ctx,
-        %{id: id, kind: kind, source_ref: node, label: to_string(kind), status: :active},
-        %{
-          id: "consent_#{id}",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: if(kind == :public, do: :edge_only, else: :open_inert),
-          shape_digest: "sha256:shape-#{id}",
-          commit_digest: "sha256:commit-#{id}",
-          resolved_policy:
-            Jason.encode!(%{
-              "canonical" => "jcs-1",
-              "nodes" => %{
-                node => %{
-                  "limits" => Graph.limits_map(),
-                  "edges" => %{"@ingress" => %{}, @dep => %{}}
-                },
-                @dep => %{"limits" => Graph.limits_map(), "edges" => %{}}
-              }
-            }),
-          activation: activation,
-          vault_refs: []
-        }
-      )
-
-    start_worker_once!()
-    id
-  end
-
-  # The dependency's scripted worker service, started by the first profile
-  # a test makes.
+  # The dependency's scripted worker service, started once a test.
   defp start_worker_once! do
     if is_nil(Process.whereis(ScriptedWorker)) do
       start_supervised!({ScriptedWorker, ref: @dep_ref, script: [%{"ok" => 1}, %{"ok" => 2}]})
@@ -1205,23 +1116,16 @@ defmodule Cyfr.AdmissionOriginTest do
     )
   end
 
-  # A frame the shell would open for `name`, minted at `revision`, or by
-  # default at revision 1 of a grant made as the person would make it: its
-  # credential, row id and frame id.
-  defp frame!(source, name, digest, revision \\ nil, version \\ "1.0.0") do
-    revision = revision || granted!(source, name)
+  # A frame the shell would open for `name`: its credential, row id and
+  # frame id.
+  defp frame!(source, name, digest, version \\ "1.0.0") do
     reference = %{publisher: "local", name: name, version: version}
     frame_id = "frm_origin_#{System.unique_integer([:positive])}"
 
     {:ok, %{credential: bearer, id: id}} =
-      TinctureAuth.mint_frame_credential(source, reference, digest, revision, frame_id)
+      TinctureAuth.mint_frame_credential(source, reference, digest, frame_id)
 
     %{bearer: bearer, id: id, frame_id: frame_id}
-  end
-
-  defp granted!(source, name) do
-    Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
-    1
   end
 
   # A data request at the kind's route.

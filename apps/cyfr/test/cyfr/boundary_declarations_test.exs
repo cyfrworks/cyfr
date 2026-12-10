@@ -94,9 +94,9 @@ defmodule Cyfr.BoundaryDeclarationsTest do
   # Exports beyond the facade manifest's rows, each group with its reason.
   @export_additions %{
     Arca => [
-      {~w(ApiKeyStorage Athanors ConsentProofStorage ConsentStorage DecisionLog
+      {~w(ApiKeyStorage Athanors DecisionLog
           DecisionLog.AuditFailure Doors FrameCredentials McpLog PairedClients
-          ProfileStorage ProviderCredentialStorage Questions RegistryTokenStorage
+          ProviderCredentialStorage Questions RegistryTokenStorage
           SessionStorage ShareUsage SharedMessages SharedThreadMembers SharedThreads Shares
           Users VaultStorage WebhookStorage),
        "the security rows, which Sanctum reads; that no other layer reads them is " <>
@@ -142,13 +142,12 @@ defmodule Cyfr.BoundaryDeclarationsTest do
     ],
     Sanctum => [
       {~w(ApiKey Authority Authority.BudgetCounter BearerToken Caller
-          Cipher Cipher.Rotation ClientIp Consent.Loader Consent.Proof
-          Consent.RegistrationBinding Consent.ShapeDerivation Consent.ShapeDiff Context
+          Cipher Cipher.Rotation ClientIp Context
           Door Door.Store Egress ExecutionStanding Namespace Network Notify
           Policy.Enforcement PolicyLog Provisioning Session SignIn Tenancy Tenancy.Athanors
           Tenancy.Users TinctureAuth ToolServerDigest Unauthorized
           UnauthorizedError Vault Vault.OAuthGrant VaultReader),
-       "the identity, authority, consent and vault entries the layers above call " <>
+       "the identity, authority and vault entries the layers above call " <>
          "downward, each rostered for its callers in `Cyfr.Boundaries`' surface rows"},
       {~w(Link),
        "the device list's roster, which the tunnel listener, its control channel, the " <>
@@ -178,9 +177,6 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Directory.Client IdentityFreshness),
        "the directory client and identity freshness, which the identity domain composes " <>
          "and the host's suites drive"},
-      {~w(Consent.Accounts),
-       "the assistant's read of which named accounts an app's own ingress binds and " <>
-         "which entry a name resolves to, never a value, never a write"},
       {~w(Handle),
        "the allowlist's read of the account a name names before it asks to confirm a " <>
          "deny, which writes no entry, rostered for it in `Cyfr.Boundaries`' surface rows"},

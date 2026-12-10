@@ -19,7 +19,7 @@ defmodule Emissary.Web.TinctureControllerTest do
   # publish check, its manifest column stored as it is given: valid JSON,
   # JSON that is no object, text that is not JSON, or none at all, in
   # `ctx`'s athanor.
-  defp stored_version!(name, stored, files, ctx \\ Sanctum.TestContext.local()) do
+  defp stored_version!(name, stored, files, ctx) do
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
       manifest: stored || "",
       files: files
@@ -78,7 +78,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     {"style.css", "body { margin: 0; }"}
   ]
 
-  defp undecodable_versions!(ctx \\ Sanctum.TestContext.local()) do
+  defp undecodable_versions!(ctx) do
     for {name, stored} <- @undecodable,
         do: stored_version!(name, stored, @undecodable_files, ctx)
 

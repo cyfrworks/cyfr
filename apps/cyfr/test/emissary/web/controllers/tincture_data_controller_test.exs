@@ -354,12 +354,6 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     end
   end
 
-  defp digest_of(name) do
-    Arca.Repo.one!(
-      from(c in Arca.Schemas.Entry, where: c.name == ^name, select: c.release_digest)
-    )
-  end
-
   # ---------------------------------------------------------------------------
   # The declaration
   # ---------------------------------------------------------------------------

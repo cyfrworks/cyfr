@@ -201,7 +201,7 @@ defmodule Emissary.External.ProxyTest do
       )
     end
 
-    test "the console flag is not part of the consent digest", %{ctx: ctx} do
+    test "the console flag is not part of the server's definition digest", %{ctx: ctx} do
       {:ok, without_flag} =
         Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
@@ -220,8 +220,7 @@ defmodule Emissary.External.ProxyTest do
       {:ok, digest_after} = Sanctum.ToolServerDigest.from_server(with_flag)
 
       assert digest_before == digest_after,
-             "setting \"console\": true must not move the consent digest — " <>
-               "it would flip every existing grant to needs_consent"
+             "setting \"console\": true must not move the server's definition digest"
     end
 
     test "call_external refuses a proxied name on the external plane", %{ctx: ctx} do

@@ -590,7 +590,7 @@ defmodule Cyfr.BusPayloadTest do
 
       assert Schedules.kinds() == [:changed, :removed]
 
-      for private <- [:input, :metadata, :profile_id, :resolved_reference, :user_id, :feed_spec] do
+      for private <- [:input, :metadata, :resolved_reference, :user_id, :feed_spec] do
         assert_raise ArgumentError, fn -> Schedules.new(@actor, :changed, [{private, "x"}]) end
       end
 
