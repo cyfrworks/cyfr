@@ -65,7 +65,7 @@ defmodule Prima.Authority.Blob do
     the reagent reads it by, the OAuth `scopes` it is dispensed for
     (empty for any other kind), its `attach` rule (nil for a need that
     is never attached) and `disclose`, true for an attached need the
-    reagent may also read (`Prima.Manifest.Needs`). No entry is bound here: the entry a call uses is
+    reagent may also read (`Prima.Manifest.Needs`), absent reading false. No entry is bound here: the entry a call uses is
     the one the person's answer to its credential line names
     (`Prima.Question.Line`).
     """
@@ -117,11 +117,11 @@ defmodule Prima.Authority.Blob do
 
     @typedoc "One unbound credential need of an edge, by its declared name."
     @type need :: %{
-            provider: String.t(),
-            fields: [String.t()],
-            scopes: [String.t()],
-            attach: attach(),
-            disclose: boolean()
+            required(:provider) => String.t(),
+            required(:fields) => [String.t()],
+            required(:scopes) => [String.t()],
+            required(:attach) => attach(),
+            optional(:disclose) => boolean()
           }
     @typedoc """
     A tool server a grant names: the digest it is pinned to, its name,
@@ -326,7 +326,7 @@ defmodule Prima.Authority.Blob do
         %{"provider" => need.provider, "fields" => need.fields}
         |> put_resource("scopes", if(need.scopes == [], do: nil, else: need.scopes))
         |> put_resource("attach", need.attach && Needs.attach_to_map(need.attach))
-        |> put_resource("disclose", if(need.disclose, do: true))
+        |> put_resource("disclose", if(Map.get(need, :disclose), do: true))
 
       {name, map}
     end)

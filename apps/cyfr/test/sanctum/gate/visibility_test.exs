@@ -575,7 +575,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   end
 
   describe "the anonymous surface is one fact" do
-    test "the anonymous set is exactly session, the health check, a public tincture, a pairing's completion and a certificate's renewal" do
+    test "the anonymous set is exactly session, the health check, a pairing's completion and a certificate's renewal" do
       anonymous =
         for tool_def <- live_tools(),
             name = tool_def["name"],
@@ -587,8 +587,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       expected =
         MapSet.new(~w(
-          session.logout session.read_resource
-          system.status tincture.invoke_public
+          session.logout session.read_resource system.status
         ))
 
       assert anonymous == expected
