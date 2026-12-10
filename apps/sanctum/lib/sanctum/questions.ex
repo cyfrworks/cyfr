@@ -129,9 +129,8 @@ defmodule Sanctum.Questions do
   After the commit, and only for the write that won:
   `Sanctum.Telemetry.question/5`'s `opened` when a question opens or is
   left, `answered` when its recipient answers or a standing answer closes
-  it, and `expired` or
-  `withdrawn` when the write that ended its run closed it (`ended/4`).
-  An ask a permission answered announces nothing.
+  it, and `expired` or `withdrawn` when the write that ended its run
+  closed it (`ended/4`). An ask a permission answered announces nothing.
   """
 
   alias Arca.Questions, as: Store

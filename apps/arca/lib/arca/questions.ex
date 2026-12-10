@@ -39,10 +39,11 @@ defmodule Arca.Questions do
   `left` questions it covers (`answer/5`, `put_standing/3`). The writes
   that end a run close that run's own open questions in their own
   transaction (`close_run!/2`), leaving those whose deadline has passed
-  and ending the rest, and answer which; a run's purge (`purge_runs!/2`) and a thread's deletion
-  (`purge_turns!/2`) delete the questions of what goes but the `left`
-  ones, which go with their athanor; a declared restore ends every open
-  one and deletes every standing allow itself (`Arca.SecurityTransitions`).
+  and ending the rest, and answer which; a run's purge (`purge_runs!/2`)
+  and a thread's deletion (`purge_turns!/2`) delete the questions of what
+  goes but the `left` ones, which go with their athanor; a declared
+  restore ends every open one and deletes every standing allow itself
+  (`Arca.SecurityTransitions`).
 
   ## Standing answers
 
