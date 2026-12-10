@@ -242,8 +242,8 @@ defmodule Aqua.ModelsTest do
     assert {:needs_key, resolved} = status.()
     assert resolved =~ ref
 
-    # An entry of another key's fields fits nothing.
-    entry!(ctx, "other-fields", %{"OTHER_KEY" => "k"})
+    # An entry for another host fits nothing.
+    entry!(ctx, "elsewhere", %{"STATUSMODEL_API_KEY" => "k"}, "api.elsewhere.test")
     assert {:needs_key, ^resolved} = status.()
 
     entry!(ctx, "fits", %{"STATUSMODEL_API_KEY" => "k"})
@@ -435,16 +435,16 @@ defmodule Aqua.ModelsTest do
     {ctx, ref, fn -> Map.fetch!(Aqua.model_status(ctx, soul), "aqua") end}
   end
 
-  # A disclosed key of the person's own for the status model's provider and
-  # host, holding `fields`.
-  defp entry!(ctx, name, fields) do
+  # A disclosed key of the person's own for the status model's provider,
+  # to `host`, holding `fields`.
+  defp entry!(ctx, name, fields, host \\ "api.statusmodel.test") do
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
         name: name,
         kind: "api_key",
         provider_hint: "statusmodel.test",
         fields: fields,
-        destination: %{"hosts" => ["api.statusmodel.test"], "scheme" => "https"},
+        destination: %{"hosts" => [host], "scheme" => "https"},
         disclose: true
       })
 

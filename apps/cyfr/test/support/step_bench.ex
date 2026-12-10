@@ -391,12 +391,10 @@ defmodule Cyfr.Test.StepBench do
     }
   end
 
-  # A person chatting in Prism in their own athanor: each bench turn is an
-  # interactive one, and its brain's line asks them.
+  # A person chatting in Prism: each bench turn is an interactive one, and
+  # its brain's line asks them.
   defp athanor!(port) do
-    {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
-    athanor = Sanctum.Test.People.athanor!(user)
-    ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     # A describe is a root of its own, admitted only in a filled athanor.
     _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
@@ -432,10 +430,16 @@ defmodule Cyfr.Test.StepBench do
 
     {:ok, entry} = Sanctum.Vault.create(entering, params)
 
-    # The person's "always" for the stub's credential line to the upstream,
-    # with their Aqua as caller, naming the key.
-    line = "credential #{@connection} #{@upstream_host}"
+    # The person's "always", with their Aqua as caller, for the stub's
+    # credential line to the upstream, naming the key, and for its plain
+    # request there; and for that request when they run the stub themself.
+    aqua = {:agent, Prima.AgentRef.soul_name()}
+    allow!(ctx, "credential #{@connection} #{@upstream_host}", %{vault_entry_id: entry.id}, aqua)
+    allow!(ctx, "http #{@upstream_host}", nil, aqua)
+    allow!(ctx, "http #{@upstream_host}", nil, :person)
+  end
 
+  defp allow!(ctx, line, entry, caller) do
     {:ok, _standing} =
       Sanctum.Questions.set(
         ctx,
@@ -443,8 +447,8 @@ defmodule Cyfr.Test.StepBench do
         "openai",
         line,
         Sanctum.Questions.line_digest(line),
-        %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}},
-        %{vault_entry_id: entry.id}
+        %Prima.Question.Standing{effect: :allow, caller: caller},
+        entry
       )
 
     :ok

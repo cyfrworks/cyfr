@@ -174,39 +174,36 @@ defmodule Aqua.Loop.RequestTest do
       |> get_in(["parameters", "properties", "connection", "description"])
     end
 
-    test "are listed per reagent with their names and the default, never a vault entry" do
+    test "are listed per reagent with their names, never a vault entry" do
       accounts = %{
         apps: [
           {"r:local.mailer", ["Personal", "Work"]},
           {"r:local.db", ["Supabase 2"]}
-        ],
-        truncated?: false
+        ]
       }
 
       text =
         connection(Request.tool_definitions(%{"execution.run" => "offered"}, accounts: accounts))
 
-      assert text =~ "omit `connection` for its default account"
+      assert text =~ "omit `connection` for the one its person's answer allows"
       assert text =~ ~s[r:local.mailer ("Personal", "Work")]
       assert text =~ ~s[r:local.db ("Supabase 2")]
       refute text =~ "vlt_"
       refute text =~ "and more"
 
-      # Nothing listed says so, and still names the default.
+      # Nothing listed says so.
       none =
         connection(
-          Request.tool_definitions(%{"execution.run" => "offered"},
-            accounts: %{apps: [], truncated?: false}
-          )
+          Request.tool_definitions(%{"execution.run" => "offered"}, accounts: %{apps: []})
         )
 
-      assert none =~ "omit `connection` for its default account"
-      assert none =~ "No reagent binds a named account"
+      assert none =~ "omit `connection` for the one its person's answer allows"
+      assert none =~ "No reagent has an entry the person allowed for you"
 
       # Without the turn's list the declared description stands.
       declared = connection(Request.tool_definitions(%{"execution.run" => "offered"}))
-      assert declared =~ "a run started outside a chain asks its profile's own calls for it"
-      refute declared =~ "Reagents with named accounts"
+      assert declared =~ "one of your own live entries"
+      refute declared =~ "Entries the person allowed for you"
     end
 
     test "list at most fifty reagents, and a cut list says how many more" do
@@ -216,24 +213,13 @@ defmodule Aqua.Loop.RequestTest do
       text =
         connection(
           Request.tool_definitions(%{"execution.run" => "offered"},
-            accounts: %{apps: apps, truncated?: false}
+            accounts: %{apps: apps}
           )
         )
 
       assert text =~ "r:local.app-50"
       refute text =~ "r:local.app-51"
       assert text =~ "and 3 more."
-
-      # Heads read cut short: more may stand, uncounted.
-      cut =
-        connection(
-          Request.tool_definitions(%{"execution.run" => "offered"},
-            accounts: %{apps: Enum.take(apps, 2), truncated?: true}
-          )
-        )
-
-      assert cut =~ "r:local.app-02"
-      assert cut =~ "and more."
     end
   end
 

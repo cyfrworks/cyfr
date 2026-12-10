@@ -4,7 +4,7 @@
 defmodule Aqua.Loop.PolicyTest do
   @moduledoc """
   A call runs or is refused by its member's offered set, and is never
-  asked: every offered call runs, a launch with its call and its account,
+  asked: every offered call runs, a launch with its call,
   and the `ui` event and the turn's own start of its program brain run
   offered or not. A call not offered is refused. Reads overlap and
   nothing else does.
@@ -72,7 +72,7 @@ defmodule Aqua.Loop.PolicyTest do
 
   @opts [title: "Aqua"]
 
-  test "each row of the table, offered, runs: a launch with its call and its account" do
+  test "each row of the table, offered, runs: a launch with its call" do
     offered = offered(@rows)
 
     for {label, name, args} <- @rows do
@@ -80,7 +80,7 @@ defmodule Aqua.Loop.PolicyTest do
 
       if call.kind == :launch do
         assert Policy.decide(call, offered, @opts) ==
-                 {:run, %{call: %{action: call.action, args: call.args}, account: nil}},
+                 {:run, %{call: %{action: call.action, args: call.args}}},
                label
       else
         assert Policy.decide(call, offered, @opts) == :run, label
@@ -126,7 +126,7 @@ defmodule Aqua.Loop.PolicyTest do
     assert {:refuse, _} = Policy.decide(bad, offered, @opts)
   end
 
-  test "a launch's decision is its call and its account, and binds nothing of what the turn read" do
+  test "a launch's decision is its call, and binds nothing of what the turn read" do
     args = %{
       "action" => "run",
       "reference" => "r:local.app:1.0.0",
@@ -140,7 +140,7 @@ defmodule Aqua.Loop.PolicyTest do
     assert launch.action == "run"
 
     assert Policy.decide(launch, offered, title: "Aqua") ==
-             {:run, %{call: %{action: "run", args: launch.args}, account: nil}}
+             {:run, %{call: %{action: "run", args: launch.args}}}
   end
 
   test "the offered set is each entry as written: an action the tool lacks, or a wildcard, " <>

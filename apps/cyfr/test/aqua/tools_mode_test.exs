@@ -92,7 +92,7 @@ defmodule Aqua.ToolsModeTest do
            } = first
 
     assert turn_id == turn.id
-    assert {:error, :not_found} = Aqua.Notes.read(ctx, "kept")
+    assert {:error, {:not_found, _, _}} = Aqua.Notes.read(ctx, "kept")
 
     # This time only: that call runs; the turn's next keep asks again.
     assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, first.ref, once("allow"))
@@ -129,16 +129,19 @@ defmodule Aqua.ToolsModeTest do
 
     left = card!(ctx, "tool notes.keep")
     assert left.state == "left"
-    assert {:error, :not_found} = Aqua.Notes.read(ctx, "kept")
+    assert {:error, {:not_found, _, _}} = Aqua.Notes.read(ctx, "kept")
     words = Aqua.Loop.turn_words({:tool_unanswered, "notes.keep"})
     assert %{outcome: "denied", error: ^words} = step(ctx, turn, "keep")
 
     assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, left.ref, always("allow"))
 
+    # The next fire's keep is answered by the standing always, nothing left.
     fired = accept!(scheduled, thread, "keep a note")
     assert :completed = Task.await(run(scheduled, fired), 60_000)
     assert {:ok, %{content: "remember this"}} = Aqua.Notes.read(ctx, "kept")
-    assert [_left] = questions(ctx)
+    covered = card!(ctx, "tool notes.keep", [left.ref])
+    assert %{state: "allowed", turn_id: fired_id} = covered
+    assert fired_id == fired.id
   end
 
   test "the ui event and a program brain's own start ask nothing; a tool switched off is " <>
@@ -200,7 +203,7 @@ defmodule Aqua.ToolsModeTest do
     assert {:error, %Prima.Refusal{reason: {:tool_unanswered, "notes.keep"}}} =
              Binding.dispatch(keep, dispatch)
 
-    assert {:error, :not_found} = Aqua.Notes.read(ctx, "kept")
+    assert {:error, {:not_found, _, _}} = Aqua.Notes.read(ctx, "kept")
   end
 
   # ---------------------------------------------------------------------------
@@ -224,20 +227,23 @@ defmodule Aqua.ToolsModeTest do
     turn
   end
 
-  # A turn of the context's person running under the athanor's standing,
-  # as the loop starts one, its row read back.
+  # A turn of the context's person running at its fence under the
+  # athanor's current generation, as the loop starts one, its row read
+  # back.
   defp running!(ctx, thread) do
+    import Ecto.Query, only: [from: 2]
+
     turn = accept!(ctx, thread, "keep a note")
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
-    {:ok, started} =
-      Arca.TurnStorage.start(Sanctum.Context.actor(ctx), turn.id, %{
-        grant: grant,
-        verify: fn -> :ok end,
-        recovery_limit: 3
-      })
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [status: "running", athanor_generation: grant.generation]
+      )
 
-    started
+    {:ok, running} = Tape.turn(ctx, turn.id)
+    running
   end
 
   defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)

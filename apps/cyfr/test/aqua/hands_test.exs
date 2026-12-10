@@ -340,7 +340,9 @@ defmodule Aqua.HandsLaunchAccountsTest do
         else: Application.delete_env(:arca, :test_storage)
     end)
 
-    {:ok, ctx: Sanctum.TestContext.local(:prism)}
+    # A person, who answers their own cards.
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    {:ok, ctx: ctx}
   end
 
   # A reagent reading a key it declares, and the person's entries named
