@@ -373,7 +373,7 @@ defmodule Cyfr.AttachedFetchTest do
 
     {result, log} =
       with_log(fn ->
-        Opus.run_root(ctx, :default, ref <> ":1.0.0", input, execution_id: id)
+        Opus.run_root(ctx, ref <> ":1.0.0", input, execution_id: id)
       end)
 
     TwoServices.settled!()

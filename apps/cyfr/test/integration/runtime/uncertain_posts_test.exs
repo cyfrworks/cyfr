@@ -456,7 +456,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
 
     Task.async(fn ->
       Process.put(:"$callers", callers)
-      Opus.run_root(ctx, :default, ref, input, execution_id: id)
+      Opus.run_root(ctx, ref, input, execution_id: id)
     end)
   end
 

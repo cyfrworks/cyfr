@@ -87,7 +87,6 @@ defmodule Cyfr.RunnerReuseTest do
     {:ok, first} =
       Opus.run_root(
         ctx,
-        :default,
         Probe.probe_ref(),
         Probe.steps([%{"start" => Probe.run(Probe.echo(%{"first" => true}))}, %{"wait" => 0}]),
         execution_id: first_id
@@ -116,7 +115,7 @@ defmodule Cyfr.RunnerReuseTest do
     spawn(fn ->
       send(
         test_pid,
-        {:second, Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: second_id)}
+        {:second, Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: second_id)}
       )
     end)
 

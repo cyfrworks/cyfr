@@ -185,7 +185,7 @@ defmodule Cyfr.OrphanChildrenTest do
       Probe.run(%{"function" => "api#run", "args" => %{"trap" => true}}, reference: @trapping)
 
     assert {:ok, %{status: :completed, output: [answer]}} =
-             Opus.run_root(ctx, :default, Probe.probe_ref(), Probe.steps([%{"call" => trap}]), [])
+             Opus.run_root(ctx, Probe.probe_ref(), Probe.steps([%{"call" => trap}]), [])
 
     assert %{
              "err" => %{
@@ -373,7 +373,7 @@ defmodule Cyfr.OrphanChildrenTest do
     spawn(fn ->
       send(
         test_pid,
-        {:root, Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: root_id)}
+        {:root, Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: root_id)}
       )
     end)
   end

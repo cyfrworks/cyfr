@@ -222,7 +222,7 @@ defmodule Cyfr.ChainTest do
       execution_id = "exec_chain_root_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root(ctx, :default, "#{@root_node}:0.1.0", @run, execution_id: execution_id)
+        Opus.run_root(ctx, "#{@root_node}:0.1.0", @run, execution_id: execution_id)
 
       authority = entered!(execution_id)
       assert authority.profile_id == "prof-chain"
@@ -516,7 +516,7 @@ defmodule Cyfr.ChainTest do
       execution_id = "exec_chain_cat_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root(ctx, :default, "#{cat_node}:0.1.0", @run, execution_id: execution_id)
+        Opus.run_root(ctx, "#{cat_node}:0.1.0", @run, execution_id: execution_id)
 
       assert entered!(execution_id).profile_id == "prof-cat"
     end

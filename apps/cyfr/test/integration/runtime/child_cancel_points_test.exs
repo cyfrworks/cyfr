@@ -260,7 +260,7 @@ defmodule Cyfr.ChildCancelPointsTest do
     test_pid = self()
 
     spawn(fn ->
-      answered = Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: root_id)
+      answered = Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: root_id)
       send(test_pid, {:root, root_id, answered})
     end)
 

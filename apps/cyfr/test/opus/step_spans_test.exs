@@ -136,7 +136,7 @@ defmodule Opus.StepSpansTest do
           before = fetches.()
 
           assert {:ok, %{status: :completed, output: %{"ok" => _}}} =
-                   Opus.run_root(ctx, :default, @stub, input, [])
+                   Opus.run_root(ctx, @stub, input, [])
 
           {form, fetches.() - before}
         end

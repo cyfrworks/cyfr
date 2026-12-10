@@ -466,7 +466,6 @@ defmodule Cyfr.SecretAuditTest do
         with_log(fn ->
           Opus.run_root(
             person,
-            :default,
             probe <> ":1.0.0",
             fetch("http://127.0.0.1:#{port}/audited?q=1"),
             execution_id: id

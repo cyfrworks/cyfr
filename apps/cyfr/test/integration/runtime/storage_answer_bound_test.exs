@@ -132,7 +132,7 @@ defmodule Cyfr.StorageAnswerBoundTest do
     call = %{"function" => "api#read-text", "args" => %{"path" => path, "limit" => @shown}}
 
     assert {:ok, %{status: :completed, output: output}} =
-             Opus.run_root(ctx, :default, @files, call, execution_id: id)
+             Opus.run_root(ctx, @files, call, execution_id: id)
 
     {output, id}
   end

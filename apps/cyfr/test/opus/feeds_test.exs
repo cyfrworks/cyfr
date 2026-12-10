@@ -36,12 +36,9 @@ defmodule Opus.FeedsTest do
   alias Opus.Schedules.{Provider, Scheduler}
   alias Cyfr.Bus.{FeedPublished, ScheduleCompleted}
   alias Cyfr.Test.ScriptedWorker
-  alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   @reference "r:local.markets"
   @pinned "r:local.markets:1.0.0"
-  @profile_id "prof_feeds"
   # The shape of the bound function's result.
   @price %{
     "type" => "object",
@@ -86,7 +83,7 @@ defmodule Opus.FeedsTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    consented!(ctx)
+    published!(ctx)
     {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
 
@@ -999,8 +996,10 @@ defmodule Opus.FeedsTest do
     end
   end
 
-  defp consented!(ctx) do
-    {:ok, entry} =
+  # The markets reagent, registered: a feed runs it at once, on its
+  # manifest.
+  defp published!(ctx) do
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -1010,37 +1009,6 @@ defmodule Opus.FeedsTest do
         },
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-
-    profile = %{
-      id: @profile_id,
-      kind: :owner,
-      source_ref: @reference,
-      label: "default",
-      status: :active
-    }
-
-    :ok =
-      ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-#{@profile_id}",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-#{@profile_id}",
-        commit_digest: "sha256:commit-#{@profile_id}",
-        resolved_policy:
-          Jason.encode!(%{
-            "canonical" => "jcs-1",
-            "nodes" => %{
-              @reference => %{
-                "limits" => AuthorityFixtures.limits_map(),
-                "edges" => %{"@ingress" => %{}}
-              }
-            }
-          }),
-        activation: %{@reference => entry.release_digest},
-        vault_refs: []
-      })
   end
 
   defp feed_binding(name, result_shape \\ @price) do
@@ -1086,7 +1054,6 @@ defmodule Opus.FeedsTest do
     CronSchedule.create_feed(actor, %{
       binding: binding,
       resolved_reference: @pinned,
-      profile_id: @profile_id,
       cap: cap
     })
   end
@@ -1100,7 +1067,6 @@ defmodule Opus.FeedsTest do
         cron_expression: Cyfr.Test.Cron.hourly_away(),
         reference: @pinned,
         resolved_reference: @pinned,
-        profile_id: @profile_id,
         # A reagent's schedule holds its call as its input.
         input: ~s({"function":"api#quote","args":{}}),
         next_run_at: DateTime.add(DateTime.utc_now(), -5, :second),
@@ -1131,7 +1097,6 @@ defmodule Opus.FeedsTest do
   defp schedule_args(name) do
     %{
       "action" => "create",
-      "profile_id" => @profile_id,
       "name" => name,
       "cron_expression" => "0 * * * *",
       "reference" => @pinned,
@@ -1262,7 +1227,6 @@ defmodule Opus.FeedsRaceTest do
           CronSchedule.create_feed(actor, %{
             binding: feed_binding(name),
             resolved_reference: "r:local.markets:1.0.0",
-            profile_id: "prof_race",
             cap: cap
           })
         end)

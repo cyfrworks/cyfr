@@ -12,8 +12,13 @@ defmodule Cyfr.QuestionTest do
   person through `question.answer`.
 
   The probe asks before each statement it is handed and reports what it
-  was told. A person's allow and deny reach it; a run nobody can be asked
-  for is told `unattended`, an undeclared action `invalid`, and an ask
+  was told. A person's allow and deny reach it. A run nobody watches (one
+  over the API, a schedule's, a webhook's) stops at its first ask no
+  answer covers: it ends failed with `Opus.Close.stopped_at_line/0`'s
+  sentence and its question stays `left` on its recipient's screens, past
+  the run's purge, until an answer closes it; an "always" there lets the
+  next run through. A webhook's question is its creator's to answer. An
+  undeclared action is told `invalid`, and an ask
   whose answer is lost twice `unavailable`, while its card stays until the
   run ends. A lost opening answer is asked again and opens one question;
   an ask past its root's allowance is admitted once there is room, and a
@@ -23,8 +28,11 @@ defmodule Cyfr.QuestionTest do
   deadline each end the wait and announce the fact that ended it, and the
   deadline a question carries is never later than the runner's end of the
   run. A child asks under its own release and spends its root's
-  allowance, however deep it runs. A dispensed credential is masked in the
-  summary and the operation.
+  allowance, however deep it runs, and waits on its card under a watched
+  root; a child of an unwatched root that stops at its ask ends the root
+  with it. A child its parent's manifest does not declare is refused, and
+  asks nothing. A dispensed credential is masked in the summary and the
+  operation.
   """
 
   use ExUnit.Case, async: false
@@ -33,7 +41,6 @@ defmodule Cyfr.QuestionTest do
 
   alias Cyfr.Test.{AttemptFixtures, Guests, TwoServices}
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Commit, Plan}
 
   @moduletag timeout: 300_000
 
@@ -144,7 +151,7 @@ defmodule Cyfr.QuestionTest do
   end
 
   # The probe, published as the person's own reagent declaring its two
-  # actions, and consented; `needs` and `caps` as `opts` name them.
+  # actions; `needs` and `caps` as `opts` name them.
   defp publish!(ctx, name, opts \\ []) do
     name = "#{name}-#{System.unique_integer([:positive])}"
 
@@ -170,28 +177,11 @@ defmodule Cyfr.QuestionTest do
         unit_files: Probe.wit_unit_files(@probe_wit)
       )
 
-    ref = "r:local." <> name
-    if Keyword.get(opts, :consent, true), do: consent!(ctx, ref)
-    ref
-  end
-
-  defp consent!(ctx, ref) do
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = %{ref: ref, bindings: []}
-    {:ok, preview} = Commit.preview(ctx, decisions)
-
-    {:ok, _committed} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
+    "r:local." <> name
   end
 
   # A root of the probe handed `statements`, run by the runtime in a task:
-  # its id and the task, which answers what `Opus.run_root/5` answered.
+  # its id and the task, which answers what `Opus.run_root/4` answered.
   defp start!(ctx, ref, statements) when is_list(statements),
     do: start!(ctx, ref, run_call(statements))
 
@@ -202,7 +192,7 @@ defmodule Cyfr.QuestionTest do
     task =
       Task.async(fn ->
         Process.put(:"$callers", callers)
-        Opus.run_root(ctx, :default, pinned(ref), input, execution_id: id)
+        Opus.run_root(ctx, pinned(ref), input, execution_id: id)
       end)
 
     {id, task}
@@ -233,12 +223,23 @@ defmodule Cyfr.QuestionTest do
     ref
   end
 
-  defp answer(ctx, ref, effect) do
+  defp answer(ctx, ref, effect, lasts \\ "once") do
     Sanctum.Gate.call_external("question", ctx, %{
       "action" => "answer",
       "ref" => ref,
-      "answer" => %{"effect" => effect, "lasts" => "once"}
+      "answer" => %{"effect" => effect, "lasts" => lasts}
     })
+  end
+
+  # A run that stopped at its first ask no answer covers: it answered its
+  # caller the one sentence, completed nothing, and its row ended failed
+  # with that sentence.
+  defp stopped!(id, task) do
+    stopped = Opus.Close.stopped_at_line()
+    assert Task.await(task, 120_000) == {:error, stopped}
+    TwoServices.settled!()
+    assert TwoServices.calls(:complete, id) == []
+    assert %{status: "failed", error: ^stopped} = Arca.Repo.get!(Arca.Schemas.Execution, id)
   end
 
   defp questions(id) do
@@ -317,16 +318,21 @@ defmodule Cyfr.QuestionTest do
     assert one.decided_by == ctx.user_id
   end
 
-  test "a run nobody can be asked for is told unattended, and an undeclared action invalid", %{
-    ctx: ctx,
-    ref: ref
-  } do
-    unattended = Sanctum.TestContext.via(ctx, :api)
-    {id, task} = start!(unattended, ref, ["DROP TABLE users"])
-    assert answers!(id, task) == ~w(unattended)
+  test "a run over the API stops at its first ask no answer covers, its question left, and " <>
+         "an undeclared action is invalid",
+       %{ctx: ctx, ref: ref} do
+    programmatic = Sanctum.TestContext.via(ctx, :api)
 
-    # The unattended ask was admitted and recorded.
-    assert [%{ask_no: 1, state: "none", none_reason: "unattended"}] = questions(id)
+    {id, task} =
+      start!(programmatic, ref, ["DROP TABLE users", "DELETE FROM users WHERE id = 1"])
+
+    stopped!(id, task)
+
+    # Its first ask is left for its person, and nothing after it was asked.
+    assert [%{ask_no: 1, state: "left", line: "ask delete_table", user_id: user_id}] =
+             questions(id)
+
+    assert user_id == ctx.user_id
 
     # A release whose manifest leaves delete_rows out is told its ask under
     # that action is invalid, and the ask leaves no row.
@@ -335,6 +341,52 @@ defmodule Cyfr.QuestionTest do
     assert answers!(id, task) == ~w(invalid)
     assert questions(id) == []
     refute_received {:question, :opened, _meta}
+  end
+
+  test "a scheduled run stops at its ask, its question left past the run's purge until its " <>
+         "creator's always closes it and lets the next fire through",
+       %{ctx: ctx, ref: ref} do
+    scheduled =
+      Sanctum.Context.for_scheduled(ctx.instance, ctx.user_id, athanor_id: ctx.athanor_id)
+
+    {id, task} = start!(scheduled, ref, ["DROP TABLE users"])
+    stopped!(id, task)
+
+    assert [%{state: "left", line: "ask delete_table", user_id: user_id} = left] = questions(id)
+    assert user_id == ctx.user_id
+
+    # The run's purge leaves its question waiting.
+    assert {:ok, 1} =
+             Arca.Execution.delete_ids(ctx.instance, [id], athanor_id: ctx.athanor_id)
+
+    assert question!(left.ref).state == "left"
+
+    # Its creator's always is a standing answer, and the question goes.
+    assert {:ok, _} = answer(ctx, left.ref, "allow", "always")
+    assert Arca.Repo.get(Arca.Schemas.Question, left.ref) == nil
+
+    # The next fire passes the line its always covers.
+    {next, task} = start!(scheduled, ref, ["DROP TABLE users"])
+    assert answers!(next, task) == ~w(allowed)
+  end
+
+  test "a webhook's run stops at its ask, its question its creator's and its run the webhook's",
+       %{ctx: ctx, ref: ref} do
+    slug = "question-hook-#{System.unique_integer([:positive])}"
+
+    {:ok, hook} =
+      Sanctum.Caller.establish(
+        ctx.instance,
+        {:webhook, %{slug: slug, athanor_id: ctx.athanor_id, created_by: ctx.user_id}},
+        entry: :loopback
+      )
+
+    {id, task} = start!(hook, ref, ["DROP TABLE users"])
+    stopped!(id, task)
+
+    assert [%{state: "left", user_id: user_id}] = questions(id)
+    assert user_id == ctx.user_id
+    assert Arca.Repo.get!(Arca.Schemas.Execution, id).user_id == "webhook:" <> slug
   end
 
   test "a statement of two actions joined is declined, and nobody is asked", %{
@@ -399,7 +451,7 @@ defmodule Cyfr.QuestionTest do
     task =
       Task.async(fn ->
         Process.put(:"$callers", callers)
-        Opus.run_root(ctx, :default, ref <> ":1.0.0", input, execution_id: id)
+        Opus.run_root(ctx, ref <> ":1.0.0", input, execution_id: id)
       end)
 
     assert_receive {:held, ^id, conn}, 60_000
@@ -604,8 +656,7 @@ defmodule Cyfr.QuestionTest do
   # ---------------------------------------------------------------------------
 
   # The nested probe published as a reagent of the person's own under
-  # `name`, naming `static` as its static dependencies, and consented: its
-  # reference.
+  # `name`, naming `static` as its static dependencies: its reference.
   defp nested!(ctx, name, static) do
     manifest =
       %{"name" => name, "version" => "1.0.0"}
@@ -624,9 +675,7 @@ defmodule Cyfr.QuestionTest do
         unit_files: Guests.unit_files(:nested_probe)
       )
 
-    app = "r:local." <> name
-    consent!(ctx, app)
-    app
+    "r:local." <> name
   end
 
   # The nested probe's step that runs the probe on one statement.
@@ -660,6 +709,12 @@ defmodule Cyfr.QuestionTest do
     assert [_completed] = TwoServices.calls(:complete, root)
   end
 
+  # Whether `root` started no child.
+  defp ancestors_of_none(root),
+    do:
+      Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.parent_execution_id == ^root)) ==
+        []
+
   # The runs above `id`, nearest first.
   defp ancestors(id) do
     case Arca.Repo.get!(Arca.Schemas.Execution, id).parent_execution_id do
@@ -677,13 +732,39 @@ defmodule Cyfr.QuestionTest do
     asked_below!(ctx, probe, root, task, 1)
   end
 
-  test "a child its parent's dependencies do not name asks under its own release", %{
+  test "a child its parent's manifest does not declare is refused, and nothing is asked", %{
     ctx: ctx,
     ref: probe
   } do
     app = nested!(ctx, "question-app-#{System.unique_integer([:positive])}", [])
     {root, task} = start!(ctx, app, Probe.steps([probe_call(probe)]))
-    asked_below!(ctx, probe, root, task, 1)
+    Task.await(task, 120_000)
+    TwoServices.settled!()
+
+    assert [%{args: %{"outcome" => %{"output" => [%{"err" => %{"refused" => _}}]}}}] =
+             TwoServices.calls(:complete, root)
+
+    assert ancestors_of_none(root)
+    refute_received {:question, :opened, _meta}
+  end
+
+  test "a child of an unwatched root that stops at its ask ends the root with it", %{
+    ctx: ctx,
+    ref: probe
+  } do
+    app = nested!(ctx, "question-app-#{System.unique_integer([:positive])}", [probe])
+    programmatic = Sanctum.TestContext.via(ctx, :api)
+    {root, task} = start!(programmatic, app, Probe.steps([probe_call(probe)]))
+    stopped!(root, task)
+
+    stopped = Opus.Close.stopped_at_line()
+
+    assert [%{id: child, status: "failed", error: ^stopped}] =
+             Arca.Repo.all(
+               from(e in Arca.Schemas.Execution, where: e.parent_execution_id == ^root)
+             )
+
+    assert [%{state: "left", root_execution_id: ^root}] = questions(child)
   end
 
   test "a child of a child asks under its own release, and spends its root's allowance", %{
@@ -691,8 +772,8 @@ defmodule Cyfr.QuestionTest do
     ref: probe
   } do
     # The nested probe runs itself one level down, and that child runs the
-    # probe.
-    app = nested!(ctx, "question-app-#{System.unique_integer([:positive])}", [])
+    # probe its manifest declares.
+    app = nested!(ctx, "question-app-#{System.unique_integer([:positive])}", [probe])
     nested = Probe.steps([probe_call(probe)])
 
     {root, task} =
@@ -722,8 +803,7 @@ defmodule Cyfr.QuestionTest do
     ref =
       publish!(ctx, "question-probe-masked",
         needs: needs,
-        caps: %{"egress" => %{"domains" => [TwoServices.stub_host()]}},
-        consent: false
+        caps: %{"egress" => %{"domains" => [TwoServices.stub_host()]}}
       )
 
     # A token the probe reads as a table's name.

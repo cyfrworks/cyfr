@@ -456,7 +456,7 @@ defmodule Cyfr.SharedLimitsTest do
 
   # One invocation of the consented node, as an external caller makes it.
   defp invoke(ctx, id),
-    do: Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+    do: Opus.run_root(ctx, @stub, chat(), execution_id: id)
 
   # One task of `root`: the stub again, under the authority it runs under.
   defp child!(ctx, authority, root, id \\ Prima.UUID7.execution_id()),

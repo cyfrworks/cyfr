@@ -92,7 +92,6 @@ defmodule Opus.Record do
           resolver_digest: String.t() | nil,
           activation_digest: String.t() | nil,
           activation_graph: String.t() | nil,
-          profile_id: String.t() | nil,
           attempt: String.t() | nil,
           kind: kind(),
           turn_id: String.t() | nil,
@@ -102,9 +101,9 @@ defmodule Opus.Record do
         }
 
   # One execution row, as its admission builds it and a read returns it.
-  # What admission alone needs to write the row (its grant, its consent
-  # revision, its reservation, its payloads' retention class and retained
-  # input) is admission's (`write_started/3`), not the row's.
+  # What admission alone needs to write the row (its grant, its
+  # reservation, its payloads' retention class and retained input) is
+  # admission's (`write_started/3`), not the row's.
   #
   # One execution row, field for field, and `instance`, the CYFR whose file
   # holds it: no field is merged to stay under the struct-size check.
@@ -142,7 +141,6 @@ defmodule Opus.Record do
     :resolver_digest,
     :activation_digest,
     :activation_graph,
-    :profile_id,
     # The attempt that owns the row (`Arca.ExecutionAttempts`): minted with
     # the record, opened at admission, named by every later write.
     :attempt,
@@ -242,10 +240,6 @@ defmodule Opus.Record do
       parent_execution_id: parent_execution_id,
       child_key: Keyword.get(opts, :child_key),
       root_execution_id: root_execution_id,
-      # Which consent rooted this run. The root's admission resolves the
-      # profile before anything executes and passes its id here, so the row
-      # records the authority rather than leaving it to be re-derived.
-      profile_id: Keyword.get(opts, :profile_id),
       attempt: Arca.ExecutionAttempts.generate_id(),
       kind: Keyword.get(opts, :kind, "reagent"),
       turn_id: Keyword.get(opts, :turn_id),
@@ -322,7 +316,7 @@ defmodule Opus.Record do
   defp device(%Context{}), do: nil
 
   # A person's own sign-in: a page's, or a session's on the HTTP API.
-  defp person(%Context{auth_method: :session, authenticated: true, anonymous: false, user_id: id})
+  defp person(%Context{auth_method: :session, authenticated: true, user_id: id})
        when is_binary(id),
        do: :person
 
@@ -466,8 +460,7 @@ defmodule Opus.Record do
   barriers a child
   passes through (`:charge`, `:step`, and `:parent_attempt`, the attempt of
   its parent it is admitted under), a scheduled run's `:occurrence_id`, a
-  root's `:reservation` (`%{budget_id, cap}`, minted with the row) and
-  `:consent_id` (the consent revision its authority was loaded at), and
+  root's `:reservation` (`%{budget_id, cap}`, minted with the row), and
   the worker side holding the attempt: `:service_id`, the worker service it
   is dispatched to (absent when this control plane holds it), and
   `:boot_id`, the worker service's boot holding it. Absent, the attempt is
@@ -575,8 +568,6 @@ defmodule Opus.Record do
              resolver_digest: record.resolver_digest,
              activation_digest: record.activation_digest,
              activation_graph: record.activation_graph,
-             profile_id: record.profile_id,
-             consent_id: Keyword.get(opts, :consent_id),
              kind: record.kind,
              turn_id: record.turn_id,
              schedule_id: record.schedule_id,
@@ -1240,7 +1231,6 @@ defmodule Opus.Record do
       # The canonically-encoded graph string, exactly as stamped — never
       # decoded and re-encoded, which could break its canonical form.
       activation_graph: result[:activation_graph],
-      profile_id: result[:profile_id],
       attempt: result[:current_attempt],
       kind: kind,
       turn_id: result[:turn_id],

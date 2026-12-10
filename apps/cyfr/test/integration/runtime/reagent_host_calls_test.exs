@@ -238,7 +238,7 @@ defmodule Cyfr.ReagentHostCallsTest do
     spawn(fn ->
       send(
         test_pid,
-        {:root, Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: root_id)}
+        {:root, Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: root_id)}
       )
     end)
   end
@@ -662,7 +662,7 @@ defmodule Cyfr.ReagentHostCallsTest do
       steps = Probe.steps([call.("Work"), call.("Home"), call.(nil), call.("Elsewhere")])
 
       assert {:ok, %{status: :completed, output: [work, home, default, elsewhere]}} =
-               Opus.run_root(person, :default, app <> ":1.0.0", steps, [])
+               Opus.run_root(person, app <> ":1.0.0", steps, [])
 
       for answer <- [work, home, default] do
         assert %{"ok" => result} = answer
@@ -730,7 +730,7 @@ defmodule Cyfr.ReagentHostCallsTest do
       root_id = Prima.UUID7.execution_id()
 
       assert {:ok, %{status: :completed, output: output}} =
-               Opus.run_root(ctx, :default, @chat, empty_script(), execution_id: root_id)
+               Opus.run_root(ctx, @chat, empty_script(), execution_id: root_id)
 
       # The fixture's own `declined`, whole: its sentence is the fixture's.
       assert %{"err" => %{"message" => message}} = output
@@ -749,7 +749,7 @@ defmodule Cyfr.ReagentHostCallsTest do
       steps = Probe.steps([%{"call" => Probe.run(empty_script(), reference: @chat)}])
 
       assert {:ok, %{status: :completed, output: [%{"ok" => answer}]}} =
-               Opus.run_root(ctx, :default, Probe.probe_ref(), steps, execution_id: parent_id)
+               Opus.run_root(ctx, Probe.probe_ref(), steps, execution_id: parent_id)
 
       assert Jason.decode!(answer) == declined
       assert [child] = children(parent_id)

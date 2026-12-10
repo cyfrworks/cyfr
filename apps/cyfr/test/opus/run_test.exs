@@ -103,7 +103,7 @@ defmodule Opus.RunTest do
   end
 
   defp run_consented(ctx, call) do
-    Opus.run_root(ctx, :default, @test_ref, call, [])
+    Opus.run_root(ctx, @test_ref, call, [])
   end
 
   defp trap, do: %{"function" => "api#run", "args" => %{"trap" => true}}
@@ -122,14 +122,14 @@ defmodule Opus.RunTest do
       assert failed != nil
     end
 
-    test "refuses an unconsented reagent instead of guessing", %{ctx: ctx} do
-      assert {:error, :no_profile} =
-               Opus.run_root(ctx, :default, "r:local.nonexistent:0.1.0", @call, [])
+    test "refuses a reagent the registry does not hold as not found", %{ctx: ctx} do
+      assert {:error, {:not_found, {:entry, "r:local.nonexistent:0.1.0"}}} =
+               Opus.run_root(ctx, "r:local.nonexistent:0.1.0", @call, [])
     end
 
     test "returns error for empty reference", %{ctx: ctx} do
       assert {:error, {:invalid_reference, _reason}} =
-               Opus.run_root(ctx, :default, "", @call, [])
+               Opus.run_root(ctx, "", @call, [])
     end
   end
 

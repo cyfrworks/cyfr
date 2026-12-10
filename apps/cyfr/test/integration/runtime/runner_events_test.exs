@@ -98,9 +98,7 @@ defmodule Cyfr.RunnerEventsTest do
     calls = Enum.map(names, fn {tool, action} -> %{"call" => Probe.tool(tool, action)} end)
 
     {:ok, result} =
-      Opus.run_root(ctx, :default, Probe.probe_ref(), Probe.steps(calls),
-        execution_id: execution_id
-      )
+      Opus.run_root(ctx, Probe.probe_ref(), Probe.steps(calls), execution_id: execution_id)
 
     # Every call was refused, as CYFR refuses a tool its consent lacks,
     # and the run completed all the same.

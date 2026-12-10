@@ -108,5 +108,5 @@ defmodule Cyfr.ExecutorRegistrationTest do
   end
 
   defp run(ctx, execution_id),
-    do: Opus.run_root(ctx, :default, @test_ref, @call, execution_id: execution_id)
+    do: Opus.run_root(ctx, @test_ref, @call, execution_id: execution_id)
 end

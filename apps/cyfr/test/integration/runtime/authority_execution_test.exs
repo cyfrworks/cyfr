@@ -76,7 +76,7 @@ defmodule Cyfr.AuthorityExecutionTest do
     # root.
     nested = Probe.steps([%{"call" => Probe.run(Probe.echo())}])
     chain = Probe.steps([%{"call" => Probe.run(nested)}])
-    {:ok, run_result} = Opus.run_root(ctx, :default, Probe.probe_ref(), chain, [])
+    {:ok, run_result} = Opus.run_root(ctx, Probe.probe_ref(), chain, [])
 
     assert run_result.status == :completed
 
@@ -126,7 +126,6 @@ defmodule Cyfr.AuthorityExecutionTest do
     {:ok, run_result} =
       Opus.run_root(
         ctx,
-        :default,
         Probe.probe_ref(),
         Probe.steps([%{"emit" => Jason.encode!(%{"note" => "one"})}]),
         []
@@ -156,7 +155,6 @@ defmodule Cyfr.AuthorityExecutionTest do
     {:ok, run_result} =
       Opus.run_root(
         ctx,
-        :default,
         Probe.probe_ref(),
         Probe.steps([%{"call" => Probe.search()}]),
         []
@@ -177,7 +175,6 @@ defmodule Cyfr.AuthorityExecutionTest do
     {:ok, run_result} =
       Opus.run_root(
         ctx,
-        :default,
         Probe.probe_ref(),
         Probe.steps([%{"call" => Probe.tool("webhook", "list")}]),
         []

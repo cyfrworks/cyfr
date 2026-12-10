@@ -3,10 +3,10 @@
 
 defmodule Opus.AgentAuthorityTest do
   @moduledoc """
-  A turn's model call is a root of its own on the brain's own grant, the
-  profile the turn pinned for its brain, naming its turn, with no parent:
-  a call on one brain carries that brain's key, destination and limits
-  alone. A crew member is no source of its own.
+  A turn's model call is a root of its own on the brain's own manifest,
+  naming its turn, with no parent: the authority built for one brain holds
+  that brain's graph and destination alone, and binds no key. A crew
+  member is no source of its own.
   """
 
   use ExUnit.Case, async: false
@@ -14,7 +14,6 @@ defmodule Opus.AgentAuthorityTest do
   require Ecto.Query
 
   alias Opus.Admission
-  alias Sanctum.Consent.{Bootstrap}
 
   @openai "r:local.openai"
   @turn "turn_agent_authority"
@@ -57,89 +56,30 @@ defmodule Opus.AgentAuthorityTest do
     {:ok, ctx: ctx}
   end
 
-  test "a brain's model call is a root on the brain's own grant, the key bound on its own " <>
-         "profile, naming its turn",
-       %{ctx: ctx} do
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @openai in minted
+  test "a brain's model call is a root on the brain's own manifest, naming its turn", %{
+    ctx: ctx
+  } do
+    {:ok, %{authority: authority}} = Admission.root(ctx, @openai)
+    assert authority.source_ref == @openai
+    assert authority.resources.vault == nil
 
-    # Until the person binds a key the brain's grant holds none: its own
-    # answers about itself, which need none, run under it with nothing
-    # attached.
-    {:ok, unbound} = Admission.authority_for(ctx, :default, @openai)
-    assert unbound.source_ref == @openai
-    assert unbound.resources.vault == nil
-
-    assert {{:ok, %{output: _}}, _id} = turn_call(ctx, unbound)
-
-    {:ok, entry} =
-      Sanctum.TestContext.create_vault(ctx, %{
-        name: "openai key",
-        kind: "api_key",
-        # The provider openai's need names.
-        provider_hint: "openai.com",
-        fields: %{"OPENAI_API_KEY" => "sk-test-openai"},
-        # The run reads the key itself, so the entry is disclosed.
-        destination: %{"hosts" => ["api.openai.com"]},
-        disclose: true
-      })
-
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: @openai})
-
-    decisions = %{
-      ref: @openai,
-      bindings: [%{need: "api_key", entry_id: entry.id}]
-    }
-
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    {:ok, authority} = Admission.authority_for(ctx, :default, @openai)
-    assert Sanctum.Consent.Loader.pinned_intact?(ctx, authority)
-    assert authority.resources.vault.entry_id == entry.id
-
-    # A root pin whose profile row is missing is not intact: the loader
-    # fails closed rather than trusting a constructed authority.
-    refute Sanctum.Consent.Loader.pinned_intact?(ctx, %{authority | profile_id: "prof_missing"})
-
-    # The call roots on the brain's pinned grant whole, its key among it,
-    # with no parent, and names its turn.
-    assert {{:ok, %{output: output}}, id} = turn_call(ctx, authority)
+    # The call roots on the brain's own manifest, with no parent, and names
+    # its turn: its own answers about itself need no key.
+    assert {{:ok, %{output: output}}, id} = turn_call(ctx)
     assert %{"ok" => %{"provider" => "openai"}} = output
 
-    assert %{parent_execution_id: nil, turn_id: @turn, profile_id: profile_id, caller: caller} =
+    assert %{parent_execution_id: nil, turn_id: @turn, caller: "agent:aqua"} =
              Arca.Repo.get!(Arca.Schemas.Execution, id)
 
-    assert {profile_id, caller} == {authority.profile_id, "agent:aqua"}
-
-    {:ok, [openai]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @openai)
-
-    :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), openai.id)
-    refute Sanctum.Consent.Loader.pinned_intact?(ctx, authority)
-
-    # A revoked grant roots nothing, and nobody is asked.
-    assert {{:error, _refused}, refused_id} = turn_call(ctx, authority)
-    refute Arca.Repo.get(Arca.Schemas.Execution, refused_id)
-
-    # A crew member loads no authority of its own.
-    assert {:error, _} = Admission.authority_for(ctx, :default, "agent:local.explorer")
+    # A crew member builds no authority of its own.
+    assert {:error, _} = Admission.root(ctx, "agent:local.explorer")
   end
 
-  # A brain's damage meets the brain's own grant.
+  # A brain's damage is the brain's own graph's.
   @tag :capture_log
-  test "a model reagent whose stored manifest does not decode is its own grant's damage, " <>
+  test "a model reagent whose stored manifest does not decode is its graph's damage, " <>
          "never a setup to make",
        %{ctx: ctx} do
-    {:ok, _} = Bootstrap.run(ctx)
-
     {count, _} =
       Ecto.Query.from(c in Arca.Schemas.Entry,
         where: c.athanor_id == ^ctx.athanor_id and c.kind == "r" and c.name == "openai"
@@ -148,51 +88,29 @@ defmodule Opus.AgentAuthorityTest do
 
     assert count > 0
 
-    assert {:error, {:corrupt, _damage}} = Admission.authority_for(ctx, :default, @openai)
+    assert {:error, {:corrupt, _damage}} = Admission.root(ctx, @openai)
   end
 
   # Shared permission is not shared secret material: each brain's model
-  # calls run under that brain's own grant, so a member's call on one
-  # brain never carries another's key or reaches another's host.
-  test "two brains run each under its own grant, with its own key, to its own host", %{
-    ctx: ctx
-  } do
-    {:ok, _} = Bootstrap.run(ctx)
-    openai = bind_openai!(ctx, name: "openai key", fields: %{"OPENAI_API_KEY" => "sk-openai"})
-
-    openrouter =
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{
-        "OPENROUTER_API_KEY" => "or-openrouter"
-      })
-
-    for {brain, entry, host} <- [
-          {@openai, openai, "api.openai.com"},
-          {@openrouter, openrouter, "openrouter.ai"}
-        ] do
-      {:ok, authority} = Admission.authority_for(ctx, :default, brain)
+  # calls run under that brain's own manifest, so a member's call on one
+  # brain never reaches another's host.
+  test "two brains run each under its own manifest, to its own host", %{ctx: ctx} do
+    for {brain, host} <- [{@openai, "api.openai.com"}, {@openrouter, "openrouter.ai"}] do
+      {:ok, %{authority: authority}} = Admission.root(ctx, brain)
       assert Map.keys(authority.policy.nodes) == [brain]
-      assert authority.resources.vault.entry_id == entry.id
+      assert authority.resources.vault == nil
       assert authority.resources.egress.domains == [host]
     end
-
-    # A pinned profile names one brain's grant alone: openai's id never
-    # loads for openrouter, so a turn's pin cannot carry a call to another
-    # brain's grant.
-    {:ok, openai_grant} = Admission.authority_for(ctx, :default, @openai)
-
-    assert {:error, {:not_found, _id}} =
-             Admission.authority_for(ctx, {:id, openai_grant.profile_id}, @openrouter)
   end
 
-  # A turn's model call as Aqua makes it: a root on the brain's pinned
-  # grant, naming its turn, seeded with the turn's read threads. Answers
-  # the run's answer and its id.
-  defp turn_call(ctx, authority) do
+  # A turn's model call as Aqua makes it: a root on the brain's manifest,
+  # naming its turn, seeded with the turn's read threads. Answers the run's
+  # answer and its id.
+  defp turn_call(ctx) do
     id = Prima.UUID7.execution_id()
 
     answer =
-      Opus.run_root(ctx, {:id, authority.profile_id}, @openai, @describe,
-        consent_id: authority.consent_id,
+      Opus.run_root(ctx, @openai, @describe,
         turn_id: @turn,
         execution_id: id,
         read_threads: [],
@@ -200,41 +118,5 @@ defmodule Opus.AgentAuthorityTest do
       )
 
     {answer, id}
-  end
-
-  defp bind_openai!(ctx, opts) do
-    {:ok, entry} =
-      Sanctum.TestContext.create_vault(ctx, %{
-        name: Keyword.fetch!(opts, :name),
-        kind: "api_key",
-        # The provider openai's need names.
-        provider_hint: "openai.com",
-        fields: Keyword.get(opts, :fields, %{"OPENAI_API_KEY" => "sk-test-openai"}),
-        # The run reads the key itself, so the entry is disclosed.
-        destination: %{"hosts" => ["api.openai.com"]},
-        disclose: true
-      })
-
-    label = Keyword.get(opts, :label, "default")
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: @openai, label: label})
-
-    decisions = %{
-      ref: @openai,
-      label: label,
-      bindings: [%{need: "api_key", entry_id: entry.id}]
-    }
-
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    entry
   end
 end

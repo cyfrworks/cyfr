@@ -12,17 +12,14 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
   reader, replay protection and idempotency are all live in the real
   endpoint.
 
-  A delivery calls its webhook's function of a reagent with the args its
-  template holds. One whose call names a connection runs in a real runner
-  of the runtime: CYFR attaches the bound key to the guest's request while
-  the binding is live, and refuses the request of a delivery after the
-  binding's instant before any upstream request.
+  A webhook names no profile: it is created, and its deliveries run, with
+  none.
   """
 
   use CyfrWeb.ConnCase, async: false
 
   setup do
-    # Webhook controller runs its delivery through `Opus.run_root/5` async via
+    # Webhook controller runs its delivery through `Opus.run_root` async via
     # `Task.Supervisor.start_child/2`. Tests must synchronize on the task
     # completing (`[:invoke, :stop]`) before exiting, otherwise the
     # ConnCase Ecto sandbox checks the connection back in while the task
@@ -46,7 +43,7 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
     {:ok, ctx: Sanctum.TestContext.local()}
   end
 
-  # Wait for the delivery's `Opus.run_root/5` task to finish so the test
+  # Wait for the delivery's `Opus.run_root` task to finish so the test
   # process doesn't exit while the task is mid-DB-query.
   defp await_invoke_stop(request_id) do
     assert_receive {:telemetry, [:cyfr, :emissary, :webhook, :invoke, :stop], _measurements,
@@ -59,15 +56,11 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
     # execution fails cleanly, which is the path these tests observe.
     entry = "wh-target-#{System.unique_integer([:positive])}"
     Sanctum.Test.EntryHelpers.register_test_entry(entry, "1.0.0", "r", %{})
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{entry}")
 
     {:ok, result} =
       Sanctum.TestContext.create_webhook(
         ctx,
-        Map.merge(
-          %{name: name, target_ref: "r:local.#{entry}", function: "api#run", profile_id: profile},
-          opts
-        )
+        Map.merge(%{name: name, target_ref: "r:local.#{entry}", function: "api#run"}, opts)
         # After the merge, so a fixture naming a real header still wins.
         |> Map.put_new(:replay_protection, "none")
       )
@@ -255,208 +248,5 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
     response = json_response(conn, 200)
     assert response["status"] == "accepted"
     await_invoke_stop(response["request_id"])
-  end
-
-  defmodule Upstream do
-    @moduledoc false
-    # A loopback upstream that tells the test what it was sent.
-    @behaviour Plug
-
-    @impl true
-    def init(test), do: test
-
-    @impl true
-    def call(conn, test) do
-      send(test, {:upstream, %{path: conn.request_path, headers: conn.req_headers}})
-      Plug.Conn.send_resp(conn, 200, "webhook upstream")
-    end
-  end
-
-  # The runtime's test reagent (`tests/wasm/probe/`): its `in-turn` makes
-  # the calls its args list, one after another, and answers each.
-  @probe Path.expand("../../../../tests/wasm/probe", __DIR__)
-  @in_turn "test:probe/api@0.1.0#in-turn"
-  @attached_secret "sk-webhook-e7-canary-93c0a7"
-
-  # The probe's WIT folder, as the unit carries it beside its bytes.
-  defp probe_wit do
-    wit = Path.join(@probe, "wit")
-
-    for path <- Prima.Test.SourceTree.files!(Path.join(wit, "**/*.wit")) do
-      {["wit" | Path.split(Path.relative_to(path, wit))], File.read!(path)}
-    end
-  end
-
-  # The test reagent published as a reagent of the person's own whose need
-  # `api_key` CYFR attaches by header, its entry bound until `until` under a
-  # consent that admits webhook deliveries, and a webhook calling its
-  # `in-turn` with `args` as its template.
-  defp attached_hook!(ctx, port, until, args) do
-    walk = Sanctum.TestContext.via(ctx, :prism)
-    name = "webhook-probe-#{System.unique_integer([:positive])}"
-
-    manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "needs" => %{
-        "api_key" => %{
-          "type" => "api_key:upstream.test",
-          "reason" => "to call the upstream with your key",
-          "fields" => ["KEY"],
-          "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"},
-          "hosts" => ["127.0.0.1"]
-        }
-      },
-      "caps" => %{
-        "egress" => %{
-          "domains" => ["127.0.0.1"],
-          "methods" => ["GET"],
-          "schemes" => ["http"],
-          "private_ips" => ["127.0.0.1"]
-        }
-      }
-    }
-
-    {:ok, _entry} =
-      Compendium.Registry.publish_bytes(
-        walk,
-        File.read!(Path.join(@probe, "probe.wasm")),
-        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
-        unit_files: probe_wit()
-      )
-
-    {:ok, entry} =
-      Sanctum.TestContext.create_vault(walk, %{
-        name: "#{name} key",
-        kind: "api_key",
-        provider_hint: "upstream.test",
-        fields: %{"KEY" => @attached_secret},
-        destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => port}
-      })
-
-    ref = "r:local." <> name
-
-    decisions = %{
-      ref: ref,
-      bindings: [
-        %{
-          need: "api_key",
-          entry_id: entry.id,
-          lifetime: %{kind: "until", until: DateTime.to_iso8601(until)}
-        }
-      ]
-    }
-
-    {:ok, plan} = Sanctum.Consent.Plan.plan(walk, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(walk, decisions)
-
-    {:ok, %{profile_id: profile_id}} =
-      Sanctum.Consent.Commit.commit(walk, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    {:ok, hook} =
-      Sanctum.TestContext.create_webhook(ctx, %{
-        name: name,
-        target_ref: ref,
-        function: @in_turn,
-        profile_id: profile_id,
-        args_template: args,
-        replay_protection: "none"
-      })
-
-    hook
-  end
-
-  # One delivery, signed, and the run it fired, awaited to its end: the
-  # guest's answer as its runner closed the attempt with it, the one
-  # `complete` call recorded after those found before delivering. The
-  # delivery's stop event can come before the suite's wire has recorded
-  # that call, so the wire is settled first.
-  defp deliver!(%{slug: slug, secret: secret}) do
-    body = ~s({"event":"fired"})
-    earlier = length(completes())
-
-    response =
-      build_conn()
-      |> put_req_header("content-type", "application/json")
-      |> put_req_header("x-cyfr-signature", "sha256=" <> hmac_hex(secret, body))
-      |> post("/hooks/" <> slug, body)
-      |> json_response(200)
-
-    assert %{"status" => "accepted", "request_id" => request_id} = response
-
-    assert_receive {:telemetry, [:cyfr, :emissary, :webhook, :invoke, :stop], _measurements,
-                    %{request_id: ^request_id}},
-                   30_000
-
-    Cyfr.Test.TwoServices.settled!()
-    assert [%{args: %{"outcome" => %{"output" => output}}}] = Enum.drop(completes(), earlier)
-    output
-  end
-
-  defp completes,
-    do: for(%{callback: :complete} = call <- Cyfr.Test.TwoServices.calls(), do: call)
-
-  test "a webhook attached request succeeds before expiry and is refused after it", %{ctx: ctx} do
-    upstream =
-      start_supervised!(
-        {Bandit, plug: {Upstream, self()}, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
-      )
-
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(upstream)
-    Cyfr.Test.TwoServices.watch!()
-
-    until = DateTime.utc_now() |> DateTime.add(8, :second) |> DateTime.truncate(:second)
-
-    # `in-turn`'s one call: a GET naming the connection, its body read whole
-    # and its end waited for. The function declares no `webhook`, so the
-    # delivery is an ordinary call with these args.
-    fetch = %{
-      "fetch" => %{
-        "method" => "get",
-        "url" => "http://127.0.0.1:#{port}/delivered",
-        "headers" => [],
-        "body" => "",
-        "fill" => 0,
-        "connection" => "api_key",
-        "read" => nil,
-        "end" => true,
-        "keep" => nil
-      }
-    }
-
-    hook = attached_hook!(ctx, port, until, %{"ops" => [fetch]})
-
-    # Before the instant: the delivery's run reaches the upstream, the key
-    # attached by CYFR; the answer's body is its bytes as base64 text.
-    assert %{"results" => [%{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}]} =
-             deliver!(hook)
-
-    assert Base.decode64!(body) == "webhook upstream"
-    assert_receive {:upstream, sent}, 5_000
-    assert sent.path == "/delivered" and {"x-api-key", @attached_secret} in sent.headers
-
-    Prima.Test.Wait.wait_until(
-      fn -> DateTime.compare(DateTime.utc_now(), until) == :gt end,
-      15_000,
-      "the binding's instant to pass"
-    )
-
-    # After it: the next delivery's request is refused by CYFR, which the
-    # runner sent it to, before any upstream request; the refusal is what
-    # the reagent's fetch answered, so its run completes with it.
-    assert %{
-             "results" => [
-               %{"err" => %{"refused" => %{"kind" => "grant_expired", "message" => message}}}
-             ]
-           } = deliver!(hook)
-
-    assert message == Prima.Refusal.message(:grant_expired)
-    refute_received {:upstream, _sent}
   end
 end
