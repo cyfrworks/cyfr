@@ -24,8 +24,9 @@ defmodule Cyfr.Test.StepBench do
   people talk), to an upstream the bench serves on loopback that answers
   one byte. In both modes the stub's need declares an attach rule and the
   upstream's host, its egress grants that loopback address as a private
-  one for `GET` over `http`, and its consent binds an attach-only entry
-  whose destination is the upstream. The mode decides the request alone:
+  one for `GET` over `http`, and the person's standing answer allows an
+  attach-only entry whose destination is the upstream for its credential
+  line. The mode decides the request alone:
 
     * `:attached` names the need as its `connection`, so CYFR makes the
       request with the key attached (`Opus.Host.AttachedFetch`) and
@@ -43,7 +44,7 @@ defmodule Cyfr.Test.StepBench do
   """
 
   alias Aqua.Tape
-  alias Sanctum.Consent.{Bootstrap, Commit, Plan}
+  alias Sanctum.Consent.Bootstrap
 
   # The model the stub answers as.
   @stub_name "step-stub"
@@ -390,9 +391,12 @@ defmodule Cyfr.Test.StepBench do
     }
   end
 
-  # A person chatting in Prism: each bench turn is an interactive one.
+  # A person chatting in Prism in their own athanor: each bench turn is an
+  # interactive one, and its brain's line asks them.
   defp athanor!(port) do
-    ctx = Sanctum.TestContext.local(:prism)
+    {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    athanor = Sanctum.Test.People.athanor!(user)
+    ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
     # A describe is a root of its own, admitted only in a filled athanor.
     _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
@@ -428,18 +432,20 @@ defmodule Cyfr.Test.StepBench do
 
     {:ok, entry} = Sanctum.Vault.create(entering, params)
 
-    {:ok, plan} = Plan.plan(ctx, %{ref: @stub})
-    decisions = %{ref: @stub, bindings: [%{need: @connection, entry_id: entry.id}]}
-    {:ok, preview} = Commit.preview(ctx, decisions)
+    # The person's "always" for the stub's credential line to the upstream,
+    # with their Aqua as caller, naming the key.
+    line = "credential #{@connection} #{@upstream_host}"
 
-    {:ok, _} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        "openai",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}},
+        %{vault_entry_id: entry.id}
+      )
 
     :ok
   end

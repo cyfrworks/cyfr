@@ -311,20 +311,16 @@ defmodule Aqua.HandsTest do
       assert Hands.playground_folder(nil) == nil
     end
   end
-
-  test "request_setup.open builds no child call" do
-    assert {:error, _} = Hands.child_call("request_setup", "open", %{})
-  end
 end
 
 defmodule Aqua.HandsLaunchAccountsTest do
-  # What a turn reads, once, of the accounts its launches may name: each
-  # reagent whose own default profile binds named accounts, with the
-  # names, never a vault entry, its id or a value.
+  @moduledoc false
+  # What a turn's launches may name (`Aqua.Hands.launch_accounts/1`): each
+  # reagent whose standing answers let Aqua use named entries of the
+  # person's own, with those names, never a vault entry's id or a value.
   use ExUnit.Case, async: false
 
   alias Aqua.Hands
-  alias Sanctum.Consent.{Commit, Plan}
 
   setup tags do
     Arca.Cache.init()
@@ -347,6 +343,8 @@ defmodule Aqua.HandsLaunchAccountsTest do
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
   end
 
+  # A reagent reading a key it declares, and the person's entries named
+  # `accounts`, each allowed for its `secret` line with Aqua as caller.
   defp app!(ctx, name, accounts) do
     manifest = %{
       "needs" => %{
@@ -368,62 +366,51 @@ defmodule Aqua.HandsLaunchAccountsTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    entry = fn label ->
+    for account <- accounts do
       {:ok, view} =
         Sanctum.TestContext.create_vault(ctx, %{
-          name: "#{name} #{label}",
+          name: account,
           kind: "api_key",
           provider_hint: "example.com",
-          fields: %{"KEY" => "secret-#{name}-#{label}"},
+          fields: %{"KEY" => "secret-#{name}-#{account}"},
           destination: %{"hosts" => ["api.example.com"]},
           disclose: true
         })
 
-      view
+      {:ok, _standing} =
+        Sanctum.Questions.set(
+          ctx,
+          "local",
+          name,
+          "secret api_key",
+          Sanctum.Questions.line_digest("secret api_key"),
+          %Prima.Question.Standing{effect: :allow, caller: {:agent, "aqua"}},
+          %{vault_entry_id: view.id}
+        )
     end
 
-    ref = "r:local." <> name
-
-    bindings =
-      [%{need: "api_key", entry_id: entry.("default").id}] ++
-        Enum.map(accounts, &%{need: "api_key", name: &1, entry_id: entry.(&1).id})
-
-    decisions = %{ref: ref, bindings: bindings}
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    {:ok, preview} = Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    ref
+    "r:local." <> name
   end
 
-  test "each reagent whose own profile binds named accounts, with the names, by reference", %{
-    ctx: ctx
-  } do
+  test "each reagent the person's answers let Aqua use named entries for, with the names, " <>
+         "by reference",
+       %{ctx: ctx} do
     mailer = app!(ctx, "hands-mailer", ["Work", "Personal"])
     db = app!(ctx, "hands-db", ["Supabase 2"])
     _plain = app!(ctx, "hands-plain", [])
 
-    assert %{apps: apps, truncated?: false} = Hands.launch_accounts(ctx)
+    assert %{apps: apps} = Hands.launch_accounts(ctx)
     assert apps == [{db, ["Supabase 2"]}, {mailer, ["Personal", "Work"]}]
 
-    # The names alone: no entry, its id, or what it holds.
+    # The names alone: no entry's id, or what it holds.
     {:ok, entries} = Sanctum.Vault.list(ctx)
-    assert length(entries) >= 6
+    assert length(entries) == 3
     text = inspect(apps)
     refute text =~ "secret-"
 
     for entry <- entries, do: refute(text =~ entry.id)
 
-    # The request the turn sends says the same, the default as what
-    # omitting the account takes.
+    # The request the turn sends says the same.
     description =
       %{"execution.run" => "offered"}
       |> Aqua.Loop.Request.tool_definitions(accounts: Hands.launch_accounts(ctx))
@@ -432,16 +419,16 @@ defmodule Aqua.HandsLaunchAccountsTest do
 
     assert description =~ ~s[#{db} ("Supabase 2")]
     assert description =~ ~s[#{mailer} ("Personal", "Work")]
-    assert description =~ "omit `connection` for its default account"
+    assert description =~ "omit `connection` for the one its person's answer allows"
     refute description =~ "hands-plain"
     for entry <- entries, do: refute(description =~ entry.id)
   end
 
   @tag :capture_log
-  test "a read that fails keeps the declared description, never that no reagent binds an account",
+  test "a read that fails keeps the declared description, never that no reagent has an entry",
        %{ctx: ctx} do
     _app = app!(ctx, "hands-unread", ["Work"])
-    Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
+    Arca.Repo.query!("ALTER TABLE question_answers RENAME TO question_answers_unavailable")
 
     assert Hands.launch_accounts(ctx) == nil
 
@@ -451,8 +438,7 @@ defmodule Aqua.HandsLaunchAccountsTest do
       |> Enum.find(&(&1["name"] == "execution"))
       |> get_in(["parameters", "properties", "connection", "description"])
 
-    refute description =~ "No reagent binds a named account"
-    refute description =~ "Reagents with named accounts"
-    assert description =~ "a run started outside a chain asks its profile's own calls for it"
+    refute description =~ "No reagent has an entry the person allowed"
+    refute description =~ "Entries the person allowed for you"
   end
 end

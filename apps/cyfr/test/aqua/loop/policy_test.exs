@@ -89,9 +89,7 @@ defmodule Aqua.Loop.PolicyTest do
   end
 
   test "what only shows the person something runs, offered or not" do
-    for call <- [resolve!("ui", %{"kind" => "ui.navigate"}), resolve!("request_setup.open", %{})] do
-      assert :run = Policy.decide(call, %{}, @opts)
-    end
+    assert :run = Policy.decide(resolve!("ui", %{"kind" => "ui.navigate"}), %{}, @opts)
   end
 
   test "the turn's own start of its program brain runs, offered or not" do
@@ -405,7 +403,6 @@ defmodule Aqua.Loop.PolicyTest do
       {:own, "workspace.list", %{}},
       {:own, "schedule.list", %{}},
       {:own, "ui", %{"action" => "navigate"}},
-      {:own, "request_setup.open", %{}},
       {:outside, "gh__search", %{"q" => "x"}},
       {:outside, "gh__resources", %{"method" => "list"}},
       {:outside, "files.read", %{"path" => "a"}},

@@ -1907,13 +1907,29 @@ defmodule Aqua.Loop do
       authority: spec.authority,
       turn: state.turn,
       playground: Aqua.Hands.playground_folder(spec.thread),
-      # A page's call is the page's, not the turn's own: the gate stamps it.
+      # A page's call is the page's, not the turn's own: the gate stamps it,
+      # and a hand a tincture's page runs is that tincture's.
       called_by_page: step.purpose == "page",
+      page_tincture: page_tincture(state, step),
       execution_id: step.child_execution_id,
       step: %{id: step.id, generation: step.generation},
       cancel_handle: handle(state, step)
     })
   end
+
+  # The tincture whose page made a page's call, as its row names it
+  # (`Aqua.PageCalls.row/1`), or nil: a plain page's, and any other step.
+  defp page_tincture(state, %{purpose: "page", message_id: id}) when is_binary(id) do
+    with {:ok, row} <- Tape.message(guest(state), id),
+         reference when is_binary(reference) <- Tape.payload(row)["tincture"],
+         {:ok, %{kind: "t", namespace: publisher, name: name}} <- Prima.EntryRef.parse(reference) do
+      %{publisher: publisher, name: name}
+    else
+      _plain_or_unread -> nil
+    end
+  end
+
+  defp page_tincture(_state, _step), do: nil
 
   # The threads a dispatched call's result joins to its turn.
   defp result_threads(state, step, call, result),

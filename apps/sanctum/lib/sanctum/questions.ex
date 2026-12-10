@@ -465,17 +465,22 @@ defmodule Sanctum.Questions do
   (`kind`) would offer the context's recipient for the declared need
   `need` (`Prima.Manifest.Needs.from_manifest/1`'s), ranked as the module
   doc ranks them, whatever any answer allows: `{:ok, entries}`, `[]` when
-  none fits. A context with no recipient is offered none. What a reader
-  says of whether a need can be met at all, before anything asks.
+  none fits. A context with no recipient is offered the athanor's own
+  entries alone, since a share is offered to a person. What a reader says
+  of whether a need can be met at all, before anything asks.
   """
   @spec offered_entries(Context.t(), map(), :credential | :secret) ::
           {:ok, [map()]} | {:error, :unavailable}
   def offered_entries(%Context{} = ctx, need, kind) when is_map(need) and kind in @with_entry do
-    with {:ok, recipient} <- asked(recipient(ctx)),
-         {:ok, sources} <- sources(ctx, recipient) do
-      {:ok, ranked(sources, need, kind, [])}
-    else
-      {:error, :none} -> {:ok, []}
+    read_sources =
+      case recipient(ctx) do
+        {:ok, recipient} -> sources(ctx, recipient)
+        :none -> own_sources(ctx)
+        {:error, :unavailable} -> {:error, :unavailable}
+      end
+
+    case read_sources do
+      {:ok, sources} -> {:ok, ranked(sources, need, kind, [])}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
@@ -1112,6 +1117,15 @@ defmodule Sanctum.Questions do
          {:ok, shares} <- offered_shares(%{ctx | user_id: recipient}) do
       {:ok,
        %{own: Enum.filter(own, &(&1.status == "active")), shares: shares, defaults: defaults}}
+    end
+  end
+
+  # The athanor's own entries and defaults, with no share: what a context
+  # with no recipient is offered.
+  defp own_sources(ctx) do
+    with {:ok, own} <- read(Sanctum.Vault.list(ctx)),
+         {:ok, defaults} <- read(Sanctum.Vault.defaults(ctx)) do
+      {:ok, %{own: Enum.filter(own, &(&1.status == "active")), shares: [], defaults: defaults}}
     end
   end
 

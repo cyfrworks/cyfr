@@ -4,9 +4,8 @@
 defmodule PrismWeb.AquaSetupTest do
   @moduledoc """
   The Aqua page for a newcomer whose administrator shared a key with
-  everyone: the key row of the brain that key fits stands first, already
-  bound and named as the administrator's with its daily cap, so it is
-  connected; a crew member made on it, its model picked and the member
+  everyone: the key row of the brain that key fits stands first, named as
+  the administrator's with its daily cap, so it is connected; a crew member made on it, its model picked and the member
   chosen as Aqua's ask nothing, and Aqua then answers. The brain is the chat fixture
   (`Cyfr.Test.ChatFixture`), laid as `r:local.openai`, one of Aqua's fixed
   brains, in attach mode, run by the runtime for real, and the key goes
@@ -45,12 +44,13 @@ defmodule PrismWeb.AquaSetupTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    # The administrator shares a key before the newcomer's first sign-in,
-    # which binds it to the brain it fits.
+    # The administrator shares a key with everyone, and the newcomer has
+    # answered the brain's card for it "always".
     port = Fixture.upstream!(~s({"id":"msg_upstream","content":"answered upstream"}))
     admin = Fixture.administrator!()
-    _share = Fixture.share_key!(admin, port, @key, %{person_daily: 25})
+    share = Fixture.share_key!(admin, port, @key, %{person_daily: 25})
     ctx = Fixture.athanor!()
+    :ok = Fixture.allow_share!(ctx, share)
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(

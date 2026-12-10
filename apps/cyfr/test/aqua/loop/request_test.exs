@@ -58,8 +58,8 @@ defmodule Aqua.Loop.RequestTest do
     off = Request.tool_definitions(Aqua.Offered.resolve(tools, {:ok, false}))
     on = Request.tool_definitions(Aqua.Offered.resolve(tools, {:ok, true}))
 
-    assert Enum.map(off, & &1["name"]) == ["files", "notes", "ui", "request_setup"]
-    assert Enum.map(on, & &1["name"]) == ["files", "browser", "notes", "ui", "request_setup"]
+    assert Enum.map(off, & &1["name"]) == ["files", "notes", "ui"]
+    assert Enum.map(on, & &1["name"]) == ["files", "browser", "notes", "ui"]
 
     files = Enum.find(off, &(&1["name"] == "files"))
     assert files["parameters"]["properties"]["action"]["enum"] == ["read", "write"]

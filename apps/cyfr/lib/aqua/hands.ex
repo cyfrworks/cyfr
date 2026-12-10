@@ -123,6 +123,7 @@ defmodule Aqua.Hands do
     caller = Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()})
 
     with {:ok, entries} <- Sanctum.Vault.list(ctx),
+         false <- Enum.any?(entries, &is_nil(&1.used_by)),
          {:ok, apps} <- allowed(ctx, askers(entries, caller), caller) do
       %{apps: apps}
     else
