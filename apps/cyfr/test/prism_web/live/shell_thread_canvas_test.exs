@@ -11,7 +11,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   the store's order after each announcement of a thread, and shows a
   workspace thread, named by its id or reached by a swipe, only when the
   lookup finds it a workspace thread of that athanor in the shell's own
-  CYFR, not archived. Each
+  CYFR, not archived; one archived and named is shown and held beside the
+  list, which the keys walk without it. A shared thread the person sits
+  in, picked, draws the daily thread's canvas, and leaves the screen when
+  their seat ends or the thread closes. Each
   thread shown opens one frame of its own canvas, whose credential's row
   names the thread, and the thread left is frozen. The daily thread runs
   the layout's `daily`, a workspace thread the canvas its row names, else
@@ -518,6 +521,13 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   # The threads the shell holds, in its order, by subject.
   defp subjects(view), do: Enum.map(assigns(view).arrangement, & &1.id)
 
+  # The workspace threads of the list the keys and the swipe walk.
+  defp listed(view), do: Enum.map(assigns(view).threads, & &1.id)
+
+  # The thread the person picked, which the shell holds apart from the
+  # canvas it draws (`shown/1`).
+  defp picked(view), do: assigns(view).shown
+
   # The canvas each thread's frame runs, by subject.
   defp running(view) do
     for %{key: {:canvas, subject}, reference: %{name: name}} <- Frames.list(frames(view)),
@@ -739,7 +749,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == oldest.id
     end
 
-    test "a named thread that is archived, another athanor's or no thread is not shown, and one archived since the list was read leaves it",
+    test "a named thread of another athanor's or no thread is not shown; an archived one of the person's own, or one archived since the list was read, is shown beside the list",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       [open, later] = workspaces!(athanor.id, ["Open", "Archived later"], 1)
@@ -750,7 +760,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       show!(view, open.id)
       assert shown(view) == open.id
 
-      for id <- [shelved.id, theirs.id, "thread_none"] do
+      for id <- [theirs.id, "thread_none"] do
         show!(view, id)
 
         assert shown(view) == open.id
@@ -758,9 +768,13 @@ defmodule PrismWeb.ShellThreadCanvasTest do
         refute Enum.any?(Frames.list(frames(view)), &(Frames.canvas_of(&1.key) == id))
       end
 
+      show!(view, shelved.id)
+      assert shown(view) == shelved.id
+      refute shelved.id in listed(view)
+
       # Archived with no announcement reaching the shell, which still
-      # lists it: named, it is looked up, not shown, and leaves the list.
-      assert later.id in subjects(view)
+      # lists it: named, it is looked up, leaves the list and is shown.
+      assert later.id in listed(view)
 
       {1, _} =
         Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^later.id),
@@ -769,8 +783,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       show!(view, later.id)
 
-      assert shown(view) == open.id
-      refute later.id in subjects(view)
+      assert shown(view) == later.id
+      refute later.id in listed(view)
     end
 
     test "a thread a swipe reaches is looked up as a named one is: one archived since the list was read is not shown and has no frame",
@@ -825,6 +839,147 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == second.id
 
       assert subjects(shell!(conn)) == subjects(view)
+    end
+  end
+
+  describe "an archived thread picked" do
+    test "is shown and stays shown through a read of the list, and the keys walk the list without it",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [first, last] = workspaces!(athanor.id, ["First", "Last"], 1)
+      [shelved] = workspaces!(athanor.id, ["Shelved"], 10, archived: true)
+
+      view = shell!(conn)
+      show!(view, shelved.id)
+      assert shown(view) == shelved.id
+      assert listed(view) == [first.id, last.id]
+
+      # The list read again, on an announcement: the thread stays shown.
+      send(view.pid, %Cyfr.Bus.ThreadListed{athanor_id: athanor.id, kind: :workspace})
+      settle!(view, fn -> listed(view) == [first.id, last.id] end)
+      assert shown(view) == shelved.id
+
+      # No direction moves from it, and from the daily thread the keys walk
+      # the list, past its end to nothing.
+      render_hook(view, "switch_canvas", %{"direction" => "previous"})
+      assert shown(view) == shelved.id
+      show!(view, "daily")
+
+      for expected <- [first.id, last.id, last.id] do
+        render_hook(view, "switch_canvas", %{"direction" => "next"})
+        assert shown(view) == expected
+      end
+    end
+  end
+
+  describe "a shared thread picked" do
+    # A shared thread `owner` made, which the person sits in too.
+    defp seated!(owner, person, title) do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, owner.user_id, title)
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, owner.user_id, thread.id, user_id: person.user_id)
+
+      thread
+    end
+
+    test "draws the daily thread's canvas, and no direction moves from it",
+         %{conn: conn, ctx: ctx, person: person} do
+      canvas!(ctx, "board")
+      edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
+      team = seated!(test_user(), person, "Team")
+
+      view = shell!(conn)
+      daily = canvas(view, "daily").id
+      show!(view, team.id)
+
+      assert picked(view) == team.id
+      assert shown(view) == "daily"
+      assert %{id: ^daily, state: :live, visible: true} = canvas(view, "daily")
+      refute team.id in subjects(view)
+      refute canvas(view, team.id)
+
+      for direction <- ["next", "previous"] do
+        render_hook(view, "switch_canvas", %{"direction" => direction})
+        assert picked(view) == team.id
+      end
+    end
+
+    test "removed from it with the panel closed: the screen shows the thread before, previous " <>
+           "no longer names it and the address follows; with no thread before standing, Daily",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [open] = workspaces!(athanor.id, ["Open"], 1)
+      owner = test_user()
+      instance = Arca.Test.SuiteBoot.instance()
+      [team, gone] = for title <- ["Team", "Gone"], do: seated!(owner, person, title)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      here = PrismWeb.DesktopLive.thread_path(route, open.id)
+      today = PrismWeb.DesktopLive.thread_path(route, "daily")
+
+      view = shell!(conn)
+      show!(view, open.id)
+      show!(view, team.id)
+      assert assigns(view).previous == open.id
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance, owner.user_id, team.id, user_id: person.user_id)
+
+      settle!(view, fn -> picked(view) == open.id end)
+      assert assigns(view).previous == nil
+      assert shown(view) == open.id
+      assert_push_event(view, "navigate", %{to: ^here, replace: true}, 5_000)
+
+      # The thread before is one whose seat went with no word reaching the
+      # shell: it does not stand, so the daily thread is shown.
+      left = seated!(owner, person, "Left")
+      show!(view, left.id)
+      show!(view, gone.id)
+      assert assigns(view).previous == left.id
+
+      {:ok, _left} =
+        Arca.SharedThreadMembers.leave(Prima.Actor.system(instance), left.id, person.user_id)
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance, owner.user_id, gone.id, user_id: person.user_id)
+
+      settle!(view, fn -> picked(view) == "daily" end)
+      assert assigns(view).previous == nil
+      assert_push_event(view, "navigate", %{to: ^today, replace: true}, 5_000)
+    end
+
+    test "closed while picked, with the panel told: the screen shows the thread before and the " <>
+           "panel turns to it; a shared previous closed is forgotten",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [open] = workspaces!(athanor.id, ["Open"], 1)
+      instance = Arca.Test.SuiteBoot.instance()
+      [team, other] = for title <- ["Team", "Other"], do: seated!(test_user(), person, title)
+
+      view = shell!(conn)
+      render(find_live_child(view, "aqua-panel"))
+      # This test's process stands in for Aqua's panel.
+      send(view.pid, {:aqua_panel, self()})
+      show!(view, open.id)
+      show!(view, team.id)
+      assert_receive {:shown, id} when id == team.id
+
+      {:ok, _closed} = Sanctum.SharedThreads.archive(instance, person.user_id, team.id)
+
+      settle!(view, fn -> picked(view) == open.id end)
+      assert assigns(view).previous == nil
+      open_id = open.id
+      assert_receive {:shown, ^open_id}, 5_000
+
+      # A shared thread left behind as `previous`, closed: forgotten, the
+      # screen where it is.
+      show!(view, other.id)
+      show!(view, "daily")
+      assert assigns(view).previous == other.id
+      {:ok, _closed} = Sanctum.SharedThreads.archive(instance, person.user_id, other.id)
+      settle!(view, fn -> assigns(view).previous == nil end)
+      assert picked(view) == "daily"
     end
   end
 
@@ -1151,11 +1306,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       refute theirs.id in subjects(view)
     end
 
-    test "naming one the lookup refuses (no thread, archived, deleted, another athanor's) moves nothing: the person is told so, and the address follows the thread shown",
+    test "naming one the lookup refuses (no thread, deleted, another athanor's) moves nothing: the person is told so, and the address follows the thread shown",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       [open, gone] = workspaces!(athanor.id, ["Open", "Gone"], 1)
-      [shelved] = workspaces!(athanor.id, ["Shelved"], 10, archived: true)
       [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
       {:ok, _} = Aqua.Tape.delete_thread(person, gone.id)
       route = Sanctum.Tenancy.Athanors.route_slug(athanor)
@@ -1173,7 +1327,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       # With a workspace thread shown, it stays, under its address.
       show!(view, open.id)
 
-      for id <- [shelved.id, theirs.id, gone.id, "thread_none"] do
+      for id <- [theirs.id, gone.id, "thread_none"] do
         render_hook(view, "lv:clear-flash", %{"key" => "error"})
         show!(view, id)
 
@@ -1272,8 +1426,9 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       followed!(view)
     end
 
-    test "a workspace thread the lookup admits is shown, the oldest of 201 among them; an " <>
-           "archived one, another athanor's and an id that names none leave the screen as it is",
+    test "a workspace thread the lookup admits is shown, the oldest of 201 among them, and an " <>
+           "archived one of the person's own; another athanor's and an id that names none " <>
+           "leave the screen as it is",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       listed = workspaces!(athanor.id, Enum.map(1..201, &"Work #{&1}"), 1)
@@ -1293,11 +1448,15 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert_push_event(view, "navigate", %{to: ^to, replace: true})
 
-      for id <- [shelved.id, theirs.id, Prima.UUID7.generate_id("thread")] do
+      for id <- [theirs.id, Prima.UUID7.generate_id("thread")] do
         aqua_asks!(view, person, id)
         heard!(view)
         assert shown(view) == oldest.id
       end
+
+      aqua_asks!(view, person, shelved.id)
+      heard!(view)
+      assert shown(view) == shelved.id
     end
 
     # The form Aqua filled for a reagent's schedule (`Aqua.Loop`), which
@@ -1416,8 +1575,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
 
     test "previous is each screen's own: two screens that came to one thread from different " <>
-           "threads go back each to its own; one that showed no other stays, and so does one " <>
-           "whose previous thread was archived since",
+           "threads go back each to its own; one that showed no other stays; one archived " <>
+           "since is shown",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       [a, b] = workspaces!(athanor.id, ["A", "B"], 1)
@@ -1444,7 +1603,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(first) == "daily"
       assert shown(second) == b.id
 
-      # The second's previous is A now; archived since, it is not shown.
+      # The second's previous is A now; archived since, it is shown all
+      # the same, held beside the list.
       {1, _} =
         Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^a.id),
           set: [archived_at: DateTime.utc_now()]
@@ -1452,7 +1612,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       aqua_asks!(second, person, "previous")
       heard!(second)
-      assert shown(second) == b.id
+      assert shown(second) == a.id
+      refute a.id in listed(second)
     end
   end
 

@@ -250,8 +250,9 @@ describe("a workspace thread's address", () => {
 })
 
 describe("threadOf", () => {
-  test("reads the thread a workspace thread's address names, decoded", () => {
+  test("reads the thread a thread's address names, any id, decoded", () => {
     assert.equal(threadOf("/a/@alice/workspace/thr_01", ORIGIN), "thr_01")
+    assert.equal(threadOf("/a/@alice/workspace/sth_01", ORIGIN), "sth_01")
     assert.equal(threadOf("/a/@alice/workspace/thr_01/", ORIGIN), "thr_01")
     assert.equal(threadOf("/a/@alice/workspace/thr%2001", ORIGIN), "thr 01")
   })
@@ -322,10 +323,12 @@ describe("the desktop's keys", () => {
   })
 
   test("a key typed in a field or over the canvas stays there", () => {
-    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#chat-sheet"], ["#aqua-panel-sheet"], ["#shell-large-view"], ["dialog[open]"]]) {
+    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#aqua-panel-sheet"], ["#shell-large-view"], ["dialog[open]"]]) {
       assert.equal(desktopKey({key: "Enter", target: el(inside)}), false, inside[0])
     }
     assert.equal(desktopKey({key: "Enter", target: el([], {isContentEditable: true})}), false)
+    // Chat's sheet is no more: the one panel is Aqua's.
+    assert.equal(desktopKey({key: "Enter", target: el(["#chat-sheet"])}), true)
   })
 
   // Sol's probe (#3433): Enter on a shelf control activates that control

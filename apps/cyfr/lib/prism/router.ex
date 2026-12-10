@@ -195,8 +195,9 @@ defmodule Prism.Router do
             live "/", DesktopLive, :index, metadata: %{auth: :browser_authenticated}
             live "/aqua", AquaLive, :index, metadata: %{auth: :browser_authenticated}
 
-            # One of the person's workspace threads: its canvas, which the
-            # shell shows for this address (`PrismWeb.DesktopLive`).
+            # One of the person's threads, a workspace thread or a shared
+            # thread they hold a seat in: the shell picks it for this
+            # address (`PrismWeb.DesktopLive`).
             live "/workspace/:id", DesktopLive, :thread, metadata: %{auth: :browser_authenticated}
 
             live "/files", FilesLive, :index, metadata: %{auth: :browser_authenticated}

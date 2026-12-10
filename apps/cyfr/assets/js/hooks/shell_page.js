@@ -16,9 +16,10 @@
 // `focus_named`, once: the shell's answer names the address of the thread
 // it shows, which replaces the named one, and with `?shell=threads&ref=<id>` (the
 // palette's threads, the ref optional) as the shell's key `shell_key`. A
-// workspace thread's address, `/a/<athanor>/workspace/<id>`, is a desktop
-// address too, handed to the shell as `switch_canvas` naming that thread,
-// marked `first` when it is the address the shell itself begins at.
+// thread's address, `/a/<athanor>/workspace/<id>`, a workspace thread's or
+// a shared thread's, is a desktop address too, handed to the shell as
+// `switch_canvas` naming that thread, marked `first` when it is the address
+// the shell itself begins at.
 // Each is read when the hook mounts and after each move of the page.
 //
 // The shell's `download` (a thread's canvas showing a file that is no
@@ -32,7 +33,7 @@
 // page rather than stand modal over its asks.
 //
 // The shell tells it each thread it comes to show (`thread_shown`: a
-// workspace thread's id, or null for the daily thread), which it keeps in
+// thread's id, or null for the daily thread), which it keeps in
 // the page's history entry, that id and nothing else, after each move of
 // the page too. When the shell begins (this hook's mount, or the shell's
 // rejoin) on an address that names no thread, the thread the entry held is
@@ -44,15 +45,15 @@
 //
 // The picker's keys are the desktop's: an arrow, Enter or Escape typed on
 // the desktop is handed to the shell as `keynav`, and one typed into a
-// field or on a control (a button, a link: Enter on the shelf's Chat is
+// field or on a control (a button, a link: Enter on the shelf's Aqua is
 // the button's, never also the picker's launch), with a modifier held, or
 // anywhere inside what stands over the
 // desktop (the page's layer: a Dashboard page, the top bar, the palette;
-// the chat's and Aqua's panels; the shell's large view; an open dialog)
+// Aqua's panel; the shell's large view; an open dialog)
 // stays there, so no key typed in a form launches or closes an app.
 
 const KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Escape"])
-const OVER = "#page-layer, #chat-sheet, #aqua-panel-sheet, #shell-large-view, dialog[open]"
+const OVER = "#page-layer, #aqua-panel-sheet, #shell-large-view, dialog[open]"
 
 // Whether a key event is the desktop's to hear.
 export function desktopKey(event) {
@@ -66,7 +67,7 @@ export function desktopKey(event) {
 }
 
 // The desktop's own addresses: `/`, `/a` and `/a/<athanor>`, and a
-// workspace thread's, `/a/<athanor>/workspace/<id>`, which names the thread.
+// thread's, `/a/<athanor>/workspace/<id>`, which names the thread.
 const DESKTOP = /^\/(?:a(?:\/[^/]+)?)?\/?$/
 const THREAD = /^\/a\/[^/]+\/workspace\/([^/]+)\/?$/
 
@@ -100,7 +101,7 @@ function shellAsk(href, origin) {
   return ref ? {key, ref} : {key}
 }
 
-// The workspace thread an address of this origin names, or null.
+// The thread an address of this origin names, any id, or null.
 export function threadOf(href, origin) {
   let url
   try {
@@ -126,13 +127,13 @@ export function focusOf(href, origin) {
   return publisher && name ? {publisher, name} : null
 }
 
-// The workspace thread a history entry's state holds, or null.
+// The thread a history entry's state holds, or null.
 export function heldOf(state) {
   const canvas = state && state.canvas
   return typeof canvas === "string" && canvas !== "" && canvas !== "daily" ? canvas : null
 }
 
-// Keeps `canvas` (a workspace thread's id, or null) in the current history
+// Keeps `canvas` (a thread's id, or null) in the current history
 // entry's state, beside what LiveView keeps there, the address untouched.
 function hold(canvas) {
   const state = {...(history.state || {})}

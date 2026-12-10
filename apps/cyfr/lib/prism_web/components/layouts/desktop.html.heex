@@ -5,8 +5,9 @@
     <%!-- The person's desktop: a LiveView of its own beside the page's, so a
           move between the session's pages, which replaces the page's
           LiveView alone, never moves or reloads a frame the desktop holds.
-          It fills the screen under the top bar, ending before Aqua's panel
-          while it is docked (`.canvas-shell`); the page's layer
+          It fills the screen under the top bar, beginning after the list of
+          threads' column on the desk and ending before Aqua's panel while
+          it is docked (`.canvas-shell`); the page's layer
           (`app.html.heex`) draws the top bar and, for a Dashboard page, the
           page as an overlay over the desktop. --%>
     {live_render(desktop_conn(@conn), PrismWeb.ShellLive,
