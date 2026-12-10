@@ -344,6 +344,22 @@ defmodule Cyfr.StorageReserveTest do
 
       assert {:error, _unread} = Cyfr.StorageReserve.Disk.free_bytes(Path.join(dir, "missing"))
     end
+
+    test "a monitor reads its filesystems through the machine's readings", %{tmp_dir: dir} do
+      start_supervised!(
+        {Cyfr.StorageReserve,
+         instance: instance(),
+         name: __MODULE__.Monitor,
+         bytes: @bytes,
+         directory: dir,
+         roots: [],
+         interval: :infinity}
+      )
+
+      {:ok, device} = Cyfr.StorageReserve.Disk.device(dir)
+      %{readings: readings} = :sys.get_state(Cyfr.StorageReserve.Readings)
+      assert Enum.any?(Map.keys(readings), &match?({_interval, {:device, ^device}}, &1))
+    end
   end
 
   describe "while depleted" do
