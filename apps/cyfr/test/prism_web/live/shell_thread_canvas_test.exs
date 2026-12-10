@@ -1381,9 +1381,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     defp pane_thread(view),
       do: pane(view) && :sys.get_state(pane(view).pid).socket.assigns.thread
 
-    # The panel opened on the screen, as its button opens it.
+    # The panel opened on the screen, as a canvas's `aqua` setting with no
+    # ref opens it.
     defp aqua!(view) do
-      send(panel(view).pid, :open)
+      send(panel(view).pid, {:open, :aqua, nil})
       followed!(view)
     end
 

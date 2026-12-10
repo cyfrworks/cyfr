@@ -381,6 +381,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     )
     |> render_click()
 
+    # The chat's ask reaches the panel's layer a round trip after the press.
+    render(panel)
+
     assert ask_card(panel, "system-layer-panel") == %{
              title: "Remove #{bob_name} from this thread?",
              sentence: "They no longer read it or post in it.",
@@ -403,6 +406,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     refute Enum.any?(people, &(&1[:identifier] == waiting))
 
     pane |> element("#shared-leave") |> render_click()
+    render(panel)
 
     assert ask_card(panel, "system-layer-panel") == %{
              title: "Leave this thread?",
@@ -464,6 +468,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     alice_id = alice.user_id
     pair_id = pair.id
     pane |> element("#shared-leave") |> render_click()
+    render(panel)
 
     assert ask_card(panel, "system-layer-panel") == %{
              title: "Leave the thread of you two?",
@@ -508,6 +513,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     thread_id = thread.id
 
     alice_pane |> element("#shared-archive") |> render_click()
+    render(alice_panel)
 
     assert ask_card(alice_panel, "system-layer-panel") == %{
              title: "Archive this thread for everyone in it?",

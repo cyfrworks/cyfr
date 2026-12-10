@@ -1296,7 +1296,8 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{id: ^main, state: :live} = canvas(view)
     end
 
-    test "settings of chat opens the panel's chat tab in place",
+    test "settings of chat opens the panel in place, on its list while no External thread is " <>
+           "picked",
          %{conn: conn} do
       view = shell!(conn)
       main = canvas(view).id
@@ -1311,11 +1312,12 @@ defmodule PrismWeb.ShellDesktopTest do
       _ = render(view)
 
       wait_until(
-        fn -> has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"])) end,
+        fn -> has_element?(panel, "#aqua-panel-sheet") end,
         5_000,
-        "the panel's chat tab"
+        "the panel open"
       )
 
+      assert_push_event(panel, "aqua:list", %{})
       refute_push_event(view, "navigate", _)
       assert %{id: ^main, state: :live} = canvas(view)
     end
@@ -1338,8 +1340,12 @@ defmodule PrismWeb.ShellDesktopTest do
       render(panel)
       _ = render(view)
 
+      # A daily thread of the person's is picked as the daily thread's
+      # canvas, the panel on that day.
       verb!(view, main, :settings, %{"page" => "aqua", "ref" => plans.id})
-      picked!(view, plans.id)
+      picked!(view, "daily")
+      assert %{id: id} = :sys.get_state(panel.pid).socket.assigns.thread
+      assert id == plans.id
       assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
 
       # A shared thread is picked on its Aqua tab where the panel once fell

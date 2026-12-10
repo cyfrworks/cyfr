@@ -2783,6 +2783,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       going = workspace!(me, "Going")
       _post = finished!(me, going)
       shelved = workspace!(me, "Shelved")
+      _post = finished!(me, shelved)
       {:ok, _} = Threads.archive(Sanctum.Context.actor(me), shelved.id)
       {:ok, pair} = Sanctum.SharedThreads.pair(instance(), user.user_id, other.user_id)
       fire!(me, today, "Morning brief")
@@ -2800,11 +2801,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
              )
 
       assert has_element?(panel, ~s(#aqua-panel-daily-row [aria-label="1 new"]))
-      assert has_element?(panel, ~s(#aqua-panel-work-#{going.id} [aria-label="1 new"]), "Going")
+      assert has_element?(panel, ~s(#aqua-panel-work-#{going.id} [aria-label="1 new"]))
+      assert has_element?(panel, "#aqua-panel-work-#{going.id}", "Going")
       refute has_element?(panel, "#aqua-panel-work-#{shelved.id}")
       assert has_element?(panel, "#shared-thread-#{pair.id}", named(other))
       assert has_element?(panel, "#shared-thread-#{pair.id}", "DM")
-      assert has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread="1"]), team.title)
+      assert has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread="1"]))
+      assert has_element?(panel, "#shared-thread-#{team.id}", team.title)
       refute has_element?(panel, "#shared-thread-#{team.id}", "DM")
       assert drawn(panel, "#aqua-panel-external", "shared-thread-") == [pair.id, team.id]
 
@@ -2855,7 +2858,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert drawn(panel, "#aqua-panel-threads", "aqua-panel-thread-") == [shelved.id]
       assert has_element?(panel, "#aqua-panel-thread-#{shelved.id}", "Archived")
 
-      panel |> element("#aqua-panel-thread-#{shelved.id} button") |> render_click()
+      panel
+      |> element(~s(#aqua-panel-thread-#{shelved.id} button[phx-click="choose_thread"]))
+      |> render_click()
+
       on_thread!(child!(panel, "aqua-panel-pane"), shelved.id)
       assert screen(desktop) == shelved.id
       assert has_element?(panel, "#aqua-panel-day-name", "Shelved")

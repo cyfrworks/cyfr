@@ -1343,14 +1343,18 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The panel opened at `ref` on `tab`: a thread of the person's athanor is
-  # reached, an External one picked; a `ref` naming none opens on the pick.
+  # reached, an External one picked; a `ref` naming none opens on the pick,
+  # open or not, where no `ref` leaves an open panel as it is.
   defp open_at(socket, tab, ref) do
     case own_thread(socket, ref) do
       %{} ->
         socket |> open_on(ref) |> on_tab(tab)
 
       nil ->
-        socket = if socket.assigns.open, do: socket, else: open_on(socket, nil)
+        socket =
+          if socket.assigns.open and (is_nil(ref) or shared?(ref)),
+            do: socket,
+            else: open_on(socket, nil)
 
         if shared?(ref) do
           socket
