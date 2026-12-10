@@ -87,6 +87,7 @@ defmodule Cyfr do
       SeedOffer,
       StandingWatch,
       StorageReserve,
+      StorageReserve.Readings,
       Telemetry.Catalog,
       TelemetryBridge
     ],
