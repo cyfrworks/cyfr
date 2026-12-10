@@ -251,7 +251,7 @@ defmodule Sanctum.Egress.Connection do
   defp answered([{:data, ref, data} | rest], %{ref: ref} = answer) do
     case answer.request.into do
       nil ->
-        answered(rest, %{answer | body: [answer.body | data]})
+        answered(rest, %{answer | body: [answer.body, data]})
 
       into when is_function(into, 2) ->
         case into.({:data, data}, {answer.request, answer.response}) do
