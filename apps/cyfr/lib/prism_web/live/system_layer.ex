@@ -17,16 +17,16 @@ defmodule PrismWeb.SystemLayer do
   and acts under that context alone: the
   page that asks, as `id: "system-layer"` (`layer_id/0`); the desktop
   (`PrismWeb.ShellLive`), which stands in the same document beside every
-  page, as `id: "system-layer-desktop"` (`desktop_layer_id/0`); the
-  person's own panel, nested in the desktop, as `id: "system-layer-panel"`;
-  and a shared thread, nested in the chat, as `id: "system-layer-shared"`.
+  page, as `id: "system-layer-desktop"` (`desktop_layer_id/0`); and the
+  person's own panel, nested in the desktop, as `id: "system-layer-panel"`,
+  the one layer both views nested in the panel ask on, its Aqua pane and
+  an External thread's chat: a shared thread has no layer of its own.
   The component's id is its DOM id and the id every update names.
 
   Each layer draws what its own view asks for. The person's confirmations,
   the other clients' requests and the restore checklist are drawn by the
   page's layer, which listens (`listen: true`, the default). The panel's
-  layer and a shared thread's mount with `listen: false` and open no
-  stream. The desktop's
+  layer mounts with `listen: false` and opens no stream. The desktop's
   mounts with `listen: :own`: it hears the facts of the records its own
   changes asked for, so its own prompts follow them, but opens no prompt
   for any other record and draws no restore checklist. A record one of

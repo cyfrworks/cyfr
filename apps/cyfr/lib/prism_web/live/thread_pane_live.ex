@@ -34,9 +34,12 @@ defmodule PrismWeb.ThreadPaneLive do
   (`thread.send`); its files are written under today's first
   (`thread.today`). When the thread it joined is not the one shown, the
   pane turns to it and asks its host to show it, `{:open_thread, id}`.
-  While the pane shows a thread the person has seen it: the read mark
-  moves to the newest row when the thread opens and as each row lands
-  (`Aqua.mark_read/3`, forward only).
+  While the pane shows a thread and is in sight the person has seen it:
+  the read mark moves to the newest row when the thread opens and as each
+  row lands (`Aqua.mark_read/3`, forward only). The host says whether the
+  pane shows, `in_sight` in the session (a pane with no host is in sight)
+  and `{:in_sight, boolean}` after; out of sight the mark holds, and it
+  moves to the newest row shown once the pane shows again.
 
   A turn that needs a grant asks for it as a `:grant` prompt read under
   the pane's own context and sent to the view that renders the pane,
@@ -75,17 +78,23 @@ defmodule PrismWeb.ThreadPaneLive do
   what stays; the host leaves a thread the person's list announces
   removed.
 
-  The pane sits beside the shared thread the chat overlay shows, when it
-  shows one (`PrismWeb.RoomFeed`, the session's `room_feed` and `room`):
-  ticked, its box reads that thread into each send as the turn's context
+  The pane sits on the panel's Aqua tab beside the External thread the
+  panel picked, when it picked one: the panel hands it `room`, that
+  thread as `%{"shared_thread_id" => id, "title" => title}` or nil, and
+  `paste_to`, the person's External threads in that shape, the last
+  picked first, in the session and as `{:room, room, paste_to}` after.
+  Ticked, its box reads the room into each send as the turn's context
   (`Aqua.RoomExcerpt`: under the person's own seat, kept by no row of
-  CYFR's, and by a program brain's session as that module says); it
-  starts unticked, since Aqua reads a shared thread itself when a
-  question needs it (`threads.read`). It offers to paste a line onto the
-  thread (`thread.aloud`). Until the person dismisses it, a line says
-  that what Aqua reads in a shared thread, other people's words
-  included, goes to their model provider; dismissing it writes
-  `users.prefs`' `aqua_reads_threads_seen`, so it is said once.
+  CYFR's, and by a program brain's session as that module says). It
+  starts ticked, and again whenever another room comes; the same room
+  keeps the box as the person left it. With no room there is no box and
+  a send reads nothing. Each line the person may say aloud offers to
+  paste it onto a chat (`thread.aloud`), naming the first of `paste_to`
+  with a way to choose another, whenever `paste_to` names one. Until the
+  person dismisses it, a line says that what Aqua reads in a shared
+  thread, other people's words included, goes to their model provider;
+  dismissing it writes `users.prefs`' `aqua_reads_threads_seen`, so it is
+  said once.
 
   A workspace thread's pointer and each of its reports on a daily thread
   is a card: the post as it was written (a report's summary with its
@@ -186,17 +195,19 @@ defmodule PrismWeb.ThreadPaneLive do
     {:ok, socket, layout: false}
   end
 
-  # The pane sits beside the shared thread the chat overlay shows: it hears
-  # which on the desktop's feed, and reads it into a send only when the
-  # person ticks the box.
+  # What the panel hands the pane at its mount: the External thread it
+  # picked (`room`), read into each send while the box is ticked, as it is
+  # when a room comes; the chats a line may be pasted onto (`paste_to`);
+  # and whether the pane shows (`in_sight`), which a pane with no host
+  # does.
   defp beside(socket, session) do
-    room_feed = session["room_feed"]
-
-    if connected?(socket) and is_binary(room_feed), do: PrismWeb.RoomFeed.subscribe(room_feed)
+    room = session["room"]
 
     socket
-    |> assign(:room, session["room"])
-    |> assign(:read_room?, false)
+    |> assign(:room, room)
+    |> assign(:paste_to, List.wrap(session["paste_to"]))
+    |> assign(:read_room?, reads_room?(room))
+    |> assign(:in_sight, session["in_sight"] != false)
     |> assign(:reads_notice?, not reads_notice_seen?(socket.assigns.context))
   end
 
@@ -353,6 +364,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:children, [])
       |> assign(:parent, nil)
       |> assign(:seen, thread && thread.read_seq)
+      |> assign(:newest, nil)
       |> assign(:any_messages, false)
       |> assign(:cards, %{})
       |> assign(:proposals, %{})
@@ -408,8 +420,8 @@ defmodule PrismWeb.ThreadPaneLive do
     {socket, rows}
   end
 
-  # The rows drawn again: each line's paste names the shared thread beside
-  # the pane, where it goes, and the stream draws a row only when it is put.
+  # The rows drawn again: each line's paste names the chats it may go to,
+  # and the stream draws a row only when it is put.
   defp redraw_rows(%{assigns: %{thread: %{} = thread}} = socket) do
     if connected?(socket), do: socket |> draw_rows(thread) |> elem(0), else: socket
   end
@@ -602,16 +614,27 @@ defmodule PrismWeb.ThreadPaneLive do
   defp member_thread(children, %{addressee: member}),
     do: children |> Enum.filter(&(&1.agent == member)) |> List.last()
 
-  # The person has seen the rows the pane shows: the thread's read mark
-  # moves to `seq`, forward only, and a row at or behind the mark it holds
-  # moves nothing.
-  defp seen(%{assigns: %{thread: %{id: id}, seen: mark}} = socket, seq)
+  # The pane shows the rows up to `seq` (`newest`), and while it is in
+  # sight the person has seen them: the thread's read mark moves to the
+  # newest, forward only, and a row at or behind the mark it holds moves
+  # nothing. Out of sight the mark holds until the pane shows again.
+  defp seen(%{assigns: %{thread: %{}, newest: newest}} = socket, seq) when is_integer(seq) do
+    socket
+    |> assign(:newest, if(is_integer(newest), do: max(newest, seq), else: seq))
+    |> mark_seen()
+  end
+
+  defp seen(socket, _seq), do: socket
+
+  defp mark_seen(
+         %{assigns: %{in_sight: true, thread: %{id: id}, seen: mark, newest: seq}} = socket
+       )
        when is_integer(seq) and (is_nil(mark) or seq > mark) do
     _ = Aqua.mark_read(socket.assigns.context, id, seq)
     assign(socket, :seen, seq)
   end
 
-  defp seen(socket, _seq), do: socket
+  defp mark_seen(socket), do: socket
 
   defp unsubscribe_thread(%{assigns: %{thread: %{id: _, athanor_id: _} = thread}} = socket) do
     unfollow_thread(socket.assigns.context.instance, thread)
@@ -847,27 +870,23 @@ defmodule PrismWeb.ThreadPaneLive do
     {:noreply, assign(socket, :reads_notice?, false)}
   end
 
-  # A line from this thread onto the shared thread beside it, through
-  # `thread.aloud`. `Aqua.Aloud` decides what may be said and attributes
-  # the copy.
-  def handle_event("paste", %{"id" => msg_id}, socket) do
-    case {socket.assigns.room, socket.assigns.thread} do
-      {%{} = room, %{} = thread} ->
+  # A line from this thread onto the chat the person chose among those the
+  # panel offers (`paste_to`), through `thread.aloud`. `Aqua.Aloud`
+  # decides what may be said, checks the seat and attributes the copy.
+  def handle_event("paste", %{"id" => msg_id, "to" => to}, socket) do
+    case {Enum.find(socket.assigns.paste_to, &(shared_id(&1) == to)), socket.assigns.thread} do
+      {%{} = chat, %{} = thread} ->
         result =
           call_tool(socket.assigns.context, "thread/aloud", %{
             "thread" => thread.id,
             "message_ids" => [msg_id],
-            "target_thread" => room["shared_thread_id"]
+            "target_thread" => to
           })
 
         case result do
           {:ok, _} ->
             {:noreply,
-             put_flash(
-               socket,
-               :info,
-               "Pasted onto #{PrismWeb.RoomFeed.label(room)} — attributed to you."
-             )}
+             put_flash(socket, :info, "Pasted onto #{label(chat)} — attributed to you.")}
 
           {:error, reason} ->
             {:noreply, put_flash(socket, :error, "Could not paste: #{error_message(reason)}")}
@@ -1077,22 +1096,32 @@ defmodule PrismWeb.ThreadPaneLive do
      |> push_event("aqua:composer", %{pane: pane_id(socket), value: input})}
   end
 
-  # The chat overlay opened another shared thread, or none: the thread this
-  # pane reads changed. The tick to read it is given for one shared thread,
-  # since other people's words go to the model provider with it: another
-  # one starts unticked, a notice about the last goes with it, and each
-  # line's paste names the new one, where a press now posts it.
-  def handle_info(%Cyfr.Bus.RoomInView{room: room}, socket) do
-    if shared_id(room) == shared_id(socket.assigns.room),
-      do: {:noreply, assign(socket, :room, room)},
-      else:
-        {:noreply,
-         socket
-         |> assign(:room, room)
-         |> assign(:read_room?, false)
-         |> clear_flash()
-         |> redraw_rows()}
+  # The panel picked another External thread, or none, or the chats a line
+  # may be pasted onto changed. Another room comes ticked, a notice about
+  # the last goes with it; the same one keeps the box as the person left
+  # it. Each line's paste names the first of `paste_to` again, where a
+  # press now posts it.
+  def handle_info({:room, room, paste_to}, socket) do
+    same? = shared_id(room) == shared_id(socket.assigns.room)
+    moved? = not same? or paste_to != socket.assigns.paste_to
+
+    socket =
+      socket
+      |> assign(:room, room)
+      |> assign(:paste_to, paste_to)
+
+    socket =
+      if same?,
+        do: socket,
+        else: socket |> assign(:read_room?, reads_room?(room)) |> clear_flash()
+
+    {:noreply, if(moved?, do: redraw_rows(socket), else: socket)}
   end
+
+  # Whether the pane shows: its read mark moves only while it does, and to
+  # the newest row shown once it shows again.
+  def handle_info({:in_sight, in_sight}, socket) when is_boolean(in_sight),
+    do: {:noreply, socket |> assign(:in_sight, in_sight) |> mark_seen()}
 
   # The athanor's row changed. When it was the fill completing, the reads
   # skipped at mount are made now and the pane stops saying "preparing".
@@ -1596,14 +1625,17 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp room_context(socket), do: {[], socket}
 
-  # Beside a shared thread: what the chat overlay shows is one, so there is
-  # something to read and to paste onto.
+  # Beside an External thread the panel picked: there is something to read.
   defp reads_room?(%{"shared_thread_id" => id}) when is_binary(id), do: true
   defp reads_room?(_room), do: false
 
   # The shared thread a room names, or none.
   defp shared_id(%{"shared_thread_id" => id}), do: id
   defp shared_id(_none), do: nil
+
+  # How a shared thread is named to the person: its title.
+  defp label(%{"title" => title}) when is_binary(title), do: title
+  defp label(_room), do: ""
 
   # A thread verb for the current member, through the tool surface;
   # `assigns` are applied when it answers.
@@ -1867,7 +1899,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp agent_title(%{"name" => name}), do: agent_name(name)
 
-  # Every message addresses the agent, so the placeholder names it.
+  # Every message addresses the agent, so the box's words name it: its
+  # placeholder and its label.
   defp composer_placeholder({_handle, label}),
     do: "Ask #{label}…  (Enter to send · Shift+Enter for newline)"
 
@@ -2298,21 +2331,43 @@ defmodule PrismWeb.ThreadPaneLive do
                       attachment_href={&attachment_path(@athanor_route, msg.id, &1)}
                       links={Threads.payload(msg)["links"] || []}
                     />
-                    <%!-- A line you may paste onto the shared thread beside
-                        the pane: yours, or your assistant's in your own
-                        athanor. --%>
+                    <%!-- A line you may paste onto one of your chats: yours,
+                        or your assistant's in your own athanor. It names
+                        the chat the panel offers first, the last picked;
+                        the others are a press away. --%>
                     <div
-                      :if={reads_room?(@room) and sayable?(msg, @context, @own?)}
-                      class="flex justify-end"
+                      :if={@paste_to != [] and sayable?(msg, @context, @own?)}
+                      class="flex items-start justify-end gap-1"
                     >
                       <button
                         type="button"
                         phx-click="paste"
                         phx-value-id={msg.id}
+                        phx-value-to={shared_id(hd(@paste_to))}
                         class={aloud_button_class()}
                       >
-                        Paste to {PrismWeb.RoomFeed.label(@room)}
+                        Paste to {label(hd(@paste_to))}
                       </button>
+                      <details :if={tl(@paste_to) != []}>
+                        <summary
+                          aria-label="Paste to another chat"
+                          class={["cursor-pointer list-none", aloud_button_class()]}
+                        >
+                          ▾
+                        </summary>
+                        <div class="flex flex-col items-end">
+                          <button
+                            :for={chat <- tl(@paste_to)}
+                            type="button"
+                            phx-click="paste"
+                            phx-value-id={msg.id}
+                            phx-value-to={shared_id(chat)}
+                            class={aloud_button_class()}
+                          >
+                            Paste to {label(chat)}
+                          </button>
+                        </div>
+                      </details>
                     </div>
                   </div>
               <% end %>
@@ -2462,7 +2517,7 @@ defmodule PrismWeb.ThreadPaneLive do
           checked={@read_room?}
           class="h-6 w-6 rounded border-gray-700 bg-gray-900"
         />
-        <span class="truncate">Read {PrismWeb.RoomFeed.label(@room)} with each message</span>
+        <span class="truncate">Read {label(@room)} with each message</span>
       </label>
 
       <div
@@ -2517,6 +2572,9 @@ defmodule PrismWeb.ThreadPaneLive do
             phx-change="update_input"
             rows="1"
             placeholder={
+              composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
+            }
+            aria-label={
               composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
             }
             class="min-h-9 max-h-40 flex-1 resize-none overflow-y-auto rounded-[10px] border border-border-default bg-surface-base px-2.5 py-2 text-sm text-text-primary placeholder-text-muted focus:border-border-focus focus:outline-none focus:ring-0"
