@@ -16,10 +16,11 @@ defmodule Arca.Questions do
   it is handed: a question's `user_id` is its recipient, whom the host
   resolves (`Sanctum.Questions`), never the asking run's actor. An actor
   with no person is `{:error, :no_person}`.
-  `lock_entry!/3`, `lock_entries!/2` and `delete_entry!/4`
-  alone are bound to the athanor only: they are steps of an entry
-  leaving the athanor, in the transaction that removes its releases,
-  which may hold no person.
+  `lock_entry!/3`, `lock_entries!/2` and `delete_entry!/4` are bound to
+  the athanor only: they are steps of an entry leaving the athanor, in
+  the transaction that removes its releases, which may hold no person;
+  so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge, and
+  `by_step/3`, a turn's gate's read.
 
   ## A question's life
 
@@ -45,9 +46,9 @@ defmodule Arca.Questions do
 
   An answer's identity is the athanor, person, publisher, kind, name,
   line, caller (`any`, `Prima.Question.Caller.any/0`, for every caller)
-  and, for a credential line's allow, the own entry or share it allows,
-  so one credential line holds a row for each entry allowed and a forget
-  (`delete_standing/2`) removes one. The kind is the entry's letter, so
+  and, for a credential or secret line's allow, the own entry or share it
+  allows, so one such line holds a row for each entry allowed and a
+  forget (`delete_standing/2`) removes one. The kind is the entry's letter, so
   an answer given for `r:alice.x` never answers `t:alice.x`, and every
   read, match and deletion of answers names it. A new answer with the
   same identity replaces the old one; a deny for any caller also deletes
@@ -250,6 +251,29 @@ defmodule Arca.Questions do
   def by_key(actor, _attempt_id, _ask_no) when athanor(actor), do: {:error, :no_person}
   def by_key(%Prima.Actor{}, _attempt_id, _ask_no), do: {:error, :no_athanor}
 
+  @doc """
+  The newest question of the turn `turn_id`'s step `step_id` in the
+  actor's athanor, its state and answer with it: `{:ok, row}` or
+  `{:error, :not_found}`. The read a turn's gate makes before a step's
+  call under ask; bound to the athanor alone, as the turn is.
+  """
+  @spec by_step(Prima.Actor.t(), String.t(), String.t()) :: {:ok, row()} | {:error, term()}
+  def by_step(actor, turn_id, step_id)
+      when athanor(actor) and is_binary(turn_id) and is_binary(step_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.by_step", fn ->
+      Question
+      |> QueryHelpers.where_tenant(actor)
+      |> where([q], q.turn_id == ^turn_id and q.step_id == ^step_id)
+      |> order_by([q], desc: q.opened_at, desc: q.ref)
+      |> limit(1)
+      |> Arca.Repo.one()
+      |> found()
+    end)
+    |> Arca.Data.project()
+  end
+
+  def by_step(%Prima.Actor{}, _turn_id, _step_id), do: {:error, :no_athanor}
+
   @doc "The question `ref`: `{:ok, row}` or `{:error, :not_found}`."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, row()} | {:error, term()}
   def get(actor, ref) when person(actor) and is_binary(ref) do
@@ -287,7 +311,10 @@ defmodule Arca.Questions do
   decided by the actor's person on the database's clock, and, when
   `standing` is not nil, write that standing answer (a map of
   `question_answers`' columns, `put_standing/3`'s) naming `ref` as the
-  question it came from. An `open` question is answered while its
+  question it came from. `opts[:entry]` (optional), `%{vault_entry_id: id}`
+  or `%{share_id: id}`, is the entry an allow chose for a credential or
+  secret question: it replaces the one the question named. An `open`
+  question is answered while its
   deadline is to come, and a run's under the run's lock, then the
   question's, while its attempt is current and its run open. A `left`
   one is answered whenever it is still `left`, reading no run; one whose
@@ -306,6 +333,7 @@ defmodule Arca.Questions do
       when person(actor) and is_binary(ref) and answer in @answers and
              (is_nil(standing) or is_map(standing)) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
+    chosen = chosen(answer, Keyword.get(opts, :entry))
 
     Arca.Repo.Errors.on_file(actor, "Arca.Questions.answer", fn ->
       Arca.Repo.locking_transaction(fn ->
@@ -313,7 +341,7 @@ defmodule Arca.Questions do
 
         with {:ok, question} <- found(Arca.Repo.one(own(actor, ref))),
              :ok <- answerable(actor, question),
-             {:ok, answered} <- decide(actor, question, answer),
+             {:ok, answered} <- decide(actor, question, answer, chosen),
              :ok <- stand(actor, standing, ref),
              :ok <- verify.(),
              :ok <- purged_run_goes(actor, question) do
@@ -377,14 +405,26 @@ defmodule Arca.Questions do
 
   defp purged_run_goes(_actor, _question), do: :ok
 
+  # The entry columns an allow writes: the chosen entry, the other cleared;
+  # nothing for a denial or an allow that chose none.
+  defp chosen("allowed", %{vault_entry_id: id}) when is_binary(id),
+    do: [vault_entry_id: id, share_id: nil]
+
+  defp chosen("allowed", %{share_id: id}) when is_binary(id),
+    do: [vault_entry_id: nil, share_id: id]
+
+  defp chosen(_answer, _none), do: []
+
   # arca:db-raise-ok inside the caller's transaction
-  defp decide(actor, question, answer) do
+  defp decide(actor, question, answer, chosen) do
     {1, [answered]} =
       own(actor, question.ref)
       |> where([q], q.state in @waiting)
       |> select([q], q)
       |> Arca.Repo.update_all(
-        set: [state: answer, decided_by: actor.user_id, decided_at: Arca.ServerMetaStorage.now!()]
+        set:
+          [state: answer, decided_by: actor.user_id, decided_at: Arca.ServerMetaStorage.now!()] ++
+            chosen
       )
 
     {:ok, answered}
@@ -478,8 +518,8 @@ defmodule Arca.Questions do
   @doc """
   Write the standing answer `standing` (a map of `question_answers`'
   columns: `publisher`, `kind`, `name`, `line`, `declaration_digest`,
-  `caller`, `effect`, for a credential line's allow its `vault_entry_id`
-  or `share_id`, `until` and `question_ref`; the athanor and person are
+  `caller`, `effect`, for a credential or secret line's allow its
+  `vault_entry_id` or `share_id`, `until` and `question_ref`; the athanor and person are
   the actor's, the id is minted here and the time is the database's
   clock), replacing the answer of the same identity, and, when it is a
   deny for any caller, deleting that line's allows for single callers.
@@ -513,8 +553,8 @@ defmodule Arca.Questions do
 
   # One statement on the identity: an upsert on its unique index, so a
   # second write of one identity waits for the first and replaces it, and
-  # neither is lost or refused. A credential line's allows name their
-  # entries and its deny none, so the identity alone does not replace the
+  # neither is lost or refused. A credential or secret line's allows name
+  # their entries and its deny none, so the identity alone does not replace the
   # other effect: the answer then deletes its caller's answers of the
   # other effect for the line, and a deny for any caller every allow of
   # the line, in the same transaction; one written after it stands.

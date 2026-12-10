@@ -6,11 +6,12 @@ defmodule Arca.Schemas.QuestionAnswer do
   A person's standing answer to one line (`Prima.Question.Line`'s text)
   of one entry, named by its publisher, kind and name, for one caller's
   text (`Prima.Question.Caller`) or `any`: `allow` or `deny`, until a
-  time or, with no `until`, always. A credential line's allow names the
-  one own entry (`vault_entry_id`) or share (`share_id`) it allows, by
-  id, never a version; every other answer names neither. The kind is the
-  entry's letter (`Prima.EntryRef.kinds/0`), so an answer given for
-  `r:alice.x` never answers `t:alice.x`. The declaration's digest is what
+  time or, with no `until`, always. A credential or secret line's allow
+  names the one own entry (`vault_entry_id`) or share (`share_id`) it
+  allows, by id, never a version; every other answer names neither. The
+  kind is the asker's: an entry's letter (`Prima.EntryRef.kinds/0`), so
+  an answer given for `r:alice.x` never answers `t:alice.x`, or `agent`
+  for the soul a turn's tool line asks for (`Prima.EntryRef.source_kinds/0`). The declaration's digest is what
   the line was given under, and `question_ref` the question it was given
   on, if any. The identity is the athanor, person, publisher, kind, name,
   line, caller and the entry or share (`Arca.Questions`).
@@ -67,17 +68,17 @@ defmodule Arca.Schemas.QuestionAnswer do
 
   @doc """
   The row a write holds: every column but `until`, `question_ref` and the
-  entry's or share's present, the kind an entry's letter, the line a
-  line's text, the effect in the vocabulary, the digest lowercase SHA-256
-  hexadecimal, the caller `any` or a caller's text, and one entry or
-  share exactly when it is a credential line's allow.
+  entry's or share's present, the kind an entry's letter or `agent`, the
+  line a line's text, the effect in the vocabulary, the digest lowercase
+  SHA-256 hexadecimal, the caller `any` or a caller's text, and one entry
+  or share exactly when it is a credential or secret line's allow.
   """
   @spec changeset(map()) :: Ecto.Changeset.t()
   def changeset(attrs) do
     %__MODULE__{}
     |> cast(attrs, @fields, empty_values: [])
     |> validate_required(@fields -- [:until, :question_ref, :vault_entry_id, :share_id])
-    |> validate_inclusion(:kind, Prima.EntryRef.kinds())
+    |> validate_inclusion(:kind, Prima.EntryRef.kinds() ++ Prima.EntryRef.source_kinds())
     |> validate_inclusion(:effect, @effects)
     |> validate_change(:line, fn :line, text ->
       if match?({:ok, _}, Prima.Question.Line.decode(text)), do: [], else: [line: "names no line"]
@@ -91,22 +92,32 @@ defmodule Arca.Schemas.QuestionAnswer do
     |> validate_entry()
   end
 
-  # A credential line's allow names one own entry or one share; every
-  # other answer, a credential line's deny included, names neither.
+  # A credential or secret line's allow names one own entry or one share;
+  # every other answer, such a line's deny included, names neither.
   defp validate_entry(changeset) do
     named = Enum.reject([:vault_entry_id, :share_id], &is_nil(get_field(changeset, &1)))
 
-    case {credential_allow?(changeset), named} do
-      {true, [_one]} -> changeset
-      {false, []} -> changeset
-      {true, _} -> add_error(changeset, :vault_entry_id, "names one entry or share")
-      {false, _} -> add_error(changeset, :vault_entry_id, "is only a credential allow's")
+    case {entry_allow?(changeset), named} do
+      {true, [_one]} ->
+        changeset
+
+      {false, []} ->
+        changeset
+
+      {true, _} ->
+        add_error(changeset, :vault_entry_id, "names one entry or share")
+
+      {false, _} ->
+        add_error(changeset, :vault_entry_id, "is only a credential or secret allow's")
     end
   end
 
-  defp credential_allow?(changeset) do
+  defp entry_allow?(changeset) do
     get_field(changeset, :effect) == "allow" and
-      match?({:ok, {:credential, _}}, Prima.Question.Line.decode(get_field(changeset, :line)))
+      match?(
+        {:ok, {kind, _}} when kind in [:credential, :secret],
+        Prima.Question.Line.decode(get_field(changeset, :line))
+      )
   end
 
   defp decode(nil), do: :error

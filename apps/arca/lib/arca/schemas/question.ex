@@ -13,7 +13,10 @@ defmodule Arca.Schemas.Question do
   recipient past its deadline and its run; or decided at once. It leaves
   `open` or `left` once: `allowed` or `denied` by a person (`decided_by`)
   or by a standing answer (`standing_answer_id`), `none` with its reason,
-  or, from `open` only, `ended` by the write that ended its run.
+  or, from `open` only, `ended` by the write that ended its run. A
+  credential or secret question names at most one entry, an own entry
+  (`vault_entry_id`) or a share (`share_id`): the one its run's
+  connection named when asked, and the one an allow chose once answered.
   `Arca.Questions` is its store; `Sanctum.Questions` its only reader.
   """
 
@@ -40,6 +43,8 @@ defmodule Arca.Schemas.Question do
     field :ask_no, :integer
     field :turn_id, :string
     field :step_id, :string
+    field :vault_entry_id, :string
+    field :share_id, :string
     field :request_digest, :string
     field :reagent_ref, :string
     field :release_digest, :string
@@ -69,6 +74,8 @@ defmodule Arca.Schemas.Question do
     :ask_no,
     :turn_id,
     :step_id,
+    :vault_entry_id,
+    :share_id,
     :request_digest,
     :reagent_ref,
     :release_digest,
@@ -91,7 +98,9 @@ defmodule Arca.Schemas.Question do
   @run [:execution_id, :attempt_id, :root_execution_id, :ask_no, :release_digest]
   @turn [:turn_id, :step_id]
 
-  @required @fields -- ([:none_reason, :standing_answer_id, :decided_at] ++ @run ++ @turn)
+  @required @fields --
+              ([:none_reason, :standing_answer_id, :decided_at, :vault_entry_id, :share_id] ++
+                 @run ++ @turn)
 
   @doc "Every state a question can carry."
   @spec states() :: [String.t()]
@@ -107,7 +116,8 @@ defmodule Arca.Schemas.Question do
   absent or the other way round, the first state any but `ended`, a
   reason exactly when the state is `none`, a standing answer only beside
   `allowed` or `denied`, a URL-safe ref of at most 64 characters, a
-  positive ask number, the request's digest lowercase SHA-256
+  positive ask number, at most one entry or share, the request's digest
+  lowercase SHA-256
   hexadecimal, the release's digest the registry's
   `sha256:<hexadecimal>`, a line's text (`Prima.Question.Line`) and a
   caller's text (`Prima.Question.Caller`).
@@ -118,6 +128,7 @@ defmodule Arca.Schemas.Question do
     |> cast(attrs, @fields, empty_values: [])
     |> validate_required(@required)
     |> validate_run_or_turn()
+    |> validate_one_entry()
     |> validate_format(:ref, @ref)
     |> validate_number(:ask_no, greater_than: 0)
     |> validate_format(:request_digest, @digest)
@@ -149,6 +160,12 @@ defmodule Arca.Schemas.Question do
     if (Enum.all?(run) and not Enum.any?(turn)) or (Enum.all?(turn) and not Enum.any?(run)),
       do: changeset,
       else: add_error(changeset, :execution_id, "names a run or a turn, never both")
+  end
+
+  defp validate_one_entry(changeset) do
+    if get_field(changeset, :vault_entry_id) && get_field(changeset, :share_id),
+      do: add_error(changeset, :vault_entry_id, "names an entry or a share, never both"),
+      else: changeset
   end
 
   defp validate_reason(changeset) do

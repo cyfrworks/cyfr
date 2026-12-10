@@ -547,7 +547,10 @@ defmodule Arca.QuestionsTest do
             %{vault_entry_id: "ve_1"},
             %{line: "credential key api.example.com"},
             %{line: "credential key api.example.com", vault_entry_id: "ve_1", share_id: "shr_1"},
-            %{line: "credential key api.example.com", effect: "deny", share_id: "shr_1"}
+            %{line: "credential key api.example.com", effect: "deny", share_id: "shr_1"},
+            %{line: "secret key"},
+            %{line: "secret key", effect: "deny", vault_entry_id: "ve_1"},
+            %{kind: "s"}
           ] do
         assert {:error, {:invalid, _}} =
                  Questions.put_standing(actor(), standing(attrs), verify: &ok/0)
@@ -837,6 +840,85 @@ defmodule Arca.QuestionsTest do
       refute Arca.Repo.get(Question, decided.ref)
       assert state(left.ref) == "left"
       assert state(others.ref) == "open"
+    end
+  end
+
+  describe "a question's entry" do
+    test "a credential question names the entry asked for, and an allow writes the one it chose" do
+      run = run!()
+      line = %{line: "credential key api.example.com", vault_entry_id: "ve_asked"}
+      asked = admit!(run, line)
+      assert %{vault_entry_id: "ve_asked", share_id: nil} = asked
+
+      assert {:ok, %{state: "allowed", vault_entry_id: nil, share_id: "shr_chosen"}} =
+               Questions.answer(actor(), asked.ref, "allowed", nil,
+                 verify: &ok/0,
+                 entry: %{share_id: "shr_chosen"}
+               )
+
+      # A denial leaves the entry the question named.
+      denied = admit!(run, Map.put(line, :ask_no, 2))
+
+      assert {:ok, %{state: "denied", vault_entry_id: "ve_asked"}} =
+               Questions.answer(actor(), denied.ref, "denied", nil,
+                 verify: &ok/0,
+                 entry: %{share_id: "shr_chosen"}
+               )
+
+      assert {:error, {:invalid, _}} =
+               Questions.admit(
+                 actor(),
+                 question(run, Map.merge(line, %{ask_no: 3, share_id: "s"}))
+               )
+    end
+  end
+
+  describe "by_step/3" do
+    test "answers a turn's step's newest question, in the actor's athanor alone" do
+      first = admit_turn!(%{turn_id: "turn_g", step_id: "step_g"})
+
+      assert {:ok, %{ref: ref}} =
+               Questions.by_step(Arca.Test.Actor.in_athanor(@athanor), "turn_g", "step_g")
+
+      assert ref == first.ref
+
+      {:ok, _} = Questions.answer(actor(), first.ref, "allowed", nil, verify: &ok/0)
+      # sleep-ok: the newest is told by the database's clock, in microseconds
+      Process.sleep(2)
+      again = admit_turn!(%{turn_id: "turn_g", step_id: "step_g"})
+
+      assert {:ok, %{ref: newest, state: "open"}} = Questions.by_step(actor(), "turn_g", "step_g")
+      assert newest == again.ref
+      assert {:error, :not_found} = Questions.by_step(actor(), "turn_g", "step_other")
+      assert {:error, :not_found} = Questions.by_step(actor(@other), "turn_g", "step_g")
+    end
+  end
+
+  describe "the soul's and a secret line's answers" do
+    test "a turn's tool line is answered for its soul, by the agent's kind" do
+      tool = standing(%{publisher: "local", kind: "agent", name: "aqua", line: "tool files.read"})
+
+      assert {:ok, %{kind: "agent", line: "tool files.read"}} =
+               Questions.put_standing(actor(), tool, verify: &ok/0)
+
+      assert {:ok, [%{effect: "allow"}]} =
+               Questions.standing(actor(), @person, "local", "agent", "aqua")
+    end
+
+    test "a secret line's allow names the one entry it hands over" do
+      assert {:ok, %{line: "secret key", vault_entry_id: "ve_1"}} =
+               Questions.put_standing(
+                 actor(),
+                 standing(%{line: "secret key", vault_entry_id: "ve_1"}),
+                 verify: &ok/0
+               )
+
+      assert {:ok, %{vault_entry_id: nil, share_id: nil}} =
+               Questions.put_standing(
+                 actor(),
+                 standing(%{line: "secret key", caller: "key:key_1", effect: "deny"}),
+                 verify: &ok/0
+               )
     end
   end
 
