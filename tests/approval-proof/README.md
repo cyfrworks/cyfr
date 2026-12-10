@@ -31,8 +31,7 @@ it rides a command line.
 
 The tincture is `approval-probe`, which `proof.mjs` describes and
 `run.sh` writes into the run's scratch directory and installs through the
-release's own path (`fixture.exs` `publish`, as `tests/grant-proof/`
-installs its tincture). It declares one need of its own, `openai`
+release's own path (`fixture.exs` `publish`). It declares one need of its own, `openai`
 (`api_key:openai.com`, attached as `Authorization: Bearer {value}` for
 `api.openai.com`, a host its own network ask names, GET and POST, as the
 registry requires), and two shipped reagents as dependencies:

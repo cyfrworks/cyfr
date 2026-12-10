@@ -16,10 +16,7 @@ frame-facts experiment's and the containment proof's to decide:
   with `npm ci && npm run build` in the Locus builds image over the build wire.
 - **Published through the publish check.** The version (source, lockfile and
   the build's `dist/`) is registered private (`Compendium.Registry`, which runs
-  `Compendium.Tincture.check_version/2`); its public address answers 404.
-  The person grants it its whole ask through the consent walk (`grant` in
-  `tests/release-boot/fixture.exs`), since the shell opens a tincture's
-  frame only under its owner's grant.
+  `Compendium.Tincture.check_version/2`); its `/t/` address answers 404.
 - **Opened from the shell.** `proof.mjs` signs in, opens the game from the
   Prism shell in each browser it runs, and checks the frame's
   `sandbox` (`allow-scripts allow-pointer-lock`), `allow`

@@ -161,9 +161,6 @@
     module_script: function () { return scriptProbe("module.js", true, "__containmentModule"); },
     blob_worker: workerProbe,
     wasm_instantiate: wasmProbe,
-    public_neighbour_script: function (args) {
-      return scriptProbe(args.publicNeighbour, false, "__frameFactsNeighbour");
-    },
 
     // ---- what the frame must not reach -----------------------------------
     private_neighbour_script: function (args) {

@@ -269,7 +269,6 @@ proof's own README holds how to run it and its steps.
 | multi-home smoke | `tests/multi-home-smoke/` | two homes, `alpha.test` and `beta.test` | Chromium, Firefox and WebKit; the passkey in Chromium | d; all three |
 | identity | `tests/identity-proof/` | the directory `dir.test` and the home `a.test` | Chromium | b; Chromium |
 | join | `tests/join-proof/` | the directory `dir.test` and the home `h.test` | Chromium | b; Chromium |
-| grant | `tests/grant-proof/` | one home, `home.test` | Chromium | d; Chromium |
 | shares | `tests/share-proof/` | the home `home.test` and the directory `dir.test`; SQLite release decisions, claims and administrator boundary | Chromium, desktop (1280×900) and 720×720 | d; Chromium, both viewports |
 | approvals | `tests/approval-proof/` | the home `home.test` and the directory `dir.test`; SQLite grant rows, binding lifetimes and named-account prompt | Chromium, desktop (1280×900) and 720×720 | e (desktop) and f (720×720); Chromium |
 | file offers | `tests/file-offer-proof/` | one home, `home.test`; offers, recipient acceptance and actual snapshot readback | Chromium, desktop (1280×900) and 720×720 | c; Chromium, both viewports |

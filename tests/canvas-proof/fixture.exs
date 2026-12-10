@@ -25,9 +25,7 @@
 #       result shape, so a fire's result is refused and a feed's result is
 #       only ever one the fixture accepts. Its manifest's `results` declares
 #       the shape of `api#run`'s result: a symbol's price and its candles.
-#       Beside it, its owner profile, active, and its head consent, minted
-#       through Arca's one profile mint as a person's grant leaves one.
-#       Answers the reference and the profile id.
+#       Answers the reference.
 #
 #   schedule TOKEN NAME
 #       A schedule NAME of the person's, paused so no fire of it ever runs,
@@ -96,7 +94,7 @@
 #   bearer TOKEN REFERENCE
 #       A real frame credential of another open, minted for the installed
 #       tincture REFERENCE's version through the one production mint
-#       (`Sanctum.TinctureAuth.mint_frame_credential/5`), on a frame id of
+#       (`Sanctum.TinctureAuth.mint_frame_credential/4`), on a frame id of
 #       its own. The `policy` step posts with it on a canvas's own data
 #       path, which refuses it `frame_path_mismatch` because its frame id is
 #       not the path's, and on the shared data routes, which refuse a canvas
@@ -391,38 +389,7 @@ fn args ->
           "results" => %{"api#run" => candle_shape}
         })
 
-        profile_id = Prima.UUID7.generate_id("prof")
-        policy = ~s({"canonical":"jcs-1","nodes":{}})
-
-        {:ok, _} =
-          Arca.ConsentStorage.mint_profile_with_revision(
-            instance,
-            %{
-              id: profile_id,
-              athanor_id: ctx.athanor_id,
-              source_ref: reference,
-              kind: "owner",
-              label: "default",
-              status: "active"
-            },
-            %{
-              profile_id: profile_id,
-              revision: 1,
-              scope: "versionless",
-              pinned_version: "",
-              invoke_mode: "open_inert",
-              shape_digest: "sha256:" <> String.duplicate("0", 64),
-              commit_digest: "sha256:" <> String.duplicate("0", 64),
-              blob_digest: Prima.Digest.sha256(policy),
-              resolved_policy: policy,
-              activation: Jason.encode!(%{}),
-              granted_by: ctx.user_id,
-              granted_via: "interactive"
-            },
-            []
-          )
-
-        answer.(%{reference: reference, profile_id: profile_id})
+        answer.(%{reference: reference})
 
       ["schedule", token, name] ->
         ctx = establish.(token)
@@ -436,7 +403,6 @@ fn args ->
             cron_expression: "0 3 * * *",
             reference: "r:local.#{name}",
             resolved_reference: "r:local.#{name}:1.0.0",
-            profile_id: "prof-#{name}",
             next_run_at: DateTime.add(DateTime.utc_now(), 86_400, :second),
             cap: 0
           })
@@ -709,17 +675,9 @@ fn args ->
 
         {:ok, parsed} = Prima.EntryRef.parse(reference)
         ref = %{publisher: parsed.namespace, name: parsed.name, version: parsed.version}
-
-        {:ok, revision} =
-          Compendium.tincture_grant_revision(
-            ctx,
-            Prima.EntryRef.build("t", parsed.namespace, parsed.name, parsed.version)
-          )
-
         frame_id = "frm_" <> Base.url_encode64(:crypto.strong_rand_bytes(15), padding: false)
 
-        {:ok, minted} =
-          Sanctum.TinctureAuth.mint_frame_credential(ctx, ref, digest, revision, frame_id)
+        {:ok, minted} = Sanctum.TinctureAuth.mint_frame_credential(ctx, ref, digest, frame_id)
 
         answer.(%{bearer: minted.credential, frame: frame_id})
 

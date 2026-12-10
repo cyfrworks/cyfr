@@ -24,7 +24,7 @@
 #       The tincture under DIR committed into the person's athanor as the
 #       local tincture NAME at VERSION, one unit, and registered from the tree
 #       (`Compendium.Registry.register_from_arca/3`), the release's own
-#       install path, as tests/grant-proof/fixture.exs publishes its own.
+#       install path.
 #
 #   state SESSION_TOKEN TINCTURE ASK
 #       In one read, everything the proof's README names, every row whole,
