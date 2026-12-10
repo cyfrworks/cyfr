@@ -15,7 +15,6 @@ defmodule Aqua.ConsentStatusTest do
   alias Cyfr.Test.Instances
 
   alias Aqua.ConsentStatus
-  alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
