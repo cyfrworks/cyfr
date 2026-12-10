@@ -29,8 +29,16 @@ defmodule Opus.Host.Egress do
        its pin's origin: a hop elsewhere is refused, not stripped;
     3. a runner's pin raises the line `http <host>` for the call's number
        (`Opus.Host.Question.line/4`), bound to the request's digest
-       (`Opus.Host.call_digest/2`), whose URL is the one the keeper sends
-       and rechecks the request with: a line no answer covers is `asked`,
+       (`Opus.Host.call_digest/2`) over its URL as the keeper sends the
+       request and asks its recheck: the scheme and host in lower case,
+       an IPv6 host in brackets, the port only where it is not the
+       scheme's default, then the path (`/` for none) and the query as
+       the guest wrote them, and no fragment. Every spelling of one
+       request (a bare origin, an explicit default port, an upper-case
+       host, a fragment) so binds one digest, and two requests the
+       keeper would send apart never share one; the vectors'
+       `pinned_urls` (`tests/fixtures/host_api.json`) hold the form on
+       every side. A line no answer covers is `asked`,
        the person's no `line_denied`, and the number bound to another
        request `call_mismatch` or spent `spent`. An attached request's
        own pin raises none: its credential line was raised already
@@ -205,15 +213,8 @@ defmodule Opus.Host.Egress do
     {:egress_pin, Opus.Host.call_digest(:egress_pin, args)}
   end
 
-  # The URL the keeper sends a pinned request as, of the pin it holds and
-  # the runner's frame, and asks its recheck with: the scheme and host in
-  # lower case, an IPv6 host in brackets, the port only where it is not the
-  # scheme's default, the path (`/` for none) and the query as the guest
-  # wrote them, and no fragment. A number is bound to the digest over it,
-  # so every spelling of one request (a bare origin, an explicit default
-  # port, an upper-case host, a fragment) digests as the request the
-  # keeper connects for, and two requests the keeper would send apart
-  # never share it (`tests/fixtures/host_api.json`'s `pinned_urls`).
+  # The URL the keeper sends a pinned request as and asks its recheck
+  # with, in the form step 3 of the moduledoc defines.
   defp sent_url(%URI{} = uri) do
     scheme = scheme_of(uri)
     port = if uri.port == URI.default_port(scheme), do: "", else: ":#{uri.port}"
