@@ -115,8 +115,8 @@ defmodule Prima.WorkerAPI do
   # (`runner_refusal/1`): CYFR's words, never the keeper's, each a sentence
   # that stands alone. `capacity` is every runner of the machine that would
   # have run it at work, whichever of a CYFR's machines that is; how many
-  # that is, is that machine's own setting, which CYFR does not know, so
-  # the words name no count.
+  # that is, is that machine's image's, which CYFR does not know, so the
+  # words name no count.
   @runner_refusals %{
     "capacity" =>
       "Nothing ran: the machine that would run it is already running as many runs at " <>

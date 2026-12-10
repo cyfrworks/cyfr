@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
 const bootID = "27da53b6-f0ac-42cb-aa29-20cb9b3c5631"
@@ -129,5 +131,24 @@ func TestAnUndecodableHelloCarriesNoLongLiteral(t *testing.T) {
 	_, err := ParseHello([]byte(line))
 	if err == nil || len(err.Error()) > 300 {
 		t.Fatalf("the refusal is %d bytes: %.120q", len(err.Error()), err)
+	}
+}
+
+// No role's pooled uids and no kept home's meet the machines' range, which
+// MachineUIDs's own words promise: a machine's uid shared with a runner or
+// a program would let a retirement of one end the other. The roles' ranges
+// are the image's (Prima.LocusRoles, held to this package's reader by
+// tests/fixtures/locus_roles.json).
+func TestNoRolesPooledOrKeptUidIsAMachines(t *testing.T) {
+	for _, r := range []locusroles.Role{locusroles.Runtime, locusroles.Builds, locusroles.Backends} {
+		ranges := [][2]int{{r.FirstUID, r.LastUID}}
+		if r.KeptFirstUID != nil {
+			ranges = append(ranges, [2]int{*r.KeptFirstUID, *r.KeptLastUID})
+		}
+		for _, uids := range ranges {
+			if uids[0] <= MachineUIDs.Last && MachineUIDs.First <= uids[1] {
+				t.Errorf("role %s's uids %d to %d meet the machines' %d to %d", r.Name, uids[0], uids[1], MachineUIDs.First, MachineUIDs.Last)
+			}
+		}
 	}
 }

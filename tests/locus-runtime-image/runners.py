@@ -4,8 +4,9 @@
 """The Locus image ends its runners as the contract says, run as
 docker-compose.yml's locus-runtime service against a scripted control plane.
 
-The service runs with its count of runners (`LOCUS_RUNTIME_RUNNERS`) at
-the ceiling, the image's whole range of pooled uids.
+The service runs as compose runs it, with no count of runners to set: it
+has as many at once as the pool's memory admits, each under one of the
+image's pooled uids.
 
 Each case is observed three ways, and each is asserted on its own: what
 the service detected and when (its status counts, its reports, the
@@ -23,6 +24,9 @@ scrubbed, the container's CPU flat).
 - A sibling subtree in another runner completes while the first is
   killed, and its runner survives; its clean completion is reported to
   no one.
+- Nine spinning runs started at once, one past the eight a runtime once
+  had by default, are each given a runner: every start is taken, nine
+  uids are at work together, and each run closes at its deadline.
 - A runner has the processors the keeper gives each
   (`LOCUS_RUNTIME_RUNNER_PROCESSORS`): at the default of one and with the
   service recreated at two, a run's two spinning children run in one
@@ -322,9 +326,11 @@ BURST_CHILDREN = 6
 REFUSAL_BYTES = 4_900_000
 # cyfr-locus gives every spawn a second when its client dies (lostGrace).
 LOST_GRACE_S = 1.0
-# The step runs with the count of runners (LOCUS_RUNTIME_RUNNERS) at its
-# ceiling, the image's whole range.
+# The runners the service may have at once, the image's whole range.
 RUNNERS = POOL_LAST - POOL_FIRST + 1
+# The runs the many-runners case starts at once: one past the runtime's
+# old default count of eight.
+AT_ONCE = 9
 
 WASM = {}
 
@@ -1167,6 +1173,29 @@ def test_sibling_survives(stack, plane):
     os_cleanup(stack, spin_runner, "cleanup")
 
 
+def test_runners_past_eight_at_once(stack, plane):
+    """Nine runs started at once, with nothing configured, are each given a
+    runner of their own: none is refused for capacity, and nine uids are at
+    work together before the first run's deadline."""
+    timeout_ms = 20_000
+    spinners = [plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, f"ath_many_{i}", timeout_ms) for i in range(AT_ONCE)]
+    answers = [stack.start(attempt) for attempt in spinners]
+    expect(answers == [(200, {"v": 4, "ok": True})] * AT_ONCE,
+           f"{AT_ONCE} runs started at once are each given a runner, none refused for capacity", answers)
+    attached = [attached_runner(stack, plane, attempt) for attempt in spinners]
+    attaches = [plane.wait_seen("attach", attempt["execution_id"], BOOT_S)[0] for attempt in spinners]
+    first_fail = plane.wait_seen("fail", spinners[0]["execution_id"], timeout_ms / 1000 + 5)[0]
+    expect(len({runner["uid"] for runner in attached}) == AT_ONCE and max(a["t"] for a in attaches) < first_fail["t"],
+           f"the {AT_ONCE} runs ran together under {AT_ONCE} uids", {"runners": attached, "first fail": first_fail})
+    for attempt, runner in zip(spinners, attached):
+        plane.wait_seen("fail", attempt["execution_id"], timeout_ms / 1000 + 5)
+        wait_gone(stack, runner, stack.watchdog_grace_ms / 1000 + stack.release_grace_ms / 1000 + 4,
+                  "each spinning runner's process to be gone")
+    wait_until(lambda: stack.runners()["busy"] == 0 and stack.runners()["tainted"] == 0, 10, "the pool to hold no busy or tainted runner")
+    for runner in attached:
+        os_cleanup(stack, runner, "cleanup")
+
+
 # The processors case: how long its two computing children's processor time
 # is read over, the most a runner of one processor may show for it (its
 # quota, and the kernel's accounting of a period at either end), and the
@@ -1574,10 +1603,9 @@ def main(image):
     prerequisites(image)
     plane = ControlPlane(secrets.token_bytes(32), SERVICE).serve()
     stack = Stack("cyfr-locus-runtime-runners", image, plane)
-    stack.runner_count = RUNNERS
     try:
         stack.up()
-        print(f"the service runs boot {stack.boot} with {RUNNERS} runners and a warm floor of {FLOOR_RUNNERS}, watchdog grace {stack.watchdog_grace_ms} ms, release grace {stack.release_grace_ms} ms", flush=True)
+        print(f"the service runs boot {stack.boot} with the image's {RUNNERS} pooled uids and a warm floor of {FLOOR_RUNNERS}, watchdog grace {stack.watchdog_grace_ms} ms, release grace {stack.release_grace_ms} ms", flush=True)
         test_process_model(stack)
         memory.test_pool_report(stack, plane)
         test_runner_has_no_route(stack, plane)
@@ -1588,6 +1616,7 @@ def main(image):
         test_service_bound(stack, plane)
         test_spinning_guest_killed_at_bound(stack, plane)
         test_sibling_survives(stack, plane)
+        test_runners_past_eight_at_once(stack, plane)
         test_runner_processors(stack, plane, 1)
         test_tainted_never_reassigned(stack, plane)
         test_abandoned_stream(stack, plane)

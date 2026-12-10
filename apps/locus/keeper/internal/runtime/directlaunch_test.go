@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/directchild"
 	"github.com/cyfr/locus/keeper/internal/directchild/directchildtest"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
 // A start in flight when the launcher closes, its runner started but not yet
@@ -182,15 +182,14 @@ func TestADirectRunnerWhoseStreamOutlivesItsGroupIsToldExitedWithinItsBound(t *t
 	}
 }
 
-// The launcher answers its pool's size as a keeper given no count of
-// runners does, the default and not the image's whole range: a suite on it
-// keeps no more runners than a person who sets nothing.
-func TestTheDirectLaunchersPoolIsTheDefaultCountOfRunners(t *testing.T) {
+// The launcher answers its pool's size as a keeper serves it, the image's
+// whole range of pooled uids: there is no count of runners to set.
+func TestTheDirectLaunchersPoolIsTheImagesWholeRange(t *testing.T) {
 	d := NewDirectLauncher(runnerPath)
 	t.Cleanup(d.Close)
 	reply, err := d.Ask(context.Background(), protocol.Request{Type: protocol.TypePool, ID: "p", Pool: RunnerPool})
-	want := protocol.NewPoolReply("p", RunnerPool, admission.DefaultRunners, admission.DefaultRunners, 0)
-	if err != nil || reply != want || admission.DefaultRunners != 8 {
-		t.Fatalf("the pool answered %+v, %v; want %+v, and the default 8", reply, err, want)
+	size := locusroles.Runtime.LastUID - locusroles.Runtime.FirstUID + 1
+	if want := protocol.NewPoolReply("p", RunnerPool, size, size, 0); err != nil || reply != want {
+		t.Fatalf("the pool answered %+v, %v; want %+v", reply, err, want)
 	}
 }
