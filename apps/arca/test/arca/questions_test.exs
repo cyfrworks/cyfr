@@ -889,7 +889,9 @@ defmodule Arca.QuestionsTest do
       {:ok, no} =
         Questions.put_standing(
           actor(),
-          standing(%{line: @line, caller: "key:key_1", effect: "deny"}), verify: &ok/0)
+          standing(%{line: @line, caller: "key:key_1", effect: "deny"}),
+          verify: &ok/0
+        )
 
       assert {:ok, rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
 
