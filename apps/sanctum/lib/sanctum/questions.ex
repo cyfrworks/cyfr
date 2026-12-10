@@ -576,6 +576,26 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
+  What a question's words may hold, the rule `ask/4` and `ask_step/3`
+  check a request's by: a `summary` of at most `summary_max` characters
+  (code points) in which `summary_refuses` matches nothing, and an
+  `operation` in which `operation_refuses` matches nothing. A caller that
+  writes a question's words writes them to this rule.
+  """
+  @spec text_rule() :: %{
+          summary_max: pos_integer(),
+          summary_refuses: Regex.t(),
+          operation_refuses: Regex.t()
+        }
+  def text_rule do
+    %{
+      summary_max: @summary_max,
+      summary_refuses: @not_one_line,
+      operation_refuses: @unprintable_but_lines
+    }
+  end
+
+  @doc """
   The digest a standing answer for a line other than `ask` is given
   under: SHA-256 of the line's text, as lowercase hexadecimal.
   """
@@ -912,14 +932,15 @@ defmodule Sanctum.Questions do
   defp text?(value), do: is_binary(value) and value != "" and String.valid?(value)
 
   defp summary?(summary) do
+    %{summary_max: limit, summary_refuses: refuses} = text_rule()
+
     is_binary(summary) and String.valid?(summary) and
-      length(String.codepoints(summary)) <= @summary_max and
-      not Regex.match?(@not_one_line, summary)
+      length(String.codepoints(summary)) <= limit and not Regex.match?(refuses, summary)
   end
 
   defp operation?(operation) do
-    is_binary(operation) and String.valid?(operation) and
-      not Regex.match?(@unprintable_but_lines, operation)
+    %{operation_refuses: refuses} = text_rule()
+    is_binary(operation) and String.valid?(operation) and not Regex.match?(refuses, operation)
   end
 
   # A run with no recipient asks nobody: its ask is refused with no row.
