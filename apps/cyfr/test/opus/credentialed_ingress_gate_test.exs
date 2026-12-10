@@ -3,11 +3,12 @@
 
 defmodule Opus.CredentialedIngressGateTest do
   @moduledoc """
-  Verifies that execution entry points require a grant before dispensing credentials.
+  Verifies that execution entry points dispense no credential their
+  authority does not hold.
 
-  Every classified ingress must withhold credentials when its consent
-  edge names no vault entry. Cyfr.IngressInventoryTest checks the roster
-  for complete ingress coverage.
+  Every classified ingress roots on its reagent's manifest, whose edges
+  name no vault entry, so it withholds credentials. Cyfr.IngressInventoryTest
+  checks the roster for complete ingress coverage.
   """
 
   use ExUnit.Case, async: false
@@ -51,8 +52,8 @@ defmodule Opus.CredentialedIngressGateTest do
     {entry, digest}
   end
 
-  # An authority whose ingress edge grants NO vault resource — the shape
-  # every ingress produces when its profile's consent named no credential.
+  # An authority whose ingress edge holds NO vault resource — the shape
+  # every ingress's root takes, built from manifests that name no entry.
   defp ungranted_authority do
     node = "r:local.gate-probe"
 
@@ -76,16 +77,7 @@ defmodule Opus.CredentialedIngressGateTest do
     {:ok, blob} = Blob.parse(graph)
 
     {:ok, auth} =
-      Authority.root(
-        %{
-          profile_id: "prof-gate",
-          consent_id: "consent-gate",
-          source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{node => "sha256:gate"}
-        },
-        blob,
+      Authority.root(%{source_ref: node, activation: %{node => "sha256:gate"}}, blob,
         ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
       )
 
@@ -100,13 +92,6 @@ defmodule Opus.CredentialedIngressGateTest do
       # This is what the executor's grant stage sees: an edge without a
       # vault resource yields the empty map.
       assert auth.resources.vault == nil
-    end
-
-    test "ZeroAuthority carries no resources at all" do
-      zero = Authority.zero()
-
-      assert zero.resources == :none
-      assert zero.policy == :none
     end
 
     test "an edge naming an entry is the ONLY way material appears", %{ctx: ctx} do
@@ -145,40 +130,27 @@ defmodule Opus.CredentialedIngressGateTest do
   end
 
   describe "per-ingress routing" do
-    # Each classified ingress roots through a profile's consent, and so
-    # inherits the shared resolution above; a root with no profile is
-    # refused there. Every tincture surface shares the :tincture flag —
-    # one ingress, three transports, one implementation
-    # (`Opus.Tincture.invoke/3`, behind the declared `tincture`
-    # operations), so one row here. A registered ingress — a schedule, a
-    # webhook, a feed — roots on the profile its registration binds.
+    # Each classified ingress roots on its reagent's manifest, and so
+    # inherits the shared resolution above. Every tincture surface shares
+    # the :tincture flag — one ingress, three transports, one
+    # implementation (`Opus.Tincture.invoke/2`, behind the declared
+    # `tincture` operation), so one row here.
     @ingresses [
-      {:mcp, "apps/cyfr/lib/opus/provider.ex", :caller},
-      {:cron, "apps/cyfr/lib/opus/schedules/scheduler.ex", :registration},
-      {:webhook, "apps/cyfr/lib/emissary/web/controllers/webhook_controller.ex", :registration},
-      {:tincture, "apps/cyfr/lib/opus/tincture.ex", :caller},
-      {:feed, "apps/cyfr/lib/opus/feeds.ex", :registration}
+      {:mcp, "apps/cyfr/lib/opus/provider.ex"},
+      {:cron, "apps/cyfr/lib/opus/schedules/scheduler.ex"},
+      {:webhook, "apps/cyfr/lib/emissary/web/controllers/webhook_controller.ex"},
+      {:tincture, "apps/cyfr/lib/opus/tincture.ex"},
+      {:feed, "apps/cyfr/lib/opus/feeds.ex"}
     ]
 
     test "each ingress routes through the chain" do
       root = Path.expand("../../../..", __DIR__)
 
-      for {_ingress, path, _profile} <- @ingresses do
+      for {_ingress, path} <- @ingresses do
         source = File.read!(Path.join(root, path))
 
         assert String.contains?(source, "Opus.run_root"),
                "#{path} does not route through the chain"
-      end
-    end
-
-    test "a registered ingress decides on its registration's profile" do
-      root = Path.expand("../../../..", __DIR__)
-
-      for {_ingress, path, :registration} <- @ingresses do
-        source = File.read!(Path.join(root, path))
-
-        assert String.contains?(source, "profile_id"),
-               "#{path} must decide on the registration's profile binding"
       end
     end
   end

@@ -10,7 +10,6 @@ defmodule Opus.ProviderTest do
 
   alias Opus.Provider
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
 
   @test_ref "r:local.test-math:0.1.0"
   # A call of the guest's one function, with no args.
@@ -20,9 +19,6 @@ defmodule Opus.ProviderTest do
     # Use a test-specific base path to avoid state leaking between tests
     test_path = Path.join(System.tmp_dir!(), "execution_mcp_test_#{:rand.uniform(100_000)}")
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
-
-    # Every execution roots under a profile's consent: bootstrap mints one
-    # through the production DB source, and the loader reads it back.
 
     # Check out the Ecto sandbox to isolate data between tests
     Cyfr.Test.Sandbox.setup!(tags)
@@ -44,12 +40,12 @@ defmodule Opus.ProviderTest do
       )
       |> Sanctum.TestContext.via(:api)
 
-    # A run is admitted only in an athanor that stands and is filled: the
-    # test's own has a row, marked filled.
+    # A run is admitted only in an athanor that stands: the test's own has
+    # a row.
     Arca.Test.Actor.athanor!(ctx.athanor_id)
-    Sanctum.TestContext.ready!(ctx.athanor_id)
 
-    # Plant the test WASM in a private seed so bootstrap can mint it.
+    # Plant the test WASM in a private seed and register it: a published
+    # reagent runs at once, on its manifest.
     Cyfr.Test.SeedBundle.isolate!()
     wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
@@ -61,14 +57,12 @@ defmodule Opus.ProviderTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       })
 
-    {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
-
     on_exit(fn ->
       File.rm_rf!(test_path)
     end)
 
-    # A call may ask for an athanor's fill, which runs in the background
-    # under the base path above: it stops before the path is put back.
+    # A streamed run goes on in the background under the base path above:
+    # it stops before the path is put back.
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, ctx: ctx, test_path: test_path, ref: @test_ref}
@@ -120,7 +114,7 @@ defmodule Opus.ProviderTest do
       end
     end
 
-    test "execution tool has correct actions" do
+    test "execution tool has correct actions, none of them naming a profile" do
       tools = Provider.tools()
       tool = Enum.find(tools, &(&1.name == "execution"))
       actions = tool.input_schema["properties"]["action"]["enum"]
@@ -128,6 +122,12 @@ defmodule Opus.ProviderTest do
       assert "list" in actions
       assert "logs" in actions
       assert "cancel" in actions
+      refute "usage" in actions
+
+      # A run stands on its reagent's manifest: no argument selects a
+      # profile.
+      refute Map.has_key?(tool.input_schema["properties"], "profile")
+      refute Map.has_key?(tool.input_schema["properties"], "profile_id")
     end
   end
 
@@ -165,16 +165,28 @@ defmodule Opus.ProviderTest do
       })
     end
 
-    test "stands on its person's grant, and records that the API started it",
-         %{ctx: ctx, ref: ref} do
-      {:ok, %{profile_id: profile_id}} = Opus.authority_for(ctx, :default, ref)
+    # Nothing is granted, consented or set up for the reagent: published,
+    # it runs at once.
+    test "a reagent published a moment ago runs on its manifest, and records that the API " <>
+           "started it",
+         %{ctx: ctx} do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "just-published", version: "0.1.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
-      _ = run(ctx, ref)
+      assert {:ok, %{status: "completed", result: %{"ran" => true}, execution_id: id}} =
+               Sanctum.Gate.call_external("execution", ctx, %{
+                 "action" => "run",
+                 "reference" => "r:local.just-published:0.1.0",
+                 "function" => "api#run",
+                 "args" => %{}
+               })
 
-      assert {:ok, %{executions: [%{execution_id: id}]}} =
-               Provider.handle("execution", ctx, %{"action" => "list"})
-
-      assert %{origin: "programmatic", profile_id: ^profile_id} =
+      assert %{origin: "programmatic", status: "completed"} =
                Arca.Repo.get!(Arca.Schemas.Execution, id)
     end
 
@@ -182,32 +194,6 @@ defmodule Opus.ProviderTest do
       missing = "r:local.test-mat"
 
       assert run(ctx, missing) == {:error, {:not_found, {:entry, missing}}}
-      assert {:ok, %{count: 0}} = Provider.handle("execution", ctx, %{"action" => "list"})
-    end
-
-    test "a reagent never granted, and one whose grant was revoked, each say so",
-         %{ctx: ctx, ref: ref} do
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          Cyfr.Test.Guests.wasm(:reagent),
-          %{
-            name: "never-granted",
-            version: "0.1.0"
-          },
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
-      assert run(ctx, "r:local.never-granted:0.1.0") ==
-               {:error, {:consent_required, %{cause: :no_grant, ref: "r:local.never-granted"}}}
-
-      # The person revokes it.
-      {:ok, [%{id: profile_id}]} = Sanctum.Consent.profiles(ctx, "r:local.test-math")
-      :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), profile_id)
-
-      assert run(ctx, ref) ==
-               {:error, {:consent_required, %{cause: :revoked, ref: "r:local.test-math"}}}
-
       assert {:ok, %{count: 0}} = Provider.handle("execution", ctx, %{"action" => "list"})
     end
   end
@@ -257,7 +243,7 @@ defmodule Opus.ProviderTest do
 
     test "returns error for unregistered reagent", %{ctx: ctx} do
       # A reference naming nothing installed in the caller's athanor is not
-      # found, before any grant is asked about.
+      # found.
       ref = "r:local.nonexistent:0.1.0"
 
       assert Provider.handle("execution", ctx, %{
@@ -268,243 +254,105 @@ defmodule Opus.ProviderTest do
              }) == {:error, {:not_found, {:entry, ref}}}
     end
 
-    test "a connection roots the run under the account its profile's ingress binds by that " <>
-           "name, and a name it lacks is refused setup required with nothing run" do
-      person = Sanctum.TestContext.local(:prism)
-      caller = Sanctum.TestContext.local(:api)
-      ref = named_app!(person)
-      Sanctum.TestContext.ready!(caller.athanor_id)
+    test "a connection names one of the person's own live vault entries: any other name " <>
+           "is refused at admission, whatever entry they hold, and nothing runs",
+         %{ctx: ctx, ref: ref} do
+      {:ok, _work} =
+        Sanctum.TestContext.create_vault(Sanctum.TestContext.via(ctx, :prism), %{
+          name: "Work",
+          kind: "api_key",
+          provider_hint: "example.com",
+          fields: %{"KEY" => "k-work"},
+          destination: %{"hosts" => ["api.example.com"]}
+        })
 
       run = fn connection ->
-        Provider.handle("execution", caller, %{
+        Provider.handle("execution", ctx, %{
           "action" => "run",
-          "reference" => ref <> ":1.0.0",
+          "reference" => ref,
           "function" => "api#run",
           "args" => %{},
           "connection" => connection
         })
       end
 
-      listed = fn ->
-        {:ok, %{executions: executions}} =
-          Provider.handle("execution", caller, %{"action" => "list"})
+      before = started(ctx)
 
-        executions
-      end
-
-      # A name the ingress does not bind is a grant to make, typed: no row.
       for name <- ["Home", "Works"] do
-        assert {:error, :connection_not_granted} = run.(name)
+        assert run.(name) == {:error, :connection_not_granted}
       end
 
-      assert listed.() == []
+      assert started(ctx) == before
 
-      assert %Prima.Refusal{class: :setup_required} =
-               Prima.Refusal.classify(:connection_not_granted)
+      # The person's own entry is admitted: the run is rooted and recorded.
+      assert {:ok, %{status: "completed", execution_id: id}} = run.("Work")
+      assert %{reference: ^ref} = Arca.Repo.get!(Arca.Schemas.Execution, id)
+    end
+  end
 
-      # The account it binds is admitted, never refused for being named:
-      # the run is rooted and recorded.
-      result = run.("Work")
-      refute match?({:error, {:invalid_argument, _}}, result)
-      refute match?({:error, :connection_not_granted}, result)
-      assert [%{execution_id: id}] = listed.()
-      assert %{reference: reference} = Arca.Repo.get!(Arca.Schemas.Execution, id)
-      assert String.starts_with?(reference, ref)
+  # A run nobody watches stops at the first line no answer covers: its
+  # attempt closes it failed `:asked` (`Opus.Close.fail/3`), and
+  # `execution.run` answers a failed run with its row's error.
+  describe "a run that stopped at a line no answer covers" do
+    test "fails in the one sentence execution.run answers, classed confirmation_required",
+         %{ctx: ctx, ref: ref} do
+      # The run path hands back a failed row's error as the row holds it.
+      assert {:error, trapped} =
+               Provider.handle("execution", ctx, %{
+                 "action" => "run",
+                 "reference" => ref,
+                 "function" => "api#run",
+                 "args" => %{"trap" => true}
+               })
+
+      assert {:ok, %{executions: [%{execution_id: trapped_id}]}} =
+               Provider.handle("execution", ctx, %{"action" => "list"})
+
+      assert %{status: "failed", error_message: ^trapped} =
+               Arca.Repo.get!(Arca.Schemas.Execution, trapped_id)
+
+      # An admitted run its attempt closes as asked.
+      {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+      record = Opus.Record.new(ctx, ref, @call, function: "api#run")
+      :ok = Opus.Record.write_started(ctx, record, grant: grant)
+
+      close = %Opus.Close{
+        ctx: ctx,
+        record: record,
+        admission: [grant: grant, retention_class: "api"],
+        limits: Prima.Authority.zero_limits(),
+        started: true
+      }
+
+      sentence = Opus.Close.stopped_at_line()
+      assert Opus.Close.fail(close, [], :asked) == {:error, sentence}
+
+      assert %{status: "failed", error_message: ^sentence, error_class: "confirmation_required"} =
+               Arca.Repo.get!(Arca.Schemas.Execution, record.id)
+
+      assert {:ok, %{status: "failed", error: ^sentence}} =
+               Provider.handle("execution", ctx, %{
+                 "action" => "logs",
+                 "execution_id" => record.id
+               })
     end
   end
 
   # ============================================================================
-  # A consent or entry graph a run cannot read, as an MCP client reads it
+  # An entry graph a run cannot read, as an MCP client reads it
   # ============================================================================
 
-  describe "a consent or entry graph the run cannot read" do
-    # A store that cannot answer a run's consent or entry graph, or a
-    # consent or graph stored damaged, is answered in its own class
+  describe "an entry graph the run cannot read" do
+    # A store that cannot answer a run's entry index or graph of reagents,
+    # or a graph stored damaged, is answered in its own class
     # (`unavailable`, `corrupt`) and sentence, never as an authority error
-    # or a grant to make, and nothing starts. An MCP client reads the
-    # loader's head and lender refusals (`Sanctum.Unauthorized`) as a
-    # JSON-RPC error of that class, and admission's own reads of the
-    # profile rows and the entry graph (`Prima.Refusal`) as a failed
-    # tool result whose text is their sentence; the gate's decision log
-    # records the class of each.
+    # or a setup to make, and nothing starts. An MCP client reads each
+    # (`Prima.Refusal`) as a failed tool result whose text is its sentence;
+    # the gate's decision log records its class.
 
-    @lender "r:local.lend-key"
-
-    test "a head the store cannot answer is unavailable", %{ctx: ctx, ref: ref} do
-      call = fn ->
-        Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
-        answer = over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
-        Arca.Repo.query!("ALTER TABLE consents_unavailable RENAME TO consents")
-        answer
-      end
-
-      rpc_error!(
-        ctx,
-        call,
-        -33103,
-        "This consent cannot be read right now — try again.",
-        "unavailable"
-      )
-    end
-
-    test "a head stored damaged is corrupt", %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-      :ok = ConsentFixtures.hand_edit_head!(ctx, profile_id, scope: "sideways")
-
-      rpc_error!(
-        ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
-        -33104,
-        "This consent is damaged and cannot be used — revoke profile " <>
-          "#{profile_id} and grant it again.",
-        "corrupt"
-      )
-    end
-
-    test "a lender the store cannot answer is unavailable", %{ctx: ctx} do
-      root = lending_root!(ctx)
-
-      # The store stops answering profiles once the run's own head is read
-      # whole, so only the lender's read meets the outage.
-      call = fn ->
-        away_after_head!("profiles", "consent-lent-root")
-        answer = over_mcp(ctx, %{"reference" => root, "function" => "api#run", "args" => %{}})
-        Arca.Repo.query!("ALTER TABLE profiles_unavailable RENAME TO profiles")
-        answer
-      end
-
-      rpc_error!(
-        ctx,
-        call,
-        -33103,
-        "A profile that lends a key here cannot be read right now — try again.",
-        "unavailable"
-      )
-    end
-
-    test "a lender stored damaged is corrupt", %{ctx: ctx} do
-      root = lending_root!(ctx)
-      set_profile!(ctx, "prof-lend-key", kind: "sideways")
-
-      rpc_error!(
-        ctx,
-        fn -> over_mcp(ctx, %{"reference" => root, "function" => "api#run", "args" => %{}}) end,
-        -33104,
-        "A profile that lends a key here is damaged and cannot lend its key — " <>
-          "revoke profile prof-lend-key and grant it again.",
-        "corrupt"
-      )
-    end
-
-    test "a profile list the store cannot answer is unavailable", %{ctx: ctx, ref: ref} do
-      call = fn ->
-        Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
-        answer = over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
-        Arca.Repo.query!("ALTER TABLE profiles_unavailable RENAME TO profiles")
-        answer
-      end
-
-      failed_tool!(
-        ctx,
-        call,
-        "Consent profiles is unavailable — retry shortly",
-        "unavailable"
-      )
-    end
-
-    test "a profile row stored damaged is corrupt", %{ctx: ctx, ref: ref} do
-      set_profile!(ctx, own_profile_id(ctx), kind: "sideways")
-
-      failed_tool!(
-        ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
-        "The stored profile is damaged and cannot be used.",
-        "corrupt"
-      )
-    end
-
-    # The run's own grant, stored in each way the consent loader cannot
-    # trust, is damage in the run's own sentence: each case first pins the
-    # loader's own answer for its damage, then reads what an MCP client
-    # receives for it.
-
-    test "an active profile with no head is a damaged head", %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-      set_profile!(ctx, profile_id, head_consent_id: nil)
-
-      assert {:error, {:no_head_consent, ^profile_id}} = own_load(ctx, ref)
-
-      damaged_head!(ctx, ref, profile_id)
-    end
-
-    test "a head whose bytes fail their digest is a damaged head", %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-
-      :ok =
-        ConsentFixtures.hand_edit_head!(ctx, profile_id,
-          blob_digest: "sha256:" <> String.duplicate("0", 64)
-        )
-
-      assert {:error, {:blob_digest_mismatch, _}} = own_load(ctx, ref)
-
-      damaged_head!(ctx, ref, profile_id)
-    end
-
-    test "a head whose bytes do not parse is a damaged head", %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-
-      :ok =
-        ConsentFixtures.hand_edit_head!(ctx, profile_id,
-          resolved_policy: "not a blob",
-          blob_digest: Prima.Digest.sha256("not a blob")
-        )
-
-      assert {:error, {:invalid_blob, _}} = own_load(ctx, ref)
-
-      damaged_head!(ctx, ref, profile_id)
-    end
-
-    test "a head whose revision pins a version its scope does not is a damaged head",
-         %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-      :ok = ConsentFixtures.hand_edit_head!(ctx, profile_id, pinned_version: "0.1.0")
-
-      assert {:error, {:invalid_consent, :pinned_version}} = own_load(ctx, ref)
-
-      damaged_head!(ctx, ref, profile_id)
-    end
-
-    test "a head whose stored bindings are not the ones its grant holds is a damaged head",
-         %{ctx: ctx} do
-      root = lending_root!(ctx)
-
-      {1, _} =
-        Arca.Repo.update_all(
-          from(r in Arca.Schemas.ConsentVaultRef,
-            where: r.athanor_id == ^ctx.athanor_id and r.consent_id == "consent-lent-root"
-          ),
-          set: [via_label: "elsewhere"]
-        )
-
-      assert {:error, {:blob_refs_mismatch, _}} = own_load(ctx, root)
-
-      damaged_head!(ctx, root, "prof-lent-root")
-    end
-
-    test "a head that binds one entry under two digests is a damaged head", %{ctx: ctx} do
-      root = bound_twice_root!(ctx)
-
-      assert {:error, {:inconsistent_binding_digest, "vault-twice"}} = own_load(ctx, root)
-
-      damaged_head!(ctx, root, "prof-twice-root")
-    end
-
-    # A release row that does not re-derive is the entry's damage, which
-    # no grant repairs: never the damaged head, whose sentence says to
-    # revoke and grant again.
     @tag :capture_log
     test "a release whose stored digest does not re-derive from its row is a damaged " <>
-           "entry graph, never a damaged consent",
+           "entry graph",
          %{ctx: ctx, ref: ref} do
       {1, _} =
         Arca.Repo.update_all(
@@ -513,8 +361,6 @@ defmodule Opus.ProviderTest do
           ),
           set: [release_digest: "sha256:" <> String.duplicate("0", 64)]
         )
-
-      assert {:error, {:integrity_alarm, [_tampered]}} = own_load(ctx, ref)
 
       failed_tool!(
         ctx,
@@ -534,63 +380,6 @@ defmodule Opus.ProviderTest do
              }) == {:error, {:corrupt, {:entry_graph, ref}}}
 
       assert started(ctx) == before
-    end
-
-    test "a head whose grant holds no node for the run's own reagent is a damaged head",
-         %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-
-      rewrite_grant!(ctx, profile_id, fn %{"nodes" => nodes} = policy ->
-        {node, others} = Map.pop!(nodes, "r:local.test-math")
-        %{policy | "nodes" => Map.put(others, "r:local.not-test-math", node)}
-      end)
-
-      assert {:error, {:unknown_source_node, "r:local.test-math"}} = own_load(ctx, ref)
-
-      damaged_head!(ctx, ref, profile_id)
-    end
-
-    test "a head whose grant holds no ingress for the run's own reagent is a damaged head",
-         %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-
-      rewrite_grant!(
-        ctx,
-        profile_id,
-        &update_in(&1, ["nodes", "r:local.test-math", "edges"], fn edges ->
-          Map.delete(edges, "@ingress")
-        end)
-      )
-
-      assert {:error, {:missing_ingress, "r:local.test-math"}} = own_load(ctx, ref)
-
-      damaged_head!(ctx, ref, profile_id)
-    end
-
-    # A public profile row over a head that opens every call inert is no
-    # grant a commit writes: the profile cannot root an authority, which
-    # is the damaged profile admission names, never a damaged head.
-    test "a profile and head that cannot root an authority is a damaged profile",
-         %{ctx: ctx, ref: ref} do
-      profile_id = own_profile_id(ctx)
-      set_profile!(ctx, profile_id, kind: "public")
-
-      assert {:error, {:invalid_profile, :public_requires_edge_only}} =
-               own_load(ctx, ref, {:id, profile_id})
-
-      failed_tool!(
-        ctx,
-        fn ->
-          over_mcp(ctx, %{
-            "reference" => ref,
-            "function" => "api#run",
-            "args" => %{},
-            "profile" => profile_id
-          })
-        end,
-        "The stored profile is damaged and cannot be used.",
-        "corrupt"
-      )
     end
 
     test "an entry index the store cannot give right now is unavailable, never a setup to make",
@@ -615,16 +404,15 @@ defmodule Opus.ProviderTest do
       )
     end
 
-    # The root's own row reads current from its cache and its profiles
-    # answer; the store stops answering before the graph the consent is
-    # judged against is read, so that graph cannot be given. The outage
-    # keeps its class, whatever its subject's words, never an authority
-    # error.
+    # The root's own row reads current from its cache; the store stops
+    # answering before the graph its root is built over is read, so that
+    # graph cannot be given. The outage keeps its class, whatever its
+    # subject's words, never an authority error.
     test "a graph of reagents the store cannot give right now is unavailable, never a setup " <>
            "to make",
          %{ctx: ctx, ref: ref} do
       assert {:ok, _ref, _entry} = Opus.Admission.inspect_entry(ctx, ref)
-      away_at_graph!("r:local.test-math")
+      away_at_graph!()
 
       call = fn ->
         answer =
@@ -678,135 +466,25 @@ defmodule Opus.ProviderTest do
 
       assert started(ctx) == before
     end
-
-    test "a brain's grant reads unavailable, not a key to connect, while its graph is",
-         %{ctx: _ctx} do
-      n = System.unique_integer([:positive])
-      user = "local|idp|graph-outage-#{n}"
-
-      {:ok, athanor} =
-        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
-          name: "Graph outage #{n}",
-          slug: "graph-outage-#{n}",
-          owner_user_id: user,
-          created_by: user
-        })
-
-      {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
-      # The athanor's Aqua runs on the shipped openai, its key bound
-      # (`Cyfr.Test.SeedBundle`).
-      ctx = PrismWeb.ConnCase.ready_athanor!(athanor.id, user)
-      brain = Cyfr.Test.SeedBundle.local_unit!("r", "openai")
-      {:ok, brain_name} = Prima.EntryRef.to_name_ref(brain.ref)
-
-      agents = [
-        %{
-          "name" => "aqua",
-          "type" => Aqua.Files.Agent.soul_type(),
-          "brain_ref" => brain.ref
-        }
-      ]
-
-      assert %{"aqua" => {:ready, _resolved}} = Aqua.model_status(ctx, agents)
-      assert {:ok, _authority} = Opus.authority_for(ctx, :default, brain_name)
-
-      # The entry index falls behind as the brain's load reads its
-      # profiles: a turn's model call roots on that grant, and is refused
-      # as any root's is while the index cannot catch up.
-      behind_at_profiles!(ctx, brain_name, brain.rel)
-
-      assert {:error, :projection_unavailable} = Opus.authority_for(ctx, :default, brain_name)
-    end
   end
 
-  # The run gate asks for readiness first, as a turn does: an athanor still
-  # being filled is refused, its fill asked for, and nothing is admitted,
-  # reserved or written. The same run in the same athanor, once filled,
-  # starts, so nothing else refused it.
+  # A run asks nothing of the athanor's fill: one still being filled runs
+  # a reagent as a filled one does.
   describe "an athanor still being filled" do
-    setup %{ctx: ctx} do
+    test "execution.run runs", %{ctx: ctx, ref: ref} do
       {1, _} =
         Arca.Repo.update_all(
           from(a in Arca.Schemas.Athanor, where: a.id == ^ctx.athanor_id),
           set: [provisioned_at: nil]
         )
 
-      Cyfr.Test.FillWatch.watch!(ctx.athanor_id)
-    end
-
-    test "execution.run answers not_provisioned, asks for the fill and starts nothing",
-         %{ctx: ctx, ref: ref} do
-      {executions, _attempts} = before = started(ctx)
-      slots = slots(ctx)
-
-      assert {:error, :not_provisioned} =
+      assert {:ok, %{status: "completed", result: %{"ran" => true}}} =
                Provider.handle("execution", ctx, %{
                  "action" => "run",
                  "reference" => ref,
                  "function" => "api#run",
                  "args" => %{}
                })
-
-      assert_receive {:fill_requested, _athanor_id, "first_need", _in_transaction}
-      assert {started(ctx), slots(ctx)} == {before, slots}
-
-      Sanctum.TestContext.ready!(ctx.athanor_id)
-
-      Provider.handle("execution", ctx, %{
-        "action" => "run",
-        "reference" => ref,
-        "function" => "api#run",
-        "args" => %{}
-      })
-
-      assert elem(started(ctx), 0) == executions + 1
-    end
-
-    test "over MCP the run is unavailable in the turn's sentence, recorded so", %{
-      ctx: ctx,
-      ref: ref
-    } do
-      failed_tool!(
-        ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
-        "This athanor is still being prepared — retry shortly",
-        "unavailable"
-      )
-
-      assert_receive {:fill_requested, _athanor_id, "first_need", _in_transaction}
-    end
-
-    # `run_stream` answers once its run is admitted, so a refusal at
-    # admission answers the stream's caller as it answers a run's, in the
-    # same words and class, leaves what the run's leaves (here, before any
-    # row: nothing), and opens no stream.
-    test "execution.run_stream answers the run's refusal and leaves what it leaves",
-         %{ctx: ctx, ref: ref} do
-      before = {started(ctx), slots(ctx)}
-      args = %{"reference" => ref, "function" => "api#run", "args" => %{}}
-
-      assert Provider.handle("execution", ctx, Map.put(args, "action", "run_stream")) ==
-               {:error, :not_provisioned}
-
-      assert_receive {:fill_requested, _athanor_id, "first_need", _in_transaction}, 5_000
-
-      {answer, _log} =
-        ExUnit.CaptureLog.with_log(fn ->
-          over_mcp(ctx, Map.put(args, "action", "run_stream"))
-        end)
-
-      refute Map.has_key?(answer, "error")
-
-      assert {answer["result"]["isError"], answer["result"]["content"]} ==
-               {true,
-                [
-                  %{
-                    "type" => "text",
-                    "text" => "This athanor is still being prepared — retry shortly"
-                  }
-                ]}
-
-      assert {started(ctx), slots(ctx)} == before
     end
   end
 
@@ -819,16 +497,14 @@ defmodule Opus.ProviderTest do
       stream_id = Opus.Record.generate_id()
 
       for shape <- [[], [execution_id: stream_id, root_execution_id: stream_id]] do
-        {:ok, %{authority: authority, stamp: stamp, profile: profile}} =
-          Opus.Admission.authority_and_stamp_for(ctx, :default, ref)
+        {:ok, %{authority: authority, stamp: stamp}} = Opus.Admission.root(ctx, ref)
 
         opts =
           shape ++
             [
               authority: authority,
               activation_stamp: stamp,
-              activation_digest: stamp.activation_digest,
-              profile_id: profile.id
+              activation_digest: stamp.activation_digest
             ]
 
         {:ok, {admitted, _endpoint, _opts}, id} =
@@ -859,7 +535,7 @@ defmodule Opus.ProviderTest do
       ctx: ctx,
       ref: ref
     } do
-      # Over the consented max_request_size: refused once the row stands,
+      # Over the node's max_request_size: refused once the row stands,
       # before any runner reads its args.
       args = %{
         "reference" => ref,
@@ -951,15 +627,6 @@ defmodule Opus.ProviderTest do
     }
   end
 
-  # The execution slots the context's athanor holds.
-  defp slots(ctx),
-    do:
-      Map.get(
-        Prima.Slots.status(Opus.Slots).keys,
-        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id),
-        0
-      )
-
   # What an MCP client receives for `tools/call` of `execution.run`, or the
   # action `args` names, with `args`: the JSON-RPC body the transport writes for the router's answer.
   defp over_mcp(ctx, args) do
@@ -975,73 +642,6 @@ defmodule Opus.ProviderTest do
       {:error, code, text} -> Prima.MCP.Message.encode_error(1, code, text)
       {:error, code, text, data} -> Prima.MCP.Message.encode_error(1, code, text, data)
     end
-  end
-
-  # `call` answers an MCP client the JSON-RPC error `code` with `sentence`;
-  # the gate records the call admitted and failed in `class`; nothing reads
-  # the refusal as a reason the refusal table does not know; and nothing
-  # starts.
-  defp rpc_error!(ctx, call, code, sentence, class) do
-    before = started(ctx)
-    {answer, log} = ExUnit.CaptureLog.with_log(call)
-
-    # Read with the tool result beside it, so a call answered as a failed
-    # tool result shows what it said.
-    assert {answer["error"], answer["result"]["content"]} ==
-             {%{"code" => code, "message" => sentence}, nil}
-
-    assert decided(ctx) == [{"admitted", "failed", class}]
-    refute log =~ "Prima.Refusal"
-    assert started(ctx) == before
-  end
-
-  # An `execution.run` of `ref` answers an MCP client the run's own head
-  # damaged, naming its profile `profile_id` (`rpc_error!/5`).
-  defp damaged_head!(ctx, ref, profile_id) do
-    rpc_error!(
-      ctx,
-      fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
-      -33104,
-      "This consent is damaged and cannot be used — revoke profile " <>
-        "#{profile_id} and grant it again.",
-      "corrupt"
-    )
-  end
-
-  # The consent loader's own answer for the root of `ref` under
-  # `selector`, asked with what admission asks it with (the profile, the
-  # verified entry graph and the live shape), before admission answers
-  # it.
-  defp own_load(ctx, ref, selector \\ :default) do
-    {:ok, name_ref} = Prima.EntryRef.to_name_ref(ref)
-    {:ok, candidates} = Sanctum.Consent.profiles(ctx, name_ref)
-    {:ok, profile} = Prima.Authority.RootSelect.select(candidates, selector)
-    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, ref)
-
-    shape =
-      case Sanctum.Consent.ShapeDerivation.live_digest(ctx, profile.source_ref) do
-        {:ok, digest} -> digest
-        {:error, _} -> nil
-      end
-
-    Sanctum.Consent.Loader.load_root(ctx, profile,
-      live: Compendium.resolve_verified_activation(ctx, entry),
-      live_shape_digest: shape
-    )
-  end
-
-  # The head of `profile_id` with its grant rewritten by `fun` (the stored
-  # policy decoded in, the policy to store out), stored with its own
-  # digest, so the grant's bytes still match it.
-  defp rewrite_grant!(ctx, profile_id, fun) do
-    {:ok, head} = Sanctum.Consent.head_consent(ctx, profile_id)
-    policy = head.resolved_policy |> Jason.decode!() |> fun.() |> Jason.encode!()
-
-    :ok =
-      ConsentFixtures.hand_edit_head!(ctx, profile_id,
-        resolved_policy: policy,
-        blob_digest: Prima.Digest.sha256(policy)
-      )
   end
 
   # `call` answers an MCP client a failed tool result whose one text block
@@ -1083,263 +683,17 @@ defmodule Opus.ProviderTest do
      )}
   end
 
-  # The profile the bootstrap minted for the setup's reagent.
-  defp own_profile_id(ctx) do
-    {:ok, [%{id: id}]} = Sanctum.Consent.profiles(ctx, "r:local.test-math")
-    id
-  end
-
-  # A profile row written as no writer of the table would.
-  defp set_profile!(ctx, id, changes) do
-    {1, _} =
-      Arca.Repo.update_all(
-        from(p in Arca.Schemas.Profile, where: p.athanor_id == ^ctx.athanor_id and p.id == ^id),
-        set: changes
-      )
-  end
-
-  # A root of the person's own whose edge to `@lender` selects the key the
-  # lender's own profile binds, labelled `default`; both grants admit a
-  # run over the API. Answers the root's reference.
-  defp lending_root!(ctx) do
-    {:ok, entry} =
-      Compendium.Registry.publish_bytes(
-        ctx,
-        Cyfr.Test.Guests.wasm(:reagent),
-        %{
-          name: "lent-root",
-          version: "0.1.0"
-        },
-        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-      )
-
-    root = "r:local.lent-root"
-    limits = Prima.Test.AuthorityFixtures.limits_map()
-    lender_key = Prima.Authority.Blob.binding_key(@lender, "@ingress", nil)
-
-    lender_policy =
-      Jason.encode!(%{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          @lender => %{
-            "limits" => limits,
-            "edges" => %{
-              "@ingress" => %{
-                "vault" => %{
-                  "entry_id" => "vault-lend-key",
-                  "binding_digest" => "sha256:lend-key",
-                  "scope" => "athanor",
-                  "destination" => %{"hosts" => ["api.example.com"], "scheme" => "https"},
-                  "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"},
-                  "projection" => %{"fields" => %{"KEY" => "KEY"}, "scopes" => []},
-                  "binding_key" => lender_key
-                }
-              }
-            }
-          }
-        }
-      })
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof-lend-key",
-          kind: :owner,
-          source_ref: @lender,
-          label: "default",
-          status: :active
-        },
-        %{
-          id: "consent-lend-key",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape-lend-key",
-          commit_digest: "sha256:commit-lend-key",
-          resolved_policy: lender_policy,
-          activation: %{@lender => "sha256:act-lend-key"},
-          vault_refs: [
-            %{
-              binding_key: lender_key,
-              vault_entry_id: "vault-lend-key",
-              binding_digest: "sha256:lend-key"
-            }
-          ]
-        }
-      )
-
-    root_policy =
-      Jason.encode!(%{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          root => %{
-            "limits" => limits,
-            "edges" => %{
-              "@ingress" => %{},
-              @lender => %{"vault" => %{"via" => %{"label" => "default"}}}
-            }
-          },
-          @lender => %{"limits" => limits, "edges" => %{}}
-        }
-      })
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof-lent-root",
-          kind: :owner,
-          source_ref: root,
-          label: "default",
-          status: :active
-        },
-        %{
-          id: "consent-lent-root",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape-lent-root",
-          commit_digest: "sha256:commit-lent-root",
-          resolved_policy: root_policy,
-          activation: %{root => entry.release_digest},
-          vault_refs: [
-            %{
-              binding_key: Prima.Authority.Blob.binding_key(root, @lender, nil),
-              via_label: "default",
-              binding_digest: nil
-            }
-          ]
-        }
-      )
-
-    root <> ":0.1.0"
-  end
-
-  # A root of the person's own whose head binds one entry on two edges,
-  # its ingress and its edge to `@lender`, under two binding digests, its
-  # stored bindings the same two. Answers the root's reference.
-  defp bound_twice_root!(ctx) do
-    {:ok, entry} =
-      Compendium.Registry.publish_bytes(
-        ctx,
-        Cyfr.Test.Guests.wasm(:reagent),
-        %{
-          name: "twice-root",
-          version: "0.1.0"
-        },
-        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-      )
-
-    root = "r:local.twice-root"
-    limits = Prima.Test.AuthorityFixtures.limits_map()
-    ingress_key = Prima.Authority.Blob.binding_key(root, "@ingress", nil)
-    edge_key = Prima.Authority.Blob.binding_key(root, @lender, nil)
-
-    vault = fn binding_key, digest ->
-      %{
-        "entry_id" => "vault-twice",
-        "binding_digest" => digest,
-        "scope" => "athanor",
-        "destination" => %{"hosts" => ["api.example.com"], "scheme" => "https"},
-        "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"},
-        "projection" => %{"fields" => %{"KEY" => "KEY"}, "scopes" => []},
-        "binding_key" => binding_key
-      }
-    end
-
-    policy =
-      Jason.encode!(%{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          root => %{
-            "limits" => limits,
-            "edges" => %{
-              "@ingress" => %{"vault" => vault.(ingress_key, "sha256:twice-one")},
-              @lender => %{"vault" => vault.(edge_key, "sha256:twice-two")}
-            }
-          },
-          @lender => %{"limits" => limits, "edges" => %{}}
-        }
-      })
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof-twice-root",
-          kind: :owner,
-          source_ref: root,
-          label: "default",
-          status: :active
-        },
-        %{
-          id: "consent-twice-root",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape-twice-root",
-          commit_digest: "sha256:commit-twice-root",
-          resolved_policy: policy,
-          activation: %{root => entry.release_digest},
-          vault_refs:
-            for {key, digest} <- [
-                  {ingress_key, "sha256:twice-one"},
-                  {edge_key, "sha256:twice-two"}
-                ] do
-              %{
-                binding_key: key,
-                vault_entry_id: "vault-twice",
-                binding_digest: digest
-              }
-            end
-        }
-      )
-
-    root <> ":0.1.0"
-  end
-
-  # `table` stops answering once the head `consent_id` names is read whole
-  # (its `consent_vault_refs`, the last read of that head), before what
-  # follows it. The router runs a tool call on a task of this test's, so
-  # the read is this process's or one it started.
-  defp away_after_head!(table, consent_id) do
-    test = self()
-    handler = {__MODULE__, make_ref()}
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:arca, :repo, :query],
-        fn _event, _measurements, meta, _config ->
-          if test in [self() | Process.get(:"$callers", [])] and
-               meta[:source] == "consent_vault_refs" and
-               consent_id in (meta[:params] || []) do
-            :telemetry.detach(handler)
-            Arca.Repo.query!("ALTER TABLE #{table} RENAME TO #{table}_unavailable")
-          end
-        end,
-        nil
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-  end
-
   # The entry index's standing (`storage_projection_roots`) stops
-  # answering between a root's inspection and its graph. After `source`'s
-  # profiles are read, the inspection reads the standing twice, its
-  # barrier and its acknowledged epoch, and answers the row it cached at
-  # that epoch; the next read is the graph's own barrier
-  # (`Compendium.Activation.resolve_verified/2`). The router runs a tool
-  # call on a task of this test's, so the reads are this process's or one
-  # it started.
-  defp away_at_graph!(source) do
+  # answering between a root's inspection and its graph: the inspection,
+  # the call's first reads of the standing, reads it twice, its barrier
+  # and its acknowledged epoch, and answers the row it cached at that
+  # epoch; the next read is the graph's own barrier
+  # (`Compendium.Activation.resolve_verified/2`). A query's event follows
+  # the query. The router runs a tool call on a task of this test's, so
+  # the reads are this process's or one it started.
+  defp away_at_graph! do
     test = self()
     handler = {__MODULE__, make_ref()}
-    # 0 until the profiles are read, then 1 plus the standing's reads.
     seen = :counters.new(1, [])
 
     :ok =
@@ -1347,57 +701,18 @@ defmodule Opus.ProviderTest do
         handler,
         [:arca, :repo, :query],
         fn _event, _measurements, meta, _config ->
-          if test in [self() | Process.get(:"$callers", [])] do
-            cond do
-              meta[:source] == "profiles" and source in (meta[:params] || []) ->
-                :counters.put(seen, 1, 1)
-
-              meta[:source] == "storage_projection_roots" and :counters.get(seen, 1) > 0 ->
-                :counters.add(seen, 1, 1)
-
-                if :counters.get(seen, 1) == 3 do
-                  :telemetry.detach(handler)
-
-                  Arca.Repo.query!(
-                    "ALTER TABLE storage_projection_roots " <>
-                      "RENAME TO storage_projection_roots_unavailable"
-                  )
-                end
-
-              true ->
-                :ok
-            end
-          end
-        end,
-        nil
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-  end
-
-  # The athanor's entry index falls behind (`Arca.StorageProjectionChanges`
-  # leaves a change of the unit `unit_key` whose bytes are still moving)
-  # the moment `source`'s profiles are read, by the test or a task it
-  # started, and stays behind.
-  defp behind_at_profiles!(ctx, source, unit_key) do
-    test = self()
-    handler = {__MODULE__, make_ref()}
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:arca, :repo, :query],
-        fn _event, _measurements, meta, _config ->
           if test in [self() | Process.get(:"$callers", [])] and
-               meta[:source] == "profiles" and source in (meta[:params] || []) do
-            :telemetry.detach(handler)
+               meta[:source] == "storage_projection_roots" do
+            :counters.add(seen, 1, 1)
 
-            {:ok, _pending} =
-              Arca.StorageProjectionChanges.begin_edit(
-                Context.actor(ctx),
-                hd(Prima.EntryPath.base_prefix()),
-                unit_key
+            if :counters.get(seen, 1) == 2 do
+              :telemetry.detach(handler)
+
+              Arca.Repo.query!(
+                "ALTER TABLE storage_projection_roots " <>
+                  "RENAME TO storage_projection_roots_unavailable"
               )
+            end
           end
         end,
         nil
@@ -1985,13 +1300,16 @@ defmodule Opus.ProviderTest do
       {:ok, restricted_ctx: restricted_ctx, no_execute_ctx: no_execute_ctx}
     end
 
-    test "non-admin user can still run executions", %{restricted_ctx: restricted_ctx, ref: ref} do
+    test "non-admin user can still run executions",
+         %{ctx: ctx, restricted_ctx: restricted_ctx, ref: ref} do
       # The run action is open to all authenticated users: through the
       # dispatcher, where a permission refusal would come from (the handler
-      # alone refuses nothing on permission), the call is admitted and then
-      # refused for its athanor's state alone — this athanor is not filled.
-      assert {:error, :not_provisioned} =
-               Sanctum.Gate.call_external("execution", restricted_ctx, %{
+      # alone refuses nothing on permission), the call is admitted and runs,
+      # in the athanor that holds the reagent.
+      runner = Sanctum.TestContext.via(%{restricted_ctx | athanor_id: ctx.athanor_id}, :api)
+
+      assert {:ok, %{status: "completed"}} =
+               Sanctum.Gate.call_external("execution", runner, %{
                  "action" => "run",
                  "reference" => ref,
                  "function" => "api#run",
@@ -2148,8 +1466,7 @@ defmodule Opus.ProviderTest do
 
   describe "execution tool - error handling" do
     test "handles unregistered reagent gracefully", %{ctx: ctx} do
-      # A reference naming nothing installed reads as itself, not as a
-      # grant to make.
+      # A reference naming nothing installed reads as itself.
       ref = "r:local.nonexistent-entry:0.1.0"
 
       result =
@@ -2441,79 +1758,7 @@ defmodule Opus.ProviderTest do
 
   # The provider answers typed reasons where the class is clear; the shared
   # renderer is the one spelling of every sentence, so assert through it.
-  # Plain strings (the consent-tag wire forms included) pass through
-  # unchanged.
-  # An app of the person's own whose own calls bind a default and the
-  # account "Work" beside it, admitting runs over the API, through the
-  # consent walk.
-  defp named_app!(person) do
-    name = "named-run-#{System.unique_integer([:positive])}"
-
-    manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "needs" => %{
-        "api_key" => %{
-          "type" => "api_key:example.com",
-          "reason" => "to call the example API",
-          "fields" => ["KEY"],
-          "hosts" => ["api.example.com"]
-        }
-      },
-      "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
-    }
-
-    {:ok, _entry} =
-      Compendium.Registry.publish_bytes(
-        person,
-        Cyfr.Test.Guests.wasm(:reagent),
-        %{
-          name: name,
-          version: "1.0.0",
-          manifest: Jason.encode!(manifest)
-        },
-        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-      )
-
-    entry = fn label ->
-      {:ok, view} =
-        Sanctum.TestContext.create_vault(person, %{
-          name: "#{name} #{label}",
-          kind: "api_key",
-          provider_hint: "example.com",
-          fields: %{"KEY" => "k-#{label}"},
-          destination: %{"hosts" => ["api.example.com"]},
-          disclose: true
-        })
-
-      view
-    end
-
-    ref = "r:local." <> name
-
-    decisions = %{
-      ref: ref,
-      bindings: [
-        %{need: "api_key", entry_id: entry.("default").id},
-        %{need: "api_key", name: "Work", entry_id: entry.("work").id}
-      ]
-    }
-
-    {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(person, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    ref
-  end
-
+  # Plain strings pass through unchanged.
   defp err_msg(reason) do
     Sanctum.Refusals.render(reason) ||
       flunk("unrenderable refusal: #{inspect(reason)}")

@@ -815,6 +815,10 @@ defmodule Opus.Provider do
   # typed, in its own sentence (`Prima.Refusal`).
   defp format_root_result({:error, :connection_not_granted} = refused), do: refused
 
+  # A reference, or a dependency of its graph, that the registry does not
+  # hold stays typed: not found, naming it.
+  defp format_root_result({:error, {:not_found, {:entry, _ref}}} = refused), do: refused
+
   # A read the root's building could not make right now, or read damaged,
   # stays typed, so the caller is answered in its own class (unavailable
   # or corrupt) and sentence, never as an authority error: the entry index

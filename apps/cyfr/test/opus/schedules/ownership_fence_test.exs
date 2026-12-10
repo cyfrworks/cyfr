@@ -37,11 +37,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   alias Opus.Schedules.Scheduler
   alias Cyfr.Bus.ScheduleCompleted
   alias Cyfr.Test.ScriptedWorker
-  alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   @reference "r:local.test"
-  @profile_id "prof_test"
 
   # The scheduler's recheck tick: a claim older than two of them is
   # abandoned whoever made it.
@@ -81,7 +78,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    consented!(ctx)
+    published!(ctx)
     Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
@@ -1339,11 +1336,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
   # ---- helpers -------------------------------------------------------------------
 
-  # The scheduled reagent, registered, and the profile schedules name
-  # with its head consent: the reagent's node under the fixture limits.
-  # The grant admits the runs a schedule starts and the person's own.
-  defp consented!(ctx) do
-    {:ok, entry} =
+  # The scheduled reagent, registered: it runs at once, on its manifest,
+  # for a schedule and for the person alike.
+  defp published!(ctx) do
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -1353,37 +1349,6 @@ defmodule Opus.Schedules.OwnershipFenceTest do
         },
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-
-    profile = %{
-      id: @profile_id,
-      kind: :owner,
-      source_ref: @reference,
-      label: "default",
-      status: :active
-    }
-
-    :ok =
-      ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-#{@profile_id}",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-#{@profile_id}",
-        commit_digest: "sha256:commit-#{@profile_id}",
-        resolved_policy:
-          Jason.encode!(%{
-            "canonical" => "jcs-1",
-            "nodes" => %{
-              @reference => %{
-                "limits" => AuthorityFixtures.limits_map(),
-                "edges" => %{"@ingress" => %{}}
-              }
-            }
-          }),
-        activation: %{@reference => entry.release_digest},
-        vault_refs: []
-      })
   end
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @reference, script: items})
@@ -1402,7 +1367,6 @@ defmodule Opus.Schedules.OwnershipFenceTest do
         resolved_reference: "r:local.test:1.0.0",
         # The call each fire runs (`Prima.Call`).
         input: ~s({"function":"api#run","args":{}}),
-        profile_id: @profile_id,
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
       }
@@ -1948,12 +1912,9 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Opus.Schedules.Scheduler
   alias Cyfr.Test.ScriptedWorker
-  alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   @reference "r:local.markets"
   @pinned "r:local.markets:1.0.0"
-  @profile_id "prof_feeds"
 
   # The scheduler's recheck tick.
   @tick_ms 30_000
@@ -1992,7 +1953,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    consented!(ctx)
+    published!(ctx)
     Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
@@ -2052,10 +2013,10 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
 
   defp due_after(instant), do: instant + 2 * @tick_ms + Arca.ControlPlane.margin_ms()
 
-  # The feed fixtures: the markets reagent registered, and the profile
-  # feeds name with its head consent, admitting scheduled runs.
-  defp consented!(ctx) do
-    {:ok, entry} =
+  # The feed fixtures: the markets reagent registered, which a feed runs
+  # at once, on its manifest.
+  defp published!(ctx) do
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -2065,37 +2026,6 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
         },
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-
-    profile = %{
-      id: @profile_id,
-      kind: :owner,
-      source_ref: @reference,
-      label: "default",
-      status: :active
-    }
-
-    :ok =
-      ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-#{@profile_id}",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-#{@profile_id}",
-        commit_digest: "sha256:commit-#{@profile_id}",
-        resolved_policy:
-          Jason.encode!(%{
-            "canonical" => "jcs-1",
-            "nodes" => %{
-              @reference => %{
-                "limits" => AuthorityFixtures.limits_map(),
-                "edges" => %{"@ingress" => %{}}
-              }
-            }
-          }),
-        activation: %{@reference => entry.release_digest},
-        vault_refs: []
-      })
   end
 
   defp feed_binding(name) do
@@ -2122,7 +2052,6 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
     CronSchedule.create_feed(actor, %{
       binding: binding,
       resolved_reference: @pinned,
-      profile_id: @profile_id,
       cap: 1_000
     })
   end

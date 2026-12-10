@@ -234,7 +234,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     spawn(fn ->
       send(
         test_pid,
-        {:root, Opus.run_root(ctx, :default, Probe.probe_ref(), fan_out, execution_id: root_id)}
+        {:root, Opus.run_root(ctx, Probe.probe_ref(), fan_out, execution_id: root_id)}
       )
     end)
 

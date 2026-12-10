@@ -538,7 +538,7 @@ defmodule Cyfr.ParentEndTest do
       spawn(fn ->
         send(
           test_pid,
-          {:root, Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: root_id)}
+          {:root, Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: root_id)}
         )
       end)
 
@@ -645,7 +645,7 @@ defmodule Cyfr.ParentEndTest do
         send(
           test_pid,
           {:root,
-           Opus.run_root(ctx, :default, Probe.probe_ref(), held(),
+           Opus.run_root(ctx, Probe.probe_ref(), held(),
              execution_id: run_id,
              turn_id: turn.id
            )}

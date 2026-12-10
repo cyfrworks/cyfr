@@ -451,7 +451,7 @@ defmodule Cyfr.QuestionTest do
     task =
       Task.async(fn ->
         Process.put(:"$callers", callers)
-        Opus.run_root(ctx, :default, ref <> ":1.0.0", input, execution_id: id)
+        Opus.run_root(ctx, ref <> ":1.0.0", input, execution_id: id)
       end)
 
     assert_receive {:held, ^id, conn}, 60_000

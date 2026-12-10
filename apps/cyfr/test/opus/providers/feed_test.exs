@@ -5,12 +5,11 @@ defmodule Opus.Providers.FeedTest do
   @moduledoc """
   The `feed` tool through the gate, and the two streams it declares.
 
-  A bind pins the installed version, copies the function's declared
-  result shape, authorizes the profile and refuses one whose grant does
-  not admit the `schedule` origin; the assistant's ceiling always asks
+  A bind pins the installed version and copies the function's declared
+  result shape, naming no profile; the assistant's ceiling always asks
   before it binds. A list answers bindings, shapes and actions, never
-  arguments or values. A press runs under the binding's own profile: a
-  `refresh` publishes its accepted result on the athanor's feeds topic
+  arguments or values. A press runs the binding's pinned version on its
+  manifest: a `refresh` publishes its accepted result on the athanor's feeds topic
   once the accept committed, a `run` publishes nothing, a press carries a
   picked value exactly when its action names a pick, and a binding id
   that is no longer live refuses, so a press naming a binding since
@@ -25,16 +24,12 @@ defmodule Opus.Providers.FeedTest do
   # standing) for the ownership cases, which restore it.
   use ExUnit.Case, async: false
 
-  import Ecto.Query, only: [from: 2]
-
   alias Arca.CronSchedule
   alias Opus.Feeds
   alias Opus.Providers.Feed
   alias Prima.Canvas.Shape
   alias Cyfr.Bus.FeedPublished
   alias Cyfr.Test.ScriptedWorker
-  alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   # The canvas wire's vectors, whose `stream_events` hold this stream's
   # payloads as a canvas reads them.
@@ -42,7 +37,6 @@ defmodule Opus.Providers.FeedTest do
 
   @reference "r:local.markets"
   @pinned "r:local.markets:1.0.0"
-  @profile_id "prof_feed_tool"
 
   @price %{
     "type" => "object",
@@ -84,9 +78,8 @@ defmodule Opus.Providers.FeedTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    digest = published!(ctx)
-    consented!(ctx, digest)
-    {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx), digest: digest}
+    published!(ctx, "1.0.0")
+    {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
 
   # ---------------------------------------------------------------------------
@@ -123,7 +116,7 @@ defmodule Opus.Providers.FeedTest do
       args = fn action -> Map.new(operations()[action].args, &{&1.name, &1}) end
 
       assert Enum.sort(Map.keys(args.("bind"))) ==
-               ~w(actions args function interval_minutes label name profile_id reference)
+               ~w(actions args function interval_minutes label name reference)
 
       assert args.("list") == %{}
       assert Map.keys(args.("remove")) == ["binding"]
@@ -139,7 +132,7 @@ defmodule Opus.Providers.FeedTest do
       assert args.("bind")["actions"].type == :json
       assert args.("bind")["interval_minutes"].type == :integer
 
-      for name <- ~w(name label reference profile_id function),
+      for name <- ~w(name label reference function),
           do: assert(args.("bind")[name].type == :string)
     end
 
@@ -303,8 +296,7 @@ defmodule Opus.Providers.FeedTest do
 
       assert {:ok, row} = CronSchedule.get_feed(actor, answer.binding)
 
-      assert {row.resolved_reference, row.profile_id, row.reference} ==
-               {@pinned, @profile_id, @reference}
+      assert {row.resolved_reference, row.reference} == {@pinned, @reference}
 
       {:ok, shape} = Prima.Canvas.Shape.validate(@price)
       assert {:ok, feeds} = Feeds.list(ctx)
@@ -346,15 +338,7 @@ defmodule Opus.Providers.FeedTest do
       assert {:ok, []} = CronSchedule.list_feeds(actor)
     end
 
-    test "refuses a profile of another reagent, a name a live feed holds and one past the cap",
-         %{ctx: ctx, actor: actor} do
-      other = ConsentFixtures.bindable_profile(ctx, "r:local.elsewhere")
-
-      assert %Prima.Refusal{class: :invalid_argument, message: other_profile} =
-               refused(call(ctx, bind_args("btc", %{"profile_id" => other})))
-
-      assert other_profile == "profile binding refused: the profile belongs to another reagent"
-
+    test "refuses a name a live feed holds and one past the cap", %{ctx: ctx, actor: actor} do
       assert {:ok, _} = call(ctx, bind_args("btc"))
 
       assert %Prima.Refusal{class: :conflict, message: "a live feed is named btc"} =
@@ -394,69 +378,6 @@ defmodule Opus.Providers.FeedTest do
       Cyfr.Test.Settings.break_store!()
 
       assert %Prima.Refusal{class: :unavailable} = refused(call(ctx, bind_args("btc")))
-    end
-
-    # A profile list or a head the store cannot answer, and a profile row
-    # or a head stored damaged: each in the binding's own class and
-    # sentence (`Sanctum.Consent.RegistrationBinding.refusal/1`), the class
-    # the gate records, and nothing bound.
-    @tag :capture_log
-    test "a profile list the store cannot answer refuses unavailable", %{ctx: ctx, actor: actor} do
-      Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
-
-      binding_refused!(
-        ctx,
-        :unavailable,
-        "the reagent's profiles cannot be read right now — try again"
-      )
-
-      Arca.Repo.query!("ALTER TABLE profiles_unavailable RENAME TO profiles")
-      assert {:ok, []} = CronSchedule.list_feeds(actor)
-    end
-
-    @tag :capture_log
-    test "a head the store cannot answer refuses unavailable", %{ctx: ctx, actor: actor} do
-      Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
-
-      binding_refused!(
-        ctx,
-        :unavailable,
-        "the profile's consent cannot be read right now — try again"
-      )
-
-      Arca.Repo.query!("ALTER TABLE consents_unavailable RENAME TO consents")
-      assert {:ok, []} = CronSchedule.list_feeds(actor)
-    end
-
-    test "a profile row stored damaged refuses corrupt", %{ctx: ctx, actor: actor} do
-      {1, _} =
-        Arca.Repo.update_all(
-          from(p in Arca.Schemas.Profile,
-            where: p.athanor_id == ^ctx.athanor_id and p.id == @profile_id
-          ),
-          set: [kind: "sideways"]
-        )
-
-      binding_refused!(
-        ctx,
-        :corrupt,
-        "the profile is damaged and cannot be used — revoke profile #{@profile_id} and grant it again"
-      )
-
-      assert {:ok, []} = CronSchedule.list_feeds(actor)
-    end
-
-    test "a head stored damaged refuses corrupt", %{ctx: ctx, actor: actor} do
-      :ok = ConsentFixtures.hand_edit_head!(ctx, @profile_id, scope: "sideways")
-
-      binding_refused!(
-        ctx,
-        :corrupt,
-        "the profile's consent is damaged and cannot be used — " <>
-          "revoke profile #{@profile_id} and grant it again"
-      )
-
-      assert {:ok, []} = CronSchedule.list_feeds(actor)
     end
 
     test "refuses a member that lost its slot, creating nothing", %{ctx: ctx, actor: actor} do
@@ -556,8 +477,8 @@ defmodule Opus.Providers.FeedTest do
 
       assert {:ok, %{feed_fire_seq: 1, feed_result_seq: 1}} = CronSchedule.get_feed(actor, id)
 
-      # The binding's call, its function and arguments, ran under its own
-      # profile and pinned version.
+      # The binding's call, its function and arguments, ran at its pinned
+      # version.
       assert [%{input: input}] = ScriptedWorker.calls()
       assert input == %{"function" => "api#quote", "args" => %{"symbol" => "SECRET-btc"}}
     end
@@ -952,10 +873,11 @@ defmodule Opus.Providers.FeedTest do
     end
 
     test "the runs' reads a stored failure in the class it failed in, as the live one did, with its times",
-         %{ctx: ctx, actor: actor, digest: digest} do
+         %{ctx: ctx, actor: actor} do
       # A run whose output passes its limit fails `rate_limited`, a class
-      # of the run's own refusal rather than a reagent's sentence.
-      consented!(ctx, digest, %{"max_response_size" => 64})
+      # of the run's own refusal rather than a reagent's sentence. The bind
+      # pins the newest version, whose manifest sets that limit.
+      published!(ctx, "1.0.1", %{"max_response_size" => 64})
       script!([{:output, %{"status" => 200, "data" => String.duplicate("x", 256)}}])
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
       {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
@@ -1098,27 +1020,6 @@ defmodule Opus.Providers.FeedTest do
   defp press(ctx, binding, action),
     do: call(ctx, %{"action" => "press", "binding" => binding, "action_name" => action})
 
-  # A bind through the gate refused in `class` with the binding's
-  # `sentence`, and the gate's one record of it failed in that class.
-  defp binding_refused!(ctx, class, sentence) do
-    assert bind_decisions(ctx) == []
-
-    assert %Prima.Refusal{class: ^class, message: message} =
-             refused(call(ctx, bind_args("btc")))
-
-    assert message == "profile binding refused: " <> sentence
-    assert bind_decisions(ctx) == [{"admitted", "failed", Atom.to_string(class)}]
-  end
-
-  defp bind_decisions(ctx) do
-    Arca.Repo.all(
-      from(d in Arca.Schemas.DecisionLog,
-        where: d.athanor_id == ^ctx.athanor_id and d.tool == "feed" and d.action == "bind",
-        select: {d.admission, d.completion, d.completion_class}
-      )
-    )
-  end
-
   # A refused answer as every surface renders it: its class and sentence
   # (`Sanctum.Refusals.classify/1`).
   defp refused({:error, reason}), do: Sanctum.Refusals.classify(reason)
@@ -1144,7 +1045,6 @@ defmodule Opus.Providers.FeedTest do
         "name" => name,
         "label" => "Feed #{name}",
         "reference" => @reference,
-        "profile_id" => @profile_id,
         "function" => "api#quote",
         "args" => %{"symbol" => "SECRET-#{name}"},
         "interval_minutes" => 5,
@@ -1171,54 +1071,18 @@ defmodule Opus.Providers.FeedTest do
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @reference, script: items})
 
-  # The reagent, its `api#quote` function's result shape declared.
-  defp published!(ctx) do
-    {:ok, entry} =
+  # The reagent at `version`, its `api#quote` function's result shape
+  # declared and its manifest's limits `limits`.
+  defp published!(ctx, version, limits \\ %{}) do
+    manifest = %{"results" => %{"api#quote" => @price}, "caps" => %{"limits" => limits}}
+
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
-        %{
-          name: "markets",
-          version: "1.0.0",
-          manifest: Jason.encode!(%{"results" => %{"api#quote" => @price}})
-        },
+        %{name: "markets", version: version, manifest: Jason.encode!(manifest)},
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-
-    entry.release_digest
-  end
-
-  defp consented!(ctx, release_digest, limits \\ %{}) do
-    profile = %{
-      id: @profile_id,
-      kind: :owner,
-      source_ref: @reference,
-      label: "default",
-      status: :active
-    }
-
-    :ok =
-      ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-#{@profile_id}",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-#{@profile_id}",
-        commit_digest: "sha256:commit-#{@profile_id}",
-        resolved_policy:
-          Jason.encode!(%{
-            "canonical" => "jcs-1",
-            "nodes" => %{
-              @reference => %{
-                "limits" => AuthorityFixtures.limits_map(limits),
-                "edges" => %{"@ingress" => %{}}
-              }
-            }
-          }),
-        activation: %{@reference => release_digest},
-        vault_refs: []
-      })
   end
 
   # A claimant runs, as a deployment's does, and this member holds its

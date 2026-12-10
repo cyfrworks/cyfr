@@ -161,7 +161,7 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
     reason}`.
     """
     def run_probe(ctx, call, opts \\ []) do
-      case Opus.run_root(ctx, :default, @probe_ref, call, opts) do
+      case Opus.run_root(ctx, @probe_ref, call, opts) do
         {:ok, result} -> {:ok, result.output, result}
         other -> other
       end

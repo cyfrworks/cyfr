@@ -142,7 +142,7 @@ defmodule Cyfr.TwoWorkersTest do
       execution_id = Prima.UUID7.execution_id()
 
       assert {:ok, _result} =
-               Opus.run_root(ctx, :default, @stub, chat(), execution_id: execution_id)
+               Opus.run_root(ctx, @stub, chat(), execution_id: execution_id)
 
       assert %{state: "completed", boot_id: ^new_boot} =
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), execution_id)
@@ -156,7 +156,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       on_runtime =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, @stub, chat(), execution_id: runtime_id)
+          Opus.run_root(ctx, @stub, chat(), execution_id: runtime_id)
         end)
 
       on_scripted = Task.async(fn -> scripted_run!(ctx) end)
@@ -258,7 +258,7 @@ defmodule Cyfr.TwoWorkersTest do
       :ok = Opus.subscribe_events(id, ctx)
 
       assert {:ok, result} =
-               Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+               Opus.run_root(ctx, @stub, chat(), execution_id: id)
 
       assert %{"ok" => %{"content" => [%{"text" => @stub_text}]}} = result.output
       refute_unmasked(result, secrets)
@@ -391,7 +391,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       run =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+          Opus.run_root(ctx, @stub, chat(), execution_id: id)
         end)
 
       # Held at its first delta: the key is unsealed and the token dispensed
@@ -441,7 +441,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       root =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, Probe.probe_ref(), fan_out, execution_id: root_id)
+          Opus.run_root(ctx, Probe.probe_ref(), fan_out, execution_id: root_id)
         end)
 
       held =
@@ -485,7 +485,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       root =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, Probe.probe_ref(), Probe.echo(), execution_id: root_id)
+          Opus.run_root(ctx, Probe.probe_ref(), Probe.echo(), execution_id: root_id)
         end)
 
       # Its guest ran; its close is held on the wire.

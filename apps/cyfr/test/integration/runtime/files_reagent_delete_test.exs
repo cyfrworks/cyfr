@@ -74,7 +74,7 @@ defmodule Cyfr.FilesReagentDeleteTest do
     call = %{"function" => function, "args" => args}
 
     assert {:ok, %{status: :completed, output: output}} =
-             Opus.run_root(ctx, :default, @files, call, execution_id: Prima.UUID7.execution_id())
+             Opus.run_root(ctx, @files, call, execution_id: Prima.UUID7.execution_id())
 
     output
   end

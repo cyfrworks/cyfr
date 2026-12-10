@@ -165,10 +165,35 @@ defmodule Opus.AttemptSlotWaitTest do
   # A queued task
   # ---------------------------------------------------------------------------
 
+  # A root at the fixture's caller whose manifest declares an edge to the
+  # reagent its children run: an invoke no edge declares is refused.
+  defp slot_authority do
+    caller = AuthorityFixtures.caller_ref()
+
+    nodes = %{
+      caller => %{
+        "limits" => AuthorityFixtures.limits_map(),
+        "edges" => %{"@ingress" => %{}, "r:local.slot-wait" => %{}}
+      },
+      "r:local.slot-wait" => %{"limits" => AuthorityFixtures.limits_map(), "edges" => %{}}
+    }
+
+    {:ok, blob} = Prima.Authority.Blob.parse(%{"canonical" => "jcs-1", "nodes" => nodes})
+
+    {:ok, authority} =
+      Prima.Authority.root(
+        %{source_ref: caller, activation: %{caller => "sha256:slot-wait"}},
+        blob,
+        ceiling: AuthorityFixtures.ceiling()
+      )
+
+    authority
+  end
+
   describe "a task queued for its execution slot" do
     setup %{ctx: ctx} do
       serve!([:hang, :hang])
-      authority = AuthorityFixtures.root!()
+      authority = slot_authority()
       root = root!(ctx, authority, cap: 2)
       before = Slots.status(@slots).child_active
 
@@ -592,7 +617,7 @@ defmodule Opus.AttemptSlotWaitTest do
   defp attached?(id), do: Enum.any?(ScriptedWorker.calls(), &(&1.execution_id == id))
 
   defp background(ctx, id) do
-    Opus.run_root(ctx, :default, @ref, input(),
+    Opus.run_root(ctx, @ref, input(),
       execution_id: id,
       class: :background
     )

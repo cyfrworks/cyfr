@@ -96,7 +96,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     :ok = Opus.subscribe_events(id, ctx)
 
     assert {:ok, result} =
-             Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+             Opus.run_root(ctx, @stub, chat(), execution_id: id)
 
     assert %{"ok" => %{"content" => [%{"text" => text}]}} = result.output
     assert text == "The #{@redacted} #{@redacted}."
@@ -130,9 +130,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     unknown = "model:chat/chat@1.0.0#summarize"
 
     assert {:error, message} =
-             Opus.run_root(ctx, :default, @stub, %{"function" => unknown, "args" => %{}},
-               execution_id: id
-             )
+             Opus.run_root(ctx, @stub, %{"function" => unknown, "args" => %{}}, execution_id: id)
 
     assert message == "function: #{@redacted} #{@redacted} by that name"
 
@@ -158,7 +156,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
     # Stopped at its budget, what the run did is not known.
     assert {:error, {:uncertain, message}} =
-             Opus.run_root(ctx, :default, @brief, chat(), execution_id: id)
+             Opus.run_root(ctx, @brief, chat(), execution_id: id)
 
     assert message =~ ~r/^#{Regex.escape(@redacted)} #{Regex.escape(@redacted)} \d+ms$/
 
@@ -180,7 +178,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     steps = Probe.steps([%{"call" => Probe.run(chat(), reference: "#{@stub}:#{@version}")}])
 
     assert {:ok, %{output: [%{"ok" => handed}]}} =
-             Opus.run_root(ctx, :default, Probe.probe_ref(), steps, execution_id: parent_id)
+             Opus.run_root(ctx, Probe.probe_ref(), steps, execution_id: parent_id)
 
     assert %{"ok" => %{"content" => [%{"text" => text}]}} = Jason.decode!(handed)
     assert text == "The #{@redacted} #{@redacted}."
@@ -207,7 +205,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
     run =
       Task.async(fn ->
-        Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+        Opus.run_root(ctx, @stub, chat(), execution_id: id)
       end)
 
     # Held at its first delta: its guest wrote both credentials, and

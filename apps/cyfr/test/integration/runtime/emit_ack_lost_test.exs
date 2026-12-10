@@ -69,7 +69,7 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     id = Prima.UUID7.execution_id()
     :ok = Opus.subscribe_events(id, ctx)
 
-    assert {:ok, result} = Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+    assert {:ok, result} = Opus.run_root(ctx, @stub, chat(), execution_id: id)
     assert %{"ok" => %{"content" => [%{"text" => @stub_text}]}} = result.output
 
     settled!()

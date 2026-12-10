@@ -57,8 +57,6 @@ defmodule Opus.Schedules.StreamsTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.test", profile_id: "prof-cron")
-
     # An announcement is made by the write's own call, in its process,
     # before the call returns: the scheduler runs in no case here.
     actor = Context.actor(ctx)
@@ -181,7 +179,7 @@ defmodule Opus.Schedules.StreamsTest do
       refute_received %Schedules{}
     end
 
-    test "no payload carries the row's input, metadata, profile, pinned reference or maker",
+    test "no payload carries the row's input, metadata, pinned reference or maker",
          %{ctx: ctx} do
       {:ok, %{schedule_id: id}} =
         call(
@@ -198,7 +196,6 @@ defmodule Opus.Schedules.StreamsTest do
         text = inspect(heard)
         refute text =~ @private_input
         refute text =~ @private_note
-        refute text =~ "prof-cron"
         refute text =~ ctx.user_id
       end
     end
@@ -532,7 +529,6 @@ defmodule Opus.Schedules.StreamsTest do
   defp create_args(name) do
     %{
       "action" => "create",
-      "profile_id" => "prof-cron",
       "name" => name,
       "cron_expression" => "0 * * * *",
       "reference" => "r:local.test:1.0.0",
@@ -583,7 +579,6 @@ defmodule Opus.Schedules.StreamsTest do
         resolved_reference: reference,
         input: Jason.encode!(%{"secret" => @private_input}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
-        profile_id: "prof-cron",
         cap: 0
       })
 
@@ -624,7 +619,6 @@ defmodule Opus.Schedules.StreamsTest do
     Arca.CronSchedule.create_feed(Context.actor(ctx), %{
       binding: binding,
       resolved_reference: "r:local.markets:1.0.0",
-      profile_id: "prof-cron",
       cap: 1_000
     })
   end

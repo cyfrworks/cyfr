@@ -150,7 +150,7 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
 
     spawn(fn ->
       answer =
-        Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: id)
+        Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: id)
 
       send(test_pid, {:root, self(), answer})
     end)
