@@ -130,7 +130,7 @@ func ReadRequestBody(body []byte) (uint64, error) {
 // Counter is one counter of a report: its rev, its UTC day, its kind,
 // its athanor and subject where it has them, and its numbers.
 type Counter struct {
-	Rev, Bytes, MibMs, MeasuredMs, PeakBytes, Cap, Machine, Either uint64
+	Rev, Bytes, MibMs, MeasuredMs, CPUMs, PeakBytes, Cap, Machine, Either uint64
 	// Day is the counter's UTC day, YYYY-MM-DD.
 	Day string
 	// Kind is one of kinds.
@@ -163,7 +163,7 @@ var (
 	// to locus_pool.json's counter_kinds: a place's, and an athanor's
 	// computer, its person's VM.
 	kinds   = map[string]bool{"warm": true, "run": true, "build": true, "program": true, "terminal": true, "computer": true}
-	numbers = []string{"rev", "bytes", "mib_ms", "measured_ms", "peak_bytes", "cap", "machine", "either"}
+	numbers = []string{"rev", "bytes", "mib_ms", "measured_ms", "cpu_ms", "peak_bytes", "cap", "machine", "either"}
 	members = []string{"boot", "budget", "work", "floor", "used", "wall", "counters"}
 	// walls are a report's wall values (Prima.LocusPool.t:wall/0): the
 	// keeper gives each person a VM of their own, or spaces for want of
@@ -196,7 +196,7 @@ func valid(r Report) error {
 	}
 	for i, c := range r.Counters {
 		if c.Rev < 1 || (i > 0 && c.Rev <= r.Counters[i-1].Rev) ||
-			!safe(c.Rev, c.Bytes, c.MibMs, c.MeasuredMs, c.PeakBytes, c.Cap, c.Machine, c.Either) ||
+			!safe(c.Rev, c.Bytes, c.MibMs, c.MeasuredMs, c.CPUMs, c.PeakBytes, c.Cap, c.Machine, c.Either) ||
 			!isDay(c.Day) || !kinds[c.Kind] || (c.Kind == "computer" && c.Subject != "") ||
 			(c.Athanor != "" && !AthanorID(c.Athanor)) || (c.Subject != "" && !subject.MatchString(c.Subject)) {
 			return ErrMalformed
@@ -280,7 +280,7 @@ func readCounter(v any) (Counter, error) {
 		read[n] = value
 	}
 	c := Counter{Rev: read["rev"], Bytes: read["bytes"], MibMs: read["mib_ms"], MeasuredMs: read["measured_ms"],
-		PeakBytes: read["peak_bytes"], Cap: read["cap"], Machine: read["machine"], Either: read["either"]}
+		CPUMs: read["cpu_ms"], PeakBytes: read["peak_bytes"], Cap: read["cap"], Machine: read["machine"], Either: read["either"]}
 	var okDay, okKind bool
 	c.Day, okDay = o["day"].(string)
 	c.Kind, okKind = o["kind"].(string)
@@ -323,7 +323,7 @@ func Answer(r Report) ([]byte, error) {
 	counters := make([]any, len(r.Counters))
 	for i, c := range r.Counters {
 		m := map[string]any{
-			"rev": c.Rev, "bytes": c.Bytes, "mib_ms": c.MibMs, "measured_ms": c.MeasuredMs,
+			"rev": c.Rev, "bytes": c.Bytes, "mib_ms": c.MibMs, "measured_ms": c.MeasuredMs, "cpu_ms": c.CPUMs,
 			"peak_bytes": c.PeakBytes, "cap": c.Cap, "machine": c.Machine, "either": c.Either,
 			"day": c.Day, "kind": c.Kind,
 		}

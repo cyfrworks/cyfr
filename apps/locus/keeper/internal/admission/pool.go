@@ -120,6 +120,14 @@ const (
 	MachinePerGiBBytes uint64 = 20 << 20
 )
 
+// GuestCeilingBytes is the most memory a person's VM's guest is given
+// (Prima.LocusPool's guest_bytes/1, which holds its reason).
+const GuestCeilingBytes uint64 = 8 << 30
+
+// GuestBytes is a person's VM's guest memory on a pool of rest bytes: all
+// of it, at most GuestCeilingBytes.
+func GuestBytes(rest uint64) uint64 { return min(rest, GuestCeilingBytes) }
+
 // MachineBytes is a person's VM's own allowance for a guest of guest bytes
 // (Prima.LocusPool's machine_bytes/1, which holds the measurements):
 // MachineBaseBytes, and MachinePerGiBBytes a GiB of the guest, by the

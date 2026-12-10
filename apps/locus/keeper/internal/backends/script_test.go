@@ -280,7 +280,23 @@ func (k *scriptKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	sp := &scriptSpawn{k: k, place: req.Place, wake: make(chan struct{}, 1)}
 	code := "spawned"
 	if raw != nil {
-		code, _ = text(raw)
+		var isText bool
+		if code, isText = text(raw); !isText {
+			// A start its person's VM had no room for: refused once made,
+			// {"no_memory": held}, and released.
+			var refusal map[string]protocol.Held
+			if err := json.Unmarshal(raw, &refusal); err != nil || len(refusal) != 1 {
+				k.t.Errorf("a spawn's script: %s", raw)
+			}
+			for refused, held := range refusal {
+				sp.spawnID = fmt.Sprintf("sp_%d", k.asked)
+				sp.events = append(sp.events, keeperclient.Event{Kind: keeperclient.EventRefused, Code: refused, SpawnID: sp.spawnID, Held: &held},
+					keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID})
+			}
+			sp.final = true
+			delete(k.placesHeld, req.Place)
+			return sp, nil
+		}
 	}
 	switch {
 	case code == "spawned" && k.poolSize < 0:

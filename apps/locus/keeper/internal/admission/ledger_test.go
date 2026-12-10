@@ -37,7 +37,7 @@ func spawned(t *testing.T, l *Ledger, e *Entry, s float64, bytes uint64) {
 	t.Helper()
 	admitted(t, l.Place(e, at(s)), e)
 	l.Spawned(e, at(s))
-	l.Read(e, bytes, false, at(s))
+	l.Read(e, bytes, false, 0, at(s))
 }
 
 func free(l *Ledger, s float64) uint64 { return l.free(l.inFloor(), at(s)) }
@@ -82,7 +82,7 @@ func TestLesserAndUnknownReadingsFreeNothing(t *testing.T) {
 	spawned(t, l, b, 0, 10*mib)
 	// Past its window, a's lesser reading of 10 MiB is still charged its
 	// allowance.
-	l.Read(a, 10*mib, true, at(12))
+	l.Read(a, 10*mib, true, 0, at(12))
 	if got := l.charge(a, at(12)); got != Allowance(Session) {
 		t.Fatalf("a lesser reading of 10 MiB is charged %d", got)
 	}
@@ -91,7 +91,7 @@ func TestLesserAndUnknownReadingsFreeNothing(t *testing.T) {
 	if got := l.charge(b, at(12)); got != Allowance(Session) {
 		t.Fatalf("b unread since its start is charged %d", got)
 	}
-	l.Read(b, 100*mib, false, at(13))
+	l.Read(b, 100*mib, false, 0, at(13))
 	if got := l.charge(b, at(13)); got != 100*mib {
 		t.Fatalf("b read again at 100 MiB is charged %d", got)
 	}
@@ -118,7 +118,7 @@ func TestARunnerIsChargedItsAllowanceThenItsReading(t *testing.T) {
 		s    float64
 		want uint64
 	}{{1, Allowance(Runner)}, {9.9, Allowance(Runner)}, {10, reading}} {
-		l.Read(r, reading, false, at(c.s))
+		l.Read(r, reading, false, 0, at(c.s))
 		if got := l.charge(r, at(c.s)); got != c.want {
 			t.Errorf("at %vs: charged %d, want %d", c.s, got, c.want)
 		}
@@ -181,7 +181,7 @@ func TestTheFloorIsKeptThroughAnAssign(t *testing.T) {
 	floor := runner("runtime")
 	spawned(t, l, floor, 0, 120*mib)
 	l.Assign(floor, "run", "ath_a", "", at(20))
-	l.Read(floor, 140*mib, false, at(20))
+	l.Read(floor, 140*mib, false, 0, at(20))
 	if got := free(l, 20); got != 1024*mib-FloorBytes-140*mib {
 		t.Fatalf("with the floor's runner given work %d is free", got)
 	}
@@ -222,7 +222,7 @@ func TestIdleGivesWayBeforeARefusal(t *testing.T) {
 	l.Assign(old, "warm", "ath_b", "", at(20))
 	l.Assign(busy, "run", "ath_c", "", at(25))
 	for _, e := range []*Entry{fresh, old, young, busy} {
-		l.Read(e, 130*mib, false, at(30))
+		l.Read(e, 130*mib, false, 0, at(30))
 	}
 	// 1,136 for work beside F: four runners of 130 hold 520, 616 free; a
 	// build needs 800, 184 short: two runners of 130.
@@ -251,7 +251,7 @@ func TestEveryRunnerThatCoversAShortfallIsAskedAtOnce(t *testing.T) {
 		e := runner("runtime")
 		spawned(t, l, e, 0, 134*mib)
 		l.Assign(e, "warm", "ath_a", "", at(float64(20+i)))
-		l.Read(e, 134*mib, false, at(30))
+		l.Read(e, 134*mib, false, 0, at(30))
 		kept = append(kept, e)
 	}
 	// 1,036 for work beside F, 670 held, 366 free; a build needs 800, 434
@@ -353,9 +353,9 @@ func TestAnEndingKeepsItsChargeUntilFree(t *testing.T) {
 	l := New(1000*mib, false)
 	a := session("ath_a", "p1")
 	spawned(t, l, a, 0, 500*mib)
-	l.Read(a, 500*mib, false, at(15))
+	l.Read(a, 500*mib, false, 0, at(15))
 	l.Ending(a, at(15))
-	l.Read(a, 10*mib, false, at(16))
+	l.Read(a, 10*mib, false, 0, at(16))
 	if got := free(l, 16); got != 500*mib {
 		t.Fatalf("an ending frees %d before it is free", got)
 	}
@@ -375,12 +375,12 @@ func TestASecondShortOfAProgramsAllowanceGivesWay(t *testing.T) {
 	l.Assign(kept, "warm", "ath_a", "", at(1))
 	a := session("ath_b", "p1")
 	spawned(t, l, a, 0, 400*mib)
-	l.Read(kept, 100*mib, false, at(20))
-	l.Read(a, 300*mib, false, at(20))
+	l.Read(kept, 100*mib, false, 0, at(20))
+	l.Read(a, 300*mib, false, 0, at(20))
 	if ev := l.Tick(at(20)); len(ev.GiveWay) != 0 {
 		t.Fatalf("asked with 436 MiB free: %v", ev.GiveWay)
 	}
-	l.Read(a, 500*mib, false, at(21))
+	l.Read(a, 500*mib, false, 0, at(21))
 	if ev := l.Tick(at(21)); !slices.Equal(ev.GiveWay, []*Entry{kept}) {
 		t.Fatalf("with 236 MiB free asked %v", ev.GiveWay)
 	}
@@ -409,7 +409,7 @@ func TestARefillDoesNotWaitBehindAStart(t *testing.T) {
 	spawned(t, l, floor, 0, 120*mib)
 	s := session("ath_a", "p1")
 	spawned(t, l, s, 0, 700*mib)
-	l.Read(s, 700*mib, false, at(20))
+	l.Read(s, 700*mib, false, 0, at(20))
 	// 1,136 beside F, 700 held: a build's 800 waits.
 	b := build("ath_b")
 	if ev := l.Place(b, at(20)); len(ev.Admitted) != 0 {
@@ -429,7 +429,7 @@ func TestARefillIsNeverRefused(t *testing.T) {
 	spawned(t, l, floor, 0, 120*mib)
 	s := session("ath_a", "p1")
 	spawned(t, l, s, 0, 700*mib)
-	l.Read(s, 700*mib, false, at(20))
+	l.Read(s, 700*mib, false, 0, at(20))
 	b1, b2 := build("ath_b"), build("ath_b")
 	l.Place(b1, at(20))
 	l.Place(b2, at(20.5))
@@ -439,8 +439,8 @@ func TestARefillIsNeverRefused(t *testing.T) {
 		t.Fatalf("the refill is not admitted at once: %+v", ev)
 	}
 	for sec := 22.0; sec <= 40; sec++ {
-		l.Read(floor, 120*mib, false, at(sec))
-		l.Read(s, 700*mib, false, at(sec))
+		l.Read(floor, 120*mib, false, 0, at(sec))
+		l.Read(s, 700*mib, false, 0, at(sec))
 		for _, r := range l.Tick(at(sec)).Refused {
 			if r.Entry == refill {
 				t.Fatalf("the floor's refill was refused at %vs: %+v", sec, r.Held)
@@ -537,14 +537,14 @@ func TestAnAskLastsOneTick(t *testing.T) {
 	l.Assign(kept, "warm", "ath_a", "", at(1))
 	s := session("ath_b", "p1")
 	spawned(t, l, s, 0, 300*mib)
-	l.Read(kept, 300*mib, false, at(20))
-	l.Read(s, 300*mib, false, at(20))
+	l.Read(kept, 300*mib, false, 0, at(20))
+	l.Read(s, 300*mib, false, 0, at(20))
 	next := session("ath_c", "p2")
 	if ev := l.Place(next, at(20)); !slices.Equal(ev.GiveWay, []*Entry{kept}) {
 		t.Fatalf("asked %v", ev.GiveWay)
 	}
 	// The pool turned it down: no drop. The next second asks it again.
-	l.Read(kept, 300*mib, false, at(21))
+	l.Read(kept, 300*mib, false, 0, at(21))
 	if ev := l.Tick(at(21)); !slices.Equal(ev.GiveWay, []*Entry{kept}) {
 		t.Fatalf("asked again %v", ev.GiveWay)
 	}
@@ -564,8 +564,8 @@ func TestAStartOverItsCeilingAsksNoOneToGiveWay(t *testing.T) {
 	k := runner("runtime")
 	spawned(t, l, k, 0, 300*mib)
 	l.Assign(k, "warm", "ath_k", "", at(1))
-	l.Read(a, 384*mib, false, at(20))
-	l.Read(k, 300*mib, false, at(20))
+	l.Read(a, 384*mib, false, 0, at(20))
+	l.Read(k, 300*mib, false, 0, at(20))
 	// 936 beside F, 384 and 300: 252 free, short of 384, and ath_a's
 	// ceiling of 400 holds its second session too.
 	a2 := session("ath_a", "p2")

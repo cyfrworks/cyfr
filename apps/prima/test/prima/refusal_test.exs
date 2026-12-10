@@ -467,13 +467,13 @@ defmodule Prima.RefusalTest do
         ],
         others_bytes: 1_073_741_824
       }, %{"mcp_mine" => "claude-code"}}, :rate_limited,
-     "Aqua could not start: this CYFR has not enough memory free. Of yours, claude-code " <>
+     "Aqua could not start: not enough memory is free for it. Of yours, claude-code " <>
        "uses 800.0 MB and a program uses 300.0 MB. Others use 1.0 GB. Stop one on the " <>
        "Programs page, or wait."},
     {{:memory, "Aqua", :cap}, :unavailable,
      "Aqua stopped: it needed more memory than one piece of work may use on this machine."},
     {{:memory, "Aqua", :machine}, :unavailable,
-     "Aqua stopped: CYFR ran out of memory for what it runs."},
+     "Aqua stopped: the memory it shares with other work ran out."},
     {{:memory, "Aqua", :either}, :unavailable,
      "Aqua stopped: it ran out of memory, and CYFR could not tell whether its own cap or a " <>
        "limit above it did it."},

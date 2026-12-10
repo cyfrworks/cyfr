@@ -166,7 +166,7 @@ func poolReport(r protocol.Report) locuspool.Report {
 	out := locuspool.Report{Boot: r.Boot, Budget: r.Budget, Work: r.Work, Floor: r.Floor, Used: r.Used, Wall: r.Wall, Next: r.Next}
 	for _, c := range r.Counters {
 		out.Counters = append(out.Counters, locuspool.Counter{
-			Rev: c.Rev, Bytes: c.Bytes, MibMs: c.MiBMs, MeasuredMs: c.MeasuredMs, PeakBytes: c.PeakBytes,
+			Rev: c.Rev, Bytes: c.Bytes, MibMs: c.MiBMs, MeasuredMs: c.MeasuredMs, CPUMs: c.CPUMs, PeakBytes: c.PeakBytes,
 			Cap: c.Cap, Machine: c.Machine, Either: c.Either, Day: c.Day, Kind: c.Kind, Athanor: c.Athanor, Subject: c.Subject,
 		})
 	}

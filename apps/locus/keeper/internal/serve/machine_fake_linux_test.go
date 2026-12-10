@@ -51,6 +51,9 @@ type fakeVM struct {
 	how    vm.Ended
 	cause  cgroup.Cause
 	used   uint64
+	// cpu is its VMM's processor time, in microseconds, as its group's
+	// reading says.
+	cpu uint64
 	// controls are its control connections' guest ends, each one's
 	// reader running.
 	controls []net.Conn
@@ -180,7 +183,7 @@ func (f *fakeVM) Group() *cgroup.Group {
 func (f *fakeVM) Used() (cgroup.Use, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return cgroup.Use{Bytes: f.used}, nil
+	return cgroup.Use{Bytes: f.used, CPUUsec: f.cpu}, nil
 }
 func (f *fakeVM) PID() int { return f.pid }
 

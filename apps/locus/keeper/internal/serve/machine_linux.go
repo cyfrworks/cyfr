@@ -33,6 +33,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/proc"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
+	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
 // A person's machine (plan V2). Where the keeper gives the VM wall (wall),
@@ -440,12 +441,13 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	return ""
 }
 
-// machineMiB is a person's VM's memory: rest, all a person's work may use;
-// the host's group over every VMM holds them to it together, and each
-// gives back by free-page reporting what it frees, its page cache among it,
-// which its first process drops each second (cmd/cyfr-guest).
+// machineMiB is a person's VM's memory: rest, all a person's work may use,
+// at most admission.GuestCeilingBytes; the host's group over every VMM
+// holds them to rest together, and each gives back by free-page reporting
+// what it frees, its page cache among it, which its first process drops
+// each second (cmd/cyfr-guest).
 func (s *server) machineMiB() int {
-	return int(max(s.rest>>20, 128))
+	return int(max(admission.GuestBytes(s.rest)>>20, 128))
 }
 
 // machineGuest is a person's VM's memory in bytes (machineMiB), which its
@@ -964,6 +966,10 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 	}
 	if answer.Type != "placed" {
 		s.log.Warn("spawn %s refused: its VM's keeper refused its place: %s", sp.id, logx.Untrusted(answer.Code))
+		if answer.Held != nil && guestRoom(*answer.Held) {
+			sp.roomHeld = answer.Held
+			return protocol.CodeNoMemory
+		}
 		return protocol.CodeUnavailable
 	}
 	s.mu.Lock()
@@ -1231,6 +1237,27 @@ func (s *server) releaseMachine(m *machine) {
 func (s *server) letGo(m *machine) {
 	s.ledger.LetGo(m.entry, now())
 	s.unplaced(m)
+}
+
+// guestRoom is whether a guest's refusal of a place for room, h, is what
+// a person's own VM can hold: nothing of anyone else's, something of the
+// person's holding some memory, and a need that stopping some of it makes
+// room for. Only then is it passed on as the room refusal, its figures
+// shown to that person alone (their session's open); any other is the
+// guest's unavailability, so no guest's word reads as the pool's or as
+// anyone else's work.
+func guestRoom(h protocol.Held) bool {
+	// Each count is within a reading's bound (protocol.Held.Valid), so
+	// the free and the person's holdings, of fewer than 2^10 of them,
+	// sum within a uint64.
+	if h.Others != 0 || len(h.Mine) >= 1<<10 {
+		return false
+	}
+	var mine uint64
+	for _, m := range h.Mine {
+		mine += m.Bytes
+	}
+	return mine > 0 && h.Need <= h.Free+mine
 }
 
 // guestCode is the code a refusal of the guest's keeper refuses its
@@ -1562,14 +1589,17 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 		return
 	}
 	// The guest's word is held to its own memory: no number it sends
-	// enters the ledger, a counter or a report beyond what it holds.
+	// enters the ledger, a counter or a report beyond what it holds. Its
+	// processor time is held to what a reading's number can be here, and
+	// to its VMM's by the ledger (Ledger.Read).
 	bytes := min(answer.Bytes, s.machineGuest())
+	cpu := min(answer.CPUUs, wirejson.MaxSafeInteger)
 	at := clock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
-		p.reading, p.readAt = protocol.Reading{Bytes: bytes, Lesser: answer.Lesser}, at
-		s.ledger.Read(p.entry, bytes, answer.Lesser, at)
+		p.reading, p.readAt = protocol.Reading{Bytes: bytes, Lesser: answer.Lesser, CPUUs: cpu}, at
+		s.ledger.Read(p.entry, bytes, answer.Lesser, cpu, at)
 	}
 }
 
@@ -1610,8 +1640,12 @@ type guestAnswer struct {
 	State   string          `json:"state"`
 	Bytes   uint64          `json:"bytes"`
 	Lesser  bool            `json:"lesser"`
-	// Code is a refusal's word, read from Raw.
-	Code string `json:"-"`
+	CPUUs   uint64          `json:"cpu_us"`
+	// Code is a refusal's word, read from Raw; Held a refusal for room's
+	// account, read as every reader of the keeper's replies reads one
+	// (protocol.ParseReply), nil for any line that reader refuses.
+	Code string         `json:"-"`
+	Held *protocol.Held `json:"-"`
 }
 
 // parseAnswer reads a guest's line.
@@ -1624,6 +1658,11 @@ func parseAnswer(line []byte) (guestAnswer, error) {
 	}
 	if a.Type == "error" {
 		_ = json.Unmarshal(a.Raw, &a.Code)
+		if r, err := protocol.ParseReply(line); err == nil && a.Code == protocol.CodeNoMemory {
+			if e, ok := r.(protocol.ErrorReply); ok {
+				a.Held = e.Held
+			}
+		}
 	}
 	return a, nil
 }

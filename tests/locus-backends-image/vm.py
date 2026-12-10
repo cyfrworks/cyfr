@@ -406,8 +406,8 @@ MIB = 1 << 20
 
 def first_start(work):
     """What a person's first session holds while it starts in a pool of the work `work`: a session's allowance and
-    the VM's own, which follows its guest's size, the pool's work."""
-    return SESSION_ALLOWANCE + imagesuite.machine_bytes(work)
+    the VM's own, which follows its guest's size, the pool's work at most the guest's ceiling."""
+    return SESSION_ALLOWANCE + imagesuite.machine_bytes(imagesuite.guest_bytes(work))
 
 
 # The pool's work of a stack that gives the wall: two first starts at once fit it.

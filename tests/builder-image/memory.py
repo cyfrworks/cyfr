@@ -550,13 +550,16 @@ def scenario():
 
 
 def reading(entry, athanor):
-    """Whether a measure's entry was answered with a reading above zero of a `build` of `athanor`, and nothing else."""
+    """Whether a measure's entry was answered with a reading above zero of a `build` of `athanor`, and nothing else:
+    its bytes, whether they are the lesser sum, its group's processor time since its spawn (`cpu_us`, microseconds,
+    a whole number of at least 0) and the reading's age."""
     reply = entry.get("reply")
     if not isinstance(reply, dict):
         return False
     owner = {"v": V, "type": "measured", "id": entry["id"], "kind": "build", "athanor": athanor}
-    return ({key: value for key, value in reply.items() if key not in ("bytes", "lesser", "age_ms")} == owner
+    return ({key: value for key, value in reply.items() if key not in ("bytes", "lesser", "cpu_us", "age_ms")} == owner
             and type(reply.get("bytes")) is int and reply["bytes"] > 0 and type(reply.get("lesser")) is bool
+            and type(reply.get("cpu_us")) is int and reply["cpu_us"] >= 0
             and type(reply.get("age_ms")) is int and reply["age_ms"] >= 0)
 
 
@@ -1061,9 +1064,9 @@ def test_pool_report(stack):
     expect(1 <= len(mine) <= 2
            and all(c["kind"] == "build" and "subject" not in c and c["bytes"] == 0 and c["measured_ms"] > 0
                    and c["mib_ms"] > 0 for c in mine)
-           and max(c["peak_bytes"] for c in mine) >= 64 * MIB,
-           "the build is counted once a day under its athanor, with no subject, its 64 MiB at its peak and its time "
-           "measured, its bytes 0 once it ended", mine)
+           and max(c["peak_bytes"] for c in mine) >= 64 * MIB and sum(c["cpu_ms"] for c in mine) > 0,
+           "the build is counted once a day under its athanor, with no subject, its 64 MiB at its peak, its time "
+           "measured and its processor time counted, its bytes 0 once it ended", mine)
     imagesuite.pool_refuses_others(stack.base, "builds", key)
     print("ok: the builds service reports its builds alone, each once, under its own pool key alone", flush=True)
 

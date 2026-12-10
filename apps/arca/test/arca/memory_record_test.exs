@@ -46,6 +46,7 @@ defmodule Arca.MemoryRecordTest do
       bytes: Keyword.get(opts, :bytes, 1_000 * rev),
       mib_ms: Keyword.get(opts, :mib_ms, rev),
       measured_ms: Keyword.get(opts, :measured_ms, 2_000),
+      cpu_ms: Keyword.get(opts, :cpu_ms, rev),
       peak_bytes: Keyword.get(opts, :peak_bytes, 2_000 * rev),
       cap: Keyword.get(opts, :cap, 0),
       machine: 0,

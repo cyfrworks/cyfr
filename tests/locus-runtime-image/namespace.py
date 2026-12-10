@@ -839,12 +839,15 @@ def transcript(stdout):
 
 
 def reading(reply, kind, athanor=None):
-    """Whether `reply` answers its measure with a reading above zero of a place whose owner is `kind` and `athanor`, and nothing else."""
+    """Whether `reply` answers its measure with a reading above zero of a place whose owner is `kind` and `athanor`, and
+    nothing else: its bytes, whether they are the lesser sum, its group's processor time since its spawn (`cpu_us`,
+    microseconds, a whole number of at least 0) and the reading's age."""
     if not isinstance(reply, dict):
         return False
     owner = {"v": V, "type": "measured", "id": reply.get("id"), "kind": kind, **({"athanor": athanor} if athanor else {})}
-    return ({key: value for key, value in reply.items() if key not in ("bytes", "lesser", "age_ms")} == owner
+    return ({key: value for key, value in reply.items() if key not in ("bytes", "lesser", "cpu_us", "age_ms")} == owner
             and type(reply.get("bytes")) is int and reply["bytes"] > 0 and type(reply.get("lesser")) is bool
+            and type(reply.get("cpu_us")) is int and reply["cpu_us"] >= 0
             and type(reply.get("age_ms")) is int and reply["age_ms"] >= 0)
 
 

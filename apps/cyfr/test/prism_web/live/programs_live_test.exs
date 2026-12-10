@@ -2821,6 +2821,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         bytes: mib * @mib,
         mib_ms: 0,
         measured_ms: 0,
+        cpu_ms: 0,
         peak_bytes: mib * @mib,
         cap: 0,
         machine: 0,

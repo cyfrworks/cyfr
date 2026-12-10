@@ -67,6 +67,11 @@ type Entry struct {
 	counted         *counter
 	countedBytes    uint64
 	countedMeasured uint64
+	// cpuSeen is its group's processor time at its last reading, in
+	// microseconds: a VM's its VMM's. For a VM, cpuSessions is what of it
+	// its sessions were counted and cpuOwn what it was counted itself
+	// (Read).
+	cpuSeen, cpuSessions, cpuOwn uint64
 }
 
 // Admitted says the place was given room.
@@ -400,7 +405,8 @@ func (l *Ledger) admit(e *Entry, now time.Time) {
 }
 
 // Drop takes e out, waiting or admitted, at its drop or its release, its
-// bytes out of their counter with it, and admits what then fits.
+// bytes out of their counter with it, a VM's last processor time no one
+// was counted into its own, and admits what then fits.
 // A session in a VM leaves it at rest from now when it was the VM's last,
 // which then may be asked to give way. A VM is dropped at its release,
 // after every session in it.
@@ -408,6 +414,10 @@ func (l *Ledger) Drop(e *Entry, now time.Time) Events {
 	l.waiting = slices.DeleteFunc(l.waiting, func(o *Entry) bool { return o == e })
 	was := e.admitted
 	l.admitted = slices.DeleteFunc(l.admitted, func(o *Entry) bool { return o == e })
+	if e.vm {
+		l.counters.ran(e, sub(e.cpuSeen, e.cpuSessions+e.cpuOwn), now)
+		e.cpuOwn = e.cpuSeen - e.cpuSessions
+	}
 	l.counters.withdraw(e, now)
 	if m := e.Machine; m != nil && was && l.Rests(m) {
 		m.assignedAt, m.asked = now, false
@@ -447,11 +457,22 @@ func (l *Ledger) LetGo(m *Entry, now time.Time) {
 // Spawned starts e's allowance's time.
 func (l *Ledger) Spawned(e *Entry, now time.Time) { e.spawnedAt = now }
 
-// Read stores e's reading and counts it: the time since its last reading
-// is measured where it is within ReadingGap, and a first reading measures
-// none. A VM's reading is its charge's, and its counter counts what the VM
-// holds beyond its sessions' readings (computerBytes).
-func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, now time.Time) {
+// Read stores e's reading, its bytes and cpu, its group's processor time
+// in microseconds since the group was made, and counts it: the time since
+// its last reading is measured where it is within ReadingGap, and a first
+// reading measures none. A VM's reading is its charge's, and its counter
+// counts what the VM holds beyond its sessions' readings (computerBytes).
+//
+// Its processor time is counted by how much it grew since its last
+// reading, whatever the gap, a first reading all of it: a place's group is
+// made at its spawn. What a place used after its last reading is counted
+// to no one, but in a VM. There each session is counted what its guest's
+// reading grew, held to what of its VMM's latest reading no one was
+// counted yet, and the VM itself what of its VMM's reading before that
+// its sessions were not, which leaves them a reading's time to be read;
+// at the VM's Drop, the rest of its VMM's last. So a person's counters of
+// a VM together hold its VMM's processor time, none of it twice.
+func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.Time) {
 	var gap time.Duration
 	if !e.readAt.IsZero() {
 		if since := now.Sub(e.readAt); since > 0 && since <= ReadingGap {
@@ -459,12 +480,21 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, now time.Time) {
 		}
 	}
 	if e.vm {
+		ran := sub(e.cpuSeen, e.cpuSessions+e.cpuOwn)
+		e.cpuOwn += ran
+		e.cpuSeen = max(e.cpuSeen, cpu)
 		e.reading, e.lesser, e.readAt = bytes, lesser, now
 		e.last = l.charge(e, now)
-		l.counters.read(e, l.computerBytes(e, now), l.computerMeasured(e), gap, now)
+		l.counters.read(e, l.computerBytes(e, now), l.computerMeasured(e), gap, ran, now)
 		return
 	}
-	l.counters.read(e, bytes, bytes, gap, now)
+	ran := sub(cpu, e.cpuSeen)
+	e.cpuSeen = max(e.cpuSeen, cpu)
+	if m := e.Machine; m != nil {
+		ran = min(ran, sub(m.cpuSeen, m.cpuSessions+m.cpuOwn))
+		m.cpuSessions += ran
+	}
+	l.counters.read(e, bytes, bytes, gap, ran, now)
 	e.reading, e.lesser, e.readAt = bytes, lesser, now
 	e.last = l.charge(e, now)
 }
@@ -502,7 +532,7 @@ func (l *Ledger) Killed(e *Entry, cause string, now time.Time) {
 func (l *Ledger) Report(role string, after uint64, now time.Time) Report {
 	for _, m := range l.admitted {
 		if m.vm {
-			l.counters.read(m, l.computerBytes(m, now), m.countedMeasured, 0, now)
+			l.counters.read(m, l.computerBytes(m, now), m.countedMeasured, 0, 0, now)
 		}
 	}
 	page, next := l.counters.report(role, after)

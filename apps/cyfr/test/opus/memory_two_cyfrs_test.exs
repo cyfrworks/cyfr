@@ -190,6 +190,7 @@ defmodule Opus.MemoryTwoCyfrsTest do
       bytes: bytes,
       mib_ms: 0,
       measured_ms: 0,
+      cpu_ms: 0,
       peak_bytes: 0,
       cap: 0,
       machine: 0,

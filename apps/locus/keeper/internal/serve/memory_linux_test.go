@@ -207,7 +207,7 @@ wait`, k.helper)
 	counter, _ := counters[0].(map[string]any)
 	day := counter["day"]
 	want := map[string]any{"rev": 1.0, "day": day, "kind": k.kind(), "bytes": 0.0, "mib_ms": 0.0, "measured_ms": 0.0,
-		"peak_bytes": 0.0, "cap": 1.0, "machine": 0.0, "either": 0.0}
+		"cpu_ms": 0.0, "peak_bytes": 0.0, "cap": 1.0, "machine": 0.0, "either": 0.0}
 	if !reflect.DeepEqual(counter, want) || day != started.UTC().Format(time.DateOnly) && day != time.Now().UTC().Format(time.DateOnly) {
 		t.Fatalf("the kill's counter %v, want %v", counter, want)
 	}

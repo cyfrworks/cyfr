@@ -491,16 +491,20 @@ func (t *table) refused(s *session, e keeperclient.Event) {
 	t.mu.Lock()
 	defer func() { t.mu.Unlock(); fx.run() }()
 	code := lb.SpawnRefusal(e.Code)
+	var held *protocol.Held
+	if e.Code == protocol.CodeNoMemory {
+		held = e.Held
+	}
 	if s.cause == causeClose {
-		code = "lifetime_over"
+		code, held = "lifetime_over", nil
 	}
 	if e.SpawnID == "" {
 		s.placed = false // the keeper freed it before it refused
-		t.refuseLocked(s, code, nil, &fx)
+		t.refuseLocked(s, code, held, &fx)
 		return
 	}
 	if s.stage == stageSpawning {
-		s.refusal = code
+		s.refusal, s.held = code, held
 		close(s.started)
 		s.stage = stageEnded
 		if lt := t.lifetimes[s.life]; lt != nil && lt.s == s {

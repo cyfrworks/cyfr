@@ -358,7 +358,8 @@ defmodule Opus do
   defdelegate events_since(instance, execution_id, cursor, athanor_id), to: Events, as: :since
 
   @doc """
-  Who used what memory, as `ctx` may read it (`Opus.Memory.read/2`): the
+  Who holds what memory on each machine now, and who used what memory and
+  processor time by day, as `ctx` may read it (`Opus.Memory.read/2`): the
   person's own (`:mine`), or everyone's for the platform administrator
   (`:everyone`).
   """

@@ -649,7 +649,7 @@ func protocolReport(r locuspool.Report) protocol.Report {
 	out := protocol.Report{Boot: r.Boot, Budget: r.Budget, Work: r.Work, Floor: r.Floor, Used: r.Used, Wall: r.Wall, Next: r.Next}
 	for _, c := range r.Counters {
 		out.Counters = append(out.Counters, protocol.Counter{Rev: c.Rev, Day: c.Day, Athanor: c.Athanor, Kind: c.Kind,
-			Subject: c.Subject, Bytes: c.Bytes, MiBMs: c.MibMs, MeasuredMs: c.MeasuredMs, PeakBytes: c.PeakBytes,
+			Subject: c.Subject, Bytes: c.Bytes, MiBMs: c.MibMs, MeasuredMs: c.MeasuredMs, CPUMs: c.CPUMs, PeakBytes: c.PeakBytes,
 			Cap: c.Cap, Machine: c.Machine, Either: c.Either})
 	}
 	return out
