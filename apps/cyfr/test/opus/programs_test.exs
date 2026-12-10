@@ -1641,88 +1641,6 @@ defmodule Opus.ProgramsTest do
     |> Arca.Repo.all()
   end
 
-  # A profile of `source` whose head grants the tools of the row named
-  # `server`, as a commit of that grant writes it, on the source's own
-  # edge: a change or removal of the row names it among the grants that
-  # ask again (`Sanctum.Mount.granted_to/2`).
-  defp tools_granted!(ctx, source, server) do
-    profile_id = "prof_tools_#{System.unique_integer([:positive])}"
-
-    {:ok, _} =
-      Arca.Test.Writers.put_profile(%{
-        id: profile_id,
-        athanor_id: ctx.athanor_id,
-        source_ref: source,
-        kind: "owner",
-        label: "default",
-        status: "active"
-      })
-
-    grant = %{
-      "server_digest" => "sha256:granted",
-      "server_name" => server,
-      "tool_patterns" => ["*"],
-      "record" => %{"address" => "npx -y server", "env" => [], "folder" => "scratch"}
-    }
-
-    policy =
-      Jason.encode!(%{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          source => %{
-            "limits" => %{
-              "timeout" => "1m",
-              "max_memory_bytes" => 67_108_864,
-              "max_request_size" => 1_048_576,
-              "max_response_size" => 5_242_880,
-              "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
-              "max_concurrent_tasks" => 10
-            },
-            "edges" => %{"@ingress" => %{"tool_servers" => [grant]}}
-          }
-        }
-      })
-
-    {:ok, _} =
-      Arca.ConsentStorage.insert_revision(
-        ctx.instance,
-        %{
-          athanor_id: ctx.athanor_id,
-          profile_id: profile_id,
-          revision: 1,
-          scope: "versionless",
-          pinned_version: "",
-          invoke_mode: "open_inert",
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256(policy),
-          resolved_policy: policy,
-          activation: "{}",
-          granted_by: "test",
-          granted_via: "bootstrap"
-        },
-        [],
-        nil
-      )
-
-    profile_id
-  end
-
-  defp commit!(ctx, ref, over) do
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    decisions = Map.merge(%{ref: ref}, over)
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-  end
-
   # The session a brain's answer left on the thread (`Arca.TurnStorage`
   # keeps it there).
   # `session` kept on `thread`, stored with the program row `row_id` as a
@@ -2435,9 +2353,8 @@ defmodule Opus.ProgramsTest do
 
     # A literal environment value is part of what a program is: with
     # `sh -c "$DEBUG"`, DEBUG from "printf safe" to "cat .credentials" is
-    # another program in the same signed-in folder. The change asks, and
-    # names the grants of the row's tools, which ask again.
-    test "a literal environment value changed asks again, naming the grants of the row's tools",
+    # another program in the same signed-in folder. The change asks.
+    test "a literal environment value changed asks again",
          %{ctx: ctx, admin: admin, row: row} do
       {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
       actor = Sanctum.Context.actor(ctx)
@@ -2461,36 +2378,29 @@ defmodule Opus.ProgramsTest do
       assert {:ok, %{epoch: 2}} =
                Sanctum.TestContext.confirming(person, &update.(&1, row.epoch, "printf safe"))
 
-      tools_granted!(ctx, "r:local.tool-user", "claude")
-
       assert {:error, {:confirmation_required, %{id: id}}} =
                update.(person, 2, "cat .credentials")
 
       assert {:ok, %{epoch: 2}} = Arca.McpServerStorage.get(actor, "claude")
 
-      # What the prompt shows is what happens: the grants that bind the
-      # row ask again, and it names them.
+      # What the prompt shows is what happens.
       assert %{
                "operation" => "mcp_servers.update",
-               "details" => %{
-                 "environment" => ["DEBUG (a literal, not shown)"],
-                 "grants_asking_again" => ["r:local.tool-user"]
-               }
+               "details" => %{"environment" => ["DEBUG (a literal, not shown)"]}
              } = preview(person, id)
 
       Sanctum.TestContext.prove!(person, id)
       assert {:ok, %{epoch: 3}} = update.(%{person | confirmation_id: id}, 2, "cat .credentials")
     end
 
-    # Leaving the programs is a program's removal and asks as one, naming
-    # the grants that use it; coming to them is an addition.
+    # Leaving the programs is a program's removal and asks as one; coming
+    # to them is an addition.
     test "an update that makes a program a tool server elsewhere asks its removal, and one " <>
            "that makes a tool server a program asks its addition",
          %{ctx: ctx, admin: admin, row: row} do
       Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
       start_supervised!(Emissary.External.Reconciler)
       ctx = %{ctx | origin: :interactive}
-      tools_granted!(ctx, "r:local.tool-user", "claude")
       {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
       actor = Sanctum.Context.actor(ctx)
 
@@ -2516,8 +2426,7 @@ defmodule Opus.ProgramsTest do
                "details" => %{
                  "folder" => folder,
                  "becomes" => "https://example.com/mcp",
-                 "becomes_headers" => "none",
-                 "grants_asking_again" => ["r:local.tool-user"]
+                 "becomes_headers" => "none"
                }
              } = preview(person, id)
 
@@ -2577,8 +2486,7 @@ defmodule Opus.ProgramsTest do
                  "command" => "npx -y @anthropic-ai/claude-code",
                  "folder" => folder,
                  "becomes" => "https://example.com/a",
-                 "becomes_headers" => "none",
-                 "grants_asking_again" => "none"
+                 "becomes_headers" => "none"
                }
              } = preview(person, id)
 
@@ -2673,50 +2581,11 @@ defmodule Opus.ProgramsTest do
       assert standing == second.id
     end
 
-    # A grant of a program's tools stands on the row: its removal names
-    # it, and blocks it in the delete's transaction.
-    test "removing a program names and asks again the grants of its tools",
-         %{ctx: ctx, admin: admin} do
-      vault_entry(ctx)
-      github = mcp_row(ctx, "github")
-      ctx = %{ctx | origin: :interactive}
-      actor = Sanctum.Context.actor(ctx)
-      ref = "r:local.tool-user"
-
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          Cyfr.Test.Guests.wasm(:reagent),
-          %{name: "tool-user", version: "1.0.0"},
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
-      commit!(ctx, ref, %{tool_servers: [%{server_name: "github"}]})
-      assert {:ok, [%{status: "active"}]} = Arca.ProfileStorage.list_for_source(actor, ref)
-
-      {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
-      delete = &Provider.handle("mcp_servers", &1, %{"action" => "delete", "name" => "github"})
-
-      assert {:error, {:confirmation_required, %{id: id}}} = delete.(person)
-
-      assert %{
-               "operation" => "mcp_servers.delete",
-               "details" => %{"grants_asking_again" => [^ref]}
-             } = preview(person, id)
-
-      Sanctum.TestContext.prove!(person, id)
-      assert {:ok, %{deleted: "github", id: deleted}} = delete.(%{person | confirmation_id: id})
-      assert deleted == github.id
-      assert {:ok, [%{status: "needs_consent"}]} = Arca.ProfileStorage.list_for_source(actor, ref)
-    end
-
-    # Removing a program ends its sessions and retires its folder, and every
-    # grant of its tools asks again: the confirmation says so, and names
-    # them, before it is given.
-    test "a removal asks, names the grants that use it, and asks them again",
+    # Removing a program ends its sessions and retires its folder: the
+    # confirmation says so before it is given.
+    test "a removal asks, naming the folder it removes",
          %{ctx: ctx, admin: admin, row: row} do
       ctx = %{ctx | origin: :interactive}
-      tools_granted!(ctx, "r:local.tool-user", "claude")
       {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
       actor = Sanctum.Context.actor(ctx)
       delete = &Provider.handle("mcp_servers", &1, %{"action" => "delete", "name" => "claude"})
@@ -2727,19 +2596,13 @@ defmodule Opus.ProgramsTest do
       assert %{
                "operation" => "mcp_servers.delete",
                "resource" => "claude",
-               "details" => %{
-                 "folder" => folder,
-                 "grants_asking_again" => ["r:local.tool-user"]
-               }
+               "details" => %{"folder" => folder}
              } = preview(person, id)
 
       assert folder == row.id
 
       Sanctum.TestContext.prove!(person, id)
       assert {:ok, %{deleted: "claude"}} = delete.(%{person | confirmation_id: id})
-
-      assert {:ok, [%{status: "needs_consent"}]} =
-               Arca.ProfileStorage.list_for_source(actor, "r:local.tool-user")
     end
 
     # A row whose stored hosts do not read has no record, so its removal

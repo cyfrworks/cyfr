@@ -16,22 +16,9 @@ defmodule Emissary.Web.TinctureControllerTest do
   defp release_digest(name), do: digest("release:" <> name)
 
   # A version written straight into the registry's storage, past the
-  # publish check, with `files` beside its manifest and an active public
-  # profile written as a commit would write one.
-  defp public_version!(name, tincture, files) do
-    manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "publisher" => "local",
-      "tincture" => tincture
-    }
-
-    stored_version!(name, Jason.encode!(manifest), files)
-  end
-
-  # The same, with the row's manifest column stored as it is given: valid
-  # JSON, JSON that is no object, text that is not JSON, or none at all,
-  # in `ctx`'s athanor.
+  # publish check, its manifest column stored as it is given: valid JSON,
+  # JSON that is no object, text that is not JSON, or none at all, in
+  # `ctx`'s athanor.
   defp stored_version!(name, stored, files, ctx \\ Sanctum.TestContext.local()) do
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
       manifest: stored || "",
@@ -59,16 +46,6 @@ defmodule Emissary.Web.TinctureControllerTest do
         signature_verified: false,
         inserted_at: now,
         updated_at: now
-      })
-
-    {:ok, _} =
-      Arca.Test.Writers.put_profile(%{
-        id: "prof_#{name}_#{:rand.uniform(1_000_000)}",
-        athanor_id: ctx.athanor_id,
-        source_ref: "t:local.#{name}",
-        kind: "public",
-        label: "public",
-        status: "active"
       })
 
     acknowledged!(ctx)
@@ -108,28 +85,12 @@ defmodule Emissary.Web.TinctureControllerTest do
     Map.keys(@undecodable)
   end
 
-  # Each of `paths` under `name`'s address answers exactly as the same
-  # request under a tincture that does not exist.
-  defp assert_not_public(name, paths) do
-    for path <- paths do
-      served = get(build_conn(), "/t/@test/local/#{name}#{path}")
-      absent = get(build_conn(), "/t/@test/local/nonexistent#{path}")
-      assert json_response(absent, 404)["code"] == "not_found"
-
-      assert {name, path, served.status, get_resp_header(served, "content-type"),
-              served.resp_body} ==
-               {name, path, absent.status, get_resp_header(absent, "content-type"),
-                absent.resp_body}
-    end
-  end
-
-  # The suite's versions, written into `ctx`'s athanor: a private
-  # tincture (auth-dash), public ones with their active public profiles
-  # (pub-dash, rl-dash, nl-dash, built-dash), registered as a commit
-  # would have registered them.
+  # The suite's versions, written into `ctx`'s athanor: two tinctures
+  # (auth-dash, other-dash) and a built one whose entry lives in its
+  # build's dist/ (built-dash), registered as a commit would have
+  # registered them.
   defp versions!(ctx) do
-    # ── Private tincture (auth-dash) ─────────────────────────────────
-    private_manifest = %{
+    auth_manifest = %{
       "name" => "auth-dash",
       "version" => "1.0.0",
       "publisher" => "local",
@@ -139,14 +100,14 @@ defmodule Emissary.Web.TinctureControllerTest do
       }
     }
 
-    private =
+    auth =
       Arca.Test.UnitFixtures.tenant_entry!(
         ctx,
         "t",
         "local",
         "auth-dash",
         "1.0.0",
-        manifest: private_manifest,
+        manifest: auth_manifest,
         files: [
           {"index.html", "<html><head></head><body>Auth</body></html>"},
           {"app.js", "// auth app"},
@@ -154,15 +115,11 @@ defmodule Emissary.Web.TinctureControllerTest do
         ]
       )
 
-    # ── Public tincture (pub-dash) ───────────────────────────────────
-    public_manifest = %{
-      "name" => "pub-dash",
+    other_manifest = %{
+      "name" => "other-dash",
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => %{
-        "entry" => "index.html",
-        "connect" => ["*.supabase.co"]
-      },
+      "tincture" => %{"entry" => "index.html"},
       "dependencies" => %{
         "static" => [
           %{"ref" => "r:local.echo", "reason" => "echo test"}
@@ -170,40 +127,16 @@ defmodule Emissary.Web.TinctureControllerTest do
       }
     }
 
-    public =
-      Arca.Test.UnitFixtures.tenant_entry!(
-        ctx,
-        "t",
-        "local",
-        "pub-dash",
-        "1.0.0",
-        manifest: public_manifest,
-        files: [
-          {"index.html", "<html><head></head><body>Public</body></html>"},
-          {"style.css", "body { margin: 0; }"}
-        ]
-      )
-
-    # ── Register entries ─────────────────────────────────────────────
-    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-
-    rl_manifest = %{public_manifest | "name" => "rl-dash"}
-
-    # A manifest whose connect list carries a control character: the domain
-    # check has to reject it before it reaches a response header.
-    nl_manifest =
-      public_manifest
-      |> Map.put("name", "nl-dash")
-      |> put_in(["tincture", "connect"], ["evil.com\n", "ok.example.com"])
-
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "nl-dash", "1.0.0",
-      manifest: nl_manifest,
-      files: [{"index.html", "<html><head></head><body>NL</body></html>"}]
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "other-dash", "1.0.0",
+      manifest: other_manifest,
+      files: [
+        {"index.html", "<html><head></head><body>Other</body></html>"},
+        {"style.css", "body { margin: 0; }"}
+      ]
     )
 
-    # A built tincture: its entry and assets live in the build's dist/.
     built_manifest =
-      public_manifest
+      other_manifest
       |> Map.put("name", "built-dash")
       |> put_in(["tincture", "entry"], "dist/index.html")
       |> put_in(["tincture", "build"], %{"tool" => "vite"})
@@ -218,11 +151,11 @@ defmodule Emissary.Web.TinctureControllerTest do
       ]
     )
 
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
     for {name, manifest} <- [
-          {"auth-dash", private_manifest},
-          {"pub-dash", public_manifest},
-          {"rl-dash", rl_manifest},
-          {"nl-dash", nl_manifest},
+          {"auth-dash", auth_manifest},
+          {"other-dash", other_manifest},
           {"built-dash", built_manifest}
         ] do
       {:ok, _} =
@@ -247,42 +180,14 @@ defmodule Emissary.Web.TinctureControllerTest do
         })
     end
 
-    # ── Public tincture with a rate-limited policy (rl-dash) ─────────
-    # Dedicated fixture for the fail-closed test: its policy carries a rate
-    # limit from the start, so the test swaps no policy and invalidates no
-    # cache mid-test.
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "rl-dash", "1.0.0",
-      manifest: rl_manifest,
-      files: [{"index.html", "<html><head></head><body>RL</body></html>"}]
-    )
-
-    # A tincture is public by its published profile. Each public fixture
-    # gets an active public profile; its rates ride the authority path.
-
-    for name <- ["pub-dash", "rl-dash", "nl-dash", "built-dash"] do
-      {:ok, _} =
-        Arca.Test.Writers.put_profile(%{
-          id: "prof_#{name}_#{:rand.uniform(1_000_000)}",
-          athanor_id: ctx.athanor_id,
-          source_ref: "t:local.#{name}",
-          kind: "public",
-          label: "public",
-          status: "active"
-        })
-    end
-
     acknowledged!(ctx)
 
-    %{private: private, public: public}
+    %{auth: auth}
   end
 
   setup do
     base = Path.join(System.tmp_dir!(), "tincture_ctrl_#{:rand.uniform(1_000_000)}")
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
-
-    # The athanor behind the test context must exist as an active row: the
-    # `/t/<athanor>/…` route resolves it by slug ("test") before any lookup.
-    _athanor = Sanctum.TestContext.athanor!()
 
     on_exit(fn ->
       File.rm_rf!(base)
@@ -291,12 +196,12 @@ defmodule Emissary.Web.TinctureControllerTest do
     versions!(Sanctum.TestContext.local())
   end
 
-  # ── A private tincture at its address: served to nobody ─────────
+  # ── A tincture's address: served to nobody ──────────────────────
 
-  # A private tincture's files are served only under an asset credential
-  # in their path; its address answers as a missing tincture does, whatever
-  # credential the request carries.
-  describe "private tincture at its address" do
+  # A tincture opens for a person signed in to this CYFR, its files only
+  # under an asset credential in their path; its `/t/` address and the
+  # files under it answer not found, whoever asks and however.
+  describe "a tincture's address" do
     # The tinctures are a person's, in their own athanor, and the
     # credentials are that person's there.
     setup do
@@ -312,347 +217,59 @@ defmodule Emissary.Web.TinctureControllerTest do
         })
 
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
-      %{api_key: key, session: session, address: "/t/@#{athanor.slug}/local/auth-dash"}
+
+      {:ok, established} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
+      %{api_key: key, session: session, ctx: established, slug: athanor.slug}
     end
 
-    test "is not found without a credential", %{conn: conn, address: address} do
-      assert get(conn, address).status == 404
-      assert get(build_conn(), address <> "/app.js").status == 404
-      assert get(build_conn(), address <> "/data.db").status == 404
-    end
+    test "answers not found, signed in or not, while a version's files under their asset " <>
+           "credential are served",
+         %{api_key: key, session: session, ctx: ctx, slug: slug} do
+      paths =
+        for name <- ["auth-dash", "other-dash"],
+            file <- ["", "/index.html", "/app.js", "/style.css", "/data.db"],
+            do: "/t/@#{slug}/local/#{name}#{file}"
 
-    test "is not found under an Authorization bearer", %{
-      api_key: key,
-      session: session,
-      address: address
-    } do
-      for bearer <- [key, session.token],
-          path <- [address, address <> "/app.js"] do
-        conn = build_conn() |> put_req_header("authorization", "Bearer #{bearer}") |> get(path)
-        assert json_response(conn, 404)["code"] == "not_found", path
-        refute conn.resp_body =~ "Auth"
-      end
-    end
-  end
-
-  # ── Public tincture (no auth needed) ─────────────────────────────
-
-  describe "public tincture — unauthenticated" do
-    test "a version whose stored manifest does not decode is not public" do
-      for name <- undecodable_versions!() do
-        assert_not_public(name, ["", "/index.html", "/app.js", "/style.css"])
-      end
-    end
-
-    test "serves index.html without authentication", %{conn: conn} do
-      conn = get(conn, "/t/@test/local/pub-dash")
-      assert conn.status == 200
-      assert conn.resp_body =~ "Public"
-    end
-
-    test "serves a frame: the tincture routes read no session to refuse it for",
-         %{conn: conn} do
-      page = conn |> put_req_header("sec-fetch-dest", "iframe") |> get("/t/@test/local/pub-dash")
-      assert page.status == 200
-      assert page.resp_body =~ "Public"
-
-      asset =
-        build_conn()
-        |> put_req_header("sec-fetch-dest", "iframe")
-        |> get("/t/@test/local/pub-dash/style.css")
-
-      assert asset.status == 200
-    end
-
-    test "its policy is the frame's rules' derivation, sandboxed like a private one's",
-         %{conn: conn} do
-      conn = get(conn, "/t/@test/local/pub-dash")
-      [csp] = get_resp_header(conn, "content-security-policy")
-      [_, nonce] = Regex.run(~r/'nonce-([A-Za-z0-9_-]+)'/, csp)
-
-      {:ok, entry} =
-        Compendium.inspect_entry(Sanctum.TestContext.local(), "t:local.pub-dash:1.0.0")
-
-      manifest = entry["manifest"]
-
-      # The policy is the frame's rules' derivation: connect-src names the
-      # wire's routes, the stream connection over the endpoint's WebSocket
-      # origin (`ws` for `http`, `wss` for `https`), the files at the
-      # tincture's address and the declared domains, never `'self'`, and
-      # the document is sandboxed.
-      endpoint =
-        Emissary.Web.TinctureAssets.endpoint_origin(
-          Plug.Test.conn(:get, "/")
-          |> CyfrWeb.ConnCase.admitted()
-          |> Sanctum.ClientIp.put_ingress(:loopback)
-        )
-
-      files = "/t/@test/local/pub-dash/"
-
-      assert csp ==
-               Compendium.tincture_frame_policy(manifest, %{
-                 endpoint: endpoint,
-                 nonce: nonce,
-                 files: files
-               })
-
-      "http" <> rest = endpoint
-
-      assert csp =~
-               "connect-src #{endpoint}/_f/v1/action #{endpoint}/_f/v1/invoke " <>
-                 "ws#{rest}/_f/v1/socket #{endpoint}#{files} https://*.supabase.co;"
-
-      assert csp =~ "img-src #{endpoint}#{files} data: blob:;"
-      refute csp =~ "connect-src 'self'"
-      assert String.ends_with?(csp, "; sandbox allow-scripts")
-
-      assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
-      # The address follows the latest version, so it is revalidated.
-      assert get_resp_header(conn, "cache-control") == ["no-cache"]
-    end
-
-    test "a connect domain with a trailing newline is rejected, not put in a header",
-         %{conn: conn} do
-      # `~r/^…$/` matches before a trailing newline in Elixir, so "evil.com\n"
-      # passed the domain check, reached the CSP string, and
-      # `put_resp_header/3` raised on the control character — a manifest could
-      # 500 its own tincture's index for good, with nothing pointing at the
-      # field. `\A…\z` is the anchor that means what this check meant.
-      conn = get(conn, "/t/@test/local/nl-dash")
-
-      assert conn.status == 200
-      [csp] = get_resp_header(conn, "content-security-policy")
-      refute csp =~ "evil.com"
-      assert csp =~ "https://ok.example.com"
-      refute csp =~ "\n"
-    end
-
-    test "a second HTML page gets the tincture's CSP, not the asset lockdown",
-         %{conn: conn, public: public} do
-      # A multi-page tincture links from its entry to another page. That page
-      # is served by the ASSET route, whose pipeline sets
-      # `default-src 'none'; frame-ancestors 'none'` — right for a script,
-      # fatal for a document: nothing on the page could load and the iframe
-      # could not frame it.
-      Arca.Test.UnitFixtures.unit_write!(
-        Sanctum.TestContext.local(),
-        public,
-        "page2.html",
-        "<html><body>Two</body></html>"
-      )
-
-      conn = get(conn, "/t/@test/local/pub-dash/page2.html")
-
-      assert conn.status == 200
-      [csp] = get_resp_header(conn, "content-security-policy")
-      # The page's own policy, which loads its scripts from the tincture's
-      # files and names the shell as its frame's ancestor.
-      assert csp =~ ~r{script-src https?://[^ ]+/t/@test/local/pub-dash/ 'nonce-}
-      assert csp =~ "frame-ancestors "
-      assert csp =~ "; sandbox allow-scripts"
-      refute csp =~ "frame-ancestors 'none'"
-    end
-
-    test "its pages, its files and their refusals refuse the camera, the microphone and screen capture",
-         %{public: public} do
-      Arca.Test.UnitFixtures.unit_write!(
-        Sanctum.TestContext.local(),
-        public,
-        "page2.html",
-        "<html><body>Two</body></html>"
-      )
-
-      for {path, status} <- [
-            {"/t/@test/local/pub-dash", 200},
-            {"/t/@test/local/pub-dash/page2.html", 200},
-            {"/t/@test/local/pub-dash/style.css", 200},
-            {"/t/@test/local/no-such-dash", 404},
-            {"/t/@test/local/pub-dash/none.html", 404}
-          ] do
-        conn = get(build_conn(), path)
-
-        assert {path, conn.status, get_resp_header(conn, "permissions-policy")} ==
-                 {path, status, @devices_refused}
-      end
-    end
-
-    test "a non-HTML asset keeps the locked-down header", %{conn: conn} do
-      conn = get(conn, "/t/@test/local/pub-dash/style.css")
-
-      assert conn.status == 200
-      [csp] = get_resp_header(conn, "content-security-policy")
-      assert csp =~ "default-src 'none'"
-    end
-
-    test "injects plain base tag (no token) for public tincture", %{conn: conn} do
-      conn = get(conn, "/t/@test/local/pub-dash")
-      assert conn.resp_body =~ ~s(<base href="/t/@test/local/pub-dash/">)
-      refute conn.resp_body =~ "_s/"
-    end
-
-    test "a built entry is served from dist/, and its relative assets resolve there",
-         %{conn: conn} do
-      page = get(conn, "/t/@test/local/built-dash")
-      assert page.status == 200
-      assert page.resp_body =~ "Built"
-      assert page.resp_body =~ ~s(<base href="/t/@test/local/built-dash/dist/">)
-
-      asset = get(build_conn(), "/t/@test/local/built-dash/dist/assets/app.js")
-      assert asset.status == 200
-      assert asset.resp_body == "// built"
-    end
-
-    test "returns 404 for nonexistent tincture (indistinguishable from private)", %{conn: conn} do
-      conn = get(conn, "/t/@test/local/nonexistent")
-      assert conn.status == 404
-    end
-
-    test "a canvas version is never served on the public route, even with a public profile" do
-      # A public profile written as a commit would write one, which no
-      # staging mints for a canvas.
-      :ok =
-        public_version!(
-          "canvas-dash",
-          %{
-            "canvas" => %{},
-            "entry" => "index.html"
-          },
-          [
-            {"index.html", "<html><head></head><body>Canvas</body></html>"},
-            {"app.js", "cyfr.ready();"},
-            {"style.css", "body { margin: 0; }"}
-          ]
-        )
-
-      # Its address, its page, its script and its other files each answer
-      # exactly as the same request for a tincture that does not exist.
-      assert_not_public("canvas-dash", ["", "/index.html", "/app.js", "/style.css"])
-
-      # A tincture that is no canvas is still served at its address.
-      page = get(build_conn(), "/t/@test/local/pub-dash")
-      assert page.status == 200
-      assert page.resp_body =~ "Public"
-      assert get(build_conn(), "/t/@test/local/pub-dash/style.css").status == 200
-    end
-
-    test "a version whose declaration today's rules refuse is never served on the public route, even with a public profile" do
-      # Installed past the publish check, as a rules change after install
-      # leaves a version: a placement the rules no longer name, with a page
-      # or a script for its entry, and a canvas off its templates. Each is
-      # held as a canvas.
-      plants = [
-        {"desk-dash", %{"frame" => %{"placement" => "desktop"}, "entry" => "index.html"}},
-        {"desk-js", %{"frame" => %{"placement" => "desktop"}, "entry" => "main.js"}},
-        {"off-canvas", %{"canvas" => %{}, "entry" => "main.js"}}
-      ]
-
-      for {name, tincture} <- plants do
-        assert {:error, _refused} = Compendium.tincture_declaration(%{"tincture" => tincture})
-
-        :ok =
-          public_version!(name, tincture, [
-            {"index.html", "<html><head></head><body>Desk</body></html>"},
-            {"main.js", "const t = \"<head></head>\";\n"},
-            {"style.css", "body { margin: 0; }"}
-          ])
-
-        assert_not_public(name, ["", "/index.html", "/main.js", "/style.css"])
-      end
-
-      # A tincture whose declaration the rules read is still served.
-      assert get(build_conn(), "/t/@test/local/pub-dash").status == 200
-    end
-
-    test "does not serve a public tincture from a different athanor", %{conn: conn} do
-      # pub-dash is public in the test athanor; another athanor must not
-      # resolve it (athanor isolation), an unknown athanor is a 404 too, and
-      # so is the test athanor's bare slug: the segment is `@<namespace>`.
-      {:ok, _} =
-        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
-          name: "Other",
-          slug: "other",
-          owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
-          created_by: "test"
+      signed_in =
+        Plug.Test.init_test_session(build_conn(), %{
+          CyfrWeb.ContextGuard.session_key() => session.token,
+          instance: Arca.Test.SuiteBoot.instance().id
         })
 
-      assert get(conn, "/t/@other/local/pub-dash").status == 404
-      assert get(conn, "/t/@nobody/local/pub-dash").status == 404
-      assert get(conn, "/t/test/local/pub-dash").status == 404
-    end
+      askers = [
+        {"nobody", build_conn()},
+        {"a signed-in browser", signed_in},
+        {"a key's bearer", put_req_header(build_conn(), "authorization", "Bearer #{key}")},
+        {"a session's bearer",
+         put_req_header(build_conn(), "authorization", "Bearer #{session.token}")}
+      ]
 
-    test "an athanor the store cannot resolve is a 503, never a 404", %{conn: conn} do
-      assert get(conn, "/t/@test/local/pub-dash").status == 200
-
-      # The route's athanor segment is read before any lookup; with the
-      # table gone the store cannot say whether it exists.
-      Arca.Repo.query!("ALTER TABLE athanors RENAME TO athanors_unavailable")
-
-      for path <- ["/t/@test/local/pub-dash", "/t/@test/local/pub-dash/style.css"] do
-        refused = get(build_conn(), path)
-        assert json_response(refused, 503)["code"] == "unavailable"
-        assert get_resp_header(refused, "retry-after") == ["5"]
-        refute refused.resp_body =~ "Public"
+      for {who, conn} <- askers, path <- paths do
+        answer = get(conn, path)
+        assert {who, path, answer.status} == {who, path, 404}
+        refute answer.resp_body =~ "Auth"
+        refute answer.resp_body =~ "Other"
       end
-    end
 
-    for path <- ["/t/@test/local/pub-dash", "/t/@test/local/pub-dash/style.css"] do
-      test "a registry that cannot answer for a public tincture is a 503, never a 404 or a " <>
-             "crash: #{path}",
-           %{conn: conn} do
-        assert get(conn, "/t/@test/local/pub-dash").status == 200
+      {:ok, %{credential: credential}} =
+        Sanctum.TinctureAuth.mint_asset_credential(ctx, release_digest("auth-dash"))
 
-        # The athanor and the public profile resolve; the version cannot.
-        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+      page =
+        get(
+          build_conn(),
+          Prima.TinctureUrl.asset_path(credential, ["local", "auth-dash", "1.0.0", "index.html"])
+        )
 
-        refused = get(build_conn(), unquote(path))
-        assert json_response(refused, 503)["code"] == "unavailable"
-        assert get_resp_header(refused, "retry-after") == ["5"]
-        refute refused.resp_body =~ "Public"
-      end
-    end
-
-    for path <- [
-          "/t/@test/local/pub-dash",
-          "/t/@test/local/pub-dash/style.css",
-          "/t/@test/local/auth-dash",
-          "/t/@test/local/nonexistent"
-        ] do
-      test "a profile store that cannot answer is a 503 for a public, a private and an absent " <>
-             "tincture alike, never a 404: #{path}" do
-        Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
-
-        refused = get(build_conn(), unquote(path))
-        assert json_response(refused, 503)["code"] == "unavailable"
-        assert get_resp_header(refused, "retry-after") == ["5"]
-        refute refused.resp_body =~ "Public"
-      end
+      assert page.status == 200
+      assert page.resp_body =~ "Auth"
     end
   end
 
-  # ── Assets (no auth required) ────────────────────────────────────
+  # ── A tincture version under its asset credential ────────────────
 
-  describe "assets — public tinctures" do
-    test "serves public tincture assets with CORS header", %{conn: conn} do
-      conn = get(conn, "/t/@test/local/pub-dash/style.css")
-      assert conn.status == 200
-      assert get_resp_header(conn, "access-control-allow-origin") == ["*"]
-      assert get_resp_header(conn, "cache-control") == ["public, max-age=3600"]
-    end
-
-    test "returns 404 for asset requests for unknown tincture", %{conn: conn} do
-      conn = get(conn, "/t/@test/local/no-such-tincture/app.js")
-      assert conn.status == 404
-    end
-
-    test "blocks data.db for public tincture", %{conn: conn} do
-      conn = get(conn, "/t/@test/local/pub-dash/data.db")
-      assert conn.status == 404
-    end
-  end
-
-  # ── A private tincture version under its asset credential ────────
-
-  describe "a private tincture version under its asset credential" do
+  describe "a tincture version under its asset credential" do
     setup do
       # The credential is minted from the reader's own session: a private
       # app's files are theirs to read while that session and their
@@ -666,9 +283,9 @@ defmodule Emissary.Web.TinctureControllerTest do
       {:ok, ctx} =
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
 
-      versions!(ctx)
+      %{auth: auth} = versions!(ctx)
 
-      {:ok, reader: reader, session: session, ctx: ctx}
+      {:ok, reader: reader, session: session, ctx: ctx, auth: auth}
     end
 
     defp credential(ctx, name \\ "auth-dash") do
@@ -811,6 +428,50 @@ defmodule Emissary.Web.TinctureControllerTest do
       assert :zlib.gunzip(asset.resp_body) == "// auth app"
     end
 
+    test "a second HTML page gets the tincture's policy, not the asset lockdown",
+         %{conn: conn, ctx: ctx, auth: auth} do
+      # A multi-page tincture links from its entry to another page, served
+      # as a document under its own policy: the asset lockdown would let
+      # nothing on it load, and the shell could not frame it.
+      Arca.Test.UnitFixtures.unit_write!(ctx, auth, "page2.html", "<html><body>Two</body></html>")
+      credential = credential(ctx)
+      page = get(conn, served(credential, ["page2.html"]))
+
+      assert page.status == 200
+      [csp] = get_resp_header(page, "content-security-policy")
+      base = Prima.TinctureUrl.asset_path(credential, ["local", "auth-dash", "1.0.0"]) <> "/"
+      assert csp =~ ~r{script-src https?://[^ ]+#{Regex.escape(base)} 'nonce-}
+      assert csp =~ "frame-ancestors "
+      assert csp =~ "; sandbox allow-scripts"
+      refute csp =~ "frame-ancestors 'none'"
+    end
+
+    test "a non-HTML file keeps the locked-down policy", %{conn: conn, ctx: ctx} do
+      asset = get(conn, served(credential(ctx), ["app.js"]))
+
+      assert asset.status == 200
+      [csp] = get_resp_header(asset, "content-security-policy")
+      assert csp =~ "default-src 'none'"
+    end
+
+    test "a built entry is served from dist/, and its relative assets resolve there",
+         %{conn: conn, ctx: ctx} do
+      credential = credential(ctx, "built-dash")
+      page = get(conn, served(credential, ["dist", "index.html"], "built-dash"))
+
+      assert page.status == 200
+      assert page.resp_body =~ "Built"
+
+      base =
+        Prima.TinctureUrl.asset_path(credential, ["local", "built-dash", "1.0.0", "dist"]) <> "/"
+
+      assert page.resp_body =~ ~s(<base href="#{base}">)
+
+      asset = get(build_conn(), served(credential, ["dist", "assets", "app.js"], "built-dash"))
+      assert asset.status == 200
+      assert asset.resp_body == "// built"
+    end
+
     test "the credential never reaches the request path anything names the request by",
          %{conn: conn, ctx: ctx} do
       credential = credential(ctx)
@@ -867,16 +528,16 @@ defmodule Emissary.Web.TinctureControllerTest do
       # Another tincture's path, a version the athanor does not hold, and a
       # credential for another digest: none is this credential's version.
       credential = credential(ctx)
-      assert get(conn, served(credential, ["index.html"], "pub-dash")).status == 404
+      assert get(conn, served(credential, ["index.html"], "other-dash")).status == 404
 
       missing =
         Prima.TinctureUrl.asset_path(credential, ["local", "auth-dash", "9.9.9", "app.js"])
 
       assert get(build_conn(), missing).status == 404
 
-      other = credential(ctx, "pub-dash")
+      other = credential(ctx, "other-dash")
       assert get(build_conn(), served(other, ["app.js"])).status == 404
-      assert get(build_conn(), served(other, ["style.css"], "pub-dash")).status == 200
+      assert get(build_conn(), served(other, ["style.css"], "other-dash")).status == 200
 
       # The version's identity is its release digest: a credential naming
       # its bare artifact digest, which a manifest change would leave
@@ -971,37 +632,44 @@ defmodule Emissary.Web.TinctureControllerTest do
   end
 
   describe "transport rate limiting" do
-    # The shipped ceilings, per address and tincture in a minute: 60 page
-    # requests and 300 asset requests (`Emissary.Router`'s `:tincture` and
-    # `:tincture_asset` pipelines). The suite lifts them
-    # (`:tincture_rate_limit_max` in config/test.exs); these tests remove
-    # that, from a clean slate, since earlier tests here counted under it.
+    # The shipped ceiling of a version's files under one asset credential:
+    # 300 requests a minute (`Emissary.Router`'s `:tincture_asset`
+    # pipeline). The suite lifts it (`:tincture_rate_limit_max` in
+    # config/test.exs); these tests remove that, from a clean slate, since
+    # earlier tests here counted under it.
     setup do
       Prima.Test.RateLimiter.reset!()
       on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
       Prima.Test.Env.delete_app_env(:cyfr, :tincture_rate_limit_max)
-      :ok
+
+      {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+      own = Sanctum.Test.People.athanor!(user)
+      reader = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
+      {:ok, session} = Sanctum.TestContext.create_session(reader)
+
+      {:ok, ctx} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
+      versions!(ctx)
+
+      {:ok, %{credential: credential}} =
+        Sanctum.TinctureAuth.mint_asset_credential(ctx, release_digest("other-dash"))
+
+      {:ok, credential: credential}
     end
 
-    test "page requests past the shipped 60 a minute get 429 with retry-after" do
-      for _ <- 1..60 do
-        assert get(build_conn(), "/t/@test/local/pub-dash").status == 200
+    test "requests for a version's files past the shipped 300 a minute get 429",
+         %{credential: credential} do
+      path =
+        Prima.TinctureUrl.asset_path(credential, ["local", "other-dash", "1.0.0", "style.css"])
+
+      for _ <- 1..300 do
+        assert get(build_conn(), path).status == 200
       end
 
-      blocked = get(build_conn(), "/t/@test/local/pub-dash")
+      blocked = get(build_conn(), path)
       assert blocked.status == 429
       assert get_resp_header(blocked, "retry-after") != []
-
-      # Other tinctures are unaffected (separate bucket key).
-      assert get(build_conn(), "/t/@test/local/auth-dash").status != 429
-    end
-
-    test "asset requests past the shipped 300 a minute get 429" do
-      for _ <- 1..300 do
-        assert get(build_conn(), "/t/@test/local/pub-dash/style.css").status == 200
-      end
-
-      assert get(build_conn(), "/t/@test/local/pub-dash/style.css").status == 429
     end
   end
 end

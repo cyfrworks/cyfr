@@ -289,6 +289,19 @@ defmodule CyfrWeb.RouterTest do
       end
     end
 
+    # A tincture opens for a person signed in to this CYFR: its `/t/`
+    # address (`Prima.TinctureUrl.path/3`) and the files under it are no
+    # routes, so a request for one is answered as any unrouted path is.
+    test "no route answers at a tincture's address or the files under it" do
+      router = Boundaries.router()
+      address = Prima.TinctureUrl.path("@home", "local", "dash")
+
+      for path <- [address, address <> "/index.html", address <> "/dist/app.js"] do
+        assert Phoenix.Router.route_info(router, "GET", path, "example.com") == :error,
+               "GET #{path} is routed"
+      end
+    end
+
     # No CYFR serves accounts: an account service's paths are no routes here,
     # so a request for one is answered as any unrouted path is.
     test "no route answers at an account service's paths" do

@@ -120,7 +120,8 @@ defmodule Emissary.Web.PulledTinctureTest do
     ctx: ctx
   } do
     # The archive's own manifest is an app's page; the config blob makes
-    # it a canvas that reaches an origin, which the frame's rules refuse.
+    # it a canvas that declares an origin to reach, which is refused: a
+    # page talks to CYFR alone.
     app = manifest("pulled-swap", %{"entry" => "index.html"})
 
     canvas =
@@ -147,8 +148,8 @@ defmodule Emissary.Web.PulledTinctureTest do
     assert match?({:error, _}, result),
            "installed the supplied manifest unchecked; its page is served as #{inspect(served)}"
 
-    {:error, message} = result
-    assert message =~ "a canvas declares no tincture.connect origin"
+    assert {:error, {:invalid_manifest, [invalid_tincture: sentence]}} = result
+    assert sentence =~ "tincture.connect is not a key a tincture declares"
 
     assert {:error, :not_found} =
              Compendium.Registry.get(ctx, "pulled-swap", "1.0.0", "acme", "t")

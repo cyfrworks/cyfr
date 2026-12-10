@@ -65,11 +65,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
     {:ok, auth} =
       Authority.root(
         %{
-          profile_id: "prof-chain",
-          consent_id: "consent-chain",
           source_ref: @node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{@node => "sha256:chain"}
         },
         blob,

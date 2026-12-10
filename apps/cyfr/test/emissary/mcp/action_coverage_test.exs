@@ -159,11 +159,7 @@ defmodule Emissary.MCP.ActionCoverageTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-action-coverage",
-          consent_id: "consent-action-coverage",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:action-coverage"}
         },
         blob,

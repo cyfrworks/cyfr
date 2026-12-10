@@ -11,7 +11,8 @@ defmodule CyfrWeb.ApiError do
 
   A rejection is a refusal (`Prima.Refusal`): the body is
   `{"code": <class>, "message": <sentence>}`, the sentence always the
-  refusal's own, plus `data` for a consent signal, and a 401 carries the
+  refusal's own, plus `data` for a change that waits for its fresh
+  confirmation (`Prima.ConsentSignal`), and a 401 carries the
   `www-authenticate` challenge. The class→HTTP table is
   `Prima.Refusal.http_status/1`.
 
@@ -56,6 +57,9 @@ defmodule CyfrWeb.ApiError do
     |> with_data(refusal.reason)
   end
 
+  # A change that waits for its fresh confirmation carries its signal's
+  # data (`Prima.ConsentSignal`); every other refusal is its class and
+  # sentence alone.
   defp with_data(body, reason) do
     if Prima.ConsentSignal.signal?(reason),
       do: Map.put(body, "data", Prima.ConsentSignal.data(reason)),

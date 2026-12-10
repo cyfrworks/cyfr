@@ -16,27 +16,22 @@ defmodule Emissary.Web.TinctureDataController do
   ## Who is asking
 
   A frame presents its per-open credential as a bearer and nothing else,
-  established with the version it opened and the grant it opened under
+  established with the version it opened
   (`Emissary.Web.FrameAdmission.frame/3`): a bearer copied out of its
-  frame carries exactly that authority and nothing wider.
-
-  A public tincture's page names the tincture as `public` and presents no
-  bearer: it is admitted only for a tincture that is public, under the
-  address's public context (`Sanctum.TinctureAccess`), and never under a
-  viewer's session — no route here reads a cookie. A request with neither
-  is refused as `no_frame`; one with both is refused unread.
+  frame carries exactly that authority and nothing wider. No route here
+  reads a cookie, and a request with no bearer is refused as `no_frame`,
+  whatever tincture it names.
 
   ## What it may reach
 
-  Under that grant, the tincture's declaration bounds what it reaches:
-  an invoke names a reagent among its `dependencies.static`
+  The tincture's declaration bounds what it reaches: an invoke names a
+  reagent among its `dependencies.static`
   (`Compendium.tincture_invokes?/2`) and an action one of its `actions`.
   Anything else is refused before dispatch. An admitted invoke runs
-  through the gate's `tincture` operation (`invoke_protected` for a frame,
-  `invoke_public` for a public page) with the reagent's reference, the
-  function's canonical name and its arguments, which the run takes as its
-  call document (`Prima.Call`); an action through the gate under the
-  frame's context.
+  through the gate's `tincture` operation (`invoke_protected`) with the
+  reagent's reference, the function's canonical name and its arguments,
+  which the run takes as its call document (`Prima.Call`); an action
+  through the gate under the frame's context.
 
   ## A frame's run as it happens
 
@@ -54,9 +49,8 @@ defmodule Emissary.Web.TinctureDataController do
   standing and its own credential suspended or revoked, establishes the
   frame again on such news and before an event once its context is past
   its freshness bound, and ends with the refusal as its last line when
-  the frame no longer stands, while the run goes on to its end. A
-  public page's invoke and an action are answered once, when the gate
-  has answered.
+  the frame no longer stands, while the run goes on to its end. An
+  action is answered once, when the gate has answered.
 
   A canvas (a tincture that declares the `tincture.canvas` block) invokes
   no reagent and runs no operation, whatever its declaration names:
@@ -66,8 +60,7 @@ defmodule Emissary.Web.TinctureDataController do
 
   ## Limits
 
-  Each request is charged the invocation rate of its frame credential, or
-  of a public page's address and tincture
+  Each request is charged the invocation rate of its frame credential
   (`Emissary.Web.FrameAdmission.charge/1`), refused over its bound with a
   typed refusal.
 
@@ -180,17 +173,17 @@ defmodule Emissary.Web.TinctureDataController do
   end
 
   # In order: the body, who is asking, where it may ask, the charge, then
-  # the grant. The charge follows the caller, so a frame's undeclared
+  # the declaration. The charge follows the caller, so a frame's undeclared
   # attempts count against it too.
   defp admit(conn, kind) do
     with {:ok, request} <- decode(conn, kind),
-         conn = names_run(conn, kind, request),
-         {:ok, caller} <- caller(conn, request) do
+         conn = names_run(conn, kind),
+         {:ok, caller} <- caller(conn) do
       conn = assign(conn, :context, caller.ctx)
 
       with :ok <- placed(caller),
            :ok <- FrameAdmission.charge(caller),
-           :ok <- granted(kind, request, caller) do
+           :ok <- declared(kind, request, caller) do
         {:ok, conn, request, caller}
       else
         {:error, refusal} -> {:error, conn, refusal}
@@ -202,15 +195,10 @@ defmodule Emissary.Web.TinctureDataController do
 
   # A frame's invoke names the run it starts: the id is minted here,
   # before the frame's context is stamped, which copies it
-  # (`CyfrWeb.Plugs.CallIdentity.stamp/2`). A public page's invoke and an
-  # action name none, so their contexts carry none.
-  defp names_run(conn, :invoke, request) do
-    if is_nil(Map.get(request, :public)),
-      do: assign(conn, :execution_id, Prima.UUID7.execution_id()),
-      else: conn
-  end
-
-  defp names_run(conn, :action, _request), do: conn
+  # (`CyfrWeb.Plugs.CallIdentity.stamp/2`). An action names none, so its
+  # context carries none.
+  defp names_run(conn, :invoke), do: assign(conn, :execution_id, Prima.UUID7.execution_id())
+  defp names_run(conn, :action), do: conn
 
   defp decode(conn, kind) do
     case TinctureWire.decode_request(kind, conn.body_params) do
@@ -219,9 +207,9 @@ defmodule Emissary.Web.TinctureDataController do
     end
   end
 
-  defp caller(conn, request) do
-    case {bearer(conn), Map.get(request, :public)} do
-      {{:ok, bearer}, nil} ->
+  defp caller(conn) do
+    case bearer(conn) do
+      {:ok, bearer} ->
         with {:ok, caller} <-
                FrameAdmission.frame(
                  CyfrWeb.Ingress.instance!(conn),
@@ -232,21 +220,11 @@ defmodule Emissary.Web.TinctureDataController do
           {:ok, %{caller | ctx: CallIdentity.stamp(conn, caller.ctx)}}
         end
 
-      {:none, %{} = public} ->
-        public_caller(conn, public)
-
-      {:none, nil} ->
+      :none ->
         {:error, FrameAdmission.no_frame()}
 
-      {:invalid, _public} ->
+      :invalid ->
         {:error, Prima.Refusal.classify(:invalid_credential)}
-
-      {{:ok, _bearer}, %{}} ->
-        {:error,
-         Prima.Refusal.classify(
-           {:invalid_argument,
-            "A request carries a frame credential or names a public tincture, not both"}
-         )}
     end
   end
 
@@ -266,60 +244,24 @@ defmodule Emissary.Web.TinctureDataController do
     end
   end
 
-  # A public tincture's page: the tincture must be public in the athanor
-  # its address names, and nothing runs under anything but that
-  # address's public context.
-  defp public_caller(conn, %{athanor: athanor, publisher: publisher, name: name}) do
-    client_ip = Sanctum.ClientIp.resolve(conn)
-
-    with {:ok, public_ctx} <-
-           Sanctum.TinctureAccess.public_context(CyfrWeb.Ingress.instance!(conn), athanor),
-         {:ok, tincture} <- Sanctum.TinctureAccess.get_public(public_ctx, publisher, name),
-         {:ok, declaration} <- FrameAdmission.declaration(tincture.manifest) do
-      ctx = FrameAdmission.interactive(CallIdentity.stamp(conn, public_ctx))
-
-      {:ok,
-       %{
-         ctx: %{ctx | client_ip: client_ip},
-         route: :public,
-         address: athanor,
-         tincture: %{publisher: publisher, name: name},
-         manifest: tincture.manifest,
-         declaration: declaration,
-         rate_key: {:public, public_ctx.athanor_id, publisher, name, client_ip}
-       }}
-    else
-      {:error, %Prima.Refusal{} = refusal} ->
-        {:error, refusal}
-
-      {:error, :unavailable} ->
-        {:error, Prima.Refusal.classify(:unavailable)}
-
-      {:error, _absent_or_private} ->
-        {:error, Prima.Refusal.classify({:not_found, "Tincture", "#{publisher}/#{name}"})}
-    end
-  end
-
   # A canvas invokes and runs nothing: its frame reaches no route here.
-  defp placed(%{route: :protected, declaration: declaration}) do
+  defp placed(%{declaration: declaration}) do
     if FrameAdmission.canvas?(declaration),
       do: {:error, FrameAdmission.canvas_path_required()},
       else: :ok
   end
 
-  defp placed(%{route: :public}), do: :ok
-
   # ---------------------------------------------------------------------------
-  # The grant: the tincture's declaration
+  # The tincture's declaration
   # ---------------------------------------------------------------------------
 
-  defp granted(:invoke, %{ref: ref}, %{manifest: manifest}) do
+  defp declared(:invoke, %{ref: ref}, %{manifest: manifest}) do
     if Compendium.tincture_invokes?(manifest, ref),
       do: :ok,
       else: {:error, Prima.Refusal.undeclared(:reagent)}
   end
 
-  defp granted(:action, %{operation: operation}, %{declaration: declaration}) do
+  defp declared(:action, %{operation: operation}, %{declaration: declaration}) do
     if operation in declaration.actions,
       do: :ok,
       else: {:error, Prima.Refusal.undeclared(:action)}
@@ -332,34 +274,20 @@ defmodule Emissary.Web.TinctureDataController do
   defp dispatch(conn, :invoke, request, caller) do
     %{publisher: publisher, name: name} = caller.tincture
 
-    args =
-      %{
-        "publisher" => publisher,
-        "tincture_name" => name,
-        "reference" => request.ref,
-        "function" => request.function,
-        "args" => request.args
-      }
-      |> Map.merge(route_args(caller))
-
-    case caller.route do
-      :protected -> run(conn, caller, args)
-      :public -> call(conn, caller.ctx, "tincture", args)
-    end
+    run(conn, caller, %{
+      "action" => "invoke_protected",
+      "publisher" => publisher,
+      "tincture_name" => name,
+      "reference" => request.ref,
+      "function" => request.function,
+      "args" => request.args
+    })
   end
 
   defp dispatch(conn, :action, %{operation: operation, args: args}, caller) do
     [tool, action] = String.split(operation, ".", parts: 2)
     call(conn, caller.ctx, tool, Map.put(args, "action", action))
   end
-
-  # The route fixes the profile the run roots at: a frame's is the
-  # tincture's owner profile in its own athanor, a public page's the
-  # public profile the address names.
-  defp route_args(%{route: :public, address: address}),
-    do: %{"action" => "invoke_public", "athanor" => address}
-
-  defp route_args(%{route: :protected}), do: %{"action" => "invoke_protected"}
 
   # The gate authorizes, casts and records the call under the request's
   # own call id; its refusal is its row.
@@ -565,7 +493,7 @@ defmodule Emissary.Web.TinctureDataController do
   end
 
   # The frame established again, held to its credential's row, with its
-  # version and grant, as its stream connection establishes it.
+  # version, as its stream connection establishes it.
   defp revalidate(%{caller: caller} = stream) do
     case FrameAdmission.frame(caller.ctx.instance, caller.bearer, caller.client_ip,
            entry: stream.entry,

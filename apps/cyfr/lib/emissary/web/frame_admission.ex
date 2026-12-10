@@ -14,18 +14,16 @@ defmodule Emissary.Web.FrameAdmission do
   revoked, expired or retired-source credential is refused at the next
   request (`frame/3`). The context it builds is the frame's person in the
   frame's athanor, bound to the tincture version the frame opened, which
-  must still stand on the installed release and the grant the credential
-  names (`Compendium.tincture_frame_version/4`, the one comparison the
-  shell's dispatcher of a canvas's acts makes too): a credential
-  presented for another version or another grant is refused, and one
-  whose version reads more than its grant's shape, or whose tincture
-  holds no grant, is refused `consent_required`. A bearer copied out of its frame carries
+  must still stand on the installed release
+  (`Compendium.tincture_frame_version/3`, the one comparison the shell's
+  dispatcher of a canvas's acts makes too): a credential presented for
+  another release is refused. A bearer copied out of its frame carries
   exactly this authority and nothing wider.
 
   On a canvas's own data path the bearer is established first and refused
   `forbidden` (`frame_path_mismatch`) unless it is the credential of the
-  frame the path names, before its version or grant is read, any charge
-  is made or anything is reached.
+  frame the path names, before its version is read, any charge is made
+  or anything is reached.
 
   The context carries the origin `interactive` (`Prima.Origin`): the
   frame admission path is an interactive surface's, and nothing a frame
@@ -39,9 +37,8 @@ defmodule Emissary.Web.FrameAdmission do
   ## The rate
 
   Each frame credential holds an invocation rate, charged on every
-  request (`frame_invocation_max` per `frame_invocation_window_ms`), and
-  a public page the same rate per address and tincture (`charge/1`),
-  refused over its bound with a typed refusal. Both settings serve a
+  request (`frame_invocation_max` per `frame_invocation_window_ms`,
+  `charge/1`), refused over its bound with a typed refusal. Both settings serve a
   stale value, so a store outage answers the last one read.
   """
 
@@ -49,14 +46,12 @@ defmodule Emissary.Web.FrameAdmission do
   alias Sanctum.Context
 
   @typedoc """
-  An admitted caller: its context, its route (`:protected` for a frame,
-  `:public` for a public page), its tincture, the manifest and declaration
-  of the version it opened, its rate key and, for a frame, the bearer and
+  An admitted frame: its context, its tincture, the manifest and
+  declaration of the version it opened, its rate key, and the bearer and
   address it asked with.
   """
   @type caller :: %{
           required(:ctx) => Context.t(),
-          required(:route) => :protected | :public,
           required(:tincture) => map(),
           required(:manifest) => map(),
           required(:declaration) => term(),
@@ -67,8 +62,8 @@ defmodule Emissary.Web.FrameAdmission do
   @doc """
   The frame whose credential `bearer` is, asking from `client_ip`: its
   credential established, then, on a canvas path, that it is the
-  credential of the frame the path names, then the version it opened and
-  the grant it was opened under, each read again now.
+  credential of the frame the path names, then the version it opened,
+  read again now.
 
   Options: `path:` is `:shared` (the default) or `{:canvas, frame_id}`;
   `entry:` is the listener the request or its stream came in by, which
@@ -86,11 +81,10 @@ defmodule Emissary.Web.FrameAdmission do
     with {:ok, ctx} <-
            establish(instance, bearer, client_ip, Keyword.take(opts, [:held, :entry])),
          :ok <- on_path(ctx, path),
-         {:ok, grant} <- frame_grant(ctx) do
+         {:ok, opened} <- frame_version(ctx) do
       {:ok,
-       Map.merge(grant, %{
+       Map.merge(opened, %{
          ctx: ctx,
-         route: :protected,
          tincture: ctx.frame.reference,
          bearer: bearer,
          client_ip: client_ip,
@@ -100,37 +94,27 @@ defmodule Emissary.Web.FrameAdmission do
   end
 
   # The context carries the frame path's origin from here on, which the
-  # runs it starts record.
+  # runs it starts record: how the call was admitted, not that a person is
+  # watching.
   defp establish(instance, bearer, client_ip, opts) do
     case Sanctum.Caller.establish(
            instance,
            {:frame_credential, bearer},
            [client_ip: client_ip] ++ opts
          ) do
-      {:ok, %Context{frame: %{}} = ctx} -> {:ok, interactive(ctx)}
+      {:ok, %Context{frame: %{}} = ctx} -> {:ok, %{ctx | origin: :interactive}}
       {:error, reason} -> {:error, credential_refusal(reason)}
     end
   end
 
   # A canvas path is its own open's: a bearer of any other frame derives
-  # nothing on it, its version and grant unread.
+  # nothing on it, its version unread.
   defp on_path(%Context{frame: %{frame_id: frame_id}}, {:canvas, frame_id}), do: :ok
   defp on_path(%Context{}, {:canvas, _another}), do: {:error, frame_path_mismatch()}
   defp on_path(%Context{}, :shared), do: :ok
 
-  @doc """
-  The frame admission path's origin on `ctx`. It records how the call was
-  admitted, not that a person is watching: a hidden frame's credential
-  still stands only under a background grant, and its calls are admitted
-  on this path all the same.
-  """
-  @spec interactive(Context.t()) :: Context.t()
-  def interactive(%Context{} = ctx), do: %{ctx | origin: :interactive}
-
-  defp frame_grant(%Context{frame: frame} = ctx) do
-    %{reference: reference, version_digest: digest, grant_revision: revision} = frame
-
-    with {:ok, manifest} <- Compendium.tincture_frame_version(ctx, reference, digest, revision),
+  defp frame_version(%Context{frame: %{reference: reference, version_digest: digest}} = ctx) do
+    with {:ok, manifest} <- Compendium.tincture_frame_version(ctx, reference, digest),
          {:ok, declaration} <- declaration(manifest) do
       {:ok, %{manifest: manifest, declaration: declaration}}
     end
@@ -157,9 +141,8 @@ defmodule Emissary.Web.FrameAdmission do
 
   @doc """
   Charge `caller` one request of its invocation rate: per frame
-  credential, per address and tincture for a public page, each in its
-  CYFR's own bucket, so a frame of one CYFR spends nothing of another's
-  frame of the same ids.
+  credential, in its CYFR's own bucket, so a frame of one CYFR spends
+  nothing of another's frame of the same ids.
   """
   @spec charge(caller()) :: :ok | {:error, Prima.Refusal.t()}
   def charge(%{rate_key: key, ctx: %Context{instance: instance}}) do
@@ -197,13 +180,13 @@ defmodule Emissary.Web.FrameAdmission do
   # Refusals
   # ---------------------------------------------------------------------------
 
-  @doc "The refusal of a request that carries no frame credential and names no public tincture."
+  @doc "The refusal of a request that carries no frame credential."
   @spec no_frame() :: Prima.Refusal.t()
   def no_frame do
     %Prima.Refusal{
       class: :unauthenticated,
       reason: :no_frame,
-      message: "This request carries no frame credential and names no public tincture"
+      message: "This request carries no frame credential"
     }
   end
 

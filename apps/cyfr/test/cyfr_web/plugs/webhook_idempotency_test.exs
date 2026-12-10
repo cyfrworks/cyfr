@@ -16,13 +16,12 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
 
   defp create_hook!(ctx, name, opts \\ %{}) do
     Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.handler")
 
     {:ok, %{slug: slug}} =
       Sanctum.TestContext.create_webhook(
         ctx,
         Map.merge(
-          %{name: name, target_ref: "r:local.handler", function: "api#run", profile_id: profile},
+          %{name: name, target_ref: "r:local.handler", function: "api#run"},
           opts
         )
         |> Map.put_new(:replay_protection, "none")
