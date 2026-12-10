@@ -28,7 +28,9 @@ defmodule Opus.Host.EgressTest do
   edge grants it. Every `egress_pin_cases` and
   `egress_policy_cases` vector of `tests/fixtures/host_api.json` is
   answered as it names, and every refusal is recorded as a denial of the
-  attempt's reagent, by its reference.
+  attempt's reagent, by its reference. A request's number is bound to the
+  URL the keeper sends it as, so each of its `pinned_urls` is rechecked
+  under that URL.
 
   Names resolve through scripted resolvers and never through the network.
   """
@@ -448,6 +450,40 @@ defmodule Opus.Host.EgressTest do
       refute Enum.any?(Resolver.looked_up(), fn {host, _family} -> host == "login.other.test" end)
 
       assert fixture |> denials() |> Enum.map(& &1.decision) == List.duplicate("denied", 4)
+    end
+  end
+
+  describe "the pinned_urls of tests/fixtures/host_api.json" do
+    test "each guest's URL is pinned as it names, and only the keeper's recheck with the URL it sends spends its number" do
+      Resolver.script("api.example.test", :inet, [{203, 0, 113, 10}])
+      fixture = attached!(["*"])
+      cases = @vectors["pinned_urls"]
+      forms = cases |> Enum.map(& &1["form"]) |> Enum.uniq()
+      assert length(cases) >= 15 and length(forms) >= 10
+
+      for c <- cases do
+        number = number()
+
+        assert {:ok, %PinnedTarget{scheme: scheme, host: host, port: port, ask_no: ^number}} =
+                 pin(fixture, c["url"], :fetch, ask_no: number),
+               c["why"]
+
+        assert %{"scheme" => scheme, "host" => host, "port" => port} == c["pin"], c["why"]
+
+        # A request the keeper would send apart is another request.
+        for other <- forms, other != c["form"] do
+          assert {:error, :call_mismatch} =
+                   pin(fixture, other, :fetch, ask_no: number, recheck: true),
+                 "#{c["why"]}: #{other}"
+        end
+
+        assert {:ok, %PinnedTarget{ask_no: ^number}} =
+                 pin(fixture, c["form"], :fetch, ask_no: number, recheck: true),
+               c["why"]
+
+        assert {:error, :spent} = pin(fixture, c["form"], :fetch, ask_no: number, recheck: true),
+               c["why"]
+      end
     end
   end
 

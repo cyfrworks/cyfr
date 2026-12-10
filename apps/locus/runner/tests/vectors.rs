@@ -36,6 +36,7 @@ use cyfr_runner::assignment::{self, Assignment};
 use cyfr_runner::auth::{self, Attempt, AttemptKeys, CallFields, Direction};
 use cyfr_runner::control::{self, Environment, EnvironmentRefusal, Message, Relay};
 use cyfr_runner::host::{self, Caller, Op, Outcome, Place, Post, Reached, Reading, Retry};
+use cyfr_runner::imports::http::{Origin, Url};
 use cyfr_runner::relay::{self, Channel, Incoming, Outgoing};
 use cyfr_runner::wire;
 
@@ -1321,6 +1322,40 @@ fn host_every_url_is_taken_as_prima_takes_it() {
     for case in urls {
         let text = s(&case["text"]);
         assert_eq!(wire::is_url(text), !case["url"].is_null(), "{text:?}");
+    }
+}
+
+// Every case of host_api.json's pinned_urls: the target the runner's frame
+// names for a guest's URL, and the origin the pin CYFR answers for it must
+// name, from which the service writes the URL it sends and rechecks the
+// request with (the case's form, the URL the request's number is bound
+// to). The form reads as the same target and origin.
+#[test]
+fn host_each_pinned_urls_target_and_origin_are_the_vectors() {
+    let v = fixture("host_api.json");
+    let urls = cases(&v["pinned_urls"], "pinned_urls");
+    assert!(urls.len() >= 15, "{} pinned urls", urls.len());
+    for case in urls {
+        let why = s(&case["why"]);
+        let pin = &case["pin"];
+        let origin = Origin {
+            scheme: s(&pin["scheme"]).to_owned(),
+            host: s(&pin["host"])
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned(),
+            port: u16::try_from(n(&pin["port"])).expect("a port"),
+        };
+        for text in [s(&case["url"]), s(&case["form"])] {
+            let url = Url::parse(text).unwrap_or_else(|| panic!("{why}: {text}"));
+            assert!(url.admissible(), "{why}: {text}");
+            assert_eq!(
+                url.path_and_query().as_str(),
+                s(&case["target"]),
+                "{why}: {text}"
+            );
+            assert_eq!(url.origin().as_ref(), Some(&origin), "{why}: {text}");
+        }
     }
 }
 

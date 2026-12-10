@@ -376,6 +376,73 @@ func TestTheRecheckNamesThePinsNumberAndItsSpentAnswerEndsPinSpent(t *testing.T)
 	}
 }
 
+// pinnedURL is one case of host_api.json's pinned_urls: a guest's URL, the
+// target the runner's frame names for it, the pin CYFR answers for it and
+// the URL the service sends the request as.
+type pinnedURL struct {
+	Why    string `json:"why"`
+	URL    string `json:"url"`
+	Target string `json:"target"`
+	Pin    struct {
+		Scheme string `json:"scheme"`
+		Host   string `json:"host"`
+		Port   int    `json:"port"`
+	} `json:"pin"`
+	Form string `json:"form"`
+}
+
+// The service sends a pinned request as the URL the vectors' pinned_urls
+// write of the pin it holds and the runner's frame, and asks its recheck
+// with that URL, under the pin's number: the URL CYFR bound the number to,
+// however the guest spelled its own. A pin naming that URL's origin is the
+// request's.
+func TestARecheckAsksWithTheURLTheServiceSends(t *testing.T) {
+	var v struct {
+		PinnedURLs []pinnedURL `json:"pinned_urls"`
+	}
+	vector(t, "host_api.json", &v)
+	if len(v.PinnedURLs) < 15 {
+		t.Fatalf("%d pinned URLs", len(v.PinnedURLs))
+	}
+	host, b, s := ownAsker(t)
+	expires := uint64(time.Now().Add(time.Minute).UnixMilli())
+	for i, c := range v.PinnedURLs {
+		number := uint64(i + 1)
+		ip, family := "203.0.113.10", 4
+		if strings.HasPrefix(c.Pin.Host, "[") {
+			ip, family = unbracket(c.Pin.Host), 6
+		}
+		pin := pinned.Pin{ID: "pin_V" + strconv.Itoa(i), IP: ip, Family: family, Scheme: c.Pin.Scheme,
+			Port: c.Pin.Port, Host: c.Pin.Host, ExpiresAt: expires, AskNo: number}
+		req, _ := pinnedAdmitted(b, heldPin{pin: pin, purpose: "fetch"},
+			runnerwire.Frame{Method: "GET", Path: c.Target, Headers: [][2]string{}})
+		if req.url != c.Form {
+			t.Errorf("%s: %s is sent as %s; want %s", c.Why, c.URL, req.url, c.Form)
+		}
+		answer := map[string]any{"v": 4, "ok": map[string]any{"id": pin.ID, "ip": ip, "family": family,
+			"scheme": pin.Scheme, "port": pin.Port, "host": pin.Host, "expires_at": expires, "ask_no": number}}
+		plain, err := wirejson.Write(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host.Answer("egress_pin", runtimetest.Sealed(plain))
+		if got, code := s.decided(context.Background(), b, req); code != "" || got.AskNo != number {
+			t.Errorf("%s: the recheck read %+v, refused %q", c.Why, got, code)
+		}
+	}
+	asked := host.Requests("egress_pin")
+	if len(asked) != len(v.PinnedURLs) {
+		t.Fatalf("CYFR was asked %d rechecks", len(asked))
+	}
+	for i, c := range v.PinnedURLs {
+		want := map[string]any{"url": c.Form, "purpose": "fetch",
+			"ask_no": wirejson.Number(strconv.Itoa(i + 1)), "recheck": true}
+		if !sameArgs(asked[i].Args, want) {
+			t.Errorf("%s: the recheck asked %v; want %v", c.Why, asked[i].Args, want)
+		}
+	}
+}
+
 // A recheck whose answer was lost is asked once more under the same number,
 // as egress_pin's class says, and answered spent, its number spent by the
 // first: the fetch ends pin_spent and reaches no upstream, and the relay
