@@ -91,9 +91,7 @@ by their own canonical text). The home's side is one read (`fixture.exs`
   whole;
 - every row of the shares and of their use, read from the tables whole;
 - once Ana has signed in, every question and every standing answer of
-  her athanor, read from the tables whole but their `action` column, which
-  the proof leaves out (each is named by its `line`), and the shares
-  offered to her;
+  her athanor, read from the tables whole, and the shares offered to her;
 - once Bea has signed in, her row and the shares offered to her under the
   context her request holds (`fixture.exs` `held_claim`), or the refusal.
 

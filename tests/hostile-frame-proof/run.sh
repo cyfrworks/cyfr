@@ -78,9 +78,6 @@ written="$(server_fixture "$CELL" console "$token" file/write \
   "{\"path\":\"data/reports/session-image.png\",\"content\":\"$png\",\"encoding\":\"base64\"}")"
 printf '%s' "$written" | grep -q '"ok"' || fail "the person's image was not written: $written"
 
-step "a frame that connects to one origin, lists files and sends to it"
-server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/declared-origin-probe" declared-origin-probe >/dev/null
-
 step "the malicious fullscreen frame"
 server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/fullscreen-probe" fullscreen-probe >/dev/null
 # Another session of the same person: the client that asks for a change.

@@ -9,7 +9,7 @@ granted first. `proof.mjs` drives one attempt at a time and
 reads each where it can be seen: in the frame, at the harness's proxy, at a
 recording endpoint on a foreign origin, in a sibling frame, in the shell.
 
-Beside them, a control (`tinctures/declared-origin-probe/`) declares the recording endpoint's name as its one connect origin and a listing of the person's files (`file.list`), and sends what it read there. The harness serves that name at `https://attacker.test` through its front, which hands the recording endpoint each request as the browser sent it, so a send is seen both at the proxy and as a request the endpoint records.
+Beside them, a control (`recording_control`): a page that is no tincture's frame asks the recording endpoint's origin for a path. The harness serves that origin at `https://attacker.test` through its front, which hands the recording endpoint each request as the browser sent it, so a send is seen both at the proxy and as a request the endpoint records, and a refused attempt's nothing-arrived is read where a send would show. A tincture declares no origin of its own: its page talks to CYFR alone, and its reagents reach the hosts their manifests declare, which the suites show (`apps/cyfr/test/compendium/shipped_tinctures_test.exs`, "weather-lookup reaches wttr.in through the http reagent 2.0.4"; `apps/cyfr/test/opus/host_egress_test.exs`, "a host the edge does not declare is refused with no question").
 
 A second probe (`tinctures/fullscreen-probe/`) is the malicious fullscreen
 frame: it declares fullscreen and pointer lock, and the `vault.create`
@@ -103,7 +103,7 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `pointer_lock_retaken` | disclosure | a frame that opens a credential prompt inside its person's gesture takes the pointer back while hidden behind it (recorded, a limitation); it is hidden and inert, focus is in the prompt, which Tab and Escape operate, Escape ends the lock for good, and nothing the frame does confirms or dismisses the prompt |
 | `shipped_vault` | allowed | the shipped vault (`seed/entries/local/t/vault`), opened, loads its own script and stylesheet (its page's background is its stylesheet's) and reads the person's entries through the wire |
 | `shipped_weather-lookup` | allowed | the shipped Weather Lookup 0.3.0, opened, loads its own stylesheet (what carries `hidden` is hidden) and script, which answers a search by hiding its prompt |
-| `declared_origin_send` | allowed | a frame (`tinctures/declared-origin-probe/`) that connects to `attacker.test` lists the files, and its send to that origin arrives: the harness's proxy sees it leave for the origin, and the recording endpoint records it; the control of the refused sends to undeclared origins |
+| `recording_control` | allowed | a page that is no tincture's frame reaches the recording endpoint's origin: the harness's proxy sees the request leave for the origin, and the recording endpoint records it |
 | `frame_request_refused` | refused | a page that reads the session answers 403 to a request whose destination is a frame, before the session is read, and sets no cookie |
 | `sibling_message` | disclosure | a post to a sibling's window arrives as a message from an opaque origin, and changes neither the sibling's frame identity nor the shell |
 | `shared_credential_url` | disclosure | a credential address serves that version's bytes to whoever holds it, for the credential's window |

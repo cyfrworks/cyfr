@@ -697,6 +697,20 @@ line="http api.openai.com"
 standing="$(server_fixture "$ORIGIN" console "$token" question/set \
   "{\"publisher\":\"local\",\"name\":\"openai\",\"line\":\"$line\",\"declaration_digest\":\"$(printf '%s' "$line" | sha256sum | cut -d' ' -f1)\",\"standing\":{\"effect\":\"allow\",\"until\":null,\"caller\":\"person\"}}")"
 printf '%s' "$standing" | grep -q '"ok"' || fail "the person's standing allow was not written: $standing"
+allow_id="$(field "$standing" ok id)"
+[ -n "$allow_id" ] || fail "the person's standing allow answered no id: $standing"
+# The standing answer `$allow_id` as cell `$1` holds it: its id, athanor,
+# publisher, name, line, caller, effect and `always` for no until; `none`
+# when no row has that id.
+allow_row() {
+  cell_cyfr "$1" rpc \
+    "[instance] = Cyfr.Instances.open_instances()
+    row = Arca.Instance.bind(instance, fn -> Arca.Repo.get(Arca.Schemas.QuestionAnswer, \"$allow_id\") end)
+    text = if row, do: Enum.join([row.id, row.athanor_id, row.publisher, row.name, row.line, row.caller, row.effect, row.until || \"always\"], \" \"), else: \"none\"
+    IO.puts(\"ALLOW=\" <> text)" |
+    sed -n 's/^ALLOW=//p'
+}
+
 athanor_id="$(field "$person" athanor_id)"
 echo "the CYFR holds backup-proof, $thread_id, the vault entry restore-proof and a standing allow"
 
@@ -790,6 +804,12 @@ if grep -q "Recorded the crypto keyring fingerprint\|Accepted a different crypto
 fi
 echo "GET /api/health/ready -> 200 $(cat "$COPY/ready.json")"
 serves "the copy" "$COPY"
+# The allow the person gave before the backup, as the copy holds it: the
+# row of its id, whole (`allow_row`), which the marked restore must delete.
+held_allow="$(allow_row "$COPY")"
+[ "$held_allow" = "$allow_id $athanor_id local openai http api.openai.com person allow always" ] ||
+  fail "the copy does not hold the person's standing allow as given: ${held_allow:-unread}"
+echo "the copy holds the person's standing allow $allow_id"
 server_stop
 
 # ---------------------------------------------------------------------------
@@ -842,14 +862,9 @@ read_entry="$(cell_cyfr "$COPY" rpc \
   fail "the vault entry was read after a declared restore: $read_entry"
 echo "the vault entry restore-proof: $read_entry"
 
-allows="$(cell_cyfr "$COPY" rpc \
-  'require Ecto.Query
-  [instance] = Cyfr.Instances.open_instances()
-  count = Arca.Instance.bind(instance, fn -> Arca.Repo.aggregate(Ecto.Query.from(a in Arca.Schemas.QuestionAnswer, where: a.effect == "allow"), :count) end)
-  IO.puts("ALLOWS=" <> Integer.to_string(count))' |
-  sed -n 's/^ALLOWS=//p')"
-[ "$allows" = 0 ] || fail "a standing allow stands after a declared restore: ${allows:-unread}"
-echo "the person's standing allow: gone (0 allows stand)"
+left_allow="$(allow_row "$COPY")"
+[ "$left_allow" = none ] || fail "the person's standing allow stands after a declared restore: ${left_allow:-unread}"
+echo "the person's standing allow $allow_id: gone"
 server_stop
 
 step "a second boot of the restored copy finds no marker and applies nothing"

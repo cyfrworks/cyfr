@@ -738,12 +738,16 @@ def test_pinned_egress(stack, plane):
             expect(stack.start(attempt)[1] == {"v": 4, "ok": True}, f"a reagent fetching {url} starts")
             outputs[case] = closed_output(plane, attempt, case)
             pins = plane.seen("egress_pin", attempt["execution_id"])
+            # Each pin names the call's number, the run's first guarded call.
             # A granted pin is asked for again by the relay as the request
-            # leaves, the send decided on the run as it stands then; a
-            # refused one ends the fetch before any send.
-            asks = 2 if case == "fetch" else 1
-            expect(len(pins) == asks and all(p["args"] == {"url": url, "purpose": "fetch"} for p in pins),
-                   f"{case}: the control plane was asked to pin {url} {asks} time(s), runner then relay", pins)
+            # leaves, a recheck under the same number, the send decided on the
+            # run as it stands then; a refused one ends the fetch before any
+            # send. Each ask is compared whole, as tests/fixtures/host_api.json
+            # carries egress_pin's args.
+            asked = {"ask_no": 1, "purpose": "fetch", "url": url}
+            expected = [asked, {**asked, "recheck": True}] if case == "fetch" else [asked]
+            expect([p["args"] for p in pins] == expected,
+                   f"{case}: the control plane was asked to pin {url} {len(expected)} time(s), runner then relay", pins)
             if case == "fetch":
                 expect(pins[0]["answered"] == "ok", f"fetch: {host} was pinned to {gateway}", plane.pins[-1:])
             else:

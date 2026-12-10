@@ -460,14 +460,6 @@ function classified(table, row, read, problems) {
   return out;
 }
 
-// `action` is not part of what a person decides: a question's and an
-// answer's row is compared without it.
-const withoutAction = (row) => {
-  if (!row || typeof row !== "object") return row;
-  const { action: _action, ...rest } = row;
-  return rest;
-};
-
 // Everything the README names, as the home holds it (`fixture.exs`
 // `state`), every field through its class, shaped for the one comparison.
 function storedState(state, read, problems) {
@@ -477,8 +469,8 @@ function storedState(state, read, problems) {
   return {
     entries: each("vault_entries", s.entries),
     defaults: each("vault_defaults", s.defaults),
-    questions: each("questions", s.questions, withoutAction),
-    answers: each("question_answers", s.answers, withoutAction),
+    questions: each("questions", s.questions),
+    answers: each("question_answers", s.answers),
   };
 }
 
