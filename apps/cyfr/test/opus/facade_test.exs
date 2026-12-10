@@ -41,6 +41,10 @@ defmodule Opus.FacadeTest do
     # (`Opus.Memory`).
     memory: 2,
     participants: 0,
+    # What follows a turn's end, after its commit, for the step questions
+    # its terminal write closed: Aqua's turn-end sites (`Aqua.Tape`,
+    # `Aqua.Runner`) announce them as a run's end announces its own.
+    questions_closed: 3,
     read_threads: 2,
     resume_lease_watch: 1,
     run_child: 5,

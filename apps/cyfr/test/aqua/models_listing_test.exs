@@ -25,20 +25,9 @@ defmodule Aqua.ModelsListingTest do
     test_path =
       Path.join(System.tmp_dir!(), "models_listing_#{System.unique_integer([:positive])}")
 
-    keys = [:test_storage, :seed_path]
-    prev = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :test_storage, {:local, test_path})
-    Application.put_env(:arca, :seed_path, @seed_root)
-
-    on_exit(fn ->
-      File.rm_rf!(test_path)
-
-      for {key, value} <- prev do
-        if value,
-          do: Application.put_env(:arca, key, value),
-          else: Application.delete_env(:arca, key)
-      end
-    end)
+    on_exit(fn -> File.rm_rf!(test_path) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
+    Prima.Test.Env.put_app_env(:arca, :seed_path, @seed_root)
 
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
     {:ok, ctx: ctx}
