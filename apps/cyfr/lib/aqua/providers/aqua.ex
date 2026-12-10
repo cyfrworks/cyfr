@@ -220,8 +220,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("tools_mode", :string,
               nullable: true,
               enum: ~w(automatic manual),
-              description:
-                "update only, the soul ('aqua'): 'manual' asks the person on a card before each tool call; 'automatic', the mode when none is set (null sets it), uses the tools without asking. A crew member runs under the soul's."
+              description: "update only, the soul: 'manual' asks before each tool call"
             ),
             Arg.new("content", :string,
               bulk: true,

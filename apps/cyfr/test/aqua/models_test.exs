@@ -17,8 +17,6 @@ defmodule Aqua.ModelsTest do
 
   alias Cyfr.Test.Instances
 
-  require Ecto.Query
-
   alias Sanctum.Context
 
   setup tags do
