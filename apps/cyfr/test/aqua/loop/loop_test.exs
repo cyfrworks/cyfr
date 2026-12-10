@@ -1492,7 +1492,7 @@ defmodule Aqua.LoopTest do
              %{input: 10, output: 0, models: ["resolved-model"], accounting: :partial}
   end
 
-  # A call that runs is still the chain's to admit (§5.4): it goes through
+  # A call that runs is still the chain's to admit (§5.3): it goes through
   # the gate, in the chain, whatever the turn's offered set let run, with
   # the lineage the host stamps, never one the model wrote. A turn has no
   # admitting call, so the decision names no parent call.
