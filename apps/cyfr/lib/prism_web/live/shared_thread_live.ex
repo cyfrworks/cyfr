@@ -3,8 +3,9 @@
 
 defmodule PrismWeb.SharedThreadLive do
   @moduledoc """
-  A shared thread, opened in the chat overlay (`PrismWeb.ChatOverlayLive`)
-  as a nested LiveView of its own: what its people said, with their
+  A shared thread, opened on the chat tab of Aqua's panel
+  (`PrismWeb.AquaPanelLive`), beside the External thread's Aqua tab, as a
+  nested LiveView of its own: what its people said, with their
   names, files and times in the reader's own zone
   (`PrismWeb.CoreComponents.local_time/1`), a composer that posts words
   and files, and a header with the thread's people and invitations.
@@ -14,7 +15,9 @@ defmodule PrismWeb.SharedThreadLive do
   through the gate's `shared_thread` tool (`PrismWeb.Ops.call_tool/3`),
   the read included, under the person's
   own seat: any of a thread's people renames it, adds someone by name,
-  removes someone, withdraws an invitation, makes an invitation link to
+  removes someone (once the person says yes on the panel's layer, as the
+  pane beside it asks: `{:prompt, pid, prompt}` to the view that renders
+  it), withdraws an invitation, makes an invitation link to
   this CYFR naming the thread (`invitation.create`), offering an optional
   name and saying when the link opens only on this computer
   (`local_only`), or a private one for someone using the CYFR app: the
@@ -25,14 +28,16 @@ defmodule PrismWeb.SharedThreadLive do
   invitation link admits that app alone; a request refused stays in its
   field beside the refusal; on a CYFR with no private address, which can
   have no link, the form says it has none and offers no app's request.
-  It archives it or leaves it. A pair is a thread of two that gains and
-  loses no one, so its only control is leave.
+  It archives it or leaves it, each asked on the panel's layer too; a
+  chat mounted with no host asks nothing. A pair is a thread of two that
+  gains and loses no one, so its only control is leave. The composer's
+  words, "Write to" the thread, are its box's label too.
 
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
   message posted reads the messages after the last one shown; any other
   change reads the thread and its people again, and a thread the person
-  no longer sits in, or that was archived, says so — the chat around the
-  pane moves on (`PrismWeb.ChatOverlayLive`). The message list opens at
+  no longer sits in, or that was archived, says so — the panel around it
+  moves on (`PrismWeb.AquaPanelLive`). The message list opens at
   its newest post and follows new posts while the person is reading the
   end. Sending a post brings its sender back to the end.
   A file opens through
@@ -48,10 +53,6 @@ defmodule PrismWeb.SharedThreadLive do
 
   # One page of messages, as the tool reads them.
   @page 500
-
-  # The layer a yes or no of the thread's is asked on: the chat around it
-  # holds none.
-  @layer "system-layer-shared"
 
   # The session's own, kept current by the guard; a shared thread is no
   # athanor's, so none is named here.
@@ -159,17 +160,13 @@ defmodule PrismWeb.SharedThreadLive do
       end
 
     {:noreply,
-     PrismWeb.SystemLayer.ask(
-       socket,
-       %{
-         title: "Remove #{name} from this thread?",
-         sentence: "They no longer read it or post in it.",
-         label: "Remove from thread",
-         event: "remove",
-         params: %{"user-id" => user_id}
-       },
-       @layer
-     )}
+     ask(socket, %{
+       title: "Remove #{name} from this thread?",
+       sentence: "They no longer read it or post in it.",
+       label: "Remove from thread",
+       event: "remove",
+       params: %{"user-id" => user_id}
+     })}
   end
 
   def handle_event("remove", %{"user-id" => user_id}, socket) do
@@ -253,16 +250,12 @@ defmodule PrismWeb.SharedThreadLive do
 
   def handle_event("ask_archive", _params, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(
-       socket,
-       %{
-         title: "Archive this thread for everyone in it?",
-         sentence: "It is archived for every person in it, not only for you.",
-         label: "Archive thread",
-         event: "archive"
-       },
-       @layer
-     )}
+     ask(socket, %{
+       title: "Archive this thread for everyone in it?",
+       sentence: "It is archived for every person in it, not only for you.",
+       label: "Archive thread",
+       event: "archive"
+     })}
   end
 
   def handle_event("ask_leave", _params, socket) do
@@ -274,11 +267,7 @@ defmodule PrismWeb.SharedThreadLive do
         else: {"Leave this thread?", "Your messages stay in it for the people who remain."}
 
     {:noreply,
-     PrismWeb.SystemLayer.ask(
-       socket,
-       %{title: title, sentence: sentence, label: "Leave thread", event: "leave"},
-       @layer
-     )}
+     ask(socket, %{title: title, sentence: sentence, label: "Leave thread", event: "leave"})}
   end
 
   def handle_event("archive", _params, socket) do
@@ -393,6 +382,18 @@ defmodule PrismWeb.SharedThreadLive do
   defp call(socket, tool, args),
     do: call_tool(socket, tool, Map.put(args, "thread", socket.assigns.thread_id))
 
+  # A yes or no of the chat's, asked on the layer of the panel that holds
+  # it, as the pane beside it asks: its yes comes back to this view as
+  # `{:system_layer_ask, event, params}`, through its hook. A chat mounted
+  # with no host (a test's isolated mount) asks nothing.
+  defp ask(%{parent_pid: pid} = socket, ask) when is_pid(pid) do
+    {:ok, prompt} = PrismWeb.SystemLayer.Prompt.ask(ask, self())
+    send(pid, {:prompt, self(), prompt})
+    socket
+  end
+
+  defp ask(socket, _ask), do: socket
+
   @impl true
   def handle_async(:add, {:ok, {tag, result}}, socket),
     do:
@@ -424,7 +425,7 @@ defmodule PrismWeb.SharedThreadLive do
     )
   end
 
-  # The chat that holds the pane hears who was added (`{:person_added,
+  # The panel that holds the chat hears who was added (`{:person_added,
   # thread, name}`), and drops its refusal of them.
   defp added(socket, {name, {:ok, _added}}) do
     if pid = socket.parent_pid,
@@ -497,8 +498,6 @@ defmodule PrismWeb.SharedThreadLive do
   defp title(%{kind: "pair", with: %{name: name}}), do: name
   defp title(%{title: title}) when is_binary(title), do: title
   defp title(_thread), do: "Thread"
-
-  defp layer_id, do: @layer
 
   defp pair?(%{kind: "pair"}), do: true
   defp pair?(_thread), do: false
@@ -705,8 +704,8 @@ defmodule PrismWeb.SharedThreadLive do
           </button>
         </form>
 
-        <%!-- The pane is nested in the chat, whose page draws no flash of
-             the pane's own: its messages are drawn here. --%>
+        <%!-- The chat is nested in the panel, whose page draws no flash of
+             the chat's own: its messages are drawn here. --%>
         <.flash
           :for={kind <- [:info, :error]}
           :if={Phoenix.Flash.get(@flash, kind)}
@@ -791,6 +790,7 @@ defmodule PrismWeb.SharedThreadLive do
             phx-change="update_input"
             rows="1"
             placeholder={"Write to " <> title(@thread)}
+            aria-label={"Write to " <> title(@thread)}
             class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
           >{@input}</textarea>
           <button
@@ -801,13 +801,6 @@ defmodule PrismWeb.SharedThreadLive do
           </button>
         </div>
       </form>
-
-      <.live_component
-        module={PrismWeb.SystemLayer}
-        id={layer_id()}
-        context={@context}
-        listen={false}
-      />
     </div>
     """
   end

@@ -75,6 +75,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   defp route(athanor), do: Athanors.route_slug(athanor)
 
+  # An External thread as the panel hands it to the pane, as its `room` or
+  # among the chats a line may be pasted onto (`paste_to`).
+  defp room(id, title), do: %{"shared_thread_id" => id, "title" => title}
+
+  # The box that reads the room into each send, ticked or not.
+  @read_box ~s(input[phx-click="toggle_read_room"])
+
   # A post's files stored where its refs name them, so the pane draws them
   # as kept: a file whose bytes are gone is drawn as removed.
   defp kept!(actor, row) do
@@ -211,8 +218,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         payload: %{"schedule" => %{"id" => "sched_brief", "name" => "Morning brief"}}
       })
 
-    room = PrismWeb.RoomFeed.room("sthr_beside", "Plans")
-    pane = open_pane(conn, athanor, thread, %{"room" => room})
+    room = room("sthr_beside", "Plans")
+    pane = open_pane(conn, athanor, thread, %{"room" => room, "paste_to" => [room]})
     shown = ~s([id$="-m-#{fire.id}"])
 
     assert has_element?(pane, shown, "Schedule · Morning brief")
@@ -226,26 +233,103 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert has_element?(pane, ~s(button[phx-click="paste"]), "Paste to Plans")
   end
 
-  test "each line's paste names the shared thread beside the pane, where a press posts it, after Chat moves to another and once it closes",
+  test "each line's paste names the chat the panel offers first, where a press posts it, after the panel picks another and with none picked, and goes once no chat is offered",
        %{conn: conn, athanor: athanor, thread: thread} do
-    pane =
-      open_pane(conn, athanor, thread, %{"room" => PrismWeb.RoomFeed.room("sthr_beside", "Plans")})
+    plans = room("sthr_beside", "Plans")
+    other = room("sthr_other", "Other")
+    pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
 
     paste = ~s(button[phx-click="paste"])
     assert has_element?(pane, paste, "Paste to Plans")
 
-    send(pane.pid, PrismWeb.RoomFeed.room("sthr_other", "Other") |> Cyfr.Bus.RoomInView.new())
+    send(pane.pid, {:room, other, [other]})
     assert has_element?(pane, paste, "Paste to Other")
     refute has_element?(pane, paste, "Paste to Plans")
 
-    send(pane.pid, Cyfr.Bus.RoomInView.new(nil))
+    # No External thread picked, a chat to paste onto still offers Paste.
+    send(pane.pid, {:room, nil, [other]})
+    assert has_element?(pane, paste, "Paste to Other")
+
+    send(pane.pid, {:room, nil, []})
     refute has_element?(pane, paste)
+  end
+
+  test "with no room and two chats offered, a line's paste names the first and offers the second, where a press posts it with its credit",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, first} = Sanctum.SharedThreads.create(instance, user.user_id, "First")
+    {:ok, second} = Sanctum.SharedThreads.create(instance, user.user_id, "Second")
+
+    {:ok, answer} =
+      Threads.append(Sanctum.Context.actor(here), thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "They mean Friday."
+      })
+
+    pane =
+      open_pane(conn, athanor, thread, %{
+        "paste_to" => [room(first.id, "First"), room(second.id, "Second")]
+      })
+
+    # The line's Paste names the first chat; the second is offered behind
+    # the way to choose another.
+    line = ~s([id$="-m-#{answer.id}"])
+    paste = ~s(#{line} button[phx-click="paste"])
+    offered = ~s(#{line} details button[phx-click="paste"])
+
+    # With no room there is no box, and Paste stands all the same.
+    refute has_element?(pane, @read_box)
+    assert has_element?(pane, ~s(#{paste}[phx-value-to="#{first.id}"]), "Paste to First")
+    refute has_element?(pane, offered, "Paste to First")
+    assert has_element?(pane, ~s(#{offered}[phx-value-to="#{second.id}"]), "Paste to Second")
+
+    html = pane |> element(offered, "Paste to Second") |> render_click()
+    assert html =~ "Pasted onto Second — attributed to you."
+
+    # Posted on the chat chosen, as the person's, marked as their Aqua's
+    # words; nothing on the first.
+    {:ok, said} = Sanctum.SharedThreads.messages(instance, user.user_id, second.id)
+    copy = Enum.find(said, &(&1.content == "They mean Friday."))
+    assert copy.author == user.user_id
+    assert copy.shared_agent == true
+
+    {:ok, none} = Sanctum.SharedThreads.messages(instance, user.user_id, first.id)
+    refute Enum.any?(none, &(&1.content == "They mean Friday."))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "beside a room the box starts ticked, another room ticks it again, and the same room keeps it as the person left it",
+       %{conn: conn, athanor: athanor, thread: thread} do
+    plans = room("sthr_beside", "Plans")
+    other = room("sthr_other", "Other")
+    pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
+
+    assert has_element?(pane, "#{@read_box}[checked]")
+
+    pane |> element(@read_box) |> render_click()
+    refute has_element?(pane, "#{@read_box}[checked]")
+
+    send(pane.pid, {:room, other, [other, plans]})
+    assert has_element?(pane, ~s(label[id$="-read-room"]), "Read Other with each message")
+    assert has_element?(pane, "#{@read_box}[checked]")
+
+    pane |> element(@read_box) |> render_click()
+    send(pane.pid, {:room, room("sthr_other", "Other renamed"), [other, plans]})
+    assert has_element?(pane, ~s(label[id$="-read-room"]), "Read Other renamed with each message")
+    refute has_element?(pane, "#{@read_box}[checked]")
+
+    # With no room there is no box.
+    send(pane.pid, {:room, nil, [other, plans]})
+    refute has_element?(pane, @read_box)
   end
 
   test "the pane's notice fades as Prism's notices do, and goes when the shared thread beside it or the thread it shows changes",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
-    pane =
-      open_pane(conn, athanor, thread, %{"room" => PrismWeb.RoomFeed.room("sthr_beside", "Plans")})
+    plans = room("sthr_beside", "Plans")
+    other = room("sthr_other", "Other")
+    pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
 
     notice = ~s([id$="-flash-error"])
 
@@ -253,7 +337,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     pane |> element(~s(button[phx-click="paste"]), "Paste to Plans") |> render_click()
     assert has_element?(pane, ~s(#{notice}[phx-hook="FlashAutoHide"]), "Could not paste")
 
-    send(pane.pid, PrismWeb.RoomFeed.room("sthr_other", "Other") |> Cyfr.Bus.RoomInView.new())
+    send(pane.pid, {:room, other, [other]})
     refute has_element?(pane, notice)
 
     pane |> element(~s(button[phx-click="paste"]), "Paste to Other") |> render_click()
@@ -1059,6 +1143,81 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert {:ok, 0} = Threads.unread(actor, seen)
   end
 
+  test "the read mark moves only while the pane is in sight, and to the newest row shown once it shows again",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+    {:ok, %{read_seq: unread}} = Threads.get(actor, thread.id)
+
+    {:ok, said} =
+      Threads.append(actor, thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "an answer"
+      })
+
+    # Mounted out of sight, the pane moves nothing at its mount.
+    pane = open_pane(conn, athanor, thread, %{"in_sight" => false})
+    assert render(pane) =~ "an answer"
+    assert {:ok, %{read_seq: ^unread}} = Threads.get(actor, thread.id)
+
+    send(pane.pid, {:in_sight, true})
+    _ = render(pane)
+    assert {:ok, %{read_seq: seq}} = Threads.get(actor, thread.id)
+    assert seq == said.seq
+
+    # Out of sight again, a row that lands is drawn and the mark holds.
+    send(pane.pid, {:in_sight, false})
+
+    {:ok, later} =
+      Aqua.Tape.append(here, thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "a later answer"
+      })
+
+    Prima.Test.Wait.wait_until(
+      fn -> render(pane) =~ "a later answer" end,
+      5_000,
+      "the later row drawn"
+    )
+
+    assert {:ok, %{read_seq: ^seq}} = Threads.get(actor, thread.id)
+
+    send(pane.pid, {:in_sight, true})
+    _ = render(pane)
+    landed = later.seq
+    assert {:ok, %{read_seq: ^landed} = seen} = Threads.get(actor, thread.id)
+    assert {:ok, 0} = Threads.unread(actor, seen)
+  end
+
+  test "the box is labelled with the words that name who receives it: Aqua, and with no member Say something",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+    box = ~s(textarea[id$="-textarea"])
+    ask = "Ask Aqua…  (Enter to send · Shift+Enter for newline)"
+    empty = "Say something…  (Enter to send · Shift+Enter for newline)"
+
+    pane = open_pane(conn, athanor, thread)
+    assert has_element?(pane, ~s(#{box}[aria-label="#{ask}"][placeholder="#{ask}"]))
+
+    # No member at all: every agent gone, and another attempt's claim keeps
+    # a read of the roster from seeding Aqua again (`Aqua.Files.Seed`).
+    assert :ok =
+             Arca.Overlay.with_internal_writes(fn -> Arca.delete_tree(actor, ["aqua"]) end)
+
+    {:ok, _held} =
+      Arca.ProvisioningClaims.claim(
+        actor,
+        "boot_elsewhere/seed_held",
+        "first_need",
+        60_000,
+        :none
+      )
+
+    pane = open_pane(conn, athanor, thread)
+    assert has_element?(pane, ~s(#{box}[aria-label="#{empty}"][placeholder="#{empty}"]))
+  end
+
   test "what the pane pushes names the pane it is for, and a page it points at is a link, never pushed",
        %{conn: conn, user: user, athanor: athanor, thread: thread} do
     # The pages these navigate to are dev's, the mode the host names.
@@ -1251,8 +1410,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
          athanor: athanor,
          thread: thread
        } do
-    room = PrismWeb.RoomFeed.room("sthr_beside", "Plans")
-    pane = open_pane(conn, athanor, thread, %{"room" => room})
+    room = room("sthr_beside", "Plans")
+    pane = open_pane(conn, athanor, thread, %{"room" => room, "paste_to" => [room]})
     html = render(pane)
     assert html =~ "hello"
 
