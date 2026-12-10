@@ -802,14 +802,14 @@ defmodule Aqua.ScheduleTurnsTest do
                 ]}
     end
 
-    defp published!(ctx) do
+    defp published!(ctx, manifest \\ %{}) do
       name = "sched-app-#{System.unique_integer([:positive])}"
 
       {:ok, _entry} =
         Compendium.Registry.publish_bytes(
           ctx,
           Cyfr.Test.Guests.wasm(:reagent),
-          %{name: name, version: "1.0.0", manifest: Jason.encode!(%{})},
+          %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
@@ -875,6 +875,90 @@ defmodule Aqua.ScheduleTurnsTest do
         assert {:ok, record} = Opus.Record.get(ctx, brain.id)
         assert Opus.Record.caller(record) == {:ok, {:agent, "aqua"}}
       end
+    end
+
+    test "a launch of a reagent whose ask no answer covers stops asked, leaves its card for " <>
+           "the schedule's creator and the turn goes on to its reply; an always lets the next " <>
+           "fire's launch run",
+         %{ctx: ctx} do
+      app =
+        published!(ctx, %{"asks" => [%{"name" => "delete_table", "title" => "delete a table"}]})
+
+      ask = %{
+        "ask_no" => 1,
+        "action" => "delete_table",
+        "summary" => "Drop the table users",
+        "operation" => "DROP TABLE users"
+      }
+
+      launch =
+        call("r1", "execution", %{
+          "action" => "run",
+          "reference" => app <> ":1.0.0",
+          "function" => "api#run",
+          "args" => %{}
+        })
+
+      start_supervised!(
+        {ScriptedWorker,
+         ref: [@model, app],
+         script: [
+           launch,
+           {:ask, ask},
+           reply("it stopped at a question"),
+           launch,
+           {:ask, ask},
+           {:output, %{"answered" => true}},
+           reply("ran it")
+         ]}
+      )
+
+      id = schedule!(ctx, "Asker", "run the reagent")
+      occurrence = fire!(ctx, id)
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
+
+      # Nobody watches a fire: the launched run stops at its line and its
+      # launch closes with the run's own words; the turn answers all the same.
+      turn = await_status(ctx, turn_of(ctx, occurrence).id, "completed")
+      stopped = Opus.Close.stopped_at_line()
+
+      assert [%{outcome: "error", child_execution_id: root}] = launches(ctx, turn)
+
+      assert %{status: "failed", error_message: ^stopped} =
+               Arca.Repo.get!(Arca.Schemas.Execution, root)
+
+      assert %{state: "completed"} = ended!(ctx, occurrence, "completed")
+
+      assert [%{content: "it stopped at a question"}] =
+               Enum.filter(
+                 Threads.messages(actor(ctx), turn.thread_id),
+                 &(&1.kind == "text" and &1.turn_id == turn.id and &1.sent_by == "aqua")
+               )
+
+      # Its card is left for the schedule's creator, asked for the agent the
+      # launch ran as.
+      assert [%{state: "left", line: "ask delete_table", caller: "agent:aqua"} = left] =
+               Arca.Repo.all(from(q in Arca.Schemas.Question, where: q.execution_id == ^root))
+
+      assert left.user_id == ctx.user_id
+
+      assert {:ok, _} =
+               Sanctum.Gate.call_external("question", ctx, %{
+                 "action" => "answer",
+                 "ref" => left.ref,
+                 "answer" => %{"effect" => "allow", "lasts" => "always"}
+               })
+
+      assert %{state: "allowed"} = Arca.Repo.get!(Arca.Schemas.Question, left.ref)
+
+      # The next fire's launch passes the line the always covers.
+      next = fire!(ctx, id)
+      assert ScheduleTurns.drain(Instances.a()) == %{next.id => :sent}
+      turn = await_status(ctx, turn_of(ctx, next).id, "completed")
+
+      assert [%{outcome: "ok", child_execution_id: ran}] = launches(ctx, turn)
+      assert %{status: "completed"} = Arca.Repo.get!(Arca.Schemas.Execution, ran)
+      assert Enum.sort(runs_of(ctx, app)) == Enum.sort([root, ran])
     end
 
     test "a fire's turn that finds its claim another server's says so plainly, and ends nothing",
