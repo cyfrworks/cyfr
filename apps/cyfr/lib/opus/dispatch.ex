@@ -94,17 +94,14 @@ defmodule Opus.Dispatch do
 
   @typedoc """
   A run claimed for a runner that already runs: its signed assignment, its
-  attempt's keys, its attempt by the ids its CYFR's file holds, and what
-  its vault edge discloses (`secrets`): a disclosed
-  entry's projected fields or a publisher's provided values, and never an
-  attach-only entry's or a share's, which CYFR attaches to the run's
-  requests instead.
+  attempt's keys and its attempt by the ids its CYFR's file holds. It
+  carries no credential: only its attempt hands one to its run, at a
+  credential line.
   """
   @type claimed :: %{
           assignment: Prima.Assignment.token(),
           attempt_keys: WorkerAuth.attempt_keys(),
-          attempt: WorkerAuth.attempt(),
-          secrets: %{optional(String.t()) => String.t()}
+          attempt: WorkerAuth.attempt()
         }
 
   @typedoc """
@@ -174,9 +171,9 @@ defmodule Opus.Dispatch do
   In order: the run is admitted with the calling process as its waiter;
   its attempt takes a `:child` execution slot, waiting as `run/4` does; its
   assignment is signed; the attempt row is claimed for the runner
-  (`Arca.ExecutionAttempts.claim/5`, under the run's grant) and what the
-  run's vault edge discloses is unsealed (`Opus.Attempt.attach/3`);
-  and the attempt is handed to the
+  (`Arca.ExecutionAttempts.claim/5`, under the run's grant) and the
+  runner attached to it (`Opus.Attempt.attach/3`), which hands over no
+  credential; and the attempt is handed to the
   runner (`Opus.Attempt.hand_over/1`). Answers
   `{:ok, claimed}` (`t:claimed/0`), or, when any step refuses, the refusal
   the run was closed with: `{:error, reason}` as `Opus.Close`
@@ -548,15 +545,14 @@ defmodule Opus.Dispatch do
              boot: boot
            }),
          :ok <- claim_row(admitted, claimant),
-         {:ok, secrets} <-
+         {:ok, _no_credential} <-
            Attempt.attach(admitted.close.ctx.instance, admitted.execution_id, claimant),
          :ok <- Attempt.hand_over(admitted.attempt) do
       {:ok,
        %{
          assignment: issued.assignment,
          attempt_keys: issued.attempt_keys,
-         attempt: issued.attempt,
-         secrets: secrets
+         attempt: issued.attempt
        }}
     else
       _refused ->

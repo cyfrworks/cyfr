@@ -41,7 +41,6 @@ defmodule Opus.AttemptMaskingTest do
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
     fixture = attached!(ctx)
     :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
-    assert fixture.secrets == %{}
     masking!(fixture, @field)
 
     {:ok, ctx: ctx, fixture: fixture, id: fixture.execution_id}
@@ -227,7 +226,6 @@ defmodule Opus.AttemptMaskingTest do
     refute_bytes(status)
 
     state = :sys.get_state(fixture.pid)
-    assert state.secrets == %{}
     assert length(state.dispensed) == 1
     assert map_size(state.emit.held) == 1
     refute_unmasked(state)

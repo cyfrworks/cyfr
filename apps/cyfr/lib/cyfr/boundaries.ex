@@ -2112,7 +2112,7 @@ defmodule Cyfr.Boundaries do
     ],
     # A reagent's ask is decided and waited on for the host's side of the
     # call (`Opus.Host.Question`), and a run's end announces the questions
-    # it closed (`Opus.Record`); a person's open questions are attention's
+    # it closed or left (`Opus.Record`); a person's open questions are attention's
     # refresh (`Cyfr.Providers.Attention`). Aqua reads the entries a
     # person's standing answers allow a launch (`Aqua.Hands`), asks a
     # manual turn's step and reads its decision (`Aqua.Loop`), and reads
@@ -2126,6 +2126,7 @@ defmodule Cyfr.Boundaries do
       ask_step: 3,
       decision: 2,
       ended: 4,
+      left: 3,
       offered_entries: 3,
       recipient: 1,
       wait: 4,

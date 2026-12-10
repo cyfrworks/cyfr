@@ -977,6 +977,82 @@ defmodule Sanctum.QuestionsTest do
                Questions.ask(asking(person.ctx, :schedule), run!(person), 1, request())
     end
 
+    test "an always on a left card closes the other left cards of its line it covers, one " <>
+           "a watched run's deadline left among them, and leaves another caller's waiting",
+         person do
+      past = DateTime.add(DateTime.utc_now(), -60, :second)
+
+      [first, second, agent] =
+        for caller <- ["person", "person", "agent:helper"],
+            do: run!(person, deadline: past, caller: caller)
+
+      for run <- [first, second, agent] do
+        assert {:answer, :asked} = Questions.ask(asking(person.ctx, :schedule), run, 1, request())
+      end
+
+      # A watched run's card, left when its run ended past its deadline.
+      watched = run!(person, deadline: past)
+      assert {:pending, lapsed} = Questions.ask(asking(person.ctx), watched, 1, request())
+      assert {:ok, %{closed_questions: [%{state: "left"}]}} = end!(person.ctx, watched)
+
+      [ref, covered, theirs] =
+        for run <- [first, second, agent], do: elem(by_key(person, run, 1), 1).ref
+
+      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, ref, always("allow"))
+
+      assert {:ok, [%{ref: ^theirs, state: "left"}]} = Questions.pending(person.ctx)
+      [%{id: standing_id}] = standing(person.ctx)
+
+      for closed <- [covered, lapsed] do
+        assert %{state: "allowed", standing_answer_id: ^standing_id} = row(person.ctx, closed)
+        assert_received {:question, :answered, %{ref: ^closed}, false}
+      end
+
+      # A no set beforehand for the other caller closes theirs.
+      assert {:ok, _standing} =
+               Questions.set(
+                 person.ctx,
+                 "local",
+                 "tables",
+                 "ask delete_table",
+                 shown("delete_table"),
+                 %Prima.Question.Standing{effect: :deny, caller: {:agent, "helper"}}
+               )
+
+      assert {:ok, []} = Questions.pending(person.ctx)
+      assert %{state: "denied"} = row(person.ctx, theirs)
+      assert_received {:question, :answered, %{ref: ^theirs}, false}
+    end
+
+    test "a credential line's and a secret line's always for one caller cover no other " <>
+           "caller's call",
+         person do
+      release = ship_needing!(person.ctx)
+      entry = vault_entry!(person.ctx, "disclosed", "example.com", %{attach_only: false})
+      run = fn caller -> run!(person, reference: @mailer, release: release, caller: caller) end
+
+      for line <- [{:credential, {"key", "api.example.com"}}, {:secret, "key"}] do
+        text = Prima.Question.Line.encode(line)
+
+        assert {:ok, _standing} =
+                 Questions.set(
+                   person.ctx,
+                   "local",
+                   "mailer",
+                   text,
+                   Questions.line_digest(text),
+                   %Prima.Question.Standing{effect: :allow, caller: :person},
+                   %{vault_entry_id: entry.id}
+                 )
+
+        assert {:answer, {:allowed, %{vault_entry_id: used}}} =
+                 credential(person, run.("person"), 1, line, nil)
+
+        assert used == entry.id
+        assert {:pending, _ref} = credential(person, run.("agent:helper"), 1, line, nil)
+      end
+    end
+
     test "a turn's tool notes.keep question opens with the person's Aqua as caller and is answered",
          person do
       step = %{

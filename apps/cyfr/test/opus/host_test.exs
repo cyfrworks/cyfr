@@ -119,9 +119,11 @@ defmodule Opus.HostTest do
 
   describe "attach" do
     test "claims the attempt for the runner and hands no credential over" do
-      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
 
-      assert fixture.secrets == %{}
+      assert AttemptFixtures.call(fixture, "attach", %{"assignment" => fixture.assignment}) ==
+               %{"v" => 4, "ok" => %{}}
+
       claimed = Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt)
       assert claimed.claimed_by == fixture.runner
     end

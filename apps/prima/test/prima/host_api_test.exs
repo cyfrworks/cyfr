@@ -3,9 +3,9 @@
 
 defmodule Prima.HostAPITest do
   @moduledoc """
-  A field name a `secret_denied` `record_denial` carries is the guest's, so
-  the contract bounds it: 1 to 256 bytes of UTF-8 without a control
-  character, which the runner reports and CYFR records, and nothing else.
+  A field name a `secret_get` asks for is the guest's, so the contract
+  bounds it: 1 to 256 bytes of UTF-8 without a control character, which
+  the runner sends and CYFR records, and nothing else.
 
   Every host call of `tests/fixtures/host_api.json` reproduces from its
   fields and the vector keys: its sealed body, its header over the sealed

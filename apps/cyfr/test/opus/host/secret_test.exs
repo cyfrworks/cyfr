@@ -13,7 +13,7 @@ defmodule Opus.Host.SecretTest do
   read. A run that holds a credential calls no reagent and no
   tool, and what it emits is masked. An OAuth token is dispensed so too,
   after the line `credential <need> <provider>` of the need declared for
-  its provider.
+  its provider, and never for a need CYFR only attaches.
   """
 
   use ExUnit.Case, async: false
@@ -51,6 +51,13 @@ defmodule Opus.Host.SecretTest do
       "scopes" => ["fixture.scope"],
       "hosts" => ["www.googleapis.com"],
       "disclose" => true
+    },
+    "mail" => %{
+      "type" => "oauth:microsoft",
+      "reason" => "to send mail as you",
+      "scopes" => ["fixture.scope"],
+      "hosts" => ["graph.microsoft.com"],
+      "attach" => %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
     }
   }
 
@@ -73,7 +80,7 @@ defmodule Opus.Host.SecretTest do
       "publisher" => "local",
       "caps" => %{
         "egress" => %{
-          "domains" => ["upstream.test", "www.googleapis.com"],
+          "domains" => ["upstream.test", "www.googleapis.com", "graph.microsoft.com"],
           "methods" => ["GET"],
           "schemes" => ["https"]
         }
@@ -141,6 +148,27 @@ defmodule Opus.Host.SecretTest do
         oauth_scopes: ["fixture.scope"],
         disclose: true,
         destination: %{"hosts" => ["www.googleapis.com"], "scheme" => "https"}
+      })
+
+    entry
+  end
+
+  # The person's own OAuth entry fitting the need `mail`, disclosed, with
+  # the endpoints a provider with no preset names.
+  defp mail_entry!(ctx) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "mail #{System.unique_integer([:positive])}",
+        kind: "oauth",
+        provider_hint: "microsoft",
+        oauth: %{"access_token" => "eyJ.mail-token"},
+        oauth_endpoints: %{
+          "authorize_url" => "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+          "token_url" => "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+        },
+        oauth_scopes: ["fixture.scope"],
+        disclose: true,
+        destination: %{"hosts" => ["graph.microsoft.com"], "scheme" => "https"}
       })
 
     entry
@@ -303,5 +331,25 @@ defmodule Opus.Host.SecretTest do
                    "output" => %{"said" => "ya29.tok"}
                  })
              })
+  end
+
+  test "a token of a need CYFR only attaches is refused before any card, even with an " <>
+         "entry its line allows",
+       %{ctx: ctx} do
+    fixture = run!(ctx)
+    always!(fixture, "credential mail microsoft", mail_entry!(ctx))
+
+    assert %{"error" => "guest_error", "type" => "disclosure_refused", "message" => "microsoft"} =
+             AttemptFixtures.call(fixture, "oauth_token", %{
+               "ask_no" => 1,
+               "provider" => "microsoft"
+             })
+
+    assert waiting(ctx) == []
+
+    # The refusal bound no number: a token of a need the reagent reads
+    # itself asks its line under it.
+    assert AttemptFixtures.call(fixture, "oauth_token", %{"ask_no" => 1, "provider" => "google"}) ==
+             %{"v" => 4, "error" => "asked", "ask_no" => 1}
   end
 end

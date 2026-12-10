@@ -604,7 +604,7 @@ func Admitted(t testing.TB, parent, child Attempt) Answer {
 		t.Fatalf("the child's keys do not open under its parent's: %v", err)
 	}
 	return Ok(map[string]any{"assignment": child.Assignment.Token, "attempt_keys": sealed,
-		"input": string(child.Input), "secrets": map[string]any{}})
+		"input": string(child.Input)})
 }
 
 // Token is payload's assignment token: its JSON and a MAC of 32 bytes,
