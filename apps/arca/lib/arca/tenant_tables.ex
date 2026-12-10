@@ -27,9 +27,11 @@ defmodule Arca.TenantTables do
 
   # Every table carrying `athanor_id`, children first. `verify_roster!/1`
   # checks this against the live schema, so a new athanor-scoped table
-  # fails every opening until it is named. Two of them may hold rows with no
-  # athanor — `sessions` and `decision_logs`: a null-tenant decision is
-  # the host's, purged under its own retention.
+  # fails every opening until it is named. Four of them may hold rows with
+  # no athanor — `sessions` and `decision_logs`: a null-tenant decision is
+  # the host's, purged under its own retention; and `threads` and
+  # `messages`: a shared thread or a pair and its lines, a place several
+  # people talk in, which no athanor holds.
   @roster [
     "execution_events",
     "rate_windows",
@@ -123,9 +125,8 @@ defmodule Arca.TenantTables do
   # `request_rate_windows` are the node's pre-authentication limits: no
   # session, and so no athanor, stands behind them.
   #
-  # `shared_threads`, `shared_thread_members` and `shared_messages` are a
-  # place several people talk in, its people and what they say: no athanor
-  # holds a shared thread.
+  # `thread_members` are a shared thread's people, its seats and its
+  # invitations: no athanor holds a shared thread.
   #
   # `invitations` are invitations to this CYFR: the instance's admission,
   # naming at most a shared thread, which no athanor holds either.
@@ -142,9 +143,7 @@ defmodule Arca.TenantTables do
     "person_identities",
     "directory_heads",
     "request_rate_windows",
-    "shared_threads",
-    "shared_thread_members",
-    "shared_messages",
+    "thread_members",
     "invitations",
     "memory_endpoints"
   ]
