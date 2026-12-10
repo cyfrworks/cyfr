@@ -82,9 +82,11 @@ defmodule Sanctum.Questions do
   several ask. An allowed entry counts while it is live: an own entry
   still active, a share still offered to the recipient
   (`Sanctum.Shares.offered_with_use/1`). The entries a card offers are
-  every one `Sanctum.VaultReader.fits?/2` admits for the need (its
-  provider, fields and scopes) whose destination serves it, the allowed
-  first, then the fit, own before shared, the name and the id; the
+  every one whose kind and destination serve the need and that
+  `Sanctum.VaultReader.fit/3` admits on the line (its fields and scopes,
+  and its provider label for an OAuth need or a `secret` line), the
+  allowed first, then ranked as the grant sheet ranked them: the need's
+  provider label, the fit, own before shared, the name and the id; the
   athanor's default for the provider is marked as a suggestion.
 
   A person removes one (`forget/2`); a reagent's go in the transaction
@@ -1121,12 +1123,13 @@ defmodule Sanctum.Questions do
   # The entries a card offers for `need` (`Prima.Manifest.Needs.from_manifest/1`'s)
   # on a line of `kind`, each marked `allowed` when one of `allowed` names
   # it and `suggested` when it is the athanor's default for the need's
-  # provider: the allowed first, then an exact fit before a wildcard one,
-  # an own entry before a share, then name and id, so the order is total.
-  # A candidate is one `Sanctum.VaultReader.fits?/2` admits, the fit the
-  # attach checks again at use, so a picked entry never asks its line
-  # again for not fitting. A `secret` line, whose material the reagent
-  # reads itself, is met by a disclosed own entry alone.
+  # provider: the allowed first, then the grant sheet's order, the need's
+  # own provider label first, an exact fit before a wildcard one, an own
+  # entry before a share, then name and id, so the order is total. A
+  # candidate is one `Sanctum.VaultReader.fit/3` admits on the line's
+  # kind, the fit the attach checks again at use, so a picked entry never
+  # asks its line again for not fitting. A `secret` line, whose material
+  # the reagent reads itself, is met by a disclosed own entry alone.
   defp ranked(sources, need, kind, allowed) do
     default = Map.get(sources.defaults, need.qualifier)
 
@@ -1148,10 +1151,12 @@ defmodule Sanctum.Questions do
   defp candidates(sources, need, kind) do
     reads_itself = kind == :secret or reads_itself?(need)
 
-    own = Enum.flat_map(sources.own, &own_candidate(&1, need, reads_itself))
+    own = Enum.flat_map(sources.own, &own_candidate(&1, need, kind, reads_itself))
 
     shares =
-      if reads_itself, do: [], else: Enum.flat_map(sources.shares, &share_candidate(&1, need))
+      if reads_itself,
+        do: [],
+        else: Enum.flat_map(sources.shares, &share_candidate(&1, need, kind))
 
     own ++ shares
   end
@@ -1159,17 +1164,18 @@ defmodule Sanctum.Questions do
   # A need the reagent reads itself is met by a disclosed entry alone.
   defp reads_itself?(need), do: Needs.disclose_only?(need) or Map.get(need, :disclose) == true
 
-  defp own_candidate(entry, need, reads_itself) do
+  defp own_candidate(entry, need, kind, reads_itself) do
     candidate =
       %{
         source: "own",
         entry_id: entry.id,
         name: entry.name,
         provider: entry.provider_hint,
-        fit: fit(need, entry)
+        fit: fit(need, entry),
+        label_match: entry.provider_hint != "" and entry.provider_hint == need.qualifier
       }
 
-    if candidate.fit != nil and fits?(entry, need) and
+    if candidate.fit != nil and fits?(entry, need, kind) and
          (not entry.attach_only or not reads_itself),
        do: [candidate],
        else: []
@@ -1177,7 +1183,7 @@ defmodule Sanctum.Questions do
 
   # A share is attach-only: it meets any need it fits that the reagent
   # does not read itself.
-  defp share_candidate(share, need) do
+  defp share_candidate(share, need, kind) do
     candidate =
       %{
         source: "share",
@@ -1186,11 +1192,12 @@ defmodule Sanctum.Questions do
         owner: share.owner,
         provider: share.provider_hint,
         fit: fit(need, share),
+        label_match: share.provider_hint != "" and share.provider_hint == need.qualifier,
         used_today: Map.get(share, :used_today),
         person_daily: Map.get(share, :person_daily)
       }
 
-    if candidate.fit != nil and fits?(share, need),
+    if candidate.fit != nil and fits?(share, need, kind),
       do: [candidate],
       else: []
   end
@@ -1209,19 +1216,19 @@ defmodule Sanctum.Questions do
   defp fit(_need, _entry), do: nil
 
   # The one fit a credential line's entry is held to, at the card and at
-  # the attach: the need's provider (its type's qualifier), its fields
-  # and, for OAuth, exactly its scopes.
-  defp fits?(entry_or_share, need) do
-    Sanctum.VaultReader.fits?(entry_or_share, %{
-      provider: need.qualifier,
-      fields: need.fields,
-      scopes: need.scopes
-    })
+  # the attach (`Sanctum.VaultReader.fit/3`), on the declared need: its
+  # provider (its type's qualifier), fields and scopes.
+  defp fits?(entry_or_share, need, kind) do
+    Sanctum.VaultReader.fits?(
+      entry_or_share,
+      %{provider: need.qualifier, fields: need.fields, scopes: need.scopes},
+      kind
+    )
   end
 
   defp rank(candidate) do
-    {candidate.fit == "wildcard", source_rank(candidate.source), candidate.name,
-     candidate_id(candidate)}
+    {not candidate.label_match, candidate.fit == "wildcard", source_rank(candidate.source),
+     candidate.name, candidate_id(candidate)}
   end
 
   defp source_rank("own"), do: 0

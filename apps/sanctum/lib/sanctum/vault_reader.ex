@@ -206,22 +206,48 @@ defmodule Sanctum.VaultReader do
   @type need :: Prima.Authority.Blob.Edge.need()
 
   @doc """
-  Whether the vault entry `entry` fits the credential need `need`: its
-  provider hint is the need's provider, it holds the fields the need reads
-  (`field_map/2` names a map), and for an OAuth need, one naming scopes,
-  its scopes are exactly the need's, since a token is dispensed for every
-  scope the entry holds and never fewer (`Sanctum.Vault.OAuth.dispense/5`).
-  `entry` is an athanor's own entry as the store holds it, its lists
-  stored as JSON text, or a share's view (`Sanctum.Shares`), its lists
-  decoded. The one reading of a fit: a credential line's entries, its
-  answer's entry and the attach all decide by it.
+  Whether the vault entry `entry` serves the credential need `need` on a
+  line of `kind` (`:credential`, the default, or `:secret`): `:ok` when it
+  holds the fields the need reads (`field_map/2` names a map) and, for an
+  OAuth need, one naming scopes, exactly its scopes, since a token is
+  dispensed for every scope the entry holds and never fewer
+  (`Sanctum.Vault.OAuth.dispense/5`); else `{:error, :entry_unfit}`. Its
+  provider hint is held to the need's provider only where material is
+  dispensed for a provider, an OAuth need and a secret line (`{:error,
+  {:provider_mismatch, provider}}`); elsewhere the hint only ranks the
+  entries a card offers (`Sanctum.Questions`), and the entry's kind and
+  destination are decided against the need its release declares. `entry`
+  is an athanor's own entry as the store holds it, its lists stored as
+  JSON text, or a share's view (`Sanctum.Shares`), its lists decoded. The
+  one reading of a fit: a credential line's entries, its answer's entry
+  and the attach all decide by it.
   """
-  @spec fits?(map(), need()) :: boolean()
-  def fits?(entry, %{provider: provider, scopes: scopes} = need) do
-    hint = Map.get(entry, :provider_hint)
+  @spec fit(map(), need(), :credential | :secret) ::
+          :ok | {:error, :entry_unfit | {:provider_mismatch, String.t()}}
+  def fit(entry, %{provider: provider, scopes: scopes} = need, kind \\ :credential)
+      when kind in [:credential, :secret] do
+    cond do
+      field_map(entry, need) == nil ->
+        {:error, :entry_unfit}
 
-    is_binary(hint) and hint != "" and hint == provider and field_map(entry, need) != nil and
-      (scopes == [] or Enum.sort(Enum.uniq(scopes)) == stored_list(entry, :oauth_scopes))
+      scopes != [] and Enum.sort(Enum.uniq(scopes)) != stored_list(entry, :oauth_scopes) ->
+        {:error, :entry_unfit}
+
+      (kind == :secret or scopes != []) and not labelled?(entry, provider) ->
+        {:error, {:provider_mismatch, provider}}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc "Whether `fit/3` answers `:ok`."
+  @spec fits?(map(), need(), :credential | :secret) :: boolean()
+  def fits?(entry, need, kind \\ :credential), do: fit(entry, need, kind) == :ok
+
+  defp labelled?(entry, provider) do
+    hint = Map.get(entry, :provider_hint)
+    is_binary(hint) and hint != "" and hint == provider
   end
 
   @doc """
@@ -244,19 +270,22 @@ defmodule Sanctum.VaultReader do
   @doc """
   The athanor's own entry `entry_id` a person's answer chose for `need`,
   read for a run's credential line: the context actor's, active and
-  fitting the need (`fits?/2`), its material read only by the module that
-  asks. Nothing is unsealed. An entry the store does not hold is
-  `{:error, :not_found}`, one not active `{:error, {:entry_unavailable,
-  status}}`, and one that no longer fits `{:error, :entry_unfit}`: each
-  asks its line again. A store that could not answer is `{:error,
-  :unavailable}`.
+  fitting the need on a line of `kind` (`fit/3`), its material read only
+  by the module that asks. Nothing is unsealed. An entry the store does
+  not hold is `{:error, :not_found}`, one not active `{:error,
+  {:entry_unavailable, status}}`, and one that does not fit `fit/3`'s
+  refusal: each asks its line again. A store that could not answer is
+  `{:error, :unavailable}`.
   """
-  @spec chosen(Context.t(), String.t(), need()) :: {:ok, map()} | {:error, error()}
-  def chosen(%Context{} = ctx, entry_id, need) when is_binary(entry_id) and is_map(need) do
+  @spec chosen(Context.t(), String.t(), need(), :credential | :secret) ::
+          {:ok, map()} | {:error, error()}
+  def chosen(%Context{} = ctx, entry_id, need, kind \\ :credential)
+      when is_binary(entry_id) and is_map(need) do
     case Arca.VaultStorage.get(Context.actor(ctx), entry_id) do
       {:ok, entry} ->
         with :ok <- check_status(entry),
-             do: if(fits?(entry, need), do: {:ok, entry}, else: {:error, :entry_unfit})
+             :ok <- fit(entry, need, kind),
+             do: {:ok, entry}
 
       {:error, :not_found} ->
         {:error, :not_found}
@@ -269,8 +298,9 @@ defmodule Sanctum.VaultReader do
   @doc """
   The secret fields of the athanor's own entry `entry_id`, chosen for
   `need`, keyed by the fields the reagent reads: the entry as `chosen/3`
-  reads it, disclosed (an attach-only entry is `{:error,
-  :disclosure_refused}`), its provider hint the need's, then unsealed and
+  reads it for a secret line, so its provider hint is the need's,
+  disclosed (an attach-only entry is `{:error,
+  :disclosure_refused}`), then unsealed and
   projected through `field_map/2`. A mapped field the material lacks is
   `{:error, {:missing_field, name}}`, never a partial projection. A share
   is never read here: its material never crosses as bytes.
@@ -278,9 +308,8 @@ defmodule Sanctum.VaultReader do
   @spec secret(Context.t(), String.t(), need()) ::
           {:ok, %{String.t() => String.t()}} | {:error, error()}
   def secret(%Context{} = ctx, entry_id, need) when is_binary(entry_id) and is_map(need) do
-    with {:ok, entry} <- chosen(ctx, entry_id, need),
+    with {:ok, entry} <- chosen(ctx, entry_id, need, :secret),
          :ok <- check_disclosed(entry),
-         :ok <- check_provider_hint(entry, need.provider),
          {:ok, payload} <- open(ctx, entry) do
       resolve_secrets(ctx, entry, payload, field_map(entry, need))
     end
@@ -289,9 +318,9 @@ defmodule Sanctum.VaultReader do
   @doc """
   An OAuth access token from the athanor's own entry `entry_id`, chosen
   for `need`, an OAuth need naming its scopes (`{:error,
-  :no_oauth_material}` for one naming none): the entry as `chosen/3` reads
-  it, disclosed, its provider hint the need's provider and its scopes the
-  need's (`check_disclosed`, `check_provider_hint`,
+  :no_oauth_material}` for one naming none): the entry as `chosen/4` reads
+  it, so its provider hint is the need's provider and its scopes the
+  need's, disclosed and its scopes projected (`check_disclosed`,
   `check_scope_projection`), each decided before anything is unsealed;
   then the token `Sanctum.Vault.OAuth.dispense/5` answers for those scopes.
   """
@@ -299,7 +328,6 @@ defmodule Sanctum.VaultReader do
   def token(%Context{} = ctx, entry_id, %{scopes: [_ | _]} = need) when is_binary(entry_id) do
     with {:ok, entry} <- chosen(ctx, entry_id, need),
          :ok <- check_disclosed(entry),
-         :ok <- check_provider_hint(entry, need.provider),
          :ok <- check_scope_projection(entry, %{projection: %{scopes: need.scopes}}),
          {:ok, payload} <- open(ctx, entry) do
       resolve_oauth(ctx, entry, payload, %{projection: %{scopes: need.scopes}}, need.provider)

@@ -178,14 +178,32 @@ defmodule Sanctum.AttachTest do
                )
     end
 
+    test "an entry labelled for another provider, or for none, serves an attached need: " <>
+           "its label only ranks it",
+         %{ctx: ctx} do
+      for hint <- ["other.com", ""] do
+        entry = entry!(ctx, %{provider_hint: hint})
+
+        assert {:ok, %{source: :own}} =
+                 Attach.check(ctx, ctx.user_id, @need, {:entry, entry.id})
+
+        assert {:ok, %{value: @secret}} =
+                 Attach.attach(
+                   ctx,
+                   ctx.user_id,
+                   {"api_key", @need},
+                   {:entry, entry.id},
+                   request("https://api.example.com/v1")
+                 )
+      end
+    end
+
     test "an entry that does not fit the need is refused before anything is unsealed", %{
       ctx: ctx
     } do
       url = request("https://api.example.com/v1")
 
       for {entry, need} <- [
-            # Another provider.
-            {entry!(ctx, %{provider_hint: "other.com"}), @need},
             # Fields the need reads that the entry does not hold.
             {entry!(ctx, %{fields: %{"KEY" => @secret, "ORG" => "o"}}),
              %{@need | fields: ["SECRET"]}}
@@ -373,7 +391,7 @@ defmodule Sanctum.AttachTest do
       assert last_used(terry, entry) == nil
     end
 
-    test "an OAuth need or another provider's attaches nothing, with no use counted" do
+    test "an OAuth need attaches nothing from a share, with no use counted" do
       terry = own!("Terry")
       alice = own!("Alice")
       {entry, share} = shared!(terry)
@@ -384,15 +402,6 @@ defmodule Sanctum.AttachTest do
                  alice,
                  alice.user_id,
                  {"api_key", %{@need | scopes: ["scope.a"]}},
-                 {:share, share.id},
-                 url
-               )
-
-      assert {:error, :entry_unfit} =
-               Attach.attach(
-                 alice,
-                 alice.user_id,
-                 {"api_key", %{@need | provider: "other.com"}},
                  {:share, share.id},
                  url
                )

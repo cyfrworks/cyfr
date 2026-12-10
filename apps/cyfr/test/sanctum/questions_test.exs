@@ -830,24 +830,26 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, {:allowed, %{vault_entry_id: ^kept}}} = ask.(run.(), 1, nil)
     end
 
-    test "a card offers the entries the attach admits: one labelled for another provider " <>
-           "is neither offered nor taken",
+    test "a card ranks its entries by the need's provider label first, and lists an " <>
+           "unlabelled one of the need's kind and destination, which an answer may allow",
          person do
       release = ship_needing!(person.ctx)
-      fitting = vault_entry!(person.ctx, "fitting")
-      other = vault_entry!(person.ctx, "other", "elsewhere.com")
+      labelled = vault_entry!(person.ctx, "z-labelled")
+      unlabelled = vault_entry!(person.ctx, "a-unlabelled", "")
       line = {:credential, {"key", "api.example.com"}}
-      run = run!(person, reference: @mailer, release: release)
+      run = fn -> run!(person, reference: @mailer, release: release) end
 
-      assert {:pending, ref} = credential(person, run, 1, line, nil)
+      assert {:pending, ref} = credential(person, run.(), 1, line, nil)
+      assert {:ok, [%{ref: ^ref, entries: offered}]} = Questions.pending(person.ctx, ref)
+      assert Enum.map(offered, & &1.vault_entry_id) == [labelled.id, unlabelled.id]
 
-      assert {:ok, [%{ref: ^ref, entries: [%{vault_entry_id: offered}]}]} =
-               Questions.pending(person.ctx, ref)
+      assert {:ok, %{state: "allowed"}} =
+               Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: unlabelled.id})
 
-      assert offered == fitting.id
+      assert {:answer, {:allowed, %{vault_entry_id: used}}} =
+               credential(person, run.(), 1, line, nil)
 
-      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
-               Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: other.id})
+      assert used == unlabelled.id
     end
 
     test "an unwatched run's uncovered ask is answered asked; its left question takes always " <>

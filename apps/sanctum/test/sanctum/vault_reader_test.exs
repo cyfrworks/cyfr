@@ -923,16 +923,22 @@ defmodule Sanctum.VaultReaderTest do
       assert last_used_at(ctx, entry) == nil
     end
 
-    test "an entry of another provider, or lacking the need's fields, does not fit", %{ctx: ctx} do
+    test "an entry lacking the need's fields does not fit; one of another provider serves no " <>
+           "secret line, though its label only ranks an attached need",
+         %{ctx: ctx} do
       {other, _} =
         mint_material_entry(ctx, %{"anon_key" => "a"}, %{provider_hint: "other.com"})
 
       {fewer, _} =
         mint_material_entry(ctx, %{"url" => "u", "key" => "k"}, %{provider_hint: "example.com"})
 
-      refute VaultReader.fits?(other, @need)
+      assert VaultReader.fits?(other, @need)
+      refute VaultReader.fits?(other, @need, :secret)
       refute VaultReader.fits?(fewer, @need)
-      assert {:error, :entry_unfit} = VaultReader.secret(ctx, other.id, @need)
+
+      assert {:error, {:provider_mismatch, "example.com"}} =
+               VaultReader.secret(ctx, other.id, @need)
+
       assert {:error, :entry_unfit} = VaultReader.secret(ctx, fewer.id, @need)
       assert last_used_at(ctx, other) == nil
       assert last_used_at(ctx, fewer) == nil
@@ -976,8 +982,18 @@ defmodule Sanctum.VaultReaderTest do
       assert {:error, :entry_unfit} =
                VaultReader.token(ctx, entry.id, %{oauth | scopes: ["gmail.send"]})
 
-      assert {:error, :entry_unfit} =
+      assert {:error, {:provider_mismatch, "github"}} =
                VaultReader.token(ctx, entry.id, %{oauth | provider: "github"})
+
+      {unlabelled, _} =
+        mint_material_entry(ctx, %{}, %{
+          provider_hint: "",
+          oauth: %{"access_token" => "tok-unlabelled"},
+          oauth_scopes: Jason.encode!(["gmail.readonly"])
+        })
+
+      assert {:error, {:provider_mismatch, "google"}} =
+               VaultReader.token(ctx, unlabelled.id, oauth)
 
       assert {:error, :no_oauth_material} =
                VaultReader.token(ctx, entry.id, %{oauth | scopes: []})

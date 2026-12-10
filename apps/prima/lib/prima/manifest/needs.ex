@@ -26,8 +26,9 @@ defmodule Prima.Manifest.Needs do
   edge-key grammar constrains it: lowercase, no `@` prefix, no `|`.
   `type` is `kind:qualifier` — a credential kind (`api_key`, `oauth`,
   `bundle`) or `reagent` for a need that names a reagent; a credential
-  type's qualifier is its provider, which an entry's provider label must
-  name to serve the need (`Sanctum.VaultReader.fits?/2`). `reason` is
+  type's qualifier is its provider: the label an entry ranks by, and the
+  one it must name to serve an OAuth need or a `secret` line
+  (`Sanctum.VaultReader.fit/3`). `reason` is
   the prose the operator sees instead of the developer's key names.
   `fields` are the guest-visible read keys, served from the bound entry's
   material as the projection — the names the reagent passes to
