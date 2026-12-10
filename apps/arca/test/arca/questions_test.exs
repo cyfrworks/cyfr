@@ -3,12 +3,14 @@
 
 defmodule Arca.QuestionsTest do
   @moduledoc """
-  Reagent questions and their standing answers in storage: a keyed
-  admission that a run's end refuses, an answer under the run's lock and
-  the question's, the identity of a standing answer, its entry's kind
-  included, and a deny for any caller, every read bound to its athanor
-  and person, and the writes that end a run, a declared restore and
-  retention each settling a run's own questions.
+  Questions and their standing answers in storage: a keyed admission
+  that a run's end refuses, for the recipient the host names, a turn's
+  question beside a run's, an answer under the run's lock and the
+  question's, a `left` question answered past its deadline and its run,
+  the identity of a standing answer, its line, entry's kind and allowed
+  entry included, and a deny for any caller, every read bound to its
+  athanor and person, and the writes that end a run, a declared restore
+  and retention each settling a run's own questions but the `left` ones.
   """
 
   use ExUnit.Case, async: false
@@ -82,7 +84,8 @@ defmodule Arca.QuestionsTest do
         request_digest: @digest,
         reagent_ref: "r:acme.tables:1.0.0",
         release_digest: Prima.Digest.sha256("release"),
-        action: "delete_table",
+        user_id: @person,
+        line: "ask delete_table",
         title: "delete a table",
         summary: "Drop the table users in the project acme",
         operation: "DROP TABLE users;",
@@ -106,7 +109,7 @@ defmodule Arca.QuestionsTest do
         publisher: "acme",
         kind: "r",
         name: "tables",
-        action: "delete_table",
+        line: "ask delete_table",
         declaration_digest: @digest,
         caller: "any",
         effect: "allow",
@@ -127,6 +130,32 @@ defmodule Arca.QuestionsTest do
     )
   end
 
+  # A turn's question: its turn and step, no run's column.
+  defp turn_question(turn_id, attrs \\ %{}) do
+    question(%{id: nil, attempt: nil, root: nil}, attrs)
+    |> Map.merge(%{ask_no: nil, release_digest: nil, turn_id: turn_id, step_id: "step_1"})
+    |> Map.merge(Map.take(attrs, [:step_id]))
+  end
+
+  defp past, do: DateTime.add(DateTime.utc_now(), -1, :second)
+
+  defp admit_turn!(attrs) do
+    {:ok, row} =
+      Questions.admit(actor(), turn_question(Map.get(attrs, :turn_id, "turn_q_1"), attrs))
+
+    row
+  end
+
+  defp turn!(actor, thread) do
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "go"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    turn
+  end
+
   defp state(ref), do: Arca.Repo.get!(Question, ref).state
   defp ok, do: :ok
 
@@ -144,12 +173,12 @@ defmodule Arca.QuestionsTest do
   end
 
   describe "admit/2" do
-    test "writes the keyed row with the actor's athanor and person, open" do
+    test "writes the keyed row with the actor's athanor and its recipient, open" do
       run = run!()
       row = admit!(run)
 
       assert %{athanor_id: @athanor, user_id: @person, state: "open", decided_at: nil} = row
-      assert {:ok, ^row} = Questions.by_key(actor(), run.attempt, 1)
+      assert {:ok, ^row} = Questions.by_key(actor(), @person, run.attempt, 1)
       assert {:ok, ^row} = Questions.get(actor(), row.ref)
       assert {:ok, [^row]} = Questions.list_open(actor(), @person)
     end
@@ -162,7 +191,7 @@ defmodule Arca.QuestionsTest do
         %{state: "open"},
         %{state: "allowed", standing_answer_id: "qan_1"},
         %{state: "denied", standing_answer_id: "qan_2"},
-        %{state: "none", none_reason: "unattended"}
+        %{state: "none", none_reason: "unavailable"}
       ]
 
       for {first, ask_no} <- Enum.with_index(firsts, 1) do
@@ -180,7 +209,9 @@ defmodule Arca.QuestionsTest do
 
         # Every read answers it.
         assert {:ok, %{opened_at: ^opened}} = Questions.get(actor(), row.ref)
-        assert {:ok, %{opened_at: ^opened}} = Questions.by_key(actor(), run.attempt, ask_no)
+
+        assert {:ok, %{opened_at: ^opened}} =
+                 Questions.by_key(actor(), @person, run.attempt, ask_no)
       end
 
       assert {:ok, [%{state: "open", opened_at: %DateTime{}, decided_at: nil}]} =
@@ -197,7 +228,7 @@ defmodule Arca.QuestionsTest do
                Questions.admit(actor(), question(run, %{summary: "Drop another table"}))
 
       # A retry reads what the row holds.
-      assert {:ok, ^first} = Questions.by_key(actor(), run.attempt, 1)
+      assert {:ok, ^first} = Questions.by_key(actor(), @person, run.attempt, 1)
       assert {:ok, %{ref: ref}} = Questions.admit(actor(), question(run, %{ask_no: 2}))
       refute ref == first.ref
     end
@@ -207,7 +238,7 @@ defmodule Arca.QuestionsTest do
       assert {:ok, _} = end!(run)
 
       assert {:error, :closed} = Questions.admit(actor(), question(run))
-      assert {:error, :not_found} = Questions.by_key(actor(), run.attempt, 1)
+      assert {:error, :not_found} = Questions.by_key(actor(), @person, run.attempt, 1)
     end
 
     test "is refused for an attempt that is not the run's current one" do
@@ -231,8 +262,8 @@ defmodule Arca.QuestionsTest do
       assert %{state: "allowed", standing_answer_id: "qan_1", decided_by: nil} = row
       assert %DateTime{} = row.decided_at
 
-      assert %{state: "none", none_reason: "unattended"} =
-               admit!(run, %{ask_no: 2, state: "none", none_reason: "unattended"})
+      assert %{state: "none", none_reason: "invalid"} =
+               admit!(run, %{ask_no: 2, state: "none", none_reason: "invalid"})
     end
 
     test "a row outside the table's rules writes nothing" do
@@ -245,7 +276,13 @@ defmodule Arca.QuestionsTest do
             %{ask_no: 0},
             %{state: "ended"},
             %{state: "none"},
-            %{none_reason: "unattended"},
+            %{state: "none", none_reason: "unattended"},
+            %{none_reason: "invalid"},
+            %{line: "delete_table"},
+            %{line: nil},
+            %{user_id: nil},
+            %{turn_id: "turn_1", step_id: "step_1"},
+            %{execution_id: nil},
             %{standing_answer_id: "qan_1"},
             %{caller: "any"},
             %{ref: "has space"},
@@ -315,7 +352,7 @@ defmodule Arca.QuestionsTest do
 
       for other <- [actor(@other), actor(@athanor, "usr_someone_else")] do
         assert {:error, :not_found} = Questions.get(other, row.ref)
-        assert {:error, :not_found} = Questions.by_key(other, run.attempt, 1)
+        assert {:error, :not_found} = Questions.by_key(other, other.user_id, run.attempt, 1)
         assert {:ok, []} = Questions.list_open(other, other.user_id)
         assert {:ok, []} = Questions.standing(other, other.user_id, "acme", "r", "tables")
         assert {:ok, []} = Questions.callers(other, other.user_id, "acme", "r", "tables")
@@ -415,13 +452,13 @@ defmodule Arca.QuestionsTest do
       refute deny.id == allow.id
     end
 
-    test "a deny for any caller deletes the action's allows for single callers" do
+    test "a deny for any caller deletes the line's allows for single callers" do
       for caller <- ["key:key_1", "agent:helper"],
           do:
             {:ok, _} = Questions.put_standing(actor(), standing(%{caller: caller}), verify: &ok/0)
 
       {:ok, _} =
-        Questions.put_standing(actor(), standing(%{action: "delete_rows", caller: "key:key_1"}),
+        Questions.put_standing(actor(), standing(%{line: "ask delete_rows", caller: "key:key_1"}),
           verify: &ok/0
         )
 
@@ -434,19 +471,19 @@ defmodule Arca.QuestionsTest do
 
       assert {:ok, rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
 
-      assert Enum.map(rows, &{&1.action, &1.caller, &1.effect}) == [
-               {"delete_rows", "key:key_1", "allow"},
-               {"delete_table", "any", "deny"},
-               {"delete_table", "device:d1", "deny"}
+      assert Enum.map(rows, &{&1.line, &1.caller, &1.effect}) == [
+               {"ask delete_rows", "key:key_1", "allow"},
+               {"ask delete_table", "any", "deny"},
+               {"ask delete_table", "device:d1", "deny"}
              ]
 
       # An allow for one caller added after it stands.
       {:ok, _} = Questions.put_standing(actor(), standing(%{caller: "key:key_1"}), verify: &ok/0)
       assert {:ok, after_rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
 
-      assert {"delete_table", "key:key_1", "allow"} in Enum.map(
+      assert {"ask delete_table", "key:key_1", "allow"} in Enum.map(
                after_rows,
-               &{&1.action, &1.caller, &1.effect}
+               &{&1.line, &1.caller, &1.effect}
              )
     end
 
@@ -462,7 +499,7 @@ defmodule Arca.QuestionsTest do
       assert {:ok, []} = Questions.standing(actor(), @person, "alice", "t", "x")
       assert {:ok, [^given, ^single]} = Questions.standing(actor(), @person, "alice", "r", "x")
 
-      # The same publisher, name, action and caller under the other kind
+      # The same publisher, name, line and caller under the other kind
       # is another identity: a deny for any caller of t:alice.x neither
       # replaces r:alice.x's answer nor sweeps its allow for one caller.
       assert {:ok, denied} =
@@ -504,7 +541,13 @@ defmodule Arca.QuestionsTest do
             %{effect: "maybe"},
             %{declaration_digest: "x"},
             %{kind: nil},
-            %{kind: "reagent"}
+            %{kind: "reagent"},
+            %{line: nil},
+            %{line: "delete_table"},
+            %{vault_entry_id: "ve_1"},
+            %{line: "credential key api.example.com"},
+            %{line: "credential key api.example.com", vault_entry_id: "ve_1", share_id: "shr_1"},
+            %{line: "credential key api.example.com", effect: "deny", share_id: "shr_1"}
           ] do
         assert {:error, {:invalid, _}} =
                  Questions.put_standing(actor(), standing(attrs), verify: &ok/0)
@@ -642,7 +685,7 @@ defmodule Arca.QuestionsTest do
       {:ok, allow} = Questions.put_standing(actor(), standing(), verify: &ok/0)
 
       {:ok, deny} =
-        Questions.put_standing(actor(), standing(%{action: "delete_rows", effect: "deny"}),
+        Questions.put_standing(actor(), standing(%{line: "ask delete_rows", effect: "deny"}),
           verify: &ok/0
         )
 
@@ -657,10 +700,83 @@ defmodule Arca.QuestionsTest do
       assert Arca.Repo.get(QuestionAnswer, deny.id)
     end
 
-    test "retention deletes a run's questions with the run" do
+    test "an end leaves the run's left questions left" do
+      run = run!()
+      asked = admit!(run)
+      left = admit!(run, %{ask_no: 2, state: "left"})
+
+      assert {:ok, %{closed_questions: [%{ref: closed}]}} = end!(run)
+      assert closed == asked.ref
+      assert state(left.ref) == "left"
+    end
+  end
+
+  describe "a question for its recipient" do
+    test "a question admitted for a webhook's run holds its creator's user_id" do
+      run = run!()
+      hook = actor(@athanor, "webhook:nightly")
+
+      assert {:ok, row} = Questions.admit(hook, question(run))
+      assert %{user_id: @person, state: "open"} = row
+
+      # Its creator reads and answers it; the webhook's own name finds none.
+      assert {:ok, ^row} = Questions.by_key(hook, @person, run.attempt, 1)
+      assert {:error, :not_found} = Questions.by_key(hook, "webhook:nightly", run.attempt, 1)
+      assert {:ok, [^row]} = Questions.list_open(actor(), @person)
+      assert {:ok, []} = Questions.list_open(hook, "webhook:nightly")
+
+      assert {:ok, %{state: "allowed"}} =
+               Questions.answer(actor(), row.ref, "allowed", nil, verify: &ok/0)
+    end
+
+    test "a turn's question names its turn and step and no run, and is answered before its deadline" do
+      assert {:ok, asked} = Questions.admit(actor(), turn_question("turn_q_1"))
+
+      assert %{turn_id: "turn_q_1", step_id: "step_1", execution_id: nil, attempt_id: nil} =
+               asked
+
+      assert %{ask_no: nil, release_digest: nil, state: "open"} = asked
+      assert {:ok, [^asked]} = Questions.list_open(actor(), @person)
+
+      assert {:ok, %{state: "denied"}} =
+               Questions.answer(actor(), asked.ref, "denied", nil, verify: &ok/0)
+
+      late = admit_turn!(%{deadline: past()})
+
+      assert {:error, :closed} =
+               Questions.answer(actor(), late.ref, "allowed", nil, verify: &ok/0)
+
+      assert state(late.ref) == "open"
+    end
+  end
+
+  describe "a left question" do
+    test "waits beside the open ones and takes an answer past its deadline, reading no run" do
+      run = run!()
+      open = admit!(run)
+      left = admit!(run, %{ask_no: 2, state: "left", deadline: past()})
+
+      assert %{decided_at: nil} = left
+      assert {:ok, [^left, ^open]} = Questions.list_open(actor(), @person)
+
+      # Its run's end and a successor attempt leave it waiting.
+      assert {:ok, _} = end!(run)
+      assert state(left.ref) == "left"
+
+      assert {:ok, %{state: "allowed", decided_by: @person}} =
+               Questions.answer(actor(), left.ref, "allowed", standing(), verify: &ok/0)
+
+      # Its run stands, so the answered row stays, decided once.
+      assert state(left.ref) == "allowed"
+      assert {:error, :closed} = Questions.answer(actor(), left.ref, "denied", nil, verify: &ok/0)
+    end
+
+    test "survives its run's purge, is answered always past its deadline and goes in that answer's transaction" do
       run = run!()
       kept = run!()
       asked = admit!(run)
+      left = admit!(run, %{ask_no: 2, state: "left", deadline: past()})
+      decided = admit!(run, %{ask_no: 3, state: "none", none_reason: "invalid"})
       others = admit!(kept)
       assert {:ok, _} = end!(run)
 
@@ -668,7 +784,134 @@ defmodule Arca.QuestionsTest do
                Execution.delete_ids(Arca.Test.Actor.instance(), [run.id], athanor_id: @athanor)
 
       refute Arca.Repo.get(Question, asked.ref)
+      refute Arca.Repo.get(Question, decided.ref)
       assert Arca.Repo.get(Question, others.ref)
+      assert state(left.ref) == "left"
+
+      # A refused closure rolls the answer back and the question waits on.
+      assert {:error, :no_proof} =
+               Questions.answer(actor(), left.ref, "allowed", standing(),
+                 verify: fn -> {:error, :no_proof} end
+               )
+
+      assert state(left.ref) == "left"
+
+      assert {:ok, %{state: "allowed", ref: ref}} =
+               Questions.answer(actor(), left.ref, "allowed", standing(), verify: &ok/0)
+
+      assert ref == left.ref
+      refute Arca.Repo.get(Question, left.ref)
+
+      # Its standing answer is its own row, and stays.
+      assert {:ok, [%{effect: "allow", until: nil, question_ref: ^ref}]} =
+               Questions.standing(actor(), @person, "acme", "r", "tables")
+    end
+
+    test "a thread's deletion keeps its left turn questions and deletes the rest" do
+      threads = Arca.Test.Actor.local()
+      {:ok, day} = Arca.Test.Days.thread(threads)
+      {:ok, other} = Arca.Test.Days.thread(Arca.Test.Actor.local(user_id: "usr_questions_two"))
+      turn = turn!(threads, day)
+      elsewhere = turn!(Arca.Test.Actor.local(user_id: "usr_questions_two"), other)
+
+      asked = admit_turn!(%{turn_id: turn.id})
+      left = admit_turn!(%{turn_id: turn.id, step_id: "step_2", state: "left"})
+
+      decided =
+        admit_turn!(%{
+          turn_id: turn.id,
+          step_id: "step_3",
+          state: "denied",
+          standing_answer_id: "qan_1"
+        })
+
+      others = admit_turn!(%{turn_id: elsewhere.id})
+
+      assert {:ok, _} =
+               Arca.ThreadStorage.delete(threads, day.id, %{
+                 grant: :stored,
+                 verify: &Arca.Test.Actor.admits/1
+               })
+
+      refute Arca.Repo.get(Question, asked.ref)
+      refute Arca.Repo.get(Question, decided.ref)
+      assert state(left.ref) == "left"
+      assert state(others.ref) == "open"
+    end
+  end
+
+  describe "a credential line's answers" do
+    @line "credential key api.example.com"
+
+    test "hold a row for each entry allowed, and a forget removes one" do
+      {:ok, first} =
+        Questions.put_standing(actor(), standing(%{line: @line, vault_entry_id: "ve_1"}),
+          verify: &ok/0
+        )
+
+      {:ok, shared} =
+        Questions.put_standing(actor(), standing(%{line: @line, share_id: "shr_1"}),
+          verify: &ok/0
+        )
+
+      # The same entry again replaces its own row.
+      {:ok, again} =
+        Questions.put_standing(actor(), standing(%{line: @line, vault_entry_id: "ve_1"}),
+          verify: &ok/0
+        )
+
+      assert {:ok, rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
+
+      assert rows |> Enum.map(&{&1.vault_entry_id, &1.share_id}) |> Enum.sort() ==
+               [{nil, "shr_1"}, {"ve_1", nil}]
+
+      refute Enum.any?(rows, &(&1.id == first.id))
+      assert :ok = Questions.delete_standing(actor(), again.id)
+
+      assert {:ok, [^shared]} = Questions.standing(actor(), @person, "acme", "r", "tables")
+    end
+
+    test "a no for a caller overrules its allows of the line, and a later allow its no" do
+      for entry <- ["ve_1", "ve_2"],
+          do:
+            {:ok, _} =
+              Questions.put_standing(
+                actor(),
+                standing(%{line: @line, caller: "key:key_1", vault_entry_id: entry}),
+                verify: &ok/0
+              )
+
+      {:ok, _} =
+        Questions.put_standing(actor(), standing(%{line: @line, vault_entry_id: "ve_3"}),
+          verify: &ok/0
+        )
+
+      {:ok, no} =
+        Questions.put_standing(
+          actor(),
+          standing(%{line: @line, caller: "key:key_1", effect: "deny"}), verify: &ok/0)
+
+      assert {:ok, rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
+
+      assert rows |> Enum.map(&{&1.caller, &1.effect, &1.vault_entry_id}) |> Enum.sort() ==
+               [{"any", "allow", "ve_3"}, {"key:key_1", "deny", nil}]
+
+      {:ok, yes} =
+        Questions.put_standing(
+          actor(),
+          standing(%{line: @line, caller: "key:key_1", vault_entry_id: "ve_2"}),
+          verify: &ok/0
+        )
+
+      assert {:ok, rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
+      refute Enum.any?(rows, &(&1.id == no.id))
+      assert Enum.any?(rows, &(&1.id == yes.id))
+
+      # A no for any caller overrules every allow of the line.
+      {:ok, every} =
+        Questions.put_standing(actor(), standing(%{line: @line, effect: "deny"}), verify: &ok/0)
+
+      assert {:ok, [^every]} = Questions.standing(actor(), @person, "acme", "r", "tables")
     end
   end
 end
