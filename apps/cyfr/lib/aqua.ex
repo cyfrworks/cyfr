@@ -273,9 +273,10 @@ defmodule Aqua do
   The person's list of threads, the latest activity first: their
   athanor's daily and workspace threads, archived ones marked, and the
   shared threads they sit in, each with a workspace thread's tags and
-  state; `title:` narrows it to the threads whose title holds that text,
-  folded as a search folds it, and `tag:` to the workspace threads that
-  carry that tag, each over every thread of theirs
+  state and a pair's other person (`with`); `title:` narrows it to the
+  threads whose title holds that text, a pair by the other person's
+  name, folded as a search folds it, and `tag:` to the workspace threads
+  that carry that tag, each over every thread of theirs
   (`Aqua.ThreadList.threads/2`).
   """
   @spec threads(Context.t(), keyword()) :: {:ok, [Aqua.ThreadList.entry()]} | {:error, term()}
@@ -293,9 +294,9 @@ defmodule Aqua do
 
   @doc """
   The workspace thread a screen is asked to show by its id, as
-  `workspace_threads/1` lists it, or `{:error, :not_found}` for one
-  archived, another athanor's or CYFR's, or none
-  (`Aqua.ThreadList.workspace_thread/2`).
+  `workspace_threads/1` lists it, archived or not (`archived`), or
+  `{:error, :not_found}` for another athanor's or CYFR's, another kind's,
+  or none (`Aqua.ThreadList.workspace_thread/2`).
   """
   @spec workspace_thread(Context.t(), String.t()) ::
           {:ok, Aqua.ThreadList.shown()} | {:error, :not_found | term()}

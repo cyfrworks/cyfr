@@ -7,9 +7,10 @@ defmodule Aqua.ThreadListTest do
   athanor's daily and workspace threads, an archived one marked, and the
   active shared threads they sit in, each with a workspace thread's state;
   and a title found as `thread.search` folds text, over every thread of
-  theirs before any limit, never another athanor's. The threads a screen
-  moves between (`Aqua.workspace_threads/1`), read whole, a named one
-  looked up (`Aqua.workspace_thread/2`), and the canvas that draws each
+  theirs before any limit, never another athanor's, a pair by the other
+  person's name. The threads a screen moves between
+  (`Aqua.workspace_threads/1`), read whole, a named one looked up archived
+  or not (`Aqua.workspace_thread/2`), and the canvas that draws each
   (`Aqua.thread_canvas/2`).
   """
 
@@ -140,7 +141,8 @@ defmodule Aqua.ThreadListTest do
              last_activity: going.last_message_at,
              waits_on_you: false,
              unread: 0,
-             archived: false
+             archived: false,
+             with: nil
            }
 
     assert %{state: "needs_you", waits_on_you: true, archived: false} = by_id[waiting.id]
@@ -153,7 +155,9 @@ defmodule Aqua.ThreadListTest do
 
     for entry <- listed do
       assert Enum.sort(Map.keys(entry)) ==
-               Enum.sort(~w(id kind title tags state last_activity waits_on_you unread archived)a)
+               Enum.sort(
+                 ~w(id kind title tags state last_activity waits_on_you unread archived with)a
+               )
     end
 
     times = Enum.map(listed, & &1.last_activity)
@@ -162,6 +166,26 @@ defmodule Aqua.ThreadListTest do
     # The stream's refresh is the same list.
     assert {:ok, refreshed} = Aqua.ThreadList.listed(ada.ctx, ada.user.id)
     assert ids(refreshed) == ids(listed)
+  end
+
+  test "a pair is found by the other person's name, its entry naming them, and has no title; " <>
+         "a thread with people names no one",
+       %{ada: ada, bob: bob} do
+    {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+    {:ok, :added} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
+    {:ok, pair} = SharedThreads.pair(Instances.a(), ada.user.id, bob.user.id)
+    bob_id = bob.user.id
+
+    assert {:ok, [found]} = Aqua.threads(ada.ctx, title: "oB")
+    assert %{kind: :shared, title: nil, with: %{user_id: ^bob_id, name: "Bob"}} = found
+    assert found.id == pair.id
+
+    assert {:ok, listed} = Aqua.threads(ada.ctx, title: nil)
+    assert %{with: nil} = Enum.find(listed, &(&1.id == trip.id))
+    assert %{with: %{user_id: ^bob_id}} = Enum.find(listed, &(&1.id == pair.id))
+
+    # Ada's own name is no part of the pair as she reads it.
+    assert {:ok, []} = Aqua.threads(ada.ctx, title: "Ada")
   end
 
   test "a title asked for is read to its first 100 characters, the rest dropped",
@@ -353,24 +377,34 @@ defmodule Aqua.ThreadListTest do
       assert {:ok, shown} = Aqua.workspace_threads(ada.ctx)
       assert ids(shown) == ids(listed)
 
-      assert hd(shown) == %{id: first.id, title: "Work 1", canvas: "t:local.board"}
+      assert hd(shown) == %{
+               id: first.id,
+               title: "Work 1",
+               canvas: "t:local.board",
+               archived: false
+             }
+
       assert %{title: "Work 201", canvas: "t:local.moon"} = List.last(shown)
       assert Enum.count(shown, &(&1.canvas == "t:local.moon")) == 200
     end
 
-    test "a named one is looked up by its id: one archived, another athanor's, a daily thread or " <>
-           "none is not found",
+    test "a named one is looked up by its id, archived or not; another athanor's, a daily thread " <>
+           "or none is not found",
          %{ada: ada, bob: bob} do
       layout!(ada.ctx, %{"daily" => "t:local.sun", "workspace" => "t:local.moon"})
       {:ok, daily} = Arca.Test.Days.thread(ada.actor)
       [open] = workspaces!(ada.actor, ["Open"], 1)
       [shelved] = workspaces!(ada.actor, ["Shelved"], 2, "done", true)
       [bobs] = workspaces!(bob.actor, ["Bob's"], 1)
+      [bobs_shelved] = workspaces!(bob.actor, ["Bob's shelved"], 2, "done", true)
 
       assert Aqua.workspace_thread(ada.ctx, open.id) ==
-               {:ok, %{id: open.id, title: "Open", canvas: "t:local.moon"}}
+               {:ok, %{id: open.id, title: "Open", canvas: "t:local.moon", archived: false}}
 
-      for id <- [shelved.id, bobs.id, daily.id, "thr_none"] do
+      assert Aqua.workspace_thread(ada.ctx, shelved.id) ==
+               {:ok, %{id: shelved.id, title: "Shelved", canvas: "t:local.moon", archived: true}}
+
+      for id <- [bobs.id, bobs_shelved.id, daily.id, "thr_none"] do
         assert {:error, :not_found} = Aqua.workspace_thread(ada.ctx, id)
       end
     end

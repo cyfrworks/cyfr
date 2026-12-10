@@ -46,7 +46,7 @@ defmodule Aqua.TwoCyfrsTest do
       workspace!(Instances.b(), only_b, "B's alone", nil)
 
       assert Aqua.workspace_thread(a, shared) ==
-               {:ok, %{id: shared, title: "A's work", canvas: "t:local.board"}}
+               {:ok, %{id: shared, title: "A's work", canvas: "t:local.board", archived: false}}
 
       assert Aqua.thread_canvas(a, shared) == {:ok, "t:local.board"}
       assert {:error, :not_found} = Aqua.workspace_thread(a, only_b)
