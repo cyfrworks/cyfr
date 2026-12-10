@@ -1471,7 +1471,7 @@ defmodule Opus.BrowserTest do
           ctx,
           %{segments: unit, manifest: manifest},
           ["dist", "index.html"],
-          cache: :revalidate,
+          cache: {:private, 60},
           base: root <> "/"
         )
 
