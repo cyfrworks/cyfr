@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"fmt"
 	"os/user"
 	"reflect"
 	"strconv"
@@ -253,17 +254,17 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 	}
 }
 
-// The floor's role's runners' processors and count are the keeper's alone
-// too; any other role's variable of that name is its own, which its role
-// refuses.
-func TestRoleEnvironHoldsNoRunnersProcessorsOrCountOfTheFloorsRole(t *testing.T) {
+// The floor's role's runners' processors are the keeper's alone too; any
+// other role's variable of that name is its own, which its role refuses, and
+// so is every role's LOCUS_<NAME>_RUNNERS, which the keeper does not read.
+func TestRoleEnvironHoldsNoRunnersProcessorsOfTheFloorsRole(t *testing.T) {
 	environ := []string{"LOCUS_RUNTIME_KEY=rk", "LOCUS_RUNTIME_RUNNER_PROCESSORS=2", "LOCUS_RUNTIME_RUNNERS=16", "LOCUS_RUNTIME_CPU_LIMIT=4",
 		"LOCUS_BUILDS_RUNNER_PROCESSORS=2", "LOCUS_BUILDS_RUNNERS=16"}
 	for _, c := range []struct {
 		role RoleSpec
 		want map[string]string
 	}{
-		{RoleSpec{Name: "runtime", Floor: true}, map[string]string{"LOCUS_RUNTIME_KEY": "rk"}},
+		{RoleSpec{Name: "runtime", Floor: true}, map[string]string{"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_RUNNERS": "16"}},
 		{RoleSpec{Name: "runtime"}, map[string]string{"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_RUNNER_PROCESSORS": "2", "LOCUS_RUNTIME_RUNNERS": "16"}},
 		{RoleSpec{Name: "builds"}, map[string]string{"LOCUS_BUILDS_RUNNER_PROCESSORS": "2", "LOCUS_BUILDS_RUNNERS": "16"}},
 	} {
@@ -332,61 +333,6 @@ func TestRunnerProcessorsAreAWholeNumberUpToTheCeiling(t *testing.T) {
 	}
 }
 
-// The floor's role's runners are the first LOCUS_<NAME>_RUNNERS uids of its
-// pool's range, from 1 to the whole range: absent or empty the default, the
-// pool the role asks then of that size, every other pool and role as
-// given; anything else refused by the name and the range, never the value.
-func TestTheRunnersAreTheFirstUidsOfTheFloorsPoolUpToItsRange(t *testing.T) {
-	image := strings.Replace(theRoles, "runner:30101-30108:relay", "runner:30101-30164:relay", 1)
-	cfg, err := ParseArgs(strings.Fields(image + " -- /usr/local/bin/cyfr-guest relay"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := func(environ ...string) (Config, error) {
-		return cfg.Runners(append(environ, "LOCUS_BUILDS_RUNNERS=nonsense"))
-	}
-	for value, want := range map[string]int{"": admission.DefaultRunners, "1": 1, "8": 8, "33": 33, "64": 64} {
-		got, err := read("LOCUS_RUNTIME_RUNNERS=" + value)
-		if err != nil {
-			t.Fatalf("%q: %v", value, err)
-		}
-		runner := pool.Spec{Name: "runner", First: 30101, Last: 30100 + want, Reach: pool.ReachRelay}
-		wantCfg := cfg
-		wantCfg.Pools = []pool.Spec{runner, cfg.Pools[1], cfg.Pools[2]}
-		if !reflect.DeepEqual(got, wantCfg) {
-			t.Errorf("%q: %+v", value, got.Pools)
-		}
-		if size := pool.New(got.Pools[0]).Stats().Size; size != want {
-			t.Errorf("%q: the role's pool answers a size of %d", value, size)
-		}
-	}
-	if got, err := read(); err != nil || got.Pools[0].Last != 30108 || cfg.Pools[0].Last != 30164 {
-		t.Errorf("absent: %+v (the given %+v), %v", got.Pools, cfg.Pools, err)
-	}
-	sentence := "LOCUS_RUNTIME_RUNNERS is not a whole number from 1 to 64, the runners pool runner holds (uids 30101 to 30164)"
-	for _, bad := range []string{"65", "0", "-1", "eight", "8.0", "08", "+8", " 8", "8 ", "0x8", "99999999999999999999"} {
-		if _, err := read("LOCUS_RUNTIME_RUNNERS=" + bad); err == nil || err.Error() != sentence {
-			t.Errorf("%q: %v", bad, err)
-		}
-	}
-	// A range of fewer than the default is the default's ceiling.
-	small, err := ParseArgs(strings.Fields(strings.Replace(theRoles, "runner:30101-30108:relay", "runner:30101-30104:relay", 1) + " -- run"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := small.Runners(nil); err != nil || got.Pools[0].Last != 30104 {
-		t.Errorf("a range of 4: %+v, %v", got.Pools, err)
-	}
-	// No floor's role: nothing is narrowed and no variable is read.
-	none, err := ParseArgs(strings.Fields("--role a:100:4000:p --pool p:200-299:relay --home-root /h --guard /g -- run"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := none.Runners([]string{"LOCUS_A_RUNNERS=eight"}); err != nil || !reflect.DeepEqual(got, none) {
-		t.Errorf("no floor: %+v, %v", got, err)
-	}
-}
-
 func TestKeyedNeedsTheRolesOwnKeyNotEmpty(t *testing.T) {
 	r := RoleSpec{Name: "builds"}
 	for environ, want := range map[string]bool{
@@ -450,6 +396,23 @@ func TestParseArgsKeptHomes(t *testing.T) {
 		if _, err := ParseArgs(strings.Fields(args)); err == nil {
 			t.Errorf("--kept-homes %s accepted", kept)
 		}
+	}
+}
+
+// A pool whose uids meet the machines' is refused by its name and both
+// ranges; one that ends just below them is taken.
+func TestParseArgsRefusesAPoolMeetingTheMachinesUids(t *testing.T) {
+	for _, runner := range []string{"runner:30101-30201:relay", "runner:30456-30500:relay", "runner:30300-30310:relay"} {
+		args := strings.Replace(theRoles, "runner:30101-30108:relay", runner, 1) + " -- run"
+		spec, _ := pool.ParseSpec(runner)
+		want := fmt.Sprintf("pool runner's uids %d-%d overlap the machines' uids 30201-30456", spec.First, spec.Last)
+		if _, err := ParseArgs(strings.Fields(args)); err == nil || err.Error() != want {
+			t.Errorf("--pool %s: %v, want %q", runner, err, want)
+		}
+	}
+	args := strings.Replace(theRoles, "runner:30101-30108:relay", "runner:30101-30200:relay", 1) + " -- run"
+	if _, err := ParseArgs(strings.Fields(args)); err != nil {
+		t.Errorf("a pool ending below the machines' uids: %v", err)
 	}
 }
 

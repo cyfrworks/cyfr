@@ -4,8 +4,8 @@
 """The Locus image ends its runners as the contract says, run as
 docker-compose.yml's locus-runtime service against a scripted control plane.
 
-The service runs with its count of runners (`LOCUS_RUNTIME_RUNNERS`) at
-the ceiling, the image's whole range of pooled uids.
+The service runs as compose runs it: it has as many runners at once as
+the pool's memory admits, each under one of the image's pooled uids.
 
 Each case is observed three ways, and each is asserted on its own: what
 the service detected and when (its status counts, its reports, the
@@ -23,6 +23,9 @@ scrubbed, the container's CPU flat).
 - A sibling subtree in another runner completes while the first is
   killed, and its runner survives; its clean completion is reported to
   no one.
+- Nine runs started at once are each given a runner: every start is
+  taken, and the nine hold nine uids together, each held at its attach,
+  before each is let complete.
 - A runner has the processors the keeper gives each
   (`LOCUS_RUNTIME_RUNNER_PROCESSORS`): at the default of one and with the
   service recreated at two, a run's two spinning children run in one
@@ -322,9 +325,10 @@ BURST_CHILDREN = 6
 REFUSAL_BYTES = 4_900_000
 # cyfr-locus gives every spawn a second when its client dies (lostGrace).
 LOST_GRACE_S = 1.0
-# The step runs with the count of runners (LOCUS_RUNTIME_RUNNERS) at its
-# ceiling, the image's whole range.
+# The runners the service may have at once, the image's whole range.
 RUNNERS = POOL_LAST - POOL_FIRST + 1
+# The runs the many-runners case starts at once.
+AT_ONCE = 9
 
 WASM = {}
 
@@ -336,7 +340,7 @@ def service_allowance():
     read ahead are each asked of, and beside it the page's one fetch read and its head. Its heap may grow to
     GO_HEAP_GROWTH times that before a collection, and once the answers are given back a count's worth of freed heap
     stays resident until Go's scavenger returns it; SERVICE_SLACK, measured, stands above that. The runners' own
-    frames, their calls and credit, and their relays' queues are small beside it, and the same at any count of runners.
+    frames, their calls and credit, and their relays' queues are small beside it, and the same at any number of runners.
 
     The red side rests on Go's default collector: with the count admitting everything about 36 MB is live, below the
     line, and the case fails because the heap may double it, so a memory limit or a lower GOGC set in the service
@@ -1272,6 +1276,29 @@ def test_runner_processors(stack, plane, processors):
     os_cleanup(stack, runner, f"{label}: cleanup")
 
 
+def test_runs_at_once(stack, plane):
+    """AT_ONCE runs started at once are each given a runner of their own: none is refused for capacity. Each is held at
+    its attach, so the AT_ONCE runners hold their uids together without using a processor, then each is let complete
+    with its own answer."""
+    runs = [plane.mint(stack.boot, REFS["echo"], WASM["echo"], memory.echo(f"run {i}"), f"ath_many_{i}", 30_000)
+            for i in range(AT_ONCE)]
+    releases = [memory.held(plane, "attach", run["execution_id"]) for run in runs]
+    try:
+        answers = [stack.start(run) for run in runs]
+        expect(answers == [(200, {"v": 4, "ok": True})] * AT_ONCE,
+               f"{AT_ONCE} runs started at once are each given a runner, none refused for capacity", answers)
+        attached = [attached_runner(stack, plane, run) for run in runs]
+        expect(len({runner["uid"] for runner in attached}) == AT_ONCE,
+               f"the {AT_ONCE} runs hold {AT_ONCE} uids together, each held at its attach", attached)
+    finally:
+        for release in releases:
+            release.set()
+    for i, run in enumerate(runs):
+        complete = plane.wait_seen("complete", run["execution_id"], BOOT_S)[0]
+        expect(complete["args"]["outcome"]["output"] == f"run {i}" and complete["answered"] == "ok",
+               f"run {i + 1} of {AT_ONCE} completed with its own answer once let", complete)
+
+
 def test_service_death(stack, plane):
     attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_death", 30_000)
     expect(stack.start(attempt)[1] == {"v": 4, "ok": True}, "a guest with a long deadline starts")
@@ -1574,10 +1601,9 @@ def main(image):
     prerequisites(image)
     plane = ControlPlane(secrets.token_bytes(32), SERVICE).serve()
     stack = Stack("cyfr-locus-runtime-runners", image, plane)
-    stack.runner_count = RUNNERS
     try:
         stack.up()
-        print(f"the service runs boot {stack.boot} with {RUNNERS} runners and a warm floor of {FLOOR_RUNNERS}, watchdog grace {stack.watchdog_grace_ms} ms, release grace {stack.release_grace_ms} ms", flush=True)
+        print(f"the service runs boot {stack.boot} with the image's {RUNNERS} pooled uids and a warm floor of {FLOOR_RUNNERS}, watchdog grace {stack.watchdog_grace_ms} ms, release grace {stack.release_grace_ms} ms", flush=True)
         test_process_model(stack)
         memory.test_pool_report(stack, plane)
         test_runner_has_no_route(stack, plane)
@@ -1593,6 +1619,7 @@ def main(image):
         test_abandoned_stream(stack, plane)
         test_late_child_refused(stack, plane)
         test_control_plane_cut(stack, plane)
+        test_runs_at_once(stack, plane)
         test_service_death(stack, plane)
         measure_acquisition(stack, plane)
         # The processors case again, the service recreated with two for

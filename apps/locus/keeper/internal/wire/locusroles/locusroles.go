@@ -85,7 +85,7 @@ var Runtime = Role{
 	Pool:       "runner",
 	UserPrefix: "locus-runner",
 	FirstUID:   30101,
-	LastUID:    30164,
+	LastUID:    30196,
 	Reach:      "relay",
 	Memory: Memory{
 		Answering:           16777216,
