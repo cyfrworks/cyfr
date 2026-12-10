@@ -7,9 +7,10 @@
 # line, `SHARE=` and a JSON object of bounded, non-secret facts. It calls
 # the real paths named below and reads back what they decided, and seeds
 # one thing, a shared thread of the administrator's holding Bea (`thread`),
-# which the narrowing names. The administrator's keys and their shares are made
-# on the Vault page, in the browser. Material a share unseals is discarded
-# here and never serialized.
+# which the narrowing names; a root execution `ask` admits stands in for a
+# running root. The administrator's keys and their shares are made on the
+# Vault page, in the browser. Material a share unseals is discarded here
+# and never serialized.
 #
 #   clock
 #       The database's time (`Arca.ServerMetaStorage.now!/0`): the start of
@@ -22,14 +23,16 @@
 #       (tombstoned ones too), its sealed payload replaced by the outcome of
 #       comparing it with the digest PAYLOAD_DIGESTS_JSON names for the
 #       entry's id (`sealed_payload` below); every row of `shares` and of
-#       `share_usage`; once Ana has signed in, every profile of
-#       r:local.openai in her athanor, every consent of those
-#       profiles, every binding row of those consents and the shares offered
-#       to her (`Sanctum.Shares.offered/1`); once Bea has signed in, her row
+#       `share_usage`; once Ana has signed in, every row of `questions` and
+#       of `question_answers` in her athanor and the shares offered to her
+#       (`Sanctum.Shares.offered/1`); once Bea has signed in, her row
 #       (`users`) and the shares offered to her under the context she held
-#       (`held_claim` below), or the refusal; and, once every row is read, the database's time and its
-#       UTC date, the end of the window and the today a use row's day is
-#       held to. It picks no row out of a set and leaves no column out.
+#       (`held_claim` below), or the refusal; and, once every row is read,
+#       the database's time and its UTC date, the end of the window and the
+#       today a use row's day is held to. It picks no row out of a set and
+#       leaves no column out but the `action` of a question and of a
+#       standing answer, which the proof does not compare. The executions
+#       `ask` admits are not read.
 #
 #       An entry's sealed payload is unsealed here as its owner unseals it
 #       (`Sanctum.VaultReader`: the vault entry's AAD,
@@ -54,55 +57,56 @@
 #
 #   thread SESSION_TOKEN MEMBER_USER_ID NAME
 #       The administrator, by their session, makes the shared thread titled
-#       NAME (`Sanctum.SharedThreads.create/2`, which seats them) and seats
-#       the person MEMBER_USER_ID in it (`Sanctum.SharedThreads.add/3`).
+#       NAME (`Sanctum.SharedThreads.create/3`, which seats them) and seats
+#       the person MEMBER_USER_ID in it (`Sanctum.SharedThreads.add/4`).
 #       Answers the thread's id.
 #
-#   derived_head SESSION_TOKEN SHARE_ID PROVIDER FIELD DESTINATION_JSON
-#       What the first sign-in's bootstrap derives for the person's head of
-#       r:local.openai when it binds the administrator's share
-#       SHARE_ID of a key with PROVIDER, the one field FIELD and
-#       DESTINATION_JSON: the policy blob's text, its digest, the
-#       activation's text, the shape digest and the commit digest, each
-#       built by the owner's own public builders from the installed
-#       reagent and the request alone (as `Sanctum.Consent.Bootstrap`
-#       builds them), never read from the stored head.
-#
 #   admit SESSION_TOKEN
-#       The real loader's answer for a run of r:local.openai under
-#       the person's context (`Opus.authority_for/3`'s path), with no
-#       run started: the profile and consent it roots on and the node and
-#       activation digest it verified for the reagent, or the refusal.
-#       The loader is asked once the person's athanor is filled, as a turn
-#       is admitted only then (`Sanctum.Provisioning.ready/1`): a sign-in
-#       answers before the fill that follows it, and that fill mints the
-#       consent bootstrap before it marks the athanor filled. An athanor
-#       not filled within the bound answers the refusal `not_provisioned`.
+#       The root a run of r:local.openai stands on under the person's
+#       context, built without running anything and naming no connection
+#       (`Opus.Admission.root/3`): its source and the need `api_key` its
+#       authority carries (`Prima.Authority.Blob.Edge.need/2`), or the
+#       refusal. The root is built once the person's athanor is filled, as a
+#       turn is admitted only then (`Sanctum.Provisioning.ready/1`); an
+#       athanor not filled within the bound answers the refusal
+#       `not_provisioned`.
 #
-#   claim SESSION_TOKEN SOURCE ID COUNT URL METHOD DIGEST FIELD
-#       COUNT claims of the share ID under the person's context, through
-#       `Sanctum.Shares.resolve/5`, for a request of METHOD to URL: for
-#       SOURCE `share`, held to the digest and the field the person's
-#       openai head binds it at, as `Sanctum.Attach` holds a request
-#       (DIGEST and FIELD are `-`); for SOURCE `granted`, a share no head of
-#       theirs binds, held to DIGEST, the digest its source's request
-#       implies, and its one field FIELD, as a grant of it would bind it.
-#       Each answers
+#   ask SESSION_TOKEN ASK_NO
+#       A root execution of r:local.openai admitted for the person, origin
+#       interactive, with no runner (`Sanctum.ExecutionStanding.capture/1`
+#       and `Arca.Execution.admit/3`), and its line `credential api_key
+#       api.openai.com` asked under ASK_NO as the host asks it
+#       (`Sanctum.Questions.ask/4`: caller `person`, no connection named):
+#       the root's execution and attempt, the reagent's reference and
+#       release digest, the request's digest and the root's deadline, what
+#       the ask answered (a question opened, by its ref, or the decision),
+#       and the opened question's line, state and caller as the store holds
+#       them (`Arca.Questions.get/2`).
+#
+#   decision SESSION_TOKEN ATTEMPT_ID ASK_NO
+#       What the ask ASK_NO of the attempt ATTEMPT_ID answers at the read
+#       (`Sanctum.Questions.wait/4`, waiting none).
+#
+#   claim SESSION_TOKEN SHARE_ID COUNT URL METHOD NEED_JSON|-
+#       COUNT claims of the share SHARE_ID under the person's context, the
+#       person its recipient (`Sanctum.Questions.recipient/1`), for a
+#       request of METHOD to URL. With `-`, through the host's path for an
+#       attached request's chosen share (`Sanctum.Attach.check/4`, then
+#       `Sanctum.Attach.attach/5` with `{:share, SHARE_ID}`), for the need
+#       `api_key` as the root `admit` builds carries it; with NEED_JSON, a
+#       need the proof states (`provider`, its one field in `fields`,
+#       `scopes`, `attach`), through the share's own decision, which that
+#       path calls (`Sanctum.Shares.attach_value/5`). Each answers
 #       admitted, or the refusal with a cap's reset, and the database's
-#       next UTC midnight, computed here from its clock. The material
-#       resolved is dropped here.
+#       next UTC midnight, computed here from its clock. The value attached
+#       is dropped here.
 #
-#   held_claim USER_ID SHARE_ID COUNT URL METHOD DIGEST FIELD
-#       `claim`'s `granted` claims under the person's context as a request
-#       established it and still holds it, built from their row (their own
-#       athanor, at Prism) rather than from their session, which a deny
-#       ends: the share's own checks, not the session's, are what a request
-#       already in flight meets.
-#
-#   row_binding SESSION_TOKEN SHARE_ID
-#       The person's openai head's share row naming SHARE_ID, read live by
-#       the loader (`Sanctum.Consent.row_binding/3`): offered or the
-#       refusal.
+#   held_claim USER_ID SHARE_ID COUNT URL METHOD
+#       `claim`'s claims through the host's path under the person's context
+#       as a request established it and still holds it, built from their
+#       row (their own athanor, at Prism) rather than from their session,
+#       which a deny ends: the share's own checks, not the session's, are
+#       what a request already in flight meets.
 #
 #   focus SESSION_TOKEN ATHANOR_ID
 #       The session's person focused on ATHANOR_ID
@@ -121,6 +125,10 @@ fn args ->
   Arca.Instance.bind(instance, fn ->
     answer = fn map -> "SHARE=" <> Jason.encode!(map) end
     openai = "r:local.openai"
+    # The shipped model reagent's one credential need and the line a
+    # request through it raises.
+    need_name = "api_key"
+    line = {:credential, {need_name, "api.openai.com"}}
 
     # The person as their session establishes them, focused where it is.
     person_ctx = fn token ->
@@ -135,44 +143,6 @@ fn args ->
       other -> Prima.LoggerContext.shape(other)
     end
 
-    # The person's active owner profile of r:local.openai and its
-    # head, once the fill that follows a first sign-in has minted it.
-    head = fn ctx ->
-      deadline = System.monotonic_time(:millisecond) + 180_000
-
-      Stream.repeatedly(fn ->
-        with {:ok, profiles} <- Sanctum.Consent.profiles(ctx, openai),
-             %{} = profile <- Enum.find(profiles, &(&1.kind == :owner and &1.status == :active)),
-             {:ok, head} <- Sanctum.Consent.head_consent(ctx, profile.id) do
-          {profile, head}
-        else
-          _not_yet ->
-            if System.monotonic_time(:millisecond) > deadline,
-              do: :timeout,
-              else: Process.sleep(500)
-        end
-      end)
-      |> Enum.find(&(&1 != :ok))
-    end
-
-    share_row = fn head, share_id ->
-      Enum.find(head.vault_refs, &(Map.get(&1, :share_id) == share_id))
-    end
-
-    # The digest and the field the person's openai head binds the share
-    # `share_id` at, as `Sanctum.Attach` reads them from the head's blob: the
-    # approved digest and the need's one field mapped to the source's.
-    bound_share = fn head, share_id ->
-      with {:ok, blob} <- Prima.Authority.Blob.parse(head.resolved_policy),
-           {:ok, %{vault: %{scope: "share", entry_id: ^share_id} = vault}} <-
-             Prima.Authority.Blob.ingress(blob, openai),
-           [{need_field, entry_field}] <- Map.to_list(vault.projection.fields) do
-        {:ok, vault.binding_digest, {:field, need_field, entry_field}}
-      else
-        _unbound -> {:error, :not_bound}
-      end
-    end
-
     today = fn -> DateTime.to_date(Arca.ServerMetaStorage.now!()) end
 
     # A row as its table holds it: every column, read by its schema.
@@ -184,8 +154,8 @@ fn args ->
     end
 
     # The person's athanor ready to run a turn, as a turn's admission asks
-    # before anything reaches the loader (`Sanctum.Provisioning.ready/1`),
-    # bounded as the head's read is: `:filled`, or `:timeout`.
+    # before anything is built (`Sanctum.Provisioning.ready/1`), bounded:
+    # `:filled`, or `:timeout`.
     filled = fn ctx ->
       deadline = System.monotonic_time(:millisecond) + 180_000
 
@@ -199,23 +169,18 @@ fn args ->
       |> Enum.find(&(&1 != :ok))
     end
 
-    # The root the loader admits for r:local.openai once the athanor
-    # is filled, and the running node's facts as an attempt holds them: its
-    # reference and the digest the loader verified for it.
+    # The root a run of r:local.openai stands on once the athanor is
+    # filled, and the need `api_key` its authority carries, as the host
+    # reads it for an attached request (`Opus.Host.AttachedFetch`).
     admitted = fn ctx ->
       with :filled <- filled.(ctx),
-           {:ok, %{authority: authority, stamp: stamp}} <-
-             Opus.Admission.authority_and_stamp_for(ctx, :default, openai) do
-        graph = (stamp && stamp.activation_graph) || %{}
-
-        {node_ref, digest} =
-          Enum.find(graph, {nil, stamp && stamp.activation_digest}, fn {ref, _digest} ->
-            ref == openai or String.starts_with?(ref, openai <> ":")
-          end)
-
-        {:ok, authority, %{node_ref: node_ref, activation_digest: digest}}
+           {:ok, %{authority: authority}} <- Opus.Admission.root(ctx, openai, []),
+           edge = if(is_struct(authority.resources), do: authority.resources),
+           {:ok, need} <- Prima.Authority.Blob.Edge.need(edge, need_name) do
+        {:ok, authority, need}
       else
         :timeout -> {:error, :not_provisioned}
+        :error -> {:error, :need_not_carried}
         {:error, reason} -> {:error, reason}
       end
     end
@@ -257,36 +222,68 @@ fn args ->
       end
     end
 
-    claim_for = fn ctx, source, id, count, url, method, digest, field ->
+    # The person a run's questions ask, whose offer a share is read under.
+    recipient = fn ctx ->
+      case Sanctum.Questions.recipient(ctx) do
+        {:ok, recipient} -> {:ok, recipient}
+        _none -> {:error, :no_recipient}
+      end
+    end
+
+    # A need the proof states, as an edge carries one: its provider, its
+    # one field, its scopes and its attach rule.
+    stated_need = fn json ->
+      %{"provider" => provider, "fields" => [field], "scopes" => scopes, "attach" => attach} =
+        Jason.decode!(json)
+
+      {:ok, rule} = Prima.Manifest.Needs.read_attach(attach)
+      {field, %{provider: provider, fields: [field], scopes: scopes, attach: rule}}
+    end
+
+    # What an ask or a wait answered, as bounded facts: a question waiting
+    # (by its ref when the ask opened it), or the decision and the entry an
+    # allow names.
+    decided = fn
+      {:pending, ref} -> %{pending: true, ref: ref}
+      :pending -> %{pending: true}
+      {:answer, {:allowed, %{share_id: id}}} -> %{answer: "allowed", share_id: id}
+      {:answer, {:allowed, %{vault_entry_id: id}}} -> %{answer: "allowed", vault_entry_id: id}
+      {:answer, {:none, reason}} -> %{answer: "none", reason: tag.(reason)}
+      {:answer, decision} when is_atom(decision) -> %{answer: Atom.to_string(decision)}
+    end
+
+    claim_for = fn ctx, id, count, url, method, stated ->
       request = %{uri: URI.parse(url), method: method}
 
-      # One claim of the source, its material dropped here, unread.
-      resolve =
-        case source do
-          "granted" ->
+      # One claim of the share, the value attached dropped here, unread.
+      use =
+        case stated do
+          nil ->
+            chosen =
+              with {:ok, _authority, need} <- admitted.(ctx),
+                   {:ok, recipient} <- recipient.(ctx),
+                   do: {:ok, recipient, need}
+
             fn ->
-              with {:ok, _value} <-
-                     Sanctum.Shares.resolve(ctx, id, digest, request, {:field, field, field}),
+              with {:ok, recipient, need} <- chosen,
+                   {:ok, _checked} <- Sanctum.Attach.check(ctx, recipient, need, {:share, id}),
+                   {:ok, _attached} <-
+                     Sanctum.Attach.attach(ctx, recipient, {need_name, need}, {:share, id}, request),
                    do: :admitted
             end
 
-          "share" ->
-            bound =
-              case head.(ctx) do
-                {_profile, head} -> bound_share.(head, id)
-                :timeout -> {:error, :not_bound}
-              end
-
+          {field, need} ->
             fn ->
-              with {:ok, approved, take} <- bound,
-                   {:ok, _value} <- Sanctum.Shares.resolve(ctx, id, approved, request, take),
+              with {:ok, recipient} <- recipient.(ctx),
+                   {:ok, _value} <-
+                     Sanctum.Shares.attach_value(ctx, id, recipient, request, {field, need}),
                    do: :admitted
             end
         end
 
       results =
         for _ <- 1..String.to_integer(count) do
-          case resolve.() do
+          case use.() do
             :admitted ->
               %{admitted: true}
 
@@ -354,40 +351,23 @@ fn args ->
             nil
           else
             ctx = person_ctx.(ana_token)
-            # The fill that follows her first sign-in mints her profile; the
-            # read waits for it, bounded, then reads every row whole.
-            _minted = head.(ctx)
             athanor_id = ctx.athanor_id
 
-            profiles =
-              rows_of.(
-                Ecto.Query.from(p in Arca.Schemas.Profile,
-                  where: p.athanor_id == ^athanor_id and p.source_ref == ^openai
-                )
+            # A question and a standing answer are named by their line: the
+            # `action` column stays out of the comparison.
+            questions =
+              Ecto.Query.from(q in Arca.Schemas.Question, where: q.athanor_id == ^athanor_id)
+              |> rows_of.()
+              |> Enum.map(&Map.delete(&1, :action))
+
+            answers =
+              Ecto.Query.from(a in Arca.Schemas.QuestionAnswer,
+                where: a.athanor_id == ^athanor_id
               )
+              |> rows_of.()
+              |> Enum.map(&Map.delete(&1, :action))
 
-            profile_ids = Enum.map(profiles, & &1.id)
-
-            consents =
-              rows_of.(
-                Ecto.Query.from(c in Arca.Schemas.Consent, where: c.profile_id in ^profile_ids)
-              )
-
-            consent_ids = Enum.map(consents, & &1.id)
-
-            rows =
-              rows_of.(
-                Ecto.Query.from(r in Arca.Schemas.ConsentVaultRef,
-                  where: r.consent_id in ^consent_ids
-                )
-              )
-
-            %{
-              profiles: profiles,
-              consents: consents,
-              rows: rows,
-              shared: shared_with.(ctx)
-            }
+            %{questions: questions, answers: answers, shared: shared_with.(ctx)}
           end
 
         bea =
@@ -434,140 +414,102 @@ fn args ->
         {:ok, :added} = Sanctum.SharedThreads.add(instance, admin.user_id, thread.id, user_id: member_id)
         answer.(%{thread_id: thread.id})
 
-      ["derived_head", token, share_id, provider, field, destination] ->
-        ctx = person_ctx.(token)
-        {:ok, parsed} = Prima.Destination.from_map(Jason.decode!(destination))
-
-        {:ok, digest} =
-          Sanctum.VaultReader.binding_digest(%{
-            provider_hint: provider,
-            field_names: Jason.encode!([field]),
-            oauth_endpoints: nil,
-            oauth_scopes: nil,
-            destination: Prima.Destination.canonical(parsed),
-            attach_only: true
-          })
-
-        {:ok, reagent} = Sanctum.Consent.Entries.get_latest(ctx, "openai", "local", "r")
-        {:ok, activation} = Sanctum.Consent.Entries.resolve(ctx, reagent)
-        {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(reagent, :manifest))
-
-        # The reagent's one attach-only credential need, as the bootstrap
-        # picks it.
-        [need] =
-          manifest
-          |> Prima.Manifest.Needs.from_manifest()
-          |> Enum.filter(fn need ->
-            need.kind in ~w(api_key oauth bundle) and is_map(need.attach) and need.disclose != true
-          end)
-
-        # The binding the first sign-in commits for the administrator's share,
-        # under the automatic map of the need over its source's one field, as
-        # provisioning takes it: the share's id is the binding's entry.
-        fields = Sanctum.Consent.Plan.field_map(need, [field])
-
-        binding = %{
-          need: need.name,
-          entry_id: share_id,
-          binding_digest: digest,
-          scope: "share",
-          destination: Prima.Destination.to_map(parsed),
-          attach: Prima.Manifest.Needs.attach_to_map(need.attach),
-          fields: fields,
-          scopes: need.scopes,
-          lifetime: %{kind: "standing", until: nil},
-          renew: false
-        }
-
-        vault_fn = fn node_key, _row, _manifest ->
-          if node_key == openai, do: Sanctum.Consent.BlobBuilder.vault_resource(binding)
-        end
-
-        {:ok, nodes} =
-          Sanctum.Consent.BlobBuilder.build(ctx, activation.graph, openai, vault_fn,
-            source_row: reagent
-          )
-
-        {:ok, blob_json} = Sanctum.Consent.BlobBuilder.encode(nodes)
-        blob_digest = Prima.Digest.sha256(blob_json)
-        {:ok, activation_json} = Prima.JCS.encode(activation.graph)
-        {:ok, input} = Sanctum.Consent.ShapeDerivation.shape_input(ctx, openai)
-        {:ok, shape_digest} = Sanctum.Consent.ShapeDigest.compute(input)
-
-        {:ok, commit_digest} =
-          Sanctum.Consent.CommitDigest.compute(%{
-            shape_digest: shape_digest,
-            blob_digest: blob_digest,
-            label: "default",
-            kind: :owner,
-            invoke_mode: :open_inert,
-            bindings: [
-              %{
-                need: need.name,
-                share_id: share_id,
-                binding_digest: digest,
-                fields: fields,
-                scopes: need.scopes,
-                lifetime: %{kind: "standing"},
-                renew: false
-              }
-            ]
-          })
-
-        answer.(%{
-          resolved_policy: blob_json,
-          blob_digest: blob_digest,
-          activation: activation_json,
-          shape_digest: shape_digest,
-          commit_digest: commit_digest
-        })
-
       ["admit", token] ->
         case admitted.(person_ctx.(token)) do
-          {:ok, authority, facts} ->
-            answer.(%{
-              admitted: true,
-              profile_id: authority.profile_id,
-              consent_id: authority.consent_id,
-              node_ref: facts.node_ref,
-              node_digest: facts.activation_digest
-            })
+          {:ok, authority, need} ->
+            answer.(%{admitted: true, source_ref: authority.source_ref, need: need})
 
           {:error, reason} ->
             answer.(%{admitted: false, refusal: tag.(reason)})
         end
 
-      ["claim", token, source, id, count, url, method, digest, field] ->
-        claim_for.(person_ctx.(token), source, id, count, url, method, digest, field)
-
-      ["held_claim", user_id, id, count, url, method, digest, field] ->
-        claim_for.(held_ctx.(user_id), "granted", id, count, url, method, digest, field)
-
-      ["row_binding", token, share_id] ->
+      ["ask", token, ask_no] ->
         ctx = person_ctx.(token)
 
-        case head.(ctx) do
-          {_profile, head} ->
-            case share_row.(head, share_id) do
-              nil ->
-                answer.(%{row: false})
+        {:ok, %{"entry_ref" => reference, "release_digest" => digest}} =
+          Compendium.inspect_entry(ctx, openai)
 
-              row ->
-                case Sanctum.Consent.row_binding(ctx, head, row) do
-                  {:share, ^share_id, {:ok, _view}} ->
-                    answer.(%{row: true, offered: true})
+        id = Prima.UUID7.execution_id()
+        deadline = DateTime.add(DateTime.utc_now(), 600, :second)
 
-                  {:share, ^share_id, {:error, reason}} ->
-                    answer.(%{row: true, offered: false, refusal: tag.(reason)})
+        {:ok, grant} =
+          Sanctum.ExecutionStanding.capture(
+            Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+          )
 
-                  other ->
-                    answer.(%{row: true, offered: false, refusal: tag.(other)})
-                end
+        {:ok, %{attempt: attempt}} =
+          Arca.Execution.admit(
+            ctx.instance,
+            %{
+              id: id,
+              root_execution_id: id,
+              reference: reference,
+              user_id: ctx.user_id,
+              athanor_id: ctx.athanor_id,
+              function: "model:chat/chat@1.0.0#chat",
+              origin: :interactive
+            },
+            lease_until: deadline,
+            grant: grant,
+            verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+          )
+
+        run = %{
+          execution_id: id,
+          attempt_id: attempt.attempt,
+          root_execution_id: id,
+          reagent_ref: reference,
+          release_digest: digest,
+          caller: "person",
+          deadline: deadline
+        }
+
+        # The request as the host builds a credential line's
+        # (`Opus.Host.Question.credential/5`): the line's text its summary
+        # and operation, nothing masked, no connection named.
+        text = Prima.Question.Line.encode(line)
+        request = %{line: line, summary: text, operation: text, masked: false, connection: nil}
+
+        request =
+          Map.put(
+            request,
+            :request_digest,
+            Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(request)), case: :lower)
+          )
+
+        asked = Sanctum.Questions.ask(ctx, run, String.to_integer(ask_no), request)
+
+        row =
+          with {:pending, ref} <- asked do
+            case Arca.Questions.get(Sanctum.Context.actor(ctx), ref) do
+              {:ok, row} -> %{ref: row.ref, line: row.line, state: row.state, caller: row.caller}
+              {:error, reason} -> %{error: tag.(reason)}
             end
+          else
+            _decided -> nil
+          end
 
-          :timeout ->
-            answer.(%{row: false, error: "no openai profile"})
-        end
+        answer.(%{
+          execution_id: id,
+          attempt_id: attempt.attempt,
+          reagent_ref: reference,
+          release_digest: digest,
+          request_digest: request.request_digest,
+          deadline: DateTime.to_iso8601(deadline),
+          asked: decided.(asked),
+          row: row
+        })
+
+      ["decision", token, attempt_id, ask_no] ->
+        ctx = person_ctx.(token)
+        answer.(decided.(Sanctum.Questions.wait(ctx, attempt_id, String.to_integer(ask_no), 0)))
+
+      ["claim", token, id, count, url, method, need] ->
+        stated = if need == "-", do: nil, else: stated_need.(need)
+        claim_for.(person_ctx.(token), id, count, url, method, stated)
+
+      ["held_claim", user_id, id, count, url, method] ->
+        claim_for.(held_ctx.(user_id), id, count, url, method, nil)
 
       ["focus", token, athanor_id] ->
         {:ok, admin} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
