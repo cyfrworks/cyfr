@@ -122,10 +122,10 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 // it by that number. A closed connection ends every subscription it
 // carried.
 //
-// A page that is not a frame has no shell and no credential. A public
-// tincture's page (`/t/…`) names itself in each request instead
-// (`wire.publicIdentity/1`) and sends no bearer, and opens no stream; any
-// other page's data calls are refused here as `no_frame`.
+// A page that is not a frame has no shell and no credential. A tincture's
+// page at its address (`/t/…`), as in Aqua's browser, names itself in each
+// request instead (`wire.publicIdentity/1`) and sends no bearer, and opens
+// no stream; any other page's data calls are refused here as `no_frame`.
 //
 // An invoke with `onEvent` carries an event token of its own, random, and
 // keeps its handler under it until it settles. A page in Aqua's browser is
@@ -462,8 +462,8 @@ export function createClient({
     send("key", {direction})
   }
 
-  // Who a request is made as: the frame's bearer, or a public page's
-  // identity; a page that is neither makes none.
+  // Who a request is made as: the frame's bearer, or the tincture a page in
+  // Aqua's browser names; a page that is neither makes none.
   function identity() {
     if (standalone) return Promise.resolve({public: standalone})
     if (credential !== null) return Promise.resolve({credential})
@@ -868,7 +868,7 @@ export function createClient({
       return frame
     },
 
-    /** The public tincture a top-level `/t/…` page names itself as, or null. */
+    /** The tincture a page in Aqua's browser names itself as, from its `/t/…` address, or null. */
     get public() {
       return standalone
     },
@@ -947,8 +947,8 @@ export function createClient({
      * frame's one stream connection. On a canvas, a pair the canvas does
      * not declare is refused as `forbidden` before anything is sent; asked
      * for while the canvas is hidden, it sends nothing and opens once the
-     * canvas is shown. A page that is not a frame, a public page among
-     * them, opens no stream: it is refused as `no_frame`.
+     * canvas is shown. A page that is not a frame, one in Aqua's browser
+     * among them, opens no stream: it is refused as `no_frame`.
      * @param {string} name - the stream's name
      * @param {string|null} subject - a literal subject, or null for a stream that takes none
      * @param {function} onEvent - called with {id, event, data} per event; a stream the

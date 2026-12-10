@@ -298,7 +298,7 @@ defmodule PrismWeb.ApiKeysLive do
             <label class="block text-xs text-gray-500 uppercase mb-1">Only these tools</label>
             <.input name="tools" value={@key_tools} placeholder="r:local.my-tool, r:local.other" />
             <p class="mt-1 text-xs text-gray-500">
-              Leave empty and the key runs any tool you granted.
+              Leave empty and the key runs any tool.
             </p>
           </div>
 
@@ -374,5 +374,5 @@ defmodule PrismWeb.ApiKeysLive do
   defp format_scope(_scopes, _permissions), do: "nothing"
 
   defp format_tools(tools) when is_list(tools) and tools != [], do: Enum.join(tools, ", ")
-  defp format_tools(_tools), do: "any tool you granted"
+  defp format_tools(_tools), do: "any tool"
 end

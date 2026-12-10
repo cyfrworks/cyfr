@@ -1419,8 +1419,9 @@ This assumes you've completed the Quick Start in the [README](README.md) (instal
 cyfr up
 export CYFR_TOKEN=cyfr_sk_...
 
-# 2a. Use the shipped reagents (e.g., the openai model reagent): each runs at once,
-#     and a run's first request asks you on a card which vault entry to use
+# 2a. Use the shipped reagents (e.g., the openai model reagent): nobody watches a key's
+#     run, so its first request stops it, leaving a card in Prism that asks which vault
+#     entry to use; answer it Always and run it again
 
 # 2b. Or create a new reagent from scratch
 cyfr new reagent my-api

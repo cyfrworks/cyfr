@@ -82,7 +82,11 @@ cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
 cyfr -h
 ```
 
-The bundled reagents run at once. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
+Nobody watches a key's run, so this first one stops before `r:local.http` reaches `example.com`, its card left on your screens in Prism, and says:
+
+> The run stopped at a question no answer covers: its card waits on your screens, and "always" there lets the next run through.
+
+Answer the card **Always** and run it again. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 
 **Let someone else in.** It takes a round trip: send them this CYFR's link, paste the request their app shows into **Invitation links** in Settings, and send back the invitation it makes, which their app alone can use ([devices guide](devices-guide.md#the-link), **Inviting someone who uses the app**; [identity guide](identity-guide.md#joining-by-an-invitation-link)).
 

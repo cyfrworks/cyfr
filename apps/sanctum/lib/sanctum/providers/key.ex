@@ -43,7 +43,7 @@ defmodule Sanctum.Providers.Key do
               description:
                 "The only tools the key may run, each an entry named without its version " <>
                   "(r:local.my-tool) or an outside server's tool (server:tool), fixed once it is " <>
-                  "made; omitted, it runs any tool you granted"
+                  "made; omitted, it runs any tool"
             ),
             Arg.new("ip_allowlist", {:array, Arg.new(nil, :string)},
               description: "List of allowed IPs/CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])"

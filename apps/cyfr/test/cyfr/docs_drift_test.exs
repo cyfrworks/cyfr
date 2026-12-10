@@ -101,6 +101,24 @@ defmodule Cyfr.DocsDriftTest do
         do: name
   end
 
+  # Nobody watches a key's run (`Opus.Provider`), so README's first
+  # `cyfr run` stops at its http line, its card left for the person, and
+  # answers the one sentence such a run answers; the card's "Always" lets
+  # the next run through.
+  test "README's first run from the command line stops at its card, in the sentence the run answers" do
+    doc = SourceTree.read(@readme)
+
+    [run] =
+      Regex.run(~r/^\*\*Run a reagent\.\*\*.*?(?=^\*\*)/ms, doc) ||
+        flunk("README.md has no **Run a reagent.** paragraph")
+
+    assert String.contains?(run, "> " <> Opus.Close.stopped_at_line()),
+           "README's first run does not quote the sentence a run nobody watches stops with"
+
+    assert run =~ "**Always**", "README's first run does not name the card's answer"
+    refute run =~ "run at once", "README says a key's first run runs straight through"
+  end
+
   test "README's glossary names every part, and its prefix column is the environment roster" do
     {header, rows} = glossary()
 
@@ -1799,6 +1817,70 @@ defmodule Cyfr.DocsDriftTest do
 
     assert rules =~ "an `@import`, which `style-src` bounds",
            "the canvas page policy's documentation does not say style-src bounds @import"
+  end
+
+  # No grant, consent ceremony, `tincture.connect` or public tincture
+  # stands, so no word a person, a builder or Aqua reads says one does: the
+  # guides, Aqua's scrolls, the templates a new tincture copies, the SDK,
+  # and what the pages, the key tool and the command line say a key, a
+  # webhook or a shared key runs under.
+  test "no shipped word says a grant, a public tincture or a connect list stands" do
+    claims = [
+      "tincture.connect",
+      "consent_required",
+      "public tincture",
+      "makes a tincture public",
+      "tool you granted",
+      "may grant to what",
+      "grant a webhook runs under",
+      "and no grant",
+      "the tincture's grant",
+      "person's grant of",
+      "person granted",
+      "asks for consent",
+      "declares more asks again",
+      "asks nothing again",
+      "disclosed to it at attach",
+      "holds no authority",
+      "Closing the card refuses",
+      "Using what was granted",
+      "reagents run at once",
+      "each runs at once"
+    ]
+
+    guides =
+      ["README.md" | SourceTree.files!(Path.join(@repo_root, "*-guide.md"))] ++
+        SourceTree.files!(Path.join(@repo_root, "seed/aqua/scrolls/cyfr/skills/*/SKILL.md"))
+
+    files =
+      Enum.map(guides, &Path.relative_to(&1, @repo_root)) ++
+        [
+          "apps/cyfr/lib/compendium/scaffold.ex",
+          "apps/cyfr/assets/js/sdk/client.js",
+          "apps/cyfr/assets/js/sdk/wire.js",
+          "apps/cyfr/lib/prism_web/live/vault_live.ex",
+          "apps/cyfr/lib/prism_web/live/api_keys_live.ex",
+          "apps/sanctum/lib/sanctum/providers/key.ex",
+          "apps/codex/cmd/key.go",
+          "apps/codex/cmd/status.go",
+          "apps/codex/cmd/webhook.go",
+          "apps/codex/internal/prompt/form.go"
+        ]
+
+    assert length(guides) > 10, "the scrolls' glob read #{length(guides)} files"
+
+    said =
+      for file <- files,
+          # Read as prose: line breaks, and a comment's leader, are spaces.
+          text =
+            Path.join(@repo_root, file)
+            |> SourceTree.read()
+            |> String.replace(~r/[ \t]*\n[ \t]*((\*|#|\/\/)[ \t]+)?/, " "),
+          claim <- claims,
+          String.contains?(text, claim),
+          do: {file, claim}
+
+    assert said == [], "these files still say what no longer stands: #{inspect(said)}"
   end
 
   # ==========================================================================

@@ -470,7 +470,7 @@ Vendor-recommended default values baked into the manifest. Code reads these at r
 | `optional` | bool | No | Default `false`. If `true`, pull warns but doesn't fail |
 | `reason` | string | No | Why this dependency is needed |
 
-Behavior: `cyfr pull` fetches missing published dependencies. `cyfr run` blocks if required dependencies are missing. `dependencies.dynamic` names no dependency: a reagent it reaches holds no authority and is never pulled. A reagent runs a child by the reference its `dependencies.static` names, through the edge its manifest declares to it.
+Behavior: `cyfr pull` fetches missing published dependencies. `cyfr run` blocks if required dependencies are missing. `dependencies.dynamic` names no dependency: a reagent it names is never pulled, and a call to it is refused. A reagent runs a child by the reference its `dependencies.static` names, through the edge its manifest declares to it.
 
 **Versioning guidance:**
 
@@ -825,7 +825,7 @@ A reagent can ask its person before it does something it cannot undo, such as dr
 
 > *aqua* is trying to use **supabase** to delete a table and it will drop the table users in the project acme.
 
-CYFR writes who started the run by its short name in italics ("You are", "*aqua* is", "*my-board* is"), "trying to use", your reagent's name in bold, "to", "and it will" and the full stop; your action's title and this run's summary fill the rest, drawn apart from CYFR's words in a colour of their own, as plain text: CYFR reads no markup in them. Under the sentence, beside a countdown of how long the card still waits, *Details* opens to your operation in a block of its own, then who started it and your reagent by their full names with their publishers, and the time the card waits until. Asked "Allow this?", the person answers for whoever started the run, *Never*, *Just once*, *For an hour* or *Always*, or for everyone, *Always*, which asks for their passkey. Closing the card refuses once. An answer that lasts stands as a permission for that action, listed on your reagent's page, where the person can also answer before any card has appeared.
+CYFR writes who started the run by its short name in italics ("You are", "*aqua* is", "*my-board* is"), "trying to use", your reagent's name in bold, "to", "and it will" and the full stop; your action's title and this run's summary fill the rest, drawn apart from CYFR's words in a colour of their own, as plain text: CYFR reads no markup in them. Under the sentence, beside a countdown of how long the card still waits, *Details* opens to your operation in a block of its own, then who started it and your reagent by their full names with their publishers, and the time the card waits until. Asked "Allow this?", the person answers for whoever started the run, *This time only* or *Always*, or *Don't allow*, which is no this once; closing the card decides nothing. An *Always* stands as a permission for that action, listed on your reagent's page, where the person can also answer before any card has appeared.
 
 **You write the prompt.** Which actions your reagent has, what each is called, when it asks and what its summary and operation say are yours to define: CYFR adds only the frame. Everything below is about writing those words well.
 
@@ -1087,7 +1087,7 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 | `invalid_request` | The call is malformed: no such function, arguments that do not fit its types (with the path), a reference that does not parse |
 | `request_too_large` | The call is past what the run's `max_request_size` allows |
 | `connection_not_granted` | The call named an entry (`connection`) that is none of the person's own live vault entries; no other entry is used in its place |
-| `credential_holder` | The reagent can read its credential (disclosed to it at attach, or a token dispensed since), so it calls no reagent, itself included, and no tool |
+| `credential_holder` | The run read a credential (`secrets.get`) or was dispensed a token, so it calls no reagent, itself included, and no tool |
 | `dispatch_error` | The dispatched call itself failed (a bad reference, refused by the host) |
 | `child_failed` | The child's run broke: a trap, a timeout, a bound, a refusal by CYFR. Its sentence is the child's error |
 | `resource_limit` | The root run's `max_concurrent_tasks` children and tool calls are all live, or the emit size or rate was exceeded |

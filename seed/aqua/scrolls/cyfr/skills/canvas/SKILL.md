@@ -52,8 +52,7 @@ streams.
   shows. Name one workspace thread's own canvas with `workspace.canvas`
   when the person asks, without a version: `t:local.weather`.
 - `feed.bind` binds a feed and `feed.remove` removes one: a feed runs
-  on its own, under the person's grant of its reagent, so say in your
-  reply what you bound or removed.
+  on its own, so say in your reply what you bound or removed.
 - Leave activation to the browser. It checks a new version before it
   shows it, and the way back to the version it replaced is the person's.
 
