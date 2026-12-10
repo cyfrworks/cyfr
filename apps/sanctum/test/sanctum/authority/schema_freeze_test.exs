@@ -46,6 +46,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
   test "the Authority struct has exactly the supported fields" do
     frozen = [
       :activation,
+      :ask,
       :budget,
       :chain,
       :consent_id,
@@ -70,7 +71,6 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
 
     assert Transition.outcome_tags() == [
              :child,
-             :child_zero,
              :deny,
              :allow_tool,
              :allow_emit,

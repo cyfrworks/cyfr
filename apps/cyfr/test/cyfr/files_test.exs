@@ -888,13 +888,13 @@ defmodule Arca.FilesTest do
 
     assert message == "cyfr-manifest.json: agent has no key tools; its keys are brain and model"
 
-    # A block that refuses in its own terms is worded, provides among them.
+    # A block that refuses in its own terms is worded, needs among them.
     assert {:error, {:invalid_argument, message}} =
-             Files.write(actor, manifest, ~s({"provides":{"r:local.db":{}}}))
+             Files.write(actor, manifest, ~s({"needs":7}))
 
     assert message ==
-             "cyfr-manifest.json: provides names r:local.db, which dependencies.static " <>
-               "does not; add it there, or remove it from provides"
+             "cyfr-manifest.json: needs must be an object of need names, each to the need " <>
+               "it declares"
 
     # A refusal with no sentence of its own names the file, never the
     # validator's term.

@@ -406,27 +406,13 @@ defmodule Compendium.ManifestNeedsCapsTest do
       assert {:error, {:invalid_tincture, _}} = Manifest.validate(%{"tincture" => "oops"})
     end
 
-    test "connect entries are held to the CSP domain grammar at publish" do
-      good = %{"tincture" => %{"connect" => ["api.example.com", "*.example.org"]}}
-      assert :ok = Manifest.validate(good)
-
-      # Each refused entry is named in quotes, a newline as a question mark.
-      for {bad, named} <- [
-            {"*", ~s("*")},
-            {"https://x.com", ~s("https://x.com")},
-            {"1.2.3.4", ~s("1.2.3.4")},
-            {"x.com/path", ~s("x.com/path")},
-            {"x.com:8080", ~s("x.com:8080")},
-            {"evil.com\n", ~s("evil.com?")}
-          ] do
+    test "a page talks to CYFR alone: a connect entry, well-formed or not, is refused at publish" do
+      for connect <- [["api.example.com", "*.example.org"], ["https://x.com"], []] do
         assert {:error, {:invalid_tincture, msg}} =
-                 Manifest.validate(%{"tincture" => %{"connect" => [bad]}}),
-               "#{inspect(bad)} must refuse"
+                 Manifest.validate(%{"tincture" => %{"connect" => connect}}),
+               inspect(connect)
 
-        assert msg ==
-                 "tincture.connect names #{named}; each entry is a bare domain such as " <>
-                   "api.example.com or *.example.com, with no scheme, port, path, IP address " <>
-                   "or bare wildcard"
+        assert msg =~ "tincture.connect is not a key a tincture declares"
       end
     end
 

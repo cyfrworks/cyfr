@@ -584,6 +584,7 @@ defmodule Sanctum.QuestionsTest do
                "name" => "tables",
                "release_digest" => person.release,
                "action" => "delete_table",
+               "line" => nil,
                "title" => "delete a table",
                "summary" => "Drop the table users in the project acme",
                "operation" => "DROP TABLE users;\n\t-- whole",

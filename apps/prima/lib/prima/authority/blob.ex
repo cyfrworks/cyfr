@@ -966,7 +966,7 @@ defmodule Prima.Authority.Blob do
     Enum.reduce_while(raw, {:ok, %{}}, fn {name, need_raw}, {:ok, acc} ->
       case validate_need(name, need_raw) do
         {:ok, need} -> {:cont, {:ok, Map.put(acc, name, need)}}
-        {:error, reason} -> {:halt, {:error, "need #{inspect(name)}: #{reason}"}}
+        {:error, _reason} = error -> {:halt, error}
       end
     end)
   end
@@ -975,19 +975,29 @@ defmodule Prima.Authority.Blob do
 
   # A need's name is the manifest's (`Prima.Manifest.Needs`); written
   # absent, its scopes read back empty and its attach rule nil.
-  defp validate_need(name, raw) when is_map(raw) and not is_struct(raw) do
-    with true <- Needs.valid_name?(name) || {:error, "is not a need name"},
-         :ok <- keys_or_reason(raw, ["provider", "fields", "scopes", "attach"]),
-         {:ok, provider} <- required_string(raw, "provider"),
-         {:ok, fields} <- required_string_list(raw, "fields"),
-         true <- Enum.all?(fields, &non_empty_string?/1) || {:error, "fields must be non-empty"},
-         {:ok, scopes} <- optional_string_list(raw, "scopes"),
-         {:ok, attach} <- optional_attach(raw) do
+  defp validate_need(name, raw) do
+    named = if Needs.valid_name?(name), do: raw
+
+    with {:ok, need} <- as_reason_object(named, "a need is an object under a need's name"),
+         :ok <- keys_or_reason(need, ["provider", "fields", "scopes", "attach"]),
+         {:ok, provider} <- required_string(need, "provider"),
+         {:ok, fields} <- required_string_list(need, "fields"),
+         :ok <- each_named(fields, "field"),
+         {:ok, scopes} <- optional_string_list(need, "scopes"),
+         {:ok, attach} <- optional_attach(need) do
       {:ok, %{provider: provider, fields: fields, scopes: scopes, attach: attach}}
     end
   end
 
-  defp validate_need(_name, _raw), do: {:error, "must be an object"}
+  # Every name of a list is a non-empty string, refused as one `key`.
+  defp each_named(names, key) do
+    Enum.find_value(names, :ok, fn name ->
+      case required_string(%{key => name}, key) do
+        {:ok, _name} -> nil
+        error -> error
+      end
+    end)
+  end
 
   defp validate_lender(nil), do: {:ok, nil}
 

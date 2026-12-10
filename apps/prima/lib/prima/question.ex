@@ -173,7 +173,7 @@ defmodule Prima.Question.Preview do
   whether a credential was `masked` in the summary or the operation. It
   carries no sentence: the words are the surface's, as
   `Prima.Confirmation.Preview`'s are. `action` is the line's forerunner,
-  read until every writer names the line.
+  nil once its writer names the line.
   """
 
   alias Prima.Question.Time
@@ -191,14 +191,14 @@ defmodule Prima.Question.Preview do
     :masked
   ]
 
-  @enforce_keys @fields
+  @enforce_keys @fields -- [:action]
   defstruct @fields ++ [line: nil]
 
   @type t :: %__MODULE__{
           publisher: String.t(),
           name: String.t(),
           release_digest: String.t(),
-          action: String.t(),
+          action: String.t() | nil,
           line: String.t() | nil,
           title: String.t(),
           summary: String.t(),
