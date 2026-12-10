@@ -2356,30 +2356,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(panel, "#aqua-card-aqua button[phx-click=open_consent]")
   end
 
-  # Runs `inject` each time the gate admits an `entry.setup_plan` call:
-  # after the brain's release has been read and resolved, and before the
-  # plan's own read.
-  defp on_setup_plan!(inject) do
-    handler = "pane-setup-plan-#{System.unique_integer([:positive])}"
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:cyfr, :sanctum, :decision, :admitted],
-        fn _event, _measurements, meta, _config ->
-          if meta[:tool] == "entry" and meta[:action] == "setup_plan", do: inject.()
-        end,
-        nil
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-  end
-
-  describe "a model whose release or setup cannot be read" do
+  describe "a model whose release cannot be read" do
     # The athanor is connected (`ready_athanor!/2`). A store that cannot give
-    # the brain's release, or the model's setup plan, leaves whether
-    # the model is installed unknown: it is said as such, never as a model
-    # to install or to connect. The outage is the entry index left
+    # the brain's release leaves whether the model is installed unknown: it
+    # is said as such, never as a model to install or to connect. The outage is the entry index left
     # behind by an edit (`Arca.StorageProjectionChanges.begin_edit/3`), as
     # `Aqua.ModelsTest` leaves it.
     setup %{athanor: athanor, user: user} do
@@ -2398,63 +2378,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       pane_reads_unread!(conn, athanor)
       panel_reads_unread!(conn, athanor)
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    @tag :capture_log
-    test "a setup plan the store cannot answer reads unread, never a model to install",
-         %{conn: conn, athanor: athanor, actor: actor} do
-      test = self()
-      unit = "local/r/openai/0.0.0"
-
-      on_setup_plan!(fn ->
-        {:ok, generation} = Arca.StorageProjectionChanges.begin_edit(actor, "entries", unit)
-        send(test, {:index_behind, generation})
-      end)
-
-      pane_reads_unread!(conn, athanor)
-      assert_received {:index_behind, generation}
-
-      # The panel's own listing reads; its setup plan meets the outage again.
-      {:ok, _} = Arca.StorageProjectionChanges.finish_edit(actor, "entries", unit, generation)
-      panel_reads_unread!(conn, athanor)
-      assert_received {:index_behind, _again}
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    test "a setup plan that finds no such entry still reads missing, with Install",
-         %{conn: conn, athanor: athanor, ctx: ctx} do
-      test = self()
-      athanor_id = ctx.athanor_id
-
-      # Bound to the suite's CYFR: it runs in the view's process too, which
-      # is bound to none outside its calls.
-      named = fn name, to ->
-        Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
-          Arca.Repo.update_all(
-            from(c in Arca.Schemas.Entry,
-              where: c.athanor_id == ^athanor_id and c.kind == "r" and c.name == ^name
-            ),
-            set: [name: to]
-          )
-        end)
-      end
-
-      on_setup_plan!(fn -> send(test, {:gone, named.("openai", "openai-gone")}) end)
-
-      pane = empty_pane(conn, athanor)
-      assert_received {:gone, {n, _}} when n > 0
-      assert render(pane) =~ "has no model yet"
-      assert render(pane) =~ @connect
-      refute has_element?(pane, ~s([data-test="model-unavailable"]))
-
-      # The panel's own listing names the model; its setup plan finds none.
-      {^n, _} = named.("openai-gone", "openai")
-      {panel, _html} = mount_athanor(conn, "/aqua", athanor)
-      assert_received {:gone, {^n, _}}
-      assert has_element?(panel, "#aqua-card-aqua", "not installed here yet")
-      assert has_element?(panel, "#aqua-card-aqua button[phx-click=install_brain]", "Install")
-      refute has_element?(panel, "#aqua-card-aqua", @model_unread)
       Cyfr.Test.Sandbox.end_views()
     end
   end

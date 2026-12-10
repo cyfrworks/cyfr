@@ -148,7 +148,10 @@ defmodule Opus.Host.Question do
   `call` (its operation and digest), in the attempt: `:ok`, or for a
   credential line `{:ok, entry}`, once an answer covers it; otherwise the
   call's refusal by its number, `:asked`, `:line_denied`, `:spent` or
-  `:call_mismatch`, or the attempt's own.
+  `:call_mismatch`, or the attempt's own. A line no one can be asked,
+  a run with no recipient (`Sanctum.Questions.recipient/1`) or an ask
+  the store holds invalid (`none(invalid)`), is refused `:line_denied`:
+  no one can allow it. A store that cannot answer is `:unavailable`.
   """
   @spec line(Attempt.caller(), pos_integer(), Attempt.call(), line_request()) ::
           :ok | {:ok, map()} | {:error, term()}
@@ -163,7 +166,8 @@ defmodule Opus.Host.Question do
       {:ok, {:allowed, entry}} -> {:ok, entry}
       {:ok, :denied} -> {:error, :line_denied}
       {:ok, :pending} -> {:error, :asked}
-      {:ok, {:none, _reason}} -> {:error, :unavailable}
+      {:ok, {:none, :invalid}} -> {:error, :line_denied}
+      {:ok, {:none, :unavailable}} -> {:error, :unavailable}
       {:error, _refusal} = refused -> refused
     end
   end

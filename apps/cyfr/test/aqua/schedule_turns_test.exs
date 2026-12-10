@@ -291,18 +291,10 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, []} = CronSchedule.list(actor(ctx), kind: "schedule")
     end
 
-    test "no agent but Aqua, no profile and nothing but a line", %{ctx: ctx} do
+    test "no agent but Aqua and nothing but a line", %{ctx: ctx} do
       assert {:error, {:invalid_argument, "A schedule holds a line only for Aqua" <> _}} =
                create(ctx, %{
                  "reference" => "agent:local.planner",
-                 "profile_id" => "prof_x",
-                 "input" => %{"line" => "x"}
-               })
-
-      assert {:error, {:invalid_argument, "A line for Aqua binds no profile"}} =
-               create(ctx, %{
-                 "reference" => @aqua,
-                 "profile_id" => "prof_x",
                  "input" => %{"line" => "x"}
                })
 
@@ -536,7 +528,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       # Aqua's turn, on the brain and model of the crew member Aqua runs on
       # (`Cyfr.Test.SeedBundle.seat!/2`): Aqua's file names none of its own.
-      # Its model calls run under the brain's own grant.
+      # Its model calls run on the brain release's own manifest.
       assert "r:local.openai:" <> _ = turn.brain_ref
 
       assert [{@model, "claude-sonnet-5-5"}] =
@@ -812,25 +804,6 @@ defmodule Aqua.ScheduleTurnsTest do
                 ]}
     end
 
-    # A reagent of the person's own, granted with nothing to bind.
-    defp app!(ctx) do
-      ref = published!(ctx)
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-      decisions = %{ref: ref, bindings: []}
-      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(ctx, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
-
-      ref
-    end
-
     defp published!(ctx) do
       name = "sched-app-#{System.unique_integer([:positive])}"
 
@@ -859,9 +832,9 @@ defmodule Aqua.ScheduleTurnsTest do
       )
     end
 
-    test "a granted reagent runs with nobody there, whatever the turn has read",
+    test "a reagent that asks nothing runs with nobody there, whatever the turn has read",
          %{ctx: ctx} do
-      app = app!(ctx)
+      app = published!(ctx)
       # The turn reads the person's pinned note before it launches.
       {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "We are planning a trip.")
 
@@ -904,42 +877,6 @@ defmodule Aqua.ScheduleTurnsTest do
         assert {:ok, record} = Opus.Record.get(ctx, brain.id)
         assert Opus.Record.caller(record) == {:ok, {:agent, "aqua"}}
       end
-    end
-
-    test "a run of a reagent nobody has granted runs nothing, and the turn goes on to its reply",
-         %{ctx: ctx} do
-      app = published!(ctx)
-
-      start_supervised!(
-        {ScriptedWorker,
-         ref: [@model, app],
-         script: [
-           call("r1", "execution", %{
-             "action" => "run",
-             "reference" => app <> ":1.0.0",
-             "function" => "api#run",
-             "args" => %{}
-           }),
-           reply("It is not granted.")
-         ]}
-      )
-
-      id = schedule!(ctx, "Ungranted", "run the new reagent")
-      occurrence = fire!(ctx, id)
-      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
-
-      turn = await_status(ctx, turn_of(ctx, occurrence).id, "completed")
-      assert [launch] = launches(ctx, turn)
-
-      assert Map.take(launch, [:outcome, :error]) == %{
-               outcome: "error",
-               error: "Consent required: #{app} has not been granted — grant it to run it"
-             }
-
-      assert runs_of(ctx, app) == []
-      assert %{content: "It is not granted."} = List.last(posts(ctx, turn.thread_id))
-      assert %{state: "completed"} = ended!(ctx, occurrence, "completed")
-      assert %{last_error: nil} = row!(ctx, id)
     end
 
     test "a fire's turn that finds its claim another server's says so plainly, and ends nothing",

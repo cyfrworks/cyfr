@@ -8,14 +8,14 @@ defmodule Aqua.Loop.StreamOrderTest do
   is forwarded to the thread in sequence order, once, before the loop
   lands the step's row — the forwarder is closed only after the call
   returns, so a delta published after that is never forwarded. A
-  credential the brain was handed that is split across two deltas, with
-  a `tool_call.delta` between them, is never forwarded or streamed
-  unmasked. Text held back when the stream ends without a `stop` still
+  credential attached to the brain's request that is split across two
+  deltas, with a `tool_call.delta` between them, is never forwarded or
+  streamed unmasked. Text held back when the stream ends without a `stop` still
   reaches the thread, before the step's row.
 
   The loop runs against a scripted worker service whose runner pushes the
-  brain's events through its attempt, which masks them with the key it
-  unsealed.
+  brain's events through its attempt, which masks them with every value
+  it attached to the brain's requests.
   """
 
   use ExUnit.Case, async: false
@@ -24,7 +24,7 @@ defmodule Aqua.Loop.StreamOrderTest do
 
   alias Aqua.Tape
   alias Cyfr.Bus.ThreadEvent
-  alias Cyfr.Test.ScriptedWorker
+  alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
   alias Sanctum.Consent.{Bootstrap}
 
   @model "r:local.openai"
@@ -62,8 +62,8 @@ defmodule Aqua.Loop.StreamOrderTest do
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
     {:ok, _} = Bootstrap.run(ctx)
-    # The brain unseals its key when its runner attaches.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    # The person's key, which the brain's requests carry attached.
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -109,12 +109,12 @@ defmodule Aqua.Loop.StreamOrderTest do
   test "a credential split across deltas with a tool call between never streams unmasked",
        %{ctx: ctx, thread: thread} do
     secret = "sk-live-0123456789"
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => secret})
 
     start_supervised!(
       {ScriptedWorker,
        ref: @model,
        script: [
+         {:hold, self()},
          {:emit,
           [
             %{"type" => "text.delta", "text" => "your key is sk-li"},
@@ -128,7 +128,9 @@ defmodule Aqua.Loop.StreamOrderTest do
     )
 
     turn = accept!(ctx, thread, "@aqua my key")
-    assert :completed = Task.await(run(ctx, turn), 60_000)
+    task = run(ctx, turn)
+    attach!(ctx, secret)
+    assert :completed = Task.await(task, 60_000)
     assert_receive %ThreadEvent{kind: :turn_finished}, 5_000
 
     forwarded = for {:delta, delta} <- thread_events(drain()), do: delta.text
@@ -152,21 +154,20 @@ defmodule Aqua.Loop.StreamOrderTest do
 
   test "text held back when the stream ends without a stop reaches the thread before the step's row",
        %{ctx: ctx, thread: thread} do
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{
-      "OPENAI_API_KEY" => "sk-live-0123456789"
-    })
-
     start_supervised!(
       {ScriptedWorker,
        ref: @model,
        script: [
+         {:hold, self()},
          {:emit, [%{"type" => "text.delta", "text" => "almost done sk-li"}]},
          reply("almost done sk-li")
        ]}
     )
 
     turn = accept!(ctx, thread, "@aqua finish")
-    assert :completed = Task.await(run(ctx, turn), 60_000)
+    task = run(ctx, turn)
+    attach!(ctx, "sk-live-0123456789")
+    assert :completed = Task.await(task, 60_000)
     assert_receive %ThreadEvent{kind: :turn_finished}, 5_000
 
     events =
@@ -197,6 +198,18 @@ defmodule Aqua.Loop.StreamOrderTest do
     }
 
   defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+
+  # The brain's run, held once its runner attached, has `secret` attached
+  # to its request as an attached fetch joins it, then plays on.
+  defp attach!(ctx, secret) do
+    assert_receive {:scripted_probe, runner, id}, 60_000
+    held = AttemptFixtures.current!(ctx.athanor_id, id)
+
+    assert :ok =
+             Opus.Attempt.call(Instances.a(), id, AttemptFixtures.caller(held), {:attached, secret})
+
+    send(runner, :continue)
+  end
 
   defp chat_calls do
     for %{execution_id: id, input: %{"function" => @chat}} <- ScriptedWorker.calls(), do: id

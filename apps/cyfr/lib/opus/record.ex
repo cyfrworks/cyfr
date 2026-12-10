@@ -175,6 +175,9 @@ defmodule Opus.Record do
   Options:
   - `:kind` - What the row is: `"reagent"`, the default.
   - `:turn_id` - The turn of Aqua's a root runs for.
+  - `:aqua` - `true` for a root Aqua starts outside any turn: a brain's
+    reads the console shows (`Aqua.Models`), whose caller is Aqua as a
+    turn's model call's is.
   - `:read_threads` - A turn's run's seed: the read threads its turn
     holds, which only a root naming its turn takes.
   - `:function` - The function a reagent's run calls, its canonical name
@@ -203,8 +206,9 @@ defmodule Opus.Record do
   hands in (`:caller`, a `{:tincture, %{publisher, name}}` or
   `{:webhook, id}` alone, which `Opus.Tincture`, whose run's context is
   the tincture's own, and the webhook controller pass); Aqua, for a run
-  a turn starts (`:turn_id`), since toward CYFR the crew is one caller;
-  the agent a launch's stamp names; the schedule or feed it fired for
+  a turn starts (`:turn_id`) or that Aqua starts outside one (`:aqua`),
+  since toward CYFR the crew is one caller; the agent a launch's stamp
+  names; the schedule or feed it fired for
   (`:schedule_id`); the
   key, or the paired device after its proof, on the context; or a
   person's own sign-in, on a page or the HTTP API. Where several apply
@@ -266,6 +270,7 @@ defmodule Opus.Record do
       frame(ctx),
       handed_caller(Keyword.get(opts, :caller)),
       turn_agent(Keyword.get(opts, :turn_id)),
+      aqua(Keyword.get(opts, :aqua)),
       launch_agent(Keyword.get(opts, :launch)),
       named(:schedule, Keyword.get(opts, :schedule_id)),
       named(:key, ctx.api_key_id),
@@ -308,6 +313,9 @@ defmodule Opus.Record do
 
   defp turn_agent(turn_id) when text?(turn_id), do: named(:agent, Prima.AgentRef.soul_name())
   defp turn_agent(_none), do: nil
+
+  defp aqua(true), do: named(:agent, Prima.AgentRef.soul_name())
+  defp aqua(_none), do: nil
 
   defp launch_agent(%{agent: name}), do: named(:agent, name)
   defp launch_agent(_none), do: nil

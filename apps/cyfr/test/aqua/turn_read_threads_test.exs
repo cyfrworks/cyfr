@@ -1008,7 +1008,10 @@ defmodule Aqua.TurnReadThreadsTest do
       say!(ctx, daily, "call the plumber on Thursday")
       reader = accept!(ctx, daily, "@aqua what is in the fares file?")
 
-      # Only the model is scripted: the files hand reads on the runtime.
+      # Only the model is scripted: the files hand reads on the runtime,
+      # its read under `data/` answered always for the person's Aqua.
+      always!(ctx, "files", "storage read data/")
+
       script!(
         [
           calls([
@@ -1075,7 +1078,8 @@ defmodule Aqua.TurnReadThreadsTest do
           assert %{"ok" => %{"content" => _}} =
                    AttemptFixtures.call(held, "storage", %{
                      "action" => "read",
-                     "path" => "data/fares.txt"
+                     "path" => "data/fares.txt",
+                     "ask_no" => 1
                    })
         end)
 
@@ -1231,7 +1235,8 @@ defmodule Aqua.TurnReadThreadsTest do
     write = %{
       "action" => "write",
       "path" => path,
-      "content" => Base.encode64("the fares rise on Monday")
+      "content" => Base.encode64("the fares rise on Monday"),
+      "ask_no" => 1
     }
 
     root =
@@ -1256,8 +1261,9 @@ defmodule Aqua.TurnReadThreadsTest do
     root
   end
 
-  # A reagent of the person's own whose one ask is `actions` under
-  # `data/`, granted through the consent walk as a person grants it.
+  # A reagent of the person's own whose one storage need is `actions`
+  # under `data/`, each line answered "always" by the person for runs
+  # Aqua launches, as a card's "always" answers it.
   defp app!(ctx, actions) do
     name = "data-app-#{System.unique_integer([:positive])}"
     manifest = %{"caps" => %{"storage" => %{"paths" => ["data/"], "actions" => actions}}}
@@ -1270,21 +1276,25 @@ defmodule Aqua.TurnReadThreadsTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    app = "r:local." <> name
-    decisions = %{ref: app, bindings: []}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: app})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
+    for action <- actions, do: always!(ctx, name, "storage #{action} data/")
 
-    {:ok, _granted} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
+    "r:local." <> name
+  end
 
-    app
+  # The person's "always" for the local reagent `name`'s `line`, its
+  # caller the person's Aqua, which launches and hands run as.
+  defp always!(ctx, name, line) do
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        name,
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}}
+      )
+
+    :ok
   end
 
   # The soul's own file takes `edit` through the `aqua` tool, as the Aqua

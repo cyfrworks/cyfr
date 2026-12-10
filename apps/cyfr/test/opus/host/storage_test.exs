@@ -230,6 +230,16 @@ defmodule Opus.Host.StorageTest do
                Arca.get(Sanctum.Context.actor(fixture.ctx), ["data", "reports", "q3.txt"])
     end
 
+    test "a run with nobody to ask is refused its line as a no by its number, never as an outage" do
+      # An API key's context names no person: no one can answer its lines.
+      fixture = run!(Sanctum.TestContext.local(:api), ["data/"], ["write"])
+
+      assert %{"error" => "line_denied", "ask_no" => 7} =
+               storage(fixture, Map.put(write("data/a.txt", "unasked"), "ask_no", 7))
+
+      refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), ["data", "a.txt"])
+    end
+
     test "an operation a runner's parse could not have produced is lost, and the attempt keeps running" do
       fixture = attached(["data/"])
 

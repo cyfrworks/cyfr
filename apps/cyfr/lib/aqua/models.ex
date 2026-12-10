@@ -223,9 +223,10 @@ defmodule Aqua.Models do
   @doc """
   The options `agent`'s brain lets a caller set — the roster's
   string-keyed projection, its `"brain_ref"` and `"model"` — as the
-  brain's `describe` of that model declares them (`capabilities/5`), read
-  as the caller through the catalog like `catalogue/1`'s listing, within
-  30 seconds. An agent that names no brain reagent, a program brain's
+  brain's `describe` of that model declares them (`capabilities/5`), run
+  as Aqua like `catalogue/1`'s listing and only when the person's
+  standing answers already cover its line (`{:error, :unasked}`
+  otherwise), within 30 seconds. An agent that names no brain reagent, a program brain's
   included, declares none (a program's are its listing's,
   `program_listing/2`); a brain that is none of `brains/0`, or that has
   no installed release, is `{:error, :brain_not_found}`, one whose
@@ -236,9 +237,10 @@ defmodule Aqua.Models do
   def brain_options(%Context{} = ctx, %{"brain_ref" => ref, "model" => model})
       when is_binary(ref) and ref != "" and is_binary(model) and model != "" do
     with {:ok, resolved} <- release(ctx, ref),
+         :ok <- answered(ctx, resolved),
          {:ok, caps} <-
            capabilities(ctx, resolved, model, nil,
-             run: &run_as_caller(ctx, resolved, &1),
+             run: &run_as_aqua(ctx, resolved, &1),
              timeout: @listing_timeout_ms
            ) do
       {:ok, caps.options}
@@ -286,17 +288,90 @@ defmodule Aqua.Models do
   def known_program(%Context{}, _agent),
     do: %{account: nil, listing: nil, version: nil, checked: nil}
 
-  # One call of a brain through the catalog as the caller: `{:ok, result}`
-  # with the result's JSON form when its run completed, else CYFR's error.
-  defp run_as_caller(ctx, resolved, %{"function" => function, "args" => args}) do
-    case Aqua.Ops.call_tool("execution", ctx, %{
-           "action" => "run",
-           "reference" => resolved,
-           "function" => function,
-           "args" => args
-         }) do
-      {:ok, answer} -> {:ok, Map.get(answer, :result)}
+  # One call of a brain the console shows, run as Aqua (`Opus.run_root/4`
+  # with `:aqua`), the caller a turn's model call has, so one standing
+  # answer covers both: `{:ok, output}` when its run completed, else
+  # CYFR's error.
+  defp run_as_aqua(ctx, resolved, call) do
+    case Opus.run_root(ctx, resolved, call, aqua: true) do
+      {:ok, %{output: output}} -> {:ok, output}
       {:error, _reason} = error -> error
+    end
+  end
+
+  # A brain's read the console shows runs only when the person's standing
+  # answers already cover every line its run raises, for Aqua as the
+  # caller (`console_lines/2`): so it opens no card and waits on nobody,
+  # and a brain no answer covers yet is not asked until the person's first
+  # turn on it has asked and been answered. A credential or secret line is
+  # covered by an allow whose entry is still live
+  # (`Sanctum.Questions.allowed_entries/3`), an `http` line by a standing
+  # allow (`Sanctum.Questions.answers/3`).
+  defp answered(ctx, resolved) do
+    caller = Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()})
+
+    with {:ok, lines} <- console_lines(ctx, resolved),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name} = ref} <-
+           Prima.EntryRef.parse(resolved),
+         {:ok, covered} <-
+           covered(ctx, {publisher, name, Prima.EntryRef.to_name_ref(ref)}, caller, lines) do
+      if Enum.all?(lines, &(&1 in covered)), do: :ok, else: {:error, :unasked}
+    else
+      {:error, :unavailable} -> {:error, :unavailable}
+      _uncovered -> {:error, :unasked}
+    end
+  end
+
+  defp covered(_ctx, _brain, _caller, []), do: {:ok, []}
+
+  defp covered(ctx, {publisher, name, name_ref}, caller, lines) do
+    now = DateTime.utc_now()
+
+    with {:ok, allowed} <- Sanctum.Questions.allowed_entries(ctx, name_ref, caller),
+         {:ok, %{answers: answers}} <- standing(ctx, publisher, name, lines) do
+      standing =
+        for %{line: line, effect: "allow", caller: ^caller} = row <- answers,
+            is_nil(row.until) or DateTime.compare(row.until, now) == :gt,
+            do: line
+
+      {:ok, Map.keys(allowed) ++ standing}
+    end
+  end
+
+  # The standing answers an `http` line needs read; none when every line
+  # names an entry.
+  defp standing(ctx, publisher, name, lines) do
+    if Enum.any?(lines, &String.starts_with?(&1, "http ")),
+      do: Sanctum.Questions.answers(ctx, publisher, name),
+      else: {:ok, %{answers: []}}
+  end
+
+  # The lines a brain's console read raises: the credential line of its
+  # declared need at each host the need calls, since its requests carry
+  # the key attached, or the secret line of a need it reads itself; a
+  # brain that declares no need fetches unattached, an `http` line for
+  # each host its egress declares.
+  defp console_lines(ctx, resolved) do
+    case declared_need(ctx, resolved) do
+      {:ok, nil} -> egress_lines(ctx, resolved)
+      {:ok, need} -> {:ok, need_lines(need)}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp need_lines(need) do
+    if Prima.Manifest.Needs.disclose_only?(need) or need.disclose,
+      do: [Prima.Question.Line.encode({:secret, need.name})],
+      else: for(host <- need.hosts, do: Prima.Question.Line.encode({:credential, {need.name, host}}))
+  end
+
+  defp egress_lines(ctx, resolved) do
+    with {:ok, entry} <- Compendium.inspect_entry(ctx, resolved),
+         {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]) do
+      domains = get_in(manifest, ["caps", "egress", "domains"]) || []
+      {:ok, for(host <- domains, is_binary(host), do: Prima.Question.Line.encode({:http, host}))}
+    else
+      _unread -> {:error, :unavailable}
     end
   end
 
@@ -417,13 +492,14 @@ defmodule Aqua.Models do
 
   @doc """
   The model listing the console shows: every installed brain
-  (`installed/1`), at its newest release, asked for `models` through the
-  catalog, so the gate applies to what runs. A brain that reads
-  `:needs_key` (`model_status/2`) is not run, and no run, failed or
-  otherwise, is recorded for it. It is listed under `errors` with
-  `:connection_not_granted`'s sentence. Any other brain, one whose need
-  could not be read among them, runs the listing, whose own refusal is
-  the brain's row.
+  (`installed/1`), at its newest release, asked for `models` as Aqua, the
+  caller a turn's model call has, and only when the person's standing
+  answers already cover the line that run raises: it opens no card and
+  waits on nobody. A brain no answer covers yet is not run, and no run is
+  recorded for it: it is listed in `refs` alone, with no models, until
+  the person's first turn on it has asked and been answered. A brain
+  whose release or need could not be read is listed under `errors` with
+  its sentence; a run's own refusal is the brain's row.
 
   Returns `{:ok, %{"models" => %{provider => [id]}, "refs" => %{provider
   => brain}, "errors" => %{provider => message}, "refused" => %{provider
@@ -462,6 +538,9 @@ defmodule Aqua.Models do
              |> put_in(["models", provider], ids)
              |> put_in(["refs", provider], ref)
 
+           {provider, ref, :unasked}, acc ->
+             put_in(acc, ["refs", provider], ref)
+
            {provider, ref, {:refused, message}}, acc ->
              acc
              |> put_in(["refs", provider], ref)
@@ -476,23 +555,15 @@ defmodule Aqua.Models do
     end
   end
 
-  # A listing opened on every pane mount runs nothing for a brain still
-  # waiting on its key: such a run could only ask for one, and a failed
-  # run stands as something waiting on the person
-  # (`Cyfr.Providers.Attention`).
+  # A listing opened on every pane mount runs nothing a standing answer
+  # does not cover (`answered/2`): such a run could only open a card the
+  # person did not ask for, and wait on it.
   defp list_models(ctx, ref) do
     with {:ok, resolved} <- release(ctx, ref),
-         {:ok, need} <- declared_need(ctx, resolved),
-         {:ok, []} <- fitting(ctx, need) do
-      {:error, refusal_text(:connection_not_granted)}
+         :ok <- answered(ctx, resolved) do
+      listed(run_as_aqua(ctx, resolved, Aqua.ModelChat.models()))
     else
-      _fits_or_unread -> ask_models(ctx, ref)
-    end
-  end
-
-  defp ask_models(ctx, ref) do
-    case release(ctx, ref) do
-      {:ok, resolved} -> listed(run_as_caller(ctx, resolved, Aqua.ModelChat.models()))
+      {:error, :unasked} -> :unasked
       {:error, reason} -> {:error, refusal_text(reason)}
     end
   end
@@ -521,16 +592,16 @@ defmodule Aqua.Models do
   @doc """
   The brain `ref` (one of `brains/0`, by name or at an installed
   release) asked for its models once, at its newest installed release
-  for a name, through the catalog as the caller, whatever its setup
-  reads: `{:ok, ids}`; `{:refused, sentence}` with the provider's own
-  words when it declined, as a key it does not take declines; or
-  `{:error, sentence}` when it listed nothing and declined nothing: a
-  brain not installed, a run that broke or was never made, or an answer
-  that is no list. What connecting a brain shows.
+  for a name, as `catalogue/1` asks it: `{:ok, ids}`; `:unasked` when no
+  standing answer covers its line yet, and nothing ran;
+  `{:refused, sentence}` with the provider's own words when it declined,
+  as a key it does not take declines; or `{:error, sentence}` when it
+  listed nothing and declined nothing: a brain not installed, a run that
+  broke or was never made, or an answer that is no list.
   """
   @spec models(Context.t(), String.t()) ::
-          {:ok, [String.t()]} | {:refused, String.t()} | {:error, String.t()}
-  def models(%Context{} = ctx, ref) when is_binary(ref), do: ask_models(ctx, ref)
+          {:ok, [String.t()]} | :unasked | {:refused, String.t()} | {:error, String.t()}
+  def models(%Context{} = ctx, ref) when is_binary(ref), do: list_models(ctx, ref)
 
   @typedoc """
   A brain the athanor can connect (`providers/1`): its `provider` (as

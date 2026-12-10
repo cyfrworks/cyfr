@@ -580,6 +580,7 @@ defmodule Opus.Admission do
       |> maybe_put(:execution_id, opts[:execution_id])
       |> maybe_put(:launch, opts[:launch])
       |> maybe_put(:caller, opts[:caller])
+      |> maybe_put(:aqua, if(is_nil(opts[:parent_execution_id]), do: opts[:aqua]))
 
     ctx
     |> Record.new(reference, call, record_opts)

@@ -724,6 +724,20 @@ defmodule Aqua.LoopTest do
          ctx: ctx,
          thread: thread
        } do
+    # The person answered the files reagent's reads under `data/` "always"
+    # for their Aqua: its storage lines raise no card.
+    for line <- ["storage list data/", "storage read data/", "storage exists data/"] do
+      {:ok, _standing} =
+        Sanctum.Questions.set(
+          ctx,
+          "local",
+          "files",
+          line,
+          Sanctum.Questions.line_digest(line),
+          %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}}
+        )
+    end
+
     turn = accept!(ctx, thread, "@aqua look around")
 
     script!([
@@ -2979,26 +2993,6 @@ defmodule Aqua.LoopTest do
              Enum.find(steps, &(&1.kind == "launch"))
 
     assert read_threads(ctx, turn) == Enum.sort([@app_read, @turn_read])
-  end
-
-  # What an MCP client reads of `thread` (`thread.events`, through the
-  # router as the transport dispatches it): its rows, decoded from the
-  # tool result's one text block.
-  defp mcp_thread_messages(ctx, thread) do
-    message = %Prima.MCP.Message{
-      type: :request,
-      id: 1,
-      method: "tools/call",
-      params: %{
-        "name" => "thread",
-        "arguments" => %{"action" => "events", "thread" => thread.id}
-      }
-    }
-
-    assert {:ok, %{"isError" => false, "content" => [%{"type" => "text", "text" => text}]}} =
-             Emissary.MCP.Router.dispatch(ctx, message)
-
-    Jason.decode!(text)["messages"]
   end
 
   # A reagent of the person's own with no exit at all, granted, which the

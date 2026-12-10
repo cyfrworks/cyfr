@@ -634,6 +634,34 @@ defmodule Sanctum.TestContext do
     |> Sanctum.Webhook.rotate(name)
   end
 
+  @doc """
+  Enter a key for `ref` as a person does: a new vault entry holding
+  `fields` that fits the reagent's declared `api_key` need, so the card
+  for its credential line offers it and a turn on it reads ready. The
+  entry is created disclosed (`disclose: true`), to `opts[:destination]`
+  or the hosts the need calls, labelled with the provider it names,
+  named `opts[:name]` or a fresh name. Answers the entry.
+  """
+  def key!(%Context{} = ctx, ref, fields, opts \\ []) when is_map(fields) do
+    {:ok, cref} = Prima.EntryRef.parse(ref)
+    {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, cref.name, cref.namespace, cref.kind)
+    {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(row, :manifest))
+    need = Enum.find(Prima.Manifest.Needs.from_manifest(manifest), &(&1.name == "api_key"))
+
+    {:ok, entry} =
+      create_vault(ctx, %{
+        name: Keyword.get(opts, :name, "key #{System.unique_integer([:positive])}"),
+        kind: "api_key",
+        provider_hint: need.qualifier,
+        fields: fields,
+        destination:
+          Keyword.get(opts, :destination, %{"hosts" => need.hosts, "scheme" => "https"}),
+        disclose: true
+      })
+
+    entry
+  end
+
   @doc "`Sanctum.Vault.create/2` under the confirmation it needs (`confirmed_change/4`)."
   def create_vault(%Context{} = ctx, params) do
     ctx
