@@ -1497,7 +1497,7 @@ defmodule PrismWeb.AquaPanelLive do
         tabindex="-1"
         class="aqua-panel-list flex flex-col text-text-primary focus:outline-none"
       >
-        <div class="flex shrink-0 items-center pr-2">
+        <div class="flex shrink-0 items-center">
           <form
             id="aqua-panel-threads-search"
             phx-change="search_threads"
@@ -1535,7 +1535,7 @@ defmodule PrismWeb.AquaPanelLive do
             phx-click={close_and_return()}
             aria-label="Close"
             title="Close (Esc)"
-            class="aqua-panel-ghost text-sm"
+            class="aqua-panel-ghost mr-2 text-sm"
           >
             ×
           </button>
