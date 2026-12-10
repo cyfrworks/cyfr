@@ -310,7 +310,17 @@ defmodule Sanctum.QuestionsTest do
   # A reagent that needs an API key for api.example.com, attached to its
   # requests: its release digest.
   defp ship_needing!(ctx) do
-    manifest = %{
+    {:ok, reagent} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "mailer", "1.0.0",
+        manifest: mailer_manifest(),
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
+      )
+
+    reagent.release_digest
+  end
+
+  defp mailer_manifest do
+    %{
       "name" => "mailer",
       "version" => "1.0.0",
       "publisher" => "local",
@@ -325,29 +335,28 @@ defmodule Sanctum.QuestionsTest do
         }
       }
     }
-
-    {:ok, reagent} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "mailer", "1.0.0",
-        manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(:reagent)
-      )
-
-    reagent.release_digest
   end
 
-  # An own API key entry for api.example.com, attach-only, holding `key`,
-  # labelled for the provider `example.com` unless `provider` says another.
-  defp vault_entry!(ctx, name, provider \\ "example.com") do
+  # An own API key entry for api.example.com, holding `key`, labelled for
+  # the provider `example.com` unless `provider` says another, and
+  # attach-only unless `over` says otherwise.
+  defp vault_entry!(ctx, name, provider \\ "example.com", over \\ %{}) do
     {:ok, entry} =
-      Arca.VaultStorage.put(Context.actor(ctx), %{
-        name: name,
-        kind: "api_key",
-        provider_hint: provider,
-        sealed_payload: "sealed-bytes",
-        binding_digest: "sha256:d0",
-        field_names: ~s(["key"]),
-        destination: Arca.Test.Shares.destination()
-      })
+      Arca.VaultStorage.put(
+        Context.actor(ctx),
+        Map.merge(
+          %{
+            name: name,
+            kind: "api_key",
+            provider_hint: provider,
+            sealed_payload: "sealed-bytes",
+            binding_digest: "sha256:d0",
+            field_names: ~s(["key"]),
+            destination: Arca.Test.Shares.destination()
+          },
+          over
+        )
+      )
 
     entry
   end
@@ -850,6 +859,52 @@ defmodule Sanctum.QuestionsTest do
                credential(person, run.(), 1, line, nil)
 
       assert used == unlabelled.id
+    end
+
+    test "a share offered to the person meets a need its line attaches, and never a secret " <>
+           "line or a need the reagent reads itself, which their own disclosed entry alone meets",
+         person do
+      ship_needing!(person.ctx)
+      [need] = Prima.Manifest.Needs.from_manifest(mailer_manifest())
+      own = vault_entry!(person.ctx, "own", "example.com", %{attach_only: false})
+
+      # Another person's attach-only key that fits the need, shared with
+      # everyone on the CYFR, so it is offered to the person.
+      owner = person!("questions-share")
+      theirs = vault_entry!(owner.ctx, "theirs")
+      share = Arca.Test.Shares.share!(Context.actor(owner.ctx), theirs.id)
+
+      offered = fn need, kind ->
+        assert {:ok, entries} = Questions.offered_entries(person.ctx, need, kind)
+        Enum.map(entries, &{&1.source, Map.get(&1, :entry_id) || Map.get(&1, :share_id)})
+      end
+
+      assert offered.(need, :credential) == [{"own", own.id}, {"share", share.id}]
+
+      # A share's material never crosses to a run: a `secret` line, a need
+      # that discloses and a disclose-only need are offered no share.
+      assert offered.(need, :secret) == [{"own", own.id}]
+      assert offered.(%{need | disclose: true}, :credential) == [{"own", own.id}]
+      assert offered.(%{need | attach: nil}, :credential) == [{"own", own.id}]
+
+      set = fn line, entry ->
+        Questions.set(
+          person.ctx,
+          "local",
+          "mailer",
+          line,
+          Questions.line_digest(line),
+          %Prima.Question.Standing{effect: :allow, caller: :person},
+          entry
+        )
+      end
+
+      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+               set.("secret key", %{share_id: share.id})
+
+      assert standing(person.ctx, "local", "mailer") == []
+      assert {:ok, _own} = set.("secret key", %{vault_entry_id: own.id})
+      assert {:ok, _share} = set.("credential key api.example.com", %{share_id: share.id})
     end
 
     test "an unwatched run's uncovered ask is answered asked; its left question takes always " <>
