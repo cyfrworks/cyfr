@@ -1110,7 +1110,9 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
       # The next interval's readings are shared again.
       next!()
       reads = CountedDisk.reads()
-      assert {poll_both(by_a, by_b), CountedDisk.reads() - reads, held?(dir)} == {{:ok, :ok}, 1, true}
+
+      assert {poll_both(by_a, by_b), CountedDisk.reads() - reads, held?(dir)} ==
+               {{:ok, :ok}, 1, true}
     end
 
     test "a reading that raises is its reader's alone: that monitor lives, the other reads for itself",

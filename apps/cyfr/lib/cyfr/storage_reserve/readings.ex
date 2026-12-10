@@ -115,10 +115,17 @@ defmodule Cyfr.StorageReserve.Readings do
   # monitor and awaited, or read here.
   defp shared(table, key, read) do
     case look(table, key) do
-      {:ok, _free} = kept -> kept
-      :reading -> awaited(table, key, read, System.monotonic_time(:millisecond) + @wait_ms)
-      :absent -> if claim(table, key), do: claimed(table, key, read), else: shared(table, key, read)
-      _alone_or_no_table -> read.()
+      {:ok, _free} = kept ->
+        kept
+
+      :reading ->
+        awaited(table, key, read, System.monotonic_time(:millisecond) + @wait_ms)
+
+      :absent ->
+        if claim(table, key), do: claimed(table, key, read), else: shared(table, key, read)
+
+      _alone_or_no_table ->
+        read.()
     end
   end
 

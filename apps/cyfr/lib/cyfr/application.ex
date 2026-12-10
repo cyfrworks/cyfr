@@ -747,7 +747,7 @@ defmodule Cyfr.Application do
       # The table of free-space readings the openings' storage reserve
       # monitors share (`Cyfr.StorageReserve.Readings`). Each monitor reads
       # alone without it, so it starts after the CYFRs open, and its
-      # restart restarts only the release channel. 5 s: its stop, which
+      # restart restarts nothing that admits work. 5 s: its stop, which
       # holds no work in flight.
       Supervisor.child_spec(Cyfr.StorageReserve.Readings, shutdown: 5_000),
       # The release channel `cyfr update` reads, asked by the status a

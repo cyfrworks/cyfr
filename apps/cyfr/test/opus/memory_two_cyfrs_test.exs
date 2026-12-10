@@ -237,7 +237,9 @@ defmodule Opus.MemoryTwoCyfrsTest do
     _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
 
     assert Enum.sort(asked.revs.()) == [0, 2]
-    assert [%{rev: 4, kind: "build", bytes: 70}, %{rev: 1, kind: "run", bytes: 40}] = stored(a, name)
+
+    assert [%{rev: 4, kind: "build", bytes: 70}, %{rev: 1, kind: "run", bytes: 40}] =
+             stored(a, name)
 
     assert [%{rev: 3, kind: "build", bytes: 950}, %{rev: 2, kind: "run", bytes: 900}] =
              stored(b, name)

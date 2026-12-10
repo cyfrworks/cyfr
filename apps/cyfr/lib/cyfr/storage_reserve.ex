@@ -20,8 +20,8 @@ defmodule Cyfr.StorageReserve do
   local storage root. Every monitor polls at the start of the same
   interval, and while readings succeed each filesystem is read once in
   it, however many CYFRs sit on it (`Cyfr.StorageReserve.Readings`); a
-  failed or late reading is the monitor's own, as is every reading of
-  the interval after it. While the latch
+  reading that fails is its monitor's alone, and the others read that
+  filesystem for themselves for the rest of the interval. While the latch
   reads `depleted`, Arca refuses new bytes in an athanor's tree, the
   decision log writes nothing, and the gate admits only reads, the
   operations declared `reduces_authority` and their confirmations.
