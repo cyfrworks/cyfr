@@ -524,10 +524,13 @@ defmodule Sanctum.Questions do
   `credential` or `secret` line's by the one allowed entry that is live
   and fits the need; `{:ok, false}` when it would ask or be denied, or
   the run would have no recipient. A reference that is no reagent's
-  release, a caller that is no caller's text, a turn's `tool` line or a
-  line the release does not declare is `{:error, :invalid}`, and a store
-  that cannot answer `{:error, :unavailable}`. What a reader asks before
-  it runs a reagent that must open no card.
+  release, a caller that is no caller's text, a turn's `tool` line, an
+  `ask` line whose action or a `credential` or `secret` line whose need
+  the release does not declare is `{:error, :invalid}`, and a store that
+  cannot answer `{:error, :unavailable}`. An `http` or `storage` line is
+  taken as given, as `ask/4` takes it: the host holds it to the manifest
+  before it asks. What a reader asks before it runs a reagent that must
+  open no card.
   """
   @spec allows(Context.t(), String.t(), String.t(), Line.t()) ::
           {:ok, boolean()} | {:error, :invalid | :unavailable}

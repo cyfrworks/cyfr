@@ -258,9 +258,10 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :opus, :secret, :denied] => %{
       consumers: [:audit],
       note:
-        "a guest's secret_get refused before any question: a field no declared need holds " <>
-          "(reason secret_denied) or a field of a need CYFR attaches (reason " <>
-          "disclosure_refused), by the name the guest asked for, attributed to its attempt"
+        "a guest's secret_get or oauth_token refused before any question: a field no " <>
+          "declared need holds (reason secret_denied), or a field or provider whose every " <>
+          "need CYFR attaches (reason disclosure_refused), by the field or provider the " <>
+          "guest asked for, attributed to its attempt"
     },
 
     # ——— key rotation ———
