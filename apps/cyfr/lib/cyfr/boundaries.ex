@@ -657,7 +657,7 @@ defmodule Cyfr.Boundaries do
       into: "Sanctum",
       allow: ~w(
         Sanctum Sanctum.Annotations Sanctum.ApiKey Sanctum.BearerToken Sanctum.Caller
-        Sanctum.Catalog Sanctum.ClientIp Sanctum.Consent
+        Sanctum.Catalog Sanctum.ClientIp
         Sanctum.Context Sanctum.Decisions
         Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations
         Sanctum.Link
@@ -683,8 +683,6 @@ defmodule Cyfr.Boundaries do
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
           "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
           "(`CyfrWeb.Plugs.MCPOrigin`). " <>
-          "`Sanctum.Consent` is the shell's read of whether a tincture has an active " <>
-          "public profile (`Sanctum.Consent.profiles/2`). " <>
           "`Sanctum.SharedThreads` is the shared-thread download's seat check and read " <>
           "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the chat's and the " <>
           "files page's read of the people a person shares a thread with " <>
@@ -742,24 +740,6 @@ defmodule Cyfr.Boundaries do
           "entry-facts port — naming a behaviour one implements is the opposite " <>
           "of reaching into the write plane. `Sanctum.Consent` itself is the read " <>
           "and revoke entries the setup plan and the removal cascade call. " <>
-          "`Sanctum.Consent` is no boundary of its own, and `Sanctum`'s exports, which are " <>
-          "global, name more of it than this roster, so no declaration can say it."
-    },
-    %{
-      from: [
-        "apps/cyfr/lib/prism_web/**/*.ex",
-        "apps/cyfr/lib/prism_web.ex",
-        "apps/cyfr/lib/cyfr_web/**/*.ex",
-        "apps/cyfr/lib/cyfr_web.ex"
-      ],
-      into: "Sanctum.Consent",
-      depth: 3,
-      allow: ~w(Sanctum.Consent),
-      reason:
-        "the console reads consent through `Sanctum.Consent`'s own entries (the " <>
-          "shell's `profiles/2`) and names nothing of the plane behind them: the " <>
-          "plan, preview and commit walk, its proofs and its loader are reached " <>
-          "through the operation table like every other surface's. " <>
           "`Sanctum.Consent` is no boundary of its own, and `Sanctum`'s exports, which are " <>
           "global, name more of it than this roster, so no declaration can say it."
     },
