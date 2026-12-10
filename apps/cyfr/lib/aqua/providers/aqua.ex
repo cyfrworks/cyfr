@@ -29,6 +29,12 @@ defmodule Aqua.Providers.Aqua do
   # What a save of a proposed new scroll names it made against.
   @against_none "none"
 
+  # An offered pack's repository: its owner's and its name's characters,
+  # and a ref's, which adds `/`, at most `@ref_bytes` bytes.
+  @repo_part ~r/\A[A-Za-z0-9._-]+\z/
+  @ref_format ~r/\A[A-Za-z0-9._\/-]+\z/
+  @ref_bytes 255
+
   # Agent and skill names become path segments — refused at this boundary
   # with a typed error, where the adapter would raise. The grammar itself
   # is the path's: `Aqua.Files.Path.valid_name?/1`.
@@ -103,7 +109,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             )
           ],
           kind: :read,
@@ -117,7 +123,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("title", :string,
               description: "Human-readable title (for create/update actions)"
@@ -159,7 +165,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("title", :string,
               nullable: true,
@@ -244,7 +250,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             )
           ],
           kind: :destructive,
@@ -259,7 +265,7 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("all", :boolean,
               description:
@@ -288,7 +294,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("path", :string,
               description:
@@ -307,7 +313,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("description", :string,
               required: true,
@@ -342,7 +348,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("description", :string,
               description:
@@ -370,7 +376,7 @@ defmodule Aqua.Providers.Aqua do
           [
             Arg.new("name", :string,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("path", :string,
               description:
@@ -403,11 +409,50 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("name", :string,
               required: true,
               description:
-                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)"
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             )
           ],
           kind: :destructive,
           planes: [:external],
+          consent: :interactive,
+          permission: :entry_manage
+        ),
+        # A turn's offer of a pack from a GitHub repository: a chain's
+        # alone, and it fetches and writes nothing. The person's Read its
+        # sheet fetches the archive, and their Bring in lands the pack.
+        Operation.new(
+          "aqua",
+          "skill_pack",
+          "Offer a pack from a GitHub repository",
+          [
+            Arg.new("owner", :string,
+              required: true,
+              description:
+                "skill_pack: the repository's owner on GitHub, letters, digits, '.', '_' and '-'"
+            ),
+            Arg.new("repo", :string,
+              required: true,
+              description:
+                "skill_pack: the repository's name on GitHub, letters, digits, '.', '_' and '-'"
+            ),
+            Arg.new("ref", :string,
+              required: true,
+              description:
+                "skill_pack: the branch, tag or commit read, like 'main' or 'v1.2.0'; those characters and '/'"
+            ),
+            Arg.new("folder", :string,
+              required: true,
+              description:
+                "skill_pack: the pack's folder inside the repository, like 'plugins/review'; '' for its top"
+            ),
+            Arg.new("name", :string,
+              required: true,
+              description:
+                "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
+            )
+          ],
+          kind: :write,
+          planes: [:in_chain],
           consent: :interactive,
           permission: :entry_manage
         ),
@@ -433,7 +478,7 @@ defmodule Aqua.Providers.Aqua do
         )
       ],
       description:
-        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own, 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (one agent with name, else every one; crew members the athanor made are kept unless all=true; packs are not reset).",
+        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own, 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (one agent with name, else every one; crew members the athanor made are kept unless all=true; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing.",
       title: "Aqua Agent System"
     )
   end
@@ -738,23 +783,33 @@ defmodule Aqua.Providers.Aqua do
   # The index is `Aqua.Files.Packs`' — the same read the turn's prompt
   # makes in-process, so the tool and the prompt cannot list two
   # different sets of scrolls. It lists the scrolls of the packs
-  # switched on, by their full names.
+  # switched on, by their full names, and beside them every pack the
+  # athanor holds (`Aqua.Files.Packs.list/1`): where it came from, and for
+  # one brought from GitHub the repository, ref and folder an update
+  # offers again.
   def handle(%Context{} = ctx, %{"action" => "skill_list"}) do
-    case Aqua.Files.Packs.index(ctx) do
-      {:ok, []} ->
-        {:ok,
-         %{
-           skills: [],
-           count: 0,
-           hint:
-             "No scrolls in the packs switched on. A scroll is named by its pack and its " <>
-               "name, like mine:research; the person keeps packs on the Aqua page's Scrolls."
-         }}
+    with {:ok, skills} <- Aqua.Files.Packs.index(ctx),
+         {:ok, packs} <- Aqua.Files.Packs.list(ctx) do
+      packs = Enum.map(packs, &listed_pack/1)
 
-      {:ok, skills} ->
-        skills = listed(ctx, skills)
-        {:ok, %{skills: Enum.map(skills, &listed_entry/1), count: length(skills)}}
+      case skills do
+        [] ->
+          {:ok,
+           %{
+             skills: [],
+             count: 0,
+             packs: packs,
+             hint:
+               "No scrolls in the packs switched on. A scroll is named by its pack and its " <>
+                 "name, like mine:research; the person keeps packs on the Aqua page's Scrolls."
+           }}
 
+        skills ->
+          skills = listed(ctx, skills)
+
+          {:ok, %{skills: Enum.map(skills, &listed_entry/1), count: length(skills), packs: packs}}
+      end
+    else
       {:error, reason} ->
         Logger.error("[Aqua.Providers.Aqua] aqua.skill_list failed: #{inspect(reason)}")
         {:error, {:unavailable, "Storage"}}
@@ -1025,6 +1080,30 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
+  # --- a pack offered ---
+
+  # A turn's offer of a pack from a GitHub repository fetches and writes
+  # nothing: the loop keeps the call's own arguments on its result row
+  # (`Aqua.Loop`), the person's Read its sheet fetches the one archive
+  # address composed from them, and their Bring in lands the pack. Only a
+  # turn's own call offers (`proposing_turn/2`), and only values of the
+  # offer's grammar (`pack_offer/1`), so a row holds nothing that adds a
+  # path, a query or a host to that address.
+  def handle(%Context{plane: :guest} = ctx, %{"action" => "skill_pack"} = args) do
+    with :ok <- proposing_turn(ctx, args),
+         {:ok, name} <- pack_offer(args) do
+      {:ok,
+       %{
+         offered: name,
+         note:
+           "This waits in the thread: the person's Read its sheet fetches the archive, " <>
+             "and their Bring in lands the pack."
+       }}
+    end
+  end
+
+  def handle(%Context{}, %{"action" => "skill_pack"}), do: {:error, :propose_not_a_turn}
+
   # --- wait ---
 
   # A turn's own call, as `program.wait` is: the person's running turn,
@@ -1074,6 +1153,89 @@ defmodule Aqua.Providers.Aqua do
   end
 
   defp proposing_turn(_ctx, _args), do: {:error, :propose_not_a_turn}
+
+  # The offer's grammar: an owner and a repository of letters, digits,
+  # `.`, `_` and `-`, neither `.` nor `..`; a ref of those and `/`, with no
+  # `..` and no empty segment; the pack's folder, `""` for the repository's
+  # top or a path a pack may hold (`Aqua.Files.Packs.pack_path/1`); and a
+  # pack's name, of the name grammar, at most a segment's bytes, and never
+  # CYFR's own. A value of it adds no path, query or host to the one
+  # archive address composed from the row.
+  defp pack_offer(%{
+         "owner" => owner,
+         "repo" => repo,
+         "ref" => ref,
+         "folder" => folder,
+         "name" => name
+       })
+       when is_binary(owner) and is_binary(repo) and is_binary(ref) and is_binary(folder) and
+              is_binary(name) do
+    with :ok <- repo_part("owner", owner),
+         :ok <- repo_part("repo", repo),
+         :ok <- offered_ref(ref),
+         :ok <- offered_folder(folder),
+         :ok <- offered_name(name) do
+      {:ok, name}
+    end
+  end
+
+  defp pack_offer(_args),
+    do:
+      {:error,
+       {:invalid_argument,
+        "aqua.skill_pack offers a pack by its repository's owner, repo and ref, its folder " <>
+          "and its name"}}
+
+  defp repo_part(field, value) do
+    if Regex.match?(@repo_part, value) and value not in [".", ".."],
+      do: :ok,
+      else:
+        {:error,
+         {:invalid_argument,
+          "aqua.skill_pack: #{field} #{inspect(value)} is not a GitHub #{field}: letters, " <>
+            "digits, '.', '_' and '-'"}}
+  end
+
+  defp offered_ref(ref) do
+    if byte_size(ref) <= @ref_bytes and Regex.match?(@ref_format, ref) and
+         not String.contains?(ref, "..") and "" not in String.split(ref, "/"),
+       do: :ok,
+       else:
+         {:error,
+          {:invalid_argument,
+           "aqua.skill_pack: ref #{inspect(ref)} is not a branch, tag or commit: letters, " <>
+             "digits, '.', '_', '-' and '/', with no '..' and no empty segment, at most " <>
+             "#{@ref_bytes} bytes"}}
+  end
+
+  defp offered_folder(""), do: :ok
+
+  defp offered_folder(folder) do
+    case Aqua.Files.Packs.pack_path(folder) do
+      :ok ->
+        :ok
+
+      {:error, {:invalid_argument, why}} ->
+        {:error, {:invalid_argument, "aqua.skill_pack: " <> why}}
+    end
+  end
+
+  defp offered_name(name) do
+    cond do
+      name == Aqua.Files.Packs.cyfr() ->
+        {:error, {:invalid_argument, "aqua.skill_pack: cyfr is CYFR's own pack"}}
+
+      AquaPath.valid_name?(name) and
+          byte_size(name) <= Aqua.Files.Packs.bounds().name_bytes ->
+        :ok
+
+      true ->
+        {:error,
+         {:invalid_argument,
+          "aqua.skill_pack: #{inspect(name)} is not a pack's name: a letter or a digit, then " <>
+            "letters, digits, '_' and '-', at most #{Aqua.Files.Packs.bounds().name_bytes} bytes"}}
+    end
+  end
 
   defp proposed_file(%{"name" => name, "path" => path, "content" => content})
        when is_binary(name) and is_binary(path) and is_binary(content),
@@ -1462,6 +1624,18 @@ defmodule Aqua.Providers.Aqua do
 
   defp listed_entry(entry),
     do: Map.take(entry, [:name, :title, :description, :carried, :kept])
+
+  # A pack as `aqua.skill_list` names it: its record's origin, source,
+  # folder, version and switch.
+  defp listed_pack(%{name: name, record: record} = pack),
+    do: %{
+      name: name,
+      origin: pack.origin,
+      source: pack.source,
+      folder: record && record.folder,
+      version: pack.version,
+      on: pack.on
+    }
 
   defp cut_note(file),
     do:

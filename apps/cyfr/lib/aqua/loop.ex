@@ -2138,6 +2138,37 @@ defmodule Aqua.Loop do
     end
   end
 
+  # A pack a chain's `aqua.skill_pack` offered from a GitHub repository,
+  # kept on its result row from the call's own arguments, which the
+  # provider held to the offer's grammar before it answered: the
+  # repository, ref and folder the person's Read its sheet composes the
+  # one archive address from, and the pack's name. A proposal that holds
+  # `repo` is a pack offer; it holds no address.
+  defp proposed(
+         %Call{
+           kind: :catalog,
+           tool: "aqua",
+           action: "skill_pack",
+           args: %{
+             "name" => name,
+             "owner" => owner,
+             "repo" => repo,
+             "ref" => ref,
+             "folder" => folder
+           }
+         },
+         {:ok, %{}},
+         payload
+       ) do
+    Map.put(payload, "proposal", %{
+      "pack" => name,
+      "owner" => owner,
+      "repo" => repo,
+      "ref" => ref,
+      "folder" => folder
+    })
+  end
+
   defp proposed(_call, _result, payload), do: payload
 
   # A page is handed a hand's result as a page's call of a reagent is

@@ -11,8 +11,10 @@ defmodule Sanctum.Egress do
 
   It carries the control plane's own requests, each made by the module
   that owns it: registry, OCI, MCP, OAuth token, identity directory and
-  webhook notification requests, those to the Locus backends service, and
-  the release channel's listing (`Cyfr.ReleaseChannel`).
+  webhook notification requests, those to the Locus backends service, the
+  release channel's listing (`Cyfr.ReleaseChannel`), and the archive of a
+  pack an Aqua offered, fetched from GitHub when the person opens its
+  sheet (`Aqua.Files.Packs.fetch/2`).
   A new outside service the control plane calls joins through this
   transport.
 

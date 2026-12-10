@@ -438,7 +438,7 @@ defmodule Aqua.PromptTest do
       prompt = Prompt.compose(ctx, agent: member("planner"), authority: nil).text
 
       assert opening(ctx, agent: member("planner"), authority: nil) == @briefing
-      refute prompt =~ "folder"
+      refute without_scrolls(prompt) =~ "folder"
 
       # The same words for every member on that kind of brain.
       assert opening(ctx, agent: member("scribe"), authority: nil) == @briefing
@@ -521,7 +521,7 @@ defmodule Aqua.PromptTest do
       assert opening(ctx, agent: agent(), authority: nil) ==
                "You are Aqua.\n\n---\n\n" <> @part_one
 
-      refute Prompt.compose(ctx, agent: agent(), authority: nil).text =~ "folder"
+      refute without_scrolls(Prompt.compose(ctx, agent: agent(), authority: nil).text) =~ "folder"
 
       refute Prompt.compose(ctx, agent: agent(), authority: nil).text =~
                "## Crew member"
@@ -885,6 +885,12 @@ defmodule Aqua.PromptTest do
   # A canvas installed in the test's athanor: its manifest carries the
   # canvas block with `params` laid out as `params`, and its row and its
   # manifest say `description`.
+  # A prompt without its scroll index, whose lines are the athanor's own
+  # scrolls' descriptions (`cyfr:packs` brings in "a folder" of a
+  # repository): what CYFR itself tells a brain is the rest.
+  defp without_scrolls(prompt),
+    do: String.replace(prompt, ~r/## Scrolls\n.*?(?=\n\n---\n\n|\z)/s, "")
+
   defp canvas!(ctx, name, description, params) do
     {:ok, _} =
       Sanctum.Test.EntryHelpers.register_test_entry(
