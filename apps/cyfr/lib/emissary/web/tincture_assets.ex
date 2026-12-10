@@ -21,19 +21,17 @@ defmodule Emissary.Web.TinctureAssets do
 
   ## Every response
 
-    * `Referrer-Policy: no-referrer`, so no URL of a tincture — a private
-      one's carries its asset credential — leaves in a `Referer`;
-    * `Cache-Control` as the route asks: `public` for a public tincture's
-      files, `no-cache` for its address (which follows its latest
-      version), and `private` with `max-age` never above the asset
-      credential's remaining seconds for a private one's. Bytes a browser
-      already holds are not recalled: a retired credential refuses the
-      next fetch, and a cached copy serves until its `max-age` runs out;
+    * `Referrer-Policy: no-referrer`, so no URL of a tincture, which
+      carries its asset credential, leaves in a `Referer`;
+    * `Cache-Control: private` with `max-age` never above the asset
+      credential's remaining seconds. Bytes a browser already holds are
+      not recalled: a retired credential refuses the next fetch, and a
+      cached copy serves until its `max-age` runs out;
     * `Access-Control-Allow-Origin: *`: the consumer is a sandboxed frame
       with an opaque origin (`Origin: null`), whose fetches could not read
-      these responses otherwise. What authorizes a read is the URL — a
-      public tincture's address, or the credential in a private one's path
-      — never the requesting origin, so the wildcard grants nothing;
+      these responses otherwise. What authorizes a read is the URL, the
+      credential in its path, never the requesting origin, so the
+      wildcard grants nothing;
     * compression (`gzip`, when the request accepts it) for text, scripts,
       JSON and WebAssembly up to 16 MiB, with
       `Vary: Accept-Encoding`.
@@ -68,11 +66,8 @@ defmodule Emissary.Web.TinctureAssets do
   @compressible_prefixes ["text/"]
   @compressible_types ~w(application/json application/wasm image/svg+xml model/gltf+json)
 
-  @typedoc """
-  How a response may be cached: a public tincture's for the given seconds,
-  or a private one's for at most the seconds its credential has left.
-  """
-  @type cache :: {:public, pos_integer()} | {:private, pos_integer()} | :revalidate
+  @typedoc "How a response may be cached: for at most the seconds its credential has left."
+  @type cache :: {:private, pos_integer()}
 
   @doc """
   Serve `file` (its segments inside the version) of `tincture`, a row
@@ -269,11 +264,8 @@ defmodule Emissary.Web.TinctureAssets do
     |> put_resp_header("x-frame-options", "SAMEORIGIN")
   end
 
-  defp cache_control({visibility, seconds})
-       when visibility in [:public, :private] and is_integer(seconds) and seconds > 0,
-       do: "#{visibility}, max-age=#{seconds}"
-
-  defp cache_control(:revalidate), do: "no-cache"
+  defp cache_control({:private, seconds}) when is_integer(seconds) and seconds > 0,
+    do: "private, max-age=#{seconds}"
 
   # A page of the version, its files served under `files`: the policy
   # under a fresh nonce, and — for the entry — the `<base>` and the SDK

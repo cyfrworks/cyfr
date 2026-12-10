@@ -23,8 +23,7 @@ defmodule CyfrWeb.EndpointDevicesTest do
     {:post, "/hooks/none", {404, 404, 406}},
     {:delete, "/mcp", {405, 403, 406}},
     {:options, "/mcp", {404, 404, 404}},
-    {:get, "/t/@test/local/none", {404, 404, 406}},
-    {:get, "/t/@test/local/none/a.js", {404, 404, 404}},
+    {:get, "/_s/none/local/none/1.0.0/a.js", {404, 404, 404}},
     {:post, "/_f/v1/invoke", {400, 400, 406}},
     {:options, "/_f/v1/invoke", {204, 204, 406}},
     {:get, {:athanor, "/attachments/msg_1/a.png"}, {404, 403, 404}},
@@ -54,7 +53,7 @@ defmodule CyfrWeb.EndpointDevicesTest do
         {{verb, path, asked}, answer(status, request), {status, [@refused]}}
       end
 
-    assert length(answers) == 42
+    assert length(answers) == 39
 
     assert for({what, got, want} <- answers, got != want, do: {what, got}) == []
   end

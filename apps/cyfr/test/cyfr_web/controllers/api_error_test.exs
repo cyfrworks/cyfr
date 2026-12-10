@@ -143,21 +143,6 @@ defmodule CyfrWeb.ApiErrorTest do
     assert message == Sanctum.Unauthorized.message({:missing_permission, :execute})
   end
 
-  test "a consent signal carries its data" do
-    payload = %{"cause" => "revoked", "ref" => "r:local.weather"}
-    conn = answer(conn(:get, "/"), {:consent_required, payload})
-
-    assert conn.status == 403
-
-    assert body(conn) == %{
-             "code" => "consent_required",
-             "message" =>
-               "Consent required: the grant for r:local.weather was revoked — " <>
-                 "grant it again to run it",
-             "data" => %{"tag" => "consent_required", "payload" => payload}
-           }
-  end
-
   test "a pending confirmation answers 428 with its signal, naming its confirmation" do
     signal =
       {:confirmation_required,

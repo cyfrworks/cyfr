@@ -27,11 +27,10 @@ defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
 
   defp create_webhook!(ctx, name, opts \\ %{}) do
     Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{})
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.h")
 
     attrs =
       Map.merge(
-        %{name: name, target_ref: "r:local.h", function: "api#run", profile_id: profile},
+        %{name: name, target_ref: "r:local.h", function: "api#run"},
         opts
       )
 

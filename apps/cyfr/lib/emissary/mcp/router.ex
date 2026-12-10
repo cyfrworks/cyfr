@@ -23,12 +23,12 @@ defmodule Emissary.MCP.Router do
   receives the access refusal rather than a schema-detail error. What the
   gate refused before any handler ran (`stage: :admission`) is answered
   as a JSON-RPC error by its class; what the tool itself answered is a
-  failed tool result, except an authentication, permission or consent
-  refusal, which keeps its JSON-RPC code wherever it was raised.
-  Discovery reads the same annotations through `Sanctum.Visibility`.
-  Handlers keep only the residual checks an annotation cannot express
-  (tenant presence, ownership, definition authority, the domain's finer
-  consent arms).
+  failed tool result, except an authentication or permission refusal or
+  a pending confirmation, which keeps its JSON-RPC code wherever it was
+  raised. Discovery reads the same annotations through
+  `Sanctum.Visibility`. Handlers keep only the residual checks an
+  annotation cannot express (tenant presence, ownership, definition
+  authority, the domain's finer consent arms).
 
   Authentication itself happens earlier, in `CyfrWeb.Plugs.Authenticate`.
 
@@ -389,12 +389,11 @@ defmodule Emissary.MCP.Router do
   # Which refusals are protocol errors rather than a failed tool result:
   # everything the gate refused before the tool ran — the caller's
   # authorization, the arguments, the action — answered by its class; and,
-  # raised or returned by the tool itself, an authorization refusal, a
-  # consent read that failed (the consent loader's reasons in
-  # `Sanctum.Unauthorized`: a consent the store could not answer, or one
-  # stored damaged) or a consent signal, which a client branches on
-  # (`-33004`, and the CLI on `-33001`) where an isError text block gives
-  # it nothing to branch on.
+  # raised or returned by the tool itself, an authorization refusal
+  # (`Sanctum.Unauthorized`) or a change that waits for its fresh
+  # confirmation (`Prima.ConsentSignal`), which a client branches on
+  # (`-33004`, and `-33505` for the confirmation) where an isError text
+  # block gives it nothing to branch on.
   defp protocol_refusal?(%Prima.Refusal{stage: :admission}), do: true
   defp protocol_refusal?(%Prima.Refusal{reason: reason}), do: protocol_refusal?(reason)
 
@@ -402,9 +401,9 @@ defmodule Emissary.MCP.Router do
     do: Sanctum.Unauthorized.reason?(reason) or Prima.ConsentSignal.signal?(reason)
 
   # A refusal answered as a JSON-RPC error: the code its class (or its
-  # row's override, or a consent signal's tag) answers with, and its
+  # row's override, or the confirmation signal's tag) answers with, and its
   # sentence as `Sanctum.Refusals.classify/2` chooses it for the caller's
-  # credential — a consent signal's with its `error.data`.
+  # credential — a pending confirmation's with its `error.data`.
   defp protocol_error(ctx, reason, where) do
     refusal = Sanctum.Refusals.classify(reason, ctx.auth_method)
     code = Message.refusal_code(refusal, where, Sanctum.Refusals.code_override(refusal))

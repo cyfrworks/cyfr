@@ -177,16 +177,12 @@ defmodule Emissary.Web.TinctureAssetsTest do
       end
     end
 
-    test "is cached as the route says, a private one for no longer than it names",
-         %{ctx: ctx, tincture: t} do
+    test "is cached privately for no longer than the route names", %{ctx: ctx, tincture: t} do
       assert header(serve(ctx, t, ["style.css"], cache: {:private, 42}), "cache-control") ==
                ["private, max-age=42"]
 
-      assert header(serve(ctx, t, ["style.css"], cache: {:public, 3600}), "cache-control") ==
-               ["public, max-age=3600"]
-
-      assert header(serve(ctx, t, ["index.html"], cache: :revalidate), "cache-control") ==
-               ["no-cache"]
+      assert header(serve(ctx, t, ["index.html"], cache: {:private, 7}), "cache-control") ==
+               ["private, max-age=7"]
     end
   end
 

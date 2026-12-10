@@ -40,13 +40,6 @@
           "CyfrWeb.Plugs.ApiSecurityHeaders"
         ],
         "oauth_callback_throttle" => ["CyfrWeb.Plugs.AuthRateLimit"],
-        "tincture" => [
-          "CyfrWeb.Plugs.CallIdentity",
-          ":accepts",
-          "CyfrWeb.Plugs.ApiSecurityHeaders",
-          "CyfrWeb.Plugs.ScrubTinctureCredentials",
-          "CyfrWeb.Plugs.TinctureRateLimit"
-        ],
         "tincture_asset" => [
           "CyfrWeb.Plugs.ApiSecurityHeaders",
           "CyfrWeb.Plugs.ScrubTinctureCredentials",
@@ -231,24 +224,6 @@
           auth: "authenticate_plug",
           live_view: nil,
           pipe_through: ["mcp"]
-        },
-        %{
-          verb: "GET",
-          path: "/t/:athanor/:publisher/:tincture_name",
-          plug: "Emissary.Web.TinctureController",
-          plug_opts: ":index",
-          auth: "tincture_handler_auth",
-          live_view: nil,
-          pipe_through: ["tincture"]
-        },
-        %{
-          verb: "GET",
-          path: "/t/:athanor/:publisher/:tincture_name/*path",
-          plug: "Emissary.Web.TinctureController",
-          plug_opts: ":asset",
-          auth: "tincture_handler_auth",
-          live_view: nil,
-          pipe_through: ["tincture_asset"]
         }
       ]
     },

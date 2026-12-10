@@ -74,9 +74,6 @@ defmodule Emissary.Web.WebhookControllerTest do
   defp create_hook!(ctx, name, opts \\ %{}) do
     target = "wh-target-#{System.unique_integer([:positive])}"
     Sanctum.Test.EntryHelpers.register_test_entry(target, "1.0.0", "r", %{})
-    # A webhook's runs are webhook runs: the grant names them.
-    profile =
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{target}")
 
     {:ok, result} =
       Sanctum.TestContext.create_webhook(
@@ -85,8 +82,7 @@ defmodule Emissary.Web.WebhookControllerTest do
           %{
             name: name,
             target_ref: "r:local.#{target}",
-            function: "api#run",
-            profile_id: profile
+            function: "api#run"
           },
           opts
         )
@@ -214,16 +210,12 @@ defmodule Emissary.Web.WebhookControllerTest do
 
       Sanctum.Test.EntryHelpers.register_test_entry(target, "1.0.0", "r", %{}, in_athanor)
 
-      profile =
-        Sanctum.Test.ConsentFixtures.bindable_profile(in_athanor, "r:local.#{target}")
-
       {:ok, %{slug: slug, secret: secret}} =
         Sanctum.TestContext.create_webhook(in_athanor, %{
           name: "channel",
           replay_protection: "none",
           target_ref: "r:local.#{target}",
-          function: "api#run",
-          profile_id: profile
+          function: "api#run"
         })
 
       refute post_signed(conn, slug, secret, ~s({})).status == 404
@@ -357,25 +349,6 @@ defmodule Emissary.Web.WebhookControllerTest do
                      2_000
     end
 
-    test "an unbound registration is unrepresentable", %{ctx: ctx} do
-      # A webhook fires under its bound profile's consent or not at all.
-      # `create/2` and `update/3` both refuse a nil profile_id, and the
-      # column is NOT NULL — even a raw write cannot mint an unbound row.
-      %{slug: slug} = create_hook!(ctx, "unbound")
-
-      # Adapter-portable NOT NULL assertion: the storage layer owns which
-      # driver's error a constraint violation arrives as.
-      message =
-        try do
-          Arca.Repo.update_all(unbind_query(slug), set: [profile_id: nil])
-          flunk("expected the unbind to violate the NOT NULL constraint")
-        rescue
-          e in Arca.Repo.Errors.db_errors() -> Exception.message(e)
-        end
-
-      assert message =~ ~r/not.?null/i
-    end
-
     test "a valid signature with an args_template is accepted and its run reported", %{
       conn: conn,
       ctx: ctx
@@ -455,8 +428,8 @@ defmodule Emissary.Web.WebhookControllerTest do
     end
 
     # A hook whose target runs: the suite's guest published as a reagent,
-    # its profile's head consent activating that release, and a scripted
-    # worker service that answers the run. `:functions` replaces the
+    # its manifest declaring `:limits` when given, and a scripted worker
+    # service that answers the run. `:functions` replaces the
     # functions document registration derived: the scripted worker never
     # runs the guest, so the stored document alone decides the call.
     defp runnable_hook!(ctx, opts \\ %{}) do
@@ -466,51 +439,25 @@ defmodule Emissary.Web.WebhookControllerTest do
       name = "wh-run-#{System.unique_integer([:positive])}"
       reference = "r:local.#{name}"
 
-      {:ok, entry} =
+      manifest =
+        if limits == %{},
+          do: %{"name" => name, "version" => "1.0.0", "publisher" => "local"},
+          else: %{
+            "name" => name,
+            "version" => "1.0.0",
+            "publisher" => "local",
+            "caps" => %{"limits" => limits}
+          }
+
+      {:ok, _entry} =
         Compendium.Registry.publish_bytes(
           ctx,
           Cyfr.Test.Guests.wasm(:reagent),
-          %{name: name, version: "1.0.0"},
+          %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
       if functions, do: put_functions!(name, functions)
-
-      profile_id = "prof_#{name}"
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          ctx,
-          %{
-            id: profile_id,
-            kind: :owner,
-            source_ref: reference,
-            label: "default",
-            status: :active
-          },
-          %{
-            id: "consent-#{profile_id}",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: "sha256:shape-#{profile_id}",
-            commit_digest: "sha256:commit-#{profile_id}",
-            resolved_policy:
-              Jason.encode!(%{
-                "canonical" => "jcs-1",
-                "nodes" => %{
-                  reference => %{
-                    "limits" => Prima.Test.AuthorityFixtures.limits_map(limits),
-                    "edges" => %{"@ingress" => %{}}
-                  }
-                }
-              }),
-            activation: %{reference => entry.release_digest},
-            # A delivery's run is a webhook run: the grant names it.
-            vault_refs: []
-          }
-        )
 
       previous = Application.get_env(:cyfr, :locus_runtime_workers)
       on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, previous) end)
@@ -531,7 +478,6 @@ defmodule Emissary.Web.WebhookControllerTest do
               name: "audited",
               target_ref: "#{reference}:1.0.0",
               function: "api#run",
-              profile_id: profile_id,
               replay_protection: "none"
             },
             opts
@@ -700,7 +646,7 @@ defmodule Emissary.Web.WebhookControllerTest do
 
     test "a delivery whose run is stopped at its time budget keeps its key against another run",
          %{conn: conn, ctx: ctx} do
-      # Consented two seconds, the run never answers: the worker service
+      # Declared two seconds, the run never answers: the worker service
       # stops it at its budget, its native work possibly still running.
       %{slug: slug, secret: secret} =
         runnable_hook!(ctx, %{

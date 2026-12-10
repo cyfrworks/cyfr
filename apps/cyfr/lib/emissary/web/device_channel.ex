@@ -1052,8 +1052,9 @@ defmodule Emissary.Web.DeviceChannel do
     %{state | grants: Map.drop(state.grants, grant_ids)}
   end
 
-  # A consent signal is answered in its own `{tag, payload}` shape; every
-  # other refusal by its class and sentence.
+  # A change that waits for its fresh confirmation is answered in its
+  # signal's `{tag, payload}` shape (`Prima.ConsentSignal`); every other
+  # refusal by its class and sentence.
   defp error(reason) do
     refusal = Sanctum.Refusals.classify(reason)
 

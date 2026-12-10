@@ -443,11 +443,7 @@ defmodule Emissary.External.ProxyTest do
     {:ok, authority} =
       Prima.Authority.root(
         %{
-          profile_id: "prof-reserve",
-          consent_id: "consent-reserve",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:reserve"}
         },
         blob,

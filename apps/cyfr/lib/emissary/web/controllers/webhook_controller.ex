@@ -36,7 +36,7 @@ defmodule Emissary.Web.WebhookController do
   target's functions (`Compendium.inspect_entry/2`) inside the
   delivery's task, so a target that cannot be read is a failed run.
 
-  The run is **fired** asynchronously through `Opus.run_root/5` in a
+  The run is **fired** asynchronously through `Opus.run_root/4` in a
   task that holds a ticket of its CYFR's opening (`Cyfr.HeldTask`). The HTTP request
   returns `200 {"status":"accepted","request_id":...}` immediately — webhook
   senders only need a 2xx ack to consider delivery successful (Stripe /
@@ -49,13 +49,15 @@ defmodule Emissary.Web.WebhookController do
   the request id and carried on the context, so the root execution's row
   names it. The context carries the origin `webhook` (`Prima.Origin`),
   which that row records; a retried delivery the idempotency claim
-  admits again runs under the same origin. The run's outcome is its
+  admits again runs under the same origin. The run is the webhook's,
+  `webhook:<slug>`, and stands on its target's manifest, naming no
+  profile; a line its run meets is asked of the webhook's creator. The run's outcome is its
   completion (`Sanctum.Decisions.close/3`), recorded and emitted via `[:cyfr,
   :emissary, :webhook, :invoke, :stop]` telemetry from inside the spawned
   task, correlated to the HTTP response by `request_id`.
 
-  No controller-level timeout: the executor enforces the consented node
-  timeout (`Prima.Limits`). A layered controller timeout would just
+  No controller-level timeout: the executor enforces the node's timeout
+  (`Prima.Limits`). A layered controller timeout would just
   produce inconsistent error reasons for the same kill.
   """
 
@@ -347,11 +349,9 @@ defmodule Emissary.Web.WebhookController do
 
   defp run_and_audit(ctx, webhook, request, telemetry_meta, start_time) do
     try do
-      # A webhook fires under its bound profile's consent — the binding is
-      # enforced at create/update and by the NOT NULL column.
       run_result =
         with {:ok, call} <- call(ctx, webhook, request) do
-          Opus.run_root(ctx, {:id, webhook.profile_id}, webhook.target_ref, call,
+          Opus.run_root(ctx, webhook.target_ref, call,
             class: :background,
             # The run's caller is the webhook's row, known here alone.
             caller: {:webhook, webhook.id}
