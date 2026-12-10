@@ -24,8 +24,7 @@ defmodule Sanctum.RequestLog do
   Every row is filed under the athanor the call ran in. A decision without
   an athanor — a caller refused before any tenant was resolved, a platform
   context working in none — has no tenant to file a row under, so it has
-  the decision alone. A public tincture's calls carry the tincture's
-  athanor.
+  the decision alone.
 
   A row's output is the athanor's only when the output came from it. A
   call may read another athanor than the one it ran in — a share's entry,

@@ -54,7 +54,7 @@ defmodule Sanctum.TinctureAccessTest do
     original_path = Application.get_env(:arca, :base_path)
     Application.put_env(:arca, :base_path, base)
 
-    # Public tincture
+    # One tincture
     pub_dir = tincture_dir("public-dash")
 
     File.mkdir_p!(pub_dir)
@@ -66,7 +66,6 @@ defmodule Sanctum.TinctureAccessTest do
       "description" => "Public Dashboard",
       "tincture" => %{
         "entry" => "index.html",
-        "public" => true,
         "window" => %{"width" => 800, "height" => 600}
       }
     }
@@ -74,7 +73,7 @@ defmodule Sanctum.TinctureAccessTest do
     File.write!(Path.join(pub_dir, "cyfr-manifest.json"), Jason.encode!(pub_manifest))
     File.write!(Path.join(pub_dir, "index.html"), "<html></html>")
 
-    # Private tincture
+    # Another
     priv_dir = tincture_dir("private-dash")
 
     File.mkdir_p!(priv_dir)
@@ -86,7 +85,6 @@ defmodule Sanctum.TinctureAccessTest do
       "description" => "Private Dashboard",
       "tincture" => %{
         "entry" => "index.html",
-        "public" => false,
         "window" => %{"width" => 800, "height" => 600}
       }
     }

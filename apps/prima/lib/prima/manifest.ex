@@ -206,9 +206,8 @@ defmodule Prima.Manifest do
   @doc """
   Whether a manifest names a dependency: a non-empty `dependencies.static`
   as `Prima.Manifest.Dependencies` reads it. A `dependencies.dynamic`
-  block names no dependency, since a reagent it reaches holds no
-  authority and is neither pulled nor consented; a block that does not
-  read names none. The one reading of the fact, for every reader.
+  block names no dependency, since a reagent it names is never pulled
+  and a call to it is refused; a block that does not read names none. The one reading of the fact, for every reader.
   """
   @spec declares_dependencies?(term()) :: boolean()
   def declares_dependencies?(manifest) when is_map(manifest),

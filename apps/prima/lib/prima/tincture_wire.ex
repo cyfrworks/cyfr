@@ -21,11 +21,13 @@ defmodule Prima.TinctureWire do
     * `action` — run a system action the tincture declares: `operation`
       (`tool.action`) and `args`.
 
-  A public tincture's page opened at its address has no frame credential:
-  its requests carry no bearer and name the tincture instead, as
+  A tincture's page opened at its address as a top-level page, as Aqua's
+  browser opens one, has no frame credential: its requests carry no
+  bearer and name the tincture instead, as
   `public: {"athanor", "publisher", "name"}` (the athanor's URL segment,
-  the publisher and the name, `public_identity?/1`). The endpoint admits
-  such a request only for a tincture that is public.
+  the publisher and the name, `public_identity?/1`). Aqua's browser
+  answers them as Aqua's calls (`Aqua.PageCalls`); the endpoint admits
+  none.
 
   An `invoke` whose page hears its run's events may carry `ev`, the event
   token the SDK mints for that invoke (`event_token?/1`). A page in Aqua's
@@ -368,12 +370,12 @@ defmodule Prima.TinctureWire do
           | :card
           | :key
 
-  @typedoc "The public tincture a request names in place of a bearer."
+  @typedoc "The tincture a page at its address names in place of a bearer."
   @type public_identity :: %{athanor: String.t(), publisher: String.t(), name: String.t()}
 
   @typedoc """
   A decoded request: the kind's fields, atom-keyed, with `public` only
-  when the body names a public tincture. An invoke names a reagent's
+  when the body names a tincture by its address. An invoke names a reagent's
   function and its arguments; an action names a system operation.
   """
   @type request :: invoke_request() | action_request()
@@ -591,7 +593,7 @@ defmodule Prima.TinctureWire do
   def frame_id?(id), do: is_binary(id) and Regex.match?(@frame_id, id)
 
   @doc """
-  Whether `identity` names a public tincture: an athanor URL segment
+  Whether `identity` names a tincture by its address: an athanor URL segment
   (`@<namespace>`), a publisher and a name, and nothing else.
   """
   @spec public_identity?(term()) :: boolean()
@@ -634,8 +636,8 @@ defmodule Prima.TinctureWire do
 
   @doc """
   The JSON body of a `kind` request with `fields` (atom-keyed, as
-  `decode_request/2` answers), naming the public tincture when `fields`
-  carry `public`.
+  `decode_request/2` answers), naming the tincture by its address when
+  `fields` carry `public`.
   """
   @spec request(kind(), map()) :: map()
   def request(kind, %{public: %{athanor: athanor, publisher: publisher, name: name}} = fields) do
@@ -657,7 +659,7 @@ defmodule Prima.TinctureWire do
   A decoded `kind` request body, or `{:error, sentence}`: a body at no
   version or another, a missing or malformed field, a field the kind
   does not carry, an invoke's `ev` that is no event token, or a `public`
-  that names no public tincture.
+  that names no tincture by its address.
   """
   @spec decode_request(kind(), term()) :: {:ok, request()} | {:error, String.t()}
   def decode_request(kind, %{"v" => @version} = body) when is_map_key(@routes, kind) do
@@ -707,7 +709,7 @@ defmodule Prima.TinctureWire do
   def event_token?(value) when is_binary(value), do: Regex.match?(@event_token, value)
   def event_token?(_value), do: false
 
-  @public_refusal "public must name a public tincture: athanor, publisher and name"
+  @public_refusal "public must name a tincture by its address: athanor, publisher and name"
 
   defp public(fields, %{"public" => %{} = public}) when map_size(public) == 3 do
     identity = %{
