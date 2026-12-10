@@ -255,7 +255,9 @@ defmodule Sanctum.Authority.Manifest do
       end)
       |> case do
         {:ok, edges} ->
-          edges = if node_key == source_ref, do: Map.put(edges, @ingress, edge(grant)), else: edges
+          edges =
+            if node_key == source_ref, do: Map.put(edges, @ingress, edge(grant)), else: edges
+
           {:cont, {:ok, Map.put(acc, node_key, %{"limits" => grant.limits, "edges" => edges})}}
 
         {:error, _} = refused ->

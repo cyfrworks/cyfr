@@ -130,7 +130,13 @@ defmodule Sanctum.Attach do
 
         {{:share, share_id}, {:field, need_field}} when is_binary(share_id) ->
           with {:ok, value} <-
-                 Sanctum.Shares.attach_value(ctx, share_id, recipient, request, {need_field, need}) do
+                 Sanctum.Shares.attach_value(
+                   ctx,
+                   share_id,
+                   recipient,
+                   request,
+                   {need_field, need}
+                 ) do
             {:ok, %{value: value, attach: rule, masking: [value]}}
           end
       end

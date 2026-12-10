@@ -310,7 +310,9 @@ defmodule Sanctum.Providers.Share do
 
   # The confirmation signal, whose id the surface confirms, and the typed
   # refusals the gate's vocabulary renders pass as they are.
-  defp fmt({tag, payload} = signal) when Prima.ConsentSignal.is_signal(tag, payload), do: signal
+  defp fmt({:confirmation_required, payload} = signal)
+       when Prima.ConsentSignal.is_signal(:confirmation_required, payload),
+       do: signal
 
   defp fmt(reason) when reason in [:not_found, :unavailable, :denied], do: reason
 

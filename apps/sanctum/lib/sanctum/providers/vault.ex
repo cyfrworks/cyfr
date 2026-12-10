@@ -609,7 +609,9 @@ defmodule Sanctum.Providers.Vault do
   # A credential entry's own answers (`Sanctum.Consent.Authz`) pass as they
   # are: the confirmation signal, whose id the surface confirms, and the
   # refusals the decision gives.
-  defp fmt({tag, payload} = signal) when Prima.ConsentSignal.is_signal(tag, payload), do: signal
+  defp fmt({:confirmation_required, payload} = signal)
+       when Prima.ConsentSignal.is_signal(:confirmation_required, payload),
+       do: signal
 
   defp fmt(reason) when reason in [:identity_stale, :identity_gone, :missing_tenant, :not_owner],
     do: reason

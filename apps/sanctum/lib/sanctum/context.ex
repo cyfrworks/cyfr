@@ -317,11 +317,8 @@ defmodule Sanctum.Context do
     # argument, or nil where no entry named one.
     :origin,
     authenticated: false,
-    # True when the ORIGINATING caller presented no credentials (public
-    # tincture invocation). Ingress adapters may still mint an authenticated
-    # execution context for such a caller, but the credential plane
-    # (Sanctum.VaultReader) denies anonymous contexts — an anonymous internet
-    # caller must never reach operator credentials.
+    # Always false: no builder sets it, since a tincture opens for a person
+    # signed in to this CYFR alone and no caller is anonymous.
     anonymous: false,
     # The server's operator: the mark on their person row grants it. It is
     # a capability, not a scope — the context still works inside one
@@ -539,7 +536,6 @@ defmodule Sanctum.Context do
       confirmation_id: Map.get(attrs, :confirmation_id),
       origin: origin!(Map.get(attrs, :origin)),
       authenticated: Map.get(attrs, :authenticated, false),
-      anonymous: Map.get(attrs, :anonymous, false) == true,
       platform_admin: Map.get(attrs, :platform_admin, false) == true,
       plane: plane
     }
@@ -809,7 +805,7 @@ defmodule Sanctum.Context do
 
   @doc """
   The actor this context projects: a `Prima.Actor` with `instance`,
-  `athanor_id`, `plane`, `anonymous`, `user_id`, `request_id`,
+  `athanor_id`, `plane`, `user_id`, `request_id`,
   `authenticated` and `client_ip` copied one field each, with the meanings they carry here. The
   context stays the owner of those fields and stores no duplicate `:actor`;
   the actor is the projection every Arca facade and bus topic takes, and
@@ -829,9 +825,7 @@ defmodule Sanctum.Context do
   (`Prima.Actor`).
 
   A context whose athanor is unresolved projects `athanor_id: nil`, never a
-  sentinel: the facade refuses it before any query, and it stays
-  distinguishable from `anonymous: true`, which is a caller that has a
-  tenant and no credentials of its own.
+  sentinel: the facade refuses it before any query.
   """
   @spec actor(t()) :: Prima.Actor.t()
   def actor(%__MODULE__{} = ctx) do
@@ -839,7 +833,6 @@ defmodule Sanctum.Context do
       instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       plane: ctx.plane,
-      anonymous: ctx.anonymous,
       user_id: ctx.user_id,
       request_id: ctx.request_id,
       authenticated: ctx.authenticated,

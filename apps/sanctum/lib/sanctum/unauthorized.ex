@@ -12,10 +12,9 @@ defmodule Sanctum.Unauthorized do
   vocabulary classifies its own reasons — `Sanctum.Refusals.classify/1`
   tries it before `Prima.Refusal`'s table, which does not know it.
 
-  It also carries the consent loader's refusals that reach a surface
-  (`Sanctum.Consent.Loader`): a source's own head, or a profile it borrows
-  a key from, that the store could not answer (class `unavailable`) or
-  that is stored outside the closed vocabulary (class `corrupt`).
+  It also carries the gate's refusal of a turn's tool call its person has
+  not answered yet, when the soul's tools ask first
+  (`{:tool_unanswered, key}`, `Sanctum.Dispatch`).
   """
 
   @type reason ::
@@ -33,10 +32,7 @@ defmodule Sanctum.Unauthorized do
           | {:malformed_resource, :execution | :tenant}
           | {:consent_class_required, term()}
           | {:authorization_required, String.t()}
-          | {:head_unavailable, String.t()}
-          | {:head_corrupt, String.t()}
-          | {:lender_unavailable, String.t()}
-          | {:lender_corrupt, String.t(), String.t()}
+          | {:tool_unanswered, String.t()}
 
   @doc """
   Whether a term is a refusal from this vocabulary. Dispatchers use it to
@@ -64,13 +60,7 @@ defmodule Sanctum.Unauthorized do
   def reason?({:malformed_resource, tag}) when tag in [:execution, :tenant], do: true
   def reason?({:consent_class_required, _refusal}), do: true
   def reason?({:authorization_required, detail}) when is_binary(detail), do: true
-  def reason?({:head_unavailable, profile_id}) when is_binary(profile_id), do: true
-  def reason?({:head_corrupt, profile_id}) when is_binary(profile_id), do: true
-  def reason?({:lender_unavailable, target}) when is_binary(target), do: true
-
-  def reason?({:lender_corrupt, target, profile_id})
-      when is_binary(target) and is_binary(profile_id),
-      do: true
+  def reason?({:tool_unanswered, key}) when is_binary(key), do: true
 
   def reason?(_), do: false
 
@@ -84,13 +74,6 @@ defmodule Sanctum.Unauthorized do
   # caller: retryable, never a denial.
   def class({:consent_class_required, :unavailable}), do: :unavailable
   def class({:authorization_required, _detail}), do: :setup_required
-
-  # A consent the store could not answer is retryable; one stored outside
-  # the closed vocabulary is damage, never "not granted".
-  def class({:head_unavailable, _profile_id}), do: :unavailable
-  def class({:lender_unavailable, _target}), do: :unavailable
-  def class({:head_corrupt, _profile_id}), do: :corrupt
-  def class({:lender_corrupt, _target, _profile_id}), do: :corrupt
 
   # A record or resource that cannot be attributed is a fault of the
   # caller's code, not something the person can change.
@@ -109,6 +92,7 @@ defmodule Sanctum.Unauthorized do
   def class({:guest_plane, _permission}), do: :forbidden
   def class({:guest_plane_call, _name}), do: :forbidden
   def class({:consent_class_required, _refusal}), do: :forbidden
+  def class({:tool_unanswered, _key}), do: :forbidden
 
   @doc """
   The JSON-RPC code name a reason answers with in place of its class's
@@ -188,25 +172,10 @@ defmodule Sanctum.Unauthorized do
     "Unauthorized: this connection must be re-authorized (#{detail})"
   end
 
-  # A damaged consent is not repaired by approving it again: the walk
-  # refuses the head it cannot decode and never sees a profile row it
-  # cannot decode. Revoking the profile by its id takes it off the active
-  # profiles, so a new grant takes its place.
-  def message({:head_unavailable, _profile_id}, _),
-    do: "This consent cannot be read right now — try again."
-
-  def message({:head_corrupt, profile_id}, _),
-    do:
-      "This consent is damaged and cannot be used — " <>
-        "revoke profile #{profile_id} and grant it again."
-
-  def message({:lender_unavailable, _target}, _),
-    do: "A profile that lends a key here cannot be read right now — try again."
-
-  def message({:lender_corrupt, _target, profile_id}, _),
-    do:
-      "A profile that lends a key here is damaged and cannot lend its key — " <>
-        "revoke profile #{profile_id} and grant it again."
+  # A turn whose soul's tools ask first, at a call its person has not
+  # answered: no "always" for the tool and no answer for this step.
+  def message({:tool_unanswered, key}, _),
+    do: "This turn asks its person before it calls #{key}, and has no answer for this call."
 
   # The name the API Keys form gives a key's permission
   # (`Sanctum.ApiKey.permissions/0`), beside the scope word the command
