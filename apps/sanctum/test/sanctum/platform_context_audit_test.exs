@@ -87,8 +87,7 @@ defmodule Sanctum.PlatformContextAuditTest do
   end
 
   test "an athanor-scoped unauthenticated context is not platform" do
-    # As `Sanctum.TinctureAccess.public_context/1` builds one: scope :athanor,
-    # not :platform.
+    # Scope :athanor, not :platform.
     Context.build(
       instance: SuiteBoot.instance(),
       scope: :athanor,

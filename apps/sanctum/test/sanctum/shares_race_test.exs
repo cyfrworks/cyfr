@@ -98,12 +98,6 @@ defmodule Sanctum.SharesRaceTest do
     entry = unboxed(fn -> Fixture.entry!(terry.actor, %{field_names: ~s(["KEY"])}) end)
     share = unboxed(fn -> Fixture.share!(terry.actor, entry.id) end)
 
-    {:ok, %{source: source}} =
-      unboxed(fn ->
-        Arca.Shares.get_for_source(Prima.Actor.system(SuiteBoot.instance()), share.id)
-      end)
-
-    {:ok, approved} = Sanctum.VaultReader.binding_digest(source)
     parent = self()
 
     # The holder takes the share's row as a revoke would, waits while the
@@ -136,12 +130,12 @@ defmodule Sanctum.SharesRaceTest do
     use =
       Task.async(fn ->
         unboxed(fn ->
-          Sanctum.Shares.resolve(
+          Sanctum.Shares.attach_value(
             context(alice),
             share.id,
-            approved,
+            alice.user.id,
             @inside,
-            {:field, "KEY", "KEY"}
+            {"KEY", %{provider: "example.com", fields: ["KEY"], scopes: [], attach: nil}}
           )
         end)
       end)

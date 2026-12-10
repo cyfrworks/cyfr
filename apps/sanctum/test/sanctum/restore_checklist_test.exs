@@ -76,7 +76,6 @@ defmodule Sanctum.RestoreChecklistTest do
     assert athanor_id == own.id
     assert list.webhooks == []
     assert Enum.map(list.vault_entries, & &1.id) == [entry.id]
-    assert list.profiles == []
     refute inspect(list) =~ share.id
 
     # The key re-enabled, the entry still waits to be rotated: the

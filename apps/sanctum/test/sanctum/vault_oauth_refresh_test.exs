@@ -4,10 +4,6 @@
 defmodule Sanctum.VaultOAuthRefreshTest do
   use ExUnit.Case, async: false
 
-  # What a dispense is made for, as an attempt names it. These resources
-  # carry no binding key, so no binding lifetime is read for them.
-  @dispense %{root_execution_id: "exec_reader_test", profile_id: nil, consent_id: nil}
-
   alias Sanctum.CipherAAD
   alias Sanctum.OAuth.RefreshLock
   alias Sanctum.Vault.Payload
@@ -51,13 +47,12 @@ defmodule Sanctum.VaultOAuthRefreshTest do
         sealed_payload: sealed
       })
 
-    {:ok, digest} = VaultReader.binding_digest(entry)
-
-    # The edge a consent writes for an OAuth need: its projection is the
-    # scopes the entry was authorized for.
-    projection = %{fields: %{}, scopes: @scopes}
-    {entry, %{entry_id: entry.id, binding_digest: digest, projection: projection}}
+    entry
   end
+
+  # The OAuth need of `provider` an entry minted here is chosen for: the
+  # scopes it was authorized for.
+  defp need(provider), do: %{provider: provider, fields: [], scopes: @scopes, attach: nil}
 
   defp reseal_valid(ctx, entry, token) do
     aad = CipherAAD.vault_entry(ctx.athanor_id, entry.id, "google")
@@ -213,7 +208,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
   describe "entry-keyed single flight" do
     test "an expired caller joins an in-flight refresh on the entry key and returns its result",
          %{ctx: ctx} do
-      {entry, resource} = mint_oauth_entry(ctx, @expired)
+      entry = mint_oauth_entry(ctx, @expired)
       counter = attach_attempt_counter()
       lock_key = {:vault_oauth_refresh, ctx.athanor_id, entry.id}
       # The lock's Registry holds the key under its CYFR's id.
@@ -258,7 +253,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
 
       # The reader sees the expired bundle and follows on the same key while
       # the leader still holds it; only then does the leader go on.
-      reader = Task.async(fn -> VaultReader.oauth_token(ctx, resource, "google", @dispense) end)
+      reader = Task.async(fn -> VaultReader.token(ctx, entry.id, need("google")) end)
       stop_on_exit(reader.pid)
 
       Prima.Test.Wait.wait_until(
@@ -277,7 +272,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
 
     test "the leader re-reads inside the lock — a refresh that already landed is returned, not repeated",
          %{ctx: ctx} do
-      {entry, _resource} = mint_oauth_entry(ctx, @expired)
+      entry = mint_oauth_entry(ctx, @expired)
       counter = attach_attempt_counter()
 
       # The row was refreshed after our caller unsealed its stale copy.
@@ -456,13 +451,13 @@ defmodule Sanctum.VaultOAuthRefreshTest do
   describe "refresh preconditions (fail closed, no provider contact)" do
     test "no refresh_token is an authorization_required error", %{ctx: ctx} do
       no_rt = %{"access_token" => "t", "expires_at" => "2020-01-01T00:00:00Z"}
-      {_entry, resource} = mint_oauth_entry(ctx, no_rt)
+      entry = mint_oauth_entry(ctx, no_rt)
       counter = attach_attempt_counter()
 
       # A typed reason, not a string with its type spelled into a prefix, so
       # a consumer can branch on it.
       assert {:error, {:authorization_required, detail} = reason} =
-               VaultReader.oauth_token(ctx, resource, "google", @dispense)
+               VaultReader.token(ctx, entry.id, need("google"))
 
       assert is_binary(detail)
       assert Sanctum.Unauthorized.reason?(reason)
@@ -473,16 +468,16 @@ defmodule Sanctum.VaultOAuthRefreshTest do
     end
 
     test "a plaintext token_url is refused", %{ctx: ctx} do
-      {_entry, resource} =
+      entry =
         mint_oauth_entry(ctx, @expired, %{endpoints: ~s({"token_url":"http://127.0.0.1:1/t"})})
 
       assert {:error, "token_url must use https://"} =
-               VaultReader.oauth_token(ctx, resource, "google", @dispense)
+               VaultReader.token(ctx, entry.id, need("google"))
     end
 
     test "an unreachable provider surfaces as a refresh failure after one attempt",
          %{ctx: ctx} do
-      {_entry, resource} = mint_oauth_entry(ctx, @expired)
+      entry = mint_oauth_entry(ctx, @expired)
       counter = attach_attempt_counter()
 
       entering =
@@ -495,7 +490,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       :ok = Sanctum.ProviderCredentials.put(entering, "google", "cid", "csec")
 
       assert {:error, {:authorization_required, detail}} =
-               VaultReader.oauth_token(ctx, resource, "google", @dispense)
+               VaultReader.token(ctx, entry.id, need("google"))
 
       assert detail =~ "refresh failed"
 
@@ -505,7 +500,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
 
   describe "Arca.VaultStorage.rotate_payload/4 — the bare CAS" do
     test "the loser of a revision race gets payload_conflict", %{ctx: ctx} do
-      {entry, _resource} = mint_oauth_entry(ctx, @expired)
+      entry = mint_oauth_entry(ctx, @expired)
 
       assert :ok = Arca.VaultStorage.rotate_payload(actor(ctx), entry.id, 0, "sealed-a")
 
@@ -646,7 +641,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
 
     test "a fields-only rotate keeps its fields and the refreshed bundle, the rotated refresh token included",
          %{ctx: ctx} do
-      {entry, resource} = mid_refresh_entry!(ctx)
+      entry = mid_refresh_entry!(ctx)
 
       # The concurrent vault.rotate: new fields, the same oauth bundle.
       answer_after!(
@@ -655,9 +650,9 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       )
 
       # The provider has already rotated rt-1 to rt-2; losing its answer
-      # would strand the entry in re-consent.
+      # would strand the entry until its person signs in to the provider again.
       assert {:ok, "tok-new"} =
-               VaultReader.oauth_token(ctx, resource, MidRefreshProvider.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need(MidRefreshProvider.hint()))
 
       assert_received {:token_request, %{"refresh_token" => "rt-1"}}
       stored = unseal!(ctx, entry)
@@ -667,7 +662,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
     end
 
     test "a rotate that brought its own bundle (a fresh grant) wins outright", %{ctx: ctx} do
-      {entry, resource} = mid_refresh_entry!(ctx)
+      entry = mid_refresh_entry!(ctx)
       fresh_grant = %{"access_token" => "tok-rotate", "refresh_token" => "rt-9"}
 
       answer_after!(
@@ -678,7 +673,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       # The refresh descends from a token family the re-auth abandoned; the
       # rotate's material stands and its token is what the caller gets.
       assert {:ok, "tok-rotate"} =
-               VaultReader.oauth_token(ctx, resource, MidRefreshProvider.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need(MidRefreshProvider.hint()))
 
       stored = unseal!(ctx, entry)
       assert stored["oauth"]["access_token"] == "tok-rotate"
@@ -690,7 +685,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       # first finishes last. The cell's `oauth_refresh` claim serializes the
       # provider call; this compare-and-set is what decides the write, and
       # it names the revision rather than the lock.
-      {entry, resource} = mid_refresh_entry!(ctx)
+      entry = mid_refresh_entry!(ctx)
 
       newer = %{
         "access_token" => "tok-newer",
@@ -710,7 +705,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       # The older refresh's write is at the revision it read, so it loses and
       # is answered the binding that stands.
       assert {:ok, "tok-newer"} =
-               VaultReader.oauth_token(ctx, resource, MidRefreshProvider.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need(MidRefreshProvider.hint()))
 
       stored = unseal!(ctx, entry)
       assert stored["oauth"]["access_token"] == "tok-newer"

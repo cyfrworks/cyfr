@@ -16,13 +16,13 @@ defmodule Sanctum.Authority.InvocationPropertyTest do
       {:ok, source} = Authority.current_node(open)
       edges = Gen.reachable_edges(meta, source)
 
-      # Every reachable consented edge is invocable.
+      # Every reachable edge is invocable.
       for {to, need} <- edges do
         need_arg = if need == "", do: nil, else: need
 
         assert {:child, _} =
                  Transition.step(open, :call, Gen.invoke_at(open, meta, to, need_arg)),
-               "consented edge #{source} -> #{to} (#{inspect(need)}) was not invocable"
+               "edge #{source} -> #{to} (#{inspect(need)}) was not invocable"
       end
 
       # Declared needs require an explicit need name; unnamed edges cannot satisfy the call.
@@ -31,8 +31,7 @@ defmodule Sanctum.Authority.InvocationPropertyTest do
                  Transition.step(open, :call, Gen.invoke_at(open, meta, to, nil))
       end
 
-      # An invoke no edge declares is refused, whatever the root's
-      # invoke mode, while declared edges still work.
+      # An invoke no edge declares is refused.
       off_need = Gen.compliant_need(open, meta)
 
       assert {:deny, :edge_only} =
@@ -41,22 +40,6 @@ defmodule Sanctum.Authority.InvocationPropertyTest do
                  :call,
                  Gen.invoke_at(open, meta, "r:evil.corp.dynamic", off_need)
                )
-
-      edge_only = Gen.rooted({graph, meta}, kind: :public, invoke_mode: :edge_only)
-
-      assert {:deny, :edge_only} =
-               Transition.step(
-                 edge_only,
-                 :call,
-                 Gen.invoke_at(edge_only, meta, "r:evil.corp.dynamic", off_need)
-               )
-
-      for {to, need} <- Gen.reachable_edges(meta, source) do
-        need_arg = if need == "", do: nil, else: need
-
-        assert {:child, _} =
-                 Transition.step(edge_only, :call, Gen.invoke_at(edge_only, meta, to, need_arg))
-      end
     end
   end
 end
