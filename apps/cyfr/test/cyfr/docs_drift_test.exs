@@ -1613,12 +1613,12 @@ defmodule Cyfr.DocsDriftTest do
     assert_action_table("### The vault (`vault` tool)", "vault")
   end
 
-  test "the guide's cards table is the card tool's operations" do
-    assert_action_table("### Cards (`card` tool)", "card")
+  test "the guide's questions table is the question tool's operations" do
+    assert_action_table("### Questions (`question` tool)", "question")
   end
 
-  test "the guide's consent-walk table is the profile tool's operations" do
-    assert_action_table("### The consent walk (`profile` tool)", "profile")
+  test "the guide's cards table is the card tool's operations" do
+    assert_action_table("### Cards (`card` tool)", "card")
   end
 
   test "the guide's canvas table is the canvas tool's operations, its write row naming every " <>
@@ -1809,9 +1809,11 @@ defmodule Cyfr.DocsDriftTest do
   # integration-guide's typed-errors table and the paragraph under it
   #
   # The typed errors are the consent signals, `Prima.ConsentSignal`'s tags,
-  # each with the payload `Sanctum.Consent` types for it. The table names
-  # each once with those keys; the paragraph under it names each tag's MCP
-  # code and the HTTP status `confirmation_required` answers.
+  # each with the payload `Sanctum.Consent` types for it: a fresh
+  # confirmation's `confirmation_required` alone, since no run waits on a
+  # grant. The table names each once with those keys; the paragraph under
+  # it names each tag's MCP code and the HTTP status
+  # `confirmation_required` answers.
   # ==========================================================================
 
   # The keys of `Sanctum.Consent`'s `@type <tag> :: %{…}`, in order, read
@@ -1829,10 +1831,10 @@ defmodule Cyfr.DocsDriftTest do
 
   test "the guide's typed-errors table is the consent signals, each with its payload" do
     tags = Enum.map(Prima.ConsentSignal.tags(), &Atom.to_string/1)
-    assert length(tags) == 4
+    assert tags == ["confirmation_required"]
 
     documented =
-      for [error, payload | _] <- guide_table("### Readiness and typed errors") do
+      for [error, payload | _] <- guide_table("### Typed errors") do
         [tag] = backquoted(error)
         [keys] = backquoted(payload)
         {tag, keys |> String.trim_leading("{") |> String.trim_trailing("}") |> split_keys()}
@@ -1850,12 +1852,12 @@ defmodule Cyfr.DocsDriftTest do
 
     [_, section] =
       Regex.run(
-        ~r/^### Readiness and typed errors\n(.*?)(?=^### )/ms,
+        ~r/^### Typed errors\n(.*?)(?=^### )/ms,
         SourceTree.read(@integration_guide)
       )
 
     [paragraph] =
-      Regex.run(~r/^On the MCP wire each arrives .*$/m, section) ||
+      Regex.run(~r/^On the MCP wire it arrives .*$/m, section) ||
         flunk("the typed errors have no paragraph naming their MCP codes")
 
     pairs = Regex.scan(~r/`(-335\d\d)` \(`(\w+)`\)/, paragraph, capture: :all_but_first)

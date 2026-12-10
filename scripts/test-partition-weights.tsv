@@ -26,7 +26,6 @@
 0.1	apps/arca/test/arca/canvas_versions_test.exs
 0.1	apps/arca/test/arca/cipher_rotation_test.exs
 0.4	apps/arca/test/arca/claim_writers_between_openings_test.exs
-2.1	apps/arca/test/arca/consent_storage_test.exs
 5.8	apps/arca/test/arca/control_plane_test.exs
 0.2	apps/arca/test/arca/copy_tree_test.exs
 2.9	apps/arca/test/arca/credential_bindings_test.exs
@@ -76,7 +75,6 @@
 0.0	apps/arca/test/arca/platform_settings_snapshot_test.exs
 6.4	apps/arca/test/arca/platform_settings_test.exs
 0.1	apps/arca/test/arca/policy_log_test.exs
-0.1	apps/arca/test/arca/profile_storage_test.exs
 0.3	apps/arca/test/arca/provisioning_claims_test.exs
 0.0	apps/arca/test/arca/publication_contract_s3_test.exs
 3.9	apps/arca/test/arca/publication_contract_test.exs
@@ -143,7 +141,6 @@
 0.3	apps/cyfr/test/aqua/browser_setting_test.exs
 2.1	apps/cyfr/test/aqua/canvas_write_test.exs
 16.2	apps/cyfr/test/aqua/child_read_threads_test.exs
-2.6	apps/cyfr/test/aqua/choices_test.exs
 0.3	apps/cyfr/test/aqua/consent_status_test.exs
 0.2	apps/cyfr/test/aqua/crew_bound_test.exs
 159.3	apps/cyfr/test/aqua/crew_test.exs
@@ -259,7 +256,6 @@
 0.7	apps/cyfr/test/compendium/builds/tincture_save_test.exs
 0.0	apps/cyfr/test/compendium/builds/toolchains_test.exs
 3.8	apps/cyfr/test/compendium/canvas_test.exs
-9.7	apps/cyfr/test/compendium/consent_setup_plan_test.exs
 0.8	apps/cyfr/test/compendium/cosign_test.exs
 1.1	apps/cyfr/test/compendium/dependency_resolver_test.exs
 0.2	apps/cyfr/test/compendium/desktop_test.exs
@@ -297,7 +293,6 @@
 0.0	apps/cyfr/test/compendium/providers/shared_refusal_test.exs
 3.2	apps/cyfr/test/compendium/providers/source_test.exs
 1.7	apps/cyfr/test/compendium/reagent_features_admission_test.exs
-0.3	apps/cyfr/test/compendium/register_mints_nothing_test.exs
 1.6	apps/cyfr/test/compendium/registry/client_sync_test.exs
 2.2	apps/cyfr/test/compendium/registry/client_test.exs
 0.3	apps/cyfr/test/compendium/registry/credential_store_test.exs
@@ -490,7 +485,6 @@
 0.1	apps/cyfr/test/emissary/mcp/server_discover_test.exs
 4.0	apps/cyfr/test/emissary/mcp/subscriptions_test.exs
 0.8	apps/cyfr/test/emissary/mcp/tool_permission_gates_test.exs
-1.7	apps/cyfr/test/emissary/mcp/tool_server_grant_test.exs
 0.2	apps/cyfr/test/emissary/mcp_test.exs
 0.3	apps/cyfr/test/emissary/security_test.exs
 0.1	apps/cyfr/test/emissary/telemetry_test.exs
@@ -638,7 +632,6 @@
 1.0	apps/cyfr/test/opus/tincture_provider_test.exs
 3.3	apps/cyfr/test/opus/tincture_test.exs
 1.3	apps/cyfr/test/opus/two_cyfrs_test.exs
-0.3	apps/cyfr/test/opus/usage_test.exs
 3.0	apps/cyfr/test/opus/worker_client_test.exs
 7.2	apps/cyfr/test/opus/worker_watch_test.exs
 0.4	apps/cyfr/test/opus_test.exs
@@ -728,25 +721,7 @@
 0.3	apps/cyfr/test/sanctum/api_key_athanor_scope_test.exs
 0.6	apps/cyfr/test/sanctum/api_key_capability_test.exs
 0.5	apps/cyfr/test/sanctum/cipher/cipher_integration_test.exs
-3.8	apps/cyfr/test/sanctum/consent/accounts_test.exs
-2.5	apps/cyfr/test/sanctum/consent/blob_builder_test.exs
-1.6	apps/cyfr/test/sanctum/consent/bootstrap_golden_test.exs
-5.5	apps/cyfr/test/sanctum/consent/bootstrap_selection_test.exs
-8.1	apps/cyfr/test/sanctum/consent/bootstrap_test.exs
-11.7	apps/cyfr/test/sanctum/consent/commit_test.exs
 0.8	apps/cyfr/test/sanctum/consent/entries_test.exs
-5.0	apps/cyfr/test/sanctum/consent/flow_test.exs
-0.0	apps/cyfr/test/sanctum/consent/plan_missing_version_test.exs
-15.3	apps/cyfr/test/sanctum/consent/plan_test.exs
-0.5	apps/cyfr/test/sanctum/consent/registration_binding_test.exs
-11.6	apps/cyfr/test/sanctum/consent/selection_flow_test.exs
-0.6	apps/cyfr/test/sanctum/consent/shape_activation_cache_race_test.exs
-0.3	apps/cyfr/test/sanctum/consent/shape_cache_publication_window_test.exs
-6.8	apps/cyfr/test/sanctum/consent/shape_derivation_test.exs
-3.3	apps/cyfr/test/sanctum/consent/shape_diff_test.exs
-0.1	apps/cyfr/test/sanctum/consent/tincture_grant_test.exs
-0.1	apps/cyfr/test/sanctum/consent/version_shape_cache_race_test.exs
-1.9	apps/cyfr/test/sanctum/consent_after_install_test.exs
 1.1	apps/cyfr/test/sanctum/context_focus_test.exs
 1.0	apps/cyfr/test/sanctum/credential_retirement_test.exs
 0.2	apps/cyfr/test/sanctum/device_unlock_review_353_edges_test.exs
@@ -811,7 +786,6 @@
 0.3	apps/cyfr/test/sanctum/providers/invitation_test.exs
 0.4	apps/cyfr/test/sanctum/providers/mcp_log_test.exs
 0.3	apps/cyfr/test/sanctum/providers/policy_log_test.exs
-13.9	apps/cyfr/test/sanctum/providers/profile_grants_test.exs
 0.2	apps/cyfr/test/sanctum/providers/retired_sign_in_test.exs
 0.6	apps/cyfr/test/sanctum/providers/share_test.exs
 0.6	apps/cyfr/test/sanctum/providers/shared_thread_tools_test.exs
@@ -958,7 +932,6 @@
 1.4	apps/prima/test/prima/worker_wire_test.exs
 0.4	apps/sanctum/test/sanctum/account_keys_test.exs
 0.3	apps/sanctum/test/sanctum/admission_capacity_test.exs
-0.1	apps/sanctum/test/sanctum/anonymous_ingress_test.exs
 0.0	apps/sanctum/test/sanctum/api_key_recognition_test.exs
 2.9	apps/sanctum/test/sanctum/api_key_test.exs
 0.0	apps/sanctum/test/sanctum/atoms_test.exs
@@ -987,14 +960,6 @@
 0.2	apps/sanctum/test/sanctum/client_ip_proxy_trust_test.exs
 0.0	apps/sanctum/test/sanctum/client_ip_test.exs
 1.8	apps/sanctum/test/sanctum/consent/authz_test.exs
-0.0	apps/sanctum/test/sanctum/consent/commit_digest_test.exs
-0.0	apps/sanctum/test/sanctum/consent/loader_decision_test.exs
-0.6	apps/sanctum/test/sanctum/consent/loader_selection_test.exs
-0.6	apps/sanctum/test/sanctum/consent/loader_test.exs
-0.1	apps/sanctum/test/sanctum/consent/proof_db_test.exs
-0.1	apps/sanctum/test/sanctum/consent/proof_test.exs
-0.3	apps/sanctum/test/sanctum/consent/read_entries_test.exs
-0.0	apps/sanctum/test/sanctum/consent/shape_digest_test.exs
 0.0	apps/sanctum/test/sanctum/context_plane_test.exs
 0.3	apps/sanctum/test/sanctum/context_test.exs
 2.0	apps/sanctum/test/sanctum/device_hello_test.exs
