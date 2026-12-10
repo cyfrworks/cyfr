@@ -8,12 +8,13 @@ control plane (control_plane.py).
 
 The test reagent (tests/wasm/probe, `in-turn`) makes three calls in turn:
 a fetch op naming its connection, to an upstream on this machine that
-reflects the request's headers and body; a secret op asking its vault for
-the attached field (refused as `disclosure_refused`); and an emit op of
+reflects the request's headers and body; a secret op reading the attached
+field (refused by the control plane as `disclosure_refused`, as CYFR
+refuses it); and an emit op of
 one event the case writes. The control plane attaches a canary value to
 the request by the connection's rule, as CYFR does, and masks the value
 out of the answer. Every call's answer is the run's output: the reflected
-answer, the vault's refusal and the emit's. While the
+answer, the field's refusal and the emit's. While the
 attempt's close (`complete`) is held at the control plane, the suite's
 privileged observer (`Stack.observe`'s `docker exec --privileged`, as
 root: the service's own root holds no capability that reads another
@@ -39,10 +40,10 @@ service sent the control plane; the upstream's log shows it, so the value
 was attached and went nowhere else.
 
 A positive control runs the same calls on another athanor, with another
-canary value planted in a disclosed field, which its runner is handed at
-attach and its secret op reads into the output: the same dump of that
-runner's memory finds it, as do the attach answer and the output, so a
-clean dump is one that reads what it claims to; the event search finds
+canary value planted in a disclosed field, which the control plane answers
+its secret op's get with and the op reads into the output: the same dump
+of that runner's memory finds it, as does the output, so a clean dump is
+one that reads what it claims to; the event search finds
 the reflected body's marker, which the event carries. Before its home is read,
 values are planted there as a directory's name, a file's contents inside
 it, a file's name and a symlink's target, and the same home dump finds
@@ -69,7 +70,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import memory  # noqa: E402
 import runners  # noqa: E402
-from control_plane import ZERO_AUTHORITY, ControlPlane  # noqa: E402
+from control_plane import ZERO_AUTHORITY, ControlPlane, secret_answer  # noqa: E402
 from stack import SERVICE, Stack, expect, run  # noqa: E402
 
 GUEST = memory.PROBE
@@ -79,7 +80,7 @@ REF = memory.PROBE_REF
 HOST = "origin.test"
 CONNECTION = "api_key"
 RULE = {"in": "header", "name": "x-api-key", "template": "{value}"}
-# The field the connection attaches, which the secret op asks its vault for.
+# The field the connection attaches, which the secret op reads.
 FIELD = "CANARY_KEY"
 MASK = "[REDACTED]"
 BOOT_S = 60
@@ -173,20 +174,15 @@ rm -rf "$1/$2" "$1/$4" "$1/canary-plant-link"
 
 
 def authority(attached):
-    """The run's authority: egress to the upstream's host for POST over plain HTTP, and a vault bound to an entry
-    projecting FIELD, which CYFR attaches (handing the runner nothing) or, for the positive control, discloses."""
-    vault = {
-        "entry_id": "ent_worker_image_canary",
-        "binding_digest": "sha256:" + "0" * 64,
-        "scope": "athanor",
-        "binding_key": REF.rsplit(":", 1)[0] + "|@ingress|default",
-        "destination": {"hosts": [HOST], "scheme": "http"},
-        "projection": {"fields": {FIELD: FIELD}, "scopes": []},
-    }
+    """The run's authority: egress to the upstream's host for POST over plain HTTP, and the need CONNECTION
+    declaring FIELD, which CYFR attaches (handing the runner nothing) or, for the positive control, discloses at its
+    get (`Prima.Authority.Blob`'s needs)."""
+    need = {"provider": HOST, "fields": [FIELD]}
     if attached:
-        vault["attach"] = RULE
+        need["attach"] = RULE
     return {**ZERO_AUTHORITY,
-            "resources": {"egress": {"domains": [HOST], "methods": ["POST"], "schemes": ["http"]}, "vault": vault}}
+            "resources": {"egress": {"domains": [HOST], "methods": ["POST"], "schemes": ["http"]},
+                          "needs": {CONNECTION: need}}}
 
 
 class Reflector:
@@ -505,14 +501,19 @@ def check_credential_canary(reflector, canary, seen):
            and [RULE["name"], MASK] in [[k.lower(), v] for k, v in request.get("headers", [])],
            f"{label}: the probe read the reflected request whole, the attached header masked as {MASK}",
            {"fetch": fetch, "reflected": request})
-    # The runner's refusal of an attached field (its secrets.rs), of the reagent's reference.
-    expect(read == runners.refused("disclosure_refused", f"disclosure_refused: {FIELD} is attached to requests by CYFR "
-                                                         f"and never handed to {REF}"),
-           f"{label}: its vault read of {FIELD} was refused as attached", read)
+    # The control plane's refusal of an attached field, as CYFR answers the
+    # get (control_plane.secret_answer), read by the reagent as it came.
+    refusal = secret_answer("disclosure_refused", FIELD)
+    expect(read == runners.refused(refusal["type"], refusal["message"]),
+           f"{label}: its read of {FIELD} was refused as attached", read)
     expect(emitted == {"ok": "nothing"} and seen["events"] == [event(seen["marker"])],
            f"{label}: its one event is the one its emit op wrote", {"emit": emitted, "events": seen["events"]})
-    denials = [(r["args"]["type"], r["args"]["message"]) for r in seen["sent"] if r["op"] == "record_denial"]
-    expect(denials == [("disclosure_refused", FIELD)], f"{label}: the refusal was reported as disclosure_refused", denials)
+    # The fetch takes the run's first number and the read its second.
+    gets = [{"args": r["args"], "answered": r.get("answered")} for r in seen["sent"] if r["op"] == "secret_get"]
+    expect(gets == [{"args": {"ask_no": 2, "field": FIELD}, "answered": "guest_error"}]
+           and not [r for r in seen["sent"] if r["op"] == "record_denial"],
+           f"{label}: its read was asked of the control plane as secret_get under its number and refused there, and "
+           "the runner reported nothing of its own", gets)
     expect(seen["attach_answer"] == {"ok": {}}, f"{label}: its runner's attach was handed nothing", seen["attach_answer"])
     expect(len(seen["exits"]) == 1 and seen["exits"][0]["args"]["runner"] == seen["runner"]["runner"],
            f"{label}: the service reported the runner's exit holding the attempt", seen["exits"])
@@ -550,8 +551,8 @@ def check_positive_control(planted, plants, seen):
     print(f"positive-control record: the value planted in {FIELD} was found {count} times in runner "
           f"{seen['runner']['runner']}'s {seen['runner_memory'][1]} bytes of memory "
           f"({seen['runner_memory'][2].splitlines()[-1]}); found in: {', '.join(found)}", flush=True)
-    expect(count > 0 and {"attach_answer", "output"} <= set(found),
-           f"{label}: the dump of its runner's memory finds the planted value, as do the attach answer and the output: "
+    expect(count > 0 and "output" in found,
+           f"{label}: the dump of its runner's memory finds the planted value, as does the output: "
            "the canary check reads what it claims to", found)
     # The event carries what the case wrote, never a value the run read: the
     # event search is shown to find what is there by the marker it carries.
