@@ -527,9 +527,6 @@ defmodule Prima.HostAPI do
           {:guest_error, type :: String.t(), message :: String.t()}
           | {:guest_error, type :: String.t(), message :: String.t(), remediation :: map()}
 
-  @typedoc "Vault field values by field name."
-  @type secrets :: %{optional(String.t()) => String.t()}
-
   @typedoc """
   How an attached request is refused before its admission boundary: a
   guest error whose type is the reason. That is a credential refusal of
@@ -584,18 +581,15 @@ defmodule Prima.HostAPI do
   @type renewal :: {:ok, lease_until :: non_neg_integer()} | :lost
 
   @typedoc """
-  An admitted child: its assignment, already claimed for the calling
-  runner, its attempt's keys (sealed with the calling attempt's seal key on
-  the wire, `Prima.WorkerAuth.seal_attempt_keys/3`), the call document it
-  was admitted with (`Prima.Call`; its JSON text on the wire, the bytes
-  the assignment's `input_digest` binds) and its secrets.
+  An admitted child, as its runner is answered: `"assignment"`, its
+  assignment, already claimed for the calling runner; `"attempt_keys"`,
+  its attempt's keys sealed with the calling attempt's seal key
+  (`Prima.WorkerAuth.seal_attempt_keys/3`); and `"input"`, the JSON text
+  of the call document it was admitted with (`Prima.Call`), the bytes the
+  assignment's `input_digest` binds. It carries no credential: only the
+  child's own attempt hands one to its run, at a credential line.
   """
-  @type child :: %{
-          assignment: Assignment.token(),
-          attempt_keys: WorkerAuth.attempt_keys(),
-          input: Prima.Call.t(),
-          secrets: secrets()
-        }
+  @type child :: %{required(String.t()) => String.t()}
 
   @type storage_op :: :read | :write | :append | :list | :delete | :exists
 
@@ -614,7 +608,7 @@ defmodule Prima.HostAPI do
   terminal write.
   """
   @callback attach(caller(), Assignment.token()) ::
-              {:ok, secrets()} | {:error, refusal() | Assignment.refusal() | :replayed}
+              {:ok, %{}} | {:error, refusal() | Assignment.refusal() | :replayed}
 
   @doc """
   Renew the leases of attempts the caller's runner holds (its own attempt
@@ -663,10 +657,16 @@ defmodule Prima.HostAPI do
 
   @doc """
   Dispense an OAuth access token for `provider` from the entry the
-  person's answer to the line of the declared need for `provider` chose,
-  charged to the reagent's `oauth:` rate. CYFR adds the token to the
-  attempt's masking set. A guarded call: its args are `provider` and its
-  `ask_no`, and it may be refused by its number (`t:line_refusal/0`).
+  person's answer to the line of the provider's need chose, charged to
+  the reagent's `oauth:` rate. The need is the first by name of the
+  provider's declared needs that the reagent reads itself (one declaring
+  no `attach`, or `disclose`). CYFR adds the token to the attempt's
+  masking set. A guarded call: its args are `provider` and its `ask_no`,
+  and it may be refused by its number (`t:line_refusal/0`); before any
+  question a provider no declared need names is the guest error
+  `oauth_error`, and one whose every need CYFR attaches and never
+  discloses `disclosure_refused` with the provider as its message,
+  recorded for the attempt as `c:secret_get/3`'s refusals are.
   """
   @callback oauth_token(caller(), ask_no :: pos_integer(), provider :: String.t()) ::
               {:ok, String.t()} | {:error, refusal() | guest_error() | line_refusal()}
@@ -706,8 +706,8 @@ defmodule Prima.HostAPI do
   `invalid_request`. CYFR steps the authority it holds for the caller's
   attempt, charges the root budget for the child, applies limits, rates,
   policy and attestation, writes the child's row under the caller's
-  attempt, claims the child for the caller's runner and unseals its
-  secrets. A child is one async call: its guest awaits it or drops it.
+  attempt and claims the child for the caller's runner, handing it no
+  credential. A child is one async call: its guest awaits it or drops it.
   The child runs in the caller's runner, which closes its attempt; what
   the child holds goes back at its terminal write. The caller's attempt
   must be live: no cancel asked of it and its execution running.
@@ -846,11 +846,13 @@ defmodule Prima.HostAPI do
   Disclose the field `field` (`valid_field_name?/1`) of a credential need
   the caller's reagent's manifest declares, under the call's number
   `ask_no`: the value of that field of the entry the person's answer
-  chose, added to the attempt's masking set before it is answered. A
-  guarded call, refused by its number (`t:line_refusal/0`); before any
-  question a field no declared need projects is the guest error
-  `secret_denied`, and a field of a need CYFR attaches and never
-  discloses `disclosure_refused`, each with the field as its message.
+  chose, added to the attempt's masking set before it is answered. The
+  need is the first by name of those holding the field that the reagent
+  reads itself. A guarded call, refused by its number
+  (`t:line_refusal/0`); before any question a field no declared need
+  projects is the guest error `secret_denied`, and a field whose every
+  need CYFR attaches and never discloses `disclosure_refused`, each with
+  the field as its message and recorded for the attempt.
   """
   @callback secret_get(caller(), ask_no :: pos_integer(), field :: String.t()) ::
               {:ok, String.t()} | {:error, refusal() | guest_error() | line_refusal()}
