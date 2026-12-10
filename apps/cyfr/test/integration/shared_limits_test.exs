@@ -87,7 +87,6 @@ defmodule Cyfr.SharedLimitsTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
 
     {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @stub)
     assert %{rate_limit: @rate, max_concurrent_tasks: @tasks} = Authority.limits(authority)

@@ -5,8 +5,8 @@ Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
 defmodule Cyfr.ExecutorMaskedOutputTest do
   @moduledoc """
-  A credential handed to a run never leaves it unmasked: a vault field the
-  run unsealed and an OAuth token dispensed to it are masked in the output,
+  A credential handed to a run never leaves it unmasked: a vault field
+  handed to it and an OAuth token dispensed to it are masked in the output,
   a failure message, a timeout error, the events the guest streams, what a
   parent is handed of its child, the kept result payload, the lifecycle
   events' data and the result the waiter receives. A run whose attempt ends
@@ -20,12 +20,13 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
   exports no function by that name". Each credential is text the run
   writes, so what it writes is what must come out masked — the key spans
   two deltas, and so does the token. The key is a field of a disclosed
-  vault entry, handed to the run when its runner attaches, which puts it
-  in the run's masking set. The entry also holds an OAuth bundle whose
-  access token is the token, and the token is dispensed by an
-  `oauth_token` host call on the run's attempt once its runner has
-  attached, before its guest starts, as a guest's `cyfr:host/secrets`
-  `token` call dispenses one (`Cyfr.Test.TwoServices.arm!/3`). A run is
+  vault entry of the person's, whose OAuth bundle's access token is the
+  token, and the person allows both lines always with that entry. Once a
+  run's runner has attached, before its guest starts, the key is handed
+  by a `secret_get` and the token dispensed by an `oauth_token` on the
+  run's attempt, as a guest's `cyfr:host/secrets` calls hand them over,
+  which puts both in the run's masking set
+  (`Cyfr.Test.TwoServices.arm!/3`). A run is
   held on the suite's wire where a case needs it at a known point. The
   parent is the `nested-probe` reagent, whose manifest declares the stub
   as a dependency, as a shipped reagent runs another.
@@ -57,7 +58,9 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Application.put_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
 
-    ctx = Sanctum.TestContext.local(:prism)
+    # The person signed in on their page: a run's lines are theirs to
+    # answer (`Cyfr.Test.TwoServices.arm!/3`).
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
@@ -290,8 +293,8 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     File.write!(Path.join(unit, "cyfr-manifest.json"), Jason.encode!(manifest))
   end
 
-  # Bind `key` as `ref`'s vault field, in an entry whose OAuth bundle holds
-  # `token`, and dispense `token` to every run of it once its runner has
+  # Give the person an entry whose field is `key` and whose OAuth bundle
+  # holds `token`, and hand both to every run of `ref` once its runner has
   # attached. Answers both, the credentials to look for.
   defp arm!(ctx, ref, key: key, token: token),
     do: TwoServices.arm!(ctx, ref, key: key, token: token)

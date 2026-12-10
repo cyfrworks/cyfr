@@ -83,7 +83,9 @@ defmodule Cyfr.TwoWorkersTest do
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
 
-    ctx = Sanctum.TestContext.local(:prism)
+    # The person signed in on their page: a run's lines are theirs to
+    # answer (`TwoServices.arm!/2`).
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
@@ -126,7 +128,6 @@ defmodule Cyfr.TwoWorkersTest do
 
     test "a dispatch after the worker service restarted starts on its new boot, while a watch runs",
          %{ctx: ctx} do
-      arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
       endpoint = RuntimeService.endpoint()
       old_boot = RuntimeService.boot()
 
@@ -147,7 +148,6 @@ defmodule Cyfr.TwoWorkersTest do
     end
 
     test "independent roots run on each service, under keys of their own", %{ctx: ctx} do
-      arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
       answer = %{"answered" => "scripted"}
       start_supervised!({ScriptedWorker, ref: @scripted, script: [{:output, answer}]})
       runtime_id = Prima.UUID7.execution_id()

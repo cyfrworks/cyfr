@@ -2904,14 +2904,15 @@ defmodule Cyfr.Boundaries do
     },
     # The tincture routes' rate limit.
     %{module: CyfrWeb.Plugs.TinctureRateLimit, site: :call, plane: :external, origin: :none},
-    # The tincture data routes: a request with no frame credential and no
-    # public tincture, a credential that no longer stands, an undeclared
-    # operation, a canvas off its own path, and the per-frame limits. A
-    # frame's call is an interactive admission. A stream connection's
-    # upgrade admits nothing and builds no context: it refuses a request
-    # that is no upgrade, and the connection admits each subscription
-    # (`Emissary.Web.FrameSocket`). A canvas's page is no entry: its
-    # pipeline mints no call identity, as the served files' does not.
+    # The tincture data routes: a request with no frame credential, a
+    # credential that no longer stands, an undeclared operation, a canvas
+    # off its own path, and the per-frame limits. A frame's call is an
+    # interactive admission. A stream connection's upgrade admits nothing
+    # and builds no context: it refuses a request that is no upgrade, and
+    # the connection admits each subscription (`Emissary.Web.FrameSocket`).
+    # `Emissary.Web.TinctureController` serves a private tincture version's
+    # files under the asset credential, its pipeline mints no call
+    # identity, and it is no entry, as the canvas's page is not.
     %{
       module: Emissary.Web.TinctureDataController,
       site: :invoke,

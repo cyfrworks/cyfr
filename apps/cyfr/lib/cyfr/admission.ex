@@ -94,7 +94,6 @@ defmodule Cyfr.Admission do
     "Emissary.MCP.Router",
     "Emissary.Web.MCPController",
     "Emissary.Web.Plugs.MCPRequestMetadata",
-    "Emissary.Web.TinctureController",
     "Emissary.Web.TinctureDataController",
     "Emissary.Web.FrameSocket",
     "Emissary.Web.WebhookController",
