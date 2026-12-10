@@ -771,6 +771,27 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, %Prima.Refusal{reason: :entry_required}} =
                Questions.answer(person.ctx, ref, always("allow"))
 
+      # Another athanor's entry is never one this question can use, on the
+      # card or set beforehand.
+      other = person!("questions-entry")
+      theirs = vault_entry!(other.ctx, "theirs")
+
+      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+               Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: theirs.id})
+
+      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+               Questions.set(
+                 person.ctx,
+                 "local",
+                 "mailer",
+                 "credential key api.example.com",
+                 Questions.line_digest("credential key api.example.com"),
+                 %Prima.Question.Standing{effect: :allow, caller: :person},
+                 %{vault_entry_id: theirs.id}
+               )
+
+      assert standing(person.ctx, "local", "mailer") == []
+
       assert {:ok, %{state: "allowed"}} =
                Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: first.id})
 
