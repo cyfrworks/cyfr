@@ -362,7 +362,8 @@ defmodule Aqua.Models do
   defp need_lines(need) do
     if Prima.Manifest.Needs.disclose_only?(need) or need.disclose,
       do: [Prima.Question.Line.encode({:secret, need.name})],
-      else: for(host <- need.hosts, do: Prima.Question.Line.encode({:credential, {need.name, host}}))
+      else:
+        for(host <- need.hosts, do: Prima.Question.Line.encode({:credential, {need.name, host}}))
   end
 
   defp egress_lines(ctx, resolved) do

@@ -752,9 +752,9 @@ export function createClient({
     else subscription.closed.resolve()
   }
 
-  // The frame's grant no longer covers the stream: the page hears `denied`,
+  // The frame's credential no longer covers the stream: the page hears `denied`,
   // the refusal as its data, and the stream ends; it opens again only when
-  // the page asks under a new grant.
+  // the page asks under a new credential.
   function deny(subscription, error) {
     subscription.state = "over"
     subscription.delivery = "denied"
@@ -771,10 +771,10 @@ export function createClient({
   }
 
   // A canvas's stream the endpoint ended because its frame is hidden and
-  // its credential suspended: no grant moved, so it is not denied. It
+  // its credential suspended: nothing it may reach moved, so it is not denied. It
   // waits, `suspended`, telling the page nothing, and opens again under a
   // new number once the canvas is shown, its fresh picture announced by
-  // `resync`; opened again under a grant that no longer covers it, it is
+  // `resync`; opened again under a credential that no longer covers it, it is
   // denied then. The shell suspends the credential before it tells the
   // canvas `frozen`, so the end may come first: it waits its reopen wait
   // before reading whether the canvas is shown.

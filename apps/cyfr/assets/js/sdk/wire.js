@@ -448,8 +448,8 @@ export const REFUSAL_EVENT = "refusal"
 // What a canvas's stream handler hears beside its changes, by the delivery
 // contract (`Compendium.Canvas.catalog/1`): its picture is whole
 // (`snapshot`), a fresh picture follows (`resync`), it cannot be read now
-// (`unavailable`), it is older than its bound (`stale`), or its grant no
-// longer covers it (`denied`). The last three, and `live`, `suspended` (its
+// (`unavailable`), it is older than its bound (`stale`), or its frame's
+// credential no longer covers it (`denied`). The last three, and `live`, `suspended` (its
 // frame is hidden, and it opens again once shown, telling nothing) and
 // `ended`, are the states a canvas's stream handle is in.
 export const DELIVERY_EVENTS = Object.freeze(["snapshot", "resync", "unavailable", "stale", "denied"])

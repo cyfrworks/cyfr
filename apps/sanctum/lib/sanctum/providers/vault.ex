@@ -160,7 +160,7 @@ defmodule Sanctum.Providers.Vault do
           consent: :interactive,
           words: %{
             title: "Add the credential",
-            sentence: "It is sealed in your vault, and only what you grant it to may use it."
+            sentence: "It is sealed in your vault, and only what you allow when you are asked may use it."
           }
         ),
         Operation.new(
@@ -288,7 +288,7 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Connect an account as the credential",
             sentence:
-              "The account's tokens are sealed in your vault, and only what you grant it to may use them."
+              "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them."
           }
         ),
         Operation.new(
