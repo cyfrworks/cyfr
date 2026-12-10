@@ -29,7 +29,8 @@ defmodule Opus.Host.Egress do
        its pin's origin: a hop elsewhere is refused, not stripped;
     3. a runner's pin raises the line `http <host>` for the call's number
        (`Opus.Host.Question.line/4`), bound to the request's digest
-       (`Opus.Host.call_digest/2`): a line no answer covers is `asked`,
+       (`Opus.Host.call_digest/2`), whose URL is the one the keeper sends
+       and rechecks the request with: a line no answer covers is `asked`,
        the person's no `line_denied`, and the number bound to another
        request `call_mismatch` or spent `spent`. An attached request's
        own pin raises none: its credential line was raised already
@@ -163,7 +164,7 @@ defmodule Opus.Host.Egress do
          {:ok, pinned} <- resolve(request.url, resolver),
          :ok <- permitted(pinned, private_ips(edge)),
          {:ok, pin} <- pinned(pinned, request.ask_no, now),
-         :ok <- spend(caller, request) do
+         :ok <- spend(caller, request, uri) do
       {:ok, pin}
     end
   end
@@ -173,7 +174,7 @@ defmodule Opus.Host.Egress do
 
   defp line(caller, request, uri) do
     host = host_of(uri)
-    {_op, digest} = call = call(request)
+    {_op, digest} = call = call(request, uri)
 
     Opus.Host.Question.line(step(caller, "line"), request.ask_no, call, %{
       line: {:http, host},
@@ -185,22 +186,40 @@ defmodule Opus.Host.Egress do
   end
 
   # The keeper's recheck admits the request: it spends the number.
-  defp spend(caller, %{recheck: true} = request) do
+  defp spend(caller, %{recheck: true} = request, uri) do
     Attempt.call(
       caller.instance,
       caller.execution_id,
       step(caller, "spend"),
-      {:spend, request.ask_no, call(request)}
+      {:spend, request.ask_no, call(request, uri)}
     )
   end
 
-  defp spend(_caller, _request), do: :ok
+  defp spend(_caller, _request, _uri), do: :ok
 
-  # The request's stable members, as a runner's args spell them.
-  defp call(request) do
-    args = %{"url" => request.url, "purpose" => Atom.to_string(request.purpose)}
+  # The request's stable members, as a runner's args spell them, its URL
+  # as the keeper sends it (`sent_url/1`).
+  defp call(request, uri) do
+    args = %{"url" => sent_url(uri), "purpose" => Atom.to_string(request.purpose)}
     args = if request.from, do: Map.put(args, "from", request.from), else: args
     {:egress_pin, Opus.Host.call_digest(:egress_pin, args)}
+  end
+
+  # The URL the keeper sends a pinned request as, of the pin it holds and
+  # the runner's frame, and asks its recheck with: the scheme and host in
+  # lower case, an IPv6 host in brackets, the port only where it is not the
+  # scheme's default, the path (`/` for none) and the query as the guest
+  # wrote them, and no fragment. A number is bound to the digest over it,
+  # so every spelling of one request (a bare origin, an explicit default
+  # port, an upper-case host, a fragment) digests as the request the
+  # keeper connects for, and two requests the keeper would send apart
+  # never share it (`tests/fixtures/host_api.json`'s `pinned_urls`).
+  defp sent_url(%URI{} = uri) do
+    scheme = scheme_of(uri)
+    port = if uri.port == URI.default_port(scheme), do: "", else: ":#{uri.port}"
+    path = if uri.path in [nil, ""], do: "/", else: uri.path
+    query = if uri.query, do: "?" <> uri.query, else: ""
+    "#{scheme}://#{host_of(uri)}#{port}#{path}#{query}"
   end
 
   defp step(caller, name), do: %{caller | nonce: caller.nonce <> "/pin-" <> name}

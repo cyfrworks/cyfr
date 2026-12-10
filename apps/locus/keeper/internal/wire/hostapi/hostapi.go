@@ -124,10 +124,12 @@ type Reading struct {
 // refusals are CYFR's refusals a call's answer is, besides a pin's for
 // egress_pin. ended is an attempt whose row another's write already ended
 // (a cancel, a lapse, its parent's close): final, never asked again.
-// asked, line_denied, spent and call_mismatch are a guarded call's by its
-// number, each naming the call's ask_no beside it.
-var refusals = []string{"lost", "unavailable", "ended", "replayed", "malformed", "bad_mac", "claim_expired", "not_found",
-	"asked", "line_denied", "spent", "call_mismatch"}
+var refusals = []string{"lost", "unavailable", "ended", "replayed", "malformed", "bad_mac", "claim_expired", "not_found"}
+
+// lineRefusals are a guarded call's refusals by its number, each naming
+// the call's ask_no beside it, an integer of 1 to 2^53 − 1: one that names
+// none is no answer, as the runner reads it.
+var lineRefusals = []string{"asked", "line_denied", "spent", "call_mismatch"}
 
 func named(name string, roster []string) bool {
 	for _, r := range roster {
@@ -167,6 +169,12 @@ func read(callback string, plain []byte) (r Reading, ok, final bool) {
 		}
 	case "unknown_version":
 		return Reading{}, false, true
+	}
+	if named(name, lineRefusals) {
+		if n, ok := wirejson.Uint(fields["ask_no"], wirejson.MaxSafeInteger); ok && n >= 1 {
+			return Reading{Kind: "refused", Name: name}, true, false
+		}
+		return Reading{}, false, false
 	}
 	if named(name, refusals) || (callback == "egress_pin" && named(name, pinned.Refusals())) {
 		return Reading{Kind: "refused", Name: name}, true, false
