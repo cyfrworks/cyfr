@@ -428,11 +428,20 @@ async function checkThreadScroll(sender, recipient) {
   }
   const reloaded = await Promise.all(views.map(({ page }) => threadPosition(page, next)));
 
+  // Narrowed to a phone's window, the panel is the hand's sheet: the file
+  // rows wrap taller where the panel was wider than the phone (the hand's
+  // sheet at 720x720), and the message list grows shorter where it was
+  // taller (the desk's floating panel, as narrow as the phone's): either
+  // moves what stands above the newest post.
   const fileRow = "#shared-messages ul";
-  const wideHeight = await recipient.page.locator(fileRow).evaluate((row) => row.offsetHeight);
+  const wide = await recipient.page.evaluate((fileRow) => ({
+    row: document.querySelector(fileRow)?.offsetHeight ?? 0,
+    list: document.getElementById("shared-messages")?.clientHeight ?? 0,
+  }), fileRow);
   await recipient.page.setViewportSize({ width: 320, height: 480 });
-  await recipient.page.waitForFunction(({ fileRow, wideHeight }) =>
-    document.querySelector(fileRow)?.offsetHeight > wideHeight, { fileRow, wideHeight });
+  await recipient.page.waitForFunction(({ fileRow, wide }) =>
+    document.querySelector(fileRow)?.offsetHeight > wide.row ||
+      document.getElementById("shared-messages")?.clientHeight < wide.list, { fileRow, wide });
   await recipient.page.evaluate(() => new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   }));
