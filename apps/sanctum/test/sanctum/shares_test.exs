@@ -559,7 +559,7 @@ defmodule Sanctum.SharesTest do
     end
 
     test "offered_with_use answers each share with the person's own count today, and no one " <>
-           "else's",
+           "else's, and whether a use now is within its caps, the share's total among them",
          %{terry: terry, alice: alice} do
       bob = person!("Bob")
       entry = key!(terry)
@@ -571,11 +571,19 @@ defmodule Sanctum.SharesTest do
       # Each person's own count, and the most a person may use it in a day.
       {:ok, view} = Shares.binding(alice, share.id)
 
-      assert {:ok, [Map.merge(view, %{used_today: 2, person_daily: 25})]} ==
+      assert {:ok, [Map.merge(view, %{used_today: 2, person_daily: 25, within_caps: true})]} ==
                Shares.offered_with_use(alice)
 
-      assert {:ok, [Map.merge(view, %{used_today: 1, person_daily: 25})]} ==
+      assert {:ok, [Map.merge(view, %{used_today: 1, person_daily: 25, within_caps: true})]} ==
                Shares.offered_with_use(bob)
+
+      # The share's total reaches its cap with the three uses: no use by
+      # either is within it now, as a claim would be refused.
+      assert {:ok, :changed} =
+               Shares.set_caps(terry, %{share_id: share.id, person_daily: 25, total_daily: 3})
+
+      assert {:ok, [%{used_today: 2, within_caps: false}]} = Shares.offered_with_use(alice)
+      assert {:ok, [%{used_today: 1, within_caps: false}]} = Shares.offered_with_use(bob)
     end
 
     test "an unauthenticated caller, and one no person row names, is offered nothing and binds and " <>

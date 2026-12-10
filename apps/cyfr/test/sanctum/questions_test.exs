@@ -958,6 +958,47 @@ defmodule Sanctum.QuestionsTest do
       assert {:ok, _share} = set.("credential key api.example.com", %{share_id: share.id})
     end
 
+    test "a share at its daily cap covers its line no more: the line asks again, and its card " <>
+           "offers the share no more until a use is within the caps",
+         person do
+      release = ship_needing!(person.ctx)
+      line = {:credential, {"key", "api.example.com"}}
+      text = Prima.Question.Line.encode(line)
+      run = fn -> run!(person, reference: @mailer, release: release) end
+
+      owner = person!("questions-capped")
+      theirs = vault_entry!(owner.ctx, "theirs")
+      owner_actor = Context.actor(owner.ctx)
+      share = Arca.Test.Shares.share!(owner_actor, theirs.id, %{person_daily: 1})
+
+      assert {:ok, _allow} =
+               Questions.set(
+                 person.ctx,
+                 "local",
+                 "mailer",
+                 text,
+                 Questions.line_digest(text),
+                 %Prima.Question.Standing{effect: :allow, caller: :person},
+                 %{share_id: share.id}
+               )
+
+      assert {:answer, {:allowed, %{share_id: used}}} = credential(person, run.(), 1, line, nil)
+      assert used == share.id
+
+      # The person's one use of the day: the share is at its cap.
+      admitted = %{audience: share.audience, thread_id: share.thread_id}
+
+      assert {:ok, _day} =
+               Arca.ShareUsage.claim(owner_actor, share.id, person.ctx.user_id, admitted)
+
+      assert {:pending, ref} = credential(person, run.(), 1, line, nil)
+      assert {:ok, [%{ref: ^ref, entries: offered}]} = Questions.pending(person.ctx, ref)
+      refute Enum.any?(offered, &(Map.get(&1, :share_id) == share.id))
+
+      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+               Questions.answer(person.ctx, ref, once("allow"), %{share_id: share.id})
+    end
+
     test "an unwatched run's uncovered ask is answered asked; its left question takes always " <>
            "past its deadline and refuses this time only",
          person do

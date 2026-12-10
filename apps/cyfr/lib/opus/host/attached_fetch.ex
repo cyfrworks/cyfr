@@ -438,6 +438,9 @@ defmodule Opus.Host.AttachedFetch do
 
   defp attach_refusal({:ambiguous, _keys}), do: refuse("invalid_request", @ambiguous, :denied)
 
+  # A share reached its cap after this call's line was decided: the call
+  # is refused, its number never asked twice, and the next call's line asks
+  # again, since a share at its cap covers no line (`Sanctum.Questions`).
   defp attach_refusal({:connection_cap, _reset_at}), do: refuse(:connection_cap, :denied)
   defp attach_refusal({:provider_mismatch, _hint}), do: refuse(:provider_mismatch, :denied)
 

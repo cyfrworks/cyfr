@@ -1329,7 +1329,9 @@ defmodule Sanctum.Questions do
   end
 
   # A share is attach-only: it meets any need it fits that the reagent
-  # does not read itself.
+  # does not read itself, while a use by the recipient is within its caps:
+  # one at its daily cap is no candidate, so an answer naming it no longer
+  # covers its line, which asks again without it.
   defp share_candidate(share, need, kind) do
     candidate =
       %{
@@ -1344,7 +1346,7 @@ defmodule Sanctum.Questions do
         person_daily: Map.get(share, :person_daily)
       }
 
-    if candidate.fit != nil and fits?(share, need, kind),
+    if candidate.fit != nil and fits?(share, need, kind) and share.within_caps,
       do: [candidate],
       else: []
   end
