@@ -3,19 +3,23 @@
 
 defmodule Sanctum.Providers.Question do
   @moduledoc """
-  The `question` tool: a reagent's questions to its person before an
-  action, and the person's answers that stand, in the athanor in focus
-  (`Sanctum.Questions`).
+  The `question` tool: the lines a run's host asks its person about
+  before a call crosses them (`Prima.Question.Line`), and the person's
+  answers that stand, in the athanor in focus (`Sanctum.Questions`).
 
-    * `pending` answers the person's open questions, or with a `ref` the
-      one it names, each with its preview (`Prima.Question.Preview`): what
-      a surface draws, read under the reader's own session.
-    * `answer` answers one (`Prima.Question.Answer`'s JSON). An answer
-      that lasts stands as a permission, written with it.
+    * `pending` answers the person's waiting questions, `open` and
+      `left`, or with a `ref` the one it names, each with its `state`,
+      its preview (`Prima.Question.Preview`), what a surface draws, read
+      under the reader's own session, and for a `credential` or `secret`
+      line the `entries` its card offers, the allowed first.
+    * `answer` answers one (`Prima.Question.Answer`'s JSON); a
+      `credential` or `secret` line's allow names its `entry`. An answer
+      that lasts stands as a permission, written with it. A `left`
+      question takes always or no alone.
     * `answers` lists the person's permissions for one reagent, and
       the callers its questions to them have had.
     * `set` sets a permission before any question (`Prima.Question.Standing`'s
-      JSON), for an action under the declaration the person was shown, its
+      JSON), for a line under the declaration the person was shown, its
       `declaration_digest`, which an installed version of the reagent
       must declare.
     * `forget` removes one.
@@ -51,7 +55,7 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "pending",
-          "List the questions reagents are waiting on you to answer",
+          "List the questions runs are waiting on you to answer",
           [
             Arg.new("ref", :string,
               description: "pending: one question's ref, to read that question alone"
@@ -64,7 +68,7 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "answer",
-          "Answer a reagent that asks before an action",
+          "Answer a run that asks before a call",
           [
             ref(),
             Arg.new("answer", :json,
@@ -72,7 +76,8 @@ defmodule Sanctum.Providers.Question do
               description:
                 "answer: {effect: allow or deny, lasts: once, always or {until: a UTC time}, " <>
                   "covers: any_caller or this_caller}"
-            )
+            ),
+            entry()
           ],
           kind: :write,
           planes: [:external],
@@ -82,7 +87,7 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "answers",
-          "List your permissions for a reagent's actions",
+          "List your permissions for a reagent's lines",
           [publisher(), name()],
           kind: :read,
           planes: [:external],
@@ -91,25 +96,30 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "set",
-          "Let a reagent do an action without asking you, or never",
+          "Let a reagent cross a line without asking you, or never",
           [
             publisher(),
             name(),
-            Arg.new("action_name", :string,
+            Arg.new("line", :string,
               required: true,
-              description: "set: the action, as the reagent's manifest names it under asks"
+              description:
+                "set: the line, as http <host>, credential <need> <host or provider>, " <>
+                  "storage <act> <declared path>, secret <need> or ask <action>"
             ),
             Arg.new("declaration_digest", :string,
               required: true,
               description:
-                "set: the digest of the action's name and title as you were shown them " <>
+                "set: for an ask line, the digest of the action's name and title as you were " <>
+                  "shown them; for any other line, the SHA-256 of the line's text " <>
                   "(64 lowercase hexadecimal characters)"
             ),
             Arg.new("standing", :json,
               required: true,
               description:
-                "set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller}"
-            )
+                "set: {effect: allow or deny, until: null or a UTC time, caller: any or a " <>
+                  "caller; any only for an ask line}"
+            ),
+            entry()
           ],
           kind: :write,
           planes: [:external],
@@ -132,8 +142,9 @@ defmodule Sanctum.Providers.Question do
         )
       ],
       description:
-        "What reagents ask you before an action they cannot undo: answer a waiting " <>
-          "question, and list, set or remove the permissions your answers leave.",
+        "What runs ask you before a call crosses a line their manifest declares: " <>
+          "answer a waiting question, and list, set or remove the permissions your " <>
+          "answers leave.",
       title: "Reagent questions"
     )
   end
@@ -146,6 +157,14 @@ defmodule Sanctum.Providers.Question do
           "The question's ref, as question.pending and the prompt.changes stream name it"
       )
 
+  defp entry,
+    do:
+      Arg.new("entry", :json,
+        description:
+          "For a credential or secret line's allow: the entry it uses, " <>
+            "{vault_entry_id: an own entry's id} or {share_id: a share's id}"
+      )
+
   defp publisher,
     do: Arg.new("publisher", :string, required: true, description: "The reagent's publisher")
 
@@ -156,15 +175,25 @@ defmodule Sanctum.Providers.Question do
     with {:ok, questions} <- Sanctum.Questions.pending(ctx, args["ref"]) do
       {:ok,
        %{
-         questions: Enum.map(questions, &%{ref: &1.ref, preview: Preview.to_json(&1.preview)})
+         questions:
+           Enum.map(
+             questions,
+             &%{
+               ref: &1.ref,
+               state: &1.state,
+               preview: Preview.to_json(&1.preview),
+               entries: &1.entries
+             }
+           )
        }}
     end
   end
 
-  def handle(ctx, %{"action" => "answer", "ref" => ref, "answer" => answer})
+  def handle(ctx, %{"action" => "answer", "ref" => ref, "answer" => answer} = args)
       when is_binary(ref) do
     with {:ok, answer} <- Answer.decode(answer),
-         {:ok, row} <- Sanctum.Questions.answer(ctx, ref, answer) do
+         {:ok, entry} <- entry(args),
+         {:ok, row} <- Sanctum.Questions.answer(ctx, ref, answer, entry) do
       {:ok, %{ref: row.ref, state: row.state}}
     end
   end
@@ -177,17 +206,22 @@ defmodule Sanctum.Providers.Question do
     end
   end
 
-  def handle(ctx, %{
-        "action" => "set",
-        "publisher" => publisher,
-        "name" => name,
-        "action_name" => action,
-        "declaration_digest" => digest,
-        "standing" => standing
-      })
-      when is_binary(publisher) and is_binary(name) and is_binary(action) and is_binary(digest) do
+  def handle(
+        ctx,
+        %{
+          "action" => "set",
+          "publisher" => publisher,
+          "name" => name,
+          "line" => line,
+          "declaration_digest" => digest,
+          "standing" => standing
+        } = args
+      )
+      when is_binary(publisher) and is_binary(name) and is_binary(line) and is_binary(digest) do
     with {:ok, standing} <- Standing.decode(standing),
-         {:ok, row} <- Sanctum.Questions.set(ctx, publisher, name, action, digest, standing) do
+         {:ok, entry} <- entry(args),
+         {:ok, row} <-
+           Sanctum.Questions.set(ctx, publisher, name, line, digest, standing, entry) do
       {:ok, standing(row)}
     end
   end
@@ -202,13 +236,29 @@ defmodule Sanctum.Providers.Question do
   def handle(_ctx, %{"action" => action}), do: {:error, {:unknown_action, "question.#{action}"}}
   def handle(_ctx, _args), do: {:error, :action_missing}
 
+  # The entry an allow names: one own entry or one share, by id.
+  defp entry(%{"entry" => nil}), do: {:ok, nil}
+
+  defp entry(%{"entry" => %{"vault_entry_id" => id} = e}) when map_size(e) == 1 and is_binary(id),
+    do: {:ok, %{vault_entry_id: id}}
+
+  defp entry(%{"entry" => %{"share_id" => id} = e}) when map_size(e) == 1 and is_binary(id),
+    do: {:ok, %{share_id: id}}
+
+  defp entry(%{"entry" => _other}),
+    do: {:error, {:invalid_argument, "entry is {vault_entry_id: an id} or {share_id: an id}"}}
+
+  defp entry(_args), do: {:ok, nil}
+
   # A permission as its person reads it.
   defp standing(row) do
     %{
       id: row.id,
       publisher: row.publisher,
       name: row.name,
-      action: row.action,
+      line: row.line,
+      vault_entry_id: Map.get(row, :vault_entry_id),
+      share_id: Map.get(row, :share_id),
       declaration_digest: row.declaration_digest,
       caller: row.caller,
       effect: row.effect,

@@ -26,6 +26,7 @@ defmodule Sanctum.QuestionsTest do
     [:cyfr, :sanctum, :question, :withdrawn]
   ]
   @reagent "r:local.tables:1.0.0"
+  @mailer "r:local.mailer:1.0.0"
   @asks [
     %{"name" => "delete_table", "title" => "delete a table"},
     %{"name" => "delete_rows", "title" => "delete rows from a table"}
@@ -175,7 +176,7 @@ defmodule Sanctum.QuestionsTest do
 
   defp request(attrs \\ %{}) do
     base = %{
-      action: "delete_table",
+      line: {:ask, "delete_table"},
       summary: "Drop the table users in the project acme",
       operation: "DROP TABLE users;\n\t-- whole",
       masked: false
@@ -261,7 +262,7 @@ defmodule Sanctum.QuestionsTest do
             publisher: "local",
             kind: "r",
             name: "tables",
-            action: "delete_table",
+            line: "ask delete_table",
             declaration_digest:
               Prima.Manifest.Asks.digest(%{name: "delete_table", title: "delete a table"}),
             caller: "any",
@@ -281,6 +282,82 @@ defmodule Sanctum.QuestionsTest do
     assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, request())
     assert_receive {:question, :opened, %{ref: ^ref}, false}
     {run, ref}
+  end
+
+  defp always(effect), do: answer(%{"effect" => effect, "lasts" => "always"})
+
+  # A webhook of the person's athanor that they created: its slug.
+  defp webhook!(person) do
+    slug = "wh_#{System.unique_integer([:positive])}"
+
+    :ok =
+      Arca.WebhookStorage.create_webhook(person.ctx.instance, %{
+        name: slug,
+        slug: slug,
+        target_ref: @reagent,
+        function: "api#run",
+        secret_encrypted: "sealed",
+        athanor_id: person.athanor.id,
+        created_by: person.user.id
+      })
+
+    slug
+  end
+
+  defp by_key(person, run, n),
+    do: Arca.Questions.by_key(Context.actor(person.ctx), person.ctx.user_id, run.attempt_id, n)
+
+  # A reagent that needs an API key for api.example.com, attached to its
+  # requests: its release digest.
+  defp ship_needing!(ctx) do
+    manifest = %{
+      "name" => "mailer",
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "caps" => %{"egress" => %{"domains" => ["api.example.com"]}},
+      "needs" => %{
+        "key" => %{
+          "type" => "api_key:example.com",
+          "reason" => "to send mail",
+          "hosts" => ["api.example.com"],
+          "fields" => ["key"],
+          "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+        }
+      }
+    }
+
+    {:ok, reagent} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "mailer", "1.0.0",
+        manifest: manifest,
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
+      )
+
+    reagent.release_digest
+  end
+
+  # An own API key entry for api.example.com, attach-only, holding `key`.
+  defp vault_entry!(ctx, name) do
+    {:ok, entry} =
+      Arca.VaultStorage.put(Context.actor(ctx), %{
+        name: name,
+        kind: "api_key",
+        provider_hint: "example.com",
+        sealed_payload: "sealed-bytes",
+        binding_digest: "sha256:d0",
+        field_names: ~s(["key"]),
+        destination: Arca.Test.Shares.destination()
+      })
+
+    entry
+  end
+
+  defp credential(person, run, n, line, connection) do
+    Questions.ask(
+      asking(person.ctx),
+      run,
+      n,
+      request(%{line: line, connection: connection, summary: "GET https://api.example.com/v1/"})
+    )
   end
 
   # The confirmation's secret, the record proven by the person's passkey.
@@ -339,7 +416,10 @@ defmodule Sanctum.QuestionsTest do
 
       for {label, run, ask_no, request} <- [
             {"ask number", run, 0, request()},
-            {"action", run, 1, request(%{action: "Delete"})},
+            {"action", run, 1, request(%{line: {:ask, "Delete"}})},
+            {"no line", run, 1, request(%{line: {:nope, "x"}})},
+            {"a turn's line", run, 1, request(%{line: {:tool, "notes.keep"}})},
+            {"connection", run, 1, request(%{connection: ""})},
             {"long summary", run, 1, request(%{summary: String.duplicate("a", 201)})},
             {"two-line summary", run, 1, request(%{summary: "one\ntwo"})},
             {"direction override", run, 1, request(%{summary: "x\u202Ey"})},
@@ -380,7 +460,12 @@ defmodule Sanctum.QuestionsTest do
       run = run!(person)
 
       assert {:answer, {:none, :invalid}} =
-               Questions.ask(asking(person.ctx), run, 1, request(%{action: "drop_database"}))
+               Questions.ask(
+                 asking(person.ctx),
+                 run,
+                 1,
+                 request(%{line: {:ask, "drop_database"}})
+               )
 
       other = "sha256:" <> String.duplicate("0", 64)
 
@@ -398,29 +483,90 @@ defmodule Sanctum.QuestionsTest do
       assert rows(person.ctx) == []
     end
 
-    test "a run that acts as no person is none(unattended), with no row", person do
+    test "a run with no recipient is none(invalid), with no row", person do
       run = run!(person)
-      webhook = %{asking(person.ctx, :webhook) | user_id: "webhook:hook"}
-      public = %{asking(person.ctx) | anonymous: true}
+      nobody = %{asking(person.ctx, :webhook) | user_id: "webhook:wh_nobody"}
+      key = %{asking(person.ctx, :programmatic) | user_id: "key:k_1"}
 
-      assert {:answer, {:none, :unattended}} = Questions.ask(webhook, run, 1, request())
-      assert {:answer, {:none, :unattended}} = Questions.ask(public, run, 2, request())
+      assert {:answer, {:none, :invalid}} = Questions.ask(nobody, run, 1, request())
+      assert {:answer, {:none, :invalid}} = Questions.ask(key, run, 2, request())
       assert rows(person.ctx) == []
+      refute_received {:question, _, _, _}
     end
 
-    test "a root whose origin is not interactive is none(unattended), recorded, unannounced",
+    test "a root whose origin is not interactive is answered asked, its question left and announced",
          person do
       for {origin, n} <- Enum.with_index([:programmatic, :schedule], 1) do
         run = run!(person)
 
-        assert {:answer, {:none, :unattended}} =
-                 Questions.ask(asking(person.ctx, origin), run, n, request())
+        assert {:answer, :asked} = Questions.ask(asking(person.ctx, origin), run, n, request())
 
-        assert {:ok, %{state: "none", none_reason: "unattended"}} =
-                 Arca.Questions.by_key(Context.actor(person.ctx), run.attempt_id, n)
+        assert {:ok, %{state: "left", ref: ref, user_id: user_id}} =
+                 Arca.Questions.by_key(
+                   Context.actor(person.ctx),
+                   person.ctx.user_id,
+                   run.attempt_id,
+                   n
+                 )
+
+        assert user_id == person.ctx.user_id
+        assert_receive {:question, :opened, %{ref: ^ref}, false}
+        assert {:answer, :asked} = Questions.wait(person.ctx, run.attempt_id, n, 0)
       end
+    end
 
-      refute_received {:question, _, _, _}
+    test "an unwatched run's uncovered host line is answered asked, its question left", person do
+      run = run!(person)
+      line = %{line: {:http, "api.example.com"}}
+
+      assert {:answer, :asked} =
+               Questions.ask(asking(person.ctx, :programmatic), run, 1, request(line))
+
+      assert {:ok, %{state: "left", line: "http api.example.com", title: "http"}} =
+               Arca.Questions.by_key(
+                 Context.actor(person.ctx),
+                 person.ctx.user_id,
+                 run.attempt_id,
+                 1
+               )
+    end
+
+    test "a webhook's run asks the webhook's creator, whose always covers its next run",
+         person do
+      slug = webhook!(person)
+      hook = %{asking(person.ctx, :webhook) | user_id: "webhook:" <> slug}
+      run = run!(person, caller: "webhook:" <> slug)
+
+      assert {:answer, :asked} = Questions.ask(hook, run, 1, request())
+
+      assert {:ok, %{state: "left", ref: ref, user_id: user_id}} =
+               Arca.Questions.by_key(
+                 Context.actor(person.ctx),
+                 person.ctx.user_id,
+                 run.attempt_id,
+                 1
+               )
+
+      assert user_id == person.user.id
+      assert_receive {:question, :opened, %{ref: ^ref, user_id: ^user_id}, false}
+      assert {:ok, [%{ref: ^ref, state: "left"}]} = Questions.pending(person.ctx)
+
+      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, ref, always("allow"))
+
+      assert {:answer, :allowed} =
+               Questions.ask(hook, run!(person, caller: "webhook:" <> slug), 1, request())
+    end
+
+    test "a webhook of another athanor names no recipient here", person do
+      other = person!("questions-hook")
+      slug = webhook!(other)
+      hook = %{asking(person.ctx, :webhook) | user_id: "webhook:" <> slug}
+
+      assert {:answer, {:none, :invalid}} =
+               Questions.ask(hook, run!(person, caller: "webhook:" <> slug), 1, request())
+
+      assert rows(person.ctx) == []
+      assert rows(other.ctx) == []
     end
 
     test "a retry is given its first decision; another request under its number is invalid",
@@ -558,13 +704,186 @@ defmodule Sanctum.QuestionsTest do
     end
 
     test "another action's, reagent's or person's covers nothing", person do
-      put!(person.ctx, %{action: "delete_rows"})
+      put!(person.ctx, %{line: "ask delete_rows"})
       put!(person.ctx, %{name: "other"})
       other = person!("questions-other")
       put!(other.ctx, %{})
 
       run = run!(person)
       assert {:pending, _ref} = Questions.ask(asking(person.ctx), run, 1, request())
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Lines
+  # ---------------------------------------------------------------------------
+
+  describe "a line" do
+    test "a host line's always for one caller does not cover another caller's call, " <>
+           "while a declared ask answered for any caller still covers it",
+         person do
+      http = request(%{line: {:http, "api.example.com"}})
+      agent = run!(person, caller: "agent:helper")
+
+      assert {:pending, ref} = Questions.ask(asking(person.ctx), run!(person), 1, http)
+      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, ref, always("allow"))
+
+      assert [%{line: "http api.example.com", caller: "person", effect: "allow"}] =
+               standing(person.ctx)
+
+      assert {:answer, :allowed} = Questions.ask(asking(person.ctx), run!(person), 1, http)
+      assert {:pending, second} = Questions.ask(asking(person.ctx), agent, 1, http)
+
+      assert {:error, %Prima.Refusal{reason: :exact_caller}} =
+               Questions.answer(
+                 person.ctx,
+                 second,
+                 answer(%{"effect" => "allow", "lasts" => "always", "covers" => "any_caller"})
+               )
+
+      put!(person.ctx, %{caller: "any"})
+      assert {:answer, :allowed} = Questions.ask(asking(person.ctx), agent, 2, request())
+    end
+
+    test "a credential line answered always for two entries holds two rows; " <>
+           "forgetting one leaves the other allowed",
+         person do
+      release = ship_needing!(person.ctx)
+      first = vault_entry!(person.ctx, "first")
+      second = vault_entry!(person.ctx, "second")
+      line = {:credential, {"key", "api.example.com"}}
+      ask = fn run, n, connection -> credential(person, run, n, line, connection) end
+      run = fn -> run!(person, reference: @mailer, release: release) end
+
+      assert {:pending, ref} = ask.(run.(), 1, nil)
+
+      # The provider's first entry is its default, a suggestion; the rest
+      # rank by name.
+      assert {:ok, [%{ref: ^ref, entries: offered}]} = Questions.pending(person.ctx, ref)
+
+      assert [
+               %{vault_entry_id: id_a, allowed: false, suggested: true, fit: "exact"},
+               %{vault_entry_id: id_b, allowed: false, suggested: false}
+             ] = offered
+
+      assert {id_a, id_b} == {first.id, second.id}
+
+      assert {:error, %Prima.Refusal{reason: :entry_required}} =
+               Questions.answer(person.ctx, ref, always("allow"))
+
+      # Another athanor's entry is never one this question can use, on the
+      # card or set beforehand.
+      other = person!("questions-entry")
+      theirs = vault_entry!(other.ctx, "theirs")
+
+      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+               Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: theirs.id})
+
+      assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+               Questions.set(
+                 person.ctx,
+                 "local",
+                 "mailer",
+                 "credential key api.example.com",
+                 Questions.line_digest("credential key api.example.com"),
+                 %Prima.Question.Standing{effect: :allow, caller: :person},
+                 %{vault_entry_id: theirs.id}
+               )
+
+      assert standing(person.ctx, "local", "mailer") == []
+
+      assert {:ok, %{state: "allowed"}} =
+               Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: first.id})
+
+      assert {:answer, {:allowed, %{vault_entry_id: first_id}}} = ask.(run.(), 1, nil)
+      assert first_id == first.id
+
+      # A run naming the entry no answer allows asks for it.
+      assert {:pending, named} = ask.(run.(), 1, second.name)
+
+      assert {:ok, [%{entries: [%{vault_entry_id: ^first_id, allowed: true} | _]}]} =
+               Questions.pending(person.ctx, named)
+
+      assert {:ok, %{state: "allowed"}} =
+               Questions.answer(person.ctx, named, always("allow"), %{vault_entry_id: second.id})
+
+      rows = for row <- standing(person.ctx, "local", "mailer"), do: row
+      assert length(rows) == 2
+
+      assert Enum.sort(Enum.map(rows, & &1.vault_entry_id)) ==
+               Enum.sort([first.id, second.id])
+
+      # Unnamed, two allowed ask again.
+      assert {:pending, _ref} = ask.(run.(), 1, nil)
+
+      assert {:ok, allowed} =
+               Questions.allowed_entries(person.ctx, @mailer, "person")
+
+      assert length(allowed["credential key api.example.com"]) == 2
+
+      %{id: forgotten} = Enum.find(rows, &(&1.vault_entry_id == first.id))
+      assert :ok = Questions.forget(person.ctx, forgotten)
+
+      assert [%{vault_entry_id: kept}] = standing(person.ctx, "local", "mailer")
+      assert kept == second.id
+      assert {:answer, {:allowed, %{vault_entry_id: ^kept}}} = ask.(run.(), 1, nil)
+    end
+
+    test "an unwatched run's uncovered ask is answered asked; its left question takes always " <>
+           "past its deadline and refuses this time only",
+         person do
+      past = DateTime.add(DateTime.utc_now(), -60, :second)
+      run = run!(person, deadline: past)
+
+      assert {:answer, :asked} = Questions.ask(asking(person.ctx, :schedule), run, 1, request())
+      assert {:ok, %{state: "left", ref: ref}} = by_key(person, run, 1)
+
+      assert {:error, %Prima.Refusal{reason: :left_lasting}} =
+               Questions.answer(person.ctx, ref, once("allow"))
+
+      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, ref, always("allow"))
+      assert [%{line: "ask delete_table", until: nil}] = standing(person.ctx)
+
+      assert {:answer, :allowed} =
+               Questions.ask(asking(person.ctx, :schedule), run!(person), 1, request())
+    end
+
+    test "a turn's tool notes.keep question opens with the person's Aqua as caller and is answered",
+         person do
+      step = %{
+        turn_id: "trn_#{System.unique_integer([:positive])}",
+        step_id: "stp_1",
+        deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+      }
+
+      keep = request(%{line: {:tool, "notes.keep"}})
+
+      assert {:pending, ref} = Questions.ask_step(asking(person.ctx), step, keep)
+
+      assert %{
+               caller: "agent:aqua",
+               reagent_ref: "agent:local.aqua",
+               line: "tool notes.keep",
+               turn_id: turn_id,
+               step_id: "stp_1",
+               execution_id: nil,
+               user_id: user_id
+             } = row(person.ctx, ref)
+
+      assert turn_id == step.turn_id
+      assert user_id == person.ctx.user_id
+      assert_receive {:question, :opened, %{ref: ^ref}, false}
+
+      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, ref, once("allow"))
+      assert {:answer, :allowed} = Questions.decision(person.ctx, ref)
+
+      assert {:pending, again} =
+               Questions.ask_step(asking(person.ctx), %{step | step_id: "stp_2"}, keep)
+
+      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, again, always("allow"))
+
+      assert {:answer, :allowed} =
+               Questions.ask_step(asking(person.ctx), %{step | step_id: "stp_3"}, keep)
     end
   end
 
@@ -583,8 +902,8 @@ defmodule Sanctum.QuestionsTest do
                "publisher" => "local",
                "name" => "tables",
                "release_digest" => person.release,
-               "action" => "delete_table",
-               "line" => nil,
+               "action" => nil,
+               "line" => "ask delete_table",
                "title" => "delete a table",
                "summary" => "Drop the table users in the project acme",
                "operation" => "DROP TABLE users;\n\t-- whole",
@@ -739,7 +1058,7 @@ defmodule Sanctum.QuestionsTest do
          %{
            "publisher" => "local",
            "name" => "tables",
-           "action_name" => "delete_table",
+           "line" => "ask delete_table",
            "declaration_digest" => shown("delete_table"),
            "standing" => %{"effect" => "allow", "caller" => "person"}
          }},
@@ -767,7 +1086,7 @@ defmodule Sanctum.QuestionsTest do
                  chain,
                  "local",
                  "tables",
-                 "delete_table",
+                 "ask delete_table",
                  shown("delete_table"),
                  %Prima.Question.Standing{effect: :allow, caller: :person}
                )
@@ -931,7 +1250,7 @@ defmodule Sanctum.QuestionsTest do
       args = %{
         "publisher" => "local",
         "name" => "tables",
-        "action_name" => "delete_table",
+        "line" => "ask delete_table",
         "declaration_digest" => shown("delete_table"),
         "standing" => %{"effect" => "allow", "until" => nil, "caller" => "any"}
       }
@@ -978,7 +1297,7 @@ defmodule Sanctum.QuestionsTest do
                  call(person.ctx, "set", %{
                    "publisher" => "local",
                    "name" => "tables",
-                   "action_name" => "delete_rows",
+                   "line" => "ask delete_rows",
                    "declaration_digest" => shown("delete_rows"),
                    "standing" => standing
                  })
@@ -999,7 +1318,7 @@ defmodule Sanctum.QuestionsTest do
         call(ctx, "set", %{
           "publisher" => "local",
           "name" => "tables",
-          "action_name" => action,
+          "line" => "ask " <> action,
           "declaration_digest" => shown(action),
           "standing" => standing
         })
@@ -1065,7 +1384,7 @@ defmodule Sanctum.QuestionsTest do
                  call(person.ctx, "set", %{
                    "publisher" => "local",
                    "name" => "tables",
-                   "action_name" => "delete_table",
+                   "line" => "ask delete_table",
                    "declaration_digest" => digest,
                    "standing" => %{"effect" => "deny", "caller" => "any"}
                  })
@@ -1136,7 +1455,7 @@ defmodule Sanctum.QuestionsTest do
           person.ctx,
           "local",
           "tables",
-          "delete_table",
+          "ask delete_table",
           shown("delete_table"),
           until_hour
         )
@@ -1152,7 +1471,7 @@ defmodule Sanctum.QuestionsTest do
                call(person.ctx, "set", %{
                  "publisher" => "local",
                  "name" => "tables",
-                 "action_name" => "delete_table",
+                 "line" => "ask delete_table",
                  "declaration_digest" => String.duplicate("0", 64),
                  "standing" => %{"effect" => "deny", "caller" => "any"}
                })
@@ -1201,7 +1520,7 @@ defmodule Sanctum.QuestionsTest do
                call(person.ctx, "set", %{
                  "publisher" => "local",
                  "name" => "absent",
-                 "action_name" => "delete_table",
+                 "line" => "ask delete_table",
                  "declaration_digest" => shown("delete_table"),
                  "standing" => %{"effect" => "deny", "caller" => "any"}
                })
@@ -1234,7 +1553,7 @@ defmodule Sanctum.QuestionsTest do
 
       assert {:ok, %{questions: []}} = call(ctx, "pending", %{})
 
-      assert {:ok, %{answers: [%{action: "delete_rows", effect: "deny"}]}} =
+      assert {:ok, %{answers: [%{line: "ask delete_rows", effect: "deny"}]}} =
                call(ctx, "answers", %{"publisher" => "local", "name" => "tables"})
     end
   end
@@ -1412,7 +1731,7 @@ defmodule Sanctum.QuestionsTest do
         call(person.ctx, "set", %{
           "publisher" => "local",
           "name" => "archive",
-          "action_name" => "delete_table",
+          "line" => "ask delete_table",
           "declaration_digest" => shown("delete_table"),
           "standing" => %{"effect" => "deny", "caller" => "any"}
         })
@@ -1442,7 +1761,7 @@ defmodule Sanctum.QuestionsTest do
              %{
                "publisher" => "local",
                "name" => "tables",
-               "action_name" => "delete_table",
+               "line" => "ask delete_table",
                "declaration_digest" => shown("delete_table"),
                "standing" => %{"effect" => "deny", "caller" => "any"}
              }},
@@ -1572,7 +1891,7 @@ defmodule Sanctum.QuestionsTest do
 
       publish!(person.ctx, "1.0.0")
       archive_answer!(person.ctx)
-      archive_answer!(person.ctx, %{action: "delete_rows", effect: "deny"})
+      archive_answer!(person.ctx, %{line: "ask delete_rows", effect: "deny"})
 
       delete!(person.ctx, "1.0.0")
       assert answers(person.ctx) == []
@@ -1698,7 +2017,7 @@ defmodule Sanctum.QuestionsTest do
     # person's own.
     defp fixture!(person) do
       {_run, ref} = open!(person)
-      %{id: id} = put!(person.ctx, %{action: "delete_table", caller: "agent:fixture"})
+      %{id: id} = put!(person.ctx, %{line: "ask delete_table", caller: "agent:fixture"})
       %{ref: ref, id: id}
     end
 
@@ -1711,7 +2030,7 @@ defmodule Sanctum.QuestionsTest do
          %{
            "publisher" => "local",
            "name" => "tables",
-           "action_name" => "delete_rows",
+           "line" => "ask delete_rows",
            "declaration_digest" => shown("delete_rows"),
            "standing" => %{"effect" => "deny", "caller" => "person"}
          }},
@@ -1722,7 +2041,7 @@ defmodule Sanctum.QuestionsTest do
     # Nothing a refused call could have changed has changed.
     defp untouched!(person, fixture) do
       assert row(person.ctx, fixture.ref).state == "open"
-      assert [%{id: id, action: "delete_table"}] = standing(person.ctx)
+      assert [%{id: id, line: "ask delete_table"}] = standing(person.ctx)
       assert id == fixture.id
     end
 
@@ -1879,7 +2198,7 @@ defmodule Sanctum.QuestionsTest do
       untouched!(person, fixture)
     end
 
-    test "an anonymous caller is refused before any consent is asked", person do
+    test "an unauthenticated caller is refused before any consent is asked", person do
       fixture = fixture!(person)
 
       anonymous =
@@ -1888,8 +2207,7 @@ defmodule Sanctum.QuestionsTest do
           athanor_id: person.ctx.athanor_id,
           scope: :athanor,
           permissions: [],
-          authenticated: false,
-          anonymous: true
+          authenticated: false
         )
 
       for {action, args} <- operations(fixture) do
@@ -1929,7 +2247,7 @@ defmodule Sanctum.QuestionsTest do
         assert %{"answers" => listed} = json.(results["answers"]), surface
         assert fixture.id in Enum.map(listed, & &1["id"]), surface
 
-        assert %{"action" => "delete_rows", "effect" => "deny", "caller" => "person"} =
+        assert %{"line" => "ask delete_rows", "effect" => "deny", "caller" => "person"} =
                  json.(results["set"]),
                surface
 
@@ -1990,7 +2308,7 @@ defmodule Sanctum.QuestionsTest do
                  in_mine,
                  "local",
                  "tables",
-                 "delete_table",
+                 "ask delete_table",
                  shown("delete_table"),
                  %Prima.Question.Standing{effect: :allow, caller: :person, until: nil}
                )
@@ -2012,7 +2330,7 @@ defmodule Sanctum.QuestionsTest do
                  elsewhere,
                  "local",
                  "tables",
-                 "delete_table",
+                 "ask delete_table",
                  shown("delete_table"),
                  %Prima.Question.Standing{effect: :allow, caller: :person, until: nil}
                )
@@ -2033,7 +2351,7 @@ defmodule Sanctum.QuestionsTest do
     @widest_set %{
       "publisher" => "local",
       "name" => "tables",
-      "action_name" => "delete_table",
+      "line" => "ask delete_table",
       "declaration_digest" =>
         Prima.Manifest.Asks.digest(%{name: "delete_table", title: "delete a table"}),
       "standing" => %{"effect" => "allow", "until" => nil, "caller" => "any"}
