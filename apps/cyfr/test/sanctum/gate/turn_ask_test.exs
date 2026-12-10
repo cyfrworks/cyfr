@@ -142,16 +142,19 @@ defmodule Sanctum.Gate.TurnAskTest do
       request_digest: String.duplicate("a", 64)
     }
 
-    # Asked of a person watching, so the question waits on its card.
+    # Asked of the turn's person signed in and watching, so the question
+    # waits on its card.
+    {person, _user} = Sanctum.TestContext.person!(ctx)
+
     assert {:pending, ref} =
-             Sanctum.Questions.ask_step(%{ctx | origin: :interactive}, step, request)
+             Sanctum.Questions.ask_step(%{person | origin: :interactive}, step, request)
 
     assert {:error, %Refusal{reason: {:tool_unanswered, @key}}} =
              chain(ctx, authority, lineage)
 
     # Answered this time only: the question allowed, no standing answer.
     assert {:ok, %{state: "allowed"}} =
-             Arca.Questions.answer(Sanctum.Context.actor(ctx), ref, "allowed", nil,
+             Arca.Questions.answer(Sanctum.Context.actor(person), ref, "allowed", nil,
                verify: fn -> :ok end
              )
 

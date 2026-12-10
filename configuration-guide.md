@@ -222,7 +222,6 @@ assigns one.
 | `CYFR_PROOF_CACHE` | the test harness: where the install proof keeps its base image |
 | `CYFR_RESTORE_INCOMPLETE` | the Codex CLI and the image's entrypoint: the restore's bar, which `cyfr restore` sets in the `.env` of CYFR's folder (the cyfr service's `env_file`) until the restore is declared and sets empty for its own offline evals; the entrypoint refuses to start anything while it is non-empty |
 | `CYFR_TEST_…` (every name it begins) | the test harness: its partition, run root and object-store fixtures |
-| `CYFR_GOLDEN_RECORD` | the test harness: rewrites the consent bootstrap's golden file |
 
 ## Recovery without the console
 
