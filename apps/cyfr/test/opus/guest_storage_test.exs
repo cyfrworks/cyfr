@@ -15,7 +15,7 @@ defmodule Opus.GuestStorageTest do
   guest scopes of the athanor's tree (`data/` and `entries/`) and never
   the host's, the unit grammar and publisher of an entry write, path
   safety, the node's size limits and the room one host answer carries
-  back, the public quota and the per-scope file ceiling. A write runs only
+  back, and the per-scope file ceiling. A write runs only
   through the attempt's hold, and a refused hold writes nothing. Every
   refusal is a typed error for the guest, never a raise.
   """
@@ -35,7 +35,7 @@ defmodule Opus.GuestStorageTest do
     Cyfr.Test.Sandbox.setup!(tags)
     Arca.Cache.init()
 
-    # The public-quota counters are keyed by athanor and scope; each test
+    # The usage counters are keyed by athanor and scope; each test
     # gets a fresh storage root under the same athanor id. The counters a
     # case sets are cleared when it ends too: the suite's other cases write
     # under the same athanor, and a seeded ceiling would refuse their writes.
@@ -69,7 +69,6 @@ defmodule Opus.GuestStorageTest do
       ctx: ctx,
       edge: edge,
       limits: Keyword.get_lazy(opts, :limits, fn -> Prima.Limits.defaults() end),
-      quota: Keyword.get(opts, :quota),
       hold: Keyword.get(opts, :hold, &held(ctx, &1))
     }
 
@@ -734,141 +733,28 @@ defmodule Opus.GuestStorageTest do
     if fits?.(mid), do: largest(mid, hi, fits?), else: largest(lo, mid - 1, fits?)
   end
 
-  describe "the public quota" do
-    defp quota_write(ctx, path, bytes, quota, grants \\ ["data/"]) do
-      run(ctx, edge(grants), write(path, String.duplicate("z", bytes)), quota: quota)
-    end
+  test "every settled write drops the cached usage, and the next read loads it from the rows",
+       %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    assert {:ok, _} = run(ctx, edge(["data/"]), write("data/a.txt", "four"))
 
-    test "usage is recursive, so a nested write cannot evade the byte quota", %{ctx: ctx} do
-      quota = %{max_bytes: 100, max_files: 50}
-      assert {:ok, %{"written" => true}} = quota_write(ctx, "data/nested/deep/a.txt", 60, quota)
+    bytes_key = Arca.Cache.Keys.scope_usage_bytes(actor, "data")
+    files_key = Arca.Cache.Keys.scope_usage_files(actor, "data")
+    assert :miss = Arca.Cache.get(bytes_key)
+    assert :miss = Arca.Cache.get(files_key)
+    assert {:ok, %{files: 1, bytes: 4}} = Arca.Usage.scope_usage(actor, "data")
 
-      assert {"storage_quota_exceeded", message} =
-               refused(quota_write(ctx, "data/b.txt", 60, quota))
+    assert {:ok, _} = run(ctx, edge(["data/"]), write("data/b.txt", "sixsix"))
+    assert :miss = Arca.Cache.get(bytes_key)
+    assert {:ok, %{files: 2, bytes: 10}} = Arca.Usage.scope_usage(actor, "data")
+    assert {:ok, 10} = Arca.Cache.get(bytes_key)
+    assert {:ok, 2} = Arca.Cache.get(files_key)
 
-      assert message =~ "storage quota"
-    end
+    assert {:ok, %{"deleted" => true}} =
+             run(ctx, edge(["data/"]), %{"action" => "delete", "path" => "data/b.txt"})
 
-    test "the file quota counts nested files too", %{ctx: ctx} do
-      quota = %{max_bytes: 1_000_000, max_files: 2}
-
-      assert {:ok, _} = quota_write(ctx, "data/one/a.txt", 4, quota)
-      assert {:ok, _} = quota_write(ctx, "data/two/b.txt", 4, quota)
-
-      assert {"storage_quota_exceeded", message} =
-               refused(quota_write(ctx, "data/three/c.txt", 4, quota))
-
-      assert message =~ "file quota"
-    end
-
-    test "every settled write drops the cached usage, and the next read loads it from the rows",
-         %{ctx: ctx} do
-      quota = %{max_bytes: 1_000_000, max_files: 10}
-      actor = Sanctum.Context.actor(ctx)
-      assert {:ok, _} = quota_write(ctx, "data/a.txt", 4, quota)
-
-      bytes_key = Arca.Cache.Keys.scope_usage_bytes(actor, "data")
-      files_key = Arca.Cache.Keys.scope_usage_files(actor, "data")
-      assert :miss = Arca.Cache.get(bytes_key)
-      assert :miss = Arca.Cache.get(files_key)
-      assert {:ok, %{files: 1, bytes: 4}} = Arca.Usage.scope_usage(actor, "data")
-
-      assert {:ok, _} = quota_write(ctx, "data/b.txt", 6, quota)
-      assert :miss = Arca.Cache.get(bytes_key)
-      assert {:ok, %{files: 2, bytes: 10}} = Arca.Usage.scope_usage(actor, "data")
-      assert {:ok, 10} = Arca.Cache.get(bytes_key)
-      assert {:ok, 2} = Arca.Cache.get(files_key)
-
-      assert {:ok, %{"deleted" => true}} =
-               run(ctx, edge(["data/"]), %{"action" => "delete", "path" => "data/b.txt"})
-
-      assert :miss = Arca.Cache.get(bytes_key)
-      assert :miss = Arca.Cache.get(files_key)
-    end
-
-    test "admission charges the visible delta: an append its suffix, a replacement its bytes less the file it replaces",
-         %{ctx: ctx} do
-      quota = %{max_bytes: 100, max_files: 50}
-      actor = Sanctum.Context.actor(ctx)
-      assert {:ok, %{"written" => true}} = quota_write(ctx, "data/f.txt", 60, quota)
-
-      append = %{"action" => "append", "path" => "data/f.txt", "content" => Base.encode64("z")}
-      assert {:ok, %{"appended" => true}} = run(ctx, edge(["data/"]), append, quota: quota)
-      assert {:ok, %{files: 1, bytes: 61}} = Arca.Usage.scope_usage(actor, "data")
-
-      assert {:ok, %{"written" => true}} = quota_write(ctx, "data/f.txt", 50, quota)
-      assert {:ok, %{files: 1, bytes: 50}} = Arca.Usage.scope_usage(actor, "data")
-
-      # The retired generations are the home's to keep for retention, and
-      # the quota counts none of them.
-      assert {:ok, %{generations: 3, bytes: 171}} = Arca.ObjectRevisions.physical(actor)
-    end
-
-    test "a file at the file quota is replaced and extended; only a new file is refused",
-         %{ctx: ctx} do
-      quota = %{max_bytes: 1_000_000, max_files: 1}
-      assert {:ok, _} = quota_write(ctx, "data/only.txt", 4, quota)
-      assert {:ok, %{"written" => true}} = quota_write(ctx, "data/only.txt", 6, quota)
-
-      append = %{"action" => "append", "path" => "data/only.txt", "content" => Base.encode64("+")}
-      assert {:ok, %{"appended" => true}} = run(ctx, edge(["data/"]), append, quota: quota)
-
-      assert {"storage_quota_exceeded", message} =
-               refused(quota_write(ctx, "data/another.txt", 1, quota))
-
-      assert message =~ "file quota"
-    end
-
-    test "the incoming size is the decoded content, and entries/ counts too", %{ctx: ctx} do
-      assert {:ok, _} = quota_write(ctx, "data/exact.txt", 90, %{max_bytes: 100, max_files: 50})
-
-      grants = ["data/", "entries/"]
-      unit = "entries/local/r/pkg/0.1.0/"
-
-      # The entry the guest writes into exists first; what it holds is
-      # counted already, and the quota leaves room for one write of 60.
-      Arca.Test.UnitFixtures.lay_unit!(ctx, ["entries", "local", "r", "pkg", "0.1.0"], [
-        {"cyfr-manifest.json", "{}"}
-      ])
-
-      {:ok, %{bytes: held}} = Arca.usage(Sanctum.Context.actor(ctx), ["entries"])
-      quota = %{max_bytes: held + 100, max_files: 50}
-
-      assert {:ok, _} = quota_write(ctx, unit <> "a.txt", 60, quota, grants)
-
-      assert {"storage_quota_exceeded", _} =
-               refused(quota_write(ctx, unit <> "b.txt", 60, quota, grants))
-    end
-
-    # A walked scope, whose usage the store answers; `data/` is counted
-    # from its rows.
-    @tag :capture_log
-    test "an unreadable usage refuses the public write as storage_unavailable, and nothing is written",
-         %{ctx: ctx} do
-      unreadable_usage!(ctx, "entries")
-      unit = "entries/local/r/pkg/0.1.0/"
-
-      assert_unavailable(
-        quota_write(ctx, unit <> "a.txt", 10, %{max_bytes: 100, max_files: 50}, ["entries/"])
-      )
-
-      refute Arca.exists?(Sanctum.Context.actor(ctx), String.split(unit <> "a.txt", "/"))
-    end
-
-    test "a public profile's scope carries the configured quota; any other carries none", %{
-      ctx: ctx
-    } do
-      hold = &held(ctx, &1)
-      public = %{Authority.zero() | profile_kind: :public}
-
-      assert %{quota: quota} =
-               GuestStorage.scope(ctx, public, Prima.Limits.defaults(), hold)
-
-      assert quota == Application.fetch_env!(:cyfr, :public_storage_quota)
-
-      assert %{quota: nil, edge: nil} =
-               GuestStorage.scope(ctx, Authority.zero(), Prima.Limits.defaults(), hold)
-    end
+    assert :miss = Arca.Cache.get(bytes_key)
+    assert :miss = Arca.Cache.get(files_key)
   end
 
   test "a scope at the file ceiling refuses one more guest write", %{ctx: ctx} do
@@ -1144,9 +1030,9 @@ defmodule Opus.GuestStorageTest do
 
     @tag :capture_log
     test "a raise below the boundary is a generic storage_error", %{ctx: ctx} do
-      # A quota without its keys raises below the checks.
+      # Limits without their keys raise below the checks.
       assert {"storage_error", "Internal storage error."} =
-               refused(run(ctx, edge(["data/"]), write("data/a.txt", "x"), quota: %{}))
+               refused(run(ctx, edge(["data/"]), write("data/a.txt", "x"), limits: %{}))
     end
   end
 end

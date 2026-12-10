@@ -120,18 +120,67 @@ defmodule Opus.ArchiveFenceTest do
   end
 
   # A storage-authorized guest, attached through the signed host handler.
+  # Its reagent is shipped into the athanor, and each declared storage
+  # act's line stands allowed always for the run's caller, the person who
+  # started it over the API with their session, written at the store as a
+  # set answer writes it: a write before the archive runs unasked.
   defp attached(ctx, opts \\ []) do
-    edge = %Edge{storage: %{paths: ["data/"], actions: ["read", "write", "list", "exists"]}}
+    ctx = %{ctx | auth_method: :session, authenticated: true}
+    actions = ["read", "write", "list", "exists"]
+    edge = %Edge{storage: %{paths: ["data/"], actions: actions}}
+    name = "fence-#{System.unique_integer([:positive])}"
 
-    AttemptFixtures.attached!(
-      [ctx: ctx, authority: %{Authority.zero() | resources: edge}] ++ opts
-    )
+    {:ok, reagent} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
+        manifest: %{"name" => name, "version" => "1.0.0", "publisher" => "local"}
+      )
+
+    fixture =
+      AttemptFixtures.attached!(
+        [
+          ctx: ctx,
+          authority: %{Authority.zero() | resources: edge},
+          entry_ref: Prima.EntryRef.build("r", "local", name, "1.0.0"),
+          release_digest: reagent.release_digest
+        ] ++ opts
+      )
+
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    for action <- actions do
+      line = "storage #{action} data/"
+
+      {:ok, _standing} =
+        Arca.Questions.put_standing(
+          Sanctum.Context.actor(ctx),
+          %{
+            publisher: "local",
+            kind: "r",
+            name: name,
+            line: line,
+            declaration_digest: Sanctum.Questions.line_digest(line),
+            caller: Prima.Question.Caller.encode(caller),
+            effect: "allow",
+            until: nil
+          },
+          verify: fn -> :ok end
+        )
+    end
+
+    fixture
   end
 
   defp write(path, text),
     do: %{"action" => "write", "path" => path, "content" => Base.encode64(text)}
 
-  defp storage(fixture, args), do: AttemptFixtures.call(fixture, "storage", args)
+  # Each storage call is its own guarded call, with a number of its own.
+  defp storage(fixture, args),
+    do:
+      AttemptFixtures.call(
+        fixture,
+        "storage",
+        Map.put(args, "ask_no", System.unique_integer([:positive]))
+      )
 
   defp renew(fixture),
     do:
@@ -151,6 +200,18 @@ defmodule Opus.ArchiveFenceTest do
     do: Arca.exists?(Sanctum.Context.actor(fixture.ctx), segments)
 
   defp row(fixture), do: Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
+
+  # `value` in the attempt's masking set, as an attached request's value
+  # joins it (`Opus.Host.AttachedFetch`).
+  defp masking!(fixture, value) do
+    assert :ok =
+             Opus.Attempt.call(
+               Instances.a(),
+               fixture.execution_id,
+               AttemptFixtures.caller(fixture),
+               {:attached, value}
+             )
+  end
 
   defp attempt_row(fixture), do: Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt)
 
@@ -209,7 +270,9 @@ defmodule Opus.ArchiveFenceTest do
       calls = %{
         read: fn f -> storage(f, %{"action" => "read", "path" => "data/r.txt"}) end,
         attach: fn f -> AttemptFixtures.call(f, "attach", %{"assignment" => f.assignment}) end,
-        oauth_token: fn f -> AttemptFixtures.call(f, "oauth_token", %{"provider" => "github"}) end,
+        oauth_token: fn f ->
+          AttemptFixtures.call(f, "oauth_token", %{"ask_no" => 1, "provider" => "github"})
+        end,
         take_rate: fn f ->
           AttemptFixtures.call(f, "take_rate", %{"bucket" => "http:" <> f.entry_ref})
         end,
@@ -265,11 +328,8 @@ defmodule Opus.ArchiveFenceTest do
         )
         |> Sanctum.TestContext.via(:prism)
 
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: person,
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fence-secret-value"}}
-        )
+      fixture = AttemptFixtures.attached!(ctx: person)
+      masking!(fixture, "sk-fence-secret-value")
 
       :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
 

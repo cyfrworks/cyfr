@@ -87,7 +87,7 @@ defmodule Prima.HostAPI do
   ## A guarded call's number
 
   The guarded calls, `c:egress_pin/3`, `c:attached_fetch/3`, `c:storage/3`,
-  `c:oauth_token/2` and `secret_get`, each take one number, `ask_no`, from
+  `c:oauth_token/3` and `c:secret_get/3`, each take one number, `ask_no`, from
   the run's ask counter, the one a guest's ask takes its number from,
   before the call's first decision, and carry it as a member of their args
   on every decision of that call, a repeat included (`valid_ask_no?/1`).
@@ -232,8 +232,6 @@ defmodule Prima.HostAPI do
 
   # 2^53 − 1: the largest integer every JSON reader holds exactly.
   @max_ask_no 9_007_199_254_740_991
-
-  @field_denials ["secret_denied", "disclosure_refused"]
 
   @doc "The callbacks, as `retry/1` and `request_timeout_ms/1` name them."
   @spec callbacks() :: [atom()]
@@ -435,19 +433,9 @@ defmodule Prima.HostAPI do
   def valid_child_key?(_key), do: false
 
   @doc """
-  The `c:record_denial/2` types whose message is a vault field name:
-  `secret_denied`, a field outside the consented projection, and
-  `disclosure_refused`, a field of an entry CYFR attaches and never
-  discloses.
-  """
-  @spec field_denials() :: [String.t()]
-  def field_denials, do: @field_denials
-
-  @doc """
-  Whether `name` is a field name a `c:record_denial/2` of a type
-  `field_denials/0` names may carry: 1 to 256 bytes of UTF-8 without a
-  control character. The name is the guest's, so a runner reports no
-  other, and CYFR records no other.
+  Whether `name` is a field name a `secret_get` may ask for: 1 to 256
+  bytes of UTF-8 without a control character. The name is the guest's,
+  so a runner sends no other, and CYFR records no other.
   """
   @spec valid_field_name?(term()) :: boolean()
   def valid_field_name?(name) when is_binary(name) do
@@ -612,22 +600,21 @@ defmodule Prima.HostAPI do
   @type storage_op :: :read | :write | :append | :list | :delete | :exists
 
   @doc """
-  Claim an assignment for the caller's runner, answering the secrets its
-  consented vault edge projects (an empty map when the edge grants none).
+  Claim an assignment for the caller's runner, answering an empty map: no
+  credential is handed over at attach (`secret_get` discloses a field,
+  `c:oauth_token/3` a token, each once its line is answered).
 
   CYFR verifies the token (`Prima.Assignment.verify/3`), checks that it names
   the caller's attempt and generation and is addressed to the caller's
   worker service and boot, and claims the attempt row: running, at the assignment's
   fence and unclaimed. An attach from the runner that
   already holds the claim answers as the first did; one from any other
-  runner is `:replayed`. A vault edge that cannot produce its material is
-  `{:setup_required, payload}`. On success CYFR keeps the verified
-  assignment, its authority and the attempt's masking set until the
-  attempt's terminal write.
+  runner is `:replayed`. On success CYFR keeps the verified assignment,
+  its authority and the attempt's masking set until the attempt's
+  terminal write.
   """
   @callback attach(caller(), Assignment.token()) ::
-              {:ok, secrets()}
-              | {:error, refusal() | Assignment.refusal() | :replayed | {:setup_required, map()}}
+              {:ok, secrets()} | {:error, refusal() | Assignment.refusal() | :replayed}
 
   @doc """
   Renew the leases of attempts the caller's runner holds (its own attempt
@@ -675,12 +662,13 @@ defmodule Prima.HostAPI do
   @callback push_deltas(caller(), [Delta.t()]) :: {:ok, [String.t()]} | {:error, refusal()}
 
   @doc """
-  Dispense an OAuth access token for `provider` from the caller's consented
-  vault edge, charged to its `oauth:` rate. CYFR adds the token to the
+  Dispense an OAuth access token for `provider` from the entry the
+  person's answer to the line of the declared need for `provider` chose,
+  charged to the reagent's `oauth:` rate. CYFR adds the token to the
   attempt's masking set. A guarded call: its args are `provider` and its
   `ask_no`, and it may be refused by its number (`t:line_refusal/0`).
   """
-  @callback oauth_token(caller(), provider :: String.t()) ::
+  @callback oauth_token(caller(), ask_no :: pos_integer(), provider :: String.t()) ::
               {:ok, String.t()} | {:error, refusal() | guest_error() | line_refusal()}
 
   @doc """
@@ -766,12 +754,9 @@ defmodule Prima.HostAPI do
   @doc """
   Record a denial the runner made for the caller's reagent, as `attrs`'
   `type` and `message`: a refusal of the runner's own egress checks, by
-  its refusal's kind and sentence, or a field denial (`field_denials/0`):
-  `secret_denied`, whose message is the vault field name the guest asked
-  for outside its consented projection, or `disclosure_refused`, whose
-  message is the field of an entry CYFR attaches and never discloses
-  (`valid_field_name?/1`), each audited for the caller's attempt. A field
-  denial naming anything else is `:lost`.
+  its refusal's kind and sentence, audited for the caller's attempt. A
+  field `secret_get` refuses is CYFR's own to record, never the
+  runner's.
   """
   @callback record_denial(caller(), attrs :: map()) :: :ok | {:error, refusal()}
 
@@ -857,6 +842,19 @@ defmodule Prima.HostAPI do
   """
   @callback question_wait(caller(), ask_no :: pos_integer(), max_wait_ms :: non_neg_integer()) ::
               {:ok, {:answer, question_answer()} | :pending} | {:error, refusal()}
+
+  @doc """
+  Disclose the field `field` (`valid_field_name?/1`) of a credential need
+  the caller's reagent's manifest declares, under the call's number
+  `ask_no`: the value of that field of the entry the person's answer
+  chose, added to the attempt's masking set before it is answered. A
+  guarded call, refused by its number (`t:line_refusal/0`); before any
+  question a field no declared need projects is the guest error
+  `secret_denied`, and a field of a need CYFR attaches and never
+  discloses `disclosure_refused`, each with the field as its message.
+  """
+  @callback secret_get(caller(), ask_no :: pos_integer(), field :: String.t()) ::
+              {:ok, String.t()} | {:error, refusal() | guest_error() | line_refusal()}
 
   @doc """
   Report that the runner `runner` of the reporting worker service exited,

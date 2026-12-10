@@ -257,17 +257,16 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :opus, :secret, :dispensed] => %{
       consumers: [:audit],
       note:
-        "a vault field of the consented projection handed to a runner at the attach that " <>
-          "claimed its attempt, by name, once per field and attempt; or a field CYFR " <>
-          "attached to a request bound for its destination, by name, connection and " <>
-          "scheme://host:port, once per attached request"
+        "a vault field CYFR disclosed to a run through secret_get, after its line, by name, " <>
+          "once per get; or a field CYFR attached to a request bound for its destination, " <>
+          "by name, connection and scheme://host:port, once per attached request"
     },
     [:cyfr, :opus, :secret, :denied] => %{
       consumers: [:audit],
       note:
-        "a runner reported its guest refused a vault field outside its projection, or an " <>
-          "attach-only field it may not read (reason disclosure_refused), by the name the " <>
-          "guest asked for, attributed to the attempt whose call key signed the report"
+        "a guest's secret_get refused before any question: a field no declared need holds " <>
+          "(reason secret_denied) or a field of a need CYFR attaches (reason " <>
+          "disclosure_refused), by the name the guest asked for, attributed to its attempt"
     },
 
     # ——— key rotation ———

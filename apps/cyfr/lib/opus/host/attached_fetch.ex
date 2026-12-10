@@ -18,36 +18,43 @@ defmodule Opus.Host.AttachedFetch do
   What decides is the run's admitted authority and what CYFR holds for the
   attempt, never the request or the runner's copy, in this order:
 
-    1. the connection is granted: the running node's manifest, read
-       through `Opus.Admission.inspect_entry/2` at the attempt's
-       pinned reference and held to the node's trusted digest (at a root
-       the digest its activation graph pins, at a child its reagent's
-       release digest), declares the connection as an `api_key`, `oauth`
-       or `bundle` need with an attach rule; that rule is the one the
-       edge's default vault resource attaches by; and no other credential
-       need of the manifest has the same rule. Anything else, an edge with
-       no vault resource or a selection the loader left unresolved
-       included, is `connection_not_granted`;
+    1. the manifest declares the connection: the running node's edge
+       carries a credential need of that name with an attach rule
+       (`Prima.Authority.Blob.Edge.need/2`); anything else is
+       `connection_not_granted`, with no question;
     2. the guest names neither the rule's header (compared
        case-insensitively, `credential_header_refused`) nor, for a query
        rule, its query key (`invalid_request`);
-    3. the URL and method are inside the vault resource's destination
-       (`destination_mismatch`);
-    4. the grant's egress admits the method (case-insensitively), the
+    3. the grant's egress admits the method (case-insensitively), the
        URL's scheme and its host (`method_blocked`, `scheme_blocked`,
        `domain_blocked`), and the request is within the node's
        `max_request_size` (`request_too_large`);
-    5. the URL is pinned once, under the attempt's authority, through
+    4. the line `credential <need> <host>` for the call's number
+       (`Opus.Host.Question.credential/5`), bound to the digest of the
+       request's stable members, every member but `ask_no` and `call_id`,
+       and the entry it uses: the one the run names where it fits the
+       need, else the one a standing answer allows, else the one the
+       person's answer to the card names;
+    5. the chosen entry held to this use, nothing unsealed
+       (`Sanctum.Attach.check/4`: the person's own entry active and
+       fitting the need, or a share offered to the run's recipient, its
+       owner standing and its source fitting the need), and the URL and
+       method inside that entry's own destination
+       (`destination_mismatch`); an entry deleted, revoked or no longer
+       fitting since the answer asks the line again;
+    6. the URL is pinned once, under the attempt's authority, through
        `Opus.Host.Egress.pin/2` with the purpose `:attached`: the
        decision a guest's own fetch gets, metadata refused and a private
        address only under the grant's `private_ips`
        (`private_ip_blocked`, `dns_error`, `invalid_request`);
-    6. the `http:` rate of the node is taken once (`rate_limited`);
-    7. `Sanctum.Attach.resolve/5` decides the value (the binding's
-       lifetime, the entry, the share's audience, its owner's standing
-       and its caps, or the publisher's provided value).
+    7. the `http:` rate of the node is taken once (`rate_limited`);
+    8. `Sanctum.Attach.attach/5` decides the value, checking the entry
+       again;
+    9. the number is spent: the decision that admits the request.
 
-  Each refusal is a guest error naming the request's call id, answered
+  A refusal by the call's number (`asked`, `line_denied`, `spent`,
+  `call_mismatch`) names the request's `ask_no` and its call id. Every
+  other refusal is a guest error naming the request's call id, answered
   before anything is emitted, and recorded as a denial of the attempt's
   reagent (`Sanctum.Policy.Enforcement.record/1`), its reason led by
   `attached:` and naming the host, never the URL. A store that cannot
@@ -106,7 +113,7 @@ defmodule Opus.Host.AttachedFetch do
 
   The attempt refuses a nonce it has seen, and the pin makes its own
   attempt call, so the steps after the first call on the attempt present
-  nonces derived from the verified header's (`<nonce>/pin`, `/rate`,
+  nonces derived from the verified header's (`<nonce>/line`, `/pin`, `/rate`, `/spend`,
   `/attached`): a replayed header is refused at its first step, and no
   step repeats within one request.
   """
@@ -115,12 +122,11 @@ defmodule Opus.Host.AttachedFetch do
 
   alias Opus.{Attempt, Keys}
   alias Opus.Host.Egress
+  alias Opus.Host.Question
   alias Prima.{AttachedRequest, Authority, PinnedTarget, Refusal, SecretMasker, WorkerAuth}
-  alias Prima.Authority.Blob
   alias Prima.Authority.Blob.Edge
   alias Prima.Manifest.Needs
 
-  @credential_kinds Prima.CredentialKinds.all()
   @ambiguous "This connection's binding holds more than one value, and its attach rule takes one"
   @connect_timeout_ms 5_000
   @no_status "HTTP request failed: an answer with no valid status is not relayed"
@@ -134,7 +140,13 @@ defmodule Opus.Host.AttachedFetch do
 
   @typedoc "What `run/3` answers: `:ok` once the frames were written, or the refusal."
   @type answer ::
-          :ok | {:error, :lost | :unavailable | Prima.HostAPI.attached_refusal()}
+          :ok
+          | {:error,
+             :lost
+             | :ended
+             | :unavailable
+             | Prima.HostAPI.attached_refusal()
+             | Prima.HostAPI.line_refusal()}
 
   @doc """
   Make the attached request `request` for the attempt of `caller` (the
@@ -155,8 +167,8 @@ defmodule Opus.Host.AttachedFetch do
         {:recorded, type, message} ->
           {:error, {:guest_error, type, message}}
 
-        {:error, reason} when reason in [:lost, :unavailable] ->
-          {:error, reason}
+        {:error, _reason} = refused ->
+          refused
       end
     end
   end
@@ -167,54 +179,35 @@ defmodule Opus.Host.AttachedFetch do
 
   defp admit(caller, chain, request) do
     {:ok, uri} = Prima.Network.parse_url(request.url)
-    vault = default_vault(chain.authority)
 
-    with {:ok, granted} <- granted(caller, chain, request.connection, vault),
-         :ok <- no_collision(request, uri, granted.rule),
-         :ok <- within_destination(vault, uri, request.method),
+    with {:ok, need} <- declared(chain.authority, request.connection),
+         :ok <- no_collision(request, uri, need.attach),
          :ok <- egress(chain.authority, uri, request.method),
          :ok <- request_size(chain.limits, request),
+         {:ok, recipient} <- recipient(chain),
+         {:ok, credential} <- line(caller, request, uri, need),
+         {:ok, checked} <- check(chain, recipient, credential),
+         :ok <- within_destination(checked.destination, uri, request.method),
          {:ok, pin} <- pin(caller, request, uri),
          :ok <- rate(caller, chain),
-         {:ok, attached} <- resolve(chain, vault, request, uri),
-         :ok <- audit(caller, chain, vault, request.connection, uri),
+         {:ok, attached} <- resolve(chain, recipient, request, uri, credential),
+         :ok <- spend(caller, request),
+         :ok <- audit(caller, chain, request.connection, need, uri),
          :ok <- masked(caller, attached.value) do
       {:ok, %{pin: pin, uri: uri, attached: attached}}
     end
   end
 
-  # The binding a call through the node's edge uses when it names no
-  # account: for a root its `@ingress` edge's default, for a child the
-  # one binding its edge carries.
-  defp default_vault(%Authority{resources: %Edge{} = edge}) do
-    {:ok, vault} = Blob.vault_for(edge, nil)
-    vault
-  end
-
-  defp default_vault(_authority), do: nil
-
-  # 1. The attach rule identifies the need: the edge carries one need's
-  # bindings and records no need name, so the connection is granted only
-  # where the node's own manifest declares it with the rule the binding
-  # attaches by, and no other credential need shares that rule.
-  defp granted(caller, chain, connection, vault) do
-    with %{} = rule <- vault_rule(vault),
-         {:ok, needs} <- Opus.Host.node_needs(caller, chain),
-         [%{name: ^connection}] <- Enum.filter(needs, &attaches_by?(&1, rule)) do
-      {:ok, %{rule: rule}}
-    else
-      _not_granted -> refuse(:connection_not_granted, :denied)
+  # 1. The node's manifest declares the connection as a credential need
+  # with an attach rule; a need it does not declare asks nobody.
+  defp declared(%Authority{resources: %Edge{} = edge}, connection) do
+    case Edge.need(edge, connection) do
+      {:ok, %{attach: %{}} = need} -> {:ok, need}
+      _undeclared -> refuse(:connection_not_granted, :denied)
     end
   end
 
-  defp vault_rule(%{provided: %{attach: %{} = rule}}), do: rule
-  defp vault_rule(%{entry_id: _, attach: %{} = rule}), do: rule
-  defp vault_rule(_none_selected_or_disclose_only), do: nil
-
-  defp attaches_by?(%{kind: kind, attach: %{} = attach}, rule) when kind in @credential_kinds,
-    do: Needs.attach_to_map(attach) == Needs.attach_to_map(rule)
-
-  defp attaches_by?(_need, _rule), do: false
+  defp declared(_authority, _connection), do: refuse(:connection_not_granted, :denied)
 
   # 2. The rule's own header or query key is CYFR's to set.
   defp no_collision(request, _uri, %{in: "header", name: name}) do
@@ -246,20 +239,7 @@ defmodule Opus.Host.AttachedFetch do
     ArgumentError -> true
   end
 
-  # 3. The destination the binding was consented at.
-  defp within_destination(vault, uri, method) do
-    destination =
-      case vault do
-        %{provided: %{destination: destination}} -> destination
-        %{destination: destination} -> destination
-      end
-
-    if Prima.Destination.matches?(destination, uri, method),
-      do: :ok,
-      else: refuse(:destination_mismatch, :denied)
-  end
-
-  # 4. The grant's egress, as the worker service checks a guest's own
+  # 3. The grant's egress, as the worker service checks a guest's own
   # fetch, and its request size.
   defp egress(%Authority{resources: %Edge{} = edge}, uri, method) do
     egress = edge.egress || %{}
@@ -314,14 +294,20 @@ defmodule Opus.Host.AttachedFetch do
       else: :ok
   end
 
-  # 5. One pin, under the attempt's authority. Its refusals are recorded
+  # 6. One pin, under the attempt's authority. Its refusals are recorded
   # by the pin itself, as a guest fetch's are.
   defp pin(caller, request, uri) do
     host = host_of(uri)
 
     case Egress.pin(
            step(caller, "pin"),
-           %{url: request.url, purpose: :attached, from: nil, need: request.connection}
+           %{
+             url: request.url,
+             purpose: :attached,
+             from: nil,
+             need: request.connection,
+             ask_no: request.ask_no
+           }
          ) do
       {:ok, %PinnedTarget{} = pin} ->
         {:ok, pin}
@@ -349,7 +335,7 @@ defmodule Opus.Host.AttachedFetch do
     end
   end
 
-  # 6. The rate, charged once per attached request, here.
+  # 7. The rate, charged once per attached request, here.
   defp rate(caller, chain) do
     case Attempt.call(
            caller.instance,
@@ -371,24 +357,77 @@ defmodule Opus.Host.AttachedFetch do
     end
   end
 
-  # 7. The vault decides, from what the attempt knows of its own run.
-  defp resolve(chain, vault, request, uri) do
-    facts = %{
-      root_execution_id: chain.root_execution_id,
-      profile_id: chain.authority.profile_id,
-      consent_id: chain.authority.consent_id
-    }
+  # 4. The credential line for the call's number, and the entry it uses.
+  defp line(caller, request, uri, need) do
+    Question.credential(
+      step(caller, "line"),
+      request.ask_no,
+      call(request),
+      {:credential, {request.connection, host_of(uri)}},
+      need
+    )
+  end
 
-    case Sanctum.Attach.resolve(
+  # The request as its number binds it: every member but `ask_no` and
+  # `call_id`.
+  defp call(request) do
+    stable = request |> AttachedRequest.to_args() |> Map.drop(["ask_no", "call_id"])
+    {:attached_fetch, Opus.Host.call_digest(:attached_fetch, stable)}
+  end
+
+  # The person the run's questions ask, whose offer a share is read under.
+  defp recipient(chain) do
+    case Sanctum.Questions.recipient(chain.ctx) do
+      {:ok, recipient} -> {:ok, recipient}
+      :none -> refuse(:connection_not_granted, :denied)
+      {:error, :unavailable} -> {:error, :unavailable}
+    end
+  end
+
+  # 5. The chosen entry held to this use, nothing unsealed: an entry
+  # deleted, revoked or no longer fitting asks the line again.
+  defp check(chain, recipient, credential) do
+    case Sanctum.Attach.check(chain.ctx, recipient, credential.need, credential.choice) do
+      {:ok, checked} -> {:ok, checked}
+      {:error, reason} -> attach_refusal(reason)
+    end
+  end
+
+  # The request inside the chosen entry's own destination.
+  defp within_destination(destination, uri, method) do
+    if Prima.Destination.matches?(destination, uri, method),
+      do: :ok,
+      else: refuse(:destination_mismatch, :denied)
+  end
+
+  # 8. The vault decides the value, checking the entry again.
+  defp resolve(chain, recipient, request, uri, credential) do
+    case Sanctum.Attach.attach(
            chain.ctx,
-           vault,
-           request.connection,
-           %{uri: uri, method: request.method},
-           facts
+           recipient,
+           {credential.name, credential.need},
+           credential.choice,
+           %{uri: uri, method: request.method}
          ) do
       {:ok, attached} -> {:ok, attached}
       {:error, reason} -> attach_refusal(reason)
     end
+  end
+
+  # The field an attach rule's `{value}` takes: the need's one field, or
+  # nil for a token of an OAuth need's scopes.
+  defp attached_field(%{scopes: [_ | _]}), do: nil
+  defp attached_field(%{fields: [field]}), do: field
+  defp attached_field(_need), do: nil
+
+  # 9. The decision that admits the request spends its number.
+  defp spend(caller, request) do
+    Attempt.call(
+      caller.instance,
+      caller.execution_id,
+      step(caller, "spend"),
+      {:spend, request.ask_no, call(request)}
+    )
   end
 
   # What the vault refused, as the guest's error: a credential refusal by
@@ -402,9 +441,6 @@ defmodule Opus.Host.AttachedFetch do
   defp attach_refusal({:connection_cap, _reset_at}), do: refuse(:connection_cap, :denied)
   defp attach_refusal({:provider_mismatch, _hint}), do: refuse(:provider_mismatch, :denied)
 
-  defp attach_refusal(reason) when reason in [:binding_mismatch, :binding_went_stale],
-    do: refuse(:grant_expired, :denied)
-
   defp attach_refusal(:denied), do: refuse(:not_offered, :denied)
 
   defp attach_refusal(reason) when is_atom(reason) do
@@ -417,7 +453,7 @@ defmodule Opus.Host.AttachedFetch do
 
   # The audit names the field and the request's origin, never the value,
   # its path or its query.
-  defp audit(caller, chain, vault, connection, uri) do
+  defp audit(caller, chain, connection, need, uri) do
     :telemetry.execute(
       [:cyfr, :opus, :secret, :dispensed],
       %{system_time: System.system_time()},
@@ -428,23 +464,16 @@ defmodule Opus.Host.AttachedFetch do
         attempt: caller.attempt,
         fence: caller.fence,
         entry_ref: chain.entry_ref,
-        consent_id: chain.authority.consent_id,
         runner: caller.runner,
         service: caller.service,
         connection: connection,
-        field: field(vault, connection),
+        field: attached_field(need) || connection,
         destination: "#{String.downcase(uri.scheme)}://#{host_of(uri)}:#{uri.port}"
       }
     )
 
     :ok
   end
-
-  defp field(%{provided: %{values: values}}, _connection), do: values |> Map.keys() |> hd()
-  defp field(%{projection: %{scopes: [_ | _]}}, connection), do: connection
-
-  defp field(%{projection: %{fields: fields}}, _connection) when map_size(fields) == 1,
-    do: fields |> Map.keys() |> hd()
 
   # The value joins the attempt's masking set before the request is made,
   # so a failure message is masked against it as well.

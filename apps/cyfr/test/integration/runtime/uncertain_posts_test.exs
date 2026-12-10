@@ -157,6 +157,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
     ref = publish_probe!(ctx, %{"egress" => @loopback})
+    always!(ctx, ref, "http 127.0.0.1")
     id = Prima.UUID7.execution_id()
     hold_first_answer!(:push_deltas, id)
     hold!(:complete, id, once: true)
@@ -365,6 +366,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
     ref = publish_probe!(ctx, %{"storage" => %{"paths" => ["data/"], "actions" => ["write"]}})
+    always!(ctx, ref, "storage write data/")
     id = Prima.UUID7.execution_id()
     write = %{"write" => ["data/unknown.txt", Base.encode64("x")]}
     input = %{"function" => @in_turn, "args" => %{"ops" => [write]}}
@@ -529,6 +531,22 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
 
   # The probe, published as a reagent of the person's own that asks for
   # `caps`, under the person's consent.
+  # The person's standing always for the probe's `line`, for the runs
+  # they start: its fetch's pin runs unasked.
+  defp always!(ctx, ref, line) do
+    {:ok, %Prima.EntryRef{name: name}} = Prima.EntryRef.parse(ref)
+
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        name,
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: :person}
+      )
+  end
+
   defp publish_probe!(ctx, caps) do
     name = "uncertain-probe-#{System.unique_integer([:positive])}"
     manifest = %{"name" => name, "version" => "1.0.0", "caps" => caps}

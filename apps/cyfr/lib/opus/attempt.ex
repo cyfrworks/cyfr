@@ -21,10 +21,12 @@ defmodule Opus.Attempt do
     closes the run with;
   - the claim: the runner that attached (`attach/2`) and the nonces its
     calls have presented;
-  - the masking set: the vault fields unsealed at attach, every OAuth
-    access token it dispenses, and every value CYFR attached to a request
-    of its guest's (`{:attached, value}`), so a value attached once masks
+  - the masking set: every field value and OAuth access token it
+    dispenses, and every value CYFR attached to a request of its guest's
+    (`{:attached, value}`), so a value handed over or attached once masks
     every later event, output and failure message;
+  - the numbers of its guarded calls, each bound to its call and spent at
+    the decision that admits the call's effect (`call/4`);
   - the run's emitter (`Opus.Emit`): its stream, the root whose
     emit budget it draws on, the authority its events are attributed by,
     and the text it holds back;
@@ -166,18 +168,19 @@ defmodule Opus.Attempt do
   (`Prima.ExecutionGrant`), which its row stores. Every effect a call asks
   for is admitted only while that grant stands
   (`Sanctum.ExecutionStanding.verify/2`), checked in the same transaction
-  as the row's hold. Five effects write no row, and are checked in a
+  as the row's hold. The effects that write no row are checked in a
   read transaction that takes no write lock
-  (`Arca.Repo.read_transaction/1`): a storage read, list or exists, an
-  artifact fetch, `take_rate` — the checkpoint of every HTTP request
-  and stream the guest opens, whatever its rate — an ask's check
-  (`{:question, texts}`), whose question `Sanctum.Questions` records in a
-  transaction of its own, and the masking of a
-  value attached to one (`{:attached, value}`). Every other effect is
+  (`Arca.Repo.read_transaction/1`): a storage read, list or exists and a
+  storage operation's checks, an artifact fetch, `take_rate` — the
+  checkpoint of every HTTP request and stream the guest opens, whatever
+  its rate — a question's or a line's check (`{:question, nil}`,
+  `{:line, ...}`), whose question `Sanctum.Questions` records in a
+  transaction of its own, a number's spend, and the masking of a value
+  attached to a request (`{:attached, value}`). Every other effect is
   checked in a locking transaction (`Arca.Repo.locking_transaction/2`):
-  attach and the vault fields it projects, a keyed child's re-handed
-  fields (`admitted/3`), `complete`, `push_deltas`, `oauth_token`, storage
-  writes, appends and deletes, denials, children and catalog tools. A
+  attach, a keyed child's re-handed fields (`admitted/3`), `complete`,
+  `push_deltas`, `oauth_token`, a secret's disclosure, storage writes,
+  appends and deletes, denials, children and catalog tools. A
   call under a grant that no longer stands (its athanor was archived,
   whether or not anyone heard) is `lost` and stops the attempt without
   closing its run; one whose standing cannot be read is `unavailable` and
@@ -198,7 +201,6 @@ defmodule Opus.Attempt do
   require Logger
 
   alias Prima.Authority
-  alias Prima.Authority.Blob.Edge
   alias Prima.Delta
   alias Opus.{Charge, Close, Emit, Host, Lapse, StepSpans}
   alias Prima.Outcome
@@ -221,6 +223,9 @@ defmodule Opus.Attempt do
   @owner_check_ms 1_000
   # A root's asks a minute in this BEAM, shared by every run under it.
   @asks_per_window 60
+  # The failure a run ends with when a line no answer covers stops it
+  # unwatched.
+  @asked "asked"
   @ask_window_ms 60_000
 
   @redacted "[REDACTED]"
@@ -252,6 +257,9 @@ defmodule Opus.Attempt do
   defstruct @enforce_keys ++
               [
                 :need,
+                # The person's own entry the run names, or nil
+                # (`t:Prima.HostAPI.connection/0`).
+                :connection,
                 :root_execution_id,
                 :call_id,
                 :activation_digest,
@@ -275,8 +283,9 @@ defmodule Opus.Attempt do
                 ended_seen: false,
                 secrets: %{},
                 disclosed: false,
-                tokens: [],
+                dispensed: [],
                 attached: [],
+                numbers: %{},
                 nonces: %{}
               ]
 
@@ -292,16 +301,25 @@ defmodule Opus.Attempt do
           | {:oauth_token, String.t()}
           | {:take_rate, String.t()}
           | {:attached, String.t()}
-          | {:question, nil | %{summary: String.t(), operation: String.t()}}
+          | {:question, nil}
+          | {:line, pos_integer(), call(), Host.Question.line_request()}
+          | {:spend, pos_integer(), call()}
+          | {:secret, pos_integer(), call(), Host.Question.credential(), String.t()}
+          | {:guarded, pos_integer(), call(), Host.Storage.op()}
           | Host.Storage.op()
+
+  @typedoc """
+  A guarded call as its number binds it: its operation and the digest of
+  its request's stable members (`Opus.Host.call_digest/2`).
+  """
+  @type call :: {atom(), String.t()}
 
   @typedoc """
   What a run's guest's children, catalog tools and attached requests are
   decided under: the context its guest's calls run in, the run's
-  authority, whether a credential was disclosed to it (Sanctum's word at
-  attach that the entry its edge binds is disclosed, or a token dispensed
-  to it since; once true it stays true, and
-  `Prima.Authority.credential_holder?/2` reads it), its
+  authority, whether a credential was disclosed to it (a field or a token
+  dispensed to it; once true it stays true, and
+  `Prima.Authority.credential_holder?/1` reads it), its
   reagent's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
@@ -357,7 +375,9 @@ defmodule Opus.Attempt do
   run's close state) and `:worker` (the `t:Prima.WorkerAPI.endpoint/0` of
   the worker service the run is dispatched to). The attempt runs at fence
   1, the fence its row opens at (`Arca.ExecutionAttempts`). Optional:
-  `:need` (the need its edge was reached through), `:limits` (default the
+  `:need` (the need its edge was reached through), `:connection` (the
+  person's own entry the run names, which a credential line uses where it
+  fits, or nil), `:limits` (default the
   authority's node limits), `:stream_id` (the stream its guest's events go
   on, default the execution's), `:budget_id` (the root whose emit budget they draw on,
   default the execution's), `:root_execution_id` (default the execution's),
@@ -531,37 +551,20 @@ defmodule Opus.Attempt do
 
   @doc """
   Attach the caller's runner, whose claim on the attempt row is written
-  (`Arca.ExecutionAttempts.claim/4`), and answer what the run's vault edge
-  discloses: the fields of a disclosed entry's projection, or a publisher's
-  provided values. An attach-only entry and a share disclose nothing
-  (CYFR attaches their value to the requests the guest names a connection
-  on), and neither does an edge that grants none: each answers an empty
-  map. An edge whose binding scope is none of these closes the run
-  `setup_required`, never read as an entry of its own. The attach also
-  keeps Sanctum's word on whether the athanor's own entry the edge binds
-  is disclosed, an OAuth edge naming only scopes included
-  (`Sanctum.VaultReader.disclosed?/2`), which decides whether its guest
-  may run children and call tools (`Prima.Authority.credential_holder?/2`).
+  (`Arca.ExecutionAttempts.claim/4`), and answer an empty map: a run is
+  handed no credential at attach. A field of an entry reaches its guest
+  only through `secret_get` and a token through `oauth_token`, each once
+  its line is answered (`call/4`), and a value CYFR attaches to a request
+  never reaches it.
 
-  The first attach unseals the edge while its consent is still the
-  profile's head, holds a disclosed binding to its lifetime (a `once`
-  binding is consumed by this dispense), audits each field it hands over as
-  `[:cyfr, :opus, :secret, :dispensed]`, by its name and never its value,
-  under the identity this attempt was admitted with, and marks the guest's
-  start on the run's clock
-  (`Opus.StepSpans.guest_started/1`). A selection the loader
-  could not resolve, a consent that moved and an edge whose material cannot
-  be produced each close the run failed as `{:setup_required, payload}`,
-  which is answered. An attach by the runner already attached answers the
-  same fields and audits nothing again, so a runner retrying an attach
-  whose answer was lost leaves one entry per field; one by any other
-  runner is `:replayed`. A caller naming
-  another attempt, fence or worker service, or an attempt that is not open,
-  is `:lost`.
+  The first attach marks the guest's start on the run's clock
+  (`Opus.StepSpans.guest_started/1`). An attach by the runner already
+  attached answers the same; one by any other runner is `:replayed`. A
+  caller naming another attempt, fence or worker service, or an attempt
+  that is not open, is `:lost`.
   """
   @spec attach(Prima.Instance.t(), String.t(), caller()) ::
-          {:ok, %{optional(String.t()) => String.t()}}
-          | {:error, :lost | :replayed | {:setup_required, map()}}
+          {:ok, %{optional(String.t()) => String.t()}} | {:error, :lost | :replayed}
   def attach(%Prima.Instance{} = instance, execution_id, caller)
       when is_binary(execution_id) and is_map(caller) do
     call(instance, execution_id, {:attach, caller})
@@ -582,14 +585,32 @@ defmodule Opus.Attempt do
     (`Arca.ExecutionAttempts.live?/4`): a row with a cancel asked of it, or
     whose execution is no longer running, is `:lost` without stopping the
     attempt.
-  - `{:question, texts}` answers what a run's ask is decided under
+  - `{:question, nil}` answers what a run's ask is decided under
     (`t:question/0`), under the same live row `:chain` needs, checked in
-    a read transaction: `Sanctum.Questions` records the ask. With the
-    ask's `texts` (its `summary` and `operation`) it also masks them with
-    the attempt's masking set and takes one ask from the root's allowance
-    (`Prima.RateLimiter`, #{@asks_per_window} a minute under every run of
-    the root in this BEAM); with nil it takes nothing, so the host can
-    check the attempt is live around a wait.
+    a read transaction, so the host can check the attempt is live around
+    a wait.
+  - `{:line, ask_no, call, request}` binds the number `ask_no` at its
+    first sight to `call`, the guarded call's operation and digest, and
+    decides `request`'s line through `Opus.Host.Question.decide/3`, its
+    texts masked with the attempt's set: `{:ok, decision}`
+    (`t:Opus.Host.Question.decision/0`), or `{:error, :call_mismatch}`
+    for a number bound to another call and `{:error, :spent}` for a spent
+    one. A guest's ask (`call` naming `:question_ask`) takes one ask from
+    the root's allowance (`Prima.RateLimiter`, #{@asks_per_window} a
+    minute under every run of the root in this BEAM) at the number's
+    first sight, and with no room answers `{:ok, {:retry_after_ms, ms}}`
+    and binds nothing. A line no answer covers in an unwatched run
+    (`:left`) closes the run failed with the reason `asked` and answers
+    `{:error, :asked}`.
+  - `{:spend, ask_no, call}` spends the bound number, once: `:ok`, then
+    `{:error, :spent}`.
+  - `{:guarded, ask_no, call, op}` spends the bound number and runs `op`,
+    a storage operation, in the same step.
+  - `{:secret, ask_no, call, credential, field}` spends the bound number,
+    reads `field` from the entry the line chose (`Sanctum.VaultReader`),
+    adds its value to the masking set and marks the run as holding a
+    readable credential (`t:chain/0`'s `disclosed`), all before it
+    answers `{:ok, value}`.
   - `{:complete, outcome}` closes the run with the outcome's output:
     `{:ok, masked_output}`, or `{:error, {:failed, message}}` when the close
     recorded a failure instead.
@@ -602,10 +623,11 @@ defmodule Opus.Attempt do
     stream, masked with its set: `{:ok, replies}`, one reply per delta, the
     JSON a guest's `emit` returns. A delta naming another attempt is
     refused in its reply.
-  - `{:oauth_token, provider}` dispenses a token from the edge's vault
-    resource, charged to the node's `oauth:` rate and added to the masking
-    set before it is answered, and from then on the run holds a readable
-    credential (`t:chain/0`'s `disclosed`): `{:ok, token}`, or
+  - `{:oauth_token, ask_no, call, credential}` spends the bound number
+    and dispenses a token from the entry the line chose, charged to the
+    node's `oauth:` rate and added to the masking set before it is
+    answered, and from then on the run holds a readable credential
+    (`t:chain/0`'s `disclosed`): `{:ok, token}`, or
     `{:error, {:guest_error, "oauth_error", sentence}}` naming the shape of
     what went wrong, never the material involved.
   - `{:take_rate, bucket}` takes one request from the node's consented rate
@@ -614,6 +636,8 @@ defmodule Opus.Attempt do
   - `{:attached, value}` joins a value CYFR attaches to its guest's request
     (`Opus.Host.AttachedFetch`) to the masking set before the request
     is made, for the rest of the attempt: `:ok`.
+  - `{:storage_check, op, args}` runs a storage operation's checks alone
+    and answers the declared entry its path falls under.
   - `{:storage, op, args}`, `{:fetch_artifact, digest}` and
     `{:record_denial, denial}` run as `Opus.Host.Storage.run/2`
     answers them, in the attempt's context, under its edge and limits, for
@@ -847,6 +871,7 @@ defmodule Opus.Attempt do
       authority: authority,
       entry_ref: Keyword.fetch!(opts, :entry_ref),
       need: Keyword.get(opts, :need),
+      connection: Keyword.get(opts, :connection),
       limits: Keyword.get_lazy(opts, :limits, fn -> Authority.limits(authority) end),
       emit:
         Emit.new(Keyword.get(opts, :stream_id, execution_id),
@@ -1016,9 +1041,9 @@ defmodule Opus.Attempt do
   defp acts?(%__MODULE__{ctx: ctx, activation: activation}),
     do: Arca.ControlPlane.owner?(ctx.instance, activation)
 
-  # The vault fields are projected, and projected again to the runner
-  # already attached, only under a grant that stands: the claim the runner
-  # just wrote is read back with it.
+  # An attach is answered, and answered again to the runner already
+  # attached, only under a grant that stands: the claim the runner just
+  # wrote is read back with it.
   defp handle_owned({:attach, caller}, state) do
     cond do
       not names_attempt?(state, caller) ->
@@ -1173,7 +1198,7 @@ defmodule Opus.Attempt do
     %{
       state
       | secrets: @redacted,
-        tokens: @redacted,
+        dispensed: @redacted,
         attached: @redacted,
         nonces: @redacted,
         emit: %{state.emit | held: @redacted}
@@ -1436,127 +1461,26 @@ defmodule Opus.Attempt do
   # Attach
   # ---------------------------------------------------------------------------
 
-  # Credentials come only from the current edge's vault resource, projected
-  # by the vault reader, while the consent is still the profile's head.
-  # What is handed over is audited here, at the one attach that claims the
-  # attempt: a repeat by the same runner answers the same fields from the
-  # claim and audits nothing again.
+  # A run is handed no credential at attach: a field of an entry reaches
+  # its guest only through `secret_get`, once its line is answered
+  # (`{:secret, ...}`), and a token through `oauth_token`.
   defp unseal(state, caller) do
-    case fetch_secrets(state) do
-      {:ok, secrets, disclosed} ->
-        StepSpans.guest_started(state.close.step_spans)
-        audit_dispensed(state, caller.runner, secrets)
+    StepSpans.guest_started(state.close.step_spans)
 
-        {:reply, {:ok, secrets},
-         %{
-           state
-           | claimed_by: caller.runner,
-             secrets: secrets,
-             disclosed: disclosed,
-             run_deadline: run_deadline(state)
-         }}
-
-      {:setup_required, reason} ->
-        typed = {:setup_required, setup_payload(state, reason)}
-
-        close_run(state, fn _ -> {:error, typed} end, fn -> Close.fail(state.close, [], typed) end)
-
-      {:raised, message} ->
-        close_run(state, fn _ -> {:error, :lost} end, fn ->
-          Close.fail(state.close, [], message)
-        end)
-    end
+    {:reply, {:ok, %{}}, %{state | claimed_by: caller.runner, run_deadline: run_deadline(state)}}
   end
 
-  defp fetch_secrets(%__MODULE__{authority: authority, close: close} = state) do
-    case authority do
-      %Authority{resources: %Edge{vault: %{via: via}}} ->
-        {:setup_required, {:selection_unbound, via.label}}
-
-      %Authority{resources: %Edge{vault: %{} = vault}} ->
-        if Sanctum.Consent.Loader.pinned_intact?(close.ctx, authority),
-          do: disclosed(state, vault),
-          else: {:setup_required, :consent_moved}
-
-      _ ->
-        {:ok, %{}, false}
-    end
-  rescue
-    exception -> {:raised, Close.exception_message(exception, __STACKTRACE__)}
-  end
-
-  # What the edge discloses to the runner. A publisher's provided values
-  # are public and handed over whole. A share is never disclosed, and an
-  # attach-only entry's fields are refused by the vault reader before
-  # anything is unsealed: CYFR attaches each to the requests the guest
-  # names a connection on, and the run goes on with nothing handed
-  # over. A key or bundle edge of the athanor's own entry has its fields
-  # read here; an OAuth edge that names only scopes reads none, its token
-  # flowing through the dispense call under those scopes, and Sanctum
-  # answers from the entry's metadata whether it is disclosed. Either way
-  # the answer carries that word beside what is handed over: only the
-  # athanor's own disclosed entry is held readable by the run.
-  # An anonymous caller is refused at attach on either, as the vault
-  # reader refuses it on a field read. A scope this list does not name
-  # discloses nothing and closes the run: it is never read as the
-  # athanor's own entry.
-  defp disclosed(_state, %{provided: %{values: values}}), do: {:ok, values, false}
-  defp disclosed(_state, %{scope: "share"}), do: {:ok, %{}, false}
-  defp disclosed(state, %{scope: "athanor"} = vault), do: own_disclosed(state, vault)
-  defp disclosed(_state, _unknown_scope), do: {:setup_required, :connection_not_granted}
-
-  defp own_disclosed(%__MODULE__{close: close} = state, vault) do
-    cond do
-      reads_fields?(vault) ->
-        case Sanctum.VaultReader.fetch(close.ctx, vault, dispense_use(state)) do
-          {:ok, secrets} -> {:ok, secrets, true}
-          {:error, :disclosure_refused} -> {:ok, %{}, false}
-          {:error, reason} -> {:setup_required, reason}
-        end
-
-      close.ctx.anonymous ->
-        {:setup_required, :anonymous_denied}
-
-      true ->
-        {:ok, %{}, Sanctum.VaultReader.disclosed?(close.ctx, vault)}
-    end
-  end
-
-  # What a dispense is made for, from what this attempt was admitted
-  # with: its root, which a `once` binding is consumed by, and the
-  # profile and consent its authority is pinned to.
-  defp dispense_use(%__MODULE__{authority: authority} = state) do
-    %{
-      root_execution_id: state.root_execution_id,
-      profile_id: authority.profile_id,
-      consent_id: authority.consent_id
-    }
-  end
-
-  # An OAuth edge whose projection names its scopes and no fields is served
-  # only through the token dispense. Every other edge — a key or bundle
-  # edge, an OAuth edge that also names fields, and an edge that names
-  # nothing, which the vault reader refuses as corrupt — reads its fields.
-  defp reads_fields?(%{projection: %{scopes: [_ | _], fields: fields}}),
-    do: map_size(fields) > 0
-
-  defp reads_fields?(_vault), do: true
-
-  # One audit entry per field handed to the claiming runner, by its name and
-  # never its value, attributed from what this attempt was admitted with:
-  # its athanor and person, execution, attempt, fence, reagent and
-  # consent, with the runner that claimed it and the worker service it was
+  # One audit entry for a field handed to the claiming runner, by its name
+  # and never its value, attributed from what this attempt was admitted
+  # with: its athanor and person, execution, attempt, fence and reagent,
+  # with the runner that claimed it and the worker service it was
   # dispatched to.
-  defp audit_dispensed(state, runner, secrets) do
-    for field <- secrets |> Map.keys() |> Enum.sort() do
-      :telemetry.execute(
-        [:cyfr, :opus, :secret, :dispensed],
-        %{system_time: System.system_time()},
-        Map.put(audit_identity(state, runner), :field, field)
-      )
-    end
-
-    :ok
+  defp audit_disclosed(state, field) do
+    :telemetry.execute(
+      [:cyfr, :opus, :secret, :dispensed],
+      %{system_time: System.system_time()},
+      Map.put(audit_identity(state, state.claimed_by), :field, field)
+    )
   end
 
   defp audit_identity(state, runner) do
@@ -1567,18 +1491,8 @@ defmodule Opus.Attempt do
       attempt: state.attempt,
       fence: state.fence,
       entry_ref: state.entry_ref,
-      consent_id: state.authority.consent_id,
       runner: runner,
       service: state.service_id
-    }
-  end
-
-  defp setup_payload(state, reason) do
-    %{
-      profile_id: state.authority.profile_id,
-      node_ref: state.entry_ref,
-      need: state.need || "",
-      reason: Close.setup_reason(reason)
     }
   end
 
@@ -1619,7 +1533,9 @@ defmodule Opus.Attempt do
   # An ask writes no row of the attempt's: `Sanctum.Questions` records it
   # in a transaction of its own, so the check takes no write lock, as the
   # effects that write no row are checked.
-  defp held(state, caller, {:question, _texts}) do
+  defp held(state, caller, {:guarded, _ask_no, _call, op}), do: held(state, caller, op)
+
+  defp held(state, caller, op) when elem(op, 0) in [:question, :line, :spend] do
     case Arca.ExecutionAttempts.live?(
            Prima.Actor.in_athanor(state.ctx.instance, caller.athanor_id),
            caller.attempt,
@@ -1684,6 +1600,7 @@ defmodule Opus.Attempt do
   # artifact fetch, the egress checkpoint — are admitted by a check that
   # takes no write lock (`Arca.ExecutionAttempts.held?/5`).
   defp read_only?({:storage, action, _args}) when action in [:read, :list, :exists], do: true
+  defp read_only?({:storage_check, _action, _args}), do: true
   defp read_only?({:fetch_artifact, _digest}), do: true
   defp read_only?({:take_rate, _bucket}), do: true
   defp read_only?({:attached, _value}), do: true
@@ -1715,19 +1632,58 @@ defmodule Opus.Attempt do
     {:reply, {:ok, chain}, state}
   end
 
-  defp run({:question, texts}, state) do
-    question = %{
-      ctx: state.ctx,
-      execution_id: state.execution_id,
-      attempt: state.attempt,
-      root_execution_id: state.root_execution_id,
-      entry_ref: state.entry_ref,
-      release_digest: state.release_digest,
-      deadline: state.run_deadline && DateTime.from_unix!(state.run_deadline, :millisecond),
-      record: state.close.record
-    }
+  defp run({:question, nil}, state), do: {:reply, {:ok, question(state)}, state}
 
-    {:reply, {:ok, asked(question, texts, state)}, state}
+  # A guarded call's number is bound at first sight to the call's
+  # operation and digest, and its line decided; a declared ask is paced at
+  # its first sight alone, and binds nothing when paced, so its resend is
+  # admitted afresh.
+  defp run({:line, ask_no, call, request}, state) do
+    case number(state, ask_no, call) do
+      :bound ->
+        decide(state, ask_no, request)
+
+      :unbound ->
+        case pace(state, call) do
+          :ok -> decide(bound(state, ask_no, call), ask_no, request)
+          {:retry_after_ms, ms} -> {:reply, {:ok, {:retry_after_ms, ms}}, state}
+        end
+
+      {:error, refusal} ->
+        {:reply, {:error, refusal}, state}
+    end
+  end
+
+  # The decision that admits a pinned request's or an attached fetch's
+  # effect spends its number, once.
+  defp run({:spend, ask_no, call}, state) do
+    case number(state, ask_no, call) do
+      :bound -> {:reply, :ok, spent(state, ask_no, call)}
+      :unbound -> {:reply, {:error, :lost}, state}
+      {:error, refusal} -> {:reply, {:error, refusal}, state}
+    end
+  end
+
+  # A storage operation whose line was answered spends its number in the
+  # step that runs it.
+  defp run({:guarded, ask_no, call, op}, state) do
+    case number(state, ask_no, call) do
+      :bound -> run(op, spent(state, ask_no, call))
+      :unbound -> {:reply, {:error, :lost}, state}
+      {:error, refusal} -> {:reply, {:error, refusal}, state}
+    end
+  end
+
+  # A secret's disclosure, in one step: the number its line admitted is
+  # spent, the field read from the chosen entry, the value joins the
+  # masking set and the run holds a readable credential, all before the
+  # reply.
+  defp run({:secret, ask_no, call, credential, field}, state) do
+    case number(state, ask_no, call) do
+      :bound -> disclose(spent(state, ask_no, call), credential, field)
+      :unbound -> {:reply, {:error, :lost}, state}
+      {:error, refusal} -> {:reply, {:error, refusal}, state}
+    end
   end
 
   defp run({:complete, %Outcome{status: :completed} = outcome}, state) do
@@ -1772,16 +1728,23 @@ defmodule Opus.Attempt do
     {:reply, {:ok, replies}, %{state | emit: emit}}
   end
 
-  defp run({:oauth_token, provider}, state) do
-    provider = bound_provider(provider)
+  defp run({:oauth_token, ask_no, call, credential}, state) do
+    case number(state, ask_no, call) do
+      :bound ->
+        case check_dispense_rate(state) do
+          :ok ->
+            {reply, state} = dispense(state, ask_no, call, credential)
+            {:reply, reply, state}
 
-    case check_dispense_rate(state) do
-      :ok ->
-        {reply, state} = dispense(state, provider)
-        {:reply, reply, state}
+          {:error, message} ->
+            {:reply, oauth_refusal(message), state}
+        end
 
-      {:error, message} ->
-        {:reply, oauth_refusal(message), state}
+      :unbound ->
+        {:reply, {:error, :lost}, state}
+
+      {:error, refusal} ->
+        {:reply, {:error, refusal}, state}
     end
   end
 
@@ -1800,7 +1763,8 @@ defmodule Opus.Attempt do
   # A guest object's read under `data/` is answered through the hold,
   # which joins its settled generation's read threads into the run before
   # the bytes come back (`Arca.ExecutionAttempts.while_held/6`).
-  defp run(op, state) when elem(op, 0) in [:storage, :fetch_artifact, :record_denial] do
+  defp run(op, state)
+       when elem(op, 0) in [:storage, :storage_check, :fetch_artifact, :record_denial] do
     case Host.Storage.run(op, host_storage(state)) do
       {:error, :lost} ->
         {:stop, :normal,
@@ -1937,22 +1901,103 @@ defmodule Opus.Attempt do
 
   defp emit_failed, do: Prima.WitResponse.encode_error(:dispatch_error, "The emit call failed.")
 
-  defp masking_set(state), do: Map.values(state.secrets) ++ state.tokens ++ state.attached
+  defp masking_set(state), do: Map.values(state.secrets) ++ state.dispensed ++ state.attached
 
-  defp asked(question, nil, _state), do: question
-
-  defp asked(question, %{summary: summary, operation: operation}, state) do
-    secrets = masking_set(state)
-    masked_summary = SecretMasker.mask(summary, secrets)
-    masked_operation = SecretMasker.mask(operation, secrets)
-
-    Map.merge(question, %{
-      summary: masked_summary,
-      operation: masked_operation,
-      masked: masked_summary != summary or masked_operation != operation,
-      allowance: allowance(state)
-    })
+  # What a run's ask and a guarded call's line are decided under.
+  defp question(state) do
+    %{
+      ctx: state.ctx,
+      execution_id: state.execution_id,
+      attempt: state.attempt,
+      root_execution_id: state.root_execution_id,
+      entry_ref: state.entry_ref,
+      release_digest: state.release_digest,
+      deadline: state.run_deadline && DateTime.from_unix!(state.run_deadline, :millisecond),
+      record: state.close.record
+    }
   end
+
+  defp number(state, ask_no, {op, digest}) do
+    case Map.fetch(state.numbers, ask_no) do
+      :error -> :unbound
+      {:ok, {^op, ^digest, :bound}} -> :bound
+      {:ok, {^op, ^digest, :spent}} -> {:error, :spent}
+      {:ok, _another} -> {:error, :call_mismatch}
+    end
+  end
+
+  defp bound(state, ask_no, {op, digest}),
+    do: %{state | numbers: Map.put(state.numbers, ask_no, {op, digest, :bound})}
+
+  defp spent(state, ask_no, {op, digest}),
+    do: %{state | numbers: Map.put(state.numbers, ask_no, {op, digest, :spent})}
+
+  defp pace(state, {:question_ask, _digest}), do: allowance(state)
+  defp pace(_state, _call), do: :ok
+
+  # The line's texts are masked with the attempt's set before anything is
+  # recorded. A line no answer covers in an unwatched run is answered
+  # `asked`, and the run ends there, failed with that reason; its question
+  # stays `left`.
+  defp decide(state, ask_no, request) do
+    secrets = masking_set(state)
+    summary = SecretMasker.mask(request.summary, secrets)
+    operation = SecretMasker.mask(request.operation, secrets)
+
+    request = %{
+      request
+      | summary: summary,
+        operation: operation,
+        masked: summary != request.summary or operation != request.operation,
+        connection: named(request.line, state.connection)
+    }
+
+    case Host.Question.decide(question(state), ask_no, request) do
+      :left ->
+        close_run(state, fn _result -> {:error, :asked} end, fn ->
+          Close.fail(state.close, masking_set(state), @asked)
+        end)
+
+      decision ->
+        {:reply, {:ok, decision}, state}
+    end
+  end
+
+  # A credential line uses the entry the run names, where it fits.
+  defp named({kind, _subject}, connection) when kind in [:credential, :secret], do: connection
+  defp named(_line, _connection), do: nil
+
+  # The field the chosen entry holds, read through the vault reader's
+  # checks for this use; the value is masked from then on, and the run
+  # holds a readable credential. A share's material never crosses.
+  defp disclose(state, %{choice: {:entry, entry_id}, need: need}, field) do
+    case Sanctum.VaultReader.secret(state.ctx, entry_id, need) do
+      {:ok, %{^field => value}} when is_binary(value) ->
+        audit_disclosed(state, field)
+
+        {:reply, {:ok, value}, %{state | dispensed: [value | state.dispensed], disclosed: true}}
+
+      {:error, :unavailable} ->
+        {:reply, {:error, :unavailable}, state}
+
+      {:error, :disclosure_refused} ->
+        {:reply, {:error, {:guest_error, "disclosure_refused", field}}, state}
+
+      _refused ->
+        {:reply, {:error, {:guest_error, "secret_denied", field}}, state}
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "[Opus.Attempt] #{state.execution_id} secret read raised: " <>
+          Prima.LogFilter.format_exception(:error, exception, __STACKTRACE__)
+      )
+
+      {:reply, {:error, :unavailable}, state}
+  end
+
+  defp disclose(state, %{choice: {:share, _share_id}}, field),
+    do: {:reply, {:error, {:guest_error, "disclosure_refused", field}}, state}
 
   # A root's asks are paced in this BEAM, shared by every run under it:
   # a flood guard on its own work, as a root's emit budget is, not an
@@ -2069,15 +2114,15 @@ defmodule Opus.Attempt do
     end
   end
 
-  defp dispense(state, provider) do
+  defp dispense(state, ask_no, call, %{need: %{provider: provider}} = credential) do
     start_time = System.monotonic_time(:millisecond)
 
-    case resolve_token(state, provider) do
+    case resolve_token(state, credential) do
       {:ok, token} ->
         token_request(state, provider, start_time, %{status: :ok})
-        # A run handed a token holds a readable credential from then on,
-        # whatever its entry was at attach.
-        {{:ok, token}, %{state | tokens: [token | state.tokens], disclosed: true}}
+        # A run handed a token holds a readable credential from then on.
+        {{:ok, token},
+         %{spent(state, ask_no, call) | dispensed: [token | state.dispensed], disclosed: true}}
 
       {:error, reason} ->
         message = refusal_message(reason)
@@ -2091,16 +2136,12 @@ defmodule Opus.Attempt do
     end
   end
 
-  # The token comes from the current edge's vault resource through the
-  # vault reader; an edge without one dispenses nothing.
-  defp resolve_token(%__MODULE__{authority: %Authority{resources: resources}} = state, provider) do
-    case resources do
-      %Edge{vault: %{} = vault} ->
-        Sanctum.VaultReader.oauth_token(state.ctx, vault, provider, dispense_use(state))
+  # The token comes from the entry the line chose, through the vault
+  # reader's checks for this use; a share offers no token.
+  defp resolve_token(_state, %{choice: {:share, _share_id}}), do: {:error, :no_oauth_material}
 
-      _ ->
-        {:error, "no vault resource granted on this edge"}
-    end
+  defp resolve_token(state, %{choice: {:entry, entry_id}, need: need}) do
+    Sanctum.VaultReader.token(state.ctx, entry_id, need)
   rescue
     exception ->
       Logger.error(
@@ -2129,7 +2170,6 @@ defmodule Opus.Attempt do
   # carries the payload itself — so the guest is told the shape of the
   # failure and never its contents.
   defp refusal_message(reason) when is_binary(reason), do: reason
-  defp refusal_message(:anonymous_denied), do: "anonymous callers may not dispense tokens"
   defp refusal_message(:binding_mismatch), do: "the credential no longer matches its consent"
   defp refusal_message(:unseal_failed), do: "the credential could not be unsealed"
   defp refusal_message(:no_oauth_material), do: "this credential carries no OAuth material"

@@ -831,7 +831,8 @@ The interface, in `cyfr:host`:
 /// Ask a person before an action that cannot be undone, and wait for the
 /// answer. Only `allowed` lets the action go ahead. An ask has no
 /// `error`: an ask CYFR could not make or record, or whose answer was
-/// lost, is `none(unavailable)`.
+/// lost, is `none(unavailable)`. In a run nobody watches, an ask no
+/// permission covers ends the run, its question left for the person.
 interface ask {
     record request {
         /// A name the reagent's manifest declares under `asks`.
@@ -847,8 +848,6 @@ interface ask {
     }
 
     enum unanswered {
-        /// Nobody can be asked for this run, and no permission covers it.
-        unattended,
         /// The action is not declared, or the request is malformed.
         invalid,
         /// CYFR could not ask or record just now.
@@ -884,17 +883,17 @@ interface ask {
 
 **When to ask.** Before any side effect of that operation. One answer is for one operation: ask again for the next one. A batch of one action asks once, with the whole batch as its operation, since every card interrupts the person. A batch that mixes actions is split into operations that are each described and asked, or declined. When the reagent still cannot tell what an operation is, it declines it.
 
-**What to do with the answer.** Only `allowed` lets the action go ahead. On `denied`, do nothing and say so in your result. The same on `none`: `unattended` means no person could be asked, `invalid` that the request or its action is wrong (an action your manifest does not declare, a summary of two lines), and `unavailable` that CYFR could not ask or record just now, so the operation may be tried later. Your reagent is not told whether the person or a permission answered, or for how long, so its result never says "you approved".
+**What to do with the answer.** Only `allowed` lets the action go ahead. On `denied`, do nothing and say so in your result. The same on `none`: `invalid` means the request or its action is wrong (an action your manifest does not declare, a summary of two lines), and `unavailable` that CYFR could not ask or record just now, so the operation may be tried later. Your reagent is not told whether the person or a permission answered, or for how long, so its result never says "you approved".
 
 **The clock.** `ask` waits until it is answered, and the run's timeout keeps running while the person reads: there is no separate question clock, and the card shows when the run's time ends. A reagent that asks declares a timeout long enough for a person to answer (`caps.limits.timeout`), up to the thirty-minute ceiling; the person's own settings may change it. When the run's time ends, or the run is stopped, the question ends with it and the card goes.
 
 **Answers that stand.** The person may let an answer stand, for an hour or always, for any caller or only the one that started this run. Your reagent is not told whether one stands: it asks every time, and a permission that covers the ask answers it with no card.
 
-**A run nobody can be asked for** (started by a key, a schedule or a webhook) is told `none(unattended)` at once, unless a permission of the person it acts as covers the action, which then answers `allowed` or `denied`. A webhook's run acts as no person, so nothing can be allowed for it beforehand.
+**A run nobody watches** (started by a key, a schedule or a webhook) is answered by a permission of the person it asks when one covers the action. When none does, the run ends there, failed, and its card stays for that person, who may still allow it always or say no; the next run is answered by what they chose. A webhook's run asks the webhook's creator.
 
 **Asking fast.** A run's asks are paced: past sixty a minute under one root, an ask waits its turn. Your reagent only sees a slower answer, so one that asks in a tight loop only slows itself.
 
-**How to try it.** From your reagent's page, as a person: run it and the card appears. A run started with a key is unattended, and a key cannot set a permission.
+**How to try it.** From your reagent's page, as a person: run it and the card appears. A run started with a key is one nobody watches, and a key cannot set a permission.
 
 **Versions.** A new version that keeps an action's name and title keeps the person's answers. A reworded title makes every allow ask again, while a deny stays; a renamed action loses its answers. When the reagent's last installed version is removed, its answers go with it: installed again, it asks again.
 
@@ -1014,9 +1013,8 @@ async fn run_one(statement: &str) -> Outcome {
         Answer::Allowed => Outcome::Allowed,
         // Denied, by the person or by a permission of theirs: do nothing.
         Answer::Denied => Outcome::Denied,
-        // Nobody could be asked, the request or its action was wrong, or
-        // CYFR could not ask just now: do nothing, and say why.
-        Answer::None(Unanswered::Unattended) => Outcome::Unattended,
+        // The request or its action was wrong, or CYFR could not ask just
+        // now: do nothing, and say why.
         Answer::None(Unanswered::Invalid) => Outcome::Invalid,
         Answer::None(Unanswered::Unavailable) => Outcome::Unavailable,
     }

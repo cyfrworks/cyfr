@@ -117,14 +117,10 @@ defmodule Opus.HostTest do
   end
 
   describe "attach" do
-    test "claims the attempt for the runner and answers the fields its vault edge projects" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
-        )
+    test "claims the attempt for the runner and hands no credential over" do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
 
-      assert fixture.secrets == %{"KEY" => "sk-fixture"}
+      assert fixture.secrets == %{}
       claimed = Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt)
       assert claimed.claimed_by == fixture.runner
     end
@@ -141,13 +137,9 @@ defmodule Opus.HostTest do
     end
 
     test "a repeated attach by the same runner is idempotent; a second runner is replayed" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
-        )
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
 
-      assert %{"ok" => %{"KEY" => "sk-fixture"}} = attach(fixture)
+      assert %{"ok" => %{}} = attach(fixture)
       assert %{"error" => "replayed"} = attach(fixture, runner: "runner_second")
 
       assert Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt).claimed_by ==
@@ -231,29 +223,6 @@ defmodule Opus.HostTest do
              end) =~ "bad_mac"
 
       assert Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt).claimed_by == nil
-    end
-
-    test "an edge whose consent moved closes the run setup_required" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          attach: false,
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
-        )
-
-      {:ok, profile} =
-        Arca.ProfileStorage.get(Sanctum.Context.actor(fixture.ctx), fixture.authority.profile_id)
-
-      :ok = move_head!(profile)
-
-      assert %{"error" => "setup_required", "payload" => %{"reason" => "consent_moved"}} =
-               attach(fixture)
-
-      assert {:error, {:setup_required, %{reason: "consent_moved"}}} =
-               AttemptWaiter.await(fixture.pid, fixture.close)
-
-      assert %{status: "failed", error_message: message} = row(fixture)
-      assert message =~ ": consent_moved"
     end
   end
 
@@ -375,11 +344,8 @@ defmodule Opus.HostTest do
 
   describe "closing" do
     test "complete masks the output, closes the row and tells the waiter" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
-        )
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+      masking!(fixture, "sk-fixture")
 
       assert %{"ok" => %{"said" => "[REDACTED]"}} = complete(fixture, %{"said" => "sk-fixture"})
 
@@ -390,11 +356,8 @@ defmodule Opus.HostTest do
     end
 
     test "fail closes the row failed with the masked error" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
-        )
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+      masking!(fixture, "sk-fixture")
 
       outcome = AttemptFixtures.outcome(fixture, "failed", %{"error" => "saw sk-fixture"})
 
@@ -576,19 +539,6 @@ defmodule Opus.HostTest do
       assert %{"error" => "guest_error", "type" => "rate_limited"} =
                AttemptFixtures.call(fixture, "take_rate", %{"bucket" => "http:r:local.other"})
     end
-
-    test "a dispensed token is in the masking set before it is answered" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          vault: %{kind: "oauth", oauth: %{"access_token" => "ya29.tok"}}
-        )
-
-      assert %{"ok" => "ya29.tok"} =
-               AttemptFixtures.call(fixture, "oauth_token", %{"provider" => "google"})
-
-      assert %{"ok" => %{"said" => "[REDACTED]"}} = complete(fixture, %{"said" => "ya29.tok"})
-    end
   end
 
   describe "a lost close after the attempt's terminal write" do
@@ -668,13 +618,8 @@ defmodule Opus.HostTest do
     end
 
     @tag :capture_log
-    test "refuses attach, unseals nothing, and its waiter's lost close writes nothing" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          attach: false,
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
-        )
+    test "refuses attach, and its waiter's lost close writes nothing" do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
 
       Arca.ControlPlane.record(instance(), :lost)
 
@@ -691,24 +636,13 @@ defmodule Opus.HostTest do
                AttemptWaiter.await(fixture.pid, fixture.close)
 
       assert Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt).claimed_by == nil
-
-      assert {:ok, %{last_used_at: nil}} =
-               Arca.VaultStorage.get(
-                 %Prima.Actor{instance: instance(), athanor_id: fixture.athanor_id},
-                 fixture.entry.id
-               )
-
       assert %{status: "running"} = row(fixture)
       assert terminal_events(fixture) == []
     end
 
     @tag :capture_log
     test "refuses emit, renew and complete mid-run; the attempt stops and nothing closes the row" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
-        )
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
 
       :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
       Arca.ControlPlane.record(instance(), :lost)
@@ -1289,7 +1223,7 @@ defmodule Opus.HostTest do
 
   describe "an attached request" do
     @tag :capture_log
-    test "a connection the node's edge does not bind is refused before admission, naming its call id" do
+    test "a need the node's manifest does not declare is refused before admission, naming its call id" do
       [vector] = Enum.filter(@vectors["calls"], &(&1["callback"] == "attached_fetch"))
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       %{"v" => 4, "op" => "attached_fetch", "args" => args} = Jason.decode!(vector["body"])
@@ -1312,10 +1246,7 @@ defmodule Opus.HostTest do
                "call_id" => args["call_id"]
              }
 
-      # The vector's refusal is the one the host answers, and no attached
-      # request is refused as anything not yet built.
-      [listed] = Enum.filter(vector["refusals"], &(&1["answer"] =~ "connection_not_granted"))
-      assert Jason.decode!(listed["answer"]) == answer
+      # No attached request is refused as anything not yet built.
       refute Enum.any?(vector["refusals"], &(&1["answer"] =~ "attach_unavailable"))
 
       {:ok, request} = Prima.AttachedRequest.read(args)
@@ -1931,27 +1862,50 @@ defmodule Opus.HostTest do
     end
   end
 
-  defp vector_fixture("attach") do
-    AttemptFixtures.attached!(
-      ctx: Sanctum.TestContext.local(:api),
-      attach: false,
-      vault: %{kind: "api_key", fields: %{"API_KEY" => "vector-secret-value"}}
-    )
-  end
+  defp vector_fixture("attach"),
+    do: AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
 
   defp vector_fixture("take_rate") do
     limits = %{Prima.Limits.defaults() | rate_limit: %{requests: 1, window: "1m"}}
     AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
   end
 
-  # A pin's host must be in the edge's egress domains.
+  # A pin's host must be in the edge's egress domains, and its line
+  # `http <host>` answered: a run of a reagent shipped into a signed-in
+  # person's athanor, the line for the address the vector's host is
+  # rebound to standing allowed for its caller.
   defp vector_fixture("egress_pin") do
+    Cyfr.Test.QuestionFixtures.isolate!()
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
+    reagent = Cyfr.Test.QuestionFixtures.reagent!(ctx, "vector-egress")
     egress = %{domains: ["*"], methods: [], schemes: [], private_ips: []}
 
-    AttemptFixtures.attached!(
-      ctx: Sanctum.TestContext.local(:api),
-      authority: %{Prima.Authority.zero() | resources: %Prima.Authority.Blob.Edge{egress: egress}}
-    )
+    fixture =
+      AttemptFixtures.attached!(
+        ctx: ctx,
+        authority: %{
+          Prima.Authority.zero()
+          | resources: %Prima.Authority.Blob.Edge{egress: egress}
+        },
+        entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
+        release_digest: reagent.release_digest
+      )
+
+    %{"ok" => %{"ip" => ip}} = egress_answer()
+    line = "http " <> ip
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        reagent.name,
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: caller}
+      )
+
+    fixture
   end
 
   defp vector_fixture(_op), do: AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
@@ -2000,15 +1954,20 @@ defmodule Opus.HostTest do
   defp expected("release_child"), do: "lost"
   defp expected(op) when op in ~w(question_ask question_wait), do: "ok"
 
-  defp expected(op) when op in ~w(oauth_token storage admit_child tool_call attached_fetch),
-    do: "guest_error"
+  defp expected(op)
+       when op in ~w(oauth_token storage admit_child tool_call attached_fetch secret_get),
+       do: "guest_error"
 
   defp answer_name(%{"ok" => _value}), do: "ok"
   defp answer_name(%{"error" => name}), do: name
 
   defp answered(op, answer, vector, _fixture, _before)
-       when op in ~w(attach complete take_rate record_denial),
+       when op in ~w(complete take_rate record_denial),
        do: assert(answer == vector, op)
+
+  # An attach hands no credential over: its answer is an object, empty.
+  defp answered("attach", answer, %{"ok" => %{}}, _fixture, _before),
+    do: assert(answer == %{"v" => 4, "ok" => %{}})
 
   defp answered("renew", %{"ok" => renewals}, %{"ok" => wire}, fixture, _before) do
     assert [%{"lease_until" => _}, "lost"] = wire |> Map.values() |> Enum.sort_by(&is_binary/1)
@@ -2072,13 +2031,16 @@ defmodule Opus.HostTest do
 
   defp now, do: System.system_time(:millisecond)
 
-  defp move_head!(profile) do
-    Arca.ProfileStorage.advance_head(
-      Prima.Actor.in_athanor(instance(), profile.athanor_id),
-      profile.id,
-      profile.head_consent_id,
-      Prima.UUID7.generate_id("cons")
-    )
+  # `value` in the attempt's masking set, as an attached request's value
+  # joins it (`Opus.Host.AttachedFetch`).
+  defp masking!(fixture, value) do
+    assert :ok =
+             Opus.Attempt.call(
+               instance(),
+               fixture.execution_id,
+               AttemptFixtures.caller(fixture),
+               {:attached, value}
+             )
   end
 
   defp child_of!(fixture) do

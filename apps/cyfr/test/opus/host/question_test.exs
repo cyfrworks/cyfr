@@ -271,22 +271,21 @@ defmodule Opus.Host.QuestionTest do
                  verify: fn -> :ok end
                )
 
-      # The key is held, as an admission of it still deciding holds it: the
-      # retry passes its first look at the attempt and waits for the key.
-      lock = {{Opus.Host.Question, ctx.instance.id, fixture.attempt, 1}, self()}
-      true = :global.set_lock(lock, [node()])
+      # The attempt is held, as a call of it still deciding holds it: the
+      # retry's number waits at the attempt's serialized calls.
+      :sys.suspend(fixture.pid)
 
       retry =
         Task.async(fn ->
           Opus.Host.question_ask(AttemptFixtures.caller(fixture), 1, atoms(@ask))
         end)
 
-      parked!(retry.pid, :global, :any)
+      parked!(retry.pid, :gen, :do_call)
 
-      # The run ends while the retry waits; then the key is let go, and the
-      # row's decision is found.
+      # The run ends while the retry waits; then the attempt is let go, and
+      # finds its row ended before the number's decision.
       assert {:ok, _ended} = end!(ctx, fixture)
-      true = :global.del_lock(lock, [node()])
+      :sys.resume(fixture.pid)
       assert Task.await(retry, 15_000) == {:error, :ended}
     end
   end
@@ -344,7 +343,7 @@ defmodule Opus.Host.QuestionTest do
     }
 
     request = %{
-      action: "delete_table",
+      line: {:ask, "delete_table"},
       summary: "Drop the table users",
       operation: "DROP TABLE users",
       masked: false,
@@ -395,6 +394,29 @@ defmodule Opus.Host.QuestionTest do
              from(q in Arca.Schemas.Question, where: q.attempt_id == ^fixture.attempt)
            ) ==
              []
+  end
+
+  test "an unwatched run's ask no standing answer covers is answered asked by its number, and its run ends failed",
+       %{ctx: ctx} do
+    entry = ship!(ctx)
+
+    fixture =
+      AttemptFixtures.attached!(
+        ctx: %{ctx | origin: :programmatic},
+        entry_ref: @node <> ":1.0.0",
+        release_digest: entry.release_digest
+      )
+
+    assert AttemptFixtures.call(fixture, "question_ask", @ask) ==
+             %{"v" => 4, "error" => "asked", "ask_no" => 1}
+
+    assert {:error, "asked"} = Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
+    assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
+
+    assert [%{state: "left"}] =
+             Arca.Repo.all(
+               from(q in Arca.Schemas.Question, where: q.attempt_id == ^fixture.attempt)
+             )
   end
 
   defp end!(ctx, fixture) do
