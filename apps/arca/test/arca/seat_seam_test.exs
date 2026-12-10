@@ -22,8 +22,8 @@ defmodule Arca.SeatSeamTest do
 
   It reads every statement over `thread_members`, and every one over
   `threads` or `messages` without the athanor's condition: that column
-  compared, in a conjunct of a `where`, with anything but `nil` (an
-  equality no row of no athanor meets), one of the scoping helpers
+  equal to or among anything but `nil`, a conjunct of a `where` (a
+  condition no row of no athanor meets), one of the scoping helpers
   (`where_tenant`, `where_athanor`, `stamp_tenant!`), or, for an insert,
   the column given a value in its rows. A join's condition and an `or`
   scope nothing.
@@ -35,12 +35,14 @@ defmodule Arca.SeatSeamTest do
   `exists(subquery(...))` whose subquery holds one. Otherwise a row of
   `@roster` names it: its function, its class, the reason with its bound,
   and each statement it covers by the table the statement reads first and
-  the fields its conditions name. A statement covered by a row names
-  every field the row lists, so one that loses a field of its bound
-  matches no row; a function's statements and its row's pair one to one,
-  so a statement the function gains matches none either. The roster is
-  exact: a row whose function is gone, issues no statement this seam
-  reads, or carries no reason fails.
+  the fields its conditions name, a field named at run time
+  (`field(b, ^name)`) read as `dynamic`. A statement covered by a row
+  names every field the row lists, so one that loses a field of its bound
+  matches no row; each of a row's statements pairs with one of the
+  function's own, and every one of the function's that holds no seat with
+  one of the row's, so a statement the function gains matches none
+  either. The roster is exact: a row whose function is gone, issues no
+  statement this seam reads, names none or carries no reason fails.
 
   What it cannot see: a query that reaches a function as an argument from
   another module, or through two calls in its own; a function defined
@@ -300,16 +302,6 @@ defmodule Arca.SeatSeamTest do
            """
   end
 
-  test "the roster names its classes and reasons" do
-    for {fun, {class, reason, statements}} <- @roster do
-      assert Map.has_key?(@classes, class),
-             "#{fun}: class #{inspect(class)} is not one of @classes"
-
-      assert String.trim(reason) != "", "#{fun}: its row carries no reason"
-      assert statements != [], "#{fun}: its row names no statement"
-    end
-  end
-
   test "a row whose function is gone, reads nothing here or carries no reason fails",
        %{statements: statements} do
     gone =
@@ -543,6 +535,9 @@ defmodule Arca.SeatSeamTest do
 
       not is_binary(reason) or String.trim(reason) == "" ->
         ["#{fun}: its row carries no reason"]
+
+      entries == [] ->
+        ["#{fun}: its row names no statement"]
 
       found == [] ->
         ["#{fun}: its row names a function that is gone or issues no statement this seam reads"]
