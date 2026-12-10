@@ -224,10 +224,11 @@ defmodule Prima.LocusRoles do
       # counts runners: whether one more starts is the pool's memory's
       # answer (`Prima.LocusPool`). 96 fits below the machines' uids, which
       # begin at 30201 (the keeper's `vm.MachineUIDs`); keeps Locus's
-      # services, which hold about 5 MiB more for each runner at work past
-      # 8 and are outside the pool's admission, within their share
-      # (`LOCUS_SERVICE_BYTES`, 800 MiB) at the heaviest load measured,
-      # about 795 MiB; and is as many as the roots `Opus.Slots` lets run at
+      # services, which hold about 5 MiB more for each runner at work and
+      # are outside the pool's admission, within their share
+      # (`LOCUS_SERVICE_BYTES`, 800 MiB): with 96 at work at once, each
+      # streaming 1,000 deltas and a 600 KB answer, they held at most
+      # 540 MiB; and is as many as the roots `Opus.Slots` lets run at
       # once by default (128 less its children's 32), so a person meets the
       # control plane's wait before Locus refuses a start for want of a uid.
       uids: 30_101..30_196,

@@ -4,9 +4,8 @@
 """The Locus image ends its runners as the contract says, run as
 docker-compose.yml's locus-runtime service against a scripted control plane.
 
-The service runs as compose runs it, with no count of runners to set: it
-has as many at once as the pool's memory admits, each under one of the
-image's pooled uids.
+The service runs as compose runs it: it has as many runners at once as
+the pool's memory admits, each under one of the image's pooled uids.
 
 Each case is observed three ways, and each is asserted on its own: what
 the service detected and when (its status counts, its reports, the
@@ -24,9 +23,9 @@ scrubbed, the container's CPU flat).
 - A sibling subtree in another runner completes while the first is
   killed, and its runner survives; its clean completion is reported to
   no one.
-- Nine spinning runs started at once, one past the eight a runtime once
-  had by default, are each given a runner: every start is taken, nine
-  uids are at work together, and each run closes at its deadline.
+- Nine runs started at once are each given a runner: every start is
+  taken, and the nine hold nine uids together, each held at its attach,
+  before each is let complete.
 - A runner has the processors the keeper gives each
   (`LOCUS_RUNTIME_RUNNER_PROCESSORS`): at the default of one and with the
   service recreated at two, a run's two spinning children run in one
@@ -328,8 +327,7 @@ REFUSAL_BYTES = 4_900_000
 LOST_GRACE_S = 1.0
 # The runners the service may have at once, the image's whole range.
 RUNNERS = POOL_LAST - POOL_FIRST + 1
-# The runs the many-runners case starts at once: one past the runtime's
-# old default count of eight.
+# The runs the many-runners case starts at once.
 AT_ONCE = 9
 
 WASM = {}
@@ -342,7 +340,7 @@ def service_allowance():
     read ahead are each asked of, and beside it the page's one fetch read and its head. Its heap may grow to
     GO_HEAP_GROWTH times that before a collection, and once the answers are given back a count's worth of freed heap
     stays resident until Go's scavenger returns it; SERVICE_SLACK, measured, stands above that. The runners' own
-    frames, their calls and credit, and their relays' queues are small beside it, and the same at any count of runners.
+    frames, their calls and credit, and their relays' queues are small beside it, and the same at any number of runners.
 
     The red side rests on Go's default collector: with the count admitting everything about 36 MB is live, below the
     line, and the case fails because the heap may double it, so a memory limit or a lower GOGC set in the service
@@ -1173,29 +1171,6 @@ def test_sibling_survives(stack, plane):
     os_cleanup(stack, spin_runner, "cleanup")
 
 
-def test_runners_past_eight_at_once(stack, plane):
-    """Nine runs started at once, with nothing configured, are each given a
-    runner of their own: none is refused for capacity, and nine uids are at
-    work together before the first run's deadline."""
-    timeout_ms = 20_000
-    spinners = [plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, f"ath_many_{i}", timeout_ms) for i in range(AT_ONCE)]
-    answers = [stack.start(attempt) for attempt in spinners]
-    expect(answers == [(200, {"v": 4, "ok": True})] * AT_ONCE,
-           f"{AT_ONCE} runs started at once are each given a runner, none refused for capacity", answers)
-    attached = [attached_runner(stack, plane, attempt) for attempt in spinners]
-    attaches = [plane.wait_seen("attach", attempt["execution_id"], BOOT_S)[0] for attempt in spinners]
-    first_fail = plane.wait_seen("fail", spinners[0]["execution_id"], timeout_ms / 1000 + 5)[0]
-    expect(len({runner["uid"] for runner in attached}) == AT_ONCE and max(a["t"] for a in attaches) < first_fail["t"],
-           f"the {AT_ONCE} runs ran together under {AT_ONCE} uids", {"runners": attached, "first fail": first_fail})
-    for attempt, runner in zip(spinners, attached):
-        plane.wait_seen("fail", attempt["execution_id"], timeout_ms / 1000 + 5)
-        wait_gone(stack, runner, stack.watchdog_grace_ms / 1000 + stack.release_grace_ms / 1000 + 4,
-                  "each spinning runner's process to be gone")
-    wait_until(lambda: stack.runners()["busy"] == 0 and stack.runners()["tainted"] == 0, 10, "the pool to hold no busy or tainted runner")
-    for runner in attached:
-        os_cleanup(stack, runner, "cleanup")
-
-
 # The processors case: how long its two computing children's processor time
 # is read over, the most a runner of one processor may show for it (its
 # quota, and the kernel's accounting of a period at either end), and the
@@ -1299,6 +1274,29 @@ def test_runner_processors(stack, plane, processors):
     wait_until(lambda: stack.runners()["busy"] == 0 and stack.runners()["tainted"] == 0, 10,
                f"{label}: the pool to hold no busy or tainted runner")
     os_cleanup(stack, runner, f"{label}: cleanup")
+
+
+def test_runs_at_once(stack, plane):
+    """AT_ONCE runs started at once are each given a runner of their own: none is refused for capacity. Each is held at
+    its attach, so the AT_ONCE runners hold their uids together without using a processor, then each is let complete
+    with its own answer."""
+    runs = [plane.mint(stack.boot, REFS["echo"], WASM["echo"], memory.echo(f"run {i}"), f"ath_many_{i}", 30_000)
+            for i in range(AT_ONCE)]
+    releases = [memory.held(plane, "attach", run["execution_id"]) for run in runs]
+    try:
+        answers = [stack.start(run) for run in runs]
+        expect(answers == [(200, {"v": 4, "ok": True})] * AT_ONCE,
+               f"{AT_ONCE} runs started at once are each given a runner, none refused for capacity", answers)
+        attached = [attached_runner(stack, plane, run) for run in runs]
+        expect(len({runner["uid"] for runner in attached}) == AT_ONCE,
+               f"the {AT_ONCE} runs hold {AT_ONCE} uids together, each held at its attach", attached)
+    finally:
+        for release in releases:
+            release.set()
+    for i, run in enumerate(runs):
+        complete = plane.wait_seen("complete", run["execution_id"], BOOT_S)[0]
+        expect(complete["args"]["outcome"]["output"] == f"run {i}" and complete["answered"] == "ok",
+               f"run {i + 1} of {AT_ONCE} completed with its own answer once let", complete)
 
 
 def test_service_death(stack, plane):
@@ -1616,12 +1614,12 @@ def main(image):
         test_service_bound(stack, plane)
         test_spinning_guest_killed_at_bound(stack, plane)
         test_sibling_survives(stack, plane)
-        test_runners_past_eight_at_once(stack, plane)
         test_runner_processors(stack, plane, 1)
         test_tainted_never_reassigned(stack, plane)
         test_abandoned_stream(stack, plane)
         test_late_child_refused(stack, plane)
         test_control_plane_cut(stack, plane)
+        test_runs_at_once(stack, plane)
         test_service_death(stack, plane)
         measure_acquisition(stack, plane)
         # The processors case again, the service recreated with two for

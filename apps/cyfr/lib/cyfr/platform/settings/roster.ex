@@ -244,8 +244,8 @@ defmodule Cyfr.Platform.Settings.Roster do
 
   # The names a deployment's `.env` carries that no release reads: the
   # `${…}` names docker-compose.yml interpolates (cyfr's CPU limit, the
-  # Locus pool's numbers, each role's and each runner's processors and the
-  # runners' count, which cyfr-locus writes into its groups and its pool, Locus's AppArmor profile, and the two devices a
+  # Locus pool's numbers, each role's and each runner's processors, which
+  # cyfr-locus writes into its groups, Locus's AppArmor profile, and the two devices a
   # person's VM needs, where the machine has them), the tunnel key's
   # private half, and the machine's kind, which the `cyfr` command reads
   # to choose its image, each with the sentence `configuration-guide.md`
@@ -272,7 +272,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"LOCUS_RUNTIME_RUNNER_PROCESSORS",
      "Each runner's processors (default 1), so one run's children use as many at once: a whole number from 1 to the lesser of the machine's processors and those `LOCUS_RUNTIME_CPU_LIMIT` leaves the runtime's runners, rounded down and never less than 1 (3 at its default of 4). The runners have the bound less their service's one processor from a bound of 2 up, and half the bound below 2, so a runner may have one processor fewer than when the service took half of one: an `.env` giving runners 2 at a bound of 2.5, or 3 at 3.5, now stops Locus at its start. Every runner takes them from that one share, and its children share its one memory bound. Anything else stops Locus at its start with a sentence saying what it may be, so an `.env` carried to a smaller machine needs it lowered there."},
     {"LOCUS_SERVICE_BYTES",
-     "What Locus's three services hold beside their work, in bytes (default 838860800, 800 MiB): the services sit outside the work's shared memory bound, which leaves them this much of the budget. Each runner at work past 8 adds about 5 MiB to what they hold, which the work's admission does not count: they held up to 635 MiB with 64 at work in the heaviest load measured, heavy streaming, so about 795 MiB with the image's 96, and heavier work than that needs this raised."}
+     "What Locus's three services hold beside their work, in bytes (default 838860800, 800 MiB): the services sit outside the work's shared memory bound, which leaves them this much of the budget. Each runner at work adds about 5 MiB to what they hold, which the work's admission does not count, and what they hold past this share comes out of `LOCUS_CORE_RESERVE_BYTES`: with the image's 96 runners at work at once, each streaming 1,000 deltas and a 600 KB answer, they held at most 540 MiB, and heavier work than that needs this raised."}
   ]
 
   # Names under the prefix that other programs own. A trailing `*` is a

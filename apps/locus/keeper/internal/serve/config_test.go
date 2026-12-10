@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"fmt"
 	"os/user"
 	"reflect"
 	"strconv"
@@ -395,6 +396,23 @@ func TestParseArgsKeptHomes(t *testing.T) {
 		if _, err := ParseArgs(strings.Fields(args)); err == nil {
 			t.Errorf("--kept-homes %s accepted", kept)
 		}
+	}
+}
+
+// A pool whose uids meet the machines' is refused by its name and both
+// ranges; one that ends just below them is taken.
+func TestParseArgsRefusesAPoolMeetingTheMachinesUids(t *testing.T) {
+	for _, runner := range []string{"runner:30101-30201:relay", "runner:30456-30500:relay", "runner:30300-30310:relay"} {
+		args := strings.Replace(theRoles, "runner:30101-30108:relay", runner, 1) + " -- run"
+		spec, _ := pool.ParseSpec(runner)
+		want := fmt.Sprintf("pool runner's uids %d-%d overlap the machines' uids 30201-30456", spec.First, spec.Last)
+		if _, err := ParseArgs(strings.Fields(args)); err == nil || err.Error() != want {
+			t.Errorf("--pool %s: %v, want %q", runner, err, want)
+		}
+	}
+	args := strings.Replace(theRoles, "runner:30101-30108:relay", "runner:30101-30200:relay", 1) + " -- run"
+	if _, err := ParseArgs(strings.Fields(args)); err != nil {
+		t.Errorf("a pool ending below the machines' uids: %v", err)
 	}
 }
 

@@ -244,6 +244,10 @@ func ParseArgs(args []string) (Config, error) {
 				return Config{}, fmt.Errorf("pools %s and %s overlap", b.Name, a.Name)
 			}
 		}
+		// A spawn's uid is never a machine's: retiring one ends no other.
+		if a.Overlaps(vm.MachineUIDs) {
+			return Config{}, fmt.Errorf("pool %s's uids %d-%d overlap the machines' uids %d-%d", a.Name, a.First, a.Last, vm.MachineUIDs.First, vm.MachineUIDs.Last)
+		}
 	}
 	if err := checkRoles(cfg); err != nil {
 		return Config{}, err

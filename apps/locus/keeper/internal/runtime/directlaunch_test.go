@@ -182,14 +182,14 @@ func TestADirectRunnerWhoseStreamOutlivesItsGroupIsToldExitedWithinItsBound(t *t
 	}
 }
 
-// The launcher answers its pool's size as a keeper serves it, the image's
-// whole range of pooled uids: there is no count of runners to set.
-func TestTheDirectLaunchersPoolIsTheImagesWholeRange(t *testing.T) {
+// The launcher answers its pool's size as its own small number, not the
+// image's range: a suite on it keeps no more runners than that at once.
+func TestTheDirectLaunchersPoolIsItsOwnSmallNumber(t *testing.T) {
 	d := NewDirectLauncher(runnerPath)
 	t.Cleanup(d.Close)
 	reply, err := d.Ask(context.Background(), protocol.Request{Type: protocol.TypePool, ID: "p", Pool: RunnerPool})
-	size := locusroles.Runtime.LastUID - locusroles.Runtime.FirstUID + 1
-	if want := protocol.NewPoolReply("p", RunnerPool, size, size, 0); err != nil || reply != want {
-		t.Fatalf("the pool answered %+v, %v; want %+v", reply, err, want)
+	whole := locusroles.Runtime.LastUID - locusroles.Runtime.FirstUID + 1
+	if want := protocol.NewPoolReply("p", RunnerPool, DirectRunners, DirectRunners, 0); err != nil || reply != want || DirectRunners != 8 || DirectRunners >= whole {
+		t.Fatalf("the pool answered %+v, %v; want %+v, its own 8, fewer than the image's %d", reply, err, want, whole)
 	}
 }
