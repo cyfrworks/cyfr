@@ -1,6 +1,6 @@
 module github.com/cyfr/codex
 
-go 1.27.4
+go 1.27.5
 
 // The app's npm tree holds no Go, and npm ci replaces it while other checks
 // walk ./...: a walk that meets it mid-replace fails on a missing folder.
@@ -21,10 +21,10 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/tailscale/tailcat v0.8.0
 	github.com/theupdateframework/go-tuf/v2 v2.6.0
-	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.48.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	tailscale.com v1.106.4
@@ -155,7 +155,7 @@ require (
 	golang.org/x/exp/typeparams v0.0.0-20261204235906-32bfc6760be1 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard/windows v1.1.1 // indirect
