@@ -2801,6 +2801,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                  Arca.delete_tree(Sanctum.Context.actor(here), ["aqua"])
                end)
 
+      # Another attempt holds the athanor's claim, so a read of its agents
+      # seeds no Aqua again (`Aqua.Files.Seed`): the store answers as the
+      # delete left it.
+      {:ok, _held} =
+        Arca.ProvisioningClaims.claim(
+          Sanctum.Context.actor(here),
+          "boot_elsewhere/seed_held",
+          "first_need",
+          60_000,
+          :none
+        )
+
       # The athanor's list reads, and holds the guides alone: no soul, no crew.
       assert {:ok, %{guides: guides}} =
                Aqua.Ops.call_tool("aqua", here, %{"action" => "list", "detail" => true})
