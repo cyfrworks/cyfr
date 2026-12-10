@@ -2013,17 +2013,19 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert {:ok, _} = Arca.McpServerStorage.get(ctx(athanor), "claude")
 
-    assert %{"details" => %{"folder" => folder, "grants_asking_again" => "none"}} =
+    assert %{"details" => %{"folder" => folder} = details} =
              asked(user, athanor, "mcp_servers.delete")
 
     assert folder == row.id
+    refute Map.has_key?(details, "grants_asking_again")
 
-    assert has_element?(
-             view,
-             ~s([data-test="confirmation-consequence"]),
-             "Removing it ends its sessions and removes its folder with everything kept there. " <>
-               "No grant uses it."
-           )
+    assert view
+           |> element(~s([data-test="confirmation-consequence"]))
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text()
+           |> String.trim() ==
+             "Removing it ends its sessions and removes its folder with everything kept there."
 
     confirm!(view, user, athanor, "mcp_servers.delete")
 
@@ -2238,8 +2240,8 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   # Every change to a program's definition is confirmed, a narrower one
-  # too, and its confirmation says which grants will ask again.
-  test "an Edit that only narrows is confirmed, saying which grants ask again, and a stale " <>
+  # too; no grant asks again, so its confirmation says nothing beyond it.
+  test "an Edit that only narrows is confirmed, with no consequence said, and a stale " <>
          "epoch is refused in the form",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
@@ -2264,10 +2266,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> form("form#add-program", %{"disk_mib" => "1024"}) |> render_submit()
     answered(view)
 
-    assert %{"details" => %{"home_max_bytes" => "1073741824", "grants_asking_again" => "none"}} =
+    assert %{"details" => %{"home_max_bytes" => "1073741824"} = details} =
              asked(user, athanor, "mcp_servers.update")
 
-    assert has_element?(view, ~s([data-test="confirmation-consequence"]), "No grant uses it.")
+    refute Map.has_key?(details, "grants_asking_again")
+    refute has_element?(view, ~s([data-test="confirmation-consequence"]))
     assert {:ok, ^row} = Arca.McpServerStorage.get(ctx(athanor), "gh")
 
     confirm!(view, user, athanor, "mcp_servers.update")
@@ -2527,61 +2530,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     row
   end
 
-  # A tool server elsewhere is deleted on the page's ask, which names the
-  # grant of its tools that will ask again; the delete blocks it.
-  test "Delete on a tool server names the grants of its tools, which ask again once it is gone",
+  # A tool server elsewhere is deleted on the page's ask.
+  test "Delete on a tool server asks first, then deletes it",
        %{conn: conn, athanor: athanor, user: user} do
     tool_server!(user, athanor)
-    source = "r:local.relay-user"
-
-    granted =
-      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
-        athanor_id: athanor.id,
-        scope: :athanor
-      )
-
-    :ok =
-      Sanctum.Test.ConsentFixtures.seed_head!(
-        granted,
-        %{
-          id: "prof_relay_user",
-          kind: :owner,
-          source_ref: source,
-          label: "default",
-          status: :active
-        },
-        %{
-          id: "cons_relay_user",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          resolved_policy:
-            Jason.encode!(%{
-              "canonical" => "jcs-1",
-              "nodes" => %{
-                source => %{
-                  "limits" => Prima.Test.AuthorityFixtures.limits_map(),
-                  "edges" => %{
-                    "@ingress" => %{
-                      "tool_servers" => [
-                        %{
-                          "server_digest" => "sha256:relay",
-                          "server_name" => "relay",
-                          "tool_patterns" => ["search"],
-                          "record" => %{"address" => "https://127.0.0.1:9/mcp", "headers" => []}
-                        }
-                      ]
-                    }
-                  }
-                }
-              }
-            }),
-          activation: %{source => "sha256:act"}
-        }
-      )
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "relay")
@@ -2590,7 +2542,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert ask_card(view) == %{
              title: "Delete the tool server relay?",
-             sentence: "The one grant that uses it will ask again: #{source}.",
+             sentence: "It is removed from this athanor.",
              label: "Delete tool server"
            }
 
@@ -2600,9 +2552,6 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "relay")
     assert open_confirmations(user, athanor) == []
-
-    assert {:ok, %{status: "needs_consent"}} =
-             Arca.ProfileStorage.get(ctx(athanor), "prof_relay_user")
   end
 
   defp edit_relay(view) do

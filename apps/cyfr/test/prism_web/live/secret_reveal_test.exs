@@ -118,9 +118,6 @@ defmodule PrismWeb.SecretRevealTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    # A webhook fires under a bound profile's consent, so it needs one.
-    profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.reveal-echo")
-
     # Created under the confirmation its person proved
     # (`Sanctum.TestContext.create_webhook/2`).
     {:ok, %{secret: first}} =
@@ -128,8 +125,7 @@ defmodule PrismWeb.SecretRevealTest do
         name: name,
         replay_protection: "none",
         target_ref: "r:local.reveal-echo",
-        function: "api#run",
-        profile_id: profile_id
+        function: "api#run"
       })
 
     {view, _html} = mount_athanor(conn, "/webhooks")

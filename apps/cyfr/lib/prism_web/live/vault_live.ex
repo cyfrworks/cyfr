@@ -26,12 +26,7 @@ defmodule PrismWeb.VaultLive do
   types, and where its material may go. What a need is offered is decided
   by its hosts against the entry's destination; the label only ranks an
   entry for a need of that provider and names the default an entry
-  becomes. The label input suggests the providers the installed
-  entries' `api_key` and `bundle` needs name, read when the form opens
-  from each entry's grant plan (`profile.plan` on its name-level
-  ref): its own needs and its dependencies' at the versions it pins. An
-  entry list or plan that cannot be read, or a list cut at the most
-  one read answers, suggests fewer and blocks nothing.
+  becomes.
 
   Every new entry names where its material may go — the destination's
   hosts, and optionally its scheme, port, methods and paths — and whether
@@ -149,7 +144,6 @@ defmodule PrismWeb.VaultLive do
       |> assign(:rebinding, nil)
       |> assign(:renaming, nil)
       |> assign(:show_add, nil)
-      |> assign(:labels, [])
       |> assign(:pending_grant, nil)
       |> assign(:rotating, nil)
       |> assign(:loading, true)
@@ -168,20 +162,16 @@ defmodule PrismWeb.VaultLive do
   # Events — create
   # ---------------------------------------------------------------------------
 
-  # The create form reads the labels it suggests each time it opens, so a
-  # entry installed since is suggested and one removed is not.
   @impl true
   def handle_event("show_add", %{"mode" => mode} = params, socket) do
     shown = if socket.assigns.show_add == mode, do: nil, else: mode
 
-    socket =
-      assign(socket,
-        show_add: shown,
-        client_provider: if(shown == "client", do: params["provider"]),
-        client_needed: if(shown == "client", do: socket.assigns.client_needed)
-      )
-
-    {:noreply, if(shown == "fields", do: fetch_labels(socket), else: assign(socket, :labels, []))}
+    {:noreply,
+     assign(socket,
+       show_add: shown,
+       client_provider: if(shown == "client", do: params["provider"]),
+       client_needed: if(shown == "client", do: socket.assigns.client_needed)
+     )}
   end
 
   # The operator's OAuth app for a provider — the client id/secret an
@@ -269,7 +259,7 @@ defmodule PrismWeb.VaultLive do
           {:noreply,
            socket
            |> fetch_entries()
-           |> assign(show_add: nil, labels: [])
+           |> assign(show_add: nil)
            |> put_flash(:info, "Entry created.")}
 
         {:asked, socket} ->
@@ -837,80 +827,6 @@ defmodule PrismWeb.VaultLive do
 
   defp form_kinds, do: @form_kinds
 
-  # The most rows one `entry.list` answers.
-  @list_limit 1000
-
-  # The labels the create form suggests: the provider of each `api_key`
-  # and `bundle` need the grant plan (`profile.plan`) of each installed
-  # entry answers, by its name-level ref as the grant prompt asks it,
-  # its own needs and, under `dependency_needs`, each dependency's at the
-  # version the entry pins. Each label once, sorted. A list or a plan
-  # that cannot be read suggests what the rest name, and blocks nothing:
-  # a label is never required.
-  defp fetch_labels(socket) do
-    labels =
-      case fetch_list(socket, "entry/list", :entries, %{"limit" => @list_limit}) do
-        {:ok, rows} ->
-          rows
-          |> name_refs()
-          |> Enum.flat_map(&plan_labels(socket, &1))
-          |> Enum.uniq()
-          |> Enum.sort()
-
-        {:error, message} ->
-          Logger.warning("[VaultLive] the installed entries could not be read: #{message}")
-          []
-      end
-
-    assign(socket, :labels, labels)
-  end
-
-  # Each entry once, by its name-level ref.
-  defp name_refs(rows) do
-    rows
-    |> Enum.flat_map(fn row ->
-      with ref when is_binary(ref) <- row[:entry_ref],
-           {:ok, name_ref} <- Prima.EntryRef.to_name_ref(ref) do
-        [name_ref]
-      else
-        _unnamed -> []
-      end
-    end)
-    |> Enum.uniq()
-  end
-
-  defp plan_labels(socket, ref) do
-    case call_tool(socket, "profile/plan", %{"ref" => ref}) do
-      {:ok, %{} = plan} ->
-        form_labels(plan)
-
-      {:ok, other} ->
-        Logger.warning(
-          "[VaultLive] the plan of #{ref} could not be read: #{fmt({:unexpected_shape, other})}"
-        )
-
-        []
-
-      {:error, reason} ->
-        Logger.warning("[VaultLive] the plan of #{ref} could not be read: #{fmt(reason)}")
-        []
-    end
-  end
-
-  # The providers of the plan's need rows of the kinds this form makes:
-  # the entry's own and its dependencies'. The `@ingress` row of a
-  # manifest declaring no needs names no kind, so it suggests nothing.
-  defp form_labels(plan) do
-    own = List.wrap(plan[:needs])
-
-    dependencies =
-      for %{needs: rows} <- List.wrap(plan[:dependency_needs]), row <- rows, do: row
-
-    for %{kind: kind, provider: provider} <- own ++ dependencies,
-        List.keymember?(@form_kinds, kind, 0) and is_binary(provider) and provider != "",
-        do: provider
-  end
-
   # Which programs and tool servers draw on each entry by its name (a
   # tool server's headers, a program's environment), each with its kind
   # as the Programs page says it — shown on the row, so revoking one is
@@ -1149,9 +1065,6 @@ defmodule PrismWeb.VaultLive do
 
       <!-- Add: sealed fields -->
       <.card :if={@show_add == "fields"}>
-        <datalist id="vault-create-labels">
-          <option :for={label <- @labels} value={label}></option>
-        </datalist>
         <form
           id={create_form()}
           phx-update="ignore"
@@ -1179,7 +1092,6 @@ defmodule PrismWeb.VaultLive do
             <input
               type="text"
               name="provider_hint"
-              list="vault-create-labels"
               placeholder="x.ai"
               class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             />

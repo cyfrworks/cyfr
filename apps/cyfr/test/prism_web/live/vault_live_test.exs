@@ -8,9 +8,8 @@ defmodule PrismWeb.VaultLiveTest do
   operator OAuth client credentials on the Vault page.
 
   The create form makes an entry of whatever the person names, with no
-  entry installed: a kind it makes, an optional label the installed
-  entries' providers suggest, fields under any name, and a destination.
-  A needs list that cannot be read suggests less and blocks nothing. Each
+  entry installed: a kind it makes, an optional label, fields under any
+  name, and a destination. Each
   row names the grants that bind its entry, or says nothing uses it, and
   says once when those grants cannot be read.
 
@@ -25,57 +24,6 @@ defmodule PrismWeb.VaultLiveTest do
 
   import Prima.Test.Wait
 
-  # A reagent of the seated athanor naming `needs` (need name => type),
-  # registered as an installed one is.
-  defp install_needs!(name, needs), do: register!(name, "1.0.0", needs(needs))
-
-  # A reagent release registered in the seated athanor as an installed
-  # one is, its manifest naming itself.
-  defp register!(name, version, manifest) do
-    Cyfr.Test.SeedBundle.isolate!()
-
-    manifest =
-      Map.merge(manifest, %{
-        "name" => name,
-        "version" => version,
-        "publisher" => "local"
-      })
-
-    {:ok, _} =
-      Arca.Test.UnitFixtures.ship_and_register!(seed_ctx(), "r", "local", name, version,
-        manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(:reagent),
-        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-      )
-
-    :ok
-  end
-
-  # A manifest's needs block, each need's type as given and calling the
-  # host `api.<provider>`, which the manifest's egress names; an OAuth need
-  # names the scopes it reads, as a grant plan requires of one.
-  defp needs(needs) do
-    declared =
-      Map.new(needs, fn {need, type} ->
-        [_kind, provider] = String.split(type, ":", parts: 2)
-
-        declared = %{
-          "type" => type,
-          "reason" => "to test the create form",
-          "fields" => ["KEY"],
-          "hosts" => ["api.#{provider}"]
-        }
-
-        if String.starts_with?(type, "oauth:"),
-          do: {need, Map.put(declared, "scopes", ["read"])},
-          else: {need, declared}
-      end)
-
-    hosts = declared |> Map.values() |> Enum.flat_map(& &1["hosts"]) |> Enum.uniq()
-    caps = if hosts == [], do: %{}, else: %{"caps" => %{"egress" => %{"domains" => hosts}}}
-    Map.put(caps, "needs", declared)
-  end
-
   # The text of each element `selector` finds, as a person reads it: its
   # words, one space apart.
   defp texts(view, selector) do
@@ -84,24 +32,6 @@ defmodule PrismWeb.VaultLiveTest do
     |> LazyHTML.from_fragment()
     |> LazyHTML.query(selector)
     |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
-  end
-
-  defp seed_ctx,
-    do:
-      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
-        user_id: "_test",
-        athanor_id: seated_athanor().id,
-        scope: :athanor
-      )
-
-  # The labels the create form suggests, as its list offers them.
-  defp label_options(view) do
-    view
-    |> element("datalist#vault-create-labels")
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query("option")
-    |> Enum.map(&(&1 |> LazyHTML.attribute("value") |> hd()))
   end
 
   # The create form's kinds, as `{value, words}` per option.
@@ -307,7 +237,6 @@ defmodule PrismWeb.VaultLiveTest do
       assert kind_options(view) == [{"api_key", "API key"}, {"bundle", "Bundle of fields"}]
       assert has_element?(view, ~s(#vault-create-form textarea[name="fields"][required]))
       refute has_element?(view, ~s(#vault-create-form [name="need"]))
-      assert label_options(view) == []
 
       key =
         create_confirmed!(view, ctx, %{
@@ -334,32 +263,15 @@ defmodule PrismWeb.VaultLiveTest do
       assert render(view) =~ "Entry created."
     end
 
-    test "the label is optional and suggests the installed entries' providers",
+    test "the label is optional, and an entry made with one is its label's default",
          %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
-
-      install_needs!("vault-form-mixed", %{
-        "model" => "api_key:openai.com",
-        "store" => "bundle:supabase.com",
-        "drive" => "oauth:google.com"
-      })
-
-      install_needs!("vault-form-again", %{"model" => "api_key:openai.com"})
       ctx = seated_ctx(user)
       {view, _html} = mount_athanor(conn, "/vault")
       render_click(view, "show_add", %{"mode" => "fields"})
 
-      # Each provider of a kind the form makes once, sorted; an OAuth need's
-      # is made through the OAuth form. The input takes them as suggestions
-      # and requires none.
-      assert label_options(view) == ["openai.com", "supabase.com"]
-
-      assert has_element?(
-               view,
-               ~s(#vault-create-form input[name="provider_hint"][list="vault-create-labels"])
-             )
-
+      assert has_element?(view, ~s(#vault-create-form input[name="provider_hint"]))
       refute has_element?(view, ~s(#vault-create-form input[name="provider_hint"][required]))
 
       labelled =
@@ -406,57 +318,6 @@ defmodule PrismWeb.VaultLiveTest do
       assert entry.field_names == ["API key"]
       assert material!(ctx, entry.id) == %{"API key" => key}
       assert has_element?(view, "td", "API key")
-    end
-
-    test "an unread needs list blocks nothing", %{conn: conn} do
-      user = test_user()
-      conn = log_in_user(conn, user)
-      install_needs!("vault-form-store", %{"store" => "bundle:supabase.com"})
-      ctx = seated_ctx(user)
-      {view, _html} = mount_athanor(conn, "/vault")
-
-      # The entry list cannot be read, then the plans meet a store that
-      # cannot answer: the form is drawn whole each time, suggesting nothing.
-      for table <- ~w(entries vault_entries) do
-        {_html, _log} =
-          ExUnit.CaptureLog.with_log(fn ->
-            hide_table!(table)
-            html = render_click(view, "show_add", %{"mode" => "fields"})
-            restore_table!(table)
-            html
-          end)
-
-        assert has_element?(view, "#vault-create-form button[type=submit]", "Create entry"),
-               table
-
-        assert label_options(view) == [], table
-        render_click(view, "show_add", %{"mode" => "fields"})
-      end
-
-      # An entry is made from the form drawn while nothing could be read.
-      hide_table!("entries")
-
-      {_html, _log} =
-        ExUnit.CaptureLog.with_log(fn ->
-          render_click(view, "show_add", %{"mode" => "fields"})
-        end)
-
-      restore_table!("entries")
-
-      made =
-        create_confirmed!(view, ctx, %{
-          "name" => "unread-#{System.unique_integer([:positive])}",
-          "kind" => "bundle",
-          "provider_hint" => "supabase.com",
-          "fields" => "SUPABASE_URL=https://x.supabase.co\nSUPABASE_KEY=k",
-          "destination_hosts" => "x.supabase.co"
-        })
-
-      assert {made.kind, made.provider_hint} == {"bundle", "supabase.com"}
-
-      # Read again once the store answers, the label is suggested.
-      render_click(view, "show_add", %{"mode" => "fields"})
-      assert label_options(view) == ["supabase.com"]
     end
 
     test "a kind the form does not make is refused, and nothing is asked", %{conn: conn} do

@@ -4,8 +4,7 @@
 defmodule PrismWeb.EntryLive do
   @moduledoc """
   One entry of the Compendium: what it is, its functions and a run of one,
-  its grants, its README and its dependencies, and for a reagent its
-  permissions.
+  its README and its dependencies, and for a reagent its permissions.
 
   The functions are the reagent's exports as `entry.inspect` answers them
   (`Prima.JsonForm`'s functions document, each with its schema): each
@@ -20,21 +19,26 @@ defmodule PrismWeb.EntryLive do
   function, args)`, and its result is the reagent's own, shown whatever
   its case.
 
-  The permissions are the actions the reagent's manifest says it asks
-  about before doing them (`asks`, read from the registry row's manifest,
-  `Prima.Manifest.Asks`), worded as the developer's claim, each with the
-  person's answers that stand for it (`question.answers`). Only a reagent
-  asks, so a tincture's page has none; the panel is absent too when the
-  reagent declares no action and keeps no answer. A person sets one
-  before any question has asked (`question.set`), for anyone who starts
-  it or for a caller its questions have had, changes it by setting it
-  again, and removes it (`question.forget`). An allow given under a title
-  the reagent has since reworded is marked: it no longer covers the
-  action, which asks again. An answer for an action the reagent no longer
-  declares is listed apart, to be removed. Allowing an action always, for
-  anyone, needs a fresh confirmation: the page asks for it through its
-  system layer (`PrismWeb.SystemLayer.call/5`) and sets the answer again,
-  once, when it is confirmed.
+  The permissions are the person's answers that stand for the reagent's
+  lines (`question.answers`), each naming its line
+  (`Prima.Question.Line`'s text). An `ask` line is an action the
+  reagent's manifest says it asks about before doing it (`asks`, read
+  from the registry row's manifest, `Prima.Manifest.Asks`), worded as the
+  developer's claim, each with its answers. A host line (`http`,
+  `credential`, `storage`, `secret`) is listed by what it reaches, and a
+  credential or secret answer by the entry or share it allows; an answer
+  is told apart by its line and its entry or share. Only a reagent asks,
+  so a tincture's page has none; the panel is absent too when the reagent
+  declares no action and keeps no answer. A person sets an `ask` line's
+  answer before any question has asked (`question.set`), for anyone who
+  starts it or for a caller its questions have had, changes it by setting
+  it again, and removes any answer (`question.forget`). An allow given
+  under a title the reagent has since reworded is marked: it no longer
+  covers the action, which asks again. An answer for an action the
+  reagent no longer declares is listed apart, to be removed. Allowing an
+  action always, for anyone, needs a fresh confirmation: the page asks
+  for it through its system layer (`PrismWeb.SystemLayer.call/5`) and
+  sets the answer again, once, when it is confirmed.
   """
 
   use PrismWeb, :live_view
@@ -43,6 +47,7 @@ defmodule PrismWeb.EntryLive do
   on_mount PrismWeb.SystemLayer.Hook
 
   alias Prima.Manifest.Asks
+  alias Prima.Question.Line
   alias PrismWeb.SystemLayer
   alias PrismWeb.SystemLayer.Question
 
@@ -147,9 +152,9 @@ defmodule PrismWeb.EntryLive do
   end
 
   # A reagent's declared actions and the person's answers that stand for
-  # them; nothing for a tincture, which never asks, or for a reagent that
-  # declares none and keeps none. Sanctum keys the answers by publisher
-  # and name, the kind being a reagent's.
+  # its lines; nothing for a tincture, which never asks, or for a reagent
+  # that declares none and keeps none. Sanctum keys the answers by
+  # publisher and name, the kind being a reagent's.
   defp load_permissions(%{assigns: %{kind: "r", entry: %{} = entry}} = socket) do
     with {:ok, %{namespace: publisher, name: name}} <-
            Prima.EntryRef.parse(socket.assigns.ref),
@@ -166,7 +171,8 @@ defmodule PrismWeb.EntryLive do
             name: name,
             declared: declared,
             answers: answers,
-            callers: Enum.reject(callers, &(&1 == Prima.Question.Caller.encode(:unknown)))
+            callers: Enum.reject(callers, &(&1 == Prima.Question.Caller.encode(:unknown))),
+            entries: entry_names(socket, answers)
           }
 
       assign(socket, :permissions, permissions)
@@ -176,6 +182,30 @@ defmodule PrismWeb.EntryLive do
   end
 
   defp load_permissions(socket), do: assign(socket, :permissions, nil)
+
+  # The names of the own entries and shares the answers allow, by id, read
+  # only when an answer names one: an own entry by its name, a share by
+  # its owner, as the question's card names them. An id whose name cannot
+  # be read is shown as itself (`entry_words/2`).
+  defp entry_names(socket, answers) do
+    own = if Enum.any?(answers, &is_binary(&1[:vault_entry_id])), do: own_names(socket), else: %{}
+    shared = if Enum.any?(answers, &is_binary(&1[:share_id])), do: shared_names(socket), else: %{}
+    Map.merge(own, shared)
+  end
+
+  defp own_names(socket) do
+    case call_tool(socket, "vault/list", %{}) do
+      {:ok, %{entries: entries}} -> Map.new(entries, &{&1.id, &1.name})
+      _unread -> %{}
+    end
+  end
+
+  defp shared_names(socket) do
+    case call_tool(socket, "share/offered", %{}) do
+      {:ok, %{shares: shares}} -> Map.new(shares, &{&1.id, "Shared by " <> &1.owner})
+      _unread -> %{}
+    end
+  end
 
   defp extract_readme(nil), do: nil
 
@@ -221,14 +251,15 @@ defmodule PrismWeb.EntryLive do
     end
   end
 
-  # A permission set from the page: for anyone or a caller its questions
-  # have had, allowed or denied, always or for an hour, under the words
-  # the page showed for the action (`declaration_digest`), which the
-  # operation stores only while an installed version declares them.
+  # A permission set from the page for a declared action's `ask` line: for
+  # anyone or a caller its questions have had, allowed or denied, always
+  # or for an hour, under the words the page showed for the action
+  # (`declaration_digest`), which the operation stores only while an
+  # installed version declares them.
   def handle_event(
         "set_permission",
         %{
-          "action_name" => action,
+          "line" => line,
           "declaration_digest" => digest,
           "effect" => effect,
           "caller" => caller,
@@ -250,7 +281,7 @@ defmodule PrismWeb.EntryLive do
         set_permission(socket, %{
           "publisher" => publisher,
           "name" => name,
-          "action_name" => action,
+          "line" => line,
           "declaration_digest" => digest,
           "standing" => %{"effect" => effect, "until" => until, "caller" => caller}
         })
@@ -278,7 +309,7 @@ defmodule PrismWeb.EntryLive do
   # Allowing an action always for anyone waits for a fresh confirmation,
   # and is set again from `system_layer_repeat/4` once confirmed.
   defp set_permission(socket, args) do
-    case SystemLayer.call(socket, {:question_set, args["action_name"]}, "question/set", args) do
+    case SystemLayer.call(socket, {:question_set, args["line"]}, "question/set", args) do
       {:ok, _set, socket} ->
         {:noreply, socket |> assign(:permission_error, nil) |> load_permissions()}
 
@@ -292,7 +323,7 @@ defmodule PrismWeb.EntryLive do
 
   # A permission this page asked for was confirmed: set again, once.
   @impl PrismWeb.SystemLayer.Hook
-  def system_layer_repeat({:question_set, _action}, _tool, args, socket),
+  def system_layer_repeat({:question_set, _line}, _tool, args, socket),
     do: set_permission(socket, args)
 
   # A question's card answered on any of the person's screens, or closed
@@ -368,14 +399,6 @@ defmodule PrismWeb.EntryLive do
   end
 
   defp result_json(result), do: Jason.encode!(result, pretty: true)
-
-  # The grants are an entry's, whatever version the page shows.
-  defp name_ref(ref) do
-    case Prima.EntryRef.to_name_ref(ref) do
-      {:ok, name_ref} -> name_ref
-      _unparsed -> ref
-    end
-  end
 
   @impl true
   def render(assigns) do
@@ -503,16 +526,6 @@ defmodule PrismWeb.EntryLive do
           </div>
         </.card>
 
-        <!-- Grants -->
-        <.card>
-          <.live_component
-            module={PrismWeb.GrantsComponent}
-            id="grants"
-            ref={name_ref(@ref)}
-            context={@context}
-          />
-        </.card>
-
         <!-- Permissions -->
         <.card :if={@permissions}>
           <.permissions permissions={@permissions} error={@permission_error} />
@@ -553,14 +566,17 @@ defmodule PrismWeb.EntryLive do
   attr :permissions, :map, required: true
   attr :error, :string, default: nil
 
-  # Each declared action with the person's answers for it and a way to set
-  # one; then the answers for actions it no longer declares.
+  # Each declared action with the person's answers for its `ask` line and
+  # a way to set one; then each host line with its answers, by what it
+  # reaches; then the answers for actions it no longer declares.
   defp permissions(assigns) do
-    names = MapSet.new(assigns.permissions.declared, & &1.name)
+    declared = MapSet.new(assigns.permissions.declared, &ask_line/1)
+    by_kind = Enum.group_by(assigns.permissions.answers, &line_kind(&1.line, declared))
 
     assigns =
       assign(assigns,
-        retired: Enum.reject(assigns.permissions.answers, &MapSet.member?(names, &1.action))
+        reaches: Enum.group_by(Map.get(by_kind, :reach, []), & &1.line),
+        retired: Map.get(by_kind, :retired, [])
       )
 
     ~H"""
@@ -585,15 +601,16 @@ defmodule PrismWeb.EntryLive do
       >
         <p class="text-sm text-white">{@permissions.name} wants to {action.title}</p>
         <.answers
-          answers={for a <- @permissions.answers, a.action == action.name, do: a}
+          answers={for a <- @permissions.answers, a.line == ask_line(action), do: a}
           declared={action}
+          entries={@permissions.entries}
         />
         <form
           phx-submit="set_permission"
           class="flex flex-wrap items-center gap-2 text-sm"
           data-test="permission-set"
         >
-          <input type="hidden" name="action_name" value={action.name} />
+          <input type="hidden" name="line" value={ask_line(action)} />
           <input type="hidden" name="declaration_digest" value={Asks.digest(action)} />
           <select name="effect" class="rounded bg-gray-800 px-2 py-1 text-white">
             <option value="allow">Allow</option>
@@ -613,11 +630,21 @@ defmodule PrismWeb.EntryLive do
         </form>
       </div>
 
+      <div
+        :for={{line, answers} <- @reaches}
+        class="space-y-2 rounded border border-gray-800 p-3"
+        data-test="permission-line"
+        data-line={line}
+      >
+        <p class="text-sm text-white">{@permissions.name} wants to {reach_words(line)}</p>
+        <.answers answers={answers} declared={nil} entries={@permissions.entries} />
+      </div>
+
       <div :if={@retired != []} class="space-y-2" data-test="permissions-retired">
         <p class="text-sm text-gray-400">
           {@permissions.name} no longer asks about these, so these answers cover nothing.
         </p>
-        <.answers answers={@retired} declared={nil} named />
+        <.answers answers={@retired} declared={nil} entries={@permissions.entries} named />
       </div>
     </section>
     """
@@ -625,6 +652,7 @@ defmodule PrismWeb.EntryLive do
 
   attr :answers, :list, required: true
   attr :declared, :any, default: nil
+  attr :entries, :map, required: true
   attr :named, :boolean, default: false
 
   defp answers(assigns) do
@@ -640,12 +668,16 @@ defmodule PrismWeb.EntryLive do
         data-id={answer.id}
         data-caller={answer.caller}
         data-effect={answer.effect}
-        data-action={answer.action}
+        data-line={answer.line}
+        data-entry={answer_entry(answer)}
       >
         <span :if={@named} class="font-mono text-xs text-gray-400" data-test="permission-action">
-          {answer.action}:
+          {retired_words(answer.line)}:
         </span>
         <span><.answer_words answer={answer} /></span>
+        <span :if={answer_entry(answer)} data-test="permission-entry">
+          with {entry_words(answer_entry(answer), @entries)}
+        </span>
         <span
           :if={reworded?(answer, @declared)}
           class="text-xs text-amber-300"
@@ -691,6 +723,45 @@ defmodule PrismWeb.EntryLive do
   # assistant Aqua starts it".
   defp when_words("person"), do: "when you start it"
   defp when_words(caller), do: "when #{Question.caller_words(caller)} starts it"
+
+  # A declared action's line: `ask <name>`.
+  defp ask_line(%{name: name}), do: Line.encode({:ask, name})
+
+  # Where an answer is listed: under its declared action, among the host
+  # lines by what each reaches, or apart as covering nothing (an action no
+  # longer declared, or a line the page does not read).
+  defp line_kind(line, declared) do
+    case Line.decode(line) do
+      {:ok, {:ask, _action}} -> if MapSet.member?(declared, line), do: :declared, else: :retired
+      {:ok, {kind, _subject}} when kind in [:http, :credential, :storage, :secret] -> :reach
+      _other -> :retired
+    end
+  end
+
+  # What a host line reaches, as a clause after "wants to".
+  defp reach_words(line) do
+    case Line.decode(line) do
+      {:ok, {:http, host}} -> "reach #{host}"
+      {:ok, {:credential, {need, target}}} -> "use its #{need} at #{target}"
+      {:ok, {:storage, {act, path}}} -> "#{act} under #{path}"
+      {:ok, {:secret, need}} -> "be handed the secret #{need}"
+    end
+  end
+
+  # An answer listed apart names its action, or its line when it is none.
+  defp retired_words(line) do
+    case Line.decode(line) do
+      {:ok, {:ask, action}} -> action
+      _other -> line
+    end
+  end
+
+  # The own entry or share a credential or secret answer allows, by id.
+  defp answer_entry(%{vault_entry_id: id}) when is_binary(id), do: id
+  defp answer_entry(%{share_id: id}) when is_binary(id), do: id
+  defp answer_entry(_answer), do: nil
+
+  defp entry_words(id, entries), do: Map.get(entries, id, id)
 
   # An allow given under a title the action no longer has: it covers
   # nothing, and the reagent asks again. A deny stays whatever the title.

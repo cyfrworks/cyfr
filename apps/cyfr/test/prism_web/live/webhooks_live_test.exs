@@ -53,32 +53,30 @@ defmodule PrismWeb.WebhooksLiveTest do
           unit_files: @wit
         )
 
-      profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.hook-target")
-
       {view, _html} = mount_athanor(conn, "/webhooks")
-      {:ok, view: view, profile_id: profile_id, ctx: ctx}
+      {:ok, view: view, ctx: ctx}
     end
 
     test "ticking the box creates a webhook that names neither header",
-         %{view: view, profile_id: profile_id, ctx: ctx} do
+         %{view: view, ctx: ctx} do
       name = "console-hook-#{System.unique_integer([:positive])}"
 
       render_click(view, "toggle_create")
 
+      # The form names the target reagent and its function, and no profile.
+      refute has_element?(view, ~s(#webhook-form [name="profile_id"]))
+
       render_submit(view, "submit", %{
         "name" => name,
         "target_ref" => "r:local.hook-target",
-        "profile_id" => profile_id,
         "accept_replays" => "on",
         "function" => "api#run",
         "args_template" => "{}"
       })
 
       # Past the replay decision, the create waits on its record, shown as
-      # this page's own; nothing is minted, no error is written, and no grant
-      # is asked for: the profile's grant stands for every delivery.
+      # this page's own; nothing is minted and no error is written.
       refute :sys.get_state(view.pid).socket.assigns.form_error
-      refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
 
       assert {:ok, [%{ref: ref, operation: "webhook.create"}]} =
                Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
@@ -111,7 +109,7 @@ defmodule PrismWeb.WebhooksLiveTest do
     # member is refused with its path, and a template naming `webhook`,
     # the parameter a delivery fills, is refused; nothing is asked or made.
     test "an arguments template that repeats a member or names webhook is refused",
-         %{view: view, profile_id: profile_id, ctx: ctx} do
+         %{view: view, ctx: ctx} do
       render_click(view, "toggle_create")
 
       for {template, said} <- [
@@ -124,7 +122,6 @@ defmodule PrismWeb.WebhooksLiveTest do
           "name" => name,
           "target_ref" => "r:local.hook-target",
           "function" => "api#run",
-          "profile_id" => profile_id,
           "accept_replays" => "on",
           "args_template" => template
         })
@@ -138,79 +135,18 @@ defmodule PrismWeb.WebhooksLiveTest do
     end
 
     test "leaving it unticked refuses, and says which decision is missing",
-         %{view: view, profile_id: profile_id} do
+         %{view: view} do
       render_click(view, "toggle_create")
 
       render_submit(view, "submit", %{
         "name" => "console-hook-refused-#{System.unique_integer([:positive])}",
         "target_ref" => "r:local.hook-target",
-        "profile_id" => profile_id,
         "function" => "api#run",
         "args_template" => "{}"
       })
 
       error = :sys.get_state(view.pid).socket.assigns.form_error
       assert is_binary(error) and error =~ "replay"
-    end
-
-    # The submit takes only a grant the form offers for its target, read as
-    # the select is filled: a hand-made one naming a grant that waits for
-    # consent is refused, with nothing asked and nothing made.
-    test "a submit naming a grant the form does not offer is refused",
-         %{view: view, profile_id: profile_id, ctx: ctx} do
-      :ok =
-        Arca.ProfileStorage.transition(
-          Sanctum.Context.actor(ctx),
-          profile_id,
-          :any,
-          "needs_consent"
-        )
-
-      render_click(view, "toggle_create")
-
-      view
-      |> form("#webhook-form", %{"target_ref" => "r:local.hook-target"})
-      |> render_change()
-
-      assert options(view) == [{"", "No grant to choose"}]
-      name = "offered-only-#{System.unique_integer([:positive])}"
-
-      render_submit(view, "submit", %{
-        "name" => name,
-        "target_ref" => "r:local.hook-target",
-        "profile_id" => profile_id,
-        "accept_replays" => "on",
-        "function" => "api#run",
-        "args_template" => "{}"
-      })
-
-      assert :sys.get_state(view.pid).socket.assigns.form_error ==
-               "Choose one of the target reagent's grants."
-
-      assert {:ok, []} =
-               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
-
-      assert {:error, :not_found} = Sanctum.Webhook.get(ctx, name)
-    end
-
-    test "the profile is picked from the target reagent's grants",
-         %{view: view, profile_id: profile_id} do
-      render_click(view, "toggle_create")
-
-      assert options(view) == [{"", "No grant to choose"}]
-      refute has_element?(view, ~s(#webhook-form input[name="profile_id"]))
-
-      view
-      |> form("#webhook-form", %{"target_ref" => "r:local.hook-target"})
-      |> render_change()
-
-      assert options(view) == [{"", "Choose a grant"}, {profile_id, "default (#{profile_id})"}]
-
-      view
-      |> form("#webhook-form", %{"target_ref" => "r:local.not-installed"})
-      |> render_change()
-
-      assert options(view) == [{"", "No grant to choose"}]
     end
   end
 
@@ -237,9 +173,6 @@ defmodule PrismWeb.WebhooksLiveTest do
           unit_files: @wit
         )
 
-      profile_id =
-        Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.listed-target")
-
       name = "listed-hook-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
@@ -247,7 +180,6 @@ defmodule PrismWeb.WebhooksLiveTest do
           name: name,
           target_ref: "r:local.listed-target",
           function: "api#run",
-          profile_id: profile_id,
           timestamp_header: "x-cyfr-timestamp",
           idempotency_key_header: "x-cyfr-delivery"
         })
@@ -294,18 +226,5 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert has_element?(view, ~s([data-test="webhook-actions"].flex-col))
     end
-  end
-
-  # The profile select's options, each as its value and its text.
-  defp options(view) do
-    view
-    |> element(~s(#webhook-form select[name="profile_id"]))
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query("option")
-    |> Enum.map(fn option ->
-      {option |> LazyHTML.attribute("value") |> List.first(),
-       option |> LazyHTML.text() |> String.trim()}
-    end)
   end
 end
