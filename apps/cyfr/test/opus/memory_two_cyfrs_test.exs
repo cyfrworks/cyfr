@@ -7,7 +7,9 @@ defmodule Opus.MemoryTwoCyfrsTest do
   hold the same athanor id, one report of the machine's use is kept per
   CYFR: each file stores the counters whose athanor names its CYFR
   (`Prima.Instance.Wire`) and none of the other's, and each file's cursor
-  moves past the whole report. A's final read (`Opus.Memory.read_now/2`)
+  moves past the whole report. One poll asks an endpoint once for the
+  CYFRs at one cursor, each file keeping its own counters of that one
+  answer, and asks nothing for a CYFR that is closing. A's final read (`Opus.Memory.read_now/2`)
   reads every report to its end at A's cursor and stores it whole, a
   counter the keeper evicted before it simply absent, or stores nothing
   and moves no cursor of A's.
@@ -134,6 +136,62 @@ defmodule Opus.MemoryTwoCyfrsTest do
     )
 
     assert [%{rev: 3, bytes: 50}] = stored(a)
+  end
+
+  test "one poll asks an endpoint once for both CYFRs, and each file keeps its own counters",
+       %{a: a, b: b} do
+    name = "wrk_once_#{System.unique_integer([:positive])}"
+    asked = counted([counter(1, a, 40), counter(2, b, 900), counter(3, a, 60, "build")])
+    poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    # Both files at one cursor, from 0: one ask after it, read by both.
+    assert asked.revs.() == [0]
+
+    assert [%{rev: 3, kind: "build", bytes: 60}, %{rev: 1, kind: "run", bytes: 40}] =
+             stored(a, name)
+
+    assert [%{rev: 2, kind: "run", bytes: 900}] = stored(b, name)
+    assert {cursors(a)[name], cursors(b)[name]} == {3, 3}
+
+    # The answer lives one poll: the next asks again, once, after the
+    # cursor both files moved to.
+    send(poller, :poll)
+    _state = :sys.get_state(poller)
+    assert asked.revs.() == [0, 3]
+  end
+
+  test "a closing CYFR is not asked for and its file is not written", %{a: a, b: b} do
+    {description, folder} = Instances.description(:c)
+    on_exit(fn -> Instances.close!(description.id, folder) end)
+    {:ok, c} = Cyfr.Instances.open(description)
+    assert {:ok, _tickets} = Cyfr.Instances.Gate.begin_close(c)
+    assert c.id in Enum.map(Cyfr.Instances.open_instances(), & &1.id)
+
+    name = "wrk_closing_#{System.unique_integer([:positive])}"
+    asked = counted([counter(1, a, 40), counter(2, b, 900), counter(3, c, 70)])
+    _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    assert asked.revs.() == [0]
+    assert [%{rev: 1, bytes: 40}] = stored(a, name)
+    assert [%{rev: 2, bytes: 900}] = stored(b, name)
+
+    :ok = Instances.close!(c.id)
+    assert Instances.sql!(description.database, "SELECT count(*) FROM memory_endpoints") == [[0]]
+    assert Instances.sql!(description.database, "SELECT count(*) FROM memory_counters") == [[0]]
+  end
+
+  # An endpoint of fixed counters that records each rev it was asked after.
+  defp counted(counters) do
+    id = {:counted, System.unique_integer([:positive])}
+    revs = start_supervised!(Supervisor.child_spec({Agent, fn -> [] end}, id: id))
+
+    %{
+      ask: fn after_rev ->
+        Agent.update(revs, &[after_rev | &1])
+        pages(counters).(after_rev)
+      end,
+      revs: fn -> revs |> Agent.get(& &1) |> Enum.reverse() end
+    }
   end
 
   # A keeper's counters, answering each ask with those after the rev

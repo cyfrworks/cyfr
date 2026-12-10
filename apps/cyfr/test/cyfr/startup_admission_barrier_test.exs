@@ -58,6 +58,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Phoenix.PubSub.Supervisor,
     Cyfr.StandingWatch,
     Cyfr.TelemetryBridge,
+    Cyfr.StorageReserve.Readings,
     Cyfr.Instances.Registry,
     Cyfr.Instances.Supervisor,
     Cyfr.Instances.Opener
@@ -225,6 +226,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Cyfr.Instances.Opener,
     Cyfr.Instances.Supervisor,
     Cyfr.Instances.Registry,
+    Cyfr.StorageReserve.Readings,
     Cyfr.TelemetryBridge,
     Cyfr.StandingWatch,
     Phoenix.PubSub.Supervisor,

@@ -627,7 +627,11 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
   A's writes and none of B's. The reserve file is the host's, one for
   the reserve directory's filesystem: A's root filling elsewhere leaves
   it, and that filesystem's own shortage has it deleted once and made
-  again by one monitor, after which both come back.
+  again by one monitor, after which both come back. Through the
+  machine's readings (`Cyfr.StorageReserve.Readings`) a filesystem is read
+  once an interval however many monitors read it, each CYFR's gate still
+  closing and opening on its own; and every monitor polls on the
+  interval's boundary.
   """
 
   # Each opening's latch is read by every write of it: one test at a time.
@@ -938,5 +942,160 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
     assert {Task.await(making, 30_000), Cyfr.StorageReserve.poll(by_b),
             File.stat!(Cyfr.StorageReserve.file(dir)).size, File.exists?(part)} ==
              {:ok, :ok, @bytes, false}
+  end
+
+  defmodule CountedDisk do
+    @moduledoc false
+    # The test's Disk, counting every free-space reading made of it.
+    def start_link, do: Agent.start_link(fn -> 0 end, name: __MODULE__)
+    def reads, do: Agent.get(__MODULE__, & &1)
+
+    def free_bytes(path) do
+      Agent.update(__MODULE__, &(&1 + 1))
+      Disk.free_bytes(path)
+    end
+
+    defdelegate device(path), to: Disk
+    defdelegate allocate(file, bytes), to: Disk
+  end
+
+  defmodule SharedDisk do
+    @moduledoc false
+    # The monitors' filesystem through the machine's readings the test starts.
+    def server, do: Cyfr.StorageReserveTwoCyfrsTest.Readings
+    def free_bytes(path), do: Cyfr.StorageReserve.Readings.free_bytes(server(), path)
+    defdelegate device(path), to: Disk
+    defdelegate allocate(file, bytes), to: Disk
+  end
+
+  describe "the machine's readings" do
+    # The readings over the counted Disk, in an interval the test moves.
+    setup do
+      start_supervised!(%{id: CountedDisk, start: {CountedDisk, :start_link, []}})
+      clock = start_supervised!(Supervisor.child_spec({Agent, fn -> 0 end}, id: :interval))
+
+      start_supervised!(
+        {Cyfr.StorageReserve.Readings,
+         name: SharedDisk.server(), disk: CountedDisk, interval: fn -> Agent.get(clock, & &1) end}
+      )
+
+      %{clock: clock}
+    end
+
+    # `instance`'s monitor over its own root, through the machine's readings.
+    defp shared!(instance, root) do
+      start_supervised!(
+        Supervisor.child_spec(
+          {Cyfr.StorageReserve,
+           instance: instance,
+           name: {:global, {__MODULE__, :shared, instance.id}},
+           bytes: @bytes,
+           directory: nil,
+           roots: [root],
+           disk: SharedDisk,
+           interval: :infinity},
+          id: {:shared, instance.id}
+        )
+      )
+    end
+
+    defp next!(clock), do: Agent.update(clock, &(&1 + 1))
+
+    test "a filesystem under both CYFRs is read once an interval", %{a: a, b: b, clock: clock} do
+      Disk.set_free(10 * @bytes)
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+
+      # Both boots and both polls in one interval: one reading.
+      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 1}
+
+      next!(clock)
+
+      assert {poll_both(by_a, by_b), poll_both(by_a, by_b), CountedDisk.reads()} ==
+               {{:ok, :ok}, {:ok, :ok}, 2}
+    end
+
+    test "two filesystems are each read once an interval", %{a: a, b: b, clock: clock} do
+      Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes})
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 2}
+
+      next!(clock)
+      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 4}
+    end
+
+    test "below the reserve each CYFR's gate closes, and above it opens again",
+         %{a: a, b: b, clock: clock} do
+      Disk.set_free(10 * @bytes)
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+      path = ["notes", "reserve.md"]
+
+      Disk.set_free(@bytes - 1)
+      next!(clock)
+      assert poll_both(by_a, by_b) == {:depleted, :depleted}
+
+      for instance <- [a, b] do
+        assert Arca.put(Arca.Test.Actor.local(instance: instance), path, "a note") ==
+                 {:error, {:unavailable, :storage_reserve}}
+      end
+
+      Disk.set_free(2 * @bytes + 1)
+      next!(clock)
+      assert poll_both(by_a, by_b) == {:ok, :ok}
+
+      for instance <- [a, b] do
+        assert Arca.put(Arca.Test.Actor.local(instance: instance), path, "a note") == :ok
+      end
+    end
+
+    test "A's full filesystem closes A's gate alone", %{a: a, b: b, clock: clock} do
+      Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes})
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+
+      Disk.set_free(%{"/fs/a" => @bytes - 1, "/fs/b" => 10 * @bytes})
+      next!(clock)
+      assert poll_both(by_a, by_b) == {:depleted, :ok}
+      assert {Arca.StorageReserve.state(a), Arca.StorageReserve.state(b)} == {:depleted, :ok}
+    end
+  end
+
+  defmodule TimedDisk do
+    @moduledoc false
+    # One roomy filesystem whose every reading tells the test when it was made.
+    def free_bytes(_path) do
+      send(Cyfr.StorageReserveTwoCyfrsTest.Timed, {:read, System.monotonic_time(:millisecond)})
+      {:ok, 1_099_511_627_776}
+    end
+
+    def device(_path), do: {:ok, :one}
+    def allocate(_file, _bytes), do: {:error, :enotsup}
+  end
+
+  # Every monitor polls on the interval's boundary on the monotonic clock,
+  # so the monitors of one machine read in the same interval.
+  test "a monitor started mid-interval polls next on the interval's boundary", %{a: a} do
+    Process.register(self(), __MODULE__.Timed)
+    interval = 1_000
+
+    # sleep-ok: the monitor is started about 450 ms into an interval, so a poll a whole interval after its start is told from one on the boundary.
+    Process.sleep(Integer.mod(450 - System.monotonic_time(:millisecond), interval))
+
+    start_supervised!(
+      {Cyfr.StorageReserve,
+       instance: a,
+       name: {:global, {__MODULE__, :timed}},
+       bytes: @bytes,
+       directory: nil,
+       roots: ["/fs"],
+       disk: TimedDisk,
+       interval: interval}
+    )
+
+    assert_receive {:read, _boot}, 1_000
+    assert_receive {:read, polled}, 2 * interval
+    assert Integer.mod(polled, interval) < 300
   end
 end

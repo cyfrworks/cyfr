@@ -22,13 +22,18 @@ defmodule Opus.Memory do
 
   ## The poller
 
-  Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint for
-  each open CYFR whose opening acts (`Arca.ControlPlane.owner/1`) and
-  holds that CYFR's `memory` claim (`Arca.JobClaims`), leased for three
-  polls, and stores what it hears in that CYFR's file. Each CYFR's poll
-  runs under a ticket of its opening (`Cyfr.Instances.Gate.held/2`):
-  refused, while the CYFR closes or once it has, the CYFR is not polled,
-  so nothing is stored after its close's final read. It
+  Every `Prima.LocusPool.poll_ms/0` the server polls each open CYFR whose
+  opening acts (`Arca.ControlPlane.owner/1`) and holds that CYFR's
+  `memory` claim (`Arca.JobClaims`), leased for three polls, and stores
+  what it hears in that CYFR's file. An endpoint's report is the whole
+  machine's whichever CYFR asks, so one poll asks each endpoint once
+  after each rev its CYFRs ask after, failed or not, and every CYFR whose
+  cursor is at that rev reads that answer: on a machine of many CYFRs at
+  one cursor, one ask of each endpoint a poll. Each CYFR's poll runs under
+  a ticket of its opening (`Cyfr.Instances.Gate.held/2`), and its asks
+  inside it: refused, while the CYFR closes or once it has, the CYFR is
+  not polled and asks nothing, so nothing is stored after its close's
+  final read. It
   asks after the rev the endpoint's row last stored and pages by rev, at
   most `Prima.LocusPool.max_counters/0` counters of one endpoint in one
   poll, and stores each page under the claim and its slot
@@ -108,6 +113,8 @@ defmodule Opus.Memory do
 
   @kind "memory"
   @lease_ms Prima.LocusPool.fresh_ms()
+  # This tick's answers, by endpoint and the rev asked after (`tick/1`).
+  @asked {__MODULE__, :asked}
 
   # The close's whole wait for its final read (`flush/1`): the backends
   # service's confirmed closes, then the read.
@@ -536,21 +543,57 @@ defmodule Opus.Memory do
   end
 
   # One poll of each open CYFR, under its own claim and slot; a CYFR no
-  # opening acts for holds no claim of this poller's.
+  # opening acts for holds no claim of this poller's. An endpoint's report
+  # is the whole machine's, the same whichever CYFR asks after a rev, so
+  # one tick asks each endpoint once for each rev its CYFRs ask after and
+  # hands every one of them that answer, each CYFR then keeping its own
+  # counters of it (`own/2`). The asks are made inside a CYFR's poll, under
+  # its ticket: a CYFR that is closing or closed asks nothing.
   defp tick(state) do
-    Enum.reduce(Cyfr.Instances.open_instances(), %{state | claims: %{}}, &tick(&2, &1))
+    endpoints = Enum.map(state.endpoints, &asked_once/1)
+
+    try do
+      Enum.reduce(
+        Cyfr.Instances.open_instances(),
+        %{state | claims: %{}},
+        &tick(&2, &1, endpoints)
+      )
+    after
+      Process.delete(@asked)
+    end
   end
 
-  defp tick(state, instance) do
-    case Cyfr.Instances.Gate.held(instance, fn -> polled(state, instance) end) do
+  defp tick(state, instance, endpoints) do
+    case Cyfr.Instances.Gate.held(instance, fn -> polled(state, instance, endpoints) end) do
       {:ok, state} -> state
       {:error, _closing_or_closed} -> state
     end
   end
 
-  defp polled(state, instance) do
+  # The endpoint asked through this tick's answers: an answer after a rev
+  # the tick already asked, failed or not, is the one it got then.
+  defp asked_once(%{name: name, ask: ask} = endpoint) do
+    %{
+      endpoint
+      | ask: fn after_rev ->
+          asked = Process.get(@asked, %{})
+
+          case Map.fetch(asked, {name, after_rev}) do
+            {:ok, answer} ->
+              answer
+
+            :error ->
+              answer = ask.(after_rev)
+              Process.put(@asked, Map.put(asked, {name, after_rev}, answer))
+              answer
+          end
+        end
+    }
+  end
+
+  defp polled(state, instance, endpoints) do
     with {:ok, claim, slot} <- held(state, instance) do
-      outcomes = poll(instance, state.endpoints, claim, slot)
+      outcomes = poll(instance, endpoints, claim, slot)
 
       %{
         state

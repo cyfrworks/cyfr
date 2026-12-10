@@ -608,7 +608,11 @@ defmodule Cyfr.Application do
       # The host's telemetry-to-bus bridge, attached before the gate
       # announces a revocation, so the announcement reaches mounted views.
       # 5 s: its stop, which holds no work in flight.
-      Supervisor.child_spec(Cyfr.TelemetryBridge, shutdown: 5_000)
+      Supervisor.child_spec(Cyfr.TelemetryBridge, shutdown: 5_000),
+      # The free-space readings every opening's storage reserve monitor
+      # reads, one a filesystem an interval, before the first opening's
+      # boot reads them. 5 s: its stop, which holds no work in flight.
+      Supervisor.child_spec(Cyfr.StorageReserve.Readings, shutdown: 5_000)
     ]
   end
 
