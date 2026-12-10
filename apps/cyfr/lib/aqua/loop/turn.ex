@@ -700,7 +700,7 @@ defmodule Aqua.Loop.Turn do
           Opus.run_root(ctx, {:id, authority.profile_id}, release, call,
             consent_id: authority.consent_id,
             turn_id: turn.id,
-            read_threads: Arca.ThreadStorage.threads_of(turn.read_threads),
+            read_threads: Tape.turn_threads(ctx, turn.id),
             retention_class: "chat_step"
           )
         end)

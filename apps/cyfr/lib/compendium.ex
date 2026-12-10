@@ -70,6 +70,10 @@ defmodule Compendium do
           | {:error, term()}
   defdelegate tincture_files(ctx, reference, bound), to: Tincture, as: :files
 
+  @doc "A documentation guide's markdown by its name, or nil (`Compendium.Guides.guide/1`)."
+  @spec guide(String.t()) :: String.t() | nil
+  defdelegate guide(name), to: Compendium.Guides
+
   @doc "The SDK's bytes, the bundle every page CYFR hands over holds (`Compendium.Tincture.sdk/0`)."
   @spec tincture_sdk() :: binary()
   defdelegate tincture_sdk(), to: Tincture, as: :sdk

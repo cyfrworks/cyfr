@@ -91,6 +91,8 @@ defmodule Compendium.FacadeTest do
     get_blob: 2,
     group_by_entry: 1,
     group_search_results: 1,
+    # The documentation guides the `aqua` tool hands out (`Compendium.Guides`).
+    guide: 1,
     inspect_entry: 2,
     layout: 2,
     local_source_refs: 1,

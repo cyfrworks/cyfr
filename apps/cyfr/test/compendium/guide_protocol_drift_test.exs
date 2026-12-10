@@ -5,7 +5,7 @@ defmodule Compendium.GuideProtocolDriftTest do
   @moduledoc """
   The guides are not just documentation — `integration-guide.md`,
   `reagent-guide.md` and `tincture-guide.md` are compiled into
-  `Aqua.Providers.Aqua` as `@external_resource` and served to the Aqua agent
+  `Compendium.Guides` as `@external_resource` and served to the Aqua agent
   as its reference material.
 
   Validate guide samples against the server protocol so copied requests are accepted.
@@ -68,7 +68,7 @@ defmodule Compendium.GuideProtocolDriftTest do
                """
                #{unquote(name)} shows protocol version #{version}, which the server does not support.
 
-               This file is compiled into Aqua.Providers.Aqua, so the agent
+               This file is compiled into Compendium.Guides, so the agent
                reads it as authoritative. Use #{Protocol.version()}.
                """
       end
