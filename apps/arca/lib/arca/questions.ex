@@ -87,8 +87,16 @@ defmodule Arca.Questions do
   @typedoc "A question or a standing answer, as a plain map."
   @type row :: map()
 
-  @typedoc "A question a run-ending write closed."
-  @type closed :: %{ref: String.t(), user_id: String.t(), deadline: DateTime.t()}
+  @typedoc """
+  A question a run-ending write closed: `ended`, or `left` when its
+  deadline had passed.
+  """
+  @type closed :: %{
+          ref: String.t(),
+          user_id: String.t(),
+          deadline: DateTime.t(),
+          state: String.t()
+        }
 
   defguardp person(actor)
             when is_struct(actor, Prima.Actor) and is_binary(actor.athanor_id) and
@@ -762,27 +770,40 @@ defmodule Arca.Questions do
   @doc """
   Close the open questions of the run `execution_id`, never another run's,
   inside the transaction of the write that ends it, and answer them
-  (`t:closed/0`), by ref.
+  (`t:closed/0`), by ref. A question whose deadline has passed, on the
+  database's clock, is left, as an unwatched run's is: it waits on its
+  recipient's screens for always or no, which the next run reads. Any
+  other is ended.
   """
   @spec close_run!(Prima.Actor.t(), String.t()) :: [closed()]
   # arca:db-raise-ok a transaction step: the run-ending writes rescue around their transaction.
   def close_run!(actor, execution_id) when athanor(actor) and is_binary(execution_id) do
     Arca.Repo.Errors.bound!(actor)
+    now = Arca.ServerMetaStorage.now!()
 
-    Question
-    |> QueryHelpers.where_tenant(actor)
-    |> where([q], q.execution_id == ^execution_id and q.state == "open")
-    |> close!()
+    open =
+      Question
+      |> QueryHelpers.where_tenant(actor)
+      |> where([q], q.execution_id == ^execution_id and q.state == "open")
+
+    left = open |> where([q], q.deadline <= ^now) |> close!("left", state: "left")
+
+    ended =
+      open
+      |> where([q], q.deadline > ^now)
+      |> close!("ended", state: "ended", decided_at: now)
+
+    Enum.sort_by(left ++ ended, & &1.ref)
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp close!(query) do
+  defp close!(query, state, set) do
     {_count, rows} =
       query
       |> select([q], %{ref: q.ref, user_id: q.user_id, deadline: q.deadline})
-      |> Arca.Repo.update_all(set: [state: "ended", decided_at: Arca.ServerMetaStorage.now!()])
+      |> Arca.Repo.update_all(set: set)
 
-    Enum.sort_by(rows || [], & &1.ref)
+    Enum.map(rows || [], &Map.put(&1, :state, state))
   end
 
   # ---------------------------------------------------------------------------

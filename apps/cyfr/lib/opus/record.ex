@@ -891,17 +891,21 @@ defmodule Opus.Record do
 
   @doc """
   Announce, after the write that ended a run committed, the questions it
-  closed (`Sanctum.Questions.ended/3`): `ended` is the closed questions,
-  each its `ref`, `user_id` and `deadline`, or the ended row whose
-  `closed_questions` they are. A question whose own deadline has passed
-  was ended by it and is `:expired`; any other was `:withdrawn`. Shared by
-  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`).
+  closed: `ended` is the closed questions, each its `ref`, `user_id`,
+  `deadline` and `state`, or the ended row whose `closed_questions` they
+  are. A question the write left, its deadline passed, is announced
+  expired and open again as a left card (`Sanctum.Questions.left/3`); of
+  the ended ones, one whose own deadline has passed is `:expired` and any
+  other `:withdrawn` (`Sanctum.Questions.ended/4`). Shared by every write
+  that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`).
   """
   @spec questions_ended(Prima.Instance.t(), String.t(), [map()] | map()) :: :ok
   def questions_ended(instance, athanor_id, ended)
 
   def questions_ended(%Prima.Instance{} = instance, athanor_id, closed) when is_list(closed) do
     now = DateTime.utc_now()
+    {left, closed} = Enum.split_with(closed, &(&1.state == "left"))
+    if left != [], do: Sanctum.Questions.left(instance, athanor_id, left)
 
     {expired, withdrawn} =
       Enum.split_with(closed, fn %{deadline: deadline} ->
