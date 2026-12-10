@@ -44,9 +44,9 @@ defmodule Cyfr.CredentialHolderTest do
   @token_line "credential gh google"
 
   # The holder's manifest: a disclose-only key `api` and an OAuth need
-  # `gh` CYFR attaches, which an attach-only entry meets too, the egress
-  # each names, the catalog's `tools.list`, and the target as its one
-  # dependency.
+  # `gh` CYFR attaches and the reagent reads itself, which only a
+  # disclosed entry meets, the egress each names, the catalog's
+  # `tools.list`, and the target as its one dependency.
   @manifest %{
     "name" => "cr-holder",
     "version" => "0.1.0",
@@ -65,7 +65,8 @@ defmodule Cyfr.CredentialHolderTest do
         "reason" => "to read your calendar",
         "scopes" => ["fixture.scope"],
         "hosts" => ["www.googleapis.com"],
-        "attach" => %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
+        "attach" => %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"},
+        "disclose" => true
       }
     },
     "caps" => %{
@@ -328,13 +329,6 @@ defmodule Cyfr.CredentialHolderTest do
     disclosed_entry = token_entry!(ctx, "calendar disclosed", @disclosed_token, true)
     attached_entry = token_entry!(ctx, "calendar attach-only", @attached_token, false)
 
-    # The positive control, in the same recording: a run naming the
-    # disclosed entry is dispensed its token. Each run names its own
-    # entry, both of which the person's answers allow.
-    disclosed = host!(ctx, connection: disclosed_entry.name)
-    for entry <- [disclosed_entry, attached_entry], do: always!(disclosed, @token_line, entry)
-    assert {:ok, @disclosed_token} = token(disclosed, 1)
-
     host = host!(ctx, connection: attached_entry.name)
     assert host.secrets == %{}
 
@@ -355,11 +349,33 @@ defmodule Cyfr.CredentialHolderTest do
 
     assert {:ok, _listed} = CallerHost.tool_call(host, "tools", "list")
 
-    # A dispense of the attach-only entry is refused before it is unsealed.
-    assert {:error, "guest_error", %{"type" => "oauth_error"}} = token(host, 1)
+    # The token's need is one the reagent reads, which an attach-only
+    # entry never meets: no answer can allow it, and the run naming it is
+    # asked for the disclosed entry alone.
+    assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+             Sanctum.Questions.set(
+               ctx,
+               "local",
+               "cr-holder",
+               @token_line,
+               Sanctum.Questions.line_digest(@token_line),
+               %Prima.Question.Standing{effect: :allow, caller: :person},
+               %{vault_entry_id: attached_entry.id}
+             )
+
+    assert {:error, "asked", _number} = token(host, 1)
+    assert {:ok, [%{entries: [%{vault_entry_id: offered}]}]} = Sanctum.Questions.pending(ctx)
+    assert offered == disclosed_entry.id
 
     # It still holds nothing: its work goes on.
     assert {:ok, _listed} = CallerHost.tool_call(host, "tools", "list")
+
+    # The positive control, in the same recording: a run naming the
+    # disclosed entry, which the person's answer allows, is dispensed its
+    # token.
+    disclosed = host!(ctx, connection: disclosed_entry.name)
+    always!(disclosed, @token_line, disclosed_entry)
+    assert {:ok, @disclosed_token} = token(disclosed, 1)
 
     # One scan, once every kind of answer has crossed: the attach, the
     # self-call's and the child's answers and their assignments, the tool's

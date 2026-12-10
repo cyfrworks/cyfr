@@ -784,11 +784,20 @@ defmodule Opus.Host do
   defp numbered(answer, _ask_no), do: answer
 
   # The need the manifest declares for an OAuth `provider`; a provider no
-  # declared need names dispenses nothing and asks nobody.
+  # declared need names dispenses nothing and asks nobody, and a need CYFR
+  # only attaches to requests, declaring no `disclose`, hands over no
+  # token: `disclosure_refused`, before any question, as `field_need/2`
+  # refuses its field.
   defp provider_need(authority, provider) do
     case authority |> needs() |> Enum.find(fn {_name, need} -> need.provider == provider end) do
-      {name, need} ->
+      {name, %{attach: nil} = need} ->
         {:ok, name, need}
+
+      {name, %{disclose: true} = need} ->
+        {:ok, name, need}
+
+      {_name, _attach_only} ->
+        {:error, {:guest_error, "disclosure_refused", provider}}
 
       nil ->
         {:error,
