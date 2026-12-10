@@ -172,7 +172,7 @@ for published in \
   "$HERE/tinctures/canvas-broken canvas-broken" \
   "$HERE/tinctures/canvas-probe canvas-probe"; do
   read -r dir name <<<"$published"
-  answer="$(server_fixture "$CELL" tincture "$user_id" "$dir" "$name" private)"
+  answer="$(server_fixture "$CELL" tincture "$user_id" "$dir" "$name")"
   printf '%s' "$answer" | grep -q '"entry":"' || fail "$name was not published: $answer"
 done
 

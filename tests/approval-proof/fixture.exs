@@ -5,17 +5,25 @@
 # `bin/cyfr rpc` (tests/approval-proof/run.sh `approval_fixture`). The file
 # evaluates to a function of the argument list; each command answers one
 # line, `APPROVAL=` and a JSON object of bounded, non-secret facts. It
-# grants nothing and binds nothing: the person does that in the browser.
-# It calls the real paths named below and reads back what they decided.
-# Material the use path resolves, and anything derived from a stored
-# entry's sealed bytes but whether they match, is discarded here and never
-# serialized.
+# answers no question and makes no entry: the person does that in the
+# browser. It calls the real paths named below and reads back what they
+# decided. A value the use path decides, and anything derived from a
+# stored entry's sealed bytes but whether they match, is discarded here and
+# never serialized.
 #
 # A person is named by SESSION_TOKEN, their sign-in's session, and acts
 # under the context it establishes as a request establishes it
 # (`Sanctum.Caller.establish/3`), at Prism (origin interactive). A command
 # that takes more than its arguments reads it from ASK, the question file
 # the proof wrote, by path, so nothing of it rides the command line.
+#
+# No runner runs here. A run is a root this fixture admits as the host
+# admits one (`Sanctum.ExecutionStanding.capture/1`,
+# `Arca.Execution.admit/3`), origin interactive, so its questions are
+# watched; its credential line is asked as the host asks it
+# (`Opus.Host.Question.decide/3`, which calls `Sanctum.Questions.ask/4`);
+# and a use is what a guarded call's attach decides for a request
+# (`Sanctum.Attach.check/4`, then `attach/5`), with nothing sent.
 #
 #   clock
 #       The database's time (`Arca.ServerMetaStorage.now!/0`).
@@ -26,24 +34,16 @@
 #       (`Compendium.Registry.register_from_arca/3`), the release's own
 #       install path.
 #
-#   state SESSION_TOKEN TINCTURE ASK
+#   state SESSION_TOKEN ASK
 #       In one read, everything the proof's README names, every row whole,
 #       every column as its schema reads it: every row of the athanor's
 #       `vault_entries` (tombstoned ones too), each sealed payload replaced
 #       by the outcome of comparing it with the digest ASK's `payloads`
-#       names for the entry's id; every row of its `vault_defaults`; every
-#       profile of TINCTURE in the athanor, every consent of those profiles and
-#       every binding row of those consents; every row of the athanor's
-#       `turns` and `executions`; and, once every row is read, the
+#       names for the entry's id; every row of its `vault_defaults`,
+#       `questions` and `question_answers`; and, once every row is read, the
 #       database's time. It picks no row out of a set and leaves no column
-#       out.
-#
-#       Beside it, for each source ASK's `heads` names, every profile of
-#       that source in the athanor with its head: the head's revision and
-#       how it was granted, each of its binding rows' binding fields, and
-#       the vault its source node's ingress edge carries as the owner's
-#       parser reads the head's blob (`Prima.Authority.Blob.parse/1`,
-#       `edge_to_map/1`), none where the edge binds nothing.
+#       out. The executions this fixture admits stand in for running roots
+#       and are not read.
 #
 #       A sealed payload is unsealed here as its owner unseals it
 #       (`Sanctum.VaultReader`'s private `unseal_material/2`: the same AAD,
@@ -57,74 +57,46 @@
 #       For each entry ASK's `entries` describes (provider, field and the
 #       destination the person sent), what `vault/create` stores for it: the
 #       destination's canonical text (`Prima.Destination.canonical/1`), its
-#       map as a binding carries it (`Prima.Destination.to_map/1`), and the
-#       binding digest over the entry's binding fields
-#       (`Sanctum.VaultReader.binding_digest/1`). What the request implies,
-#       for the proof to compare with what is stored.
+#       map (`Prima.Destination.to_map/1`), and the binding digest over the
+#       entry's binding fields (`Sanctum.VaultReader.binding_digest/1`). What
+#       the request implies, for the proof to compare with what is stored.
 #
-#   derived SESSION_TOKEN ASK
-#       What a commit of the decisions ASK's `spec` names writes on the
-#       consent row of TINCTURE's head: the policy blob's text, its digest, the
-#       activation's text, the shape digest and the commit digest, each built
-#       by the owner's own public builders from the installed entries and
-#       the decisions alone, as `Sanctum.Consent.Commit` builds them
-#       (`Sanctum.Consent.BlobBuilder.build/5`, `vault_resource/1`,
-#       `provided/3`, `encode/1`, `Sanctum.Consent.ShapeDerivation`,
-#       `Sanctum.Consent.ShapeDigest`, `Sanctum.Consent.CommitDigest`), and
-#       the source node's edges as the owner's parser reads that blob
-#       (`Prima.Authority.Blob.parse/1`, `edge_to_map/1`). An entry is named
-#       by its id and the request the person made for it (provider, field,
-#       destination), never by its stored row; no consent row is read. A
-#       decision names no field map, so each binding projects the automatic
-#       map of its need over the one field she typed
-#       (`Sanctum.Consent.Plan.field_map/2`), as the commit takes it.
+#   admit SESSION_TOKEN REFERENCE [CONNECTION]
+#       The root a run of REFERENCE stands on, naming the entry CONNECTION
+#       (none when empty), with no run started (`Opus.Admission.root/3`):
+#       admitted with each credential need its ingress edge carries, as the
+#       authority holds it (`Prima.Authority.Blob.Edge.need/2`: provider,
+#       fields, scopes, attach rule and whether the reagent reads it), or
+#       the refusal.
 #
-#   admit SESSION_TOKEN TINCTURE
-#       The real loader's answer for a run of TINCTURE under the person's context
-#       (`Opus.authority_for/3`'s path), with no run started: the
-#       profile and consent it roots on, the source node and the activation
-#       digest it verified for it, and the source node's edges as the loaded
-#       authority holds them; or the refusal.
+#   ask SESSION_TOKEN CALLER LINE_KIND ROOT ASK_NO [CONNECTION]
+#       The credential line of the shipped reagent LINE_KIND (`openai` or
+#       `openrouter`) asked for the call ASK_NO of the root ROOT, the run
+#       naming the entry CONNECTION (none when empty). The first ask under
+#       ROOT admits it: an execution of that id, of the reagent at its
+#       installed release (`Compendium.inspect_entry/2`), its caller CALLER
+#       (`person`, or a tincture's reference, its run's caller by publisher
+#       and name as `Opus.Record` records one), origin interactive, its lease
+#       and deadline an hour on; a later ask under ROOT reuses its execution
+#       and attempt. The request is the one `Opus.Host.Question.credential/5`
+#       builds, its digest SHA-256 of the call's root, number and line.
+#       Answers the root's attempt, release and deadline, the decision or
+#       the question that opened, and the question's row as the store holds
+#       it (`Arca.Questions.by_key/4`).
 #
-#   use SESSION_TOKEN TINCTURE ASK
-#       For each use ASK's `uses` names, the decision of the use path an
-#       attached request takes (`Sanctum.Attach.resolve/5`): the binding the
-#       loaded root's edge carries (the source's own calls, an account named
-#       on them, or a dependency's edge), for a request of a method to a URL,
-#       under the root execution id the proof names, with the profile and
-#       consent the loader admitted. No request is sent and no execution
-#       exists for the id: each answers, in the order asked, the request it
-#       decides as the proof sent it (its edge, need, account, root, method
-#       and URL) beside admitted or the refusal. The material an admission
-#       resolves is dropped here, unread. The entries' last-use writes are
-#       flushed before the answer (`Arca.RecordSink`).
+#   decision SESSION_TOKEN ROOT ASK_NO
+#       The decision of the call ASK_NO of ROOT as the run reads it
+#       (`Sanctum.Questions.wait/4`, waiting none), with the entry it names.
 #
-#   thread SESSION_TOKEN
-#       A thread of the person's, made through the `thread` operation's
-#       `create` as a console makes one, holding no message.
-#
-#   say SESSION_TOKEN THREAD_ID TEXT
-#       The person's own line TEXT on THREAD_ID, the row a person's send
-#       leaves (`Aqua.Runner`'s `message/4`: the person as author, sent by
-#       `Aqua.Runner.Admission.person()`, a text of what she typed), written
-#       and shown to the thread's panes through `Aqua.Tape.append/3`. A send
-#       writes that row through `Aqua.Tape.accept/3`, which opens its turn
-#       in the same write; this writes the row alone, so no turn exists.
-#       Answers the row's id.
-#
-#   announce SESSION_TOKEN TINCTURE THREAD_ID NAME MESSAGE_ID
-#       The resolution a launch of TINCTURE naming the account NAME takes
-#       (`Sanctum.Consent.Accounts.resolve/4`); when it is the one a turn
-#       ends on, `connection_not_granted`, the event the loop then announces
-#       on the turn's thread (`Aqua.Loop.end_for_account/2`), announced on
-#       THREAD_ID through `Aqua.Tape.announce/4`: `:consent_required` with
-#       the tincture, the person, the account and its need (none, the tincture
-#       declaring one) and MESSAGE_ID, the message of the turn that asked
-#       (`say`). No turn exists.
-#
-#   account SESSION_TOKEN TINCTURE NAME
-#       `Sanctum.Consent.Accounts.resolve/4` for NAME: the entry and the
-#       stored name, or the refusal.
+#   use SESSION_TOKEN ROOT ASK_NO METHOD URL
+#       The entry the call ASK_NO of ROOT was allowed held to a request of
+#       METHOD to URL, for the need its line names as the root's authority
+#       carries it: `Sanctum.Attach.check/4`, then `attach/5`. The value is
+#       dropped here, unread; the answer is admitted with the field map it
+#       was read by (`Sanctum.VaultReader.field_map/2`) and the attach rule,
+#       or the refusal, beside the request as the proof sent it. The
+#       entries' last-use writes are flushed before the answer
+#       (`Arca.RecordSink`).
 
 require Ecto.Query
 
@@ -160,9 +132,6 @@ fn args ->
       {:entry_unavailable, status} when is_binary(status) ->
         %{refusal: "entry_unavailable", status: status}
 
-      {:entry_unavailable, _id, status} when is_binary(status) ->
-        %{refusal: "entry_unavailable", status: status}
-
       reason ->
         %{refusal: tag.(reason)}
     end
@@ -171,10 +140,145 @@ fn args ->
       query |> Arca.Repo.all() |> Enum.map(&Map.delete(Map.from_struct(&1), :__meta__))
     end
 
+    # An optional CONNECTION argument: absent or empty names none.
+    connection = fn
+      [] -> nil
+      [""] -> nil
+      [name] -> name
+    end
+
+    # The credential line each shipped reagent's run raises for a call to
+    # the host its need names, as `Opus.Host.Question.credential/5` raises
+    # it: the reagent, its need and that host.
+    lines = %{
+      "openai" => {"openai", "api_key", "api.openai.com"},
+      "openrouter" => {"openrouter", "api_key", "openrouter.ai"}
+    }
+
+    # How long a root's lease and its questions' deadline run: past the
+    # proof's end, so no sweep ends a root the proof still asks under.
+    hold = 3600
+
+    # A run's caller in `Prima.Question.Caller`'s text: `person` for her own
+    # run, or the tincture a reference names, by its publisher and name, as
+    # a tincture's run records it (`Opus.Record`).
+    caller_of = fn
+      "person" ->
+        Prima.Question.Caller.encode(:person)
+
+      reference ->
+        {:ok, %Prima.EntryRef{namespace: publisher, name: name}} = Prima.EntryRef.parse(reference)
+        Prima.Question.Caller.encode({:tincture, publisher <> "." <> name})
+    end
+
+    run_of = fn root, attempt, reference, digest, caller, started ->
+      %{
+        execution_id: root,
+        attempt_id: attempt,
+        root_execution_id: root,
+        reagent_ref: reference,
+        release_digest: digest,
+        caller: caller,
+        deadline: DateTime.add(started, hold, :second)
+      }
+    end
+
+    # The root ROOT names, as the host holds a running one: admitted on the
+    # first ask under it, as `tests/canvas-proof/fixture.exs` `questions`
+    # admits one; a later ask reuses its execution, attempt, release and
+    # caller.
+    root_of = fn ctx, root, reagent, caller ->
+      case Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), root) do
+        %{current_attempt: attempt, reference: reference, caller: text, started_at: started} ->
+          {:ok, release} = Compendium.inspect_entry(ctx, reference)
+          {:ok, run_of.(root, attempt, reference, release["release_digest"], text, started)}
+
+        nil ->
+          {:ok, release} = Compendium.inspect_entry(ctx, Prima.EntryRef.build("r", "local", reagent))
+          reference = Prima.EntryRef.build("r", "local", reagent, release["version"])
+          text = caller_of.(caller)
+          started = DateTime.utc_now()
+
+          {:ok, grant} =
+            Sanctum.ExecutionStanding.capture(
+              Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+            )
+
+          case Arca.Execution.admit(
+                 ctx.instance,
+                 %{
+                   id: root,
+                   root_execution_id: root,
+                   reference: reference,
+                   user_id: ctx.user_id,
+                   athanor_id: ctx.athanor_id,
+                   function: "api#run",
+                   origin: :interactive,
+                   caller: text,
+                   started_at: started
+                 },
+                 lease_until: DateTime.add(started, hold, :second),
+                 grant: grant,
+                 verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+               ) do
+            {:ok, %{attempt: attempt}} ->
+              {:ok,
+               run_of.(root, attempt.attempt, reference, release["release_digest"], text, started)}
+
+            {:error, reason} ->
+              {:error, reason}
+          end
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+
+    # What a decision tells the run: allowed with the entry it names,
+    # denied, asked, none, or pending with the question's ref when the ask
+    # opened one.
+    decided = fn
+      {:answer, {:allowed, entry}} -> %{decision: "allowed", entry: entry}
+      {:answer, :allowed} -> %{decision: "allowed", entry: nil}
+      {:answer, :denied} -> %{decision: "denied", entry: nil}
+      {:answer, :asked} -> %{decision: "asked", entry: nil}
+      {:answer, {:none, reason}} -> %{decision: "none", reason: tag.(reason)}
+      {:pending, ref} -> %{decision: "pending", ref: ref}
+      :pending -> %{decision: "pending"}
+    end
+
+    # Each credential need an edge carries, by name, as the authority holds
+    # it.
+    needs_of = fn edge ->
+      Map.new(Map.keys(edge.needs), fn name ->
+        {:ok, need} = Prima.Authority.Blob.Edge.need(edge, name)
+
+        {name,
+         %{
+           provider: need.provider,
+           fields: need.fields,
+           scopes: need.scopes,
+           attach: need.attach && Prima.Manifest.Needs.attach_to_map(need.attach),
+           disclose: Map.get(need, :disclose) == true
+         }}
+      end)
+    end
+
+    # The field map a use read its own entry by: each field the need reads
+    # to the entry's field that answers it.
+    read_by = fn
+      ctx, {:entry, id}, need ->
+        {:ok, entry} = Sanctum.VaultReader.chosen(ctx, id, need)
+        Sanctum.VaultReader.field_map(entry, need)
+
+      _ctx, {:share, _id}, _need ->
+        nil
+    end
+
     # What `vault/create` stores for an attach-only entry of `provider`
     # holding the one field `field`, sent to `destination`: the canonical
-    # destination text, its map as a binding carries it, and the binding
-    # digest over the entry's binding fields.
+    # destination text, its map, and the binding digest over the entry's
+    # binding fields.
     requested = fn %{"provider" => provider, "field" => field, "destination" => destination} ->
       {:ok, parsed} = Prima.Destination.from_map(destination)
       canonical = Prima.Destination.canonical(parsed)
@@ -190,24 +294,6 @@ fn args ->
         })
 
       %{destination: canonical, map: Prima.Destination.to_map(parsed), binding_digest: digest}
-    end
-
-    # The loaded root of TINCTURE under the person's context and the source
-    # node's edges by key.
-    loaded = fn ctx, tincture ->
-      case Opus.Admission.authority_and_stamp_for(ctx, :default, tincture) do
-        {:ok, %{authority: authority, stamp: stamp}} ->
-          graph = (stamp && stamp.activation_graph) || %{}
-          {:ok, node} = Prima.Authority.Blob.node(authority.policy, tincture)
-          {:ok, authority, graph, node.edges}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    end
-
-    edge_maps = fn edges ->
-      Map.new(edges, fn {key, edge} -> {key, Prima.Authority.Blob.edge_to_map(edge)} end)
     end
 
     case args do
@@ -231,7 +317,7 @@ fn args ->
         {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
         answer.(%{name: name, version: version, entry: Map.get(entry, :id)})
 
-      ["state", token, tincture, ask] ->
+      ["state", token, ask] ->
         question = asked.(ask)
         typed = Map.get(question, "payloads", %{})
         ctx = person_ctx.(token)
@@ -267,92 +353,13 @@ fn args ->
             Ecto.Query.from(d in Arca.Schemas.VaultDefault, where: d.athanor_id == ^athanor_id)
           )
 
-        profiles =
+        questions =
+          rows_of.(Ecto.Query.from(q in Arca.Schemas.Question, where: q.athanor_id == ^athanor_id))
+
+        answers =
           rows_of.(
-            Ecto.Query.from(p in Arca.Schemas.Profile,
-              where: p.athanor_id == ^athanor_id and p.source_ref == ^tincture
-            )
+            Ecto.Query.from(a in Arca.Schemas.QuestionAnswer, where: a.athanor_id == ^athanor_id)
           )
-
-        profile_ids = Enum.map(profiles, & &1.id)
-
-        consents =
-          rows_of.(
-            Ecto.Query.from(c in Arca.Schemas.Consent,
-              where: c.athanor_id == ^athanor_id and c.profile_id in ^profile_ids
-            )
-          )
-
-        consent_ids = Enum.map(consents, & &1.id)
-
-        refs =
-          rows_of.(
-            Ecto.Query.from(r in Arca.Schemas.ConsentVaultRef,
-              where: r.athanor_id == ^athanor_id and r.consent_id in ^consent_ids
-            )
-          )
-
-        turns =
-          rows_of.(Ecto.Query.from(t in Arca.Schemas.Turn, where: t.athanor_id == ^athanor_id))
-
-        executions =
-          rows_of.(Ecto.Query.from(e in Arca.Schemas.Execution, where: e.athanor_id == ^athanor_id))
-
-        # Each named source's profiles with their heads: the binding rows'
-        # binding fields and the ingress edge's vault, never a consent's or an
-        # athanor's id.
-        binding_fields =
-          ~w(binding_key vault_entry_id via_label binding_digest lifetime_kind expires_at
-             consumed_by_root)a
-
-        head_of = fn profile ->
-          head_id = profile.head_consent_id
-
-          [consent] =
-            rows_of.(
-              Ecto.Query.from(c in Arca.Schemas.Consent,
-                where: c.athanor_id == ^athanor_id and c.id == ^head_id
-              )
-            )
-
-          bound =
-            rows_of.(
-              Ecto.Query.from(r in Arca.Schemas.ConsentVaultRef,
-                where: r.athanor_id == ^athanor_id and r.consent_id == ^head_id
-              )
-            )
-
-          {:ok, blob} = Prima.Authority.Blob.parse(consent.resolved_policy)
-          {:ok, node} = Prima.Authority.Blob.node(blob, profile.source_ref)
-
-          vault =
-            case Map.fetch(node.edges, Prima.Authority.Blob.ingress_key()) do
-              {:ok, edge} -> Map.get(Prima.Authority.Blob.edge_to_map(edge), "vault")
-              :error -> nil
-            end
-
-          %{
-            label: profile.label,
-            kind: profile.kind,
-            status: profile.status,
-            revision: consent.revision,
-            granted_via: consent.granted_via,
-            refs: Enum.map(bound, &Map.take(&1, binding_fields)),
-            vault: vault
-          }
-        end
-
-        heads =
-          Map.new(Map.get(question, "heads", []), fn source ->
-            sourced =
-              rows_of.(
-                Ecto.Query.from(p in Arca.Schemas.Profile,
-                  where: p.athanor_id == ^athanor_id and p.source_ref == ^source
-                )
-              )
-
-            {source, Enum.map(sourced, head_of)}
-          end)
 
         # The database's time once every row is read: the end of the window a
         # stored time is held to.
@@ -362,12 +369,8 @@ fn args ->
           now: DateTime.to_iso8601(now),
           entries: entries,
           defaults: defaults,
-          profiles: profiles,
-          consents: consents,
-          refs: refs,
-          turns: turns,
-          executions: executions,
-          heads: heads
+          questions: questions,
+          answers: answers
         })
 
       ["requested", _token, ask] ->
@@ -378,314 +381,132 @@ fn args ->
 
         answer.(%{entries: implied})
 
-      ["derived", token, ask] ->
+      ["admit", token, reference | named] ->
+        case Opus.Admission.root(person_ctx.(token), reference, connection: connection.(named)) do
+          {:ok, %{authority: authority}} ->
+            answer.(%{admitted: true, needs: needs_of.(authority.resources)})
+
+          {:error, reason} ->
+            answer.(Map.put(refusal.(reason), :admitted, false))
+        end
+
+      ["ask", token, caller, kind, root, ask_no | named] ->
         ctx = person_ctx.(token)
-        spec = Map.fetch!(asked.(ask), "spec")
-        tincture = Map.fetch!(spec, "tincture")
+        number = String.to_integer(ask_no)
+        {reagent, need, host} = Map.fetch!(lines, kind)
+        line = {:credential, {need, host}}
+        text = Prima.Question.Line.encode(line)
 
-        {:ok, root_entry} = Sanctum.Consent.Plan.fetch_entry(ctx, tincture)
-        {:ok, activation} = Sanctum.Consent.Entries.resolve(ctx, root_entry)
-        graph = activation.graph
-        {:ok, rows} = Sanctum.Consent.Plan.closure_rows(ctx, root_entry, graph)
+        case root_of.(ctx, root, reagent, caller) do
+          {:ok, run} ->
+            # The request as `Opus.Host.Question.credential/5` builds it; its
+            # digest binds the call, here its root, number and line.
+            request = %{
+              line: line,
+              summary: text,
+              operation: text,
+              masked: false,
+              request_digest:
+                :crypto.hash(:sha256, Enum.join([root, ask_no, text], " "))
+                |> Base.encode16(case: :lower),
+              connection: connection.(named)
+            }
 
-        manifest_of = fn key ->
-          {:ok, manifest} =
-            Prima.Manifest.decode_strict(Map.get(Map.fetch!(rows, key), :manifest))
+            decision = Sanctum.Questions.ask(ctx, run, number, request)
+            {:ok, recipient} = Sanctum.Questions.recipient(ctx)
 
-          manifest
-        end
+            row =
+              case Arca.Questions.by_key(
+                     Sanctum.Context.actor(ctx),
+                     recipient,
+                     run.attempt_id,
+                     number
+                   ) do
+                {:ok, row} ->
+                  %{
+                    ref: row.ref,
+                    line: row.line,
+                    state: row.state,
+                    caller: row.caller,
+                    vault_entry_id: row.vault_entry_id,
+                    share_id: row.share_id,
+                    standing: row.standing_answer_id != nil
+                  }
 
-        need_of = fn key, name ->
-          key
-          |> manifest_of.()
-          |> Prima.Manifest.Needs.from_manifest()
-          |> Enum.find(&(&1.name == name))
-        end
+                {:error, reason} ->
+                  refusal.(reason)
+              end
 
-        lifetime = fn
-          %{"kind" => "until", "until" => until} ->
-            {:ok, instant, 0} = DateTime.from_iso8601(until)
-            %{kind: "until", until: DateTime.truncate(instant, :microsecond)}
-
-          %{"kind" => kind} ->
-            %{kind: kind, until: nil}
-        end
-
-        digest_lifetime = fn
-          %{kind: "until", until: until} -> %{kind: "until", until: DateTime.to_iso8601(until)}
-          %{kind: kind} -> %{kind: kind}
-        end
-
-        # One decided binding of an entry the person chose, as the commit
-        # resolves it: the automatic map of the need over the field she
-        # typed, the need's scopes and attach rule, the entry's scope and the
-        # destination and digest its request implies.
-        bound = fn item, node ->
-          need = need_of.(node, Map.fetch!(item, "need"))
-          entry = Map.fetch!(item, "entry")
-          implied = requested.(entry)
-
-          %{
-            need: need.name,
-            name: Map.get(item, "name"),
-            entry_id: Map.fetch!(entry, "id"),
-            binding_digest: implied.binding_digest,
-            scope: "athanor",
-            destination: implied.map,
-            attach: Prima.Manifest.Needs.attach_to_map(need.attach),
-            fields: Sanctum.Consent.Plan.field_map(need, [Map.fetch!(entry, "field")]),
-            scopes: need.scopes,
-            lifetime: lifetime.(Map.fetch!(item, "lifetime")),
-            renew: Map.get(item, "renew", false)
-          }
-        end
-
-        bindings = for item <- Map.get(spec, "bindings", []), do: bound.(item, tincture)
-
-        selections =
-          for item <- Map.get(spec, "selections", []) do
-            item
-            |> bound.(Map.fetch!(item, "dep"))
-            |> Map.merge(%{from: Map.fetch!(item, "from"), dep: Map.fetch!(item, "dep")})
-          end
-
-        {:ok, subset} =
-          Sanctum.Consent.Normalize.subset(
-            %{subset: Map.get(spec, "subset", %{})},
-            :subset,
-            :invalid_decision
-          )
-
-        # The source's bindings ride its ingress as one resource: the default
-        # with each named account beside it (`Commit`'s `source_resource/1`).
-        source_vault =
-          case Enum.split_with(bindings, &is_nil(&1.name)) do
-            {[], []} ->
-              nil
-
-            {[default], named} ->
-              Sanctum.Consent.BlobBuilder.vault_resource(
-                Map.put(default, :named, Enum.sort_by(named, & &1.name))
-              )
-          end
-
-        {defaults, named} = Enum.split_with(selections, &is_nil(&1.name))
-        chosen = Map.new(defaults, &{{&1.from, &1.dep}, &1})
-        named = Enum.group_by(named, &{&1.from, &1.dep})
-
-        # What each node provides each of its dependencies, as the commit
-        # reads it (`Commit`'s `provided_edges/3`).
-        provided =
-          for from <- graph |> Map.keys() |> Enum.sort(),
-              manifest = manifest_of.(from),
-              dep <- Sanctum.Consent.BlobBuilder.dep_edges(manifest, graph, from),
-              %{covered: [{_need, resource}]} <- [
-                Sanctum.Consent.BlobBuilder.provided(manifest, dep, manifest_of.(dep))
-              ],
-              into: %{},
-              do: {{from, dep}, resource}
-
-        vault_fn = fn node_key, _row, _manifest -> if node_key == tincture, do: source_vault end
-
-        edge_vault_fn = fn from, dep, _row, _manifest, _provided ->
-          case Map.fetch(chosen, {from, dep}) do
-            {:ok, selection} ->
-              Sanctum.Consent.BlobBuilder.vault_resource(
-                Map.put(selection, :named, Enum.sort_by(Map.get(named, {from, dep}, []), & &1.name))
-              )
-
-            :error ->
-              Map.get(provided, {from, dep})
-          end
-        end
-
-        {:ok, nodes} =
-          Sanctum.Consent.BlobBuilder.build(ctx, graph, tincture, vault_fn,
-            rows: rows,
-            edge_vault_fn: edge_vault_fn,
-            subset: subset
-          )
-
-        {:ok, blob_json} = Sanctum.Consent.BlobBuilder.encode(nodes)
-        blob_digest = Prima.Digest.sha256(blob_json)
-        {:ok, activation_json} = Prima.JCS.encode(graph)
-        {:ok, input} = Sanctum.Consent.ShapeDerivation.shape_input(ctx, tincture)
-        {:ok, shape_digest} = Sanctum.Consent.ShapeDigest.compute(input)
-
-        # The decisions as the commit digest reads them (`Commit`'s
-        # `digest_binding/1` and `digest_selection/1`).
-        digest_binding = fn binding ->
-          binding
-          |> Map.take([:need, :binding_digest, :fields, :scopes, :name, :renew])
-          |> Map.put(:entry_id, binding.entry_id)
-          |> Map.put(:lifetime, digest_lifetime.(binding.lifetime))
-          |> Map.reject(fn {_key, value} -> is_nil(value) end)
-        end
-
-        digest_selection = fn selection ->
-          selection
-          |> Map.take([:from, :dep, :need, :binding_digest, :fields, :renew])
-          |> Map.put(:entry_id, selection.entry_id)
-          |> Map.put(:lifetime, digest_lifetime.(selection.lifetime))
-          |> Prima.MapUtil.put_present(:name, selection.name)
-        end
-
-        {:ok, commit_digest} =
-          Sanctum.Consent.CommitDigest.compute(%{
-            removed: Map.get(spec, "removed", []),
-            shape_digest: shape_digest,
-            blob_digest: blob_digest,
-            label: "default",
-            kind: :owner,
-            invoke_mode: :open_inert,
-            bindings: Enum.map(bindings, digest_binding),
-            selections: Enum.map(selections, digest_selection),
-            tool_servers: [],
-            override: false,
-            subset: subset
-          })
-
-        {:ok, blob} = Prima.Authority.Blob.parse(blob_json)
-        {:ok, node} = Prima.Authority.Blob.node(blob, tincture)
-
-        answer.(%{
-          resolved_policy: blob_json,
-          blob_digest: blob_digest,
-          activation: activation_json,
-          shape_digest: shape_digest,
-          commit_digest: commit_digest,
-          node_digest: Map.get(graph, tincture),
-          edges: edge_maps.(node.edges)
-        })
-
-      ["admit", token, tincture] ->
-        case loaded.(person_ctx.(token), tincture) do
-          {:ok, authority, graph, edges} ->
             answer.(%{
               admitted: true,
-              profile_id: authority.profile_id,
-              consent_id: authority.consent_id,
-              node_ref: tincture,
-              node_digest: Map.get(graph, tincture),
-              edges: edge_maps.(edges)
+              root: root,
+              attempt_id: run.attempt_id,
+              reagent_ref: run.reagent_ref,
+              release_digest: run.release_digest,
+              deadline: DateTime.to_iso8601(run.deadline),
+              asked: decided.(decision),
+              row: row
             })
 
           {:error, reason} ->
             answer.(Map.put(refusal.(reason), :admitted, false))
         end
 
-      ["use", token, tincture, ask] ->
+      ["decision", token, root, ask_no] ->
         ctx = person_ctx.(token)
-        uses = Map.fetch!(asked.(ask), "uses")
 
-        case loaded.(ctx, tincture) do
-          {:ok, authority, graph, edges} ->
-            results =
-              for use <- uses do
-                target = Map.fetch!(use, "edge")
+        case Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), root) do
+          %{current_attempt: attempt} ->
+            answer.(decided.(Sanctum.Questions.wait(ctx, attempt, String.to_integer(ask_no), 0)))
 
-                found =
-                  if target == Prima.Authority.Blob.ingress_key() do
-                    Map.fetch(edges, target)
-                  else
-                    case Enum.find(edges, fn {key, _edge} ->
-                           Prima.Authority.Blob.edge_target(key) == {:ok, target}
-                         end) do
-                      {_key, edge} -> {:ok, edge}
-                      nil -> :error
-                    end
-                  end
+          _none ->
+            answer.(%{decision: "none", reason: "no_root"})
+        end
 
-                node_ref =
-                  if target == Prima.Authority.Blob.ingress_key(), do: tincture, else: target
+      ["use", token, root, ask_no, method, url] ->
+        ctx = person_ctx.(token)
+        actor = Sanctum.Context.actor(ctx)
+        number = String.to_integer(ask_no)
+        {:ok, recipient} = Sanctum.Questions.recipient(ctx)
+        %{current_attempt: attempt, reference: reference} = Arca.Execution.get_tenant(actor, root)
+        {:ok, row} = Arca.Questions.by_key(actor, recipient, attempt, number)
+        {:ok, {:credential, {name, _host}}} = Prima.Question.Line.decode(row.line)
+        {:ok, %{authority: authority}} = Opus.Admission.root(ctx, reference)
+        {:ok, need} = Prima.Authority.Blob.Edge.need(authority.resources, name)
+        request = %{uri: URI.parse(url), method: method}
 
-                facts = %{
-                  node_ref: node_ref,
-                  activation_digest: Map.get(graph, node_ref),
-                  root_execution_id: Map.fetch!(use, "root"),
-                  profile_id: authority.profile_id,
-                  consent_id: authority.consent_id
+        decision =
+          case Sanctum.Questions.wait(ctx, attempt, number, 0) do
+            {:answer, {:allowed, entry}} ->
+              choice =
+                case entry do
+                  %{vault_entry_id: id} -> {:entry, id}
+                  %{share_id: id} -> {:share, id}
+                end
+
+              # The value is dropped here, unread: only the rule it would be
+              # attached by leaves.
+              with {:ok, _checked} <- Sanctum.Attach.check(ctx, recipient, need, choice),
+                   {:ok, %{attach: rule}} <-
+                     Sanctum.Attach.attach(ctx, recipient, {name, need}, choice, request) do
+                %{
+                  admitted: true,
+                  fields: read_by.(ctx, choice, need),
+                  attach: Prima.Manifest.Needs.attach_to_map(rule)
                 }
-
-                request = %{
-                  uri: URI.parse(Map.fetch!(use, "url")),
-                  method: Map.fetch!(use, "method")
-                }
-
-                decision =
-                  with {:ok, edge} <- found,
-                       {:ok, vault} <-
-                         Prima.Authority.Blob.vault_for(edge, Map.get(use, "account")) do
-                    case Sanctum.Attach.resolve(ctx, vault, Map.fetch!(use, "need"), request, facts) do
-                      # The material is dropped here, unread.
-                      {:ok, _material} -> %{admitted: true}
-                      {:error, reason} -> Map.put(refusal.(reason), :admitted, false)
-                    end
-                  else
-                    :error -> %{admitted: false, refusal: "no_edge"}
-                    {:error, reason} -> Map.put(refusal.(reason), :admitted, false)
-                  end
-
-                # The request this answers, as the proof sent it.
-                Map.put(decision, :request, Map.take(use, ~w(edge need account root method url)))
+              else
+                {:error, reason} -> Map.put(refusal.(reason), :admitted, false)
               end
 
-            :ok = Arca.RecordSink.flush(instance)
-            answer.(%{admitted: true, results: results})
+            other ->
+              %{admitted: false, refusal: "not_allowed", decided: decided.(other)}
+          end
 
-          {:error, reason} ->
-            answer.(Map.put(refusal.(reason), :admitted, false))
-        end
+        :ok = Arca.RecordSink.flush(instance)
 
-      ["thread", token] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
-        {:ok, thread} = PrismWeb.Ops.call_tool(ctx, "thread", %{"action" => "today"})
-        answer.(%{thread_id: Map.get(thread, :id) || Map.get(thread, "id")})
-
-      ["say", token, thread_id, text] ->
-        ctx = person_ctx.(token)
-
-        {:ok, row} =
-          Aqua.Tape.append(ctx, thread_id, %{
-            author: ctx.user_id,
-            sent_by: Aqua.Runner.Admission.person(),
-            content: text
-          })
-
-        answer.(%{message_id: row.id})
-
-      ["announce", token, tincture, thread_id, name, message_id] ->
-        ctx = person_ctx.(token)
-
-        case Sanctum.Consent.Accounts.resolve(ctx, :default, tincture, name) do
-          {:error, :connection_not_granted} ->
-            # What `Aqua.Loop.end_for_account/2` announces when a launch names
-            # an account its tincture does not bind; the tincture declares one need.
-            :ok =
-              Aqua.Tape.announce(ctx, thread_id, :consent_required, %{
-                ref: tincture,
-                user_id: ctx.user_id,
-                account: %{name: name, need: nil},
-                message_id: message_id
-              })
-
-            answer.(%{resolution: "connection_not_granted", announced: true})
-
-          {:ok, _bound} ->
-            answer.(%{resolution: "bound", announced: false})
-
-          {:error, reason} ->
-            answer.(%{resolution: tag.(reason), announced: false})
-        end
-
-      ["account", token, tincture, name] ->
-        case Sanctum.Consent.Accounts.resolve(person_ctx.(token), :default, tincture, name) do
-          {:ok, %{entry_id: id, name: stored}} ->
-            answer.(%{resolved: true, entry_id: id, name: stored})
-
-          {:error, reason} ->
-            answer.(Map.put(refusal.(reason), :resolved, false))
-        end
+        answer.(
+          Map.put(decision, :request, %{root: root, ask_no: number, method: method, url: url})
+        )
     end
   end)
 end

@@ -11,10 +11,11 @@
 # account at the account service's pages and sets
 # home.test up by signing in with it, then makes two keys on the Vault page
 # and shares each with everyone through the system layer's sharing sheet,
-# Ana signs in for the first time, her first sign-in binds the model key's
-# share and she is offered both, her claims meet the person cap, a
-# narrowing to a thread and a revocation refuse her, Bea is denied at the
-# door, and the administrator cannot enter Ana's athanor.
+# Ana signs in for the first time and is offered both, the credential line
+# her run of the model reagent raises offers her the model key's share on a
+# card and her "Always" lets her runs use it, her claims meet the person
+# cap, a narrowing to a thread and a revocation refuse her, Bea is denied
+# at the door, and the administrator cannot enter Ana's athanor.
 #
 # The proof asks the server for its part through the output directory
 # (`ask-N.json`), and this script answers each (`answer-N.json`): the
@@ -27,8 +28,9 @@
 # the narrowing names.
 #
 # The harness runs no execution engine and no model, so no run is started:
-# an admission is the loader's answer, and a claim is the resolver's, not
-# a request sent anywhere (README.md).
+# an admission is the root's authority built without running it, a line is
+# asked for a root execution the fixture admits, and a claim is the attach
+# path's decision, not a request sent anywhere (README.md).
 #
 # Usage: tests/share-proof/run.sh
 # VAULT_PROOF_VIEWPORT is desktop (1280x900, the default) or 720x720.
@@ -196,22 +198,22 @@ answer_ask() {
     thread)
       ANSWER="$(share_fixture thread "$admin_token" "$(asked "$ask" member)" "$(asked "$ask" name)")"
       ;;
-    derived_head)
-      ANSWER="$(share_fixture derived_head "$(token_of "$ask")" "$(asked "$ask" share_id)" \
-        "$(asked "$ask" provider)" "$(asked "$ask" field)" \
-        "$(python3 -c "import json, sys; print(json.dumps(json.load(open(sys.argv[1]))['destination']))" "$ask")")"
-      ;;
     admit) ANSWER="$(share_fixture admit "$(token_of "$ask")")" ;;
+    ask) ANSWER="$(share_fixture ask "$(token_of "$ask")" "$(asked "$ask" ask_no)")" ;;
+    decision)
+      ANSWER="$(share_fixture decision "$(token_of "$ask")" "$(asked "$ask" attempt_id)" "$(asked "$ask" ask_no)")"
+      ;;
     claim)
-      ANSWER="$(share_fixture claim "$(token_of "$ask")" "$(asked "$ask" source)" "$(asked "$ask" id)" \
+      # A claim names the need the proof states, or `-` for the one the
+      # model reagent's root carries.
+      ANSWER="$(share_fixture claim "$(token_of "$ask")" "$(asked "$ask" id)" \
         "$(asked "$ask" count)" "$(asked "$ask" url)" "$(asked "$ask" method)" \
-        "$(asked "$ask" digest)" "$(asked "$ask" field)")"
+        "$(python3 -c "import json, sys; n = json.load(open(sys.argv[1])).get('need'); print('-' if n is None else json.dumps(n))" "$ask")")"
       ;;
     held_claim)
       ANSWER="$(share_fixture held_claim "$(asked "$ask" user_id)" "$(asked "$ask" id)" "$(asked "$ask" count)" \
-        "$(asked "$ask" url)" "$(asked "$ask" method)" "$(asked "$ask" digest)" "$(asked "$ask" field)")"
+        "$(asked "$ask" url)" "$(asked "$ask" method)")"
       ;;
-    row_binding) ANSWER="$(share_fixture row_binding "$(token_of "$ask")" "$(asked "$ask" share_id)")" ;;
     focus) ANSWER="$(share_fixture focus "$admin_token" "$(asked "$ask" athanor_id)")" ;;
     *) fail "the proof asked for '$op', which this script does not do" ;;
   esac

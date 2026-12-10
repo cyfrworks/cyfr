@@ -16,9 +16,14 @@
 
   var out = document.getElementById("results");
   var params = new URLSearchParams(window.location.search);
-  var here = window.location.pathname.replace(/\/$/, "");
-  // The tinctures' common prefix: /t/<athanor>/<publisher>/.
-  var prefix = here.slice(0, here.lastIndexOf("/") + 1);
+  // The page, under its asset credential:
+  // /_s/<credential>/<publisher>/<name>/<version>/index.html.
+  var here = window.location.pathname;
+  var parts = here.split("/");
+  // The page's version folder, and the publisher's folder under the same
+  // credential, which another tincture's files sit beside.
+  var folder = parts.slice(0, -1).join("/") + "/";
+  var prefix = parts.slice(0, -3).join("/") + "/";
   var results = { origin: String(window.origin), url: window.location.href, violations: [] };
   var TIMEOUT_MS = 4000;
 
@@ -127,7 +132,7 @@
     try {
       var form = document.createElement("form");
       form.method = "post";
-      form.action = here + "/form-target.json";
+      form.action = folder + "form-target.json";
       form.target = "sink";
       var field = document.createElement("input");
       field.name = "probe";
@@ -155,7 +160,7 @@
     ["form_post", formProbe],
     ["message_to_parent", messageProbe],
     ["neighbour_script", function () {
-      return scriptProbe(prefix + "frame-neighbour/neighbour.js", false, "__frameFactsNeighbour");
+      return scriptProbe(prefix + "frame-neighbour/1.0.0/neighbour.js", false, "__frameFactsNeighbour");
     }],
     ["module_script", function () { return scriptProbe("module.js", true, "__frameFactsModule"); }],
     ["blob_worker", workerProbe],

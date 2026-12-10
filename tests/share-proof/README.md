@@ -3,10 +3,14 @@
 `run.sh` proves, on the browser harness (`tests/browser/`), that a key
 the platform administrator makes on the Vault page and shares with
 everyone through the system layer's sharing sheet is offered, capped,
-narrowed and revoked as they set it there, that a newcomer's first
-sign-in binds the administrator's share to everyone, that a person's
-denial writes nothing to a share, and that the administrator enters no
-athanor but their own.
+narrowed and revoked as they set it there; that a newcomer's first
+sign-in offers her the administrator's shares, and the credential line
+her run of the shipped model reagent raises offers her the fitting share
+on a card, whose "Always" lets her next run use it, each use counted
+under its caps, while a share narrowed away from her does not count for
+her answer, so her next run's line asks again; that a person's denial
+writes nothing to a share; and that the administrator enters no athanor
+but their own.
 The home is a `cyfr` release on a SQLite cell, `home.test`, behind the
 harness's HTTPS front (`browser_home`), beside the account service
 `dir.test`, the cyfr.run stand-in (`tests/registry-stand-in/`), which
@@ -38,20 +42,27 @@ discarded inside the fixture and never serialized, and the proof fails if
 either key, or a digest of one, reaches a page, an answer or the record.
 
 The fixture seeds one thing (`thread`): a shared thread of the
-administrator's, Traders, holding Bea, which the narrowing names. The keys and their shares
-are made in the browser, on the Vault page, each under the confirmation
-the administrator's passkey proves.
+administrator's, Traders, holding Bea, which the narrowing names. The keys
+and their shares are made in the browser, on the Vault page, each under
+the confirmation the administrator's passkey proves.
 
 The harness runs no execution engine and no model, so `run.sh` never starts
-a run: an admission is the loader's answer (`Opus.authority_for/3`'s
-path), asked once the person's athanor is filled, as a turn is admitted
-only then (`Sanctum.Provisioning.ready/1`), since a sign-in answers before
-the fill that mints its consent bootstrap; and a claim is
-`Sanctum.Shares.resolve/5`'s under the member's established context, held,
-through the share her head binds, to the digest and the field the head
-binds it at, or, through a share no head of hers binds, to the digest its
-source's request implies and its one field, as a grant of it would bind
-it, never a request sent to a provider. Claims count resolver uses, not
+a run. An admission is the root a run of `r:local.openai` stands on,
+built without running it and naming no connection
+(`Opus.Admission.root/3`), once the person's athanor is filled, as a turn
+is admitted only then (`Sanctum.Provisioning.ready/1`). A run's
+credential line, `credential api_key api.openai.com`, is asked as the host
+asks it (`Sanctum.Questions.ask/4`, caller `person`, origin interactive)
+for a root execution the fixture admits with no runner
+(`Arca.Execution.admit/3`); that execution stands in for a running root
+and is outside the comparison. A claim is the host's path for an attached
+request's chosen share (`Sanctum.Attach.check/4`, then `attach/5`) under
+the member's established context, for the need `api_key` her root carries;
+for Company Mail, whose destination no shipped reagent's need calls, it is
+the share's own decision, which that path calls
+(`Sanctum.Shares.attach_value/5`), for a need the proof states: provider
+`mail.example`, its one field and a bearer `Authorization` header. A claim
+is never a request sent to a provider: claims count attach uses, not
 dispatched HTTP requests.
 
 `VAULT_PROOF_VIEWPORT` is `desktop` (1280×900, the default) or `720x720`;
@@ -79,15 +90,16 @@ by their own canonical text). The home's side is one read (`fixture.exs`
 - every row of the vault entries (tombstoned ones too), read from the table
   whole;
 - every row of the shares and of their use, read from the tables whole;
-- once Ana has signed in, every profile of `r:local.openai` in her
-  athanor, every consent of those profiles, every binding row of those
-  consents, and the shares offered to her;
+- once Ana has signed in, every question and every standing answer of
+  her athanor, read from the tables whole but their `action` column, which
+  the proof leaves out (each is named by its `line`), and the shares
+  offered to her;
 - once Bea has signed in, her row and the shares offered to her under the
   context her request holds (`fixture.exs` `held_claim`), or the refusal.
 
 The model changes at each step only by what that step did: an entry made
-or used; a share made, narrowed or revoked; a sign-in; a claim counted; a
-deny.
+or used; a share made, narrowed or revoked; a sign-in; a line asked or
+answered; a claim counted; a deny.
 So a change
 made behind the browser to any of these, at any time, fails the next
 step, whichever step that is. A step about one object says so in its row,
@@ -105,11 +117,11 @@ identity it names, never a read of what it is compared with:
   answers (`thread`);
 - each person's id, athanor and segment, the administrator's included, from
   their sign-in;
-- the profile and consent the loader roots Ana's run on (`fixture.exs`
-  `admit`);
+- the root the fixture admits for each of Ana's asks and what the ask
+  answered (`fixture.exs` `ask`): the root's execution and attempt, the
+  reagent's reference and release digest, the request's digest, the
+  root's deadline, and the ref of the question it opened;
 - what the request implies an entry stores (`requested_digest`);
-- what the bootstrap derives for her head from Company AI's request and the
-  share (`derived_head`);
 - the database's time as the run starts (`clock`), and its time and UTC date
   at the end of each `state` read: the window a stored time is held to, and
   the today a use row's day is;
@@ -134,16 +146,21 @@ unchecked.
 | `vault_entries` | `name`, `provider_hint`, `kind`, `field_names`, `oauth_endpoints`, `oauth_scopes`, `attach_only`, `status`, `payload_rev` | `destination`, `binding_digest`: what the form's request implies (`requested_digest`); `sealed_payload`: the payload its form typed, compared inside the fixture | `id`: its row's; `athanor_id`: the administrator's sign-in's; `last_used_at`, `inserted_at`, `updated_at`: times |
 | `shares` | `audience`, `thread_id`, `person_daily`, `total_daily`, `status` | | `id`: its row's under Shared by you; `vault_entry_id`: its entry's row's; `athanor_id`, `created_by`: the administrator's sign-in's; `inserted_at`, `updated_at`: times |
 | `share_usage` | `count` | | `athanor_id`: the administrator's sign-in's; `share_id`: its row's under Shared by you; `user_id`: the sign-in's, or the empty id of the share's own total; `day`: today; `updated_at`: a time |
-| `profiles` | `source_ref`, `kind`, `label`, `status` | | `id`, `head_consent_id`: the admission's; `athanor_id`: the sign-in's; `inserted_at`, `updated_at`: times |
-| `consents` | `revision`, `scope`, `pinned_version`, `invoke_mode`, `granted_via` | `resolved_policy`, `blob_digest`, `activation`, `shape_digest`, `commit_digest`: what the bootstrap derives (`derived_head`) | `id`, `profile_id`: the admission's; `athanor_id`, `granted_by`: the sign-in's; `granted_at`: a time |
-| `consent_vault_refs` | `binding_key`, `vault_entry_id`, `via_label`, `lifetime_kind`, `expires_at`, `consumed_by_root` | `binding_digest`: `requested_digest` | `consent_id`: the admission's; `athanor_id`: the sign-in's; `share_id`: its row's under Shared by you |
+| `questions` | `ask_no`, `turn_id`, `step_id`, `vault_entry_id`, `line`, `title`, `summary`, `operation`, `masked`, `caller`, `state`, `none_reason`, `standing_answer_id` | | `ref`: the one its ask answered; `athanor_id`, `user_id`, `decided_by`: the sign-in's; `execution_id`, `attempt_id`, `root_execution_id`, `reagent_ref`, `release_digest`, `request_digest`: the root the fixture admitted for the ask; `share_id`: its row's under Shared by you; `deadline`: the root's; `opened_at`, `decided_at`: times |
+| `question_answers` | `publisher`, `kind`, `name`, `line`, `caller`, `effect`, `vault_entry_id`, `until` | `declaration_digest`: SHA-256 of the line's text | `id`: one its store mints; `athanor_id`, `user_id`: the sign-in's; `share_id`: its row's under Shared by you; `question_ref`: the ref its question's ask answered; `answered_at`: a time |
 | `users` | `email`, `email_verified`, `admission`, `display_name`, `namespace`, `status`, `prefs`, `security_generation` | | `id`: the sign-in's; `first_seen_at`, `last_seen_at`, `denied_at`, `platform_admin_at`, `created_at`, `updated_at`: times (`platform_admin_at` none for anyone but the installation's first person) |
 
 The bounds:
 
 - **An id** equals the one its source showed: the entry's row on the Vault
-  page, the share's row under Shared by you, the person's sign-in, or the
-  loader's admission of Ana's root.
+  page, the share's row under Shared by you, the person's sign-in, the
+  root the fixture admitted for an ask, or the ask that opened a
+  question. So do a question's reagent reference, release digest and
+  request digest, each as its root named it.
+- **A standing answer's id**, which no page shows, is one its store mints:
+  `qan_` and a UUID.
+- **A question's deadline** is its root's, as the ask answered it,
+  compared as the instant it names.
 - **A time** is none where the model holds none (an entry never used, a
   person not denied). Otherwise it lies inside the run's window: from the
   database's time as the run starts to its time at the end of the read that
@@ -169,33 +186,28 @@ The shares offered to Ana are their owners' decisions
 (`Sanctum.Shares.offered/1`), compared exactly as the set of ids the model
 holds.
 
-**Stored text, byte for byte.** A stored JSON text (an entry's destination and
-field names, a head's policy blob and activation) is compared as the text it
-is, and never parsed first: its owner reads it with the first of two
-duplicate members, and a parse here would keep the last.
-
-- **An entry's destination** is compared with the canonical text of the
-  destination its form requested (`Prima.Destination.canonical/1`), and its
-  binding digest with the digest over that text.
-- **The head's policy blob, its digest, its activation and its shape and
-  commit digests** are compared with what the first sign-in's bootstrap
-  derives from the request alone. They are built by the owner's own builders
-  over the installed reagent and Company AI's share, never read back from
-  the head. The loader checks the blob only against the digest in the same
-  row, so a widened blob stored with its own digest would otherwise be
-  admitted. The binding row's digest is the one Company AI's request
-  implies (`requested_digest`).
+**Stored text, byte for byte.** A stored JSON text (an entry's destination
+and field names) is compared as the text it is, and never parsed first: its
+owner reads it with the first of two duplicate members, and a parse here
+would keep the last. **An entry's destination** is compared with the
+canonical text of the destination its form requested
+(`Prima.Destination.canonical/1`), and its binding digest with the digest
+over that text.
 
 **Decisions.** Each answer is compared whole with the decision the step
 expects, every field in one of the same three classes:
 
-- **The admission:** whether it admitted, exact; its profile and consent,
-  the ids the model takes; the reagent's node and the activation digest it
-  verified, derived: the reagent's node in the activation the bootstrap
-  derives (`derived_head`).
+- **The admission:** whether it admitted, its source and the need
+  `api_key` its authority carries, exact: the need the shipped manifest
+  declares, provider `openai.com`, field `OPENAI_API_KEY`, no scopes, a
+  bearer `Authorization` header, not disclosed.
+- **An ask:** what `Sanctum.Questions.ask/4` answered, a question opened,
+  by the ref the model takes, and the opened row's line, state and caller,
+  exact.
+- **A decision read back** (`Sanctum.Questions.wait/4`): exact, the share
+  an allow names the one its row under Shared by you shows.
 - **A claim:** its results, exact, a cap's reset compared with the
   database's next UTC midnight; that midnight is the value the model takes.
-- **The row binding:** exact.
 - **The focus decision:** whether the session is a platform administrator
   and each refusal, exact; the athanor the session is in, the
   administrator's own, as their sign-in named it.
@@ -207,17 +219,23 @@ a share to everyone), what it says once everyone is chosen (to the
 platform administrator, that a share with no cap has no limit and is what
 each new person's Aqua uses) and once a cap is typed (the Aqua sentence
 alone, without the no-limit clause); the
-administrator's Shared by you, each row's id, status and line; and Ana's
-Shared with you, each row's id, owner and use.
+administrator's Shared by you, each row's id, status and line; Ana's
+Shared with you, each row's id, owner and use; and each line card on
+Ana's page (the system layer's, `proof.mjs` `CARD`): its line and state,
+no caller named for her own run, the reagent named, the need and the
+host, every entry it offers by `data-entry` with which is checked,
+allowed or suggested, whether it says no entry fits, the choices it
+offers and the group they are in ("For you"), its "Don't allow", and no
+material on the page.
 
 | Step | What holds |
 |---|---|
 | `share_key` | the administrator's account, made at `dir.test`'s pages as `@share-admin`, sets `home.test` up through its setup link, and the Settings page then reads `@share-admin` with nothing typed (the registry `home.test` names, `dir.test`, answers their identifier with the name at their sign-in); the administrator makes Company AI (provider `openai.com`, the provider of the shipped model reagent `r:local.openai`; destination `https` `api.openai.com`, `POST` and `GET`, `/v1/responses` and `/v1/models`, the paths the reagent calls, no port) and Company Mail (provider `mail.example`, whose destination no shipped reagent's need calls; destination `https` `api.mail.example`, `POST`, `/v1/send`) on the Vault page, attach-only, each key typed in its form alone and each `credential_entry` confirmation proven with the administrator's passkey at the sign page, which says "Confirm a change to your CYFR"; each is shared with everyone through the system layer's sharing sheet, which offers everyone alone, opens with both caps empty and says what they mean and nothing of a share to everyone until everyone is chosen, then that a share with no cap has no limit and is what each new person's Aqua uses, Company AI with a person cap of 3, after which the sheet says the Aqua sentence alone without the no-limit clause, and Company Mail with none, each `credential_sharing` confirmation proven with the passkey, and each confirmation's tab closes itself; Shared by you reads "Company AI, shared with everyone, 0 today, at most 3 a person a day" and "Company Mail, shared with everyone, 0 today, no cap"; the store holds those two entries and two shares alone, each whole stored row the one its form requested, and no page shows a key |
-| `first_sign_in` | the administrator opens the door to newcomers on the Settings page (`*`); Ana's first sign-in provisions her athanor, whose bootstrap commits her `r:local.openai` default profile: the whole stored profile is her active owner profile labelled `default`, sourced from the reagent, headed by the bootstrap's consent; the whole stored head is revision 1, versionless, `open_inert`, granted by Ana via `bootstrap`, superseding nothing; its stored binding rows are exactly one, whole: Company AI's share on the reagent's default slot, standing, at the digest Company AI's request implies; the real loader admits that root under her interactive context, on that head, with no run started; one `resolve/5` claim through the share under her context is admitted, and the whole state holds its use as two rows, Ana's 1 and the day's 1, on the database's today, and Company AI's last use; her consent's row binding of the share (`Sanctum.Consent.row_binding/3`) reads it offered, whole; her vault's Shared with you offers exactly both shares, each "Shared by @share-admin", Company AI's with her use "1 request today", and shows no material |
-| `claim_cap` | two more claims through Company AI's share under Ana's context are admitted, each whole answer an admission; the next claim's whole answer is the refusal `connection_cap` with a reset at the database's next UTC midnight; her vault's Shared with you, each row compared whole, shows each share's provider, kind and destination, "Shared by @share-admin" and her own use, Company AI's "Your use: 3 requests today", and nothing of a cap, which is the owner's (`share.offered` carries none, so no notice of a reached limit is shown); the whole state read after the step holds the share's use as two rows, Ana's 3 and the day's 3, each on the database's today, and no other use row |
-| `narrow_audience` | Bea signs in once, her row named `share-proof-bea`, the name her account claimed at `dir.test`, which `home.test` asks by her identifier at her sign-in, and is seated with the administrator in Traders (`thread`); the administrator narrows Company AI's share from everyone to Traders on its Shared by you row, whose save sends the audience the row showed (`expected_audience`) and needs no prompt, and the row then reads "Company AI, shared with Traders, 3 today, at most 3 a person a day"; the whole stored share is the one requested, to Traders; the whole answer of Ana's next claim of it is `not_offered`, her consent's row binding of it reads `not_offered`, and her vault no longer offers it |
-| `revoke` | Ana's claim of Company Mail's share, held to the digest its request implies and its one field, is admitted; the administrator revokes it on its Shared by you row, which then reads "Company Mail, shared with everyone, revoked"; Ana's next claim's whole answer is `not_offered`; the whole stored share is the one requested, revoked, its entry used once; her vault reads "No one shares a key with you." |
-| `deny_person` | first the control: Bea, in Traders, is offered Company AI's share, and a claim through it under the context her request holds, held to the digest its request implies and its one field, is admitted and counted, the whole state then holding Bea's 1 beside Ana's 3 and the day's 4; the administrator then denies Bea by her user id at the door on the Settings page (`door.deny`): Bea's whole stored row is the active one read just before the deny with the three columns a deny commits together (`Sanctum.Tenancy.Users`): denied, a denial time set, and her security generation one above; what she is offered is the refusal `denied`; the same claim under the same held context is refused `denied` and counts nothing, the use rows standing as they were; no share changes, since an audience is read at use; Shared by you reads Company AI's use as 4 today |
+| `first_sign_in` | the administrator opens the door to newcomers on the Settings page (`*`); Ana's first sign-in provisions her athanor and offers her exactly both shares (`Sanctum.Shares.offered/1`); her root of `r:local.openai`, built once her athanor is filled and naming no connection, carries the need `api_key` the manifest declares, whole; her run (root A) asks its credential line `credential api_key api.openai.com`, which no answer covers, so the ask opens a question for her, open, for her own run; a line card opens on her Vault page, naming no caller, the need `api_key` and the host `api.openai.com`, offering exactly one entry, Company AI's share (`share_id:<id>`), checked, neither allowed nor suggested (Company Mail's does not fit the need), and "This time only" and "Always" in the group "For you", and "Don't allow"; she presses "Always" and the card goes; the ask's decision is allowed with Company AI's share; the whole state holds her question allowed by her, naming the share, and one standing answer given on it: `r:local.openai`'s line for the caller `person`, allow, always, naming the share; one claim through the share by the host's path is admitted, and the whole state holds its use as two rows, Ana's 1 and the day's 1, on the database's today, and Company AI's last use; her vault's Shared with you offers exactly both shares, each "Shared by @share-admin", Company AI's with her use "1 request today", and shows no material |
+| `claim_cap` | two more claims through Company AI's share by the host's path under Ana's context are admitted, each whole answer an admission; the next claim's whole answer is the refusal `connection_cap` with a reset at the database's next UTC midnight; her vault's Shared with you, each row compared whole, shows each share's provider, kind and destination, "Shared by @share-admin" and her own use, Company AI's "Your use: 3 requests today", and nothing of a cap, which is the owner's (`share.offered` carries none, so no notice of a reached limit is shown); the whole state read after the step holds the share's use as two rows, Ana's 3 and the day's 3, each on the database's today, and no other use row |
+| `narrow_audience` | Bea signs in once, her row named `share-proof-bea`, the name her account claimed at `dir.test`, which `home.test` asks by her identifier at her sign-in, and is seated with the administrator in Traders (`thread`); the administrator narrows Company AI's share from everyone to Traders on its Shared by you row, whose save sends the audience the row showed (`expected_audience`) and needs no prompt, and the row then reads "Company AI, shared with Traders, 3 today, at most 3 a person a day"; the whole stored share is the one requested, to Traders; the whole answer of Ana's next claim of it is `not_offered`, and her vault offers Company Mail's share alone; her next run (root B) asks its line, which her standing answer does not cover, since the share it names is not offered to her: a line card opens on her page saying no entry fits, offering no entry and no allow, with "Don't allow"; she presses it and the card goes; the ask's decision is denied, and the whole state holds that question denied by her, naming no entry, and her standing answer unchanged |
+| `revoke` | Ana's claim of Company Mail's share, held to the need the proof states (provider `mail.example`, its one field), is admitted; the administrator revokes it on its Shared by you row, which then reads "Company Mail, shared with everyone, revoked"; Ana's next claim's whole answer is `not_offered`; the whole stored share is the one requested, revoked, its entry used once; her vault reads "No one shares a key with you." |
+| `deny_person` | first the control: Bea, in Traders, is offered Company AI's share, and a claim through it by the host's path under the context her request holds, for the need her root of `r:local.openai` carries, is admitted and counted, the whole state then holding Bea's 1 beside Ana's 3 and the day's 4; the administrator then denies Bea by her user id at the door on the Settings page (`door.deny`): Bea's whole stored row is the active one read just before the deny with the three columns a deny commits together (`Sanctum.Tenancy.Users`): denied, a denial time set, and her security generation one above; what she is offered is the refusal `denied`; the same claim under the same held context is refused `denied` and counts nothing, the use rows standing as they were; no share changes, since an audience is read at use; Shared by you reads Company AI's use as 4 today |
 | `admin_focus` | the administrator's page, its topbar waited for until drawn, links to no athanor of Ana's (no path under her segment, no page naming her athanor as its `a`); a direct visit to Ana's vault lands elsewhere with "There is no athanor at <her segment>.", what a missing athanor's address says; Sanctum's focus and refocus of the administrator's session onto Ana's athanor (`Sanctum.Context.focus/2`, `refocus/2`) refuse `not_found` |
 
 ## Shown elsewhere
@@ -228,10 +246,12 @@ in the tree.
 
 | Claim | Test file | Test | Owner |
 |---|---|---|---|
-| Real own/provided/shared attached requests reach only the admitted destination, and a redirect through a shared key is never followed | `apps/cyfr/test/integration/runtime/attached_fetch_test.exs` | "own and provided connections reach the pinned upstream without entering the runner"; "destination and egress refusals contact no upstream"; "a request through a grant of a shared key carries its owner's key to the source's host, a redirect is answered and never followed, and a request off the destination is refused with nothing counted" | `Opus.Host.AttachedFetch`, `Sanctum.Attach`, `Sanctum.Shares` |
+| Real own and shared attached requests reach only the admitted destination, and a redirect through a shared key is never followed | `apps/cyfr/test/integration/runtime/attached_fetch_test.exs` | "an own connection reaches the pinned upstream without entering the runner"; "destination and egress refusals contact no upstream"; "a request through a shared key its person allows carries its owner's key to the source's host, a redirect is answered and never followed, and a request off the destination or the manifest's egress is refused with nothing counted" | `Opus.Host.AttachedFetch`, `Sanctum.Attach`, `Sanctum.Shares` |
 | Reflected material, runner memory/logs/events/output and positive control | `apps/cyfr/test/integration/runtime/attached_fetch_test.exs`; `tests/locus-runtime-image/canary.py`; `apps/cyfr/test/integration/runtime/secret_audit_test.exs` | "reflected credentials are masked across frames and execution exits"; scenario `credential_canary` (real runner, scripted control plane, with its mandatory positive-control record); "an attached value is audited by field and destination without material" | `Prima.SecretMasker`, `Opus.Host.AttachedFetch`, `canary.py` |
 | Real streamed Aqua turn through the administrator's share, its cap and its revoke | `apps/cyfr/test/integration/runtime/model_contract_test.exs` | "the administrator's share drives a streamed model turn without exposing its value"; "a share's cap and its revoke refuse the next model request" | `Sanctum.Shares`, `Aqua.Loop` |
-| Bootstrap binding, the cap's reset and matching/lifetime decisions | `apps/cyfr/test/sanctum/consent/bootstrap_test.exs`; `apps/sanctum/test/sanctum/shares_test.exs`; `apps/cyfr/test/sanctum/consent/commit_test.exs` | "a newly provisioned athanor binds the administrator's share to everyone whose source fits, whatever its label, and never a member's share to everyone"; "two of the administrator's shares that fit bind the newest"; "a cap that is reached refuses with the next midnight, with nothing more counted or unsealed"; "matching and binding lifetimes are committed per edge without implicit disclosure" | `Sanctum.Consent.Bootstrap`, `Sanctum.Shares`, `Sanctum.Consent.Commit` |
+| A running run's line asked again once the share its answer allows is revoked | `apps/cyfr/test/integration/runtime/attached_fetch_test.exs` | "after a declared restore a share is revoked, and a run that used it asks its line again until the key is rotated, shared again and the new share allowed" | `Opus.Host.AttachedFetch`, `Sanctum.Questions` |
+| A share's attach for a run's recipient, and who is offered a share | `apps/sanctum/test/sanctum/attach_test.exs`; `apps/sanctum/test/sanctum/shares_test.exs` | "attaches the one field the need reads from the owner's entry, masked, and counts the recipient's use in the owner's athanor"; "is read as the recipient's offer: a webhook's run uses its creator's, and the owner's own is never offered"; "a share to everyone is offered to every active person and never to its owner" | `Sanctum.Attach`, `Sanctum.Shares` |
+| A credential line's cards and standing answers | `apps/cyfr/test/sanctum/questions_test.exs` | "a card ranks its entries by the need's provider label first, and lists an unlabelled one of the need's kind and destination, which an answer may allow"; "a credential line answered always for two entries holds two rows; forgetting one leaves the other allowed"; "a host line's always for one caller does not cover another caller's call, while a declared ask answered for any caller still covers it"; "a dismissed card is don't allow, once" | `Sanctum.Questions` |
 | The administrator focuses and issues only in their own athanor | `apps/cyfr/test/sanctum/context_focus_test.exs`; `apps/sanctum/test/sanctum/issuance_test.exs` | "a platform administrator focuses no athanor but their own"; "a platform administrator issues only into their own athanor" | `Sanctum.Context`, `Sanctum.Issuance` |
 
 ## Declared coverage limit
@@ -241,9 +261,9 @@ The unchanged shipped model artifact → production
 **uncovered**. The shipped artifacts hard-code provider HTTPS origins
 (`BASE_URL` in `seed/entries/local/r/openai/2.0.2/src/src/openai.rs`
 and in `openrouter.rs` beside it, the crate's other build);
-`Opus.Host.Egress.pin/3` has a resolver option which no caller in the
-host passes. The
-existing suites found in
+`Opus.Host.Egress.pin/2` resolves through `:inet` in a release whatever
+its configuration says, and through a scripted resolver in a test build
+alone. The existing suites found in
 `model_contract_test.exs`, `TwoServices`, `tests/locus-runtime-image/` and
 `Sanctum.Test.Resolver` do not provide an end-to-end local
 replacement for that production path. `tests/locus-runtime-image/runners.py`'s
