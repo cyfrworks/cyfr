@@ -2339,7 +2339,8 @@ defmodule Aqua.RunnerTest do
     end
 
     test "a call while the turn is paused on an unknown outcome writes no row and no step, " <>
-           "and becomes a step of that turn once the sender's line continues it",
+           "becomes a step of that turn once the sender's line continues it, and that line " <>
+           "skips it",
          %{ctx: ctx, workspace: ws} do
       script_http!([
         reply("put"),
@@ -2363,9 +2364,9 @@ defmodule Aqua.RunnerTest do
       assert tape_snapshot(ctx, ws.id, [put.id, id]) == before
 
       # The sender's line continues the turn, its model held: the call is a
-      # step of it by then, whether it ran before the model's round or
-      # beside it.
-      assert {:ok, %{admitted: :steer, turn_id: ^id, message_id: line}} =
+      # step of it by then, and the line skips it as it skips every step
+      # not yet run, since the model answers the newer message.
+      assert {:ok, %{admitted: :steer, turn_id: ^id}} =
                Runner.send_message(ctx, ws.id, "@aqua go on")
 
       assert_receive {:scripted_probe, model, _}, 60_000
@@ -2380,24 +2381,33 @@ defmodule Aqua.RunnerTest do
       await_ended!(ctx, id)
 
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, id)
-      [first, unknown | rest] = steps!(ctx, id)
-      assert first == model_step(ctx, id, 1, nil)
-      assert unknown == unknown_step(ctx, id, 2, "c1")
 
-      assert rest in [
-               [page_step(3, id, call, "ok"), model_step(ctx, id, 4, "text")],
-               [model_step(ctx, id, 3, "text"), page_step(4, id, call, "ok")]
-             ]
-
-      # The call waited out the pause: its step started only once the
-      # sender's line had continued the turn.
-      {:ok, %{inserted_at: continued}} = Tape.message(ctx, line)
-      [page] = for %{purpose: "page"} = step <- raw_steps!(ctx, id), do: step
-      assert DateTime.compare(page.started_at, continued) != :lt
+      assert [
+               model_step(ctx, id, 1, nil),
+               unknown_step(ctx, id, 2, "c1"),
+               page_step(3, id, call, "skipped"),
+               model_step(ctx, id, 4, "text")
+             ] == steps!(ctx, id)
 
       [carried, answered] = page_rows!(ctx, ws.id)
       assert carried == called(id, call)
-      assert answered == answered(ctx, id, call, 200, answered.content)
+      [%{id: step_id}] = for %{purpose: "page"} = step <- raw_steps!(ctx, id), do: step
+
+      assert answered == %{
+               kind: "page_result",
+               author: Prima.Author.system(),
+               sent_by: "aqua",
+               content: "a newer message arrived",
+               client_id: nil,
+               turn_id: id,
+               payload: %{
+                 "tool_call_id" => call.request,
+                 "name" => call.name,
+                 "skipped" => true,
+                 "step_id" => step_id
+               }
+             }
+
       assert chats() == 3
     end
 
