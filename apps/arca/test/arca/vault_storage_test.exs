@@ -49,65 +49,9 @@ defmodule Arca.VaultStorageTest do
     entry
   end
 
-  # A profile whose head consent references `entry_id` — the dependent a
-  # binding move has to block. `source_ref` names the reagent it
-  # consents for, a fresh one by default. A revision binds an entry only
-  # while it is active, so an entry at `needs_reauth` is bound first and
-  # then falls to `needs_reauth`, the order production reaches that state.
-  defp dependent_profile!(actor, entry_id, source_ref \\ nil) do
-    athanor = actor.athanor_id
-    reauth? = status_of(actor, entry_id).status == "needs_reauth"
-    if reauth?, do: {:ok, _} = VaultStorage.set_status(actor, entry_id, "active")
-
-    {:ok, profile} =
-      Arca.Test.Writers.put_profile(%{
-        athanor_id: athanor,
-        source_ref: source_ref || "r:local.consumer-#{System.unique_integer([:positive])}",
-        kind: "owner",
-        label: "default",
-        status: "active"
-      })
-
-    {:ok, _consent} =
-      Arca.ConsentStorage.insert_revision(
-        Arca.Test.SuiteBoot.instance(),
-        %{
-          athanor_id: athanor,
-          profile_id: profile.id,
-          revision: 1,
-          scope: "versionless",
-          pinned_version: "",
-          invoke_mode: "open_inert",
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256("{}"),
-          resolved_policy: "{}",
-          activation: "{}",
-          granted_by: "test",
-          granted_via: "bootstrap"
-        },
-        [
-          %{
-            binding_key: "r:local.consumer|@ingress|default",
-            vault_entry_id: entry_id,
-            binding_digest: "sha256:d0"
-          }
-        ],
-        nil
-      )
-
-    if reauth?, do: {:ok, _} = VaultStorage.set_status(actor, entry_id, "needs_reauth")
-    profile
-  end
-
   defp status_of(actor, id) do
     {:ok, entry} = VaultStorage.get(actor, id)
     entry
-  end
-
-  defp profile_status(actor, profile_id) do
-    {:ok, profile} = Arca.ProfileStorage.get(actor, profile_id)
-    profile.status
   end
 
   describe "the first argument is the actor" do
@@ -420,12 +364,11 @@ defmodule Arca.VaultStorageTest do
     end
   end
 
-  describe "move_binding/5 — the compare-and-set and its invalidation are one transaction" do
-    test "the binding moves and every dependent profile is blocked with it", %{actor: actor} do
+  describe "move_binding/5 — the binding compare-and-set" do
+    test "the binding moves from the digest it was read at", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
-      profile = dependent_profile!(actor, entry.id)
 
-      assert {:ok, %{affected: [affected], rebound_share_ids: []}} =
+      assert {:ok, %{affected: [], rebound_share_ids: []}} =
                VaultStorage.move_binding(
                  actor,
                  entry.id,
@@ -434,40 +377,33 @@ defmodule Arca.VaultStorageTest do
                  @blocked
                )
 
-      assert affected == profile.id
-
       row = status_of(actor, entry.id)
       assert row.binding_digest == "sha256:d1"
       assert row.oauth_scopes == ~s(["a"])
-      assert profile_status(actor, profile.id) == @blocked
       # provider_hint is not an accepted key — it lives in the AAD.
       assert row.provider_hint == ""
     end
 
-    test "two successive rebinds both commit, the second blocking the blocked dependent again",
+    test "two successive rebinds both commit, each from the digest the one before left",
          %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
-      profile = dependent_profile!(actor, entry.id)
 
       for {from, to} <- [{"sha256:d0", "sha256:d1"}, {"sha256:d1", "sha256:d2"}] do
-        assert {:ok, %{affected: [affected], rebound_share_ids: []}} =
+        assert {:ok, %{affected: [], rebound_share_ids: []}} =
                  VaultStorage.move_binding(actor, entry.id, from, %{binding_digest: to}, @blocked)
 
-        assert affected == profile.id
         assert status_of(actor, entry.id).binding_digest == to
-        assert profile_status(actor, profile.id) == @blocked
       end
     end
 
-    test "two rebinds read the same digest: one wins, the loser is refused and blocks nothing",
+    test "two rebinds read the same digest: one wins, the loser is refused and writes nothing",
          %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
-      profile = dependent_profile!(actor, entry.id)
 
       # Both readers hold "sha256:d0" — what a concurrent pair would.
       read_by_both = entry.binding_digest
 
-      assert {:ok, %{affected: [_], rebound_share_ids: []}} =
+      assert {:ok, %{affected: [], rebound_share_ids: []}} =
                VaultStorage.move_binding(
                  actor,
                  entry.id,
@@ -475,16 +411,6 @@ defmodule Arca.VaultStorageTest do
                  %{oauth_scopes: ~s(["winner"]), binding_digest: "sha256:winner"},
                  @blocked
                )
-
-      # The winner blocked the dependent; put it back so the loser's own
-      # effect on it, if any, is the only thing the assertion can see.
-      :ok =
-        Arca.ProfileStorage.transition(
-          Arca.Test.Actor.in_athanor(actor.athanor_id),
-          profile.id,
-          :any,
-          "active"
-        )
 
       assert {:error, :binding_moved} =
                VaultStorage.move_binding(
@@ -498,16 +424,12 @@ defmodule Arca.VaultStorageTest do
       row = status_of(actor, entry.id)
       assert row.binding_digest == "sha256:winner"
       assert row.oauth_scopes == ~s(["winner"])
-      # No profile points at the losing binding: the loser wrote nothing at
-      # all, so the invalidation it would have done never escaped either.
-      assert profile_status(actor, profile.id) == "active"
     end
 
     test "the destination and the disclosure move as binding columns", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
-      profile = dependent_profile!(actor, entry.id)
 
-      assert {:ok, %{affected: [_], rebound_share_ids: []}} =
+      assert {:ok, %{affected: [], rebound_share_ids: []}} =
                VaultStorage.move_binding(
                  actor,
                  entry.id,
@@ -520,13 +442,11 @@ defmodule Arca.VaultStorageTest do
       assert row.destination == @moved
       assert row.attach_only == false
       assert row.binding_digest == "sha256:d1"
-      assert profile_status(actor, profile.id) == @blocked
     end
 
     test "a move naming the OAuth endpoints, or a destination off the grammar, writes nothing",
          %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0", oauth_endpoints: ~s({"a":"b"})})
-      profile = dependent_profile!(actor, entry.id)
 
       QueryCounter.assert_queries(0, fn ->
         assert {:error, :endpoints_immutable} =
@@ -564,36 +484,6 @@ defmodule Arca.VaultStorageTest do
       assert row.oauth_endpoints == ~s({"a":"b"})
       assert row.binding_digest == "sha256:d0"
       assert row.payload_rev == 0
-      assert profile_status(actor, profile.id) == "active"
-    end
-
-    # A revoked profile is not blocked: blocking it would revive it beside
-    # the live profile of the same reagent, label and kind, which the
-    # active-identity index refuses, and the whole rebind would roll back.
-    # It stays revoked, and nothing runs through it.
-    test "a revoked profile beside a live one of its identity stays revoked; the live one is blocked",
-         %{actor: actor} do
-      entry = put!(actor, %{binding_digest: "sha256:d0"})
-      source = "r:local.shared-#{System.unique_integer([:positive])}"
-      old = dependent_profile!(actor, entry.id, source)
-      :ok = Arca.ProfileStorage.revoke_by_person(actor, old.id)
-      live = dependent_profile!(actor, entry.id, source)
-
-      assert {:ok, %{affected: [affected], rebound_share_ids: []}} =
-               VaultStorage.move_binding(
-                 actor,
-                 entry.id,
-                 "sha256:d0",
-                 %{destination: @moved, binding_digest: "sha256:d1"},
-                 @blocked
-               )
-
-      assert affected == live.id
-      assert profile_status(actor, live.id) == @blocked
-      assert profile_status(actor, old.id) == "revoked"
-
-      row = status_of(actor, entry.id)
-      assert {row.destination, row.binding_digest} == {@moved, "sha256:d1"}
     end
 
     test "a tombstoned entry has no binding to move", %{actor: actor} do
@@ -649,9 +539,8 @@ defmodule Arca.VaultStorageTest do
   describe "commit_payload/3 — a material write and everything that belongs to it" do
     test "the payload, the status and the binding move land together", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0", status: "needs_reauth"})
-      profile = dependent_profile!(actor, entry.id)
 
-      assert {:ok, %{payload_rev: 1, affected: [affected], rebound_share_ids: []}} =
+      assert {:ok, %{payload_rev: 1, affected: [], rebound_share_ids: []}} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
                  sealed_payload: "sealed-next",
@@ -663,14 +552,11 @@ defmodule Arca.VaultStorageTest do
                  }
                })
 
-      assert affected == profile.id
-
       row = status_of(actor, entry.id)
       assert row.payload_rev == 1
       assert row.sealed_payload == "sealed-next"
       assert row.status == "active"
       assert row.binding_digest == "sha256:d1"
-      assert profile_status(actor, profile.id) == @blocked
     end
 
     # A rotate or a grant read the entry at `needs_reauth`, and the owner
@@ -680,7 +566,6 @@ defmodule Arca.VaultStorageTest do
          %{actor: actor} do
       for {ended, material} <- [{"tombstoned", nil}, {"revoked", "sealed-bytes"}] do
         entry = put!(actor, %{status: "needs_reauth", binding_digest: "sha256:d0"})
-        profile = dependent_profile!(actor, entry.id)
 
         {:ok, %{revoked_share_ids: []}} =
           if ended == "tombstoned",
@@ -708,7 +593,6 @@ defmodule Arca.VaultStorageTest do
         assert row.sealed_payload == material
         assert row.payload_rev == 0
         assert row.binding_digest == "sha256:d0"
-        assert profile_status(actor, profile.id) == "active"
       end
     end
 
@@ -766,12 +650,9 @@ defmodule Arca.VaultStorageTest do
           oauth_scopes: ~s(["before"])
         })
 
-      profile = dependent_profile!(actor, entry.id)
-
       # The payload compare-and-set is the last statement in the
-      # transaction, so a lost race has the status flip, the binding move
-      # and the invalidation of every dependent profile behind it. All of
-      # it must come back.
+      # transaction, so a lost race has the status flip and the binding
+      # move behind it. Both must come back.
       assert {:error, :payload_conflict} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 7,
@@ -790,7 +671,6 @@ defmodule Arca.VaultStorageTest do
       assert row.status == "needs_reauth"
       assert row.binding_digest == "sha256:d0"
       assert row.oauth_scopes == ~s(["before"])
-      assert profile_status(actor, profile.id) == "active"
     end
 
     test "a binding that cannot move leaves the material where it was", %{actor: actor} do
@@ -816,7 +696,6 @@ defmodule Arca.VaultStorageTest do
 
     test "a crash between the writes leaves no half-granted state", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0", status: "needs_reauth"})
-      profile = dependent_profile!(actor, entry.id)
 
       # An unstorable binding column: the status flip has already been
       # written when the adapter refuses the next statement, and the
@@ -839,7 +718,6 @@ defmodule Arca.VaultStorageTest do
       assert row.payload_rev == 0
       assert row.sealed_payload == "sealed-bytes"
       assert row.binding_digest == "sha256:d0"
-      assert profile_status(actor, profile.id) == "active"
     end
   end
 
@@ -894,21 +772,13 @@ defmodule Arca.VaultStorageTest do
     setup do
       terry = Arca.Test.Shares.owner!()
       entry = Arca.Test.Shares.entry!(terry.actor)
-      share = Arca.Test.Shares.share!(terry.actor, entry.id)
-      alice = Arca.Test.Shares.owner!()
 
-      {:ok,
-       terry: terry,
-       entry: entry,
-       share: share,
-       alice: alice,
-       alices: Arca.Test.Shares.bound!(alice.athanor.id, share.id)}
+      {:ok, terry: terry, entry: entry, share: Arca.Test.Shares.share!(terry.actor, entry.id)}
     end
 
-    test "a rebind blocks the dependents of its shares in every athanor, in one transaction, " <>
+    test "a rebind answers the active shares it carried, not a revoked one, " <>
            "and leaves the shares as they are",
-         %{terry: terry, entry: entry, share: share, alice: alice, alices: alices} do
-      own = dependent_profile!(terry.actor, entry.id)
+         %{terry: terry, entry: entry, share: share} do
       traders = Arca.Test.Shares.thread!([terry.user.id])
 
       revoked =
@@ -919,7 +789,7 @@ defmodule Arca.VaultStorageTest do
 
       {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id, @blocked)
 
-      assert {:ok, %{affected: affected, rebound_share_ids: rebound}} =
+      assert {:ok, %{affected: [], rebound_share_ids: rebound}} =
                VaultStorage.move_binding(
                  terry.actor,
                  entry.id,
@@ -931,36 +801,15 @@ defmodule Arca.VaultStorageTest do
                  @blocked
                )
 
-      # The owner hears of their own profiles alone, and of the active
-      # shares the move carried, which it announces; a revoked share is
-      # carried by nothing.
-      assert affected == [own.id]
+      # The active shares the move carried, which the caller announces; a
+      # revoked share is carried by nothing.
       assert rebound == [share.id]
-      assert Arca.Test.Shares.profile_status(alice.athanor.id, alices.id) == @blocked
-      assert Arca.Test.Shares.profile_status(terry.athanor.id, own.id) == @blocked
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "active"
       assert status_of(terry.actor, entry.id).binding_digest == "sha256:d1"
     end
 
-    test "a dependent that cannot be blocked rolls the rebind back in every athanor",
-         %{terry: terry, entry: entry, alice: alice, alices: alices} do
-      assert {:error, _} =
-               VaultStorage.move_binding(
-                 terry.actor,
-                 entry.id,
-                 "sha256:d0",
-                 %{
-                   binding_digest: "sha256:d1"
-                 },
-                 "active"
-               )
-
-      assert status_of(terry.actor, entry.id).binding_digest == "sha256:d0"
-      assert Arca.Test.Shares.profile_status(alice.athanor.id, alices.id) == "active"
-    end
-
     test "a rebind to disclosure is refused while an active share names the entry",
-         %{terry: terry, entry: entry, share: share, alice: alice, alices: alices} do
+         %{terry: terry, entry: entry, share: share} do
       assert {:error, {:shared, id}} =
                VaultStorage.move_binding(
                  terry.actor,
@@ -975,7 +824,6 @@ defmodule Arca.VaultStorageTest do
 
       assert id == entry.id
       assert status_of(terry.actor, entry.id).attach_only == true
-      assert Arca.Test.Shares.profile_status(alice.athanor.id, alices.id) == "active"
 
       {:ok, _} = Arca.Shares.revoke(terry.actor, share.id, @blocked)
 
@@ -994,7 +842,7 @@ defmodule Arca.VaultStorageTest do
 
     test "a rebind to a destination without methods or paths is refused while an active " <>
            "share names the entry, with nothing written",
-         %{terry: terry, entry: entry, share: share, alice: alice, alices: alices} do
+         %{terry: terry, entry: entry, share: share} do
       before = status_of(terry.actor, entry.id)
 
       for incomplete <- [
@@ -1017,7 +865,6 @@ defmodule Arca.VaultStorageTest do
 
         assert id == entry.id
         assert status_of(terry.actor, entry.id) == before
-        assert Arca.Test.Shares.profile_status(alice.athanor.id, alices.id) == "active"
         assert Arca.Test.Shares.share_status(terry.actor, share.id) == "active"
       end
 
@@ -1038,8 +885,8 @@ defmodule Arca.VaultStorageTest do
                )
     end
 
-    test "a revoke and a delete revoke every share of the entry and block their dependents",
-         %{terry: terry, entry: entry, share: share, alice: alice, alices: alices} do
+    test "a revoke and a delete revoke every share of the entry",
+         %{terry: terry, entry: entry, share: share} do
       other = Arca.Test.Shares.entry!(terry.actor)
       kept = Arca.Test.Shares.share!(terry.actor, other.id)
 
@@ -1050,7 +897,6 @@ defmodule Arca.VaultStorageTest do
       # alone.
       assert revoked == [share.id]
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "revoked"
-      assert Arca.Test.Shares.profile_status(alice.athanor.id, alices.id) == @blocked
       assert Arca.Test.Shares.share_status(terry.actor, kept.id) == "active"
 
       # A revoke again finds no active share, and revokes and answers none.
@@ -1064,8 +910,8 @@ defmodule Arca.VaultStorageTest do
       assert Arca.Test.Shares.share_status(terry.actor, kept.id) == "revoked"
     end
 
-    test "needs_reauth leaves the shares, and a rotation leaves shares and consents as they are",
-         %{terry: terry, entry: entry, share: share, alice: alice, alices: alices} do
+    test "needs_reauth leaves the shares, and a rotation leaves them as they are",
+         %{terry: terry, entry: entry, share: share} do
       assert {:ok, %{revoked_share_ids: []}} =
                VaultStorage.set_status(terry.actor, entry.id, "needs_reauth")
 
@@ -1080,12 +926,11 @@ defmodule Arca.VaultStorageTest do
                })
 
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "active"
-      assert Arca.Test.Shares.profile_status(alice.athanor.id, alices.id) == "active"
       assert status_of(terry.actor, entry.id).binding_digest == "sha256:d0"
     end
 
     test "a material write that moves the binding answers the shares it carried",
-         %{terry: terry, entry: entry, share: share, alice: alice, alices: alices} do
+         %{terry: terry, entry: entry, share: share} do
       assert {:ok, %{payload_rev: 1, affected: [], rebound_share_ids: rebound}} =
                VaultStorage.commit_payload(terry.actor, entry.id, %{
                  expected_rev: 0,
@@ -1100,7 +945,6 @@ defmodule Arca.VaultStorageTest do
 
       assert rebound == [share.id]
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "active"
-      assert Arca.Test.Shares.profile_status(alice.athanor.id, alices.id) == @blocked
     end
   end
 end

@@ -13,34 +13,46 @@ defmodule Arca.Questions do
 
   Every function takes the actor first. Every read, answer and deletion is
   bound to the actor's athanor, and to the actor's person or the `user_id`
-  it is handed; an actor with no person is `{:error, :no_person}`.
-  `lock_entry!/3`, `lock_entries!/2` and `delete_entry!/4`
-  alone are bound to the athanor only: they are steps of an entry
-  leaving the athanor, in the transaction that removes its releases,
-  which may hold no person.
+  it is handed: a question's `user_id` is its recipient, whom the host
+  resolves (`Sanctum.Questions`), never the asking run's actor. An actor
+  with no person is `{:error, :no_person}`.
+  `lock_entry!/3`, `lock_entries!/2` and `delete_entry!/4` are bound to
+  the athanor only: they are steps of an entry leaving the athanor, in
+  the transaction that removes its releases, which may hold no person;
+  so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge, and
+  `by_step/3`, a turn's gate's read.
 
   ## A question's life
 
-  `admit/2` writes a question with the first state the decision chose, in
-  a transaction that locks the run's row and checks the asking attempt is
-  its current one and the run open: an ask whose run ended a moment
-  before leaves no row. `answer/5` decides an open question under the
-  run's lock and then the question's, the order every run-ending write
-  keeps, while its deadline is to come on the database's clock and its
-  attempt is current and its run open. The writes that end a run close
-  that run's own open questions in their own transaction (`close_run!/2`)
-  and answer which; a declared restore ends every open one and deletes
-  every standing allow itself (`Arca.SecurityTransitions`).
+  `admit/2` writes a question for its recipient with the first state the
+  decision chose. A run's question is written in a transaction that locks
+  the run's row and checks the asking attempt is its current one and the
+  run open: an ask whose run ended a moment before leaves no row. A
+  turn's question names its turn and step and no run. `answer/5` decides
+  an open question while its deadline is to come on the database's clock,
+  and a run's under the run's lock and then the question's, the order
+  every run-ending write keeps, while its attempt is current and its run
+  open. A `left` question was asked of nobody watching: it is answered
+  past its deadline and its run's end, reading no run, and one whose run
+  was purged is deleted in its answer's transaction, since no later purge
+  selects it. The writes that end a run close that run's own open
+  questions in their own transaction (`close_run!/2`) and answer which; a
+  run's purge (`purge_runs!/2`) and a thread's deletion
+  (`purge_turns!/2`) delete the questions of what goes but the `left`
+  ones, which go with their athanor; a declared restore ends every open
+  one and deletes every standing allow itself (`Arca.SecurityTransitions`).
 
   ## Standing answers
 
   An answer's identity is the athanor, person, publisher, kind, name,
-  action and caller (`any`, `Prima.Question.Caller.any/0`, for every
-  caller). The kind is the entry's letter, so an answer given for
-  `r:alice.x` never answers `t:alice.x`, and every read, match and
-  deletion of answers names it. A new answer with the same identity
-  replaces the old one; a deny for any caller also deletes that action's
-  allows for single callers, in the same transaction. An entry's answers
+  line, caller (`any`, `Prima.Question.Caller.any/0`, for every caller)
+  and, for a credential or secret line's allow, the own entry or share it
+  allows, so one such line holds a row for each entry allowed and a
+  forget (`delete_standing/2`) removes one. The kind is the entry's letter, so
+  an answer given for `r:alice.x` never answers `t:alice.x`, and every
+  read, match and deletion of answers names it. A new answer with the
+  same identity replaces the old one; a deny for any caller also deletes
+  that line's allows for single callers, in the same transaction. An entry's answers
   go in the transaction that removes its last installed release of its
   kind (`Arca.EntryStorage`). Every write and deletion of an entry's
   answers, and every removal of its releases, runs under the lock of its
@@ -53,14 +65,18 @@ defmodule Arca.Questions do
   alias Arca.Schemas.{Execution, ExecutionAttempt, Question, QuestionAnswer}
 
   @answers ~w(allowed denied)
+  # The states a question waits in for its answer.
+  @waiting ~w(open left)
   @standing_fields [
     :publisher,
     :kind,
     :name,
-    :action,
+    :line,
     :declaration_digest,
     :caller,
     :effect,
+    :vault_entry_id,
+    :share_id,
     :until,
     :question_ref
   ]
@@ -87,13 +103,15 @@ defmodule Arca.Questions do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Insert the keyed question `question` (a map of the table's columns but
-  the athanor, person, when it opened and who decided it, which are the
-  actor's, the database's clock or none) with the first state the
-  decision chose, in a transaction that locks the run's row and checks
-  the attempt is its current one and the run open. Every admitted row is
-  stamped `opened_at` with the database's clock, and a decided first
-  state `decided_at` with the same time.
+  Insert the question `question` (a map of the table's columns but the
+  athanor, when it opened and who decided it, which are the actor's, the
+  database's clock or none; its `user_id` is its recipient) with the
+  first state the decision chose. A run's question is keyed by
+  `(attempt_id, ask_no)` and written in a transaction that locks the
+  run's row and checks the attempt is its current one and the run open; a
+  turn's names its turn and step and leaves the run's columns null. Every
+  admitted row is stamped `opened_at` with the database's clock, and a
+  decided first state `decided_at` with the same time.
 
   `{:ok, row}`; `{:error, :closed}` when the run has ended or another
   attempt owns it; `{:error, :exists}` when the key
@@ -110,7 +128,7 @@ defmodule Arca.Questions do
           question
           |> Map.take(Question.__schema__(:fields))
           |> Map.drop([:decided_by, :decided_at])
-          |> Map.merge(%{athanor_id: actor.athanor_id, user_id: actor.user_id, opened_at: now})
+          |> Map.merge(%{athanor_id: actor.athanor_id, opened_at: now})
           |> decided_at(now)
           |> Question.admit_changeset()
 
@@ -128,15 +146,18 @@ defmodule Arca.Questions do
   def admit(actor, question) when athanor(actor) and is_map(question), do: {:error, :no_person}
   def admit(%Prima.Actor{}, question) when is_map(question), do: {:error, :no_athanor}
 
-  defp decided_at(%{state: "open"} = attrs, _now), do: attrs
+  defp decided_at(%{state: state} = attrs, _now) when state in @waiting, do: attrs
   defp decided_at(attrs, now), do: Map.put(attrs, :decided_at, now)
 
   defp valid(%Ecto.Changeset{valid?: true}), do: :ok
   defp valid(changeset), do: {:error, Arca.Data.invalid(changeset)}
 
   # The run's row under lock, then its attempt: the order every execution
-  # write keeps, so an admission and the run's end serialize.
+  # write keeps, so an admission and the run's end serialize. A turn's
+  # question names no run.
   # arca:db-raise-ok inside the caller's transaction
+  defp attempt_current(_athanor_id, %{turn_id: _turn}), do: :ok
+
   defp attempt_current(athanor_id, %{execution_id: execution_id, attempt_id: attempt_id}) do
     case lock_run(athanor_id, execution_id) do
       %Execution{current_attempt: ^attempt_id} ->
@@ -171,6 +192,8 @@ defmodule Arca.Questions do
   end
 
   # arca:db-raise-ok inside the caller's transaction
+  defp key_free(_athanor_id, %{turn_id: _turn}), do: :ok
+
   defp key_free(athanor_id, %{attempt_id: attempt_id, ask_no: ask_no}) do
     if Arca.Repo.exists?(keyed(athanor_id, attempt_id, ask_no)),
       do: {:error, :exists},
@@ -198,21 +221,58 @@ defmodule Arca.Questions do
     )
   end
 
-  @doc "The question the key `(attempt_id, ask_no)` names: `{:ok, row}` or `{:error, :not_found}`."
-  @spec by_key(Prima.Actor.t(), String.t(), pos_integer()) :: {:ok, row()} | {:error, term()}
-  def by_key(actor, attempt_id, ask_no)
-      when person(actor) and is_binary(attempt_id) and is_integer(ask_no) do
+  @doc """
+  The question the key `(attempt_id, ask_no)` names for its recipient
+  `user_id`: `{:ok, row}` or `{:error, :not_found}`.
+  """
+  @spec by_key(Prima.Actor.t(), String.t(), String.t(), pos_integer()) ::
+          {:ok, row()} | {:error, term()}
+  def by_key(actor, user_id, attempt_id, ask_no)
+      when person(actor) and is_binary(user_id) and is_binary(attempt_id) and is_integer(ask_no) do
     Arca.Repo.Errors.on_file(actor, "Arca.Questions.by_key", fn ->
       keyed(actor.athanor_id, attempt_id, ask_no)
-      |> where([q], q.user_id == ^actor.user_id)
+      |> where([q], q.user_id == ^user_id)
       |> Arca.Repo.one()
       |> found()
     end)
     |> Arca.Data.project()
   end
 
+  def by_key(actor, _user_id, _attempt_id, _ask_no) when athanor(actor), do: {:error, :no_person}
+  def by_key(%Prima.Actor{}, _user_id, _attempt_id, _ask_no), do: {:error, :no_athanor}
+
+  @doc false
+  # The actor's own question by key, until `Sanctum.Questions` names the
+  # recipient (`by_key/4`); removed with the old names.
+  @spec by_key(Prima.Actor.t(), String.t(), pos_integer()) :: {:ok, row()} | {:error, term()}
+  def by_key(actor, attempt_id, ask_no) when person(actor),
+    do: by_key(actor, actor.user_id, attempt_id, ask_no)
+
   def by_key(actor, _attempt_id, _ask_no) when athanor(actor), do: {:error, :no_person}
   def by_key(%Prima.Actor{}, _attempt_id, _ask_no), do: {:error, :no_athanor}
+
+  @doc """
+  The newest question of the turn `turn_id`'s step `step_id` in the
+  actor's athanor, its state and answer with it: `{:ok, row}` or
+  `{:error, :not_found}`. The read a turn's gate makes before a step's
+  call under ask; bound to the athanor alone, as the turn is.
+  """
+  @spec by_step(Prima.Actor.t(), String.t(), String.t()) :: {:ok, row()} | {:error, term()}
+  def by_step(actor, turn_id, step_id)
+      when athanor(actor) and is_binary(turn_id) and is_binary(step_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.by_step", fn ->
+      Question
+      |> QueryHelpers.where_tenant(actor)
+      |> where([q], q.turn_id == ^turn_id and q.step_id == ^step_id)
+      |> order_by([q], desc: q.opened_at, desc: q.ref)
+      |> limit(1)
+      |> Arca.Repo.one()
+      |> found()
+    end)
+    |> Arca.Data.project()
+  end
+
+  def by_step(%Prima.Actor{}, _turn_id, _step_id), do: {:error, :no_athanor}
 
   @doc "The question `ref`: `{:ok, row}` or `{:error, :not_found}`."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, row()} | {:error, term()}
@@ -226,14 +286,17 @@ defmodule Arca.Questions do
   def get(actor, _ref) when athanor(actor), do: {:error, :no_person}
   def get(%Prima.Actor{}, _ref), do: {:error, :no_athanor}
 
-  @doc "The person's open questions in the actor's athanor, soonest deadline first."
+  @doc """
+  The person's questions that wait, `open` and `left`, in the actor's
+  athanor, soonest deadline first.
+  """
   @spec list_open(Prima.Actor.t(), String.t()) :: {:ok, [row()]} | {:error, term()}
   def list_open(actor, user_id) when person(actor) and is_binary(user_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.Questions.list_open", fn ->
       {:ok,
        Question
        |> QueryHelpers.where_tenant(actor)
-       |> where([q], q.user_id == ^user_id and q.state == "open")
+       |> where([q], q.user_id == ^user_id and q.state in @waiting)
        |> order_by([q], asc: q.deadline, asc: q.ref)
        |> Arca.Repo.all()}
     end)
@@ -244,15 +307,20 @@ defmodule Arca.Questions do
   def list_open(%Prima.Actor{}, _user_id), do: {:error, :no_athanor}
 
   @doc """
-  Answer the open question `ref` with `answer` (`"allowed"` or
-  `"denied"`), decided by the actor's person on the database's clock, and,
-  when `standing` is not nil, write that standing answer (a map of
+  Answer the question `ref` with `answer` (`"allowed"` or `"denied"`),
+  decided by the actor's person on the database's clock, and, when
+  `standing` is not nil, write that standing answer (a map of
   `question_answers`' columns, `put_standing/3`'s) naming `ref` as the
-  question it came from. Under the run's lock, then the question's: the
-  question still open, its deadline to come, its attempt current and its
-  run open. `opts[:verify]` (required) then runs in the same transaction:
-  `:ok`, or `{:error, reason}`, which rolls every write back and is
-  answered.
+  question it came from. `opts[:entry]` (optional), `%{vault_entry_id: id}`
+  or `%{share_id: id}`, is the entry an allow chose for a credential or
+  secret question: it replaces the one the question named. An `open`
+  question is answered while its
+  deadline is to come, and a run's under the run's lock, then the
+  question's, while its attempt is current and its run open. A `left`
+  one is answered whenever it is still `left`, reading no run; one whose
+  run was purged is deleted in this transaction. `opts[:verify]`
+  (required) then runs in the same transaction: `:ok`, or
+  `{:error, reason}`, which rolls every write back and is answered.
 
   `{:ok, row}`; `{:error, :closed}` when the question can no longer be
   answered; `{:error, :not_found}` when `ref` is not the actor's;
@@ -265,6 +333,7 @@ defmodule Arca.Questions do
       when person(actor) and is_binary(ref) and answer in @answers and
              (is_nil(standing) or is_map(standing)) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
+    chosen = chosen(answer, Keyword.get(opts, :entry))
 
     Arca.Repo.Errors.on_file(actor, "Arca.Questions.answer", fn ->
       Arca.Repo.locking_transaction(fn ->
@@ -272,9 +341,10 @@ defmodule Arca.Questions do
 
         with {:ok, question} <- found(Arca.Repo.one(own(actor, ref))),
              :ok <- answerable(actor, question),
-             {:ok, answered} <- decide(actor, question, answer),
+             {:ok, answered} <- decide(actor, question, answer, chosen),
              :ok <- stand(actor, standing, ref),
-             :ok <- verify.() do
+             :ok <- verify.(),
+             :ok <- purged_run_goes(actor, question) do
           {:ok, answered}
         end
         |> Arca.Repo.committed()
@@ -287,20 +357,26 @@ defmodule Arca.Questions do
 
   def answer(%Prima.Actor{}, _ref, _answer, _standing, _opts), do: {:error, :no_athanor}
 
-  # The run's row, then the question's, each under lock, then the checks
-  # read under both.
+  # A left question waits for its recipient alone: no deadline, attempt or
+  # run holds it, so none is read. An open one: a run's row, then the
+  # question's, each under lock, then the checks read under both; a turn's
+  # names no run.
   # arca:db-raise-ok inside the caller's transaction
-  defp answerable(actor, %Question{} = question) do
-    run = lock_run(actor.athanor_id, question.execution_id)
+  defp answerable(actor, %Question{state: "left"} = question) do
+    case locked(actor, question) do
+      %Question{state: "left"} -> :ok
+      _moved -> {:error, :closed}
+    end
+  end
 
-    locked =
-      own(actor, question.ref)
-      |> QueryHelpers.where_tenant(actor)
-      |> Arca.Repo.one()
+  defp answerable(actor, %Question{} = question) do
+    run = if question.execution_id, do: lock_run(actor.athanor_id, question.execution_id)
+    locked = locked(actor, question)
 
     cond do
       is_nil(locked) or locked.state != "open" -> {:error, :closed}
       DateTime.compare(locked.deadline, Arca.ServerMetaStorage.now!()) != :gt -> {:error, :closed}
+      is_nil(locked.execution_id) -> :ok
       is_nil(run) or run.current_attempt != locked.attempt_id -> {:error, :closed}
       not attempt_open?(actor.athanor_id, run.id, locked.attempt_id) -> {:error, :closed}
       true -> :ok
@@ -308,13 +384,47 @@ defmodule Arca.Questions do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp decide(actor, question, answer) do
+  defp locked(actor, question) do
+    own(actor, question.ref)
+    |> QueryHelpers.where_tenant(actor)
+    |> Arca.Repo.one()
+  end
+
+  # A left question whose run's row is gone: no purge selects it again, so
+  # its answer takes it.
+  # arca:db-raise-ok inside the caller's transaction
+  defp purged_run_goes(actor, %Question{state: "left", execution_id: execution_id} = question)
+       when is_binary(execution_id) do
+    run =
+      from(e in Execution, where: e.id == ^execution_id)
+      |> QueryHelpers.where_tenant(actor)
+
+    unless Arca.Repo.exists?(run), do: Arca.Repo.delete_all(own(actor, question.ref))
+    :ok
+  end
+
+  defp purged_run_goes(_actor, _question), do: :ok
+
+  # The entry columns an allow writes: the chosen entry, the other cleared;
+  # nothing for a denial or an allow that chose none.
+  defp chosen("allowed", %{vault_entry_id: id}) when is_binary(id),
+    do: [vault_entry_id: id, share_id: nil]
+
+  defp chosen("allowed", %{share_id: id}) when is_binary(id),
+    do: [vault_entry_id: nil, share_id: id]
+
+  defp chosen(_answer, _none), do: []
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp decide(actor, question, answer, chosen) do
     {1, [answered]} =
       own(actor, question.ref)
-      |> where([q], q.state == "open")
+      |> where([q], q.state in @waiting)
       |> select([q], q)
       |> Arca.Repo.update_all(
-        set: [state: answer, decided_by: actor.user_id, decided_at: Arca.ServerMetaStorage.now!()]
+        set:
+          [state: answer, decided_by: actor.user_id, decided_at: Arca.ServerMetaStorage.now!()] ++
+            chosen
       )
 
     {:ok, answered}
@@ -394,7 +504,7 @@ defmodule Arca.Questions do
          a.user_id == ^user_id and a.publisher == ^publisher and a.kind == ^kind and
            a.name == ^name
        )
-       |> order_by([a], asc: a.action, asc: a.caller)
+       |> order_by([a], asc: a.line, asc: a.caller, asc: a.id)
        |> Arca.Repo.all()}
     end)
     |> Arca.Data.project()
@@ -407,12 +517,12 @@ defmodule Arca.Questions do
 
   @doc """
   Write the standing answer `standing` (a map of `question_answers`'
-  columns: `publisher`, `kind`, `name`, `action`, `declaration_digest`,
-  `caller`, `effect`, `until` and `question_ref`; the athanor and person
-  are the actor's, the id is minted here and the time is the database's
-  clock),
-  replacing the answer of the same identity, and, when it is a deny for
-  any caller, deleting that action's allows for single callers.
+  columns: `publisher`, `kind`, `name`, `line`, `declaration_digest`,
+  `caller`, `effect`, for a credential or secret line's allow its
+  `vault_entry_id` or `share_id`, `until` and `question_ref`; the athanor and person are
+  the actor's, the id is minted here and the time is the database's
+  clock), replacing the answer of the same identity, and, when it is a
+  deny for any caller, deleting that line's allows for single callers.
   `opts[:verify]` (required) then runs in the same transaction: `:ok`, or
   `{:error, reason}`, which rolls the write back and is answered.
 
@@ -443,9 +553,11 @@ defmodule Arca.Questions do
 
   # One statement on the identity: an upsert on its unique index, so a
   # second write of one identity waits for the first and replaces it, and
-  # neither is lost or refused. A deny for any caller then deletes the
-  # action's allows for single callers in the same transaction; one written
-  # after it stands.
+  # neither is lost or refused. A credential or secret line's allows name
+  # their entries and its deny none, so the identity alone does not replace the
+  # other effect: the answer then deletes its caller's answers of the
+  # other effect for the line, and a deny for any caller every allow of
+  # the line, in the same transaction; one written after it stands.
   # arca:db-raise-ok inside the caller's transaction
   defp put_standing_in(actor, standing) do
     changeset =
@@ -467,14 +579,7 @@ defmodule Arca.Questions do
           returning: true
         )
 
-      if stored.effect == "deny" and stored.caller == Prima.Question.Caller.any() do
-        Arca.Repo.delete_all(
-          from(a in same_action(stored),
-            where: a.effect == "allow" and a.caller != ^Prima.Question.Caller.any()
-          )
-        )
-      end
-
+      _ = Arca.Repo.delete_all(overruled(stored))
       {:ok, stored}
     else
       {:error, Arca.Data.invalid(changeset)}
@@ -494,14 +599,30 @@ defmodule Arca.Questions do
     end
   end
 
-  defp identity, do: [:athanor_id, :user_id, :publisher, :kind, :name, :action, :caller]
+  # `question_answers_line_index`: an absent entry or share reads as empty.
+  defp identity do
+    {:unsafe_fragment,
+     "(athanor_id, user_id, publisher, kind, name, line, caller, " <>
+       "COALESCE(vault_entry_id, ''), COALESCE(share_id, ''))"}
+  end
 
-  defp same_action(row) do
+  # The line's answers of the other effect the answer `row` overrules: its
+  # caller's, and for a deny for any caller every caller's allows.
+  defp overruled(%{effect: "deny", caller: caller} = row) do
+    if caller == Prima.Question.Caller.any(),
+      do: from(a in same_line(row), where: a.effect == "allow"),
+      else: from(a in same_line(row), where: a.effect == "allow" and a.caller == ^caller)
+  end
+
+  defp overruled(%{effect: "allow", caller: caller} = row),
+    do: from(a in same_line(row), where: a.effect == "deny" and a.caller == ^caller)
+
+  defp same_line(row) do
     from(a in QuestionAnswer,
       where:
         a.athanor_id == ^row.athanor_id and a.user_id == ^row.user_id and
           a.publisher == ^row.publisher and a.kind == ^row.kind and a.name == ^row.name and
-          a.action == ^row.action
+          a.line == ^row.line
     )
   end
 
@@ -636,6 +757,49 @@ defmodule Arca.Questions do
       |> Arca.Repo.update_all(set: [state: "ended", decided_at: Arca.ServerMetaStorage.now!()])
 
     Enum.sort_by(rows || [], & &1.ref)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Retention
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Delete the questions of the runs `execution_ids` in the actor's athanor
+  but the `left` ones, inside the transaction of the purge that removes
+  those runs (`Arca.Execution.delete_ids/3`): a `left` question outlives
+  its run, until it is answered or its athanor goes. Answers the count.
+  """
+  @spec purge_runs!(Prima.Actor.t(), [String.t()]) :: non_neg_integer()
+  # arca:db-raise-ok inside the caller's transaction
+  def purge_runs!(actor, execution_ids) when athanor(actor) and is_list(execution_ids) do
+    Arca.Repo.Errors.bound!(actor)
+
+    Question
+    |> QueryHelpers.where_tenant(actor)
+    |> where([q], q.execution_id in ^execution_ids)
+    |> purge!()
+  end
+
+  @doc """
+  Delete the questions of the turns `turn_ids` in the actor's athanor but
+  the `left` ones, inside the transaction of the thread deletion that
+  removes those turns (`Arca.ThreadStorage`). Answers the count.
+  """
+  @spec purge_turns!(Prima.Actor.t(), [String.t()]) :: non_neg_integer()
+  # arca:db-raise-ok inside the caller's transaction
+  def purge_turns!(actor, turn_ids) when athanor(actor) and is_list(turn_ids) do
+    Arca.Repo.Errors.bound!(actor)
+
+    Question
+    |> QueryHelpers.where_tenant(actor)
+    |> where([q], q.turn_id in ^turn_ids)
+    |> purge!()
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp purge!(query) do
+    {count, _} = query |> where([q], q.state != "left") |> Arca.Repo.delete_all()
+    count
   end
 
   defp found(nil), do: {:error, :not_found}

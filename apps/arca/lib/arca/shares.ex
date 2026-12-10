@@ -39,13 +39,11 @@ defmodule Arca.Shares do
   audience they admitted under against the row as they read it
   (`same_audience?/2`), so one racing a narrowing is refused rather than
   admitted outside the audience. `revoke/3` runs in one locking
-  transaction, so it serializes with a use's claim (`Arca.ShareUsage`),
-  and blocks every profile, in every athanor, whose
-  head binds it (`Arca.ConsentStorage.block_dependents/4`) in the same
-  transaction. A share has no delete: a revoked share stays, so a consent
-  that bound it reads it no longer offered.
+  transaction, so it serializes with a use's claim (`Arca.ShareUsage`).
+  A share has no delete: a revoked share stays, so an answer that allowed
+  it reads it no longer offered.
 
-  `revoke_by_entry/3`, `revoke_by_athanor/2` and `revoke_all/1` are the
+  `revoke_by_entry/2`, `revoke_by_athanor/1` and `revoke_all/1` are the
   cascades the entry's revoke and delete (`Arca.VaultStorage`), the
   standing transitions and the declared restore
   (`Arca.SecurityTransitions`) run inside their own transactions. Each
@@ -111,7 +109,7 @@ defmodule Arca.Shares do
   @typedoc "Who a share is offered to: `everyone`, or one shared thread's people."
   @type audience :: %{audience: String.t(), thread_id: String.t() | nil}
 
-  @typedoc "What a revocation revoked and the profiles it blocked."
+  @typedoc "What a revocation revoked; `blocked` is empty."
   @type revoked :: %{share_ids: [String.t()], blocked: [{String.t(), String.t()}]}
 
   @doc """
@@ -523,13 +521,11 @@ defmodule Arca.Shares do
     do: {:error, :no_athanor}
 
   @doc """
-  Revoke a share of the actor's athanor and block its dependents, in one
-  transaction: the share's row is taken exclusive and moved to `revoked`
-  (`Arca.StatusTransitions`'s `:shares`), and every profile, in every
-  athanor, whose head binds it and that is not itself revoked takes
-  `blocked_status`. A share already revoked is revoked again and its
-  dependents blocked again, so a retry finishes what an earlier attempt
-  left. One the athanor does not hold is `{:error, :not_found}`.
+  Revoke a share of the actor's athanor, in one transaction: the share's
+  row is taken exclusive and moved to `revoked` (`Arca.StatusTransitions`'s
+  `:shares`). A share already revoked is revoked again, so a retry
+  finishes what an earlier attempt left. One the athanor does not hold is
+  `{:error, :not_found}`. `blocked_status` is not read.
   """
   @spec revoke(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, revoked()} | {:error, :not_found | :no_athanor | term()}
@@ -538,7 +534,7 @@ defmodule Arca.Shares do
     Arca.Repo.Errors.on_file(actor, "Arca.Shares.revoke", fn ->
       Arca.Repo.locking_transaction(fn ->
         actor
-        |> revoking(from(s in Share, where: s.id == ^id), blocked_status)
+        |> revoking(from(s in Share, where: s.id == ^id))
         |> one_revoked()
         |> Arca.Repo.committed()
       end)
@@ -550,61 +546,53 @@ defmodule Arca.Shares do
 
   @doc """
   Revoke every active share of the entry `entry_id` of the actor's
-  athanor and block their dependents with `blocked_status`, in the
-  caller's transaction: the entry's revoke and delete
+  athanor, in the caller's transaction: the entry's revoke and delete
   (`Arca.VaultStorage`), which hold the entry's row.
   """
-  @spec revoke_by_entry(Prima.Actor.t(), String.t(), String.t()) ::
+  @spec revoke_by_entry(Prima.Actor.t(), String.t()) ::
           {:ok, revoked()} | {:error, :no_athanor | term()}
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def revoke_by_entry(%Prima.Actor{athanor_id: athanor_id} = actor, entry_id, blocked_status)
-      when resolved(athanor_id) and is_binary(entry_id) and is_binary(blocked_status) do
+  def revoke_by_entry(%Prima.Actor{athanor_id: athanor_id} = actor, entry_id)
+      when resolved(athanor_id) and is_binary(entry_id) do
     Arca.Repo.Errors.bound!(actor)
 
     Arca.Repo.locking_transaction(fn ->
       actor
-      |> revoking(
-        from(s in Share, where: s.vault_entry_id == ^entry_id and s.status == "active"),
-        blocked_status
-      )
+      |> revoking(from(s in Share, where: s.vault_entry_id == ^entry_id and s.status == "active"))
       |> Arca.Repo.committed()
     end)
     |> revoked_result()
   end
 
-  def revoke_by_entry(%Prima.Actor{}, entry_id, blocked_status)
-      when is_binary(entry_id) and is_binary(blocked_status),
-      do: {:error, :no_athanor}
+  def revoke_by_entry(%Prima.Actor{}, entry_id) when is_binary(entry_id),
+    do: {:error, :no_athanor}
 
   @doc """
-  Revoke every active share of the actor's athanor and block their
-  dependents with `blocked_status`, in the caller's transaction: a
-  denial, a retirement or an archive (`Arca.SecurityTransitions`), which
-  hold the owner's person and athanor rows.
+  Revoke every active share of the actor's athanor, in the caller's
+  transaction: a denial, a retirement or an archive
+  (`Arca.SecurityTransitions`), which hold the owner's person and athanor
+  rows.
   """
-  @spec revoke_by_athanor(Prima.Actor.t(), String.t()) ::
-          {:ok, revoked()} | {:error, :no_athanor | term()}
+  @spec revoke_by_athanor(Prima.Actor.t()) :: {:ok, revoked()} | {:error, :no_athanor | term()}
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def revoke_by_athanor(%Prima.Actor{athanor_id: athanor_id} = actor, blocked_status)
-      when resolved(athanor_id) and is_binary(blocked_status) do
+  def revoke_by_athanor(%Prima.Actor{athanor_id: athanor_id} = actor)
+      when resolved(athanor_id) do
     Arca.Repo.Errors.bound!(actor)
 
     Arca.Repo.locking_transaction(fn ->
       actor
-      |> revoking(from(s in Share, where: s.status == "active"), blocked_status)
+      |> revoking(from(s in Share, where: s.status == "active"))
       |> Arca.Repo.committed()
     end)
     |> revoked_result()
   end
 
-  def revoke_by_athanor(%Prima.Actor{}, blocked_status) when is_binary(blocked_status),
-    do: {:error, :no_athanor}
+  def revoke_by_athanor(%Prima.Actor{}), do: {:error, :no_athanor}
 
   @doc """
   Move every active share on the server to `revoked`, answering their
   ids: the declared restore's statement (`Arca.SecurityTransitions`),
-  inside its transaction, which blocks every profile itself. Platform
-  scope only.
+  inside its transaction. Platform scope only.
   """
   @spec revoke_all(Prima.Actor.t()) :: {:ok, [String.t()]} | {:error, :cross_tenant | term()}
   # arca:unscoped-ok a declared restore revokes every share of the server, in every athanor.
@@ -625,14 +613,9 @@ defmodule Arca.Shares do
   def revoke_all(%Prima.Actor{}), do: {:error, :cross_tenant}
 
   # The shares of the actor's athanor that `query` names, read in id order
-  # and moved to `revoked` from what the domain admits, then their
-  # dependents blocked. Answers the shares it held, so a caller asking for
-  # one share can tell an absent one apart.
-  defp revoking(
-         %Prima.Actor{athanor_id: athanor_id, instance: instance},
-         query,
-         blocked_status
-       ) do
+  # and moved to `revoked` from what the domain admits. Answers the shares
+  # it held, so a caller asking for one share can tell an absent one apart.
+  defp revoking(%Prima.Actor{athanor_id: athanor_id}, query) do
     {:ok, from} = Arca.StatusTransitions.from(:shares, "revoked")
 
     held =
@@ -647,15 +630,7 @@ defmodule Arca.Shares do
       |> Arca.QueryHelpers.where_athanor(athanor_id)
       |> Arca.Repo.update_all(set: [status: "revoked", updated_at: now()])
 
-    with {:ok, blocked} <-
-           Arca.ConsentStorage.block_dependents(
-             Prima.Actor.in_athanor(instance, athanor_id),
-             nil,
-             ids,
-             blocked_status
-           ) do
-      {:ok, %{share_ids: ids, blocked: blocked}}
-    end
+    {:ok, %{share_ids: ids, blocked: []}}
   end
 
   # A function transaction answers `{:ok, value}` or its rollback.

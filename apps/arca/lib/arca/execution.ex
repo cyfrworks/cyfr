@@ -939,7 +939,8 @@ defmodule Arca.Execution do
   Deletes the named executions of an athanor on `instance`'s file — the
   retention kinds' write, after the payloads those rows reference were
   released (`Arca.ExecutionPayloads.release/2`; the database refuses a
-  row whose payload is still held).
+  row whose payload is still held) — and, in the same transaction, their
+  questions but the `left` ones (`Arca.Questions.purge_runs!/2`).
   """
   @spec delete_ids(Prima.Instance.t(), [String.t()], keyword()) ::
           {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
@@ -949,12 +950,16 @@ defmodule Arca.Execution do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
     Arca.Repo.Errors.on_file(instance, "Arca.Execution.delete_ids", fn ->
-      {count, _} =
-        from(e in Row, where: e.id in ^ids)
-        |> Arca.QueryHelpers.where_athanor(athanor_id)
-        |> Arca.Repo.delete_all()
+      Arca.Repo.locking_transaction(fn ->
+        _questions = Arca.Questions.purge_runs!(Prima.Actor.in_athanor(instance, athanor_id), ids)
 
-      {:ok, count}
+        {count, _} =
+          from(e in Row, where: e.id in ^ids)
+          |> Arca.QueryHelpers.where_athanor(athanor_id)
+          |> Arca.Repo.delete_all()
+
+        count
+      end)
     end)
   end
 

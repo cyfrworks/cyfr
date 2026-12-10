@@ -89,7 +89,7 @@ defmodule Arca.TurnStorage do
       resume nor start it (`:ended_by` `:recovery`), records an `error` report with
       the error as its summary; cancelled by an act of the person
       (`:ended_by` `:person`: a stop, a deletion of what it read, the
-      consent restart, the athanor's archive) records `stopped` and no
+      athanor's archive) records `stopped` and no
       report; any other end records nothing;
     * the person's stop of the thread (`stop_work/3`), which ends all
       that remains to run there and in its crew threads and records
@@ -2215,9 +2215,8 @@ defmodule Arca.TurnStorage do
   (`athanor_generation`), with its pins (`:agent_revision_digest`,
   `:agent_capability_digest`), its recovery limit (`:recovery_limit`, a
   positive count, required), the brain it runs on when it asks a
-  reagent brain's model (`:brain_ref`, `:brain_profile_id` and
-  `:brain_consent_id`, all three or none: the release and the brain's own
-  grant, written here and nowhere else), and the consumption boundary set
+  reagent brain's model (`:brain_ref`, the release, written here and
+  nowhere else), and the consumption boundary set
   to the highest seq the turn may read now. A grant of another athanor
   is `{:error, :not_standing}`, and the check's refusal is answered as
   itself, with nothing written.
@@ -2298,17 +2297,10 @@ defmodule Arca.TurnStorage do
        else: :ok
   end
 
-  # The brain a turn pins with its start: a reagent release with the
-  # brain's own grant, all three or none.
-  defp brain_pin!(%{brain_ref: ref, brain_profile_id: profile, brain_consent_id: consent})
-       when is_binary(ref) and is_binary(profile) and is_binary(consent),
-       do: [brain_ref: ref, brain_profile_id: profile, brain_consent_id: consent]
-
-  defp brain_pin!(attrs) do
-    if Enum.any?([:brain_ref, :brain_profile_id, :brain_consent_id], &Map.has_key?(attrs, &1)),
-      do: Arca.Repo.rollback(:illegal_transition),
-      else: []
-  end
+  # The brain a turn pins with its start: a reagent release, or none.
+  defp brain_pin!(%{brain_ref: ref}) when is_binary(ref), do: [brain_ref: ref]
+  defp brain_pin!(%{brain_ref: _not_a_release}), do: Arca.Repo.rollback(:illegal_transition)
+  defp brain_pin!(_none), do: []
 
   @doc """
   Pin the program row a turn's brain runs on, once: the same row again is
@@ -2409,7 +2401,7 @@ defmodule Arca.TurnStorage do
   `completed | failed | cancelled | uncertain`; `attrs`: `:fence`,
   `:error`, and on a cancel `:ended_by`, who cancelled it: `:person`
   for an act of the person's (a stop, a deletion of what it read, the
-  consent restart, the athanor's archive) or `:recovery` for a turn the
+  athanor's archive) or `:recovery` for a turn the
   server could neither resume nor start for its sender, which a
   workspace thread's state reads (the
   moduledoc's "Workspace threads"); any other value, or one on another

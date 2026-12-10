@@ -219,38 +219,28 @@ defmodule Arca.TurnTransitionContractTest do
   # ---------------------------------------------------------------------------
 
   describe "a turn's brain is pinned with its start, once" do
-    # The release and the brain's own grant are written in the start's own
-    # write, all three or none, and no later start writes another: the row
-    # is the turn's one source of it.
+    # The release is written in the start's own write, and no later start
+    # writes another: the row is the turn's one source of it.
     test "the start writes the brain's pin, and no second start replaces it",
          %{actor: actor, thread: thread} do
       turn = accept!(actor, thread)
 
       assert {:error, :illegal_transition} =
+               TurnStorage.start(actor, turn.id, start_attrs(turn, %{brain_ref: nil}))
+
+      {:ok, started} =
+        TurnStorage.start(actor, turn.id, start_attrs(turn, %{brain_ref: "r:local.openai:2.0.0"}))
+
+      assert %{brain_ref: "r:local.openai:2.0.0"} = started
+
+      assert {:error, :not_accepted} =
                TurnStorage.start(
                  actor,
                  turn.id,
-                 start_attrs(turn, %{
-                   brain_ref: "r:local.openai:2.0.0",
-                   brain_profile_id: "prof_brain"
-                 })
+                 start_attrs(turn, %{brain_ref: "r:local.other:1.0.0"})
                )
 
-      pin = %{
-        brain_ref: "r:local.openai:2.0.0",
-        brain_profile_id: "prof_brain",
-        brain_consent_id: "con_one"
-      }
-
-      {:ok, started} = TurnStorage.start(actor, turn.id, start_attrs(turn, pin))
-      assert Map.take(started, Map.keys(pin)) == pin
-
-      other = %{pin | brain_consent_id: "con_two"}
-
-      assert {:error, :not_accepted} =
-               TurnStorage.start(actor, turn.id, start_attrs(turn, other))
-
-      assert {:ok, %{brain_consent_id: "con_one"}} = TurnStorage.get(actor, turn.id)
+      assert {:ok, %{brain_ref: "r:local.openai:2.0.0"}} = TurnStorage.get(actor, turn.id)
     end
   end
 
