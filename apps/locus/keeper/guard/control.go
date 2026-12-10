@@ -98,6 +98,9 @@
 // cleared since, established connections with them: the keeper that spoke
 // over it is gone, or will kill every routed space before it dials again
 // (Client), so a route never outlives the keeper's knowledge of it.
+// Only the guard's word withdraws a route and its connections, and a route
+// it cannot withdraw within its bound ends the guard, and its namespace
+// with every route (retryPending).
 package guard
 
 import (

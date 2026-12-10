@@ -19,7 +19,9 @@ import (
 // carries its content (cyfr's package apparmor), Docker starts a container
 // only under a profile the host has loaded by that name, and the keeper
 // proves at boot that it runs under its image's name, enforced
-// (Confinement). The profile's content is its tests' to prove.
+// (Confinement). The profile's content is its tests' to prove. Where the
+// host enforces no AppArmor, nothing stands in the masks' place, and the
+// keeper alone, never a space, may write /proc/sys.
 
 // ProfileNameFile is where the image keeps the name of the profile its
 // release runs under: cyfr's apps/codex/internal/apparmor/name.
