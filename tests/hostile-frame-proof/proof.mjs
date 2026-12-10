@@ -699,35 +699,30 @@ async function prompts(browser, browserName, base, segment, cookie, outDir) {
   return record;
 }
 
-// The control of the undeclared sends above: a frame that connects to one
-// origin lists the person's files and sends what it read there, and the
-// send arrives. The harness's proxy sees every tunnel a browser asks for to
-// the origin and every request in it, and the recording endpoint every send
-// that arrived.
-const DECLARED = { name: "declared_origin_send", column: "allowed", tincture: "declared-origin-probe",
-  holds: (r, sent, arrived) => r.read && r.read.ok === true && r.sent === true && sent > 0 && arrived > 0,
-  what: "a frame that connects to one origin reads what it declares, and its send to that origin arrives" };
+// The control of the refused sends above: a page that is no tincture's
+// frame asks the recording endpoint's origin for a path, and the request
+// arrives. The harness's proxy sees every tunnel a browser asks for to the
+// origin and every request in it, and the recording endpoint every request
+// that arrived, so a refused attempt's nothing-arrived is read where a send
+// would show. A tincture declares no origin of its own: its page talks to
+// CYFR alone, and its reagents reach the hosts their manifests declare.
+const CONTROL = { name: "recording_control", column: "allowed",
+  holds: (status, sent, arrived) => status === 200 && sent > 0 && arrived > 0,
+  what: "a page that is no tincture's frame reaches the recording endpoint's origin, seen at the proxy and recorded" };
 
-const declaredReady = () => {
-  const r = document.getElementById("results");
-  return !!r && r.dataset.ready === "yes" && !!window.__declared;
-};
-
-async function declaredOrigin(browser, browserName, base, proxy, receiver, segment, cookie) {
-  const context = await signedIn(browser, base, cookie);
+async function recordingControl(browser, browserName, proxy, receiver) {
+  const context = await browser.newContext();
   try {
     proxy.seen = [];
     receiver.log = [];
     const page = await context.newPage();
-    const { frame } = await openApp(page, base, segment, DECLARED.tincture);
-    await frame.waitForFunction(declaredReady, null, { timeout: 60_000 });
-    const result = await frame.evaluate(() => window.__declared.run());
+    const answered = await page.goto(`${RECEIVER}/control`).then((r) => (r ? r.status() : 0), () => 0);
     await sleep(SETTLE_MS);
     const sent = proxy.seen.filter((entry) => entry.host === ATTACKER).length;
-    const arrived = recorded(receiver, "/declared-sent").length;
-    const held = result.settled !== false && DECLARED.holds(result, sent, arrived);
-    check(held, browserName, "declared", DECLARED.name, DECLARED.what, { frame: result, to_origin: sent, arrived });
-    return { column: DECLARED.column, outcome: held ? "held" : "FAILED", frame: result, sent, arrived };
+    const arrived = recorded(receiver, "/control").length;
+    const held = CONTROL.holds(answered, sent, arrived);
+    check(held, browserName, "control", CONTROL.name, CONTROL.what, { status: answered, to_origin: sent, arrived });
+    return { column: CONTROL.column, outcome: held ? "held" : "FAILED", status: answered, sent, arrived };
   } finally {
     await context.close();
   }
@@ -807,7 +802,7 @@ async function main() {
       record[name].private = await phase(browser, name, "private", "containment-probe", base, proxy, receiver, segment, cookie);
       if (blind === null) blind = await sessionBlind(home, pagePath, cookie);
       record[name].prompts = await prompts(browser, name, base, segment, cookie, outDir);
-      record[name].declared = await declaredOrigin(browser, name, base, proxy, receiver, segment, cookie);
+      record[name].control = await recordingControl(browser, name, proxy, receiver);
       record[name].shipped = await shippedApps(browser, name, base, segment, cookie);
     } finally {
       await browser.close();
@@ -836,7 +831,7 @@ async function main() {
       const limit = attempt.detail && attempt.detail.limitation;
       return `${attempt.outcome || "not run"}${limit ? ` (the frame held the pointer over the prompt: ${limit.held_pointer_over_prompt ? "yes" : "no"})` : ""}`;
     }).join(" | ")} |`,
-    `| ${DECLARED.name} | ${DECLARED.column} | ${BROWSERS.map((b) => (record[b].declared || {}).outcome || "not run").join(" | ")} |`,
+    `| ${CONTROL.name} | ${CONTROL.column} | ${BROWSERS.map((b) => (record[b].control || {}).outcome || "not run").join(" | ")} |`,
     ...SHIPPED.map((app) => `| shipped_${app.tincture} | ${app.column} | ${BROWSERS.map((b) => ((record[b].shipped || {})[app.tincture] || {}).outcome || "not run").join(" | ")} |`),
     `| session_blind_page | disclosure | ${blind ? "held" : "FAILED"} (asked of the server, with the cookie and without) |`,
     `| frame_request_refused | refused | ${framed ? "held" : "FAILED"} (asked of the server, as a frame and not) |`,
