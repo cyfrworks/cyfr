@@ -12,7 +12,7 @@ defmodule Aqua.Files.Seed do
   `ensure/1` makes it at an athanor's first read of its agents or packs,
   which reads what the athanor holds whatever it answers, and a turn's
   admission asks it and refuses on its answer; a seed already made, an
-  athanor holding any unit of Aqua's tree, answers at once. A seed that
+  athanor holding a unit that ships, answers at once. A seed that
   cannot be made is logged.
   `sync/1` is the boot's re-sync: for every filled athanor it copies the
   shipped units only when the athanor holds none, so a person's edits are
@@ -37,9 +37,10 @@ defmodule Aqua.Files.Seed do
   @sync_poll_ms 250
 
   @doc """
-  The athanor's seed, made unless the athanor already holds a unit of
-  Aqua's tree, whatever its agent index holds (a soul that does not parse
-  indexes no agent): `:ok`, or why it could not be made — the shipped
+  The athanor's seed, made unless the athanor already holds a unit that
+  ships, edited or not, whatever its agent index holds (a soul that does
+  not parse indexes no agent) and whatever it made itself (a scroll in its
+  own pack before Aqua was seeded): `:ok`, or why it could not be made — the shipped
   soul not well-formed (`{:error, {:aqua_template, reason}}`), the claim
   held by another attempt or lost to one (`{:error, :provisioning_busy}`),
   a context of no athanor (`{:error, :no_athanor}`).
@@ -49,7 +50,7 @@ defmodule Aqua.Files.Seed do
       when is_binary(athanor_id) and athanor_id != "" do
     case Arca.Overlay.unit_statuses(Context.actor(ctx), "aqua") do
       {:ok, statuses} ->
-        if held?(statuses),
+        if seeded?(statuses),
           do: :ok,
           else:
             instance
@@ -127,7 +128,9 @@ defmodule Aqua.Files.Seed do
 
     case Arca.Overlay.unit_statuses(actor, "aqua") do
       {:ok, statuses} ->
-        if not held?(statuses) and statuses != %{} do
+        held? = Enum.any?(statuses, fn {_unit, status} -> status != :available end)
+
+        if not held? and statuses != %{} do
           case Arca.Overlay.materialize_shipped(actor, "aqua", claim: fence(claim)) do
             {:ok, copied} ->
               Logger.info(
@@ -156,10 +159,9 @@ defmodule Aqua.Files.Seed do
     index(ctx, athanor_id, claim)
   end
 
-  # Whether the athanor holds any unit of Aqua's tree: one it copied in
-  # or made itself, edited or not. A shipped unit it does not hold is
-  # `:available`.
-  defp held?(statuses), do: Enum.any?(statuses, fn {_unit, status} -> status != :available end)
+  # Whether the athanor holds a unit that ships, edited or not: a shipped
+  # unit it does not hold is `:available`, and one it made itself `:own`.
+  defp seeded?(statuses), do: Enum.any?(statuses, fn {_unit, status} -> status == :shipped end)
 
   # The athanor's agents as rows, derived from the tree just filled or
   # moved, written in the transaction that holds the claim: a seed a
