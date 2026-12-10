@@ -23,10 +23,10 @@ defmodule Cyfr.ModelContractTest do
   here, binds the key as a disclosed entry the fixture reads, so a script
   can name it and the host's masking is what keeps it from a viewer.
   Attach (`@tag mode: :attach`) has the platform administrator share
-  with everyone a key to a loopback upstream, which the person's first
-  sign-in binds: the fixture's step makes its request on the connection,
-  CYFR attaches the key, and the key reaches the upstream and nothing
-  else.
+  with everyone a key to a loopback upstream, which the person allows for
+  the fixture's line: the fixture's step makes its request on the
+  connection, CYFR attaches the key, and the key reaches the upstream and
+  nothing else.
   """
 
   use ExUnit.Case, async: false
@@ -99,14 +99,14 @@ defmodule Cyfr.ModelContractTest do
         {:ok, ctx: ctx}
 
       :attach ->
-        # The key is shared before the athanor is filled, so its person's
-        # first sign-in binds it; the wire is watched for what the runner
-        # sent.
+        # The key is shared with everyone and the person allows it for the
+        # fixture's line; the wire is watched for what the runner sent.
         TwoServices.watch!()
         port = Fixture.upstream!(@upstream_answer)
         admin = Fixture.administrator!()
         share = Fixture.share_key!(admin, port, @canary, Map.get(tags, :caps, %{}))
         ctx = Fixture.athanor!()
+        :ok = Fixture.allow_share!(ctx, share)
 
         on_exit(fn ->
           Prima.Test.Slots.clear_unreaped(
@@ -488,7 +488,7 @@ defmodule Cyfr.ModelContractTest do
              report(ctx, id)
 
     assert is_binary(system) and system != ""
-    assert Enum.map(tools, & &1["name"]) == ["notes", "system", "ui", "request_setup"]
+    assert Enum.map(tools, & &1["name"]) == ["notes", "system", "ui"]
 
     # A tool's parameters cross as the JSON text of its schema.
     for %{"name" => name, "description" => description, "parameters" => parameters} = tool <-
@@ -927,9 +927,10 @@ defmodule Cyfr.ModelContractTest do
     admin: admin,
     share: share
   } do
-    # The person's first sign-in bound the administrator's share.
-    assert [%{share_id: bound, vault_entry_id: nil, via_label: nil}] = fixture_refs(ctx)
-    assert bound == share.id
+    # The person's standing answer for the fixture's line names the
+    # administrator's share.
+    assert [%{share_id: allowed, vault_entry_id: nil}] = fixture_answers(ctx)
+    assert allowed == share.id
 
     body = ~s({"model":"chat-fixture","messages":[{"role":"user","content":"hello"}]})
     deltas = ["Attached, ", "then ", "streamed."]
@@ -1015,9 +1016,9 @@ defmodule Cyfr.ModelContractTest do
 
     assert :ok = Sanctum.Shares.revoke(admin, share.id)
     played = play(ctx, attached_step(port, "Revoked."))
-    # The revoke blocked the fixture's own profile, whose grant the turn's
-    # model call runs under: the turn says the brain has no key before the
-    # model runs.
+    # Revoked, the share fits the fixture's need no more, and the person
+    # has no entry of their own that does: the turn says the brain has no
+    # key before the model runs.
     no_key = Prima.Refusal.message({:crew_unready, "fixture", :no_key})
     assert %{status: "failed", error: ^no_key} = played.turn
     assert [] = agent_rows(played)
@@ -1254,13 +1255,10 @@ defmodule Cyfr.ModelContractTest do
     ]
   end
 
-  # The fixture's binding rows on its own default profile's head.
-  defp fixture_refs(ctx) do
-    actor = Sanctum.Context.actor(ctx)
-    {:ok, profiles} = Arca.ConsentStorage.profiles(actor, Fixture.ref())
-    %{id: profile_id} = Enum.find(profiles, &(&1.label == "default"))
-    {:ok, _head, refs} = Arca.ConsentStorage.get_head(actor, profile_id)
-    refs
+  # The person's standing answers for the fixture's lines.
+  defp fixture_answers(ctx) do
+    {:ok, %{answers: answers}} = Sanctum.Questions.answers(ctx, "local", "openai")
+    answers
   end
 
   # The uses counted against the administrator's share today, as its

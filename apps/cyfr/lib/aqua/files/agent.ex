@@ -48,7 +48,9 @@ defmodule Aqua.Files.Agent do
   prompt, `tools`, the tools it and every crew member are offered (each
   `tool.action`, `native_search` or `server:tool`, one action an entry:
   there is no wildcard, every action of a tool is listed by name; an
-  absent list offers nothing), `disabled`, and `member`, the name of the
+  absent list offers nothing), `tools_mode` (`automatic`, the default
+  when absent, or `manual`, where every tool call asks its person first,
+  `Aqua.Loop.Policy`), `disabled`, and `member`, the name of the
   crew member that holds it, whose brain, model and options the soul
   runs with (`resolve/3`, `seated/2`). A soul file that names a brain, a
   model or options of its own is refused
@@ -65,7 +67,7 @@ defmodule Aqua.Files.Agent do
   one folder.
 
   A crew member is offered the soul's tools (`under_soul/2`) on every
-  job, so a `tools` list in a crew file refuses the file, and so does anything below a crew file's frontmatter
+  job, under the soul's `tools_mode`, so a `tools` list in a crew file refuses the file, and so does anything below a crew file's frontmatter
   (`:crew_has_no_prompt`), with the sentence `prompt_refused/1` says:
   nothing runs a prompt CYFR no longer shows. A file that still holds the
   retired `tool_policy` is refused, soul or crew (`:tool_policy_retired`),
@@ -98,6 +100,7 @@ defmodule Aqua.Files.Agent do
           model: String.t() | nil,
           options: %{String.t() => option_value()},
           tools: [String.t()],
+          tools_mode: Prima.Authority.tools_mode(),
           prompt: String.t() | nil,
           member: String.t() | nil,
           holder: holder() | nil
@@ -132,7 +135,8 @@ defmodule Aqua.Files.Agent do
   `tool_policy` in any file (`:tool_policy_retired`), a brain, model or
   options in the soul's file (`:seat_has_brain`), a soul's `member` that
   is not text (`{:member_invalid, value}`), a `tools`
-  list outside the grammar (`check_tools/1`), a `tools` list in a crew
+  list outside the grammar (`check_tools/1`), a soul's `tools_mode` that
+  is neither `automatic` nor `manual` (`{:tools_mode_invalid, value}`), a `tools` list in a crew
   member's file (`:crew_has_no_tools`), anything below a crew member's
   frontmatter (`:crew_has_no_prompt`), `options` that are not a flat map
   of strings, integers and booleans (`:options_invalid`), or a brain
@@ -153,6 +157,7 @@ defmodule Aqua.Files.Agent do
          :ok <- no_seat_brain(name, meta),
          {:ok, member} <- member_of(name, meta),
          {:ok, tools} <- tools_of(name, meta),
+         {:ok, tools_mode} <- tools_mode_of(name, meta),
          {:ok, options} <- options_of(meta["options"]),
          {:ok, prompt} <- prompt_of(name, body),
          agent = %{
@@ -166,6 +171,7 @@ defmodule Aqua.Files.Agent do
            model: blank_to_nil(meta["model"]),
            options: options,
            tools: tools,
+           tools_mode: tools_mode,
            prompt: prompt,
            member: member,
            holder: nil
@@ -210,7 +216,8 @@ defmodule Aqua.Files.Agent do
       if AquaPath.soul?(name) do
         with {:ok, holder} <- holder_read(ctx, agent.member), do: {:ok, seated(agent, holder)}
       else
-        with {:ok, tools} <- soul_tools(ctx), do: {:ok, under_soul(agent, tools)}
+        with {:ok, {tools, mode}} <- soul_tools(ctx),
+             do: {:ok, %{under_soul(agent, tools) | tools_mode: mode}}
       end
     end
   end
@@ -298,19 +305,19 @@ defmodule Aqua.Files.Agent do
     if AquaPath.soul?(name), do: agent, else: %{agent | tools: soul_tools}
   end
 
-  # The soul's tools as the tree holds them now; an athanor with no soul,
-  # a soul set aside or one that does not parse offers its crew none, as
-  # `list/1` does. A store that cannot answer is its refusal.
+  # The soul's tools and their mode as the tree holds them now; an athanor
+  # with no soul, a soul set aside or one that does not parse offers its
+  # crew none, as `list/1` does. A store that cannot answer is its refusal.
   defp soul_tools(ctx) do
     case Arca.get(Sanctum.Context.actor(ctx), AquaPath.soul_file()) do
       {:ok, bytes} ->
         case parse(AquaPath.soul_name(), bytes) do
-          {:ok, %{disabled: false} = soul} -> {:ok, soul.tools}
-          _set_aside_or_unparsed -> {:ok, []}
+          {:ok, %{disabled: false} = soul} -> {:ok, {soul.tools, soul.tools_mode}}
+          _set_aside_or_unparsed -> {:ok, {[], :automatic}}
         end
 
       {:error, :not_found} ->
-        {:ok, []}
+        {:ok, {[], :automatic}}
 
       {:error, _} = error ->
         error
@@ -320,8 +327,8 @@ defmodule Aqua.Files.Agent do
   @doc """
   Serialize an agent back to its file — the inverse of `parse/2`. A crew
   member's file carries no tools, no member and no body, whatever the
-  agent map holds; the soul's carries its title, its member, its tools and its
-  prompt, and no brain of its own.
+  agent map holds; the soul's carries its title, its member, its tools,
+  their mode when it is `manual`, and its prompt, and no brain of its own.
   """
   @spec serialize(t()) :: binary()
   def serialize(%{name: name} = agent) do
@@ -333,6 +340,7 @@ defmodule Aqua.Files.Agent do
           {"title", agent.title},
           {"description", blank_to_nil(agent.description)},
           {"member", Map.get(agent, :member)},
+          {"tools_mode", if(Map.get(agent, :tools_mode) == :manual, do: "manual")},
           {"disabled", if(agent.disabled, do: true)}
         ]
       else
@@ -436,10 +444,10 @@ defmodule Aqua.Files.Agent do
             {:error, reason} -> {[], [{AquaPath.soul_name(), reason}]}
           end
 
-        tools =
+        {tools, mode} =
           case soul do
-            [%{disabled: false, tools: tools}] -> tools
-            _none_or_disabled -> []
+            [%{disabled: false, tools: tools, tools_mode: mode}] -> {tools, mode}
+            _none_or_disabled -> {[], :automatic}
           end
 
         {crew, errors} =
@@ -452,7 +460,7 @@ defmodule Aqua.Files.Agent do
           |> Enum.reject(&AquaPath.soul?/1)
           |> Enum.reduce({[], errors}, fn name, {ok, errs} ->
             case read(ctx, name) do
-              {:ok, member} -> {[under_soul(member, tools) | ok], errs}
+              {:ok, member} -> {[%{under_soul(member, tools) | tools_mode: mode} | ok], errs}
               {:error, reason} -> {ok, [{name, reason} | errs]}
             end
           end)
@@ -492,7 +500,8 @@ defmodule Aqua.Files.Agent do
   The security-relevant subset of an agent, as a manifest: what it is
   (soul or crew), which brain (a reagent or a program row) and model run
   it with which options, its access among them, whether it is disabled
-  and the tools it is offered (a crew member's are the soul's; the
+  and the tools it is offered and whether each call asks first (a crew
+  member's are the soul's; the
   soul's brain and options are those of the crew member it runs on,
   `seated/2`,
   so they move its capability as the member's own move). The program is the
@@ -520,6 +529,10 @@ defmodule Aqua.Files.Agent do
     |> Prima.MapUtil.put_present("program", Map.get(agent, :program))
     |> Prima.MapUtil.put_present("model", agent.model)
     |> Prima.MapUtil.put_present("options", if(options == %{}, do: nil, else: options))
+    |> Prima.MapUtil.put_present(
+      "tools_mode",
+      if(Map.get(agent, :tools_mode) == :manual, do: "manual")
+    )
   end
 
   @doc "The digest of `to_manifest/1`: the agent's capability revision."
@@ -589,6 +602,18 @@ defmodule Aqua.Files.Agent do
       AquaPath.soul?(name) -> {:ok, body}
       String.trim(body) == "" -> {:ok, nil}
       true -> {:error, :crew_has_no_prompt}
+    end
+  end
+
+  # The soul's tools ask first only when its file says `manual`; absent,
+  # they run as the loop decides. Read on the soul alone: a crew member
+  # runs under the soul's (`resolve/3`).
+  defp tools_mode_of(name, meta) do
+    case {AquaPath.soul?(name), meta["tools_mode"]} do
+      {false, _any} -> {:ok, :automatic}
+      {true, absent} when absent in [nil, "automatic"] -> {:ok, :automatic}
+      {true, "manual"} -> {:ok, :manual}
+      {true, other} -> {:error, {:tools_mode_invalid, other}}
     end
   end
 
