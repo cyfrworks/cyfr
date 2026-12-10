@@ -4,8 +4,8 @@
 defmodule Cyfr.Integration.Locus.EmbedTest do
   @moduledoc """
   A reagent that embeds libraries, built for real by the Locus builds
-  service over the signed build wire (`Cyfr.Test.LocusService`),
-  registered with the entry tool and run on the runtime's runner through
+  service over the signed build wire (`Cyfr.Test.LocusService`), which
+  registers its entry before it answers, and run on the runtime's runner through
   the execution tool: its typed call into each library answers; a library
   runs on its own as an ordinary reagent with none; the reagent published
   with the entry tool's push to a registry (`Cyfr.Test.RegistryStub`) and
@@ -154,13 +154,12 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     sources!(ctx, world, lib_rs, ~w(indicators))
   end
 
-  # Build it with the build tool, then register it with the entry tool,
-  # as the build's own registration would, and answer its row.
+  # Build it with the build tool, which registers its entry before it
+  # answers, and answer the row that registration leaves.
   defp build_and_register!(ctx) do
-    assert {:ok, %{status: "compiled", digest: built}} =
+    assert {:ok, %{status: "compiled", digest: built, registration: "registered"}} =
              Build.handle("build", ctx, %{"action" => "compile", "reference" => @reference})
 
-    assert {:ok, _} = Compendium.Providers.Entry.handle(ctx, %{"action" => "register"})
     assert {:ok, row} = Registry.get(ctx, "averages", "0.1.0", "local", "r")
     assert row.digest == built
     row
