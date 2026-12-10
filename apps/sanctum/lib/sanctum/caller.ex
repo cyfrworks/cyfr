@@ -291,11 +291,9 @@ defmodule Sanctum.Caller do
           permissions: [:execute],
           athanor_id: webhook.athanor_id,
           auth_method: :webhook,
-          # A webhook is not anonymous: the hook is operator-created and
-          # consented (profile_id is required at create), so its bound
-          # executions may read their vault material.
+          # The hook is its creator's: its runs ask its creator
+          # (`Sanctum.Questions`), whose answers choose the entries they use.
           authenticated: true,
-          anonymous: false,
           request_id: Keyword.get(opts, :request_id),
           entry: Keyword.get(opts, :entry)
         )

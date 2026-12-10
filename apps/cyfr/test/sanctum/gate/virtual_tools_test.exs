@@ -12,13 +12,12 @@ defmodule Sanctum.Gate.VirtualToolsTest do
 
   alias Sanctum.VirtualTools
 
-  test "the four families, each on its reagent" do
-    assert VirtualTools.tools() == ["files", "http", "request_setup", "storage"]
+  test "the three families, each on its reagent" do
+    assert VirtualTools.tools() == ["files", "http", "storage"]
 
     assert VirtualTools.reagent_for("files") == "r:local.files"
     assert VirtualTools.reagent_for("storage") == "r:local.files"
     assert VirtualTools.reagent_for("http") == "r:local.http"
-    assert VirtualTools.reagent_for("request_setup") == nil
     assert VirtualTools.reagent_for("entry") == nil
     assert VirtualTools.reagent_for(nil) == nil
 
@@ -55,7 +54,6 @@ defmodule Sanctum.Gate.VirtualToolsTest do
                 {"put", :external},
                 {"read", :read}
               ]},
-             {"request_setup", [{"open", :write}]},
              {"storage",
               [{"delete", :destructive}, {"list", :read}, {"read", :read}, {"write", :write}]}
            ]
@@ -74,9 +72,9 @@ defmodule Sanctum.Gate.VirtualToolsTest do
     assert VirtualTools.action("files", "nope") == nil
     assert VirtualTools.actions_of("entry") == []
 
-    assert length(VirtualTools.action_pairs()) == 23
+    assert length(VirtualTools.action_pairs()) == 22
     assert VirtualTools.action_pairs() == Enum.sort(VirtualTools.action_pairs())
-    assert "request_setup.open" in VirtualTools.action_pairs()
+    refute "request_setup.open" in VirtualTools.action_pairs()
   end
 
   test "only the files and storage reads are replay-safe" do
@@ -127,7 +125,7 @@ defmodule Sanctum.Gate.VirtualToolsTest do
              "files.#{action} names no path"
     end
 
-    for tool <- ~w(storage http request_setup), action <- VirtualTools.actions_of(tool) do
+    for tool <- ~w(storage http), action <- VirtualTools.actions_of(tool) do
       refute Map.has_key?(VirtualTools.action(tool, action), :resource),
              "#{tool}.#{action} names a resource"
     end

@@ -128,8 +128,7 @@ defmodule Sanctum.Pairing do
   can give a proof: a signed-in browser session (`:session`), or a paired
   device (`:device`) whose paired client stands, read here
   (`Sanctum.DeviceCerts.client_standing/1`). A key, a guest body, a
-  tincture, a webhook, a schedule, the system and an anonymous caller
-  confirm nothing. The system layer reads it to hide a control and never
+  tincture, a webhook, a schedule and the system confirm nothing. The system layer reads it to hide a control and never
   decides by it: the operation a confirmation dispatches is decided where
   the change is.
   """
@@ -701,11 +700,11 @@ defmodule Sanctum.Pairing do
   # ---------------------------------------------------------------------------
 
   # A person, signed in, working in an athanor.
-  defp person_focused(%Context{authenticated: true, anonymous: false, user_id: u, athanor_id: a})
+  defp person_focused(%Context{authenticated: true, user_id: u, athanor_id: a})
        when is_binary(u) and u != "" and is_binary(a) and a != "",
        do: :ok
 
-  defp person_focused(%Context{authenticated: true, anonymous: false, user_id: u})
+  defp person_focused(%Context{authenticated: true, user_id: u})
        when is_binary(u) and u != "",
        do: {:error, :missing_tenant}
 
@@ -770,7 +769,7 @@ defmodule Sanctum.Pairing do
 
   @doc """
   Whether the client behind `ctx` has a person behind it who can give a
-  proof, on the external plane, authenticated and not anonymous: a
+  proof, on the external plane and authenticated: a
   browser session (`:session`) that names its person and no paired client,
   or a paired device (`:device`) that names its person and a paired
   client that stands (`Sanctum.DeviceCerts.client_standing/1`, read from
@@ -778,7 +777,7 @@ defmodule Sanctum.Pairing do
   webhook, a schedule, the system — `false`.
   """
   @spec can_confirm?(Context.t()) :: boolean()
-  def can_confirm?(%Context{plane: :external, authenticated: true, anonymous: false} = ctx) do
+  def can_confirm?(%Context{plane: :external, authenticated: true} = ctx) do
     case ctx do
       %Context{auth_method: :session, client_id: nil} ->
         person?(ctx.user_id)

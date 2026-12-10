@@ -187,7 +187,7 @@ defmodule Sanctum.TinctureAuth do
 
   # A person's session or an athanor's key, as established — never a
   # frame's context.
-  defp primary(%Context{authenticated: true, anonymous: false, auth_method: method})
+  defp primary(%Context{authenticated: true, auth_method: method})
        when method in [:session, :api_key],
        do: :ok
 

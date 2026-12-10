@@ -6,7 +6,7 @@ defmodule Sanctum.Authority do
   node's running state rather than as data.
 
     * `step/5` is `Prima.Authority.Transition.step/3` with the root budget
-      of the CYFR it is given charged. Every outcome that starts work — a bound child, a zero
+      of the CYFR it is given charged. Every outcome that starts work — a
       child, or an allowed tool dispatch, whether called or spawned —
       takes one slot of the root-keyed invoke budget at this single
       chokepoint, under the key its caller names; exhaustion turns the
@@ -67,7 +67,7 @@ defmodule Sanctum.Authority do
   end
 
   defp charge_budget(outcome, instance, auth, hold)
-       when elem(outcome, 0) in [:child, :child_zero, :allow_tool] do
+       when elem(outcome, 0) in [:child, :allow_tool] do
     acquired =
       case hold do
         {:guarded, key} -> guarded_acquire_invoke(instance, auth, key)

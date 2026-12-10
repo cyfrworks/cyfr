@@ -2,43 +2,38 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.VaultReader do
   @moduledoc """
-  Resolve a consent edge's vault resource into credential material.
+  Read a vault entry's credential material for a run, and nothing else.
 
-  This is the **only** path by which an authority execution reaches
-  credentials. Every check fails closed, in order:
+  ## The chosen entry
 
-  1. the caller is not anonymous (a public invocation must never reach
-     operator credentials, whatever its edges say)
-  2. the edge's projection names what it reads: a key or bundle edge its
-     non-empty `fields` map, from each field the reagent reads to the
-     entry field that answers it (`fetch/3`), an OAuth edge its non-empty
-     `scopes`
-     (`oauth_token/4`). An edge without one is corrupt and dispenses
-     nothing; consenting to the reagent again writes a named projection
-  3. the entry exists in the tenant of the context's actor and is
-     `active`: the caller's own, or, for a share, the owner's, whose
-     internal context `Sanctum.Shares` derives from the share the
-     caller's consent names and hands here with a resource naming the
-     share's source entry and the digest that consent approved
-  4. the binding digest **derived from the row's binding fields** equals
-     the consent's copy — the stored column is a cache, never an
-     authority, so a write path that edited endpoints without recomputing
-     it cannot pass
-  5. the entry is disclosed: an attach-only entry's material is never
-     handed to a reagent, so a field read or a token dispense of one is
-     refused `:disclosure_refused` before anything is unsealed
-  6. the binding is still live for its use: a resource carrying a
-     `binding_key` is held to its `consent_vault_refs` row's lifetime
-     (`Sanctum.Attach.lifetime/3`), so an expired `until` is
-     `:grant_expired` and a `once` is consumed by its first dispense under
-     a root, before anything is unsealed
-  7. the payload unseals under the entry's AEAD (a tampered pointer fails
-     decrypt)
-  8. every mapped entry field is present in the entry's material, and
-     nothing outside `projection.fields` leaves this module: each field
-     the reagent reads answers the value of the entry field the map
-     names, and an entry field the material lacks refuses the whole
-     resolution, never a partial projection
+  A run's credential line uses the entry its person's answer chose
+  (`Prima.Question.Line`), checked for this use, every check failing
+  closed before anything is unsealed:
+
+  1. the entry exists in the tenant of the context's actor and is
+     `active` (`chosen/3`): one deleted or revoked since the answer asks
+     its line again;
+  2. it fits the need (`fits?/2`): its provider hint is the need's
+     provider, it holds the fields the need reads (`field_map/2`), and an
+     OAuth entry holds exactly the need's scopes;
+  3. for a secret (`secret/3`) or a token (`token/3`) handed to the run,
+     the entry is disclosed (an attach-only entry's material is never
+     handed to a reagent, `:disclosure_refused`), its provider hint is
+     the one the need names, and its scopes are the need's;
+  4. the payload unseals under the entry's AEAD (a tampered pointer fails
+     decrypt), and every mapped field is present in it: the whole read is
+     refused, never a partial projection.
+
+  An attached request's value is decided by `Sanctum.Attach`, which reads
+  an own entry through `chosen/3` and `open/2`, and a share through
+  `Sanctum.Shares`.
+
+  ## The consent edge
+
+  `fetch/3`, `oauth_token/4`, `disclosed?/2`, `load_and_unseal/2` and
+  `usable/4` read an entry a consent edge binds: at the binding digest the
+  consent approved, and held to its binding's lifetime
+  (`Sanctum.Attach.lifetime/3`).
 
   ## By name
 
@@ -136,8 +131,6 @@ defmodule Sanctum.VaultReader do
   """
   @spec fetch(Context.t(), vault_resource(), use()) ::
           {:ok, %{String.t() => String.t()}} | {:error, error()}
-  def fetch(%Context{anonymous: true}, _resource, _use), do: {:error, :anonymous_denied}
-
   def fetch(%Context{} = ctx, resource, %{} = use) do
     with {:ok, fields} <- projection_fields(resource),
          {:ok, entry, payload} <-
@@ -166,9 +159,6 @@ defmodule Sanctum.VaultReader do
   """
   @spec oauth_token(Context.t(), vault_resource(), String.t(), use()) ::
           {:ok, String.t()} | {:error, error()}
-  def oauth_token(%Context{anonymous: true}, _resource, provider, _use) when is_binary(provider),
-    do: {:error, :anonymous_denied}
-
   def oauth_token(%Context{} = ctx, resource, provider, %{} = use) when is_binary(provider) do
     admit = fn entry ->
       with :ok <- check_disclosed(entry),
@@ -190,19 +180,154 @@ defmodule Sanctum.VaultReader do
   as a consent read reads it (`load_and_unseal/2`: under the context's
   actor, active, at the binding digest the consent approved) and is
   disclosed. Every other answer is false, each a binding that hands
-  nothing over: an anonymous caller, an entry that is missing, not active
+  nothing over: an entry that is missing, not active
   or rebound, and an attach-only one. Metadata only: nothing is unsealed,
   no token is dispensed, no use is recorded and no binding lifetime is
   spent, so a key edge and an OAuth edge that names only scopes are
   answered alike.
   """
   @spec disclosed?(Context.t(), vault_resource()) :: boolean()
-  def disclosed?(%Context{anonymous: true}, _resource), do: false
-
   def disclosed?(%Context{} = ctx, %{entry_id: _} = resource) do
     case bound_entry(ctx, resource) do
       {:ok, entry} -> check_disclosed(entry) == :ok
       {:error, _hands_nothing} -> false
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # The chosen entry
+  # ---------------------------------------------------------------------------
+
+  @typedoc """
+  A credential need as a run's edge declares it, unbound
+  (`Prima.Authority.Blob.Edge.need/0`): the provider its type names, the
+  fields the reagent reads it by, the OAuth scopes and its attach rule.
+  """
+  @type need :: Prima.Authority.Blob.Edge.need()
+
+  @doc """
+  Whether the vault entry `entry` fits the credential need `need`: its
+  provider hint is the need's provider, it holds the fields the need reads
+  (`field_map/2` names a map), and for an OAuth need, one naming scopes,
+  its scopes are exactly the need's, since a token is dispensed for every
+  scope the entry holds and never fewer (`Sanctum.Vault.OAuth.dispense/5`).
+  `entry` is an athanor's own entry as the store holds it, its lists
+  stored as JSON text, or a share's view (`Sanctum.Shares`), its lists
+  decoded. The one reading of a fit: a credential line's entries, its
+  answer's entry and the attach all decide by it.
+  """
+  @spec fits?(map(), need()) :: boolean()
+  def fits?(entry, %{provider: provider, scopes: scopes} = need) do
+    hint = Map.get(entry, :provider_hint)
+
+    is_binary(hint) and hint != "" and hint == provider and field_map(entry, need) != nil and
+      (scopes == [] or Enum.sort(Enum.uniq(scopes)) == stored_list(entry, :oauth_scopes))
+  end
+
+  @doc """
+  The field map of `need` over the fields `entry` holds: each field the
+  need reads to itself when the entry holds every one, or the need's one
+  field to the entry's one field, else nil. A need reading no field (an
+  OAuth need's) maps none.
+  """
+  @spec field_map(map(), need()) :: %{optional(String.t()) => String.t()} | nil
+  def field_map(entry, %{fields: need_fields}) do
+    held = stored_list(entry, :field_names)
+
+    cond do
+      Enum.all?(need_fields, &(&1 in held)) -> Map.new(need_fields, &{&1, &1})
+      match?({[_], [_]}, {need_fields, held}) -> %{hd(need_fields) => hd(held)}
+      true -> nil
+    end
+  end
+
+  @doc """
+  The athanor's own entry `entry_id` a person's answer chose for `need`,
+  read for a run's credential line: the context actor's, active and
+  fitting the need (`fits?/2`), its material read only by the module that
+  asks. Nothing is unsealed. An entry the store does not hold is
+  `{:error, :not_found}`, one not active `{:error, {:entry_unavailable,
+  status}}`, and one that no longer fits `{:error, :entry_unfit}`: each
+  asks its line again. A store that could not answer is `{:error,
+  :unavailable}`.
+  """
+  @spec chosen(Context.t(), String.t(), need()) :: {:ok, map()} | {:error, error()}
+  def chosen(%Context{} = ctx, entry_id, need) when is_binary(entry_id) and is_map(need) do
+    case Arca.VaultStorage.get(Context.actor(ctx), entry_id) do
+      {:ok, entry} ->
+        with :ok <- check_status(entry),
+             do: if(fits?(entry, need), do: {:ok, entry}, else: {:error, :entry_unfit})
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  The secret fields of the athanor's own entry `entry_id`, chosen for
+  `need`, keyed by the fields the reagent reads: the entry as `chosen/3`
+  reads it, disclosed (an attach-only entry is `{:error,
+  :disclosure_refused}`), its provider hint the need's, then unsealed and
+  projected through `field_map/2`. A mapped field the material lacks is
+  `{:error, {:missing_field, name}}`, never a partial projection. A share
+  is never read here: its material never crosses as bytes.
+  """
+  @spec secret(Context.t(), String.t(), need()) ::
+          {:ok, %{String.t() => String.t()}} | {:error, error()}
+  def secret(%Context{} = ctx, entry_id, need) when is_binary(entry_id) and is_map(need) do
+    with {:ok, entry} <- chosen(ctx, entry_id, need),
+         :ok <- check_disclosed(entry),
+         :ok <- check_provider_hint(entry, need.provider),
+         {:ok, payload} <- open(ctx, entry) do
+      resolve_secrets(ctx, entry, payload, field_map(entry, need))
+    end
+  end
+
+  @doc """
+  An OAuth access token from the athanor's own entry `entry_id`, chosen
+  for `need`, an OAuth need naming its scopes (`{:error,
+  :no_oauth_material}` for one naming none): the entry as `chosen/3` reads
+  it, disclosed, its provider hint the need's provider and its scopes the
+  need's (`check_disclosed`, `check_provider_hint`,
+  `check_scope_projection`), each decided before anything is unsealed;
+  then the token `Sanctum.Vault.OAuth.dispense/5` answers for those scopes.
+  """
+  @spec token(Context.t(), String.t(), need()) :: {:ok, String.t()} | {:error, error()}
+  def token(%Context{} = ctx, entry_id, %{scopes: [_ | _]} = need) when is_binary(entry_id) do
+    with {:ok, entry} <- chosen(ctx, entry_id, need),
+         :ok <- check_disclosed(entry),
+         :ok <- check_provider_hint(entry, need.provider),
+         :ok <- check_scope_projection(entry, %{projection: %{scopes: need.scopes}}),
+         {:ok, payload} <- open(ctx, entry) do
+      resolve_oauth(ctx, entry, payload, %{projection: %{scopes: need.scopes}}, need.provider)
+    end
+  end
+
+  def token(%Context{}, _entry_id, _need), do: {:error, :no_oauth_material}
+
+  @doc false
+  # The chosen entry's material, unsealed under the context actor's AEAD,
+  # its use recorded once it opened; shared with `Sanctum.Attach`, which
+  # decides first whether it may leave.
+  @spec open(Context.t(), map()) :: {:ok, map()} | {:error, error()}
+  def open(%Context{} = ctx, entry) do
+    actor = Context.actor(ctx)
+
+    with {:ok, payload} <- unseal_material(actor, entry) do
+      Arca.VaultStorage.touch_last_used(actor, entry.id)
+      {:ok, payload}
+    end
+  end
+
+  # A stored list as a sorted list: an own entry's JSON text, or a share
+  # view's decoded list.
+  defp stored_list(entry, key) do
+    case Map.get(entry, key) do
+      list when is_list(list) -> list |> Enum.filter(&is_binary/1) |> Enum.uniq() |> Enum.sort()
+      text -> text |> decode_list(Atom.to_string(key)) |> Enum.uniq()
     end
   end
 
@@ -225,8 +350,7 @@ defmodule Sanctum.VaultReader do
   which only an interactive session writes (`mcp_servers.create` and
   `update` declare `consent: :interactive`). No binding-digest check (there
   is no consent digest to compare against) and no projection; the caller
-  enforces its own single-value policy. This is host code, not guest code,
-  so there is no anonymous caller to reject.
+  enforces its own single-value policy. This is host code, not guest code.
 
   Fails closed on a missing, non-`active` or unreadable entry, as the
   consent path does, and answers `{:error, :destination_mismatch}` before

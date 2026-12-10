@@ -462,7 +462,7 @@ defmodule Sanctum.SignIn do
   # A person signed in, in an athanor, off the guest plane.
   defp person(%Context{plane: plane, user_id: user_id, athanor_id: athanor_id} = ctx)
        when plane != :guest and is_binary(user_id) and is_binary(athanor_id) and athanor_id != "" do
-    if ctx.authenticated and not ctx.anonymous and Prima.PersonId.person?(user_id),
+    if ctx.authenticated and Prima.PersonId.person?(user_id),
       do: {:ok, ctx},
       else: {:error, :unauthenticated}
   end

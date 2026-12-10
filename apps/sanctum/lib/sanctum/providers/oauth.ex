@@ -158,8 +158,9 @@ defmodule Sanctum.Providers.OAuth do
   # A credential entry's own answers (`Sanctum.Consent.Authz`) pass as they
   # are: the confirmation signal, whose id the surface confirms, and the
   # refusals the decision gives.
-  defp format_reason({tag, payload} = signal) when Prima.ConsentSignal.is_signal(tag, payload),
-    do: signal
+  defp format_reason({:confirmation_required, payload} = signal)
+       when Prima.ConsentSignal.is_signal(:confirmation_required, payload),
+       do: signal
 
   defp format_reason(reason)
        when reason in [:identity_stale, :identity_gone, :missing_tenant, :not_owner],

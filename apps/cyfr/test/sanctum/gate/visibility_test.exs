@@ -205,10 +205,10 @@ defmodule Sanctum.Gate.VisibilityTest do
   # ============================================================================
 
   describe "consent-class actions" do
-    test "a signed-in session sees the whole vault and profile surface" do
+    test "a signed-in session sees the whole vault surface, and no profile tool" do
       ctx = ctx_with([], :session)
       assert length(visible_actions("vault", ctx)) == 10
-      assert length(visible_actions("profile", ctx)) == 8
+      assert visible_actions("profile", ctx) == []
 
       # Moving a provider's default needs the session and nothing more
       # (`consent: :interactive`, no fresh confirmation): a session sees it,
@@ -216,24 +216,18 @@ defmodule Sanctum.Gate.VisibilityTest do
       assert "set_default" in visible_actions("vault", ctx)
     end
 
-    test "an API key sees only the staging arms and the consent-free status — whatever its permissions" do
+    test "an API key sees only the vault's consent-free reads — whatever its permissions" do
       # An :admin key being shown vault.rotate and refused on call was the
       # drift this derivation exists to prevent: Authz admits surfaces by
       # auth_method, so :* does not short-circuit consent visibility.
       for perms <- [[], [:admin], [:*]] do
         ctx = ctx_with(perms, :api_key)
         assert visible_actions("vault", ctx) == ["list", "status"]
-
-        profile = visible_actions("profile", ctx)
-        assert "plan" in profile
-        assert "commit" in profile
-        refute "revoke" in profile
       end
     end
 
     test "an anonymous caller sees neither" do
       assert visible_actions("vault", anonymous_ctx()) == []
-      assert visible_actions("profile", anonymous_ctx()) == []
     end
 
     test "a paired device sees what its person's session sees: the whole surface" do
@@ -241,11 +235,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       assert visible_actions("vault", device) == visible_actions("vault", ctx_with([], :session))
 
-      assert visible_actions("profile", device) ==
-               visible_actions("profile", ctx_with([], :session))
-
       assert length(visible_actions("vault", device)) == 10
-      assert "commit" in visible_actions("profile", device)
       assert "remove" in visible_actions("pairing", device)
     end
 
@@ -256,8 +246,6 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       for ctx <- [ctx_with([], :device), %{ctx_with([], :session) | client_id: "pcl_probe"}] do
         assert visible_actions("vault", ctx) == unconsenting, inspect(ctx.auth_method)
-        refute "commit" in visible_actions("profile", ctx)
-        refute "plan" in visible_actions("profile", ctx)
         refute "begin" in visible_actions("pairing", ctx)
       end
     end

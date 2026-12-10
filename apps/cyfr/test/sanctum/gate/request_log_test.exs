@@ -615,14 +615,7 @@ defmodule Sanctum.Gate.RequestLogTest do
 
       {:ok, authority} =
         Prima.Authority.root(
-          %{
-            profile_id: "prof-request-log",
-            consent_id: "consent-request-log",
-            source_ref: node,
-            kind: :owner,
-            invoke_mode: :open_inert,
-            activation: %{node => "sha256:request-log"}
-          },
+          %{source_ref: node, activation: %{node => "sha256:request-log"}},
           blob,
           ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
         )
@@ -968,15 +961,11 @@ defmodule Sanctum.Gate.RequestLogTest do
         ctx
       )
 
-      target = "r:local.#{name}"
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, target)
-
       {:ok, %{secret: secret}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "shape-hook",
-          target_ref: target,
+          target_ref: "r:local.#{name}",
           function: "api#on-push",
-          profile_id: profile,
           replay_protection: "none"
         })
 

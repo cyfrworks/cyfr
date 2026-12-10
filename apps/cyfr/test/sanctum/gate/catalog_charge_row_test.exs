@@ -36,7 +36,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
             "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
             "max_concurrent_tasks" => 10
           },
-          "edges" => %{"@ingress" => %{"tools" => ["tincture_visibility.get"]}}
+          "edges" => %{"@ingress" => %{"tools" => ["webhook.list"]}}
         }
       }
     }
@@ -100,9 +100,9 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
   defp call(ctx, auth, charge, lineage, opts \\ []) do
     Sanctum.Gate.call_in_chain(
-      "tincture_visibility",
+      "webhook",
       ctx,
-      %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"},
+      %{"action" => "list"},
       auth,
       [charge: charge, lineage: lineage] ++ opts
     )
@@ -124,7 +124,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
         id,
         [:cyfr, :sanctum, :decision, :admitted],
         fn _event, _measurements, metadata, test ->
-          if metadata.tool == "tincture_visibility" do
+          if metadata.tool == "webhook" do
             send(test, {:before_handler, self()})
 
             receive do
@@ -289,7 +289,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
         limit: 100
       )
 
-    assert [%{tool: "tincture_visibility", status: status}] = rows
+    assert [%{tool: "webhook", status: status}] = rows
     refute status == "success"
   end
 
@@ -333,9 +333,9 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   } do
     result =
       Sanctum.Gate.call_in_chain(
-        "tincture_visibility",
+        "webhook",
         ctx,
-        %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"},
+        %{"action" => "list"},
         auth,
         lineage: lineage
       )
@@ -369,9 +369,9 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     assert {:error, %Prima.Refusal{stage: :admission, message: msg}} =
              Sanctum.Gate.call_in_chain(
-               "tincture_visibility",
+               "webhook",
                ctx,
-               %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"},
+               %{"action" => "list"},
                auth,
                lineage: lineage
              )

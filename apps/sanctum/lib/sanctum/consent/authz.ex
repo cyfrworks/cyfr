@@ -182,7 +182,6 @@ defmodule Sanctum.Consent.Authz do
   @type refusal ::
           :guest_plane
           | :not_authenticated
-          | :anonymous
           | {:surface_not_permitted, atom()}
           | :override_requires_interactive
           | :no_capability
@@ -466,7 +465,6 @@ defmodule Sanctum.Consent.Authz do
 
   def message(:guest_plane), do: "A call from inside a running reagent cannot consent"
   def message(:not_authenticated), do: "Consent requires authentication"
-  def message(:anonymous), do: "An anonymous caller cannot consent"
 
   def message(:no_capability),
     do: "This key carries no consent capability"
@@ -560,7 +558,6 @@ defmodule Sanctum.Consent.Authz do
 
   defp confirmer(%Context{plane: :guest}), do: {:error, :guest_plane}
   defp confirmer(%Context{authenticated: false}), do: {:error, :not_authenticated}
-  defp confirmer(%Context{anonymous: true}), do: {:error, :anonymous}
 
   defp confirmer(%Context{user_id: user_id, athanor_id: athanor_id, auth_method: method}) do
     cond do
@@ -1172,7 +1169,6 @@ defmodule Sanctum.Consent.Authz do
   defp check_plane(%Context{}), do: :ok
 
   defp check_authenticated(%Context{authenticated: false}), do: {:error, :not_authenticated}
-  defp check_authenticated(%Context{anonymous: true}), do: {:error, :anonymous}
   defp check_authenticated(%Context{}), do: :ok
 
   defp by_auth_method(ctx, request, now) do

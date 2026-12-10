@@ -227,7 +227,8 @@ defmodule Sanctum.Providers.Key do
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}
 
-      {:error, {tag, payload} = signal} when Prima.ConsentSignal.is_signal(tag, payload) ->
+      {:error, {:confirmation_required, payload} = signal}
+      when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
       {:error, reason} when reason in @confirmation_refusals ->
@@ -290,7 +291,8 @@ defmodule Sanctum.Providers.Key do
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}
 
-      {:error, {tag, payload} = signal} when Prima.ConsentSignal.is_signal(tag, payload) ->
+      {:error, {:confirmation_required, payload} = signal}
+      when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
       {:error, reason} when reason in @confirmation_refusals ->

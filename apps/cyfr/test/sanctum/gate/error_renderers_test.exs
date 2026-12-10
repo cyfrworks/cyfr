@@ -237,12 +237,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
       {:consent_class_required, {:surface_not_permitted, :api_key}}
     ],
     "{:authorization_required, String.t()}" => [{:authorization_required, "grant expired"}],
-    "{:head_unavailable, String.t()}" => [{:head_unavailable, "prof_app"}],
-    "{:head_corrupt, String.t()}" => [{:head_corrupt, "prof_app"}],
-    "{:lender_unavailable, String.t()}" => [{:lender_unavailable, "r:local.dep"}],
-    "{:lender_corrupt, String.t(), String.t()}" => [
-      {:lender_corrupt, "r:local.dep", "prof_lender"}
-    ]
+    "{:tool_unanswered, String.t()}" => [{:tool_unanswered, "notes.keep"}]
   }
 
   # Every member of `Sanctum.Context`'s `t:auth_method/0`, `nil` included.

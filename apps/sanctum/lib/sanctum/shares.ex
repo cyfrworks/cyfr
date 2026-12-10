@@ -329,7 +329,7 @@ defmodule Sanctum.Shares do
 
   @doc """
   The share `share_id` as a consent binds it for the context's person
-  (`t:binding_view/0`), or why not, in order: an anonymous caller
+  (`t:binding_view/0`), or why not, in order: an unauthenticated caller
   (`{:error, :anonymous_denied}`), a person who does not stand
   (`{:error, :denied}`), a share that is absent, revoked, not to an
   audience holding the person or the person's own
@@ -506,6 +506,91 @@ defmodule Sanctum.Shares do
   end
 
   @doc """
+  The share `share_id` as a run's credential line may use it, read as
+  `recipient`'s, the person the run's questions ask (a webhook's run is
+  its creator's): `binding/2`'s checks and view, with `recipient` in the
+  place of the context's person, so a share is used only while it is
+  offered to the one who chose it. Nothing is unsealed and no use is
+  counted.
+  """
+  @spec usable(Context.t(), String.t(), String.t()) :: {:ok, binding_view()} | {:error, term()}
+  def usable(%Context{} = ctx, share_id, recipient)
+      when is_binary(share_id) and is_binary(recipient),
+      do: binding(as_recipient(ctx, recipient), share_id)
+
+  @doc """
+  Resolve the share `share_id`, chosen by `recipient`'s answer to a
+  credential line, for one attached request: the value of the source
+  entry's field that answers the need's field `need_field` of `need`
+  (`Sanctum.VaultReader.field_map/2`), for `request` (`%{uri: %URI{},
+  method: _}`).
+
+  In order, nothing counted or unsealed before a check that refuses:
+  `recipient` stands, the share is active and offered to them now and is
+  not their own, its owner stands, its source is active, attach-only and
+  of a shareable kind (`usable/3`'s refusals); the source fits the need
+  (`{:error, :entry_unfit}`); the request is inside the source's
+  destination (`{:error, :destination_mismatch}`); one use is counted
+  under the share's caps, refused under a set cap that is reached
+  (`{:error, {:connection_cap, reset_at}}`) and as not offered when the
+  row was revoked or its audience moved; then the material is unsealed
+  under the owner's internal context at the digest just read
+  (`{:error, :binding_went_stale}` when the source moved in between) and
+  the one field is read (`{:error, {:missing_field, need_field}}`).
+
+  A use counted stands whatever follows: the request was admitted. The
+  value is answered alone; the rest of the material never leaves here.
+  """
+  @spec attach_value(
+          Context.t(),
+          String.t(),
+          String.t(),
+          %{uri: URI.t(), method: String.t()},
+          {String.t(), map()}
+        ) :: {:ok, String.t()} | {:error, term()}
+  def attach_value(
+        %Context{} = ctx,
+        share_id,
+        recipient,
+        %{uri: %URI{}, method: method} = request,
+        {need_field, need}
+      )
+      when is_binary(share_id) and is_binary(recipient) and is_binary(method) and
+             is_binary(need_field) and is_map(need) do
+    ctx = as_recipient(ctx, recipient)
+
+    with :ok <- person(ctx),
+         :ok <- recipient_stands(ctx),
+         {:ok, offered} <- source(ctx.instance, share_id),
+         :ok <- offered_to(ctx, offered),
+         :ok <- owner_stands(ctx.instance, offered),
+         {:ok, view} <- view(ctx.instance, offered),
+         {:ok, %{^need_field => entry_field}} <- field_map(view, need),
+         :ok <- inside(offered.source.destination, request) do
+      owner = owner_context(ctx.instance, offered)
+
+      with {:ok, _counted} <- claim(owner, offered.share, ctx.user_id),
+           {:ok, payload} <- unseal(owner, offered.source.id, view.binding_digest) do
+        field_value(payload, {:field, need_field, entry_field})
+      end
+    else
+      {:ok, _no_such_field} -> {:error, :entry_unfit}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  # The share's source as the need reads it: its field map, when it fits.
+  defp field_map(view, need) do
+    if VaultReader.fits?(view, need),
+      do: {:ok, VaultReader.field_map(view, need)},
+      else: {:error, :entry_unfit}
+  end
+
+  # The context a share's checks read as `recipient`'s: the person whose
+  # answer chose the share, in the run's athanor.
+  defp as_recipient(%Context{} = ctx, recipient), do: %Context{ctx | user_id: recipient}
+
+  @doc """
   Delete the day counts older than `Arca.ShareUsage.kept_days/0`, in
   every athanor, under the platform's system actor, naming no share and
   no person, for `Cyfr.RetentionScheduler`. Answers how many went.
@@ -578,7 +663,6 @@ defmodule Sanctum.Shares do
     end
   end
 
-  defp person(%Context{anonymous: true}), do: {:error, :anonymous_denied}
   defp person(%Context{authenticated: false}), do: {:error, :anonymous_denied}
   defp person(%Context{user_id: user_id}) when is_binary(user_id) and user_id != "", do: :ok
   defp person(%Context{}), do: {:error, :anonymous_denied}

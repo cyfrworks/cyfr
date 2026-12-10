@@ -13,13 +13,11 @@ defmodule Sanctum.Provider do
   - `session` - The caller's own session, its sign-ins and its athanor, and
     their account's keys and sessions here, each session signed out on its own
   - `key` - API keys
-  - `tincture_visibility` - Whether a tincture is public
   - `athanor` - The caller's own athanor
   - `shared_thread` - Threads people talk in, which no athanor holds
   - `invitation` - Invitations to become a person here
   - `door` - The server allowlist, platform admins only
   - `vault` - The athanor's credential entries
-  - `profile` - Consent profiles and their grants
   - `oauth` - OAuth grant flow for vault entries
   - `webhook` - Inbound webhooks
   - `pairing` - The devices and passkeys of the person's account paired or
@@ -95,10 +93,8 @@ defmodule Sanctum.Provider do
       Sanctum.Providers.Door.definition(),
       Sanctum.Providers.OAuth.definition(),
       Sanctum.Providers.Key.definition(),
-      Sanctum.Providers.TinctureVisibility.definition(),
       Sanctum.Providers.Webhook.definition(),
       Sanctum.Providers.Vault.definition(),
-      Sanctum.Providers.Profile.definition(),
       Sanctum.Providers.Pairing.definition(),
       Sanctum.Providers.Confirmation.definition(),
       Sanctum.Providers.Share.definition(),
@@ -128,12 +124,8 @@ defmodule Sanctum.Provider do
   def handle("oauth", ctx, args), do: Sanctum.Providers.OAuth.handle(ctx, args)
   def handle("key", ctx, args), do: Sanctum.Providers.Key.handle(ctx, args)
 
-  def handle("tincture_visibility", ctx, args),
-    do: Sanctum.Providers.TinctureVisibility.handle(ctx, args)
-
   def handle("webhook", ctx, args), do: Sanctum.Providers.Webhook.handle(ctx, args)
   def handle("vault", ctx, args), do: Sanctum.Providers.Vault.handle(ctx, args)
-  def handle("profile", ctx, args), do: Sanctum.Providers.Profile.handle(ctx, args)
   def handle("pairing", ctx, args), do: Sanctum.Providers.Pairing.handle(ctx, args)
   def handle("confirmation", ctx, args), do: Sanctum.Providers.Confirmation.handle(ctx, args)
   def handle("share", ctx, args), do: Sanctum.Providers.Share.handle(ctx, args)

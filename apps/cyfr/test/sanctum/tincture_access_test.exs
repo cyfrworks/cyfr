@@ -4,7 +4,7 @@
 defmodule Sanctum.TinctureAccessTest do
   use ExUnit.Case, async: false
 
-  alias Sanctum.{Context, TinctureAccess}
+  alias Sanctum.TinctureAccess
 
   # Entry facts whose every read fails with an exception that carries
   # storage text, the `@canary`, in its message.
@@ -64,7 +64,7 @@ defmodule Sanctum.TinctureAccessTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
-    # Create temp tincture structure with one public and one private tincture,
+    # Create temp tincture structure with two tinctures,
     # under an isolated storage root.
     base = Path.join(System.tmp_dir!(), "tincture_access_test_#{:rand.uniform(1_000_000)}")
     original_path = Application.get_env(:arca, :base_path)
@@ -156,20 +156,6 @@ defmodule Sanctum.TinctureAccessTest do
         updated_at: now
       })
 
-    # Public-ness is a published profile: the public tincture gets one,
-    # the private one stays profile-less.
-    pub_ref = "t:local.public-dash"
-
-    {:ok, _} =
-      Arca.Test.Writers.put_profile(%{
-        id: "prof_pub_#{:rand.uniform(1_000_000)}",
-        athanor_id: ctx.athanor_id,
-        source_ref: pub_ref,
-        kind: "public",
-        label: "public",
-        status: "active"
-      })
-
     on_exit(fn ->
       if original_path do
         Application.put_env(:arca, :base_path, original_path)
@@ -219,52 +205,11 @@ defmodule Sanctum.TinctureAccessTest do
     end
   end
 
-  describe "get_public/3" do
-    test "returns public tincture" do
-      ctx = Context.build(instance: instance(), athanor_id: "ath_test", authenticated: false)
-      assert {:ok, tincture} = TinctureAccess.get_public(ctx, "local", "public-dash")
-      assert tincture.name == "public-dash"
-    end
-
-    test "returns :not_found for private tincture (indistinguishable)" do
-      ctx = Context.build(instance: instance(), athanor_id: "ath_test", authenticated: false)
-      assert {:error, :not_found} = TinctureAccess.get_public(ctx, "local", "private-dash")
-    end
-
-    test "returns :not_found for nonexistent tincture" do
-      ctx = Context.build(instance: instance(), athanor_id: "ath_test", authenticated: false)
-      assert {:error, :not_found} = TinctureAccess.get_public(ctx, "local", "nonexistent")
-    end
-
-    test "fails closed when the athanor is unresolved" do
-      # The public route resolves the owning athanor before the lookup; a
-      # context that names none must not find even a public tincture.
-      ctx = Context.build(instance: instance(), athanor_id: nil, authenticated: false)
-      assert {:error, :not_found} = TinctureAccess.get_public(ctx, "local", "public-dash")
-    end
-
-    test "returns :not_found for invalid publisher" do
-      ctx = Context.build(instance: instance(), athanor_id: "ath_test", authenticated: false)
-
-      assert {:error, :not_found} =
-               TinctureAccess.get_public(ctx, "bad publisher!", "public-dash")
-    end
-
-    test "returns :not_found for invalid name" do
-      ctx = Context.build(instance: instance(), athanor_id: "ath_test", authenticated: false)
-      assert {:error, :not_found} = TinctureAccess.get_public(ctx, "local", "bad name!")
-    end
-  end
-
   describe "a version whose stored manifest does not decode to a JSON object" do
     # Text that is not JSON, JSON that is no object, and none at all: each
-    # a declaration refused, so the version is found neither publicly nor
-    # privately, though it holds an active public profile.
-    test "is found by neither get_public/3 nor get_private/3" do
+    # a declaration refused, so the version is not found.
+    test "is not found by get_private/3" do
       ctx = Sanctum.TestContext.local()
-
-      public_ctx =
-        Context.build(instance: ctx.instance, athanor_id: ctx.athanor_id, authenticated: false)
 
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -299,19 +244,6 @@ defmodule Sanctum.TinctureAccessTest do
             updated_at: now
           })
 
-        {:ok, _} =
-          Arca.Test.Writers.put_profile(%{
-            id: "prof_#{name}_#{:rand.uniform(1_000_000)}",
-            athanor_id: ctx.athanor_id,
-            source_ref: "t:local.#{name}",
-            kind: "public",
-            label: "public",
-            status: "active"
-          })
-
-        assert {name, TinctureAccess.get_public(public_ctx, "local", name)} ==
-                 {name, {:error, :not_found}}
-
         assert {name, TinctureAccess.get_private(ctx, "local", name)} ==
                  {name, {:error, :not_found}}
       end
@@ -319,11 +251,10 @@ defmodule Sanctum.TinctureAccessTest do
   end
 
   describe "a store that cannot answer" do
-    for read <- [:private, :public, :private_published] do
+    for read <- [:private, :private_other] do
       test "a entry-facts outage is unavailable to the #{read} read, never not found or a raise" do
         assert {:ok, _} = read(unquote(read))
 
-        # The public read reaches the facts only past the public profile.
         Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
         assert read(unquote(read)) == {:error, :unavailable}
       end
@@ -402,94 +333,14 @@ defmodule Sanctum.TinctureAccessTest do
       assert log =~
                "[TinctureAccess] entry facts unreadable for local/public-dash: :unknown"
     end
-
-    # A tincture with no public profile is refused before the facts are
-    # read: private and absent stay one answer.
-    for name <- ["private-dash", "nonexistent"] do
-      test "a entry-facts outage leaves a tincture with no public profile not found: #{name}" do
-        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
-
-        assert TinctureAccess.get_public(public_ctx(), "local", unquote(name)) ==
-                 {:error, :not_found}
-      end
-    end
-
-    for name <- ["public-dash", "private-dash", "nonexistent"] do
-      test "a profiles outage is unavailable on the public read, never public or not found: #{name}" do
-        Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
-
-        assert TinctureAccess.get_public(public_ctx(), "local", unquote(name)) ==
-                 {:error, :unavailable}
-      end
-    end
   end
-
-  defp public_ctx,
-    do:
-      Context.build(
-        instance: instance(),
-        athanor_id: Sanctum.TestContext.local().athanor_id,
-        authenticated: false
-      )
-
-  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # Each read of a tincture the store holds.
   defp read(:private),
     do: TinctureAccess.get_private(Sanctum.TestContext.local(), "local", "private-dash")
 
-  defp read(:public), do: TinctureAccess.get_public(public_ctx(), "local", "public-dash")
-
-  defp read(:private_published),
+  defp read(:private_other),
     do: TinctureAccess.get_private(Sanctum.TestContext.local(), "local", "public-dash")
-
-  describe "public_context/1" do
-    defp create_athanor!(slug) do
-      {:ok, athanor} =
-        Sanctum.Tenancy.Athanors.create(instance(), %{
-          name: slug,
-          slug: slug,
-          created_by: "test",
-          owner_user_id: "github|https://github.com|#{slug}"
-        })
-
-      athanor
-    end
-
-    test "resolves an athanor by @namespace into an unauthenticated context anchored to it, and a bare slug to nothing" do
-      athanor = create_athanor!("bob")
-
-      assert {:ok, %Context{} = ctx} = TinctureAccess.public_context(instance(), "@bob")
-      assert ctx.athanor_id == athanor.id
-      assert ctx.scope == :athanor
-      assert ctx.authenticated == false
-
-      assert {:error, :not_found} = TinctureAccess.public_context(instance(), "bob")
-    end
-
-    test "an unknown segment is not found — never a default athanor" do
-      for segment <- ["nobody", "@nobody", "", "@"] do
-        assert {:error, :not_found} = TinctureAccess.public_context(instance(), segment), segment
-      end
-    end
-
-    test "an archived athanor is not found" do
-      athanor = create_athanor!("left")
-      Sanctum.TestContext.archive!(athanor.id)
-      assert {:error, :not_found} = TinctureAccess.public_context(instance(), "@left")
-    end
-
-    test "a store that cannot answer is unavailable, never not found" do
-      create_athanor!("acme")
-      assert {:ok, _} = TinctureAccess.public_context(instance(), "@acme")
-
-      # An outage, simulated inside the test's transaction: the table the
-      # slug is read from is gone until the sandbox rolls it back.
-      Arca.Repo.query!("ALTER TABLE athanors RENAME TO athanors_unreachable")
-
-      assert {:error, :unavailable} = TinctureAccess.public_context(instance(), "@acme")
-    end
-  end
 
   defp release_digest!(digest, manifest) do
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
