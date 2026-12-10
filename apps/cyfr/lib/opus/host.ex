@@ -6,8 +6,8 @@ defmodule Opus.Host do
   Where a runner's host calls reach CYFR: `attach`, `renew`, `complete`,
   `fail`, `push_deltas`, `oauth_token`, `take_rate`, `storage`,
   `fetch_artifact`, `record_denial`, `admit_child`, `tool_call`,
-  `release_child`, `egress_pin`, `attached_fetch`, `question_ask` and
-  `question_wait`, as `Prima.HostAPI` describes them.
+  `release_child`, `egress_pin`, `attached_fetch`, `question_ask`,
+  `question_wait` and `secret_get`, as `Prima.HostAPI` describes them.
 
   `call/3` is the one entry point. It takes a host call's header
   (`Prima.WorkerAuth.host_call_header/3`), its JSON body,
@@ -54,10 +54,8 @@ defmodule Opus.Host do
        and `member`, it is addressed to the header's worker service and
        boot, its attempt is open in this BEAM, and the attempt row is
        claimed for the header's runner (`Arca.ExecutionAttempts.claim/5`)
-       under the grant the row stores.
-       The attempt then unseals the run's vault edge and audits each field
-       it hands over, once, at the attach that claims it
-       (`Opus.Attempt.attach/3`).
+       under the grant the row stores (`Opus.Attempt.attach/3`), which
+       hands no credential over.
     3. `renew`: each named attempt's lease is renewed by one update
        predicated on the header's runner holding it on the header's
        service and boot, under the grant that attempt itself stores
@@ -81,6 +79,30 @@ defmodule Opus.Host do
 
   ## Answers
 
+  ## A guarded call
+
+  `egress_pin`, `attached_fetch`, `storage`, `oauth_token` and
+  `secret_get` each carry the call's number, `ask_no`. Each is decided in
+  the order its module gives (`Opus.Host.Egress`,
+  `Opus.Host.AttachedFetch`, `Opus.GuestStorage`, and below): first what
+  the manifest declares and the run's own refusals, with no question;
+  then the call's line (`Prima.Question.Line`), which the attempt binds
+  the number for, to the operation and the digest of the request's
+  stable members (`call_digest/2`), and decides through
+  `Opus.Host.Question`; then, for a credential line, the entry the answer
+  chose, checked for this use; then the effect, whose admitting decision
+  spends the number. `oauth_token` raises `credential <need> <provider>`
+  for the need the manifest declares for its provider; `secret_get`
+  raises `secret <need>` for the declared need whose fields hold the
+  asked field, a field no declared need holds refused `secret_denied`
+  and one of a need CYFR attaches `disclosure_refused`, each with the
+  field as its message and recorded for the attempt before any question.
+  Its disclosure is one step of the attempt's: the number spent, the
+  field read from the chosen entry, the value in the masking set and the
+  run marked as holding a credential before it replies.
+
+  ## Answers
+
   Every answer carries the wire's version first
   (`Prima.WorkerWire.ok/1` and `error/2`): `{"v": 4, "ok": value}` on
   success, and a refusal is `{"v": 4, "error": name}`:
@@ -99,9 +121,8 @@ defmodule Opus.Host do
     * `unknown_version` — the body has no `v`, or another one;
     * `unavailable` — the store could not answer;
     * at attach, `malformed`, `bad_mac`, `unknown_version` or
-      `claim_expired` for an assignment that does not verify, `replayed`
-      when another runner holds the claim, and `setup_required` with its
-      `payload` when the run's vault edge cannot be unsealed;
+      `claim_expired` for an assignment that does not verify, and
+      `replayed` when another runner holds the claim;
     * `failed` with its `message`, when `complete` closed the run failed;
     * `not_found`, when `fetch_artifact` names no artifact of the attempt's;
     * for `egress_pin`, `malformed` for args that do not read
@@ -112,7 +133,11 @@ defmodule Opus.Host do
       a `setup_required` one, a refusal the runner hands its guest; for
       `attached_fetch`, beside them the request's `call_id`, so the runner
       takes the refusal for the fetch it made, and `malformed` for args
-      that do not even name a call id.
+      that do not even name a call id;
+    * for a guarded call, and for an unwatched run's ask, `asked`,
+      `line_denied`, `spent` or `call_mismatch` with the call's `ask_no`
+      beside it, and an attached fetch's `call_id` too
+      (`t:Prima.HostAPI.line_refusal/0`).
 
   An admitted `attached_fetch` answers no JSON: its answer is the sealed
   frames its `emit` wrote (`Opus.Host.AttachedFetch`), the last an
@@ -120,22 +145,23 @@ defmodule Opus.Host do
 
   | Operation | `args` | `ok` |
   |---|---|---|
-  | `attach` | `assignment` (token) | the run's vault fields, name to value |
+  | `attach` | `assignment` (token) | an empty object: no credential is handed over at attach |
   | `renew` | `attempts` (ids) | attempt id to `{"lease_until": ms}` or `"lost"` |
   | `complete` | `outcome` (`status` `completed`, `output`, `uncertain`) | `output`, masked |
   | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain; `uncertain`) | the failure as recorded, masked |
   | `push_deltas` | `deltas` (each `execution_id`, `attempt`, `fence`, `event` text) | one emit reply per delta |
-  | `oauth_token` | `provider` | the token |
+  | `oauth_token` | `ask_no`, `provider` | the token |
   | `take_rate` | `bucket` | `true` |
-  | `storage` | `action`, `path`, optional `content` | the answer's members; nothing for a write, append or delete that may have landed |
+  | `storage` | `ask_no`, `action`, `path`, optional `content` | the answer's members; nothing for a write, append or delete that may have landed |
   | `fetch_artifact` | `digest` | the artifact's bytes, base64 |
   | `record_denial` | `type`, `message` | `true` |
   | `admit_child` | `reference`, optional `need`, `function` (a canonical name), `args` (object), `child_key`, optional `connection` (an account's name) | `assignment`, `attempt_keys` (sealed), `input` (the call document's JSON text), `secrets` |
   | `tool_call` | `name`, `args` (object) | the tool's result; nothing for a handler that stopped once it may have acted |
-  | `egress_pin` | `url`, `purpose` (`fetch`, `stream` or `redirect`), `from` for a redirect | the pin (`Prima.PinnedTarget`) |
+  | `egress_pin` | `ask_no`, `url`, `purpose` (`fetch`, `stream` or `redirect`), `from` for a redirect, `recheck` on the keeper's recheck | the pin (`Prima.PinnedTarget`) |
   | `attached_fetch` | `Prima.AttachedRequest`'s members | sealed frames |
   | `question_ask` | `ask_no` (a positive integer), `action`, `summary`, `operation` (strings) | `answer`, `pending: true`, or `retry_after_ms` |
   | `question_wait` | `ask_no`, `max_wait_ms` (at most `Prima.HostAPI.max_question_wait_ms/0`) | `answer` or `pending: true` |
+  | `secret_get` | `ask_no`, `field` | the field's value |
 
   An outcome names its `execution_id`, `attempt` and `fence`. Its
   `uncertain` posts, a list that is always present (an outcome without it
@@ -145,7 +171,7 @@ defmodule Opus.Host do
   `fetch_artifact` and `record_denial` are `Opus.Host.Storage`'s;
   `admit_child`, `tool_call` and `release_child` are
   `Opus.Host.Children`'s; the question calls are `Opus.Host.Question`'s. An `answer` is `"allowed"`, `"denied"` or
-  `{"none": "unattended" | "invalid" | "unavailable"}`. `admit_child` is keyed: a repeat with
+  `{"none": "invalid" | "unavailable"}`. `admit_child` is keyed: a repeat with
   the same `child_key` answers the child already admitted under it, and
   one naming another `connection` than that child was admitted with is
   refused `invalid_request`.
@@ -235,6 +261,8 @@ defmodule Opus.Host do
                 :not_found
               ] ++ PinnedTarget.refusals()
             )
+  # The refusals by a guarded call's number, each answered naming it.
+  @line_refusals [:asked, :line_denied, :spent, :call_mismatch]
 
   @doc """
   Answer one host call: `header` and the JSON `body` it signs, answered as
@@ -536,7 +564,9 @@ defmodule Opus.Host do
   # that verified header. Whatever an attached request answers, it names
   # the request's call id (`wire/1`); admitted, its frames went to `emit`.
   defp dispatch(caller, {:attached_fetch, %AttachedRequest{} = request}, emit),
-    do: {:attached, request.call_id, attached_fetch(caller, request, emit)}
+    do:
+      {:attached, request.call_id,
+       numbered(attached_fetch(caller, request, emit), request.ask_no)}
 
   defp dispatch(caller, op, _emit), do: dispatch(caller, op)
 
@@ -545,9 +575,18 @@ defmodule Opus.Host do
   defp dispatch(caller, {:complete, outcome}), do: complete(caller, outcome)
   defp dispatch(caller, {:fail, outcome}), do: fail(caller, outcome)
   defp dispatch(caller, {:push_deltas, deltas}), do: push_deltas(caller, deltas)
-  defp dispatch(caller, {:oauth_token, provider}), do: oauth_token(caller, provider)
+
+  defp dispatch(caller, {:oauth_token, ask_no, provider}),
+    do: numbered(oauth_token(caller, ask_no, provider), ask_no)
+
+  defp dispatch(caller, {:secret_get, ask_no, field}),
+    do: numbered(secret_get(caller, ask_no, field), ask_no)
+
   defp dispatch(caller, {:take_rate, bucket}), do: take_rate(caller, bucket)
-  defp dispatch(caller, {:storage, op, args}), do: storage(caller, op, args)
+
+  defp dispatch(caller, {:storage, op, args}),
+    do: numbered(storage(caller, op, args), args["ask_no"])
+
   defp dispatch(caller, {:fetch_artifact, digest}), do: fetch_artifact(caller, digest)
   defp dispatch(caller, {:record_denial, denial}), do: record_denial(caller, denial)
 
@@ -569,11 +608,19 @@ defmodule Opus.Host do
   defp dispatch(caller, {Children, {:release_child, child_key}}),
     do: release_child(caller, child_key)
 
-  defp dispatch(caller, {:egress_pin, request}),
-    do: egress_pin(caller, request.url, purpose: request.purpose, from: request.from)
+  defp dispatch(caller, {:egress_pin, request}) do
+    caller
+    |> egress_pin(request.url,
+      purpose: request.purpose,
+      from: request.from,
+      ask_no: request.ask_no,
+      recheck: request.recheck
+    )
+    |> numbered(request.ask_no)
+  end
 
   defp dispatch(caller, {:question_ask, ask_no, request}),
-    do: question_ask(caller, ask_no, request)
+    do: numbered(question_ask(caller, ask_no, request), ask_no)
 
   defp dispatch(caller, {:question_wait, ask_no, max_wait_ms}),
     do: question_wait(caller, ask_no, max_wait_ms)
@@ -615,16 +662,72 @@ defmodule Opus.Host do
     do: Attempt.call(caller.instance, caller.execution_id, caller, {:push_deltas, deltas})
 
   @impl HostAPI
-  def oauth_token(caller, provider),
-    do: Attempt.call(caller.instance, caller.execution_id, caller, {:oauth_token, provider})
+  def oauth_token(caller, ask_no, provider) do
+    call = {:oauth_token, call_digest(:oauth_token, %{"provider" => provider})}
+
+    with {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain),
+         {:ok, name, need} <- provider_need(chain.authority, provider),
+         {:ok, credential} <-
+           Question.credential(
+             step(caller, "line"),
+             ask_no,
+             call,
+             {:credential, {name, provider}},
+             need
+           ) do
+      Attempt.call(
+        caller.instance,
+        caller.execution_id,
+        step(caller, "dispense"),
+        {:oauth_token, ask_no, call, credential}
+      )
+    end
+  end
+
+  @impl HostAPI
+  def secret_get(caller, ask_no, field) do
+    call = {:secret_get, call_digest(:secret_get, %{"field" => field})}
+
+    with {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain),
+         {:ok, name, need} <- field_need(chain, field),
+         {:ok, credential} <-
+           Question.credential(step(caller, "line"), ask_no, call, {:secret, name}, need) do
+      Attempt.call(
+        caller.instance,
+        caller.execution_id,
+        step(caller, "disclose"),
+        {:secret, ask_no, call, credential, field}
+      )
+    end
+  end
 
   @impl HostAPI
   def take_rate(caller, bucket),
     do: Attempt.call(caller.instance, caller.execution_id, caller, {:take_rate, bucket})
 
   @impl HostAPI
-  def storage(caller, op, args),
-    do: Attempt.call(caller.instance, caller.execution_id, caller, {:storage, op, args})
+  def storage(caller, op, %{"ask_no" => ask_no, "path" => path} = args) do
+    act = Atom.to_string(op)
+    call = {:storage, call_digest(:storage, Map.put(args, "action", act))}
+
+    with {:ok, declared} <-
+           Attempt.call(caller.instance, caller.execution_id, caller, {:storage_check, op, args}),
+         :ok <-
+           Question.line(step(caller, "line"), ask_no, call, %{
+             line: {:storage, {act, declared}},
+             summary: Prima.Question.Line.encode({:storage, {act, declared}}),
+             operation: "#{act} #{path}",
+             request_digest: elem(call, 1),
+             connection: nil
+           }) do
+      Attempt.call(
+        caller.instance,
+        caller.execution_id,
+        step(caller, "storage"),
+        {:guarded, ask_no, call, {:storage, op, args}}
+      )
+    end
+  end
 
   @impl HostAPI
   def fetch_artifact(caller, digest),
@@ -657,9 +760,94 @@ defmodule Opus.Host do
   @impl HostAPI
   def release_child(caller, child_key), do: Children.call(caller, {:release_child, child_key})
 
+  @doc """
+  The digest a guarded call's number binds: SHA-256, as lowercase
+  hexadecimal, over the RFC 8785 text of the operation's name and its
+  request's stable members, every member of `args` but `ask_no`,
+  `recheck` and `call_id`.
+  """
+  @spec call_digest(atom(), map()) :: String.t()
+  def call_digest(op, args) when is_atom(op) and is_map(args) do
+    {:ok, text} =
+      Prima.JCS.encode(%{
+        "op" => Atom.to_string(op),
+        "args" => Map.drop(args, ["ask_no", "recheck", "call_id"])
+      })
+
+    Prima.Digest.sha256_hex(text)
+  end
+
+  # A refusal by a guarded call's number is answered naming the number.
+  defp numbered({:error, refusal}, ask_no) when refusal in @line_refusals,
+    do: {:error, {:number, refusal, ask_no}}
+
+  defp numbered(answer, _ask_no), do: answer
+
+  # The need the manifest declares for an OAuth `provider`; a provider no
+  # declared need names dispenses nothing and asks nobody.
+  defp provider_need(authority, provider) do
+    case authority |> needs() |> Enum.find(fn {_name, need} -> need.provider == provider end) do
+      {name, need} ->
+        {:ok, name, need}
+
+      nil ->
+        {:error,
+         {:guest_error, "oauth_error", "no credential need for this provider is declared"}}
+    end
+  end
+
+  # The declared need whose fields hold `field`: none is `secret_denied`,
+  # and a need CYFR attaches to requests is `disclosure_refused`, each
+  # recorded for the attempt before any question.
+  defp field_need(chain, field) do
+    case chain.authority |> needs() |> Enum.find(fn {_name, need} -> field in need.fields end) do
+      {name, %{attach: nil} = need} ->
+        {:ok, name, need}
+
+      {_name, _attached} ->
+        field_refused(chain, field, "disclosure_refused")
+
+      nil ->
+        field_refused(chain, field, "secret_denied")
+    end
+  end
+
+  defp needs(%Prima.Authority{resources: %Prima.Authority.Blob.Edge{needs: needs}}),
+    do: Enum.sort_by(needs, &elem(&1, 0))
+
+  defp needs(_authority), do: []
+
+  defp field_refused(chain, field, type) do
+    :telemetry.execute(
+      [:cyfr, :opus, :secret, :denied],
+      %{system_time: System.system_time()},
+      %{
+        athanor_id: chain.ctx.athanor_id,
+        user_id: chain.ctx.user_id,
+        entry_ref: chain.entry_ref,
+        root_execution_id: chain.root_execution_id,
+        field: field,
+        reason: type
+      }
+    )
+
+    {:error, {:guest_error, type, field}}
+  end
+
+  # A step of a call after its first attempt call presents a nonce of its
+  # own, derived from the verified header's.
+  defp step(caller, name), do: %{caller | nonce: caller.nonce <> "/" <> name}
+
   @impl HostAPI
   def egress_pin(caller, url, opts) do
-    request = %{url: url, purpose: Keyword.fetch!(opts, :purpose), from: Keyword.get(opts, :from)}
+    request = %{
+      url: url,
+      purpose: Keyword.fetch!(opts, :purpose),
+      from: Keyword.get(opts, :from),
+      ask_no: Keyword.fetch!(opts, :ask_no),
+      recheck: Keyword.get(opts, :recheck, false)
+    }
+
     Egress.pin(caller, request)
   end
 
@@ -895,8 +1083,19 @@ defmodule Opus.Host do
     end
   end
 
-  defp operation("oauth_token", %{"provider" => provider}) when is_binary(provider),
-    do: {:ok, {:oauth_token, provider}}
+  defp operation("oauth_token", %{"ask_no" => ask_no, "provider" => provider} = args)
+       when is_binary(provider) and map_size(args) == 2 do
+    if HostAPI.valid_ask_no?(ask_no),
+      do: {:ok, {:oauth_token, ask_no, provider}},
+      else: {:error, :lost}
+  end
+
+  defp operation("secret_get", %{"ask_no" => ask_no, "field" => field} = args)
+       when map_size(args) == 2 do
+    if HostAPI.valid_ask_no?(ask_no) and HostAPI.valid_field_name?(field),
+      do: {:ok, {:secret_get, ask_no, field}},
+      else: {:error, :lost}
+  end
 
   defp operation("take_rate", %{"bucket" => bucket}) when is_binary(bucket),
     do: {:ok, {:take_rate, bucket}}
@@ -1044,6 +1243,13 @@ defmodule Opus.Host do
       "remediation" => remediation
     })
   end
+
+  defp wire({:attached, call_id, {:error, {:number, refusal, ask_no}}}) do
+    WorkerWire.error(refusal, %{"ask_no" => ask_no, "call_id" => call_id})
+  end
+
+  defp wire({:error, {:number, refusal, ask_no}}),
+    do: WorkerWire.error(refusal, %{"ask_no" => ask_no})
 
   # An attached request's refusal names its call id, so the runner takes it
   # for the fetch it made.

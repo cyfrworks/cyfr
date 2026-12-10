@@ -1243,8 +1243,7 @@ defmodule Prima.HostAPITest do
     refute :attached in PinnedTarget.purposes()
   end
 
-  test "a field denial is secret_denied or disclosure_refused, each naming a field" do
-    assert HostAPI.field_denials() == ["secret_denied", "disclosure_refused"]
+  test "a record_denial is never retried" do
     assert HostAPI.retry(:record_denial) == :never
   end
 

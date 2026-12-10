@@ -16,11 +16,16 @@ defmodule Opus.Host.Storage do
 
   | Operation | `args` | `ok` |
   |---|---|---|
-  | `storage` | `action` (`read`, `write`, `append`, `list`, `delete`, `exists`), `path`, optional `content` | the answer's members (`Opus.GuestStorage`) |
+  | `storage` | `ask_no`, `action` (`read`, `write`, `append`, `list`, `delete`, `exists`), `path`, optional `content` | the answer's members (`Opus.GuestStorage`) |
   | `fetch_artifact` | `digest` | the artifact's bytes, base64 |
   | `record_denial` | `type`, `message` | `true` |
 
-  `storage` refuses with `guest_error`. A write, append or delete runs
+  `storage` is a guarded call (`Opus.Host`): `{:storage_check, ...}`
+  runs its checks alone and answers the declared storage entry its path
+  falls under (`Opus.GuestStorage.check/3`), for the line `storage <act>
+  <declared path>`, and the operation itself, which the attempt runs once
+  the line is answered and its number spent, checks again. `storage`
+  refuses with `guest_error`. A write, append or delete runs
   under the attempt's hold as `Arca.ExecutionAttempts.while_held/5`
   specifies: one the attempt does not hold its row for is `lost` and
   touches nothing; one whose attempt lost its row while the store call was
@@ -31,16 +36,11 @@ defmodule Opus.Host.Storage do
   own reagent; any other digest, and bytes the store does not hold or
   that do not match it, are `not_found`. `record_denial` records a
   policy-driven egress denial of the attempt's reagent
-  (`Sanctum.Policy.Enforcement.record/1`), audits a field denial
-  (`Prima.HostAPI.field_denials/0`) as `[:cyfr, :opus, :secret, :denied]`
-  with the field name its guest asked for — a `secret_denied` one, a field
-  outside its projection, and a `disclosure_refused`
-  one, a field of an entry CYFR attaches and never discloses, with its
-  `reason` beside the field so the two stay apart — and ignores any other
-  refusal type. A denial is attributed to the attempt the call was checked
-  against, under the identity it was admitted with, whatever the runner
-  sent; a field denial whose name is no field name
-  (`Prima.HostAPI.valid_field_name?/1`) is `lost` and audits nothing.
+  (`Sanctum.Policy.Enforcement.record/1`) and ignores any other refusal
+  type; a field a `secret_get` refuses is the attempt's to audit, never
+  the runner's. A denial is attributed to the attempt the call was
+  checked against, under the identity it was admitted with, whatever the
+  runner sent.
   """
 
   require Logger
@@ -72,13 +72,10 @@ defmodule Opus.Host.Storage do
   # characters.
   @message_max 1_024
 
-  # The denial types whose message is a vault field name, held to the
-  # field-name bound.
-  @field_denials Prima.HostAPI.field_denials()
-
   @typedoc "An operation of this module, read from a host call's arguments."
   @type op ::
           {:storage, GuestStorage.op(), map()}
+          | {:storage_check, GuestStorage.op(), map()}
           | {:fetch_artifact, String.t()}
           | {:record_denial, %{type: String.t(), message: String.t()}}
 
@@ -107,20 +104,15 @@ defmodule Opus.Host.Storage do
       when is_map_key(@actions, action) and is_binary(path) do
     content = Map.get(args, "content")
 
-    if is_nil(content) or is_binary(content),
-      do: {:ok, {:storage, Map.fetch!(@actions, action), Map.take(args, ["path", "content"])}},
+    if (is_nil(content) or is_binary(content)) and Prima.HostAPI.valid_ask_no?(args["ask_no"]),
+      do:
+        {:ok,
+         {:storage, Map.fetch!(@actions, action), Map.take(args, ["path", "content", "ask_no"])}},
       else: {:error, :lost}
   end
 
   def operation("fetch_artifact", %{"digest" => digest}) when is_binary(digest),
     do: {:ok, {:fetch_artifact, digest}}
-
-  def operation("record_denial", %{"type" => type, "message" => name})
-      when type in @field_denials do
-    if Prima.HostAPI.valid_field_name?(name),
-      do: {:ok, {:record_denial, %{type: type, message: name}}},
-      else: {:error, :lost}
-  end
 
   def operation("record_denial", %{"type" => type, "message" => message})
       when is_binary(type) and is_binary(message),
@@ -147,6 +139,12 @@ defmodule Opus.Host.Storage do
     |> GuestStorage.run(action, args)
   end
 
+  def run({:storage_check, action, args}, attempt) do
+    attempt.ctx
+    |> GuestStorage.scope(attempt.authority, attempt.limits, attempt.hold)
+    |> GuestStorage.check(action, args)
+  end
+
   def run({:fetch_artifact, digest}, %{digest: digest} = attempt) when is_binary(digest) do
     case Artifacts.fetch(attempt.admission_ctx, digest, attempt.entry_ref) do
       {:ok, bytes} ->
@@ -166,22 +164,6 @@ defmodule Opus.Host.Storage do
     Logger.warning("[Opus.Host.Storage] refused an artifact that is not #{attempt.entry_ref}'s")
 
     {:error, :not_found}
-  end
-
-  def run({:record_denial, %{type: "secret_denied", message: name}}, attempt) do
-    :telemetry.execute(
-      [:cyfr, :opus, :secret, :denied],
-      %{system_time: System.system_time()},
-      Map.put(attempt.audit, :field, name)
-    )
-  end
-
-  def run({:record_denial, %{type: "disclosure_refused", message: name}}, attempt) do
-    :telemetry.execute(
-      [:cyfr, :opus, :secret, :denied],
-      %{system_time: System.system_time()},
-      Map.merge(attempt.audit, %{field: name, reason: "disclosure_refused"})
-    )
   end
 
   def run({:record_denial, %{type: type, message: message}}, attempt) do

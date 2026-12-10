@@ -66,8 +66,8 @@ defmodule Prima.PinnedTarget do
   `asked`, `line_denied`, `spent` and `call_mismatch`.
   """
 
-  @enforce_keys [:id, :ip, :family, :scheme, :port, :host, :expires_at]
-  defstruct @enforce_keys ++ [:ask_no]
+  @enforce_keys [:id, :ip, :family, :scheme, :port, :host, :expires_at, :ask_no]
+  defstruct @enforce_keys
 
   @typedoc """
   Why the next request is made: whole, streamed, a redirect's next hop, or
