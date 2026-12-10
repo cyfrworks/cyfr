@@ -7,11 +7,11 @@
 //
 // `AquaPanel`, on the panel (`#aqua-panel-sheet`), mounts each time the
 // panel opens. It reads the kept placement the server renders (`data-x`,
-// `data-y`, `data-w`, `data-h`) and the docked state (`data-docked`),
-// brings the placement inside the viewport and draws it through four CSS
-// properties on the panel's own style (`--aqua-x`, `--aqua-y`, `--aqua-w`,
-// `--aqua-h`), which aqua_panel.css places it by; the server leaves that
-// attribute to the hook. On the desk the header drags it and the edges
+// `data-y`, `data-w`, `data-h`), brings it inside the viewport and draws
+// it through four CSS properties on the panel's own style (`--aqua-x`,
+// `--aqua-y`, `--aqua-w`, `--aqua-h`), which aqua_panel.css places it by;
+// the server leaves that attribute to the hook. On the desk the header
+// drags it and the edges
 // (`data-aqua-edge`) resize it, under pointer capture and behind a shield
 // over the whole viewport (`data-aqua-moving` shows it), so no frame under
 // the pointer takes the gesture; each settled gesture is sent as `place`,
@@ -20,16 +20,9 @@
 // losing focus or hidden, the socket gone) ends there: the shield goes and
 // the panel stands where the last settled gesture left it. On the desk the
 // area it may cover begins after the list of threads' column
-// (`#aqua-panel-list`, at the screen's left edge), as the page's does.
-// Docked, it stands docked only on the desk with room beside the page's
-// narrowest width after that column (geometry.js `pinned`), and floats
-// otherwise. Standing docked it
-// carries `data-aqua-pinned`, which aqua_panel.css draws it docked by, and
-// its width is written on the page's root (`--aqua-pinned`), which the
-// desktop's area, a Dashboard page and what opens over them take as their
-// right inset, so the panel covers none of them; floating, in the hand or
-// closed, the root carries none. A release
-// anywhere, outside the window included, settles it. In the hand it is a
+// (`#aqua-panel-list`, at the screen's left edge), as the page's does. A
+// release anywhere, outside the window included, settles it. In the hand
+// it is a
 // sheet whose handle (`data-aqua-handle`) pulls it to full height or down
 // to close. Escape from inside closes it and gives focus back to its
 // button, unless it is pressed in a dialog the panel holds.
@@ -51,14 +44,32 @@
 // when it comes in, from the way back, which goes with the sheet's
 // header; and Escape from inside it closes the panel and gives the focus
 // back to the button, as the list's × and the sheet's Escape do.
+//
+// `AquaFloat`, on the closed panel's floating lines (`#aqua-panel-afloat`,
+// inert, so the page under it takes every press), mounts each time the
+// panel closes. It stands the layer where geometry.js `afloat` says: on the
+// desk where the panel opens, in the hand at the screen's foot above the
+// shelf (`#canvas-shelf`). Each line the server puts (`[data-afloat-line]`)
+// stays FLOAT_MS after its last change, which the hook hears as any change
+// of the DOM inside it, then fades out and is taken away; with reduced
+// motion asked for, it is taken away at once. The fade is an animation of
+// its own, which changes no attribute, so it is never heard as a change.
+// The text still being written (`[data-afloat-writing]`) stays as long as
+// the server draws it.
 
-import {area, dockResized, moved, opened, parseKept, pinned, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
+import {afloat, area, moved, opened, parseKept, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
 
 const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
 const LIST = "aqua-panel-list"
-const PINNED = "--aqua-pinned"
+const SHELF = "canvas-shelf"
+const LINE = "[data-afloat-line]"
+
+// How long a floating line stays after its last change, and how long it
+// then takes to fade out.
+export const FLOAT_MS = 8000
+const FADE_MS = 600
 
 // What a header press leaves alone: its own controls.
 const CONTROL = "button, input, textarea, a, [data-aqua-edge]"
@@ -70,7 +81,7 @@ export const AquaPanel = {
   mounted() {
     this.level = "rest"
     this.gesture = null
-    this.rect = opened(parseKept(this.el.dataset), buttonBox(), this.space())
+    this.rect = opened(parseKept(this.el.dataset), buttonBox(), panelSpace())
     this.draw()
 
     this.onResize = () => this.draw()
@@ -139,11 +150,6 @@ export const AquaPanel = {
     this.watchPalette()
   },
 
-  // The server patched the panel: its docked state may have changed.
-  updated() {
-    this.draw()
-  },
-
   // The socket dropped: a gesture under way cannot be sent, so it ends.
   disconnected() {
     this.cancel()
@@ -151,7 +157,6 @@ export const AquaPanel = {
 
   destroyed() {
     this.cancel()
-    pin(0)
     window.removeEventListener("resize", this.onResize)
     window.removeEventListener("blur", this.onBlur)
     window.removeEventListener("pointerdown", this.onOutside, true)
@@ -213,40 +218,12 @@ export const AquaPanel = {
     this.palette.observe(palette, {attributes: true, attributeFilter: ["data-open"]})
   },
 
-  // What the panel may cover: under the top bar, and on the desk after
-  // the list's column, so a docked panel leaves the page its narrowest
-  // width beside that column.
-  space() {
-    const bar = typeof document !== "undefined" && document.getElementById(TOP_BAR)
-    const top = bar ? bar.getBoundingClientRect().bottom : 0
-    const whole = area(window.innerWidth, window.innerHeight, top)
-    const left = this.posture() === "desk" ? listColumn() : 0
-    return {...whole, x: whole.x + left, w: Math.max(0, whole.w - left)}
-  },
-
   posture() {
     return postureFor(window.innerWidth)
   },
 
-  isDocked() {
-    return this.el.dataset.docked === "true"
-  },
-
-  // Docked by the person and standing docked here (geometry.js `pinned`).
-  isPinned(space = this.space()) {
-    return pinned(this.isDocked(), this.posture(), space)
-  },
-
   draw(rect = null) {
-    const box = rect ?? shown({rect: this.rect, docked: this.isDocked(), level: this.level}, this.posture(), this.space())
-    this.el.style.setProperty("--aqua-x", `${box.x}px`)
-    this.el.style.setProperty("--aqua-y", `${box.y}px`)
-    this.el.style.setProperty("--aqua-w", `${box.w}px`)
-    this.el.style.setProperty("--aqua-h", `${box.h}px`)
-    const isPinned = this.isPinned()
-    if (isPinned) this.el.dataset.aquaPinned = "true"
-    else delete this.el.dataset.aquaPinned
-    pin(isPinned ? box.w : 0)
+    place(this.el, rect ?? shown({rect: this.rect, level: this.level}, this.posture(), panelSpace()))
     this.markIdle()
   },
 
@@ -255,10 +232,9 @@ export const AquaPanel = {
     this.markIdle()
   },
 
-  // See-through while floating on the desk and not in use; pinned or in
-  // the hand, always solid.
+  // See-through on the desk while not in use; in the hand, always solid.
   markIdle() {
-    const idle = this.posture() === "desk" && !this.isPinned() && !this.pointerIn && !this.focusIn
+    const idle = this.posture() === "desk" && !this.pointerIn && !this.focusIn
     if (idle) this.el.dataset.aquaIdle = "true"
     else delete this.el.dataset.aquaIdle
   },
@@ -272,24 +248,21 @@ export const AquaPanel = {
     const edge = target.closest("[data-aqua-edge]")
     const handle = target.closest("[data-aqua-handle]")
     const grip = target.closest("[data-aqua-grip]")
-    const space = this.space()
+    const space = panelSpace()
     let kind = null
 
     if (hand) {
       if (handle) kind = "pull"
     } else if (edge) {
-      const which = edge.dataset.aquaEdge
-      // Pinned, the panel sizes from its left edge alone.
-      if (!this.isPinned(space) || which === "w") kind = "resize"
-    } else if (grip && !this.isPinned(space) && !target.closest(CONTROL)) {
+      kind = "resize"
+    } else if (grip && !target.closest(CONTROL)) {
       kind = "drag"
     }
     if (!kind) return
 
     event.preventDefault()
-    const isPinned = this.isPinned(space)
-    const from = isPinned ? this.rect : shown({rect: this.rect, docked: false, level: this.level}, "desk", space)
-    this.gesture = {kind, edge: edge && edge.dataset.aquaEdge, x: event.clientX, y: event.clientY, from, before: this.rect, space, pinned: isPinned, id: event.pointerId}
+    const from = shown({rect: this.rect, level: this.level}, "desk", space)
+    this.gesture = {kind, edge: edge && edge.dataset.aquaEdge, x: event.clientX, y: event.clientY, from, before: this.rect, space, id: event.pointerId}
     this.el.setPointerCapture(event.pointerId)
     // A release outside the panel, or outside the window, still settles it.
     window.addEventListener("pointerup", this.onUp)
@@ -359,8 +332,60 @@ export const AquaPanel = {
 
   reshaped(g, dx, dy) {
     if (g.kind === "drag") return moved(g.from, dx, dy, g.space)
-    if (g.pinned) return dockResized(g.from, dx, g.space)
     return resized(g.from, g.edge, dx, dy, g.space)
+  }
+}
+
+export const AquaFloat = {
+  mounted() {
+    this.timers = new Map()
+    this.onResize = () => this.draw()
+    window.addEventListener("resize", this.onResize)
+    this.watch = new MutationObserver((records) => {
+      for (const record of records) this.changed(record)
+    })
+    this.watch.observe(this.el, {childList: true, subtree: true, characterData: true, attributes: true})
+    this.draw()
+    for (const line of this.el.querySelectorAll(LINE)) this.keep(line)
+  },
+
+  destroyed() {
+    window.removeEventListener("resize", this.onResize)
+    this.watch.disconnect()
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.timers.clear()
+  },
+
+  draw() {
+    const posture = postureFor(window.innerWidth)
+    place(this.el, afloat(posture, parseKept(this.el.dataset), buttonBox(), panelSpace(), shelfTop()))
+  },
+
+  // A line put, or changed anywhere inside, stays FLOAT_MS more. A line
+  // taken away changes only the list around it, which is no line.
+  changed(record) {
+    const added = record.type === "childList" ? Array.from(record.addedNodes) : []
+    for (const node of [record.target, ...added]) {
+      const line = lineOf(node)
+      if (line) this.keep(line)
+    }
+  },
+
+  keep(line) {
+    clearTimeout(this.timers.get(line))
+    if (typeof line.getAnimations === "function") for (const fading of line.getAnimations()) fading.cancel()
+    this.timers.set(line, setTimeout(() => this.fade(line), FLOAT_MS))
+  },
+
+  fade(line) {
+    this.timers.delete(line)
+    if (reducedMotion() || typeof line.animate !== "function") return line.remove()
+    line
+      .animate([{opacity: 1}, {opacity: 0}], {duration: FADE_MS, easing: "ease-out", fill: "forwards"})
+      .finished.then(
+        () => line.remove(),
+        () => {}
+      )
   }
 }
 
@@ -435,13 +460,39 @@ function modalOpen() {
   return typeof document !== "undefined" && document.querySelector("dialog:modal") !== null
 }
 
-// The room the docked panel takes from the page's right edge: `width`
-// pixels, or none.
-function pin(width) {
-  const root = typeof document !== "undefined" && document.documentElement
-  if (!root) return
-  if (width > 0) root.style.setProperty(PINNED, `${width}px`)
-  else root.style.removeProperty(PINNED)
+// What the panel and its floating lines may cover: under the top bar,
+// and on the desk after the list's column.
+function panelSpace() {
+  const bar = typeof document !== "undefined" && document.getElementById(TOP_BAR)
+  const top = bar ? bar.getBoundingClientRect().bottom : 0
+  const whole = area(window.innerWidth, window.innerHeight, top)
+  const left = postureFor(window.innerWidth) === "desk" ? listColumn() : 0
+  return {...whole, x: whole.x + left, w: Math.max(0, whole.w - left)}
+}
+
+// `box` drawn on `el` through the four properties aqua_panel.css places
+// the panel and its floating lines by.
+function place(el, box) {
+  el.style.setProperty("--aqua-x", `${box.x}px`)
+  el.style.setProperty("--aqua-y", `${box.y}px`)
+  el.style.setProperty("--aqua-w", `${box.w}px`)
+  el.style.setProperty("--aqua-h", `${box.h}px`)
+}
+
+// The top of the shelf along the screen's foot, or nothing without one.
+function shelfTop() {
+  const shelf = typeof document !== "undefined" && document.getElementById(SHELF)
+  return shelf ? shelf.getBoundingClientRect().top : undefined
+}
+
+// The floating line `node` is, or is inside.
+function lineOf(node) {
+  const el = node && node.nodeType === 1 ? node : node?.parentElement
+  return el && typeof el.closest === "function" ? el.closest(LINE) : null
+}
+
+function reducedMotion() {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
 
 function focusIn(root, selector) {

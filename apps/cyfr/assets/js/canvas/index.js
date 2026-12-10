@@ -149,8 +149,9 @@ const Canvas = {
   // watches the container and tells the canvases again, at most once a
   // frame: a canvas opened after the hook hears its posture and what
   // covers it, and every canvas hears it again when a window settles. The
-  // container's own size changes with no window resize when Aqua's panel
-  // is docked or resized beside it, so the hook watches its size too.
+  // container's own size changes with no window resize when the list of
+  // threads' column goes at connect (a person with no athanor of their
+  // own), so the hook watches its size too.
   _watchFrames() {
     const Observer = globalThis.MutationObserver
     const frames = this._layer.querySelector?.(`#${this._layer.id}-frames`)

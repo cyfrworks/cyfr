@@ -4,18 +4,14 @@
 import assert from "node:assert/strict"
 import {describe, test} from "node:test"
 
-import {HAND_BELOW_PX as CANVAS_HAND} from "../../js/canvas/geometry.js"
+import {postureFor as canvasPosture} from "../../js/canvas/geometry.js"
 import {
   GAP,
-  HAND_BELOW_PX,
   MIN,
   SIZE,
+  afloat,
   area,
   clamp,
-  dockResized,
-  docked,
-  pinRoom,
-  pinned,
   initial,
   moved,
   opened,
@@ -46,7 +42,7 @@ describe("the area", () => {
 
 describe("the posture", () => {
   test("is the canvas's: hand under 768 CSS pixels", () => {
-    assert.equal(HAND_BELOW_PX, CANVAS_HAND)
+    assert.equal(postureFor, canvasPosture)
     assert.equal(postureFor(767), "hand")
     assert.equal(postureFor(768), "desk")
   })
@@ -174,31 +170,6 @@ describe("a kept placement on another screen", () => {
   })
 })
 
-describe("docked", () => {
-  test("against the right edge, under the top bar, the area's whole height, as wide as the panel", () => {
-    assert.deepEqual(docked({x: 100, y: 120, w: 420, h: 480}, DESK), {x: 860, y: 48, w: 420, h: 752})
-  })
-
-  test("sized from its left edge, keeping the floating placement, within the minimum and " +
-    "the room that leaves the page the desk's narrowest width", () => {
-    const rect = {x: 100, y: 120, w: 420, h: 480}
-    assert.deepEqual(dockResized(rect, -80, DESK), {x: 100, y: 120, w: 500, h: 480})
-    assert.deepEqual(dockResized(rect, 400, DESK), {x: 100, y: 120, w: 300, h: 480})
-    assert.deepEqual(dockResized(rect, -5000, DESK), {x: 100, y: 120, w: 1280 - 768, h: 480})
-  })
-
-  test("stands docked on the desk only with room for its least width beside the page's", () => {
-    assert.equal(pinRoom(area(768 + 300, 800, 48)), 300)
-    assert.equal(pinRoom(area(768 + 299, 800, 48)), 0)
-    assert.equal(pinned(true, "desk", area(768 + 300, 800, 48)), true)
-    assert.equal(pinned(true, "desk", area(768 + 299, 800, 48)), false)
-    assert.equal(pinned(false, "desk", DESK), false)
-    const narrow = area(768 + 299, 800, 48)
-    const rect = {x: 100, y: 120, w: 420, h: 480}
-    assert.deepEqual(shown({rect, docked: true, level: "rest"}, "desk", narrow), clamp(rect, narrow))
-  })
-})
-
 describe("the sheet in the hand", () => {
   const HAND = area(390, 844, 48)
 
@@ -222,8 +193,8 @@ describe("the sheet in the hand", () => {
     assert.equal(settled("full", 500, HAND), "closed")
   })
 
-  test("is what the hand shows, docked or not", () => {
-    const state = {rect: {x: 10, y: 60, w: 400, h: 500}, docked: true, level: "rest"}
+  test("is what the hand shows", () => {
+    const state = {rect: {x: 10, y: 60, w: 400, h: 500}, level: "rest"}
     assert.deepEqual(shown(state, "hand", HAND), sheet("rest", HAND))
   })
 })
@@ -231,11 +202,25 @@ describe("the sheet in the hand", () => {
 describe("what the desk shows", () => {
   const rect = {x: 2000, y: 60, w: 400, h: 500}
 
-  test("floating: the placement inside the area", () => {
-    assert.deepEqual(shown({rect, docked: false, level: "rest"}, "desk", DESK), clamp(rect, DESK))
+  test("the placement inside the area", () => {
+    assert.deepEqual(shown({rect, level: "rest"}, "desk", DESK), clamp(rect, DESK))
+  })
+})
+
+describe("where the closed panel's lines float", () => {
+  const HAND = area(390, 844, 48)
+
+  test("on the desk, where the panel opens: its kept placement inside the area, or above the button", () => {
+    const kept = {x: 2000, y: 60, w: 400, h: 500}
+    assert.deepEqual(afloat("desk", kept, BUTTON, DESK), opened(kept, BUTTON, DESK))
+    assert.deepEqual(afloat("desk", null, BUTTON, DESK), initial(BUTTON, DESK))
   })
 
-  test("docked: the docked rectangle", () => {
-    assert.deepEqual(shown({rect, docked: true, level: "rest"}, "desk", DESK), docked(rect, DESK))
+  test("in the hand, the sheet at rest raised to stand on the shelf", () => {
+    assert.deepEqual(afloat("hand", null, BUTTON, HAND, 792), {x: 0, y: 792 - 597, w: 390, h: 597})
+    // With no shelf, on the area's foot, as the sheet rests.
+    assert.deepEqual(afloat("hand", null, BUTTON, HAND), sheet("rest", HAND))
+    // A shelf standing higher than the sheet is tall leaves it the room above.
+    assert.deepEqual(afloat("hand", null, BUTTON, HAND, 300), {x: 0, y: 48, w: 390, h: 252})
   })
 })

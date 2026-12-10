@@ -2,9 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict"
-import {afterEach, beforeEach, describe, test} from "node:test"
+import {afterEach, beforeEach, describe, mock, test} from "node:test"
 
-import {AquaPanel, AquaPanelKeys, isToggle} from "../../js/aqua_panel/index.js"
+import {AquaFloat, AquaPanel, AquaPanelKeys, FLOAT_MS, isToggle} from "../../js/aqua_panel/index.js"
 
 // A window of `width` by `height`, with no document: no top bar and no
 // button, so the area is the whole viewport.
@@ -31,7 +31,7 @@ function panel(dataset = {}) {
   const menu = {hidden: true}
   const toggle = {attributes: {}, focused: false, setAttribute(k, v) { this.attributes[k] = v }, focus() { this.focused = true }}
   const el = {
-    dataset: {docked: "false", ...dataset},
+    dataset: {...dataset},
     style: {setProperty: (name, value) => (props[name] = value)},
     addEventListener: (type, fn) => (listeners[type] = fn),
     querySelector: (selector) =>
@@ -129,26 +129,8 @@ describe("on the desk", () => {
     assert.deepEqual(p.pushed, [])
   })
 
-  test("docked, it stands against the right edge and sizes from its left edge alone", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
-    assert.deepEqual(p.drawn(), {x: 880, y: 0, w: 400, h: 800})
-    gesture(p, GRIP, [900, 10], [500, 300])
-    gesture(p, edge("n"), [1000, 0], [1000, 300])
-    assert.deepEqual(p.pushed, [], "no drag and no other edge while docked")
-    gesture(p, edge("w"), [880, 300], [780, 300])
-    assert.deepEqual(p.drawn(), {x: 780, y: 0, w: 500, h: 800})
-    assert.deepEqual(p.pushed, [{event: "place", payload: {x: 100, y: 100, w: 500, h: 500, vw: 1280, vh: 800}}])
-  })
-
-  test("undocked by the server, it floats where it was kept", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
-    p.el.dataset.docked = "false"
-    p.hook.updated()
-    assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 400, h: 500})
-  })
-
-  test("docked, the page's root carries its width, which the page ends before; floating, " +
-    "in the hand and closed, it carries none", () => {
+  test("it takes no room from the page: the page's root carries nothing, a panel once kept " +
+    "docked included, which stands where it was kept and sizes from any edge", () => {
     const root = {}
     globalThis.document = {
       documentElement: {style: {setProperty: (k, v) => (root[k] = v), removeProperty: (k) => delete root[k]}},
@@ -158,24 +140,11 @@ describe("on the desk", () => {
     }
     try {
       const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
-      assert.deepEqual(root, {"--aqua-pinned": "400px"})
-      gesture(p, edge("w"), [880, 300], [780, 300])
-      assert.deepEqual(root, {"--aqua-pinned": "500px"})
-
-      p.el.dataset.docked = "false"
-      p.hook.updated()
-      assert.deepEqual(root, {})
-
-      p.el.dataset.docked = "true"
-      p.hook.updated()
-      assert.deepEqual(root, {"--aqua-pinned": "500px"})
-      window.innerWidth = 390
+      assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 400, h: 500})
+      gesture(p, edge("n"), [300, 100], [300, 50])
+      assert.deepEqual(p.drawn(), {x: 100, y: 50, w: 400, h: 550})
+      window.innerWidth = 1600
       windowListeners.resize()
-      assert.deepEqual(root, {})
-      window.innerWidth = 1280
-      windowListeners.resize()
-      assert.deepEqual(root, {"--aqua-pinned": "500px"})
-
       p.hook.destroyed()
       assert.deepEqual(root, {})
     } finally {
@@ -183,46 +152,18 @@ describe("on the desk", () => {
     }
   })
 
-  test("docked, it leaves the page the desk's narrowest width after the list's column: a drag " +
-    "stops there, and a window with no room for its least width beside the page shows it floating", () => {
+  test("it stays out of the list's column: a drag stops at the column's right edge", () => {
     screen(1600, 800)
-    const root = {}
     // The list of threads stands at the screen's left edge, 240 pixels wide.
     const LIST = 240
     const list = {getBoundingClientRect: () => ({left: 0, right: LIST, top: 48, bottom: 800})}
     globalThis.document = {
-      documentElement: {style: {setProperty: (k, v) => (root[k] = v), removeProperty: (k) => delete root[k]}},
       getElementById: (id) => (id === "aqua-panel-list" ? list : null),
       addEventListener() {},
       removeEventListener() {}
     }
     try {
-      const p = panel({x: "400", y: "100", w: "400", h: "500", docked: "true"})
-      assert.deepEqual(p.drawn(), {x: 1200, y: 0, w: 400, h: 800})
-      gesture(p, edge("w"), [1200, 300], [0, 300])
-      // The page keeps 768 pixels after the list's column.
-      assert.deepEqual(p.drawn(), {x: LIST + 768, y: 0, w: 592, h: 800})
-      assert.deepEqual(root, {"--aqua-pinned": "592px"})
-      assert.equal(p.el.dataset.aquaPinned, "true")
-
-      assert.deepEqual(p.pushed, [{event: "place", payload: {x: 400, y: 100, w: 592, h: 500, vw: 1600, vh: 800}}])
-
-      // Narrowed under it past the room for its least width: it floats.
-      window.innerWidth = LIST + 768 + 299
-      windowListeners.resize()
-      assert.deepEqual(p.drawn(), {x: 400, y: 100, w: 592, h: 500})
-      assert.deepEqual(root, {})
-      assert.equal(p.el.dataset.aquaPinned, undefined)
-
-      // Widened to that room: docked again, as wide as the room.
-      window.innerWidth = LIST + 768 + 300
-      windowListeners.resize()
-      assert.deepEqual(p.drawn(), {x: LIST + 768, y: 0, w: 300, h: 800})
-      assert.deepEqual(root, {"--aqua-pinned": "300px"})
-
-      // Floating, it stays out of the list's column.
-      p.el.dataset.docked = "false"
-      p.hook.updated()
+      const p = panel({x: "400", y: "100", w: "400", h: "500"})
       gesture(p, GRIP, [500, 120], [0, 120])
       assert.equal(p.drawn().x, LIST)
     } finally {
@@ -230,8 +171,8 @@ describe("on the desk", () => {
     }
   })
 
-  test("floating, it is see-through while the pointer and the focus are outside it, and solid " +
-    "with either on it; pinned or in the hand it is never see-through", () => {
+  test("on the desk, it is see-through while the pointer and the focus are outside it, and solid " +
+    "with either on it; in the hand it is never see-through", () => {
     const p = panel({x: "100", y: "100", w: "400", h: "500"})
     const inside = {}
     p.el.contains = (node) => node === inside
@@ -247,11 +188,6 @@ describe("on the desk", () => {
     p.fire("focusout", {relatedTarget: null})
     assert.equal(p.el.dataset.aquaIdle, "true")
 
-    p.el.dataset.docked = "true"
-    p.hook.updated()
-    assert.equal(p.el.dataset.aquaIdle, undefined, "pinned")
-
-    p.el.dataset.docked = "false"
     window.innerWidth = 390
     windowListeners.resize()
     assert.equal(p.el.dataset.aquaIdle, undefined, "in the hand")
@@ -453,7 +389,7 @@ describe("in the hand", () => {
   beforeEach(() => screen(390, 800))
 
   test("a sheet at three-quarters height from the bottom, with no drag or edge", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
+    const p = panel({x: "100", y: "100", w: "400", h: "500"})
     assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
     gesture(p, GRIP, [200, 220], [100, 100])
     gesture(p, edge("se"), [380, 790], [200, 500])
@@ -627,5 +563,171 @@ describe("the list in the hand, as the open panel's sheet", () => {
     assert.deepEqual(r.pushed, [{event: "toggle", payload: {}}])
     assert.deepEqual(r.focused, ["button"])
     r.hook.destroyed()
+  })
+})
+
+describe("the closed panel's floating lines", () => {
+  let watcher
+  beforeEach(() => {
+    mock.timers.enable({apis: ["setTimeout"]})
+    globalThis.MutationObserver = class {
+      constructor(callback) {
+        this.callback = callback
+        watcher = this
+      }
+      observe(target, options) {
+        this.target = target
+        this.options = options
+      }
+      disconnect() {
+        this.disconnected = true
+      }
+    }
+  })
+  afterEach(() => {
+    mock.timers.reset()
+    delete globalThis.MutationObserver
+    delete globalThis.document
+  })
+
+  // A line the server put (`[data-afloat-line]`): it is its own line, and
+  // its fade is an animation the test ends.
+  function line() {
+    const l = {nodeType: 1, removed: false, fades: []}
+    l.closest = (selector) => (selector === "[data-afloat-line]" ? l : null)
+    l.remove = () => (l.removed = true)
+    l.getAnimations = () => l.fades.filter((fade) => !fade.over)
+    l.animate = (frames, options) => {
+      let end, stop
+      const fade = {frames, options, over: false}
+      fade.finished = new Promise((resolve, reject) => ((end = resolve), (stop = reject)))
+      fade.finish = () => ((fade.over = true), end())
+      fade.cancel = () => ((fade.over = true), stop(new Error("cancelled")))
+      l.fades.push(fade)
+      return fade
+    }
+    return l
+  }
+
+  // The text a line holds, changed: a text node inside it.
+  const textOf = (l) => ({nodeType: 3, parentElement: l})
+  const LIST = {nodeType: 1, closest: () => null}
+
+  function floating(dataset = {}, {lines = [], reduced = false} = {}) {
+    const props = {}
+    window.matchMedia = (query) => ({matches: reduced && query.includes("reduce")})
+    const el = {
+      dataset: {...dataset},
+      style: {setProperty: (name, value) => (props[name] = value)},
+      querySelectorAll: () => lines
+    }
+    const hook = Object.create(AquaFloat)
+    Object.assign(hook, {el})
+    hook.mounted()
+    const drawn = () => ({
+      x: parseInt(props["--aqua-x"], 10),
+      y: parseInt(props["--aqua-y"], 10),
+      w: parseInt(props["--aqua-w"], 10),
+      h: parseInt(props["--aqua-h"], 10)
+    })
+    const put = (l) => watcher.callback([{type: "childList", target: LIST, addedNodes: [l]}])
+    const change = (node, type = "characterData") => watcher.callback([{type, target: node, addedNodes: []}])
+    return {hook, el, drawn, put, change}
+  }
+
+  test("it watches every change inside it", () => {
+    const f = floating()
+    assert.equal(watcher.target, f.el)
+    assert.deepEqual(watcher.options, {childList: true, subtree: true, characterData: true, attributes: true})
+  })
+
+  test("a line put stays until 8 seconds after its last change, then fades out and goes", async () => {
+    assert.equal(FLOAT_MS, 8000)
+    const f = floating()
+    const l = line()
+    f.put(l)
+    mock.timers.tick(FLOAT_MS - 1)
+    assert.equal(l.fades.length, 0)
+    // Changed inside, a moment before it would have gone: it stays on.
+    f.change(textOf(l))
+    mock.timers.tick(FLOAT_MS - 1)
+    assert.equal(l.fades.length, 0)
+    mock.timers.tick(1)
+    assert.equal(l.fades.length, 1)
+    assert.deepEqual(l.fades[0].frames, [{opacity: 1}, {opacity: 0}])
+    assert.equal(l.removed, false, "fading, not yet gone")
+    l.fades[0].finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(l.removed, true)
+  })
+
+  test("a line changed while it fades is whole again and stays its time once more", async () => {
+    const f = floating()
+    const l = line()
+    f.put(l)
+    mock.timers.tick(FLOAT_MS)
+    const fading = l.fades[0]
+    f.change(l, "attributes")
+    assert.equal(fading.over, true, "the fade is called off")
+    await Promise.resolve()
+    assert.equal(l.removed, false)
+    mock.timers.tick(FLOAT_MS)
+    assert.equal(l.fades.length, 2)
+  })
+
+  test("lines the server drew before the hook mounted keep their time from the mount", () => {
+    const l = line()
+    floating({}, {lines: [l]})
+    mock.timers.tick(FLOAT_MS - 1)
+    assert.equal(l.fades.length, 0)
+    mock.timers.tick(1)
+    assert.equal(l.fades.length, 1)
+  })
+
+  test("the text still being written stays, however long", () => {
+    const f = floating()
+    // Inside the layer, in no line.
+    const writing = line()
+    writing.closest = () => null
+    f.change(writing, "childList")
+    f.change(textOf(writing))
+    mock.timers.tick(FLOAT_MS * 10)
+    assert.equal(writing.fades.length, 0)
+    assert.equal(writing.removed, false)
+  })
+
+  test("with reduced motion asked for, a line goes at its time without the fade", () => {
+    const f = floating({}, {reduced: true})
+    const l = line()
+    f.put(l)
+    mock.timers.tick(FLOAT_MS)
+    assert.equal(l.fades.length, 0)
+    assert.equal(l.removed, true)
+  })
+
+  test("taken away, it stops watching and no line goes later", () => {
+    const f = floating()
+    const l = line()
+    f.put(l)
+    f.hook.destroyed()
+    assert.equal(watcher.disconnected, true)
+    mock.timers.tick(FLOAT_MS)
+    assert.equal(l.fades.length, 0)
+    assert.equal(l.removed, false)
+  })
+
+  test("on the desk it stands where the panel opens: where it was kept, or above the button", () => {
+    assert.deepEqual(floating({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 100, y: 100, w: 400, h: 500})
+    const button = {getBoundingClientRect: () => ({left: 1200, right: 1240, top: 760, bottom: 790})}
+    globalThis.document = {getElementById: (id) => (id === "aqua-panel-button" ? button : null)}
+    assert.deepEqual(floating().drawn(), {x: 860, y: 232, w: 380, h: 520})
+  })
+
+  test("in the hand it stands at the screen's foot, above the shelf", () => {
+    screen(390, 800)
+    const shelf = {getBoundingClientRect: () => ({top: 748, bottom: 800})}
+    globalThis.document = {getElementById: (id) => (id === "canvas-shelf" ? shelf : null)}
+    assert.deepEqual(floating({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 0, y: 148, w: 390, h: 600})
   })
 })
