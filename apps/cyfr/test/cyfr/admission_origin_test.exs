@@ -1225,7 +1225,7 @@ defmodule Cyfr.AdmissionOriginTest do
   end
 
   # A data request at the kind's route.
-  defp data(kind, body, opts \\ []) do
+  defp data(kind, body, opts) do
     conn =
       build_conn()
       |> put_req_header("content-type", "application/json")
