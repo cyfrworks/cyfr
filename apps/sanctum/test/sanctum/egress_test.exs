@@ -12,16 +12,16 @@ defmodule Sanctum.EgressTest do
   `Req.Response`, which is why these cases sit in the app that has `req`.
 
   Each request has a connection of its own: one answers while many others
-  hold a long poll, and requests to many hosts leave behind what a request
-  to one does. The second counts the node's connection pools and atoms, so
-  the module runs alone.
+  hold a long poll, and requests to many hosts or many to one leave
+  nothing behind, a closed connection's wait included.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Sanctum.Egress
   alias Sanctum.Test.Resolver
 
   @resolver [resolver: Resolver]
+  @loopback [resolver: Sanctum.EgressTest.LoopbackResolver, private_policy: :allow_all]
 
   defmodule RebindingResolver do
     def getaddr(~c"rebind.test", :inet) do
@@ -37,132 +37,173 @@ defmodule Sanctum.EgressTest do
   end
 
   test "a request answers while 60 others each hold a long poll" do
-    with_stand_in(fn port ->
-      url = "http://127.0.0.1:#{port}"
-      opts = [private_policy: :allow_all, receive_timeout: 30_000]
+    port = stand_in()
+    url = "http://127.0.0.1:#{port}"
+    opts = [private_policy: :allow_all, receive_timeout: 30_000]
 
-      polls =
-        for _ <- 1..60 do
-          Task.async(fn -> Egress.pinned_request(:post, url <> "/hold", [], "{}", opts) end)
-        end
+    polls =
+      for _ <- 1..60 do
+        Task.async(fn -> Egress.pinned_request(:post, url <> "/hold", [], "{}", opts) end)
+      end
 
-      held =
-        for n <- 1..60 do
-          assert_receive {:held, handler}, 5_000, "only #{n - 1} of 60 long polls reached it"
-          handler
-        end
+    held =
+      for n <- 1..60 do
+        assert_receive {:held, handler}, 5_000, "only #{n - 1} of 60 long polls reached it"
+        handler
+      end
+
+    assert {:ok, 200, _headers, "answered"} =
+             Egress.pinned_request(:post, url <> "/answer", [], "{}", opts)
+
+    Enum.each(held, &send(&1, :release))
+
+    for poll <- polls do
+      assert {:ok, 200, _headers, "released"} = Task.await(poll, 5_000)
+    end
+  end
+
+  test "requests to many hosts leave nothing behind for any of them" do
+    port = stand_in()
+    ports = own_ports()
+
+    for n <- 1..20 do
+      url = "http://host-#{n}.test:#{port}/answer"
 
       assert {:ok, 200, _headers, "answered"} =
-               Egress.pinned_request(:post, url <> "/answer", [], "{}", opts)
+               Egress.pinned_request(:get, url, [], nil, @loopback)
 
-      Enum.each(held, &send(&1, :release))
+      assert_receive {:client_closed, _reason},
+                     5_000,
+                     "the connection to host-#{n}.test stayed open"
 
-      for poll <- polls do
-        assert {:ok, 200, _headers, "released"} = Task.await(poll, 5_000)
-      end
-    end)
+      refute Process.whereis(req_pool(url)), "a pool was left for host-#{n}.test"
+    end
+
+    assert own_ports() == ports
   end
 
-  test "requests to many hosts leave what a request to one leaves" do
-    with_stand_in(fn port ->
-      request = fn host ->
-        Egress.pinned_request(:get, "http://#{host}:#{port}/answer", [], nil,
-          resolver: LoopbackResolver,
-          private_policy: :allow_all
-        )
-      end
+  test "300 requests to one address leave no socket on this side" do
+    port = stand_in()
 
-      assert {:ok, 200, _headers, "answered"} = request.("host-0.test")
-      after_one = left()
+    for _ <- 1..300 do
+      assert {:ok, 200, _headers, "answered"} =
+               Egress.pinned_request(:get, "http://churn.test:#{port}/answer", [], nil, @loopback)
 
-      for n <- 1..20 do
-        assert {:ok, 200, _headers, "answered"} = request.("host-#{n}.test")
-      end
+      assert_receive {:client_closed, _reason}, 5_000
+    end
 
-      assert left() == after_one
-    end)
+    assert sockets_to(port) == []
   end
 
-  # What a request may leave on this node: Req's connection pools and the
-  # names they are registered under.
-  defp left do
-    %{
-      pools: DynamicSupervisor.count_children(Req.FinchSupervisor).active,
-      atoms: :erlang.system_info(:atom_count)
-    }
+  test "a trailer section after an empty body leaves the answer's head" do
+    port = stand_in()
+
+    assert {:ok, 200, headers, ""} =
+             Egress.pinned_request(:get, "http://127.0.0.1:#{port}/trailers", [], nil,
+               private_policy: :allow_all
+             )
+
+    assert {"trailer", "x-tail"} in headers
+    refute {"x-tail", "yes"} in headers
   end
 
-  # A stand-in backends service: each connection is served by a process of
-  # its own, which tells the test of a `/hold` and answers it once told to
-  # release it, answers an `/answer` at once, and ends when the client
-  # closes the connection.
-  defp with_stand_in(run) do
+  # The ports this test's process holds: a connection the transport left
+  # open would be one.
+  defp own_ports,
+    do: Enum.count(:erlang.ports(), &(Port.info(&1, :connected) == {:connected, self()}))
+
+  # The name of the pool Req's own adapter starts for the connect options
+  # `url` is pinned with (`Req.Finch.pool_name/1`).
+  defp req_pool(url) do
+    {:ok, %{req_opts: opts}} = Sanctum.Network.pin(url, @loopback)
+
+    [connect_options: Keyword.fetch!(opts, :connect_options)]
+    |> Req.Finch.pool_options()
+    |> Req.Finch.pool_name()
+  end
+
+  # This machine's TCP sockets, in any state, whose far end is the
+  # stand-in's port: a connection this side closed first stays one, in
+  # TIME_WAIT, for a minute.
+  defp sockets_to(port) do
+    far = ":" <> String.upcase(Integer.to_string(port, 16) |> String.pad_leading(4, "0"))
+
+    "/proc/net/tcp"
+    |> File.read!()
+    |> String.split("\n", trim: true)
+    |> Enum.drop(1)
+    |> Enum.map(&String.split/1)
+    |> Enum.filter(fn [_sl, _local, remote, _state | _] -> String.ends_with?(remote, far) end)
+    |> Enum.map(fn [_sl, _local, _remote, state | _] -> state end)
+  end
+
+  # A stand-in backends service, listening until the test ends. Each connection is
+  # served by a process of its own, request after request: a `/hold` is
+  # told to the test and answered once released, a `/trailers` is answered
+  # with an empty chunked body and a trailer section, anything else at
+  # once; when the client closes the connection, the test is told.
+  defp stand_in do
     {:ok, listener} =
       :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}, backlog: 128])
 
     {:ok, {_, port}} = :inet.sockname(listener)
     caller = self()
-    acceptor = spawn_link(fn -> accept(listener, caller) end)
-
-    try do
-      run.(port)
-    after
-      Process.unlink(acceptor)
-      Process.exit(acceptor, :kill)
-      :gen_tcp.close(listener)
-    end
+    spawn(fn -> accept(listener, caller) end)
+    port
   end
 
+  # Until the listener closes with the test.
   defp accept(listener, caller) do
-    {:ok, socket} = :gen_tcp.accept(listener)
-    handler = spawn(fn -> serve(caller) end)
-    :ok = :gen_tcp.controlling_process(socket, handler)
-    send(handler, {:socket, socket})
-    accept(listener, caller)
-  end
-
-  defp serve(caller) do
-    receive do
-      {:socket, socket} ->
-        {:ok, head} = read_head(socket, "")
-
-        body =
-          case head do
-            "POST /hold" <> _ ->
-              send(caller, {:held, self()})
-
-              receive do
-                :release -> "released"
-              end
-
-            _answer ->
-              "answered"
-          end
-
-        :ok =
-          :gen_tcp.send(
-            socket,
-            "HTTP/1.1 200 OK\r\ncontent-length: #{byte_size(body)}\r\n\r\n" <> body
-          )
-
-        {:error, :closed} = drain(socket)
+    with {:ok, socket} <- :gen_tcp.accept(listener) do
+      handler = spawn(fn -> receive(do: ({:socket, socket} -> serve(socket, caller, ""))) end)
+      :ok = :gen_tcp.controlling_process(socket, handler)
+      send(handler, {:socket, socket})
+      accept(listener, caller)
     end
   end
 
-  defp read_head(socket, read) do
-    if String.contains?(read, "\r\n\r\n") do
-      {:ok, read}
-    else
-      with {:ok, more} <- :gen_tcp.recv(socket, 0), do: read_head(socket, read <> more)
+  defp serve(socket, caller, read) do
+    case String.split(read, "\r\n\r\n", parts: 2) do
+      [head, rest] ->
+        rest = skip_body(socket, rest, content_length(head))
+        :ok = :gen_tcp.send(socket, answer(head, caller))
+        serve(socket, caller, rest)
+
+      [_partial] ->
+        case :gen_tcp.recv(socket, 0) do
+          {:ok, more} -> serve(socket, caller, read <> more)
+          {:error, reason} -> send(caller, {:client_closed, reason})
+        end
     end
   end
 
-  # Whatever else the client sends, until it closes the connection.
-  defp drain(socket) do
-    case :gen_tcp.recv(socket, 0) do
-      {:ok, _more} -> drain(socket)
-      {:error, reason} -> {:error, reason}
+  defp answer("POST /hold" <> _, caller) do
+    send(caller, {:held, self()})
+    receive(do: (:release -> plain("released")))
+  end
+
+  defp answer("GET /trailers" <> _, _caller),
+    do:
+      "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ntrailer: x-tail\r\n\r\n" <>
+        "0\r\nx-tail: yes\r\n\r\n"
+
+  defp answer(_head, _caller), do: plain("answered")
+
+  defp plain(body), do: "HTTP/1.1 200 OK\r\ncontent-length: #{byte_size(body)}\r\n\r\n" <> body
+
+  defp content_length(head) do
+    case Regex.run(~r/^content-length: *(\d+)/im, head, capture: :all_but_first) do
+      [length] -> String.to_integer(length)
+      nil -> 0
     end
+  end
+
+  defp skip_body(_socket, read, length) when byte_size(read) >= length,
+    do: binary_part(read, length, byte_size(read) - length)
+
+  defp skip_body(socket, read, length) do
+    {:ok, more} = :gen_tcp.recv(socket, 0)
+    skip_body(socket, read <> more, length)
   end
 
   test "the connection uses one resolution and returns redirects without forwarding credentials" do
@@ -177,8 +218,7 @@ defmodule Sanctum.EgressTest do
                  [{"authorization", "Bearer fixture-token"}],
                  nil,
                  resolver: RebindingResolver,
-                 private_policy: :allow_all,
-                 protocols: [:http1]
+                 private_policy: :allow_all
                )
 
       assert {"location", "http://169.254.169.254/"} in headers

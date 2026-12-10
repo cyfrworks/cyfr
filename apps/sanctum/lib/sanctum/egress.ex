@@ -18,11 +18,12 @@ defmodule Sanctum.Egress do
   A new outside service the control plane calls joins through this
   transport.
 
-  Each request is made on a connection of its own (`Sanctum.Egress.Connection`),
-  which Mint opens to the pinned address and closes once the answer is read or
-  the request fails: no pool holds it. So no request waits on a connection
-  another holds, a long poll to the Locus backends service among them, and
-  nothing is left behind for a host once its requests have ended.
+  Each request is made over HTTP/1.1 on a connection of its own
+  (`Sanctum.Egress.Connection`), which Mint opens to the pinned address and
+  closes once the answer is read or the request fails: no pool holds it. So
+  no request waits on a connection another holds, a long poll to the Locus
+  backends service among them, and nothing is left behind for a host once
+  its requests have ended, a closed connection's wait (TIME_WAIT) included.
 
   A guest's request never comes here. Opus pins its target under the
   attempt's authority (`Opus.Host.Egress`); the runtime service connects
@@ -61,7 +62,6 @@ defmodule Sanctum.Egress do
     * `:private_policy` — see `Sanctum.Network.pin/2` (default `:deny`)
     * `:resolver` — see `Sanctum.Network.pin/2` (default `:inet`)
     * `:receive_timeout` — ms (default 30_000)
-    * `:protocols` — Mint protocols list (e.g. `[:http1]`)
     * `:transport_opts` — extra Mint transport opts
     * `:max_response_bytes` — enforce a response-size ceiling WHILE the
       body streams in (via `Prima.BoundedBody.collector/1`), aborting the transfer
@@ -129,10 +129,19 @@ defmodule Sanctum.Egress.Connection do
   #
   # The connect options are those `Prima.Network.pin/3` built: the host name
   # kept for SNI, the certificate check and the `Host` header, the connect
-  # timeout, and the protocols and transport options where given. As Finch
-  # opens a connection: `nodelay` unless set, TCP keepalive, read
-  # passively. `:receive_timeout` bounds each read, as it bounds Finch's.
-  # Errors are Req's, as its adapter reports them.
+  # timeout, and the transport options where given. As Finch opens a
+  # connection: `nodelay` unless set, TCP keepalive, read passively, and
+  # HTTP/1.1 alone. `:receive_timeout` bounds each read, as it bounds
+  # Finch's. Errors are Req's, as its adapter reports them.
+  #
+  # The connection is closed without lingering: the close resets it, after
+  # the whole answer was read or the request failed, so no TIME_WAIT is
+  # left on this side. A closing side otherwise keeps each connection's
+  # local port for a minute, and a reader asking the Locus backends service
+  # again at each line a session writes, as fast as a model streams, would
+  # use up the ports to that one address. Nothing is lost by the reset: the
+  # answer is whole, or nothing more is wanted of it; over TLS the reset
+  # can drop the close alert, which no answer framed by its length needs.
 
   @spec run(Req.Request.t()) :: {Req.Request.t(), Req.Response.t() | Exception.t()}
   def run(%Req.Request{} = request) do
@@ -146,11 +155,12 @@ defmodule Sanctum.Egress.Connection do
       |> Keyword.put_new(:timeout, Keyword.fetch!(connect, :timeout))
       |> Keyword.put_new(:nodelay, true)
       |> Keyword.put(:keepalive, true)
+      |> Keyword.put(:linger, {true, 0})
 
     conn_opts = [
       hostname: Keyword.fetch!(connect, :hostname),
       transport_opts: transport_opts,
-      protocols: Keyword.get(connect, :protocols, [:http1]),
+      protocols: [:http1],
       mode: :passive
     ]
 
@@ -183,7 +193,7 @@ defmodule Sanctum.Egress.Connection do
           request: request,
           response: Req.Response.new(),
           body: [],
-          data?: false
+          head?: false
         }
 
         read(conn, answer, Map.get(request.options, :receive_timeout, 15_000))
@@ -212,26 +222,27 @@ defmodule Sanctum.Egress.Connection do
     end
   end
 
-  # One read's pieces of the answer, in order. A status after an
-  # informational one starts the answer again; the header block after the
-  # status is the answer's head, and a block after its body is a trailer
-  # section, which is not kept. An `into:` function that halts ends it.
+  # One read's pieces of the answer, in order. Each status starts the
+  # answer again, so an informational one's are replaced by the final's;
+  # the first header block after a status is its head, and any later block,
+  # a trailer section even after an empty body, is not kept. An `into:`
+  # function that halts ends it.
   defp answered([], answer), do: {:more, answer}
 
-  defp answered([{:status, ref, status} | rest], %{ref: ref} = answer),
-    do: answered(rest, %{answer | response: %{answer.response | status: status}})
+  defp answered([{:status, ref, status} | rest], %{ref: ref} = answer) do
+    response = %{answer.response | status: status, headers: %{}}
+    answered(rest, %{answer | response: response, head?: false})
+  end
 
-  defp answered([{:headers, ref, fields} | rest], %{ref: ref, data?: false} = answer) do
+  defp answered([{:headers, ref, fields} | rest], %{ref: ref, head?: false} = answer) do
     headers = Req.Response.new(headers: fields).headers
-    answered(rest, %{answer | response: %{answer.response | headers: headers}})
+    answered(rest, %{answer | response: %{answer.response | headers: headers}, head?: true})
   end
 
   defp answered([{:headers, ref, _trailers} | rest], %{ref: ref} = answer),
     do: answered(rest, answer)
 
   defp answered([{:data, ref, data} | rest], %{ref: ref} = answer) do
-    answer = %{answer | data?: true}
-
     case answer.request.into do
       nil ->
         answered(rest, %{answer | body: [answer.body | data]})
@@ -257,9 +268,6 @@ defmodule Sanctum.Egress.Connection do
   defp finished(answer), do: answer.response
 
   defp failure(%Mint.TransportError{reason: reason}), do: %Req.TransportError{reason: reason}
-
-  defp failure(%Mint.HTTPError{module: Mint.HTTP2, reason: reason}),
-    do: %Req.HTTPError{protocol: :http2, reason: reason}
 
   defp failure(%Mint.HTTPError{reason: reason}),
     do: %Req.HTTPError{protocol: :http1, reason: reason}
