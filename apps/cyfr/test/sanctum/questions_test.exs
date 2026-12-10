@@ -839,6 +839,57 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, {:allowed, %{vault_entry_id: ^kept}}} = ask.(run.(), 1, nil)
     end
 
+    # What a reader that must open no card asks before it runs a reagent
+    # (`Aqua.Models`' listing): the first answer the host's ask would give.
+    test "allows/4 says what an unnamed run's ask is decided at once: one allowed entry " <>
+           "allows, none or two ask, a deny refuses, a host line's allow covers its caller alone",
+         person do
+      release = ship_needing!(person.ctx)
+      first = vault_entry!(person.ctx, "first")
+      second = vault_entry!(person.ctx, "second")
+      key = {:credential, {"key", "api.example.com"}}
+      http = {:http, "api.example.com"}
+      allows = fn line, caller -> Questions.allows(person.ctx, @mailer, caller, line) end
+      run = fn caller -> run!(person, reference: @mailer, release: release, caller: caller) end
+
+      stand = fn line, attrs ->
+        text = Prima.Question.Line.encode(line)
+
+        put!(
+          person.ctx,
+          Map.merge(
+            %{name: "mailer", line: text, declaration_digest: Questions.line_digest(text)},
+            attrs
+          )
+        )
+      end
+
+      assert allows.(key, "person") == {:ok, false}
+
+      stand.(key, %{caller: "person", vault_entry_id: first.id})
+      assert allows.(key, "person") == {:ok, true}
+      assert {:answer, {:allowed, _first}} = credential(person, run.("person"), 1, key, nil)
+      assert allows.(key, "agent:aqua") == {:ok, false}
+
+      # Two allowed entries: the unnamed run asks, and the read says so.
+      stand.(key, %{caller: "person", vault_entry_id: second.id})
+      assert {:pending, _ref} = credential(person, run.("person"), 1, key, nil)
+      assert allows.(key, "person") == {:ok, false}
+
+      stand.(key, %{caller: "agent:helper", effect: "deny"})
+      assert {:answer, :denied} = credential(person, run.("agent:helper"), 1, key, nil)
+      assert allows.(key, "agent:helper") == {:ok, false}
+
+      assert allows.(http, "person") == {:ok, false}
+      stand.(http, %{caller: "person"})
+      assert allows.(http, "person") == {:ok, true}
+      assert allows.(http, "agent:aqua") == {:ok, false}
+
+      assert allows.({:secret, "undeclared"}, "person") == {:error, :invalid}
+      assert allows.({:tool, "notes.keep"}, "person") == {:error, :invalid}
+      assert Questions.allows(person.ctx, "r:local.mailer", "person", http) == {:error, :invalid}
+    end
+
     test "a card ranks its entries by the need's provider label first, and lists an " <>
            "unlabelled one of the need's kind and destination, which an answer may allow",
          person do

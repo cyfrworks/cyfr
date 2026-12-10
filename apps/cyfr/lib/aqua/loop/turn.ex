@@ -325,10 +325,11 @@ defmodule Aqua.Loop.Turn do
   # their capability digest checked against the pin. Every start pins
   # both, so a turn that pins neither, or only one, is refused; a revision
   # the tree no longer holds is refused too, never replaced.
-  # A crew member's bytes resolve under the soul's tools as they stand, so
-  # a soul whose tools moved since the turn started moves the digest and
-  # refuses the turn, as an edit of the member's own file does
-  # (`:agent_moved`, the turn moved on).
+  # A crew member's bytes resolve under the soul's tools and mode as they
+  # stand, so a soul whose tools or mode moved since the turn started
+  # moves the digest and refuses the turn, as an edit of the member's own
+  # file does (`:agent_moved`, the turn moved on). The soul's own turn
+  # keeps the tools and mode its pinned bytes hold.
   defp agent(ctx, %{agent_revision_digest: revision, agent_capability_digest: capability} = turn)
        when is_binary(revision) and is_binary(capability) do
     case Tape.agent_revision(ctx, turn) do

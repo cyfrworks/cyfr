@@ -1418,6 +1418,7 @@ defmodule Aqua.Providers.Aqua do
       model: args["model"],
       options: args["options"] || %{},
       tools: [],
+      tools_mode: :automatic,
       prompt: nil,
       member: nil,
       holder: nil

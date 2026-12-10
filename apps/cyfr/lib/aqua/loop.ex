@@ -14,7 +14,9 @@ defmodule Aqua.Loop do
   at once. A watched turn's call waits for the answer, as a call that
   waits does, until it is answered or the turn is stopped; an unwatched
   turn's question is left, and the turn stops at it. A step's call runs
-  once, so "this time" covers that call. A launch stands on its
+  once, so "this time" covers that call. A turn runs under the mode it
+  began with, as under the tools: a switch holds from the next turn. A
+  launch stands on its
   reagent's own manifest: `Aqua.Launch` runs it as the turn's person
   while the turn holds its slot, so the application takes a root of its
   own, held to what the decision read, and the turn goes on when it
@@ -135,6 +137,14 @@ defmodule Aqua.Loop do
   # turn waits on it, and can be answered for this long.
   @ask_poll_ms 1_000
   @ask_deadline_s 24 * 60 * 60
+  # What a step's card may hold, as `Sanctum.Questions` takes it: a
+  # summary of one line, at most this long, with no control or format
+  # character and no line or paragraph separator; an operation with no
+  # control or format character but a line feed, a carriage return and a
+  # tab.
+  @summary_max 200
+  @not_one_line ~r/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+  @unprintable ~r/[^\P{Cc}\n\r\t]|\p{Cf}/u
   # A turn's schedule of a reagent: what the Schedules form holds, and the
   # answer once it is offered (`schedule_form/2`).
   @aqua_line Arca.CronSchedule.aqua_line()
@@ -1606,7 +1616,7 @@ defmodule Aqua.Loop do
 
     request = %{
       line: {:tool, key},
-      summary: "#{state.spec.agent["title"] || "Aqua"} asks to call #{key}",
+      summary: summary_text(state.spec.agent["title"] || "Aqua", key),
       operation: operation_text(key, call.args),
       masked: false,
       request_digest:
@@ -1638,13 +1648,53 @@ defmodule Aqua.Loop do
     end
   end
 
+  # What the card says: the member asks to call the key. A card's words
+  # are written as the question's own rule takes them
+  # (`Sanctum.Questions`, "An ask", 1), so every call asks: a character
+  # the rule refuses is shown as its JSON escape, a backslash, `u` and
+  # four hexadecimal digits, so the person sees it is there, and a summary
+  # over the rule's length keeps the key whole and shortens the member's
+  # title, or itself, to an ellipsis.
+  defp summary_text(title, key) do
+    tail = " asks to call " <> escaped(key, @not_one_line)
+    room = max(@summary_max - length(String.codepoints(tail)), 1)
+    shortened(shortened(escaped(title, @not_one_line), room) <> tail, @summary_max)
+  end
+
   # What the card shows of the call: its key, then its arguments as the
   # model wrote them.
   defp operation_text(key, args) do
-    case Jason.encode(args, pretty: true) do
-      {:ok, json} -> key <> "\n" <> json
-      {:error, _not_json} -> key
-    end
+    text =
+      case Jason.encode(args, pretty: true) do
+        {:ok, json} -> key <> "\n" <> json
+        {:error, _not_json} -> key
+      end
+
+    escaped(text, @unprintable)
+  end
+
+  defp escaped(text, refused), do: Regex.replace(refused, text, &escape/1)
+
+  # One character as JSON writes it escaped: a pair of UTF-16 halves
+  # past the first plane.
+  defp escape(<<point::utf8>>) when point > 0xFFFF do
+    over = point - 0x10000
+    escape_unit(0xD800 + Bitwise.bsr(over, 10)) <> escape_unit(0xDC00 + Bitwise.band(over, 0x3FF))
+  end
+
+  defp escape(<<point::utf8>>), do: escape_unit(point)
+
+  defp escape_unit(unit),
+    do: "\\u" <> String.pad_leading(Integer.to_string(unit, 16), 4, "0")
+
+  # At most `limit` characters, as the rule counts them (code points),
+  # the last an ellipsis when any were cut.
+  defp shortened(text, limit) do
+    points = String.codepoints(text)
+
+    if length(points) <= limit,
+      do: text,
+      else: Enum.join(Enum.take(points, limit - 1)) <> "…"
   end
 
   # The loop decides from a snapshot `Turn.build/3` took. The person's
