@@ -55,8 +55,6 @@ defmodule Cyfr.Test.FillWatch do
     do: real().get_entry(ctx, name, version, publisher, type)
 
   @impl true
-  def agent_rows(ctx), do: real().agent_rows(ctx)
-  @impl true
   def shipped_nodes(ctx, rows), do: real().shipped_nodes(ctx, rows)
   @impl true
   def newer_shipped(ctx, row), do: real().newer_shipped(ctx, row)

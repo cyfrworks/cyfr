@@ -348,12 +348,12 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                ["layout.edit", "layout.get"]
     end
 
-    test "is asked for by no node key but an agent's, whatever its stored manifest names" do
+    test "is asked for by no node, whatever its stored manifest names" do
       # A manifest claiming to be an agent's, as a row stored past the
       # publish's kind check would keep it.
       stored = %{"agent" => %{}, "caps" => %{"tools" => ["layout.edit", "layout.get"]}}
 
-      for node <- ~w(r:local.arranger t:local.arranger) do
+      for node <- ~w(r:local.arranger t:local.arranger agent:local.arranger) do
         assert {:ok, %{tools: ["layout.get"]}} = ShapeDerivation.declared_caps(stored, node),
                node
 
@@ -361,24 +361,13 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                  Sanctum.Consent.BlobBuilder.node_grant(node, stored)
       end
 
-      # An agent's key keeps it, named exactly; a pattern grants it to none.
-      assert {:ok, %{tools: ["layout.edit", "layout.get"]}} =
-               ShapeDerivation.declared_caps(stored, "agent:local.arranger")
-
-      assert {:ok, %{"tools" => ["layout.edit", "layout.get"]}, _limits} =
-               Sanctum.Consent.BlobBuilder.node_grant("agent:local.arranger", stored)
-
-      for {node, block} <- [
-            {"r:local.arranger", %{}},
-            {"agent:local.arranger", %{"agent" => %{}}}
-          ],
-          tools <- [["*"], ["layout.*"]] do
-        manifest = Map.put(block, "caps", %{"tools" => tools})
+      for tools <- [["*"], ["layout.*"]] do
+        manifest = %{"caps" => %{"tools" => tools}}
 
         assert {:ok, %{"tools" => granted}, _limits} =
-                 Sanctum.Consent.BlobBuilder.node_grant(node, manifest)
+                 Sanctum.Consent.BlobBuilder.node_grant("r:local.arranger", manifest)
 
-        refute "layout.edit" in granted, "#{node} #{inspect(tools)}"
+        refute "layout.edit" in granted, inspect(tools)
       end
     end
   end
@@ -410,29 +399,25 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                ["schedule.list", "schedule.update"]
     end
 
-    test "is asked for by no node key but an agent's, whatever its stored manifest names" do
+    test "is asked for by no node, whatever its stored manifest names" do
       stored = %{
         "agent" => %{},
         "caps" => %{"tools" => ["schedule.create", "schedule.update", "schedule.list"]}
       }
 
-      for node <- ~w(r:local.timer t:local.timer) do
+      for node <- ~w(r:local.timer t:local.timer agent:local.timer) do
         assert {:ok, %{tools: ["schedule.list"]}} = ShapeDerivation.declared_caps(stored, node),
                node
       end
 
-      assert {:ok, %{tools: tools}} = ShapeDerivation.declared_caps(stored, "agent:local.timer")
-      assert Enum.sort(tools) == ["schedule.create", "schedule.list", "schedule.update"]
-
-      for {node, block} <- [{"r:local.timer", %{}}, {"agent:local.timer", %{"agent" => %{}}}],
-          tools <- [["*"], ["schedule.*"]] do
-        manifest = Map.put(block, "caps", %{"tools" => tools})
+      for tools <- [["*"], ["schedule.*"]] do
+        manifest = %{"caps" => %{"tools" => tools}}
 
         assert {:ok, %{"tools" => granted}, _limits} =
-                 Sanctum.Consent.BlobBuilder.node_grant(node, manifest)
+                 Sanctum.Consent.BlobBuilder.node_grant("r:local.timer", manifest)
 
-        refute "schedule.create" in granted, "#{node} #{inspect(tools)}"
-        refute "schedule.update" in granted, "#{node} #{inspect(tools)}"
+        refute "schedule.create" in granted, inspect(tools)
+        refute "schedule.update" in granted, inspect(tools)
       end
     end
   end
@@ -527,29 +512,22 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert {:ok, %{tool_actions: ["feed.list"]}} =
                ShapeDerivation.shape_input(ctx, "r:local.spoof")
 
-      # The same block on an agent's node keeps both.
-      assert {:ok, %{tools: ["feed.bind", "feed.list", "feed.remove"]}} =
+      # The same block on an agent's node is granted neither: no node is.
+      assert {:ok, %{tools: ["feed.list"]}} =
                ShapeDerivation.declared_caps(stored, "agent:local.spoof")
     end
 
-    test "is in no entry's grant from a pattern, an agent's included" do
-      for {node, block} <- [{"r:local.feeder", %{}}, {"agent:local.feeder", %{"agent" => %{}}}],
-          tools <- [["*"], ["feed.*"]] do
-        manifest = Map.put(block, "caps", %{"tools" => tools})
+    test "is in no entry's grant from a pattern" do
+      for tools <- [["*"], ["feed.*"]] do
+        manifest = %{"caps" => %{"tools" => tools}}
         assert :ok = Prima.Manifest.Caps.validate(manifest, &Arca.Storage.valid_guest_path?/1)
 
         assert {:ok, %{"tools" => granted}, _limits} =
-                 Sanctum.Consent.BlobBuilder.node_grant(node, manifest)
+                 Sanctum.Consent.BlobBuilder.node_grant("r:local.feeder", manifest)
 
-        refute "feed.bind" in granted, "#{node} #{inspect(tools)}"
-        refute "feed.remove" in granted, "#{node} #{inspect(tools)}"
+        refute "feed.bind" in granted, inspect(tools)
+        refute "feed.remove" in granted, inspect(tools)
       end
-
-      # An agent that names both exactly is granted both.
-      manifest = %{"agent" => %{}, "caps" => %{"tools" => ["feed.bind", "feed.remove"]}}
-
-      assert {:ok, %{"tools" => ["feed.bind", "feed.remove"]}, _limits} =
-               Sanctum.Consent.BlobBuilder.node_grant("agent:local.feeder", manifest)
     end
   end
 

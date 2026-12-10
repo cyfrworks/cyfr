@@ -7,12 +7,9 @@ defmodule Arca.ExecutionAttempts do
   names.
 
   An execution is owned by exactly one attempt at a time, the one its
-  `current_attempt` names. Renewal, pause, resume, closing and cancel all
-  match the attempt AND the pointer, so an attempt that lost the row —
-  its lease lapsed and the sweeper retired it, or a successor took it —
-  cannot write over the owner. A successor is opened only by
-  `takeover/3`, in the same transaction that retires its predecessor and
-  moves the pointer, so two attempts are never both running.
+  `current_attempt` names. Renewal, closing and cancel all match the
+  attempt AND the pointer, so an attempt that lost the row — its lease
+  lapsed and the sweeper retired it — cannot write over the owner.
 
   Functions ending in `!` run inside a caller's transaction and raise on
   a store error so the caller's transaction rolls back; the others are
@@ -37,8 +34,7 @@ defmodule Arca.ExecutionAttempts do
 
   Every attempt carries the athanor standing it was admitted under
   (`athanor_generation`, `Prima.ExecutionGrant`): `open!/3` stamps it from
-  the admission's grant and `takeover!/3` copies it to the successor
-  unchanged. Every write that renews, claims, resumes, recovers or ends an
+  the admission's grant. Every write that renews, claims or ends an
   attempt, every hold check a host effect is admitted on, and both
   transactions of a storage write run under `Arca.ExecutionStanding`'s
   contract: `grant:` and `verify:`, the check asked first in the
@@ -86,10 +82,10 @@ defmodule Arca.ExecutionAttempts do
        requires the same hold and moves the intent out of `pending` by
        compare-and-set.
 
-  Every write that ends an attempt's hold (`pause!/2`, `close!/4`,
-  `lapse/2`, `takeover!/3`) settles the attempt's `pending` intents as
-  `uncertain`, in its own transaction and after it wrote the attempt row,
-  with the reason `paused`, the terminal state, `lapsed` or `taken_over`.
+  Every write that ends an attempt's hold (`close!/4`, `lapse/2`) settles
+  the attempt's `pending` intents as `uncertain`, in its own transaction
+  and after it wrote the attempt row, with the reason the terminal state
+  or `lapsed`.
   So an intent is `pending` only while its attempt still holds, a cancel is
   never made to wait for a store, and the evidence that a write may land
   commits with the write that ended the hold.
@@ -108,7 +104,7 @@ defmodule Arca.ExecutionAttempts do
   The write is the guest's once step 3 commits `confirmed`; until then it
   is answered to nobody as written.
 
-  ### Against a cancel, a lapse and a takeover
+  ### Against a cancel and a lapse
 
   For a write the store answered `:ok`:
 
@@ -124,9 +120,7 @@ defmodule Arca.ExecutionAttempts do
   the end of its attempt's hold cannot be told from one that landed after
   it, so it is never confirmed and never answered as refused: it is
   `uncertain`. A process killed between the steps settles nothing itself;
-  its intent is settled by the cancel, lapse or takeover that ends its
-  attempt, which is also what a recovering owner's takeover does with the
-  `pending` intents it finds.
+  its intent is settled by the cancel or lapse that ends its attempt.
 
   ### What the store answered
 
@@ -164,10 +158,9 @@ defmodule Arca.ExecutionAttempts do
   @open_states Prima.ExecutionState.open_attempt_states()
   @terminal_states Prima.ExecutionState.terminal_attempt_states()
   @outcomes Prima.ExecutionState.outcomes()
-  # The ends an owner closes its attempt with; a lapse is the sweep's or a
-  # successor's, never the owner's.
+  # The ends an owner closes its attempt with; a lapse is the sweep's,
+  # never the owner's.
   @closes Prima.ExecutionState.terminal_attempt_states() -- ["lapsed"]
-  @open_executions Prima.ExecutionState.open_statuses()
 
   @doc "The states an attempt that still owns work can be in (`Prima.ExecutionState`)."
   def open_states, do: @open_states
@@ -235,8 +228,8 @@ defmodule Arca.ExecutionAttempts do
   Renew the lease `attempt` holds, under its grant (`grant:` and
   `verify:`, `Arca.ExecutionStanding`). `{:ok, until}` when the attempt
   still owns its running execution and its grant stands; `:lost` when the
-  store answered and it does not (it ended, paused, lapsed, a successor
-  took the row, or its grant was refused or missing); `:unavailable` when
+  store answered and it does not (it ended, lapsed, or its grant was
+  refused or missing); `:unavailable` when
   the store, or the check, could not answer, or `instance`'s opening is
   not open here.
   """
@@ -742,7 +735,7 @@ defmodule Arca.ExecutionAttempts do
   @doc """
   Whether the open attempt `attempt` of `execution_id` still stands under
   its grant (`grant:` and `verify:`, `Arca.ExecutionStanding`): the attempt
-  is `running` or `paused`, belongs to that execution in the actor's
+  is `running`, belongs to that execution in the actor's
   athanor, and carries the grant's generation, which the check accepts.
   The trusted lineage of an in-chain call is admitted on this. Answers as
   `held?/5` does.
@@ -767,7 +760,7 @@ defmodule Arca.ExecutionAttempts do
   The grant the current attempt of `execution_id` carries, as it is
   stored: `{:ok, grant}`, `{:error, :not_found}` when the execution has no
   attempt in the actor's athanor, or `{:error, :database_error}`. A child
-  of that execution, and a successor of its attempt, inherit it unchanged.
+  of that execution inherits it unchanged.
   """
   @spec grant(Prima.Actor.t(), String.t()) ::
           {:ok, Prima.ExecutionGrant.t()}
@@ -881,55 +874,6 @@ defmodule Arca.ExecutionAttempts do
 
   def hold_for_child!(%Prima.Actor{}, _execution_id, _attempt, _grant),
     do: Arca.QueryHelpers.no_athanor!("Arca.ExecutionAttempts.hold_for_child!/4")
-
-  @doc """
-  Pause a running attempt inside the caller's transaction: `running →
-  paused`. Answers the rows moved (1, or 0 when the attempt was not the
-  running owner; the caller rolls back).
-  """
-  @spec pause!(Prima.Actor.t(), String.t()) :: non_neg_integer()
-  # arca:db-raise-ok inside the caller's transaction
-  def pause!(%Prima.Actor{athanor_id: athanor_id} = actor, attempt)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.bound!(actor)
-    move_owner!(athanor_id, attempt, "running", "paused", nil, nil)
-  end
-
-  def pause!(%Prima.Actor{}, _attempt),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ExecutionAttempts.pause!/2")
-
-  @doc """
-  Resume a paused attempt inside the caller's transaction with a fresh
-  lease: `paused → running`, on the attempt stamped with `grant`'s
-  generation, whose check the caller asked first.
-  Answers the rows moved (1, or 0 when the attempt was not the paused
-  owner under that stamp).
-  """
-  @spec resume!(Prima.Actor.t(), String.t(), DateTime.t(), Prima.ExecutionGrant.t()) ::
-          non_neg_integer()
-  # arca:db-raise-ok inside the caller's transaction
-  def resume!(
-        %Prima.Actor{athanor_id: athanor_id} = actor,
-        attempt,
-        %DateTime{} = until,
-        %Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}
-      )
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.bound!(actor)
-
-    {count, _} =
-      from(a in ExecutionAttempt,
-        where: a.athanor_id == ^athanor_id and a.attempt == ^attempt and a.state == "paused",
-        where: a.athanor_generation == ^generation,
-        where: a.attempt in subquery(owner(attempt))
-      )
-      |> Arca.Repo.update_all(set: [state: "running", lease_until: until])
-
-    count
-  end
-
-  def resume!(%Prima.Actor{}, _attempt, _until, _grant),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ExecutionAttempts.resume!/4")
 
   @doc """
   Close an open attempt inside the caller's transaction as
@@ -1068,152 +1012,6 @@ defmodule Arca.ExecutionAttempts do
     end
   end
 
-  @doc """
-  Open the successor of an execution's current attempt inside the
-  caller's transaction: the predecessor is retired as `lapsed` unless it
-  is already terminal, the successor is inserted `running` with the next
-  fence, a fresh lease and the predecessor's stamp, and the pointer moves
-  — one transaction, so two attempts never both own the row. `opts[:grant]`
-  (required) is the grant whose check the caller asked first; a
-  predecessor stamped otherwise rolls the transaction back as
-  `:not_standing`. The execution must be open — `running` or `paused` —
-  or `failed` by a lapse of its current attempt (`lapsed`, the sweep's
-  retirement of a lease its holder stopped renewing), which is the one
-  failure a successor may take up; any other row rolls the transaction
-  back as `{:execution_not_in, ["running", "paused", "failed"]}`, the
-  statuses `Prima.ExecutionState` lets a successor put back to `running`.
-  Answers `%{previous: t | nil, attempt: t}`.
-  """
-  @spec takeover!(Prima.Actor.t(), String.t(), keyword()) :: %{
-          previous: ExecutionAttempt.t() | nil,
-          attempt: ExecutionAttempt.t()
-        }
-  # arca:db-raise-ok inside the caller's transaction
-  def takeover!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, opts)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.bound!(actor)
-
-    # The database's clock, the one the leases are written on.
-    now = Arca.ServerMetaStorage.now!()
-
-    %Prima.ExecutionGrant{athanor_id: ^athanor_id, generation: generation} =
-      Keyword.fetch!(opts, :grant)
-
-    execution =
-      from(e in Arca.Schemas.Execution,
-        where: e.athanor_id == ^athanor_id and e.id == ^execution_id
-      )
-      |> Arca.Repo.one()
-
-    previous =
-      from(a in ExecutionAttempt,
-        where: a.athanor_id == ^athanor_id and a.execution_id == ^execution_id,
-        where: a.attempt in subquery(current_of(execution_id))
-      )
-      |> Arca.Repo.one()
-
-    unless successor_admitted?(execution, previous),
-      do:
-        Arca.Repo.rollback({:execution_not_in, Prima.ExecutionState.from(:execution, "running")})
-
-    # A successor inherits its predecessor's stamp unchanged: a grant of
-    # any other generation is not this execution's.
-    if previous && previous.athanor_generation != generation,
-      do: Arca.Repo.rollback(:not_standing)
-
-    case previous do
-      %ExecutionAttempt{state: state} when state in @open_states ->
-        {1, _} =
-          from(a in ExecutionAttempt,
-            where: a.athanor_id == ^athanor_id and a.attempt == ^previous.attempt
-          )
-          |> Arca.Repo.update_all(set: [state: "lapsed", outcome: "uncertain", ended_at: now])
-
-        settle_pending!(athanor_id, previous.attempt, "taken_over")
-
-      _ ->
-        :ok
-    end
-
-    fence =
-      Arca.Repo.one(
-        from(a in ExecutionAttempt,
-          where: a.athanor_id == ^athanor_id and a.execution_id == ^execution_id,
-          select: coalesce(max(a.fence), 0)
-        )
-      ) + 1
-
-    attempt =
-      Arca.Repo.insert!(%ExecutionAttempt{
-        attempt: supplied_attempt!(opts) || generate_id(),
-        athanor_id: athanor_id,
-        athanor_generation: generation,
-        execution_id: execution_id,
-        fence: fence,
-        service_id: Keyword.get(opts, :service_id),
-        boot_id: Keyword.fetch!(opts, :boot_id),
-        lease_until: Keyword.fetch!(opts, :lease_until),
-        state: "running",
-        started_at: now
-      })
-
-    point!(athanor_id, execution_id, attempt.attempt)
-    %{previous: previous, attempt: attempt}
-  end
-
-  def takeover!(%Prima.Actor{}, _execution_id, _opts),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ExecutionAttempts.takeover!/3")
-
-  # A successor takes up an open execution, or one a lapse failed: its
-  # current attempt `lapsed`, never closed. A row that ended by its own
-  # close — completed, cancelled, or failed by its owner — stays ended.
-  defp successor_admitted?(%{status: status}, _previous) when status in @open_executions,
-    do: true
-
-  defp successor_admitted?(%{status: "failed"}, %ExecutionAttempt{state: "lapsed"}), do: true
-  defp successor_admitted?(_execution, _previous), do: false
-
-  @doc """
-  Entry-point form of `takeover!/3`, under the execution's grant
-  (`grant:`, `:stored` for the current attempt's stamp, and `verify:`,
-  `Arca.ExecutionStanding`): a recovery whose grant the check refuses
-  opens no successor.
-  """
-  @spec takeover(Prima.Actor.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def takeover(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, opts)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionAttempts.takeover", fn ->
-      stored = fn ->
-        Arca.ExecutionStanding.stored_of_execution(
-          Prima.Actor.in_athanor(actor.instance, athanor_id),
-          execution_id
-        )
-      end
-
-      case Arca.ExecutionStanding.inputs(opts, stored) do
-        {:ok, %Prima.ExecutionGrant{athanor_id: ^athanor_id} = grant, verify} ->
-          Arca.Repo.locking_transaction(fn ->
-            Arca.ExecutionStanding.verify!(grant, verify)
-
-            takeover!(
-              actor,
-              execution_id,
-              opts |> Keyword.drop([:verify]) |> Keyword.put(:grant, grant)
-            )
-          end)
-
-        {:ok, _none, _verify} ->
-          {:error, :not_standing}
-
-        {:error, :missing_grant} = refused ->
-          refused
-      end
-    end)
-    |> Arca.Data.project()
-  end
-
-  def takeover(%Prima.Actor{}, _execution_id, _opts), do: {:error, :no_athanor}
-
   @doc "The attempt that owns `execution_id`, or nil."
   @spec current(Prima.Actor.t(), String.t()) :: map() | nil | {:error, term()}
   def current(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
@@ -1291,21 +1089,20 @@ defmodule Arca.ExecutionAttempts do
   end
 
   # Move the owner attempt in `from_states` to `to` with `outcome` (nil
-  # keeps the column) and `ended_at`; with a grant, only the attempt
-  # stamped with its generation. Answers the rows moved, 1 or 0.
+  # keeps the column) and `ended_at`, only the attempt stamped with the
+  # grant's generation. Answers the rows moved, 1 or 0.
   # arca:db-raise-ok inside the caller's transaction
-  defp move_owner!(athanor_id, attempt, from_states, to, outcome, ended_at, grant \\ nil) do
+  defp move_owner!(athanor_id, attempt, from_states, to, outcome, ended_at, grant) do
     from_states = List.wrap(from_states)
 
-    owner =
+    row =
       from(a in ExecutionAttempt,
         where: a.athanor_id == ^athanor_id and a.attempt == ^attempt,
         where: a.state in ^from_states,
         where: a.attempt in subquery(owner(attempt))
       )
-
-    owner = if grant, do: stamped(owner, grant), else: owner
-    row = owner |> Arca.Repo.one()
+      |> stamped(grant)
+      |> Arca.Repo.one()
 
     case row do
       nil ->

@@ -7,8 +7,9 @@ defmodule Aqua do
   plane an agent speaks through.
 
   - `Aqua.Runner` — one process per thread; every send is admitted
-    and accepted through it, and it owns the turns' lifecycle.
-  - `Aqua.Loop` — one turn, run by the process that holds its root: the
+    and accepted through it, and it owns the turns' lifecycle. A
+    thread's cards are runs of their rows.
+  - `Aqua.Loop` — one turn, run by the process that holds its slot: the
     model rounds, the dispatch, and each call decided (`Aqua.Loop.Turn`,
     `Aqua.Loop.Binding`, `Aqua.Loop.Request`, `Aqua.Loop.Planner`,
     `Aqua.Loop.Policy`).
@@ -23,6 +24,12 @@ defmodule Aqua do
     the console intents (`Aqua.Intents`).
   - `Aqua.AgentConfig` — the soul's and the crew's definitions;
     `Aqua.Roster` — who is on its threads.
+  - `Aqua.Files.Path`, `Aqua.Files.Agent`, `Aqua.Files.Template`,
+    `Aqua.Files.Index`, `Aqua.Files.Packs` — Aqua's files: the `aqua/`
+    tree, its soul, crew and packs, the agent index projected from it, and
+    the `aqua` tool that reads and writes them (`Aqua.Providers.Aqua`).
+    `Aqua.Files.Seed` makes an athanor's copy of what ships at its first
+    read; a program session mounts the packs through `Opus.Packs`.
   - `Aqua.Models` — what a model can do, the model listing, an agent's
     brain options, whether each agent's brain is ready and what is known
     of its program; `Aqua.ConsentStatus` — whether what the
@@ -55,6 +62,9 @@ defmodule Aqua do
   use Boundary,
     deps: [Compendium, Opus, Cyfr, Sanctum, Arca],
     exports: [
+      Files.Index,
+      Files.Packs,
+      Files.Path,
       Supervisor,
       Text
     ],
@@ -367,4 +377,102 @@ defmodule Aqua do
   @doc "The shared thread open beside a thread, read as quoted material (`Aqua.RoomExcerpt.read/2`)."
   @spec room_excerpt(Context.t(), Aqua.RoomExcerpt.room()) :: {:ok, String.t()} | {:error, term()}
   defdelegate room_excerpt(ctx, room), to: Aqua.RoomExcerpt, as: :read
+
+  # ---------------------------------------------------------------------------
+  # Aqua's files, as the console reads them
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  The boot's re-sync of every filled athanor's Aqua against the release
+  (`Aqua.Files.Seed.sync/1`), which the seed offer runs.
+  """
+  @spec sync_seeds(Prima.Instance.t()) :: :ok
+  defdelegate sync_seeds(instance), to: Aqua.Files.Seed, as: :sync
+
+  @doc "A pack as the archive it would be brought in by (`Aqua.Files.Packs.download/2`)."
+  @spec download_pack(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  defdelegate download_pack(ctx, pack), to: Aqua.Files.Packs, as: :download
+
+  @doc "The type the soul carries (`Aqua.Files.Agent.soul_type/0`)."
+  @spec agent_soul_type() :: String.t()
+  defdelegate agent_soul_type(), to: Aqua.Files.Agent, as: :soul_type
+
+  @doc "The type a crew member carries (`Aqua.Files.Agent.crew_type/0`)."
+  @spec agent_crew_type() :: String.t()
+  defdelegate agent_crew_type(), to: Aqua.Files.Agent, as: :crew_type
+
+  @doc "The storage path of an agent's file (`Aqua.Files.Path.agent_file/1`)."
+  @spec agent_file_path(String.t()) :: [String.t()]
+  defdelegate agent_file_path(name), to: Aqua.Files.Path, as: :agent_file
+
+  @doc """
+  A `tools` list against the grammar the `aqua` tool's write applies
+  (`Aqua.Files.Agent.check_tools/1`): what the Aqua page may offer to
+  put on the list.
+  """
+  @spec agent_tools_check(term()) :: :ok | {:error, Aqua.Files.Agent.tools_error()}
+  defdelegate agent_tools_check(tools), to: Aqua.Files.Agent, as: :check_tools
+
+  @doc """
+  One scroll of any pack, switched on or off, as the Scrolls page shows it
+  (`Aqua.Files.Packs.view_scroll/3`).
+  """
+  @spec scroll_view(Context.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  defdelegate scroll_view(ctx, pack, folder), to: Aqua.Files.Packs, as: :view_scroll
+
+  @doc "Switch a pack on or off (`Aqua.Files.Packs.switch/3`)."
+  @spec switch_pack(Context.t(), String.t(), boolean()) :: :ok | {:error, term()}
+  defdelegate switch_pack(ctx, pack, on?), to: Aqua.Files.Packs, as: :switch
+
+  @doc "Copy a scroll into a pack of the person's own (`Aqua.Files.Packs.copy/3`)."
+  @spec copy_scroll(Context.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  defdelegate copy_scroll(ctx, name, to), to: Aqua.Files.Packs, as: :copy
+
+  @doc """
+  Bring a pack in, or take an update of a brought one, as the sheet showed
+  it (`Aqua.Files.Packs.bring_in/4`).
+  """
+  @spec bring_in_pack(Context.t(), binary(), String.t(), map()) ::
+          {:ok, String.t()} | {:error, term()}
+  defdelegate bring_in_pack(ctx, archive, filename, params), to: Aqua.Files.Packs, as: :bring_in
+
+  @doc "Every pack the athanor holds, switched on or off (`Aqua.Files.Packs.list/1`)."
+  @spec packs(Context.t()) :: {:ok, [map()]} | {:error, term()}
+  defdelegate packs(ctx), to: Aqua.Files.Packs, as: :list
+
+  @doc "The sheet an archive's pack is brought in after (`Aqua.Files.Packs.sheet/4`)."
+  @spec pack_sheet(Context.t(), binary(), String.t(), map()) :: {:ok, map()} | {:error, term()}
+  defdelegate pack_sheet(ctx, archive, filename, opts), to: Aqua.Files.Packs, as: :sheet
+
+  @doc """
+  One scroll by its full name, `<pack>:<scroll>`, read under the caller's
+  actor (`Aqua.Files.Packs.skill/2`): the one read of a scroll by its
+  name. A bare name is refused with a sentence naming the full names that
+  match it.
+  """
+  @spec skill(Context.t(), term()) :: {:ok, Aqua.Files.Packs.scroll()} | {:error, term()}
+  defdelegate skill(ctx, name), to: Aqua.Files.Packs
+
+  @doc """
+  A scroll's bound (`Aqua.Files.Packs`): the most bytes its manifest
+  holds and the most characters its description holds.
+  """
+  @spec skill_bound() :: %{bytes: pos_integer(), description: pos_integer()}
+  def skill_bound,
+    do: %{bytes: Aqua.Files.Packs.max_bytes(), description: Aqua.Files.Packs.max_description()}
+
+  @doc "The name of a person's first pack of their own, `mine` (`Aqua.Files.Packs.mine/0`)."
+  @spec first_pack() :: String.t()
+  defdelegate first_pack(), to: Aqua.Files.Packs, as: :mine
+
+  @doc """
+  The most bytes an archive a pack is brought in by may hold
+  (`Aqua.Files.PackArchive.max_input/0`).
+  """
+  @spec pack_archive_bound() :: pos_integer()
+  defdelegate pack_archive_bound(), to: Aqua.Files.PackArchive, as: :max_input
+
+  @doc "The storage path of a pack's folder (`Aqua.Files.Path.pack_dir/1`)."
+  @spec pack_dir(String.t()) :: [String.t()]
+  defdelegate pack_dir(pack), to: Aqua.Files.Path
 end

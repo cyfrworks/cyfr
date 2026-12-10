@@ -87,12 +87,12 @@ defmodule Sanctum.Consent.ShapeDerivation do
   # The actions a pattern never grants: each binds or ends a standing
   # conduit for a profile's authority, sets runs firing on their own under
   # one, or rearranges the person's screen, so it is granted only where it
-  # is named. Only an agent asks for one.
+  # is named. No source asks for one (`declared_caps/2`).
   @exact_only Caps.agent_only_tools()
 
   # The provider's own search: no catalog action, so no pattern reaches
-  # it, and an agent's consent carries it by its name when its `tools`
-  # name it (`Compendium.AgentSource`). Only an agent asks for it.
+  # it, and a grant carries it only by its name. No source asks for it
+  # (`declared_caps/2`).
   @provider_search "native_search"
 
   @spec live_digest(Sanctum.Context.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
@@ -192,12 +192,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
   end
 
   @doc """
-  The `ShapeDigest.compute/1` input derived from live state. The crew's
-  grant, Aqua's agent source, names no brain and no crew member's brain,
-  model or options (`Compendium.AgentSource`): choosing a member, its
-  brain or its model, and connecting or installing a brain, re-ask
-  nothing, and what of its tools a member runs grants nothing the consent
-  does not (`ARCHITECTURE.md` §5.4).
+  The `ShapeDigest.compute/1` input derived from live state.
   """
   @spec shape_input(Sanctum.Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def shape_input(ctx, source_ref), do: shape_input(ctx, source_ref, :latest)
@@ -354,32 +349,23 @@ defmodule Sanctum.Consent.ShapeDerivation do
   path spelled other than the door reaches it, say). Such a block is
   refused, never read as asking for nothing.
 
-  Only an agent asks for `#{Enum.join(@exact_only, "`, `")}`, and what a
-  node is is its registered type, read from `source_ref`, never the type
-  its manifest names: a node of any other type asks for none of them,
-  whatever its manifest says.
+  No source asks for `#{Enum.join(@exact_only, "`, `")}` or the
+  provider's own search, `#{@provider_search}`, whatever its manifest
+  says: Aqua is no source, and an entry stored with a manifest that names
+  one, past the publish that refuses it (`Prima.Manifest.Caps`), is
+  granted none of them.
   """
   @spec declared_caps(map(), String.t()) ::
           {:ok, map()} | {:error, {:corrupt, {:manifest, String.t()}}}
   def declared_caps(manifest, source_ref) when is_map(manifest) do
     case Caps.from_manifest(manifest, &Arca.Storage.valid_guest_path?/1) do
       %{} = caps ->
-        {:ok, agent_only(caps, source_ref)}
+        {:ok, %{caps | tools: caps.tools -- [@provider_search | @exact_only]}}
 
       nil ->
         if Map.has_key?(manifest, "caps"),
           do: {:error, {:corrupt, {:manifest, source_ref}}},
           else: {:ok, Caps.empty()}
-    end
-  end
-
-  # The node's key says whether it is an agent's, never its manifest: a
-  # key that does not read as an agent's asks for no tool only an agent
-  # asks for (`Prima.Manifest.Caps.agent_only_tools/0`).
-  defp agent_only(caps, source_ref) do
-    case Prima.EntryRef.parse(source_ref) do
-      {:ok, %Prima.EntryRef{kind: "agent"}} -> caps
-      _other -> %{caps | tools: caps.tools -- [@provider_search | @exact_only]}
     end
   end
 
@@ -413,10 +399,8 @@ defmodule Sanctum.Consent.ShapeDerivation do
   Binding or removing a feed and editing the layout
   (`#{Enum.join(@exact_only, "`, `")}`) are granted only by their exact
   names, never by a pattern (`*`, `feed.*`, `layout.*` or any other),
-  whatever the source's kind. A source other than an agent may not
-  name one (`Prima.Manifest.Caps`), so no other source's grant holds
-  one; an agent that names one exactly keeps it, and the turn's policy
-  decides whether it runs.
+  whatever the source's kind, and no source's shape names one
+  (`declared_caps/2`).
   """
   @spec expand_tools([String.t()]) :: [String.t()]
   def expand_tools(patterns) when is_list(patterns) do
@@ -431,7 +415,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
   @doc """
   What a node's grant holds of the tools `patterns` names: their catalog
   actions (`expand_tools/1`), and the provider's own search,
-  `#{@provider_search}`, by its name when an agent names it. A shape takes
+  `#{@provider_search}`, by its name when `patterns` names it. A shape takes
   the actions alone, its `caps` keeping the search; the grant's edge
   carries both, so a comparison reads the search on either side.
   """

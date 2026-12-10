@@ -42,7 +42,7 @@ defmodule Aqua.Notes do
 
   A note carries who kept it, when, and — when known — the thread and
   execution it came from, as frontmatter above the body. The reader is the
-  one the agent files share, `Compendium.parse_agent_frontmatter/1`.
+  one the agent files share, `Aqua.Files.Agent.parse_frontmatter/1`.
 
   This module is the domain. Four callers read or write here:
   `Aqua.Providers.Notes`, the door people and agents come through;
@@ -439,8 +439,9 @@ defmodule Aqua.Notes do
   @doc """
   One note with its provenance.
 
-  `:root_execution_id` names the chain the read is made in, as the host
-  stamped it (never a value a model wrote). A scheduled run's first read
+  `:run` names the run the read is made in, as the host stamped it (never
+  a value a model wrote): a reagent run's root execution id, or
+  `{:turn, turn_id}` for a turn's read. A scheduled run's first read
   of its schedule's note is recorded on the
   occurrence with the revision it answered, 0 for no note
   (`Aqua.ScheduleNotes.read_by_run/4`): the revision the run's outcome is
@@ -504,15 +505,15 @@ defmodule Aqua.Notes do
   end
 
   defp read_by_run(ctx, name, revision, opts) do
-    case Keyword.get(opts, :root_execution_id) do
-      root when is_binary(root) and root != "" ->
-        case Aqua.ScheduleNotes.read_by_run(Context.actor(ctx), root, name, revision) do
+    case Keyword.get(opts, :run) do
+      nil ->
+        :ok
+
+      run ->
+        case Aqua.ScheduleNotes.read_by_run(Context.actor(ctx), run, name, revision) do
           :ok -> :ok
           {:error, :unavailable} -> {:error, {:unavailable, "Notes"}}
         end
-
-      _none ->
-        :ok
     end
   end
 
@@ -818,7 +819,7 @@ defmodule Aqua.Notes do
 
   defp decode(ctx, name, binary) do
     {meta, body} =
-      case Compendium.parse_agent_frontmatter(binary) do
+      case Aqua.Files.Agent.parse_frontmatter(binary) do
         {:ok, meta, body} -> {meta, body}
         {:error, _} -> {%{}, binary}
       end

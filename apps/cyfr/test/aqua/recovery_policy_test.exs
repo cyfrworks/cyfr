@@ -13,7 +13,6 @@ defmodule Aqua.Runner.RecoveryPolicyTest do
 
   alias Aqua.Runner.RecoveryPolicy
   alias Aqua.Tape
-  alias Cyfr.Test.Instances
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -31,27 +30,9 @@ defmodule Aqua.Runner.RecoveryPolicyTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_policy_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
     {:ok, turn} =
       Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: RecoveryPolicy.max_attempts()
       })
 

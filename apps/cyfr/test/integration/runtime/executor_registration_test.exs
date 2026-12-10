@@ -73,14 +73,14 @@ defmodule Cyfr.ExecutorRegistrationTest do
              []
   end
 
-  test "a pre-registered owner (a turn root's shape) keeps its entry", %{ctx: ctx} do
+  test "a pre-registered owner (a streaming task's shape) keeps its entry", %{ctx: ctx} do
     execution_id = "exec_reg_owned_#{System.unique_integer([:positive])}"
     parent = self()
 
     owner =
       spawn_link(fn ->
-        # Mirrors a turn's root (Opus.TurnRoot): the task registers itself,
-        # then dispatches the run from the same process.
+        # Mirrors a streaming task: the task registers itself, then
+        # dispatches the run from the same process.
         {:ok, _} =
           Registry.register(
             Opus.Registry,

@@ -76,11 +76,6 @@ defmodule Aqua.ProgramTest do
   @early_answer "A message arrived, so this wait ended early. What it waited for goes on: " <>
                   "answer the message, and wait again if you still need to."
   @post_gone "Aqua could not be given this message: a thread it came from has since been deleted."
-  @stale "What Aqua and its crew members may use changed since you granted it. Your message " <>
-           "was not answered: grant it again here when it is asked, or on your Aqua page, then " <>
-           "send your message again."
-  @regranted "Aqua stopped because a grant it was working under, Aqua's or its model's key, " <>
-               "changed while it worked. Send a message to go on."
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
   # The function a launch of the test's own reagent calls, which its guest
@@ -538,7 +533,7 @@ defmodule Aqua.ProgramTest do
       [opening, _context] =
         String.split(start["system"], "\n\n---\n\n## Runtime Context\n\n", parts: 2)
 
-      {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent(Instances.a(), "aqua")
+      {:ok, %{prompt: prompt}} = Aqua.Files.Template.shipped_agent(Instances.a(), "aqua")
 
       assert opening ==
                String.trim_trailing(prompt) <>
@@ -2487,7 +2482,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       assert [activity!(), activity!()] == [[start_entry(:running)], [start_entry(:done)]]
 
-      # The app's run is held, and the turn is paused around it.
+      # The app's run is held, and the turn waits on it.
       launch = %{
         "action" => "run",
         "reference" => app <> ":1.0.0",
@@ -3105,8 +3100,8 @@ defmodule Aqua.ProgramTest do
       refute_received {:session, "send", _wire, _fields}
     end
 
-    test "asks made while the turn is paused around a launch are recorded and dispatched by " <>
-           "none, and are decided when the turn goes on",
+    test "asks made while a launch runs are recorded and dispatched by none, and are decided " <>
+           "once the launch closes",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       app = quiet_app!(ctx)
 
@@ -3122,8 +3117,8 @@ defmodule Aqua.ProgramTest do
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
 
-      # The program launches the app, whose run is held: the turn is
-      # paused around it.
+      # The program launches the app, whose run is held: the turn runs on
+      # and waits on it, as on any step.
       launch = %{
         "action" => "run",
         "reference" => app <> ":1.0.0",
@@ -3133,9 +3128,9 @@ defmodule Aqua.ProgramTest do
 
       say(fake, row, ask(turn, "ask-1", "execution", launch))
       assert_receive {:scripted_probe, launched, _child}, 60_000
-      assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
+      assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
 
-      # While it is paused the program asks for a write and a read: each
+      # While it runs the program asks for a write and a read: each
       # recorded, neither run.
       keep = %{"action" => "keep", "name" => "todo", "content" => "tidy"}
       say(fake, row, ask(turn, "ask-2", "notes", keep))
@@ -3148,7 +3143,7 @@ defmodule Aqua.ProgramTest do
                  %{dispatch_state: "proposed", outcome: nil, started_at: nil}
       end
 
-      assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
+      assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
 
       # The launch ends and the turn goes on: both run, each started
       # once the launch had closed, and each ask is answered once, in order.
@@ -5991,58 +5986,6 @@ defmodule Aqua.ProgramTest do
       refute_received {:session, "send", _wire, _fields}
     end
 
-    test "a driver that dies while the turn is paused around a launch is resumed when the turn " <>
-           "goes on",
-         %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      app = quiet_app!(ctx)
-
-      start_supervised!(
-        {Cyfr.Test.ScriptedWorker,
-         ref: [app], script: [{:hold, self()}, {:output, %{"ran" => true}}]}
-      )
-
-      turn = accept!(ctx, thread, row, "run the app")
-      %{loop: loop, input: input} = working!(ctx, thread, row, fake, turn)
-      attendant = attendant!(ctx, turn)
-
-      launch = %{
-        "action" => "run",
-        "reference" => app <> ":1.0.0",
-        "function" => @app_function,
-        "args" => %{}
-      }
-
-      say(fake, row, ask(turn, "ask-1", "execution", launch))
-      assert_receive {:scripted_probe, launched, _child}, 60_000
-      assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
-
-      Scripted.end_sessions(fake, row.id)
-
-      Prima.Test.Wait.wait_until(
-        fn -> Opus.Brain.whereis(Instances.a(), ctx.athanor_id, thread.id) == nil end,
-        10_000,
-        "the dead driver's holder to end"
-      )
-
-      # The attendant heard of it, and a paused turn starts nothing.
-      _ = :sys.get_state(attendant)
-      refute_received {:session, "open", %{"mode" => "run"}, _fields}
-
-      send(launched, :continue)
-      opened!(fake, row, "boot-two")
-      assert %{"t" => "start", "pending" => [pending]} = sent()
-      assert pending == input.id
-      say(fake, row, started([input.id]))
-      _work = accept_next!(fake, row)
-      continued = accept_next!(fake, row)
-      assert hd(continued["content"])["text"] == post_notice()
-      answered = accept_next!(fake, row)
-      assert hd(answered["content"])["text"] =~ "before your call execution (ask-1)"
-      say(fake, row, idle(turn, [continued["id"], answered["id"]]))
-      assert :completed = Task.await(loop, 30_000)
-      assert system_lines(ctx, thread, turn) == []
-    end
-
     test "a loop that takes the turn over waits out what the dead loop's attendant left, then " <>
            "resumes",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
@@ -6435,10 +6378,11 @@ defmodule Aqua.ProgramTest do
   end
 
   describe "the harness boundary" do
-    test "a granted outside tool the turn's list leaves out is refused to a program, as its " <>
-           "turn narrows it",
+    test "an outside tool on the list that its server does not list is refused to a program, " <>
+           "as its turn narrows it",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      # Its server stands and lists nothing, so the grant names it.
+      # Its server stands and lists nothing: the list names it, and the
+      # turn reaches none of it.
       {:ok, _} =
         Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
@@ -6725,7 +6669,6 @@ defmodule Aqua.ProgramTest do
 
       send(model, :continue)
       held!(session)
-      assert unbounded_charge?(ctx, turn, "wait")
       Scripted.end_sessions(fake, cli.id, 0)
       assert :completed = Task.await(loop, 60_000)
       assert %{"running" => false, "ended" => "exited"} = answered(ctx, turn, "wait")
@@ -6749,7 +6692,6 @@ defmodule Aqua.ProgramTest do
       wait = %{"action" => "wait", "session" => session, "after" => 0}
       say(fake, row, ask(turn, "ask-wait", "program", wait))
       held!(session)
-      assert unbounded_charge?(ctx, turn, "wait")
       Scripted.end_sessions(fake, cli.id, 0)
 
       assert %{"t" => "answer", "ask" => "ask-wait", "content" => content} =
@@ -6806,42 +6748,8 @@ defmodule Aqua.ProgramTest do
       assert result.content =~ "The program is no longer running"
     end
 
-    @tag harness: :api
-    test "a wait dispatched again after a restart has no deadline on its charge",
-         %{ctx: ctx, thread: thread} do
-      turn =
-        api_turn!(ctx, thread, "wait", [
-          asking([{"ask-1", "aqua", waiting()}]),
-          answer("finished")
-        ])
-
-      loop = run(ctx, turn)
-      waiting!(ctx, turn)
-      quiet!(loop.pid)
-      kill!(loop, turn)
-      given_back!()
-      assert {:ok, [{:adopt, _}]} = Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
-
-      _adopting =
-        Task.async(fn -> Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt) end)
-
-      actor = Sanctum.Context.actor(ctx)
-
-      again = fn ->
-        {:ok, live} = Tape.turn(ctx, turn.id)
-        {:ok, rows} = Arca.BudgetReservations.charges(actor, live.budget_id)
-        Enum.find(rows, &(&1.generation == 1))
-      end
-
-      Prima.Test.Wait.wait_until(fn -> again.() != nil end, 10_000)
-      charge = again.()
-
-      assert {charge.holder_execution_id, charge.admit_by, charge.holder_deadline} ==
-               {nil, nil, nil}
-    end
-
     @tag harness: :program
-    test "the early answer gives its charge back while the turn still runs",
+    test "the early answer gives back what its wait held while the turn still runs",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "wait for it")
       _loop = run(ctx, turn)
@@ -6851,23 +6759,11 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, ask(turn, "ask-1", "aqua", waiting()))
       waiting!(ctx, turn)
-      {:ok, live} = Tape.turn(ctx, turn.id)
-      actor = Sanctum.Context.actor(ctx)
-      key = TurnStorage.brain_ask_key(turn.id, "ask-1") <> ":g0"
-
-      charges = fn ->
-        {:ok, rows} = Arca.BudgetReservations.charges(actor, live.budget_id)
-        Enum.filter(rows, &(&1.id == key))
-      end
-
-      Prima.Test.Wait.wait_until(fn -> match?([%{holder_deadline: nil}], charges.()) end, 10_000)
       _steer = steer!(ctx, thread, turn, "stop waiting")
       assert %{"t" => "post"} = accept_next!(fake, row)
       assert %{"ask" => "ask-1"} = accept_next!(fake, row)
       assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
-      assert {:ok, _} = Arca.BudgetReservations.sweep(actor)
-      assert charges.() == []
-      assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, live.budget_id)
+      given_back!()
     end
 
     @tag harness: :program
@@ -7006,7 +6902,7 @@ defmodule Aqua.ProgramTest do
     # What a waiting worker that died by itself took comes back by its
     # owner, the guard that watched it, while the turn still runs.
     @tag harness: :program
-    test "a waiting worker that dies gives its charge back while the turn still runs",
+    test "a waiting worker that dies gives back what it held while the turn still runs",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "wait")
       _loop = run(ctx, turn)
@@ -7018,15 +6914,9 @@ defmodule Aqua.ProgramTest do
       waiting!(ctx, turn)
       {:dictionary, dictionary} = Process.info(wait_handler(), :dictionary)
       [worker | _callers] = Keyword.fetch!(dictionary, :"$callers")
-      actor = Sanctum.Context.actor(ctx)
-      {:ok, live} = Tape.turn(ctx, turn.id)
-      charges = fn -> Arca.BudgetReservations.charges(actor, live.budget_id) end
-      assert {:ok, [%{holder_deadline: nil}]} = charges.()
       Process.exit(worker, :kill)
       assert %{"ask" => "ask-wait"} = accept_next!(fake, row)
       assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
-      Prima.Test.Wait.wait_until(fn -> charges.() == {:ok, []} end, 10_000)
-      assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, live.budget_id)
       given_back!()
     end
 
@@ -7550,7 +7440,7 @@ defmodule Aqua.ProgramTest do
       assert admitted_once!(ctx, turn) == delivered(:refusal)
     end
 
-    # A tool of the person's own server, on in the list and granted, is
+    # A tool of the person's own server, on in the list, is
     # handed to the turn and its ask is the server's call, made once with
     # its arguments through the gate, its answer the ask's result.
     @tag harness: :api
@@ -7572,7 +7462,7 @@ defmodule Aqua.ProgramTest do
       assert handed_search() in chat_tools()
       assert_received {:called, "/gh", %{"name" => "search", "arguments" => %{"q" => "cyfr"}}}
       refute_received {:called, _path, _call}
-      assert server_calls(ctx, turn) == [{"gh:search", "completed"}]
+      assert server_calls(ctx, turn) == [{"gh:search", "ok"}]
       assert {:ok, [_ | _]} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "gh:search")
     end
 
@@ -7602,11 +7492,11 @@ defmodule Aqua.ProgramTest do
       assert admitted_once!(ctx, turn) == delivered(:server)
       assert_received {:called, "/gh", %{"name" => "search", "arguments" => %{"q" => "cyfr"}}}
       refute_received {:called, _path, _call}
-      assert server_calls(ctx, turn) == [{"gh:search", "completed"}]
+      assert server_calls(ctx, turn) == [{"gh:search", "ok"}]
       assert {:ok, [_ | _]} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "gh:search")
     end
 
-    # A server's resources and prompts, on in the list and granted, are
+    # A server's resources and prompts, on in the list, are
     # handed as two tools, and each ask is the server's read or get, made
     # once through the gate, its answer the ask's result.
     @tag harness: :api
@@ -7652,9 +7542,9 @@ defmodule Aqua.ProgramTest do
       assert Enum.sort(server_calls(ctx, turn)) == offering_calls()
     end
 
-    # An entry that is off, that its server no longer lists or whose
-    # server's configuration moved since the grant is not handed, and an
-    # ask of it is refused as unhanded, its server never called.
+    # An entry that is off or that its server no longer lists is not
+    # handed, and an ask of it is refused as unhanded, its server never
+    # called.
     @tag harness: :api
     test "a server's tools not handed, on the model's harness", %{ctx: ctx, thread: thread} do
       unhanded!(ctx)
@@ -8096,261 +7986,6 @@ defmodule Aqua.ProgramTest do
       end
     end
 
-    # A grant given before Aqua's consent took its list's servers names
-    # none of them: the turn's start refuses it, as it refuses a grant
-    # whose tools are not the list's, and asks the model nothing.
-    test "a grant whose tool servers are not those its list names refuses the turn's start",
-         %{ctx: ctx, thread: thread} do
-      served!(ctx, HTTPStub.open(), "gh", [search_tool()])
-      offer!(ctx, ["gh:search"])
-      serverless_grant!(ctx)
-      turn = api_turn!(ctx, thread, "search for it", [answer("Never.")])
-      assert {:failed, _} = Task.await(run(ctx, turn), 60_000)
-      assert {:ok, %{status: "failed", error: @stale}} = Tape.turn(ctx, turn.id)
-      assert model_rounds(ctx, turn) == 0
-    end
-
-    # A grant of the list's server whose patterns are not exactly the
-    # list's tools, wider or another tool, is one to give again.
-    test "a grant whose patterns for a server are not exactly the list's tools of it refuses " <>
-           "the turn's start",
-         %{ctx: ctx, thread: thread} do
-      served!(ctx, HTTPStub.open(), "gh", [search_tool()])
-      offer!(ctx, ["gh:search"])
-
-      for patterns <- [["*"], ["other"]] do
-        hand_granted!(ctx, fn servers ->
-          Enum.map(servers, &Map.put(&1, "tool_patterns", patterns))
-        end)
-
-        turn = api_turn!(ctx, thread, "search for it", [answer("Never.")])
-        assert {:failed, _} = Task.await(run(ctx, turn), 60_000), inspect(patterns)
-        assert {:ok, %{status: "failed", error: @stale}} = Tape.turn(ctx, turn.id)
-        assert model_rounds(ctx, turn) == 0
-        stop_supervised!(ScriptedWorker)
-      end
-    end
-
-    # What a grant gives a server's tools is what the server exposed when
-    # it was given: exposure widened since, its digest the same, the turn's
-    # start asks for the grant again, never handing a tool the person was
-    # not shown; narrowed since, it narrows the grant alike, and the turn
-    # starts without the tool, asking nothing.
-    test "an exposure widened since the grant refuses the turn's start, and one narrowed " <>
-           "asks nothing",
-         %{ctx: ctx, thread: thread} do
-      served!(ctx, HTTPStub.open(), "gh", [search_tool()],
-        config: %{"tool_patterns" => ["other"]}
-      )
-
-      offer!(ctx, ["gh:search"])
-      expose!(ctx, ["other", "search"])
-      turn = api_turn!(ctx, thread, "search for it", [answer("Never.")])
-      assert {:failed, _} = Task.await(run(ctx, turn), 60_000)
-      assert {:ok, %{status: "failed", error: @stale}} = Tape.turn(ctx, turn.id)
-      assert model_rounds(ctx, turn) == 0
-      stop_supervised!(ScriptedWorker)
-
-      # Given again for what the server exposes now, as the sheet showed it,
-      # then narrowed.
-      consent_again!(ctx)
-      expose!(ctx, ["other"])
-      turn = api_turn!(ctx, thread, "search for it", [answer("Not that one.")])
-      assert :completed = Task.await(run(ctx, turn), 60_000)
-      assert model_rounds(ctx, turn) == 1
-      assert not_handed(ctx, turn) == %{"gh:search" => :unlisted}
-    end
-
-    # What a grant gives a server's resources is what the server declared
-    # when it was given. CYFR's client holds a connected server's
-    # declaration until it connects again: one that, connected again after
-    # the grant, declares its resources has the turn's start ask for the
-    # grant again, before any is read.
-    test "a server CYFR connects to again after the grant, declaring its resources now, " <>
-           "refuses the turn's start",
-         %{ctx: ctx, thread: thread} do
-      {:ok, offers} = Agent.start_link(fn -> ["tools"] end)
-      offering!(ctx, offers: fn -> Agent.get(offers, & &1) end)
-      offer!(ctx, ["docs:@resources"])
-
-      # Not declared: the grant names none of them, the start stands and
-      # they are not handed.
-      turn = api_turn!(ctx, thread, "read them", [answer("Nothing to read.")])
-      assert :completed = Task.await(run(ctx, turn), 60_000)
-      assert not_handed(ctx, turn) == %{"docs:@resources" => :unlisted}
-      stop_supervised!(ScriptedWorker)
-
-      # Declared now, by the client connected again.
-      Agent.update(offers, fn _ -> ["tools", "resources"] end)
-      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
-      turn = api_turn!(ctx, thread, "read them", [answer("Never.")])
-      assert {:failed, _} = Task.await(run(ctx, turn), 60_000)
-      assert {:ok, %{status: "failed", error: @stale}} = Tape.turn(ctx, turn.id)
-      assert model_rounds(ctx, turn) == 0
-      refute_received {:offered, _path, "resources/" <> _, _params}
-    end
-
-    # A turn taken over after its server came back declaring resources is
-    # rebuilt under its pinned grant: it reads the servers again for what
-    # it hands, is handed nothing beyond the grant and asks nothing; the
-    # comparison that asks is the next turn's start.
-    @tag harness: :api
-    test "a turn taken over after its server came back declaring resources is handed none " <>
-           "and asks nothing, and the next turn's start asks",
-         %{ctx: ctx, thread: thread} do
-      {:ok, offers} = Agent.start_link(fn -> ["tools"] end)
-      offering!(ctx, offers: fn -> Agent.get(offers, & &1) end)
-      offer!(ctx, ["docs:@resources"])
-
-      turn =
-        api_turn!(ctx, thread, "read them", [
-          {:hold, self()},
-          answer("Read them."),
-          answer("Read them.")
-        ])
-
-      loop = run(ctx, turn)
-      assert_receive {:scripted_probe, _model, _child}, 30_000
-
-      # Declared now, by the client connected again, and the turn's loop
-      # gone: another takes the turn over.
-      Agent.update(offers, fn _ -> ["tools", "resources"] end)
-      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
-      quiet!(loop.pid)
-      kill!(loop, turn)
-
-      assert {:ok, [{:adopt, _taken}]} =
-               Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
-
-      assert :completed = Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt)
-      assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn.id)
-      assert handed_offerings(last_chat_tools()) == []
-      assert not_handed(ctx, turn) == %{"docs:@resources" => :ungranted}
-      stop_supervised!(ScriptedWorker)
-
-      turn = api_turn!(ctx, thread, "read them", [answer("Never.")])
-      assert {:failed, _} = Task.await(run(ctx, turn), 60_000)
-      assert {:ok, %{status: "failed", error: @stale}} = Tape.turn(ctx, turn.id)
-      assert model_rounds(ctx, turn) == 0
-    end
-
-    # Aqua's grant given again while a turn's loop is gone: the turn taken
-    # over is refused under its pinned grant, and its thread says what
-    # happened and what to do, never that the turn moved on.
-    @tag harness: :api
-    test "a turn taken over after Aqua's grant was given again says so, and how to go on",
-         %{ctx: ctx, thread: thread} do
-      turn = api_turn!(ctx, thread, "work on it", [{:hold, self()}, answer("Never.")])
-      loop = run(ctx, turn)
-      assert_receive {:scripted_probe, _model, _child}, 30_000
-      quiet!(loop.pid)
-      kill!(loop, turn)
-      consent_again!(ctx)
-
-      assert {:ok, [{:adopt, _taken}]} =
-               Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
-
-      assert {:error, {:consent_moved, @title, :message}} =
-               Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt)
-
-      assert system_lines(ctx, thread, turn) == [@regranted]
-    end
-
-    # Aqua's grant revoked by its person while a turn's loop is gone: the
-    # turn taken over says so in one line, as the record of who revoked it
-    # says, and how to go on.
-    @tag harness: :api
-    test "a turn taken over after Aqua's grant was revoked says it was revoked, and how to go on",
-         %{ctx: ctx, thread: thread} do
-      {:ok, %{profile_id: id}} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-
-      turn =
-        taken_over!(ctx, thread, fn ->
-          assert {:ok, %{status: "revoked"}} =
-                   Sanctum.Providers.Profile.handle(ctx, %{
-                     "action" => "revoke",
-                     "profile_id" => id
-                   })
-        end)
-
-      assert {:error, {:consent_revoked, @title, :message}} =
-               Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt)
-
-      assert system_lines(ctx, thread, turn) == [
-               "Aqua stopped because you revoked your grant of what Aqua and its crew members " <>
-                 "may use while it worked. Grant it again on your Aqua page, then send a message " <>
-                 "to go on."
-             ]
-    end
-
-    # The cause a takeover names is the pinned grant's own, never the
-    # source's history: a grant its person revoked and then gave again is
-    # not the grant the turn was started under, and that one, taken by a
-    # removal, says it changed.
-    @tag harness: :api
-    test "a turn taken over after a removal took the grant it started under says its grant " <>
-           "changed, though an earlier grant was revoked",
-         %{ctx: ctx, thread: thread} do
-      soul = Prima.AgentRef.soul_ref()
-      {:ok, %{profile_id: revoked}} = Opus.authority_for(ctx, :default, soul)
-
-      assert {:ok, %{status: "revoked"}} =
-               Sanctum.Providers.Profile.handle(ctx, %{
-                 "action" => "revoke",
-                 "profile_id" => revoked
-               })
-
-      :ok = consent_again!(ctx)
-      {:ok, %{profile_id: pinned}} = Opus.authority_for(ctx, :default, soul)
-      refute pinned == revoked
-
-      turn =
-        taken_over!(ctx, thread, fn ->
-          assert {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, soul)
-        end)
-
-      assert {:ok, %{profile_id: ^pinned}} = Tape.turn(ctx, turn.id)
-
-      assert {:error, {:consent_moved, @title, :message}} =
-               Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt)
-
-      assert system_lines(ctx, thread, turn) == [@regranted]
-    end
-
-    # Aqua's grant taken back by a removal, not by its person, while a
-    # turn's loop is gone: the turn taken over says its grant changed.
-    @tag harness: :api
-    test "a turn taken over after a removal took Aqua's grant says its grant changed",
-         %{ctx: ctx, thread: thread} do
-      turn =
-        taken_over!(ctx, thread, fn ->
-          assert {:ok, %{revoked: [_]}} =
-                   Sanctum.Consent.revoke_source(ctx, Prima.AgentRef.soul_ref())
-        end)
-
-      assert {:error, {:consent_moved, @title, :message}} =
-               Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: :adopt)
-
-      assert system_lines(ctx, thread, turn) == [@regranted]
-    end
-
-    # The claim precedes the servers' discovery: a switch of what Aqua may
-    # use committed while a start discovers them is refused after a root
-    # was claimed, with a failed execution and no model asked, said once.
-    @tag harness: :api
-    test "a switch committed while a start discovers its servers is refused after its root " <>
-           "is claimed, said once and asking no model",
-         %{ctx: ctx, thread: thread} do
-      {turn, server, loop} = discovering!(ctx, thread)
-      :ok = Cyfr.Test.AquaTool.switch!(ctx, "native_search")
-      send(server, :finish_discovery)
-
-      assert {:failed, {:agent_changed, @title, :message}} = Task.await(loop, 15_000)
-      assert %{status: "failed"} = Arca.Repo.get_by!(Arca.Schemas.Execution, turn_id: turn.id)
-      assert model_rounds(ctx, turn) == 0
-      assert system_lines(ctx, thread, turn) == [@stale]
-    end
-
     # A member's settings moved while a start discovers its servers: the
     # turn's start finds its pinned settings gone and says so from the
     # refusal table, never as the reason's name.
@@ -8359,7 +7994,7 @@ defmodule Aqua.ProgramTest do
            "never as its reason's name",
          %{ctx: ctx, thread: thread} do
       {turn, server, loop} = discovering!(ctx, thread)
-      {:ok, %{agent: %{member: member}}} = Compendium.agent_snapshot(ctx, "aqua")
+      {:ok, %{agent: %{member: member}}} = Aqua.Files.Index.snapshot(ctx, "aqua")
 
       {:ok, _} =
         Cyfr.Test.AquaTool.call(ctx, %{
@@ -8379,7 +8014,7 @@ defmodule Aqua.ProgramTest do
 
     # A server CYFR cannot connect to at a turn's start costs the person no
     # prompt: the turn starts without what it would offer, said where a
-    # missing server's tools are said, and the grant given stands, so its
+    # missing server's tools are said, and the list stands, so its
     # resources are offered again, nothing asked, once CYFR connects to it.
     # A peer that goes quiet behind a client still connected is another
     # case: its declaration stands, and the call that reaches it fails as
@@ -8390,7 +8025,7 @@ defmodule Aqua.ProgramTest do
       {:ok, silent} = Agent.start_link(fn -> false end)
       offering!(ctx, silent: silent)
 
-      # Granted while it answered; silent now, and the client's next
+      # Listed while it answered; silent now, and the client's next
       # connect, its first since, finds it so.
       Agent.update(silent, fn _ -> true end)
       :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
@@ -8421,46 +8056,12 @@ defmodule Aqua.ProgramTest do
       assert offered_reads() == [{"resources/list", %{}}, {"resources/templates/list", %{}}]
     end
 
-    # A reissue writes what it compared: a server's endpoint changed
-    # between its two preparations (a narrowed grant prepares twice) is
-    # never written under the moved digest.
-    test "a credential-only reissue of a narrowed grant whose server moved between its " <>
-           "preparations asks for the whole consent and changes nothing",
-         %{ctx: ctx} do
-      stub = HTTPStub.open()
-      served!(ctx, stub, "gh", [search_tool()])
-      route!(stub, "/gh-moved", [search_tool()])
-      offer!(ctx, ["gh:search"])
-      narrowed!(ctx)
-
-      {:ok, %{profile_id: profile_id}} =
-        Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-
-      {:ok, before, _refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: Prima.AgentRef.soul_ref()})
-
-      after_read!(self(), &(&1[:source] == "mcp_servers"), fn ->
-        {:ok, _} =
-          Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "gh", %{
-            url: "http://127.0.0.1:#{stub.port}/gh-moved"
-          })
-      end)
-
-      assert Sanctum.Consent.Commit.grant(ctx, %{
-               profile_id: profile_id,
-               bindings: [],
-               expected_consent_revision: plan.expected_consent_revision
-             }) == {:error, :grant_requires_full_commit}
-
-      assert {:ok, ^before, _refs} =
-               Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
-    end
-
     # A server's definitions are handed under the digest of the revision
-    # they were read from: one read from a revision the grant does not
-    # cover is not handed, whatever the server's row says by the time the
-    # turn compares.
-    test "a server's definitions read from a revision the grant does not cover are not handed",
+    # they were read from: one read from a revision the turn's authority
+    # does not cover is not handed, whatever the server's row says by the
+    # time the turn compares.
+    test "a server's definitions read from a revision the turn's authority does not cover are " <>
+           "not handed",
          %{ctx: ctx} do
       stub = HTTPStub.open()
       {:ok, hold} = Agent.start_link(fn -> false end)
@@ -8470,18 +8071,22 @@ defmodule Aqua.ProgramTest do
       offer!(ctx, ["gh:search", "slow:probe"])
       actor = Sanctum.Context.actor(ctx)
 
+      # The turn's authority, from the list's servers as its start read
+      # them: gh at revision A.
+      reading = Sanctum.Proxy.impl!().list_external_tools(ctx, ["gh", "slow"])
+      authority = Aqua.Loop.Turn.authority(["gh:search", "slow:probe"], reading)
+
       # gh serves revision B, and slow is read again, its answer held.
       {:ok, _} =
         Arca.McpServerStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/b"})
 
       :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "slow", ctx.athanor_id)
       Agent.update(hold, fn _ -> true end)
-      {:ok, authority} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
       offered = Aqua.Offered.resolve(["gh:search", "slow:probe"], {:ok, false})
       handing = Task.async(fn -> Aqua.Loop.Turn.tools(ctx, offered, authority) end)
       assert_receive {:holding, slow}, 10_000
 
-      # Revision A again, the grant's, before the turn compares.
+      # Revision A again, the authority's, before the turn compares.
       {:ok, _} =
         Arca.McpServerStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/a"})
 
@@ -8490,33 +8095,6 @@ defmodule Aqua.ProgramTest do
       {tools, unhanded} = Task.await(handing, 30_000)
       refute Enum.any?(tools, &(&1["name"] == "gh__search"))
       assert unhanded == %{"gh:search" => :ungranted}
-    end
-
-    # Re-issuing Aqua's grant for a credential carries what the old grant
-    # held and nothing more: a grant given before its consent took the
-    # list's servers names none, and a reissue that would add one asks for
-    # the whole consent, whose preview shows it.
-    test "a credential-only reissue of a grant that names fewer servers than its list asks " <>
-           "for the whole consent and changes nothing",
-         %{ctx: ctx} do
-      served!(ctx, HTTPStub.open(), "gh", [search_tool()])
-      offer!(ctx, ["gh:search"])
-      serverless_grant!(ctx)
-
-      {:ok, %{profile_id: profile_id}} =
-        Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-
-      {:ok, before, _refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: Prima.AgentRef.soul_ref()})
-
-      assert Sanctum.Consent.Commit.grant(ctx, %{
-               profile_id: profile_id,
-               bindings: [],
-               expected_consent_revision: plan.expected_consent_revision
-             }) == {:error, :grant_requires_full_commit}
-
-      assert {:ok, ^before, _refs} =
-               Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
     end
   end
 
@@ -8942,14 +8520,6 @@ defmodule Aqua.ProgramTest do
     end)
   end
 
-  # `gh`'s configuration exposing `patterns`.
-  defp expose!(ctx, patterns) do
-    {:ok, _} =
-      Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "gh", %{
-        config_json: Jason.encode!(%{"tool_patterns" => patterns})
-      })
-  end
-
   # A server of the athanor's that no list names: asking it anything fails
   # the test, since its stub answers no request.
   defp unasked!(ctx) do
@@ -8973,7 +8543,7 @@ defmodule Aqua.ProgramTest do
   # to the test as `{:offered, path, method, params}` and each read answered
   # as `offering_answer/2` answers it. While `:silent`, an Agent's flag, is
   # up it answers nothing, and its client gives up on it after half a
-  # second. On Aqua's list with no other server's entry, and granted, unless
+  # second. On Aqua's list with no other server's entry, unless
   # `:offers` is given.
   defp offering!(ctx, opts \\ []) do
     stub = HTTPStub.open()
@@ -9086,10 +8656,10 @@ defmodule Aqua.ProgramTest do
   # The turn's calls of `docs`, as their own rows record them, sorted.
   defp offering_calls,
     do: [
-      {"docs:@prompts", "completed"},
-      {"docs:@prompts", "completed"},
-      {"docs:@resources", "completed"},
-      {"docs:@resources", "completed"}
+      {"docs:@prompts", "ok"},
+      {"docs:@prompts", "ok"},
+      {"docs:@resources", "ok"},
+      {"docs:@resources", "ok"}
     ]
 
   # The names of a server's reserved entries among `tools` a harness was
@@ -9121,17 +8691,13 @@ defmodule Aqua.ProgramTest do
       "parameters" => search_tool(words)["inputSchema"]
     }
 
-  # `keys` on Aqua's list, and its consent given again, as the person
-  # gives it, for the shape that moved.
+  # `keys` on Aqua's list, as the person puts them there.
   defp offer!(ctx, keys) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "tools_add" => keys})
 
-    consent_again!(ctx)
+    :ok
   end
-
-  # The tools the last request of the scripted brain carried.
-  defp last_chat_tools, do: List.last(chats())["tools"]
 
   # The tools the first request of the scripted brain carried.
   defp chat_tools do
@@ -9174,16 +8740,14 @@ defmodule Aqua.ProgramTest do
     }
   end
 
-  # The turn's calls of a server, as their own rows record them.
+  # The turn's calls of a server, as its steps record them: a turn's call
+  # writes no run of its own.
   defp server_calls(ctx, turn) do
-    {:ok, %{root_execution_id: root}} = Tape.turn(ctx, turn.id)
+    {:ok, steps} = Tape.steps(ctx, turn)
 
-    from(e in Arca.Schemas.Execution,
-      where: e.athanor_id == ^ctx.athanor_id and e.kind == "tool_call",
-      where: e.root_execution_id == ^root,
-      select: {e.reference, e.status}
-    )
-    |> Arca.Repo.all()
+    for %{kind: "tool", tool: tool, action: nil} = step <- steps,
+        String.contains?(tool, ":"),
+        do: {tool, step.outcome}
   end
 
   # Each outside entry of the turn's list not handed, with why, as its
@@ -9204,8 +8768,7 @@ defmodule Aqua.ProgramTest do
   end
 
   # A server listing `search` and `other`, of which the list names `gone`,
-  # which it does not list; and one whose configuration moved after the
-  # grant was given.
+  # which it does not list.
   defp unhanded!(ctx) do
     stub = HTTPStub.open()
     other = %{search_tool() | "name" => "other"}
@@ -9214,21 +8777,14 @@ defmodule Aqua.ProgramTest do
       config: %{"tool_patterns" => ~w(search other)}
     )
 
-    served!(ctx, stub, "moved", [search_tool()])
-    offer!(ctx, ["gh:gone", "moved:search"])
-
-    {:ok, _} =
-      Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "moved", %{
-        url: "http://127.0.0.1:#{stub.port}/moved?v=2"
-      })
+    offer!(ctx, ["gh:gone"])
   end
 
   defp unhanded_asks,
     do: [
       {"ask-1", "gh__other"},
       {"ask-2", "gh__gone"},
-      {"ask-3", "moved__search"},
-      {"ask-4", "gh__gone.x"}
+      {"ask-3", "gh__gone.x"}
     ]
 
   # An unhanded ask's tool as the person's list shows it: the key its name
@@ -9240,7 +8796,7 @@ defmodule Aqua.ProgramTest do
     end
   end
 
-  defp unhanded_reasons, do: %{"gh:gone" => :unlisted, "moved:search" => :ungranted}
+  defp unhanded_reasons, do: %{"gh:gone" => :unlisted}
 
   # The gate decided none of the unhanded asks: each was refused before it.
   defp undecided?(ctx) do
@@ -9314,65 +8870,7 @@ defmodule Aqua.ProgramTest do
     {ctx, thread}
   end
 
-  # Aqua's grant as one given before its consent took the list's servers
-  # would hold it: its policy names no tool server.
-  defp serverless_grant!(ctx), do: hand_granted!(ctx, fn _servers -> nil end)
-
-  # Aqua's consent given again narrowed: one of the tools it grants of
-  # CYFR's own left out, so its head holds a narrowing a reissue keeps.
-  defp narrowed!(ctx) do
-    soul = Prima.AgentRef.soul_ref()
-    {:ok, %{profile_id: profile_id}} = Opus.authority_for(ctx, :default, soul)
-    {:ok, head, _refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
-    tools = Jason.decode!(head.resolved_policy)["nodes"][soul]["edges"]["@ingress"]["tools"]
-
-    decisions = %{
-      ref: soul,
-      selections: [],
-      subset: %{soul => %{"tools" => tl(Enum.sort(tools))}}
-    }
-
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: soul})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-  end
-
-  # Aqua's grant with its tool servers as `edit` makes them, as a grant
-  # given another way would hold them; nil names none.
-  defp hand_granted!(ctx, edit) do
-    {:ok, %{profile_id: profile_id}} =
-      Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
-
-    {:ok, head, _refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
-
-    policy =
-      head.resolved_policy
-      |> Jason.decode!()
-      |> update_in(["nodes", Prima.AgentRef.soul_ref(), "edges", "@ingress"], fn edge ->
-        case edit.(edge["tool_servers"] || []) do
-          nil -> Map.delete(edge, "tool_servers")
-          servers -> Map.put(edge, "tool_servers", servers)
-        end
-      end)
-
-    {:ok, json} = Prima.JCS.encode(policy)
-
-    Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, profile_id,
-      resolved_policy: json,
-      blob_digest: Prima.Digest.sha256(json)
-    )
-  end
-
-  # `tool` granted to Aqua, as its setup grants it, and the consent given
-  # again for the shape that moved.
+  # `tool` on Aqua's list, as its setup puts it there.
   defp grant_tool!(ctx, tool) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{
@@ -9381,49 +8879,15 @@ defmodule Aqua.ProgramTest do
         "tools_add" => [tool]
       })
 
-    consent_again!(ctx)
-  end
-
-  defp consent_again!(ctx) do
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    ref = Prima.AgentRef.soul_ref()
-    decisions = %{ref: ref, selections: []}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
     :ok
   end
 
-  # Aqua seated on `member`, as the Aqua page seats it, and its consent
-  # given again for the shape that moved, as the person gives it.
+  # Aqua seated on `member`, as the Aqua page seats it.
   defp seat!(ctx, member) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => member})
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    ref = Prima.AgentRef.soul_ref()
-    decisions = %{ref: ref, selections: []}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     :ok
   end
 
@@ -9861,25 +9325,8 @@ defmodule Aqua.ProgramTest do
     )
   end
 
-  # A turn whose loop is gone after its model was asked, `take` run before
-  # another takes it over: answers the turn, its recovery planned as an
-  # adoption.
-  defp taken_over!(ctx, thread, take) do
-    turn = api_turn!(ctx, thread, "work on it", [{:hold, self()}, answer("Never.")])
-    loop = run(ctx, turn)
-    assert_receive {:scripted_probe, _model, _child}, 30_000
-    quiet!(loop.pid)
-    kill!(loop, turn)
-    take.()
-
-    assert {:ok, [{:adopt, _taken}]} =
-             Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
-
-    turn
-  end
-
-  # A turn whose start is held inside the servers' discovery, after its
-  # root was claimed: answers the turn and the server's process, which
+  # A turn whose start is held inside the servers' discovery, before its
+  # start's write: answers the turn and the server's process, which
   # `:finish_discovery` lets go on, and the loop's task.
   defp discovering!(ctx, thread) do
     test = self()
@@ -9903,7 +9350,8 @@ defmodule Aqua.ProgramTest do
     Agent.update(armed, fn _ -> true end)
     loop = run(ctx, turn)
     assert_receive {:discovering, server}, 10_000
-    assert %{} = Arca.Repo.get_by!(Arca.Schemas.Execution, turn_id: turn.id)
+    # Its servers are read before its start's write.
+    assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, turn.id)
     {turn, server, loop}
   end
 
@@ -9911,13 +9359,7 @@ defmodule Aqua.ProgramTest do
   # loop builds it: its system prompt and tools are what the driver is given.
   defp spec!(ctx, turn) do
     {:ok, turn} = Tape.turn(ctx, turn.id)
-
-    {:ok, authority} =
-      Opus.authority_for(ctx, {:id, turn.profile_id}, Prima.AgentRef.soul_ref(),
-        budget_id: turn.budget_id
-      )
-
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, turn, authority: authority, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, turn, excerpt?: false)
     spec
   end
 
@@ -10619,16 +10061,6 @@ defmodule Aqua.ProgramTest do
     pid
   end
 
-  # The turn's one call of `action` holds a charge with no deadline of a
-  # window's or an admission's.
-  defp unbounded_charge?(ctx, turn, action) do
-    [step] = steps_of(ctx, turn, action)
-    {:ok, live} = Tape.turn(ctx, turn.id)
-    id = "#{step.idempotency_key}:g#{step.generation}"
-    {:ok, rows} = Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), live.budget_id)
-    match?([%{holder_deadline: nil, admit_by: nil}], Enum.filter(rows, &(&1.id == id)))
-  end
-
   # An `aqua.wait`'s handler sits in its wait, past the gate's admission.
   # Every holder's death the guard was sent is taken, and the give-backs
   # it started have ended, so none reaches the store after the test.
@@ -10655,7 +10087,7 @@ defmodule Aqua.ProgramTest do
     Enum.find(
       Process.list(),
       &(Process.info(&1, :current_function) ==
-          {:current_function, {Compendium.Providers.Aqua, :handle, 2}} and
+          {:current_function, {Aqua.Providers.Aqua, :handle, 2}} and
           Process.info(&1, :status) == {:status, :waiting})
     )
   end

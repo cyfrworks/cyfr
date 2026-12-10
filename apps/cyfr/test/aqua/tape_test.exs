@@ -28,27 +28,6 @@ defmodule Aqua.TapeTest do
     {:ok, ctx: ctx, thread: thread}
   end
 
-  defp root!(ctx, turn) do
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Instances.a(),
-        %{
-          id: "exec_tape_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-      )
-
-    {execution, attempt}
-  end
-
   defp started!(ctx, thread, text) do
     {:ok, %{turn: turn}} =
       Tape.accept(ctx, thread.id, %{
@@ -56,14 +35,9 @@ defmodule Aqua.TapeTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
 
-    {execution, attempt} = root!(ctx, turn)
-
     {:ok, turn} =
       Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        profile_id: "prof_x",
-        consent_id: "consent_x",
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 

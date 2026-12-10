@@ -32,9 +32,9 @@ defmodule Arca.ExecutionEvents do
 
   @doc """
   Append one durable event to `execution_id` inside the caller's
-  transaction and answer the row. `opts`: `:turn_id`, `:step_id`,
-  `:data` (a map, stored as JSON). Raises when the execution is not the
-  athanor's.
+  transaction and answer the row. `opts`: `:step_id`, `:data` (a map,
+  stored as JSON). Raises when the execution is not the athanor's. A turn
+  writes no events: it is no execution.
   """
   @spec append!(Prima.Actor.t(), String.t(), String.t(), keyword()) :: ExecutionEvent.t()
   def append!(actor, execution_id, type, opts \\ [])
@@ -64,7 +64,6 @@ defmodule Arca.ExecutionEvents do
       id: Prima.UUID7.generate_id("evt"),
       athanor_id: athanor_id,
       execution_id: execution_id,
-      turn_id: Keyword.get(opts, :turn_id),
       step_id: Keyword.get(opts, :step_id),
       seq: seq,
       type: type,

@@ -938,7 +938,8 @@ defmodule Aqua.Loop.RequestTest do
            ]
   end
 
-  test "the provider's own search runs only when the member is offered it and the grant carries it" do
+  test "the provider's own search runs only when the member is offered it and the turn's " <>
+         "authority carries it" do
     granted = fn tools ->
       %Prima.Authority{resources: %Prima.Authority.Blob.Edge{tools: tools}}
     end
@@ -947,11 +948,11 @@ defmodule Aqua.Loop.RequestTest do
 
     assert Request.native_search?(on, granted.(["files.read", "native_search"]))
 
-    # The member is offered it, but the grant the turn runs under lacks it.
+    # The member is offered it, but the turn's authority lacks it.
     refute Request.native_search?(on, granted.(["files.read"]))
     refute Request.native_search?(on, %Prima.Authority{resources: :none})
 
-    # The grant carries it, but the member is not offered it.
+    # The authority carries it, but the member is not offered it.
     refute Request.native_search?(%{"files.read" => "offered"}, granted.(["native_search"]))
     refute Request.native_search?(%{}, granted.(["native_search"]))
 

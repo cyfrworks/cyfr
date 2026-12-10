@@ -65,6 +65,8 @@ config :sanctum,
     # `compendium`: builds and entries.
     Compendium.Builds.Provider,
     Compendium.Provider,
+    # `aqua`: Aqua's files, the soul, its crew and the scrolls.
+    Aqua.Providers.Aqua,
     # `compendium`: a person's layout document, which Prism reads to place
     # the canvases. Its `edit` is the layout's one publisher, called for the
     # person by the CLI, the API, a paired glass or an agent whose policy

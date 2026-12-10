@@ -6,9 +6,8 @@ defmodule Prima.ExecutionStateTest do
   The execution's vocabulary is one definition: the execution statuses
   and the attempt states each partition into open and terminal, the
   outcomes are exact, and the from-tables admit exactly the moves the
-  stores make — a recovery may put a failed execution back to running or
-  paused, nothing reopens a completed or cancelled one, and nothing
-  reopens an attempt.
+  stores make: every end leaves a running row, and nothing reopens an
+  execution or an attempt.
   """
   use ExUnit.Case, async: true
 
@@ -17,8 +16,8 @@ defmodule Prima.ExecutionStateTest do
   @unknown [nil, "", "bogus", "accepted", "lapsed_ok", :running]
 
   test "the execution statuses are exact and split into open and terminal" do
-    assert ExecutionState.statuses() == ~w(running paused completed failed cancelled)
-    assert ExecutionState.open_statuses() == ~w(running paused)
+    assert ExecutionState.statuses() == ~w(running completed failed cancelled)
+    assert ExecutionState.open_statuses() == ~w(running)
     assert ExecutionState.terminal_statuses() == ~w(completed failed cancelled)
 
     assert Enum.sort(ExecutionState.open_statuses() ++ ExecutionState.terminal_statuses()) ==
@@ -35,10 +34,8 @@ defmodule Prima.ExecutionStateTest do
   end
 
   test "the attempt states and outcomes are exact, and every state is open or terminal" do
-    assert ExecutionState.attempt_states() ==
-             ~w(running paused completed failed cancelled lapsed)
-
-    assert ExecutionState.open_attempt_states() == ~w(running paused)
+    assert ExecutionState.attempt_states() == ~w(running completed failed cancelled lapsed)
+    assert ExecutionState.open_attempt_states() == ~w(running)
     assert ExecutionState.terminal_attempt_states() == ~w(completed failed cancelled lapsed)
     assert ExecutionState.outcomes() == ~w(ok error result_lost cancelled uncertain)
 
@@ -55,31 +52,16 @@ defmodule Prima.ExecutionStateTest do
   # Every (from, to) pair over the domain's states and a few strangers;
   # exactly the listed moves are admitted.
   @execution_moves MapSet.new([
-                     {"running", "running"},
-                     {"paused", "running"},
-                     {"failed", "running"},
-                     {"running", "paused"},
-                     {"paused", "paused"},
-                     {"failed", "paused"},
                      {"running", "completed"},
-                     {"paused", "completed"},
                      {"running", "failed"},
-                     {"paused", "failed"},
-                     {"running", "cancelled"},
-                     {"paused", "cancelled"}
+                     {"running", "cancelled"}
                    ])
 
   @attempt_moves MapSet.new([
-                   {"paused", "running"},
-                   {"running", "paused"},
                    {"running", "completed"},
-                   {"paused", "completed"},
                    {"running", "failed"},
-                   {"paused", "failed"},
                    {"running", "cancelled"},
-                   {"paused", "cancelled"},
-                   {"running", "lapsed"},
-                   {"paused", "lapsed"}
+                   {"running", "lapsed"}
                  ])
 
   test "an execution moves only as its from-table admits" do
@@ -106,8 +88,8 @@ defmodule Prima.ExecutionStateTest do
     end
   end
 
-  test "a completed or cancelled execution never moves, and every end leaves an open one" do
-    for from <- ~w(completed cancelled), to <- ExecutionState.statuses() do
+  test "an ended execution never moves, and every end leaves an open one" do
+    for from <- ExecutionState.terminal_statuses(), to <- ExecutionState.statuses() do
       refute ExecutionState.transition?(:execution, from, to)
     end
 

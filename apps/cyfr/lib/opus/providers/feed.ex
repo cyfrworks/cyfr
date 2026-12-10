@@ -244,10 +244,9 @@ defmodule Opus.Providers.Feed do
 
   @doc """
   The refresh of `runs.changes`: the caller's athanor's #{@recent_runs}
-  newest runs that are not a turn's root, read as the runs page reads them
-  (`Opus.Record.list/2` with `turns: false`, scoped to the athanor), so
-  turns crowd no run out; a turn's root reaches the stream live only when
-  it is cancelled (`Opus.Dispatch.cancel/2`). Oldest first, each as the
+  newest runs, read as the runs page reads them (`Opus.Record.list/2`,
+  scoped to the athanor); a turn of Aqua's is no run, and each run it
+  started is one, which names its turn (`turn_id`). Oldest first, each as the
   change it last made, built as the live payload is
   (`Cyfr.Bus.Execution`): its error is the
   stored sentence under the class its record keeps it with
@@ -255,7 +254,7 @@ defmodule Opus.Providers.Feed do
   cancel's as `cancelled`, and the sentence itself is never handed on; its
   `started_at` and `ended_at` are the record's, and so are who started it
   (`origin`) and whether retry's rule runs it again (`retryable`,
-  `Opus.Record.retryable?/1`). A running or paused run reads as `started`.
+  `Opus.Record.retryable?/1`). A running run reads as `started`.
   The subject is none.
   """
   @spec recent_runs(Context.t(), nil) :: {:ok, [Cyfr.Bus.Execution.t()]} | {:error, term()}
@@ -263,7 +262,7 @@ defmodule Opus.Providers.Feed do
       when is_binary(athanor_id) and athanor_id != "" do
     actor = Context.actor(ctx)
 
-    with {:ok, records} <- Opus.Record.list(ctx, limit: @recent_runs, turns: false) do
+    with {:ok, records} <- Opus.Record.list(ctx, limit: @recent_runs) do
       {:ok, records |> Enum.map(&run_change(actor, &1)) |> Enum.reverse()}
     end
   end
@@ -318,7 +317,7 @@ defmodule Opus.Providers.Feed do
   defp run_error(%Opus.Record{error: error, error_class: class}),
     do: Cyfr.Bus.Execution.error(error, class)
 
-  defp change_kind(status) when status in [:running, :paused], do: :started
+  defp change_kind(:running), do: :started
   defp change_kind(status) when status in [:completed, :failed, :cancelled], do: status
 
   defp feed_results_shape do

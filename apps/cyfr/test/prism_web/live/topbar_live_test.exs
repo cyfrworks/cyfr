@@ -335,7 +335,9 @@ defmodule PrismWeb.TopbarLiveTest do
     refute html =~ ~r/>\s*App\s*</
   end
 
-  test "Running follows Aqua's turn, whose root announces no execution", %{conn: conn} do
+  test "a hand's run of a turn shows running on the executions stream; a thread's post reads " <>
+         "nothing",
+       %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
     {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
@@ -358,15 +360,27 @@ defmodule PrismWeb.TopbarLiveTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
 
-    {:ok, %{execution: root}} =
+    # A thread's post is no execution: the bar hears nothing of it.
+    true = :erlang.suspend_process(bar.pid)
+    :ok = Aqua.ThreadList.changed(ctx, thread.id)
+    ref = make_ref()
+    send(bar.pid, {:system, {self(), ref}, :get_state})
+    true = :erlang.resume_process(bar.pid)
+    assert_receive {^ref, {:ok, state}}, 30_000
+    assert state.socket.assigns.refresh_pending == MapSet.new()
+
+    # The hand the turn runs is a root of its own, which names its turn and
+    # is told on the executions stream as every run is.
+    {:ok, %{execution: run}} =
       Arca.Execution.admit(
         Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_topbar_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
+          reference: "r:local.topbar-hand:0.1.0",
+          function: "api#run",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          kind: "turn",
+          kind: "reagent",
           turn_id: turn.id,
           origin: :interactive
         },
@@ -375,29 +389,38 @@ defmodule PrismWeb.TopbarLiveTest do
         verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
-    # The turn's post is announced on the person's list of threads.
-    :ok = Aqua.ThreadList.changed(ctx, thread.id)
+    :ok =
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.executions(actor),
+        Cyfr.Bus.Execution.new(actor, :started)
+      )
 
     wait_until(
       fn -> has_element?(bar, ~s(button[phx-value-name="executions"]), "1 running") end,
       5_000,
-      "the turn's root to show running"
+      "the turn's hand to show running"
     )
 
     {1, _, _, []} =
       Arca.Execution.mark_failed_if_running(
         Arca.Test.SuiteBoot.instance(),
-        root.id,
+        run.id,
         %{error_message: "ended"},
         Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
       )
 
-    :ok = Aqua.ThreadList.changed(ctx, thread.id)
+    :ok =
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.executions(actor),
+        Cyfr.Bus.Execution.new(actor, :failed)
+      )
 
     wait_until(
       fn -> has_element?(bar, ~s(button[phx-value-name="executions"]), "0 running") end,
       5_000,
-      "the turn's end to leave nothing running"
+      "the hand's end to leave nothing running"
     )
   end
 

@@ -189,7 +189,7 @@ defmodule Cyfr.Test.SeedBundle do
 
     File.write!(
       Path.join(crew, name <> ".md"),
-      Compendium.AquaAgent.serialize(%{
+      Aqua.Files.Agent.serialize(%{
         name: name,
         title: Keyword.get(opts, :title, name),
         description: Keyword.get(opts, :description, "Answers on #{brain || program}"),

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.AquaTemplateTest do
+defmodule Aqua.Files.TemplateTest do
   @moduledoc """
   The shipped Aqua tree as the athanor's own: a fill copies it in, a
   release that changes the seed changes nothing until a reset asks for it,
@@ -13,9 +13,9 @@ defmodule Compendium.AquaTemplateTest do
 
   use ExUnit.Case, async: false
 
-  alias Compendium.AquaAgent
-  alias Compendium.AquaPath
-  alias Compendium.AquaTemplate
+  alias Aqua.Files.Agent, as: AquaAgent
+  alias Aqua.Files.Path, as: AquaPath
+  alias Aqua.Files.Template, as: AquaTemplate
 
   setup tags do
     # A unit is published by its row: every fill, reset and status reads one.

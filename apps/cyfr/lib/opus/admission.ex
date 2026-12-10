@@ -85,10 +85,11 @@ defmodule Opus.Admission do
   `{:id, _}` or `{:label, _}` to pin, `:default` for the single active
   owner profile — which fails on ambiguity rather than choosing.
 
-  A turn's calls run under this authority, so the policy that decides a
-  call (`Aqua.Loop.Policy`) never supplies authority. A turn starts here: `Aqua.Loop`
-  resolves and pins the profile, composes the system prompt from what the
-  authority grants, and only then dispatches under `{:id, pinned}`.
+  Each run a turn of Aqua's starts roots here, on its reagent's own
+  grant: a model's call and describe under the profile the turn pinned
+  for its brain (`{:id, pinned}`), a hand or a launched app under its
+  own. The policy that decides a call (`Aqua.Loop.Policy`) never
+  supplies authority.
 
   ## Options
 
@@ -350,10 +351,13 @@ defmodule Opus.Admission do
   `:parent_execution_id`, `:child_key` (the key the parent's runner minted
   for this child, which the row carries), `:root_execution_id`,
   `:profile_id`, `:retention_class`, `:retained_input`, `:schedule_id`,
+  `:turn_id` (the turn of Aqua's a root runs for, which its row names)
+  and `:read_threads` (that turn's, which the root is seeded with),
   `:caller` (the tincture or webhook a root records as its caller, which
   only its ingress hands in: `Opus.Record.new/4`), `:activation_stamp`,
   `:activation_digest`, `:dep_ref`, `:need`, `:client_ip`, the barriers
-  `:charge`, `:step`, `:occurrence_id` and `:parent_attempt` (the attempt
+  `:charge`, `:step` (`%{id, generation}`, the loop step a child or a
+  turn's run is bound to), `:occurrence_id` and `:parent_attempt` (the attempt
   of `:parent_execution_id` a child is admitted under), `:step_spans`,
   and what the attempt is opened with
   (`Opus.Attempt.open/1`): `:service_id` and `:boot_id` (the
@@ -583,7 +587,12 @@ defmodule Opus.Admission do
         # A child walks its parent's authority and roots no profile of its
         # own, so it records none.
         profile_id: opts[:profile_id],
-        schedule_id: opts[:schedule_id]
+        schedule_id: opts[:schedule_id],
+        # A root a turn started names its turn and is seeded with the
+        # turn's read threads; a child is given its parent's where it is
+        # admitted (`Arca.Execution.admit/3`).
+        turn_id: if(is_nil(opts[:parent_execution_id]), do: opts[:turn_id]),
+        read_threads: opts[:read_threads]
       ]
       |> maybe_put(:execution_id, opts[:execution_id])
       |> maybe_put(:launch, opts[:launch])

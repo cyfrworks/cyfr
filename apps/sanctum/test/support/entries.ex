@@ -33,8 +33,6 @@ defmodule Sanctum.Test.Entries do
   @impl true
   def get_entry(_ctx, _name, _version, _publisher, _type), do: unavailable()
   @impl true
-  def agent_rows(_ctx), do: unavailable()
-  @impl true
   def shipped_nodes(_ctx, _rows), do: unavailable()
   @impl true
   def newer_shipped(_ctx, _row), do: unavailable()

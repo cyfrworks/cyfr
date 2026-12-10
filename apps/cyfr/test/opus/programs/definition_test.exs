@@ -319,7 +319,7 @@ defmodule Opus.Programs.DefinitionTest do
     drivers =
       for %{name: name, title: title, command: command} <- Definition.brains() do
         assert is_binary(title) and title != "", name
-        assert Compendium.AquaPath.valid_name?(name), name
+        assert Aqua.Files.Path.valid_name?(name), name
         assert {:ok, %{"command" => ^command}} = Definition.validate(%{"command" => command})
 
         row = %{transport: "program", config_json: Jason.encode!(%{"command" => command})}

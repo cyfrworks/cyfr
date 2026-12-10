@@ -34,8 +34,8 @@ defmodule Arca.TurnInputsStorageTest do
   # ---- fixtures ------------------------------------------------------------
 
   # A turn of Aqua's on a program brain, accepted on `message` in `thread`
-  # (a person's post unless another is given) and started with its root,
-  # as the loop starts one.
+  # (a person's post unless another is given) and started under its
+  # athanor's standing, as the loop starts one.
   defp running!(actor, thread, message \\ nil),
     do: started!(actor, accepted!(actor, thread, message))
 
@@ -49,32 +49,13 @@ defmodule Arca.TurnInputsStorageTest do
     turn
   end
 
-  # An accepted turn started with its root, as the loop starts one.
+  # An accepted turn started under its athanor's standing, as the loop
+  # starts one.
   defp started!(actor, turn) do
-    budget_id = "bgt_#{System.unique_integer([:positive])}"
-
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Arca.Test.Actor.instance(),
-        %{
-          id: "exec_root_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: actor.user_id,
-          athanor_id: actor.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: budget_id, cap: 4},
-        grant: Arca.Test.Actor.grant(actor.athanor_id),
-        verify: &Arca.Test.Actor.admits/1
-      )
-
     {:ok, started} =
       TurnStorage.start(actor, turn.id, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        budget_id: budget_id,
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
         recovery_limit: 3,
         fence: turn.fence
       })
@@ -115,27 +96,36 @@ defmodule Arca.TurnInputsStorageTest do
 
     for %{dispatch_state: "dispatched"} = start <- steps,
         start.idempotency_key == TurnStorage.admission_key(turn.id) do
-      {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", %{fence: turn.fence})
+      {:ok, _} =
+        TurnStorage.close_step(actor, start.id, "ok", Map.put(@stored, :fence, turn.fence))
     end
 
     :ok
   end
 
-  # The turn paused around a launch it handed to a person.
-  defp launch_paused!(actor, turn) do
-    {:ok, launch} =
+  # The turn paused on an uncertain step, as every paused turn is: once
+  # the program took its work (`took!/2`), an ask of its program's was
+  # dispatched and its outcome is unknown.
+  defp uncertain_paused!(actor, turn) do
+    took!(actor, turn)
+
+    {:ok, lost} =
       TurnStorage.put_step(actor, turn.id, %{
-        kind: "launch",
-        idempotency_key: "launch:1",
+        kind: "tool",
+        purpose: "brain",
+        tool: "files",
+        action: "read",
+        idempotency_key: TurnStorage.brain_ask_key(turn.id, "toolu_lost"),
+        dispatch_state: "dispatched",
         fence: turn.fence
       })
 
-    {:ok, paused} =
-      TurnStorage.pause(actor, turn.id, %{
-        fence: turn.fence,
-        reason: "launch",
-        launch_step_id: launch.id
-      })
+    {:ok, %{turn: paused}} =
+      TurnStorage.pause_uncertain(
+        actor,
+        turn.id,
+        Map.merge(@stored, %{fence: turn.fence, step_id: lost.id, generation: lost.generation})
+      )
 
     paused
   end
@@ -302,7 +292,7 @@ defmodule Arca.TurnInputsStorageTest do
   test "what a session was given is the first post it took in the newest turn that took one, " <>
          "and after it only the posts it took: nothing refused, uncertain or never sent counts",
        %{actor: actor, daily: daily, turn: turn, start: start} do
-    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", %{fence: turn.fence})
+    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", Map.put(@stored, :fence, turn.fence))
     assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: nil, taken: []}}
 
     opening = opening(actor, turn)
@@ -332,7 +322,10 @@ defmodule Arca.TurnInputsStorageTest do
     {:ok, _} = finish(actor, turn, "failed")
     next = running!(actor, daily, %{author: actor.user_id, sent_by: "person", content: "again"})
     next_start = start!(actor, next)
-    {:ok, _} = TurnStorage.close_step(actor, next_start.id, "ok", %{fence: next.fence})
+
+    {:ok, _} =
+      TurnStorage.close_step(actor, next_start.id, "ok", Map.put(@stored, :fence, next.fence))
+
     again = opening(actor, next)
     {:ok, %{step: carried}} = carry(actor, next, "post", again)
 
@@ -349,7 +342,7 @@ defmodule Arca.TurnInputsStorageTest do
   test "what was given is the newest turn's first delivery taken, though an older turn's " <>
          "later steer has the greater seq",
        %{actor: actor, daily: daily, turn: turn, start: start} do
-    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", %{fence: turn.fence})
+    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", Map.put(@stored, :fence, turn.fence))
     {:ok, %{step: first}} = carry(actor, turn, "post", opening(actor, turn))
     {:ok, _} = commit(actor, daily, turn, %{accepted: [first.id]})
 
@@ -363,7 +356,10 @@ defmodule Arca.TurnInputsStorageTest do
 
     next = started!(actor, queued)
     next_start = start!(actor, next)
-    {:ok, _} = TurnStorage.close_step(actor, next_start.id, "ok", %{fence: next.fence})
+
+    {:ok, _} =
+      TurnStorage.close_step(actor, next_start.id, "ok", Map.put(@stored, :fence, next.fence))
+
     opened = opening(actor, next)
     {:ok, %{step: taken}} = carry(actor, next, "post", opened)
     {:ok, _} = commit(actor, daily, next, %{accepted: [taken.id]})
@@ -375,7 +371,7 @@ defmodule Arca.TurnInputsStorageTest do
   test "a recovery prompt the program took is given as a post is, and a session forgotten " <>
          "since was given nothing",
        %{actor: actor, daily: daily, turn: turn, start: start} do
-    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", %{fence: turn.fence})
+    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", Map.put(@stored, :fence, turn.fence))
     opened = opening(actor, turn)
     # The post was written and its answer lost: a recovery prompt continues it.
     {:ok, %{step: _lost}} = carry(actor, turn, "post", opened)
@@ -452,7 +448,7 @@ defmodule Arca.TurnInputsStorageTest do
   end
 
   test "a turn whose own program.start is still proposed is written nothing; one paused " <>
-         "around a launch takes a post or an answer, never a notice",
+         "on an uncertain step takes a post or an answer, never a notice",
        %{actor: actor, daily: daily, turn: first} do
     {:ok, _} = finish(actor, first, "cancelled")
     carded = running!(actor, daily)
@@ -463,7 +459,7 @@ defmodule Arca.TurnInputsStorageTest do
     turn = running!(actor, daily)
     _start = start!(actor, turn)
     row = opening(actor, turn)
-    paused = launch_paused!(actor, turn)
+    paused = uncertain_paused!(actor, turn)
     assert paused.status == "paused"
 
     assert {:ok, %{step: step}} = carry(actor, paused, "post", row)
@@ -631,7 +627,7 @@ defmodule Arca.TurnInputsStorageTest do
     assert %TurnStep{purpose: "brain", dispatch_state: "proposed", tool: "files"} = step(first.id)
     assert %Message{kind: "tool_call"} = Arca.Repo.get!(Message, step(first.id).message_id)
 
-    paused = launch_paused!(actor, turn)
+    paused = uncertain_paused!(actor, turn)
 
     assert {:ok, %{asks: [%{step: held}]}} =
              commit(actor, daily, paused, %{asks: [ask.("toolu_2")]})
@@ -800,10 +796,16 @@ defmodule Arca.TurnInputsStorageTest do
 
     # The ask dispatched and run, then its result closed but not yet
     # answered: still paused, with what was left of the interval.
-    {:ok, asked} = TurnStorage.dispatch_step(actor, asked.id, %{fence: turn.fence})
+    {:ok, asked} =
+      TurnStorage.dispatch_step(actor, asked.id, Map.put(@stored, :fence, turn.fence))
 
     {:ok, %{result: result}} =
-      TurnStorage.close_step(actor, asked.id, "ok", %{fence: turn.fence, result: %{content: "x"}})
+      TurnStorage.close_step(
+        actor,
+        asked.id,
+        "ok",
+        Map.merge(@stored, %{fence: turn.fence, result: %{content: "x"}})
+      )
 
     {:ok, _} = commit(actor, daily, turn, %{})
     assert {:ok, %{due_ms: nil}} = TurnStorage.brain_silence(actor, daily.id)
@@ -888,10 +890,10 @@ defmodule Arca.TurnInputsStorageTest do
          "attendant to reconcile, never read as calls whose outcome is unknown",
        %{actor: actor, turn: turn, start: start} do
     # The start closed as its attendant took the work, as the loop closes it.
-    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", %{fence: turn.fence})
+    {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", Map.put(@stored, :fence, turn.fence))
     {:ok, %{step: step}} = carry(actor, turn, "post", opening(actor, turn))
 
-    assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
+    assert {:ok, %{status: "paused"}} =
              TurnStorage.pause_recovered(
                actor,
                turn.id,
@@ -1005,13 +1007,17 @@ defmodule Arca.TurnInputsStorageTest do
     }
 
     {:ok, %{asks: [%{step: asked}]}} = commit(actor, daily, turn, %{asks: [ask]})
-    {:ok, asked} = TurnStorage.dispatch_step(actor, asked.id, %{fence: turn.fence})
+
+    {:ok, asked} =
+      TurnStorage.dispatch_step(actor, asked.id, Map.put(@stored, :fence, turn.fence))
 
     {:ok, %{result: result}} =
-      TurnStorage.close_step(actor, asked.id, "ok", %{
-        fence: turn.fence,
-        result: %{content: "effect completed"}
-      })
+      TurnStorage.close_step(
+        actor,
+        asked.id,
+        "ok",
+        Map.merge(@stored, %{fence: turn.fence, result: %{content: "effect completed"}})
+      )
 
     {:ok, %{step: answer}} = carry(actor, turn, "answer", result)
     attrs = %{fence: turn.fence, generation: 0, held: []}

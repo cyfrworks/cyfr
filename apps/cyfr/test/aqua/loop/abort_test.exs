@@ -61,7 +61,7 @@ defmodule Aqua.Loop.AbortTest do
     call = proposed!(ctx, turn, model, "c1", "notes.keep")
 
     {:ok, call} =
-      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, %{fence: turn.fence})
+      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, stood(ctx, turn))
 
     handler = spawn(fn -> Process.sleep(:infinity) end)
     ref = Process.monitor(handler)
@@ -100,7 +100,7 @@ defmodule Aqua.Loop.AbortTest do
     call = proposed!(ctx, turn, model, "c1", "notes.keep")
 
     {:ok, call} =
-      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, %{fence: turn.fence})
+      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), call.id, stood(ctx, turn))
 
     handle = {turn.id, call.id, call.generation}
     test = self()
@@ -158,7 +158,7 @@ defmodule Aqua.Loop.AbortTest do
     note = proposed!(ctx, turn, flush, "n1", "notes")
 
     {:ok, _} =
-      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), note.id, %{fence: turn.fence})
+      TurnStorage.dispatch_step(Sanctum.Context.actor(ctx), note.id, stood(ctx, turn))
 
     {:ok, model} =
       TurnStorage.put_step(Sanctum.Context.actor(ctx), turn.id, %{
@@ -207,8 +207,6 @@ defmodule Aqua.Loop.AbortTest do
            )
   end
 
-  # A runner records steps on a running turn only: these turns run
-  # rootless, which is all an abort needs.
   # A `notes.keep` call a model's response proposed, recorded with the
   # model step's close (`Arca.TurnStorage.commit_events/3`).
   defp proposed!(ctx, turn, model, id, name) do
@@ -244,12 +242,23 @@ defmodule Aqua.Loop.AbortTest do
     step
   end
 
+  # A runner records steps on a running turn only: these turns are
+  # started under their athanor's standing, with no loop, which is all an
+  # abort needs.
+  # A step's writes under the turn's standing, as the loop makes them.
+  defp stood(ctx, turn),
+    do: Map.new([fence: turn.fence] ++ Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id))
+
   defp started!(ctx, turn) do
     {:ok, started} =
-      TurnStorage.start(Sanctum.Context.actor(ctx), turn.id, %{
-        fence: turn.fence,
-        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
-      })
+      TurnStorage.start(
+        Sanctum.Context.actor(ctx),
+        turn.id,
+        Map.new(
+          [fence: turn.fence, recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()] ++
+            Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
+        )
+      )
 
     started
   end

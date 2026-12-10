@@ -514,10 +514,12 @@ defmodule Emissary.External.Proxy do
   @doc """
   Run the call a `resolve/4` target names, from `plane`.
 
-  An in-chain call is an execution of its own, admitted under the
-  caller's lineage before the call and closed after it (the row's
+  A reagent's in-chain call is an execution of its own, admitted under
+  the caller's lineage before the call and closed after it (the row's
   admission refuses a caller whose grant no longer stands, and says so
-  in the admission's own class); an external-plane call writes no row.
+  in the admission's own class). A turn's call writes no row: the turn's
+  step is its record, and the gate admitted it while the turn stood at
+  its fence. An external-plane call writes no row.
   An upstream server's own error sentence is classified as it arrives.
   `opts` carries what an in-chain call is admitted under:
   `:execution_id`, `:step`, `:hold` and `:retention_class`.
@@ -534,9 +536,12 @@ defmodule Emissary.External.Proxy do
         :in_chain,
         opts
       ) do
-    attempted(ctx, server, server_name, remote_tool, args, opts, fn ->
-      dispatch_external(server, server_name, remote_tool, ctx, args)
-    end)
+    if turn_call?(args),
+      do: dispatch_external(server, server_name, remote_tool, ctx, args),
+      else:
+        attempted(ctx, server, server_name, remote_tool, args, opts, fn ->
+          dispatch_external(server, server_name, remote_tool, ctx, args)
+        end)
   end
 
   def dispatch(
@@ -548,6 +553,13 @@ defmodule Emissary.External.Proxy do
       ) do
     dispatch_external(server, server_name, remote_tool, ctx, args)
   end
+
+  # A turn's call carries the gate's turn lineage, and a reagent's its
+  # run's; the gate stamps the one and drops a guest's copy of both.
+  defp turn_call?(%{"turn_id" => turn_id} = args) when is_binary(turn_id),
+    do: not Map.has_key?(args, "parent_execution_id")
+
+  defp turn_call?(_args), do: false
 
   defp server_row(_ctx, server_name, %{name: server_name} = server), do: {:ok, server}
 
@@ -561,7 +573,7 @@ defmodule Emissary.External.Proxy do
     Arca.McpServerStorage.config(server)["console"] == true
   end
 
-  # An outbound call from a chain is an execution of its own: a row of
+  # An outbound call from a reagent's chain is an execution of its own: a row of
   # kind `tool_call` with an attempt, admitted under the caller's lineage
   # before the call — under the id the caller allocated for its step when
   # it did, the step and the hold the gate charged as admission's

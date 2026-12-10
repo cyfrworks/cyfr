@@ -119,11 +119,17 @@ defmodule Opus.BrainTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
       })
 
-    # Running, as a start leaves it (`TurnStorage.start/3`).
-    set_turn(turn, status: "running")
+    running!(ctx, turn)
     {:ok, turn} = TurnStorage.get(actor, turn.id)
     {:ok, thread} = Arca.ThreadStorage.get(actor, thread.id)
     {turn, thread}
+  end
+
+  # Running under its athanor's standing, as a start leaves it
+  # (`TurnStorage.start/3`): the generation it was admitted at.
+  defp running!(ctx, turn) do
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+    set_turn(turn, status: "running", athanor_generation: grant.generation)
   end
 
   # The step that admitted the program's start, as the loop records and
@@ -169,7 +175,15 @@ defmodule Opus.BrainTest do
         }
       )
 
-    {:ok, step} = TurnStorage.dispatch_step(actor, step.id, %{fence: turn.fence})
+    # A step's dispatch carries the turn's effect: it stands on the turn's
+    # stamp.
+    {:ok, step} =
+      TurnStorage.dispatch_step(actor, step.id, %{
+        fence: turn.fence,
+        grant: :stored,
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+      })
+
     step
   end
 
@@ -188,7 +202,7 @@ defmodule Opus.BrainTest do
 
   # `turn` running with its `program.start` of `row` admitted: its binding.
   defp admitted!(ctx, binding, turn, row) do
-    set_turn(turn, status: "running")
+    running!(ctx, turn)
     {:ok, turn} = TurnStorage.get(Sanctum.Context.actor(ctx), turn.id)
     step = start_step!(ctx, turn, row)
 
@@ -697,8 +711,13 @@ defmodule Opus.BrainTest do
       ctx: ctx,
       turn: turn
     } do
+      # A stop retires the turn: it passes on the turn's stamp alone.
       {:ok, _turn} =
-        TurnStorage.supersede(Sanctum.Context.actor(ctx), turn.id, %{fence: turn.fence})
+        TurnStorage.supersede(Sanctum.Context.actor(ctx), turn.id, %{
+          fence: turn.fence,
+          grant: :stored,
+          verify: &Sanctum.ExecutionStanding.stamp_only/1
+        })
 
       {:ok, stopped} = TurnStorage.get(Sanctum.Context.actor(ctx), turn.id)
 
@@ -806,7 +825,9 @@ defmodule Opus.BrainTest do
 
         {:ok, _closed} =
           TurnStorage.close_step(Sanctum.Context.actor(ctx), step.id, outcome, %{
-            fence: turn.fence
+            fence: turn.fence,
+            grant: :stored,
+            verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
           })
 
         %{binding | step: step.id}
@@ -881,19 +902,20 @@ defmodule Opus.BrainTest do
   end
 
   describe "a paused turn's narrow proof" do
-    # The launch pause, a turn's one wait on the person: the program's
-    # start or work is refused while it holds, the same one written once
-    # the turn runs again, so the pause alone refused it.
-    test "on a launch pause, delivers a post or an answer of its own work, and neither starts nor works",
+    # The pause, a turn's one wait on its person (a call whose outcome is
+    # unknown): the program's start or work is refused while it holds, the
+    # same one written once the turn runs again, so the pause alone
+    # refused it.
+    test "on a pause, delivers a post or an answer of its own work, and neither starts nor works",
          %{fake: fake, row: row, binding: binding, turn: turn} do
       brain = opened!(fake, row, binding)
-      set_turn(turn, status: "paused", paused_reason: "launch")
+      set_turn(turn, status: "paused")
 
       start = %{"t" => "start", "gen" => 0, "config" => %{}}
       assert Brain.write(brain, binding, start) == {:error, {:not_admitted, :paused}}
       refute_sent()
 
-      set_turn(turn, status: "running", paused_reason: nil)
+      set_turn(turn, status: "running")
       assert :ok = Brain.write(brain, binding, start)
       assert sent() == start
       harness_started!(fake, row, brain)
@@ -909,7 +931,7 @@ defmodule Opus.BrainTest do
 
       {_boot, [{seq, _}]} = batch(brain)
       :ok = Brain.read_on(brain, "boot-one", seq)
-      set_turn(turn, status: "paused", paused_reason: "launch")
+      set_turn(turn, status: "paused")
 
       work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id, "tools" => []}
       assert Brain.write(brain, binding, work) == {:error, {:not_admitted, :paused}}
@@ -931,23 +953,23 @@ defmodule Opus.BrainTest do
       assert sent() == answer
       accepted!(fake, row, brain, "stp_answer")
 
-      set_turn(turn, status: "running", paused_reason: nil)
+      set_turn(turn, status: "running")
       assert :ok = Brain.write(brain, binding, work)
       assert sent() == work
     end
 
-    test "opens nothing: a turn paused on a launch starts no driver", %{
+    test "opens nothing: a paused turn starts no driver", %{
       binding: binding,
       turn: turn
     } do
-      set_turn(turn, status: "paused", paused_reason: "launch")
+      set_turn(turn, status: "paused")
       assert Brain.open(binding) == {:error, {:not_admitted, :paused}}
       refute_received {:session, "open", _wire, _fields}
     end
 
     test "a take-over ends it", %{fake: fake, row: row, binding: binding, turn: turn} do
       brain = started!(fake, row, binding)
-      set_turn(turn, status: "paused", paused_reason: "launch", fence: turn.fence + 1)
+      set_turn(turn, status: "paused", fence: turn.fence + 1)
       assert Brain.write(brain, binding, post(binding)) == {:error, {:not_admitted, :superseded}}
       refute_sent()
     end
@@ -3164,7 +3186,7 @@ defmodule Opus.BrainTest do
           turn: %{agent: agent, requested_by: ctx.user_id, origin: :interactive}
         })
 
-      set_turn(turn, status: "running")
+      running!(ctx, turn)
       {:ok, turn} = TurnStorage.get(actor, turn.id)
       step = start_step!(ctx, turn, row)
 
@@ -3252,11 +3274,13 @@ defmodule Opus.BrainTest do
         three_held!(fake, ctx, binding, thread)
 
       for turn <- [room_turn, read_turn], do: set_turn(turn, status: "completed")
-      # A running child turn ends only under the stamp its root's attempt
-      # stores, and the store holds none for this one.
-      set_turn(crew_turn, status: "running", attempt: "att_planner")
+      # A running child turn carries its standing's stamp, as every start
+      # leaves it, and ends only under it, which a deletion that carries
+      # none is refused for.
+      running!(ctx, crew_turn)
 
-      assert {:error, :missing_grant} = Aqua.Tape.delete_thread(ctx, thread.id)
+      assert {:error, :missing_grant} =
+               Arca.ThreadStorage.delete(Sanctum.Context.actor(ctx), thread.id)
 
       for {pid, ref} <- [room, crew, read] do
         refute_received {Brain, ^ref, {:ended, _reason}}

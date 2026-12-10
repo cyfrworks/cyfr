@@ -3,13 +3,11 @@
 
 defmodule Arca.ExecutionAttemptsTest do
   @moduledoc """
-  An execution is owned by one attempt at a time: renewal, pause, resume
-  and closing match the attempt and the pointer; the sweeper retires a
-  lapsed attempt on the lease it observed; a takeover retires the
-  predecessor, opens the successor and moves the pointer in one
-  transaction. A child is
-  admitted under its parent's attempt only while that attempt owns its
-  running parent, running with no cancel asked of it.
+  An execution is owned by one attempt at a time: renewal and closing
+  match the attempt and the pointer; the sweeper retires a lapsed attempt
+  on the lease it observed. A child is admitted under its parent's
+  attempt only while that attempt owns its running parent, running with
+  no cancel asked of it.
   """
 
   use ExUnit.Case, async: false
@@ -116,59 +114,6 @@ defmodule Arca.ExecutionAttemptsTest do
              )
   end
 
-  test "pause and resume each move the owner once, and close works from paused", %{
-    actor: actor
-  } do
-    {_execution, attempt} = admit!(actor)
-
-    assert {:ok, 1} =
-             Arca.Repo.transaction(fn ->
-               ExecutionAttempts.pause!(actor, attempt.attempt)
-             end)
-
-    paused = ExecutionAttempts.get(actor, attempt.attempt)
-    assert paused.state == "paused"
-
-    # Not the running owner any more: a second pause moves nothing.
-    assert {:ok, 0} =
-             Arca.Repo.transaction(fn ->
-               ExecutionAttempts.pause!(actor, attempt.attempt)
-             end)
-
-    until = DateTime.add(DateTime.utc_now(), 300, :second)
-
-    assert {:ok, 1} =
-             Arca.Repo.transaction(fn ->
-               ExecutionAttempts.resume!(
-                 actor,
-                 attempt.attempt,
-                 until,
-                 Arca.Test.Actor.grant(actor.athanor_id)
-               )
-             end)
-
-    resumed = ExecutionAttempts.get(actor, attempt.attempt)
-    assert resumed.state == "running"
-    assert DateTime.compare(resumed.lease_until, until) == :eq
-
-    {:ok, _} =
-      Arca.Repo.transaction(fn ->
-        ExecutionAttempts.pause!(actor, attempt.attempt)
-      end)
-
-    assert :ok =
-             ExecutionAttempts.close(
-               actor,
-               attempt.attempt,
-               "cancelled",
-               "cancelled",
-               Arca.Test.Actor.stored()
-             )
-
-    assert %{state: "cancelled", outcome: "cancelled", ended_at: %DateTime{}} =
-             ExecutionAttempts.get(actor, attempt.attempt)
-  end
-
   test "a lapse records what ended its runner for memory on the attempt it lapses, and nothing else does",
        %{actor: actor} do
     for {cause, stored} <- [cap: "cap", machine: "machine", either: "either", none: nil] do
@@ -202,9 +147,9 @@ defmodule Arca.ExecutionAttemptsTest do
     assert %{state: "failed", ended_by: nil} = ExecutionAttempts.current(actor, execution.id)
   end
 
-  test "the sweeper retires an attempt on the lease it observed, and a takeover opens the successor",
+  test "the sweeper retires an attempt on the lease it observed, and the lapsed attempt renews nothing",
        %{actor: actor} do
-    {execution, attempt} = admit!(actor)
+    {_execution, attempt} = admit!(actor)
     lapsed = DateTime.add(DateTime.utc_now(), -10, :second)
 
     {1, _} =
@@ -251,19 +196,6 @@ defmodule Arca.ExecutionAttemptsTest do
                Arca.Test.Actor.stored()
              )
 
-    assert {:ok, %{previous: %{attempt: prev}, attempt: successor}} =
-             ExecutionAttempts.takeover(actor, execution.id,
-               boot_id: "boot-2",
-               lease_until: later,
-               grant: :stored,
-               verify: &Arca.Test.Actor.admits/1
-             )
-
-    assert prev == attempt.attempt
-    assert successor.fence == 2
-    assert successor.state == "running"
-    assert reload(execution.id).current_attempt == successor.attempt
-
     assert :lost =
              ExecutionAttempts.renew(
                Arca.Test.Actor.instance(),
@@ -271,47 +203,6 @@ defmodule Arca.ExecutionAttemptsTest do
                later,
                Arca.Test.Actor.stored()
              )
-
-    assert {:ok, _} =
-             ExecutionAttempts.renew(
-               Arca.Test.Actor.instance(),
-               successor.attempt,
-               later,
-               Arca.Test.Actor.stored()
-             )
-
-    # A second takeover retires the successor and takes fence 3.
-    assert {:ok, %{attempt: third}} =
-             ExecutionAttempts.takeover(actor, execution.id,
-               boot_id: "boot-3",
-               lease_until: later,
-               grant: :stored,
-               verify: &Arca.Test.Actor.admits/1
-             )
-
-    assert third.fence == 3
-
-    assert %{state: "lapsed"} =
-             ExecutionAttempts.get(actor, successor.attempt)
-  end
-
-  test "the sweep never sees a paused attempt", %{actor: actor} do
-    {_execution, attempt} = admit!(actor)
-
-    {:ok, _} =
-      Arca.Repo.transaction(fn ->
-        ExecutionAttempts.pause!(actor, attempt.attempt)
-      end)
-
-    lapsed = DateTime.add(DateTime.utc_now(), -10, :second)
-
-    {1, _} =
-      Arca.Repo.update_all(
-        from(a in Arca.Schemas.ExecutionAttempt, where: a.attempt == ^attempt.attempt),
-        set: [lease_until: lapsed]
-      )
-
-    assert [] = ExecutionAttempts.list_stale(Arca.Test.Actor.instance(), DateTime.utc_now())
   end
 
   test "the hold and step barriers refuse an admission whose hold or step moved", %{actor: actor} do
@@ -422,7 +313,7 @@ defmodule Arca.ExecutionAttemptsTest do
                ExecutionAttempts.get(actor, attempt.attempt)
     end
 
-    test "is refused once the parent closed, lapsed, was cancelled or taken over", %{actor: actor} do
+    test "is refused once the parent closed, lapsed or was cancelled", %{actor: actor} do
       ended = [
         fn parent, attempt ->
           :ok =
@@ -460,15 +351,6 @@ defmodule Arca.ExecutionAttemptsTest do
               "cancelled",
               "cancelled",
               Arca.Test.Actor.stored()
-            )
-        end,
-        fn parent, _attempt ->
-          {:ok, _} =
-            ExecutionAttempts.takeover(actor, parent.id,
-              boot_id: Arca.Test.SuiteBoot.activation(),
-              lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
-              grant: :stored,
-              verify: &Arca.Test.Actor.admits/1
             )
         end
       ]

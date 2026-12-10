@@ -623,7 +623,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "keeper_protocol.json" => [
       {"apps/codex/cmd/snapshot_homes_test.go", ~w(athanor_ids)},
-      {"apps/cyfr/test/compendium/packs_test.exs", ~w(pack_bounds pack_archive pack_paths)},
+      {"apps/cyfr/test/aqua/files/packs_test.exs", ~w(pack_bounds pack_archive pack_paths)},
       {"apps/cyfr/test/opus/programs/definition_test.exs",
        ~w(reserved_env_prefixes request_bounds)},
       {"apps/cyfr/test/opus/programs/session_test.exs", ~w(pack_waits)},

@@ -449,8 +449,9 @@ defmodule Cyfr.ModelContractTest do
     assert [%{input: 10, output: 5}, %{input: 30, output: 13}, %{input: 60, output: 15}] =
              for({:usage, totals} <- played.seen.thread, do: totals)
 
-    assert {:ok, []} =
-             Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), played.turn.budget_id)
+    # A catalog call carries no charge: no reservation of the turn's runs
+    # holds one.
+    assert [] = turn_charges(ctx, played)
 
     # Each call passed the gate, which records it with a row of what it
     # was asked, completed when the call returns; `system.status` is
@@ -651,16 +652,12 @@ defmodule Cyfr.ModelContractTest do
 
       assert %{status: "completed"} = played.turn, reason
 
-      assert [%{dispatch_state: "closed", outcome: "ok", id: step_id, child_execution_id: id}] =
+      assert [%{dispatch_state: "closed", outcome: "ok", child_execution_id: id} = step] =
                played.steps
 
       assert [%{kind: "text", content: ^said}] = agent_rows(played)
       assert List.last(emitted(Map.fetch!(played.seen.streams, id))) == stop(reason)
-
-      assert [%{"stop_reason" => ^reason, "calls" => 0, "usage" => usage}] =
-               turn_events(ctx, played, "model.completed", step_id)
-
-      assert counted(usage) == counts(2, 3)
+      assert counted(step.usage) == counts(2, 3)
       assert {:turn_finished, nil} in played.seen.thread
     end
   end
@@ -732,13 +729,10 @@ defmodule Cyfr.ModelContractTest do
       ])
 
     assert %{status: "completed"} = played.turn
-    assert [%{kind: "model", outcome: "ok", id: step_id} = step] = played.steps
+    assert [%{kind: "model", outcome: "ok"} = step] = played.steps
     assert [%{kind: "text", content: "The answer given."}] = agent_rows(played)
     assert counted(step.usage) == counts(1, 2)
     assert [%{input: 1, output: 2}] = for({:usage, totals} <- played.seen.thread, do: totals)
-
-    assert [%{"stop_reason" => "end_turn", "calls" => 0}] =
-             turn_events(ctx, played, "model.completed", step_id)
 
     # A viewer who kept the draft is left with the row alone.
     {streamed, [{:message, _row} | _]} =
@@ -806,8 +800,11 @@ defmodule Cyfr.ModelContractTest do
 
     assert {:turn_finished, nil} in played.seen.thread
 
-    assert %{status: "failed"} =
-             Arca.Repo.get!(Arca.Schemas.Execution, played.turn.root_execution_id)
+    # The turn's runs ended with it: the call that trapped failed, and its
+    # brain's describe, when one ran, completed.
+    runs = turn_runs(ctx, played)
+    assert %{status: "failed"} = Enum.find(runs, &(&1.id == id))
+    assert Enum.all?(runs, &(&1.status in ["completed", "failed"]))
 
     assert [] = key_leaks(ctx, played)
 
@@ -1192,11 +1189,31 @@ defmodule Cyfr.ModelContractTest do
     for %{author: ^agent, kind: kind} = row <- played.rows, kind in ["text", "tool_call"], do: row
   end
 
-  defp turn_events(ctx, played, type, step_id) do
-    {:ok, rows} =
-      Arca.ExecutionEvents.since(Sanctum.Context.actor(ctx), played.turn.root_execution_id, 0)
+  # The turn's runs: each a root that names the turn (`executions.turn_id`).
+  defp turn_runs(ctx, played) do
+    import Ecto.Query, only: [from: 2]
 
-    for %{type: ^type, step_id: ^step_id} = row <- rows, do: Arca.ExecutionEvents.data(row)
+    Arca.Repo.all(
+      from(e in Arca.Schemas.Execution,
+        where: e.athanor_id == ^ctx.athanor_id and e.turn_id == ^played.turn.id,
+        order_by: [asc: e.started_at, asc: e.id]
+      )
+    )
+  end
+
+  # Every charge on a reservation of the turn's runs.
+  defp turn_charges(ctx, played) do
+    import Ecto.Query, only: [from: 2]
+
+    runs = for run <- turn_runs(ctx, played), do: run.id
+
+    Arca.Repo.all(
+      from(c in Arca.Schemas.BudgetCharge,
+        join: r in Arca.Schemas.BudgetReservation,
+        on: r.id == c.reservation_id and r.athanor_id == c.athanor_id,
+        where: c.athanor_id == ^ctx.athanor_id and r.root_execution_id in ^runs
+      )
+    )
   end
 
   defp streamed_text(emitted),

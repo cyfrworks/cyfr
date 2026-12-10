@@ -8,8 +8,8 @@ defmodule Aqua.SeatTest do
   options and its own prompt and tools, its prompt in two parts (its file's,
   then CYFR's) with the job apart from both; a turn pins Aqua's file, so a
   member chosen while a turn is open does not retarget it, recovery
-  included, and the next turn runs on the new one once its consent is
-  given, which choosing does not give; a member that does not stand
+  included, and the next turn runs on the new one, asking nothing; a
+  member that does not stand
   refuses Aqua's turn with the sentence Aqua's card says; a file that
   names a brain of its own is refused; and the member Aqua runs on is
   still a worker under its own name, briefed as one, which asks nobody.
@@ -26,21 +26,20 @@ defmodule Aqua.SeatTest do
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.ScriptedWorker
 
-  @soul "agent:local.aqua"
   @model "r:local.openai"
   @openrouter "r:local.openrouter"
   @chat Aqua.ModelChat.functions().chat
   @context "\n\n---\n\n## Runtime Context\n\n"
-  # A rebuilt turn whose pins moved since its root was claimed.
+  # A rebuilt turn whose pins moved since it started.
   @moved_on "The turn moved on — read the thread again and retry"
-  # A turn whose pinned grant, Aqua's or its brain's, was given again or
-  # taken back while it worked, said as its member's.
-  @regranted " stopped because a grant it was working under, Aqua's or its model's key, " <>
+  # A turn whose brain's pinned grant was given again or taken back while
+  # it worked, said as its member's.
+  @regranted " stopped because the grant of its model's key it was working under " <>
                "changed while it worked. Send a message to go on."
   @aqua_regranted "Aqua" <> @regranted
   # A member's job Aqua handed it is asked for again.
-  @member_regranted "claude stopped because a grant it was working under, Aqua's or its " <>
-                      "model's key, changed while it worked. Ask claude for it again."
+  @member_regranted "claude stopped because the grant of its model's key it was working " <>
+                      "under changed while it worked. Ask claude for it again."
 
   setup do
     # Deliberate crashes in other tests must not spend this test's restart budget.
@@ -77,6 +76,9 @@ defmodule Aqua.SeatTest do
 
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+
+    # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
+    :ok = Aqua.Files.Seed.ensure(ctx)
 
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
@@ -120,8 +122,8 @@ defmodule Aqua.SeatTest do
 
   defp run(ctx, turn), do: Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
 
-  # The model calls of `name`'s turns: every call names the crew's one
-  # grant, Aqua's, so the worker is the turn the call's root holds.
+  # The model calls of `name`'s turns: each call is a run naming its turn,
+  # whose row names the worker.
   defp chats(ctx, name) do
     Enum.filter(
       ScriptedWorker.calls(),
@@ -136,15 +138,15 @@ defmodule Aqua.SeatTest do
 
   defp worker_of(ctx, %{execution_id: id}) do
     case Arca.Execution.get_tenant(actor(ctx), id) do
-      %{root_execution_id: root} ->
+      %{turn_id: turn_id} when is_binary(turn_id) ->
         Arca.Repo.one(
           from(t in Arca.Schemas.Turn,
-            where: t.athanor_id == ^ctx.athanor_id and t.root_execution_id == ^(root || id),
+            where: t.athanor_id == ^ctx.athanor_id and t.id == ^turn_id,
             select: t.agent
           )
         )
 
-      _another_athanors ->
+      _another_athanors_or_no_turn ->
         nil
     end
   end
@@ -153,38 +155,12 @@ defmodule Aqua.SeatTest do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, Map.merge(args, %{"action" => "update", "name" => "aqua"}))
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     :ok
-  end
-
-  # Aqua's consent given again as a person gives it, its brain's key the
-  # one the brain's own profile binds.
-  defp consent!(ctx, ref, selections) do
-    decisions = %{ref: ref, selections: selections}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    :ok
-  end
-
-  # The head of the crew's one grant, Aqua's.
-  defp grant_head(ctx) do
-    {:ok, [profile]} = Arca.ConsentStorage.profiles(actor(ctx), @soul)
-    {:ok, head, _refs} = Arca.ConsentStorage.get_head(actor(ctx), profile.id)
-    {:ok, head}
   end
 
   defp seat_prompt do
-    {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent(Instances.a(), "aqua")
+    {:ok, %{prompt: prompt}} = Aqua.Files.Template.shipped_agent(Instances.a(), "aqua")
     String.trim_trailing(prompt)
   end
 
@@ -324,7 +300,7 @@ defmodule Aqua.SeatTest do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, Map.merge(edit, %{"action" => "update", "name" => name}))
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
     :ok
   end
 
@@ -462,18 +438,15 @@ defmodule Aqua.SeatTest do
         do: assert(Threads.pending_requests(actor(ctx), thread_id: thread.id) == [])
   end
 
-  # A brain picked for the member Aqua runs on asks nothing: Aqua's grant
-  # names no brain, so Aqua's turn and a job of the member's own run on the
-  # new brain at once, each model call under that brain's own grant and
-  # key.
+  # A brain picked for the member Aqua runs on asks nothing: Aqua's turn
+  # and a job of the member's own run on the new brain at once, each model
+  # call a run of its own under that brain's own grant and key.
   test "the member Aqua runs on, its brain moved, runs Aqua's turn and a job of its own on the " <>
          "new brain at once, with that brain's key",
        %{ctx: ctx, room: room, holder: holder} do
     start_supervised!(
       {ScriptedWorker, ref: [@model, @openrouter], script: [reply("Aqua."), reply("The member.")]}
     )
-
-    {:ok, %{revision: revision}} = grant_head(ctx)
 
     key =
       Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
@@ -489,62 +462,17 @@ defmodule Aqua.SeatTest do
     for name <- ["aqua", holder] do
       assert [%{authority: authority} = chat] = chats(ctx, name)
       assert %{"model" => "gemini-pro-latest"} = request_of(chat)
-      assert authority.chain == [@openrouter, @openrouter]
+      assert authority.chain == [@openrouter]
       assert authority.resources.vault.entry_id == key.id
     end
-
-    # Nothing was granted along the way: the grant is the one the fill made.
-    assert {:ok, %{revision: ^revision}} = grant_head(ctx)
   end
 
-  # A turn pins Aqua's file, which names its member: rebuilt as recovery
-  # rebuilds it, it runs on the member it started on. Choosing another asks
-  # nothing and changes no grant: the next turn runs on the new member's
-  # brain under the same grant.
-  # The crew's grant is Aqua's whatever brain its member runs on: Aqua on a
-  # member whose brain is a program that stands reads the grant's stale
-  # state, as Aqua on a reagent brain does, and its refused turn says so and
-  # asks for the grant.
-  test "Aqua on a program brain reads the crew's stale grant, and its refused turn asks for it",
-       %{ctx: ctx, room: room} do
-    {:ok, _row} =
-      Arca.McpServerStorage.insert(actor(ctx), %{
-        cap: 0,
-        name: "claude",
-        transport: "program",
-        mark: "driven",
-        url: nil,
-        home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
-      })
-
-    :ok = aqua!(ctx, %{"member" => "claude-code"})
-    agents = [%{"name" => "aqua", "program" => "claude"}]
-    assert %{"aqua" => {:ready, "claude"}} = Aqua.Models.model_status(ctx, agents)
-
-    # A tool Aqua gains moves the grant's shape: stale until granted again.
-    :ok = aqua!(ctx, %{"tools_add" => [ungranted_action(ctx)]})
-    assert %{"aqua" => {:consent_stale, "claude"}} = Aqua.Models.model_status(ctx, agents)
-
-    turn = accept!(ctx, room, "hello?")
-    assert {:failed, {:agent_changed, "Aqua", :message}} = run(ctx, turn)
-    assert {:ok, %{status: "failed", root_execution_id: nil}} = Tape.turn(ctx, turn.id)
-    room_id = room.id
-
-    assert_receive %ThreadEvent{
-                     thread_id: ^room_id,
-                     kind: :consent_required,
-                     data: %{ref: @soul}
-                   },
-                   5_000
-  end
-
-  # A grant there is none of (here, the person revoked it) is Aqua's own
-  # state whatever brain its member runs on, the brain's own grant
-  # standing: never the brain's to connect and never ready. A member on
-  # that brain reads its brain alone.
-  test "Aqua without its grant reads that state on a program brain and on a reagent brain",
-       %{ctx: ctx, holder: holder} do
+  # Aqua's state is its brain's alone, whatever its list holds: a tool
+  # added to the list asks for no grant, on a program brain as on a
+  # reagent brain.
+  test "Aqua reads its brain's state alone, on a program brain and on a reagent brain, a " <>
+         "tool added to its list asking nothing",
+       %{ctx: ctx} do
     {:ok, _row} =
       Arca.McpServerStorage.insert(actor(ctx), %{
         cap: 0,
@@ -558,32 +486,31 @@ defmodule Aqua.SeatTest do
 
     on_program = [%{"name" => "aqua", "program" => "claude"}]
     on_reagent = [%{"name" => "aqua", "brain_ref" => @model}]
-    member = [%{"name" => holder, "brain_ref" => @model}]
     assert %{"aqua" => {:ready, "claude"}} = Aqua.Models.model_status(ctx, on_program)
     assert %{"aqua" => {:ready, _}} = Aqua.Models.model_status(ctx, on_reagent)
 
-    {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, @soul)
-
-    assert %{"aqua" => {:consent_absent, "claude"}} = Aqua.Models.model_status(ctx, on_program)
-    assert %{"aqua" => {:consent_absent, resolved}} = Aqua.Models.model_status(ctx, on_reagent)
+    :ok = aqua!(ctx, %{"tools_add" => [unlisted_action(ctx)]})
+    assert %{"aqua" => {:ready, "claude"}} = Aqua.Models.model_status(ctx, on_program)
+    assert %{"aqua" => {:ready, resolved}} = Aqua.Models.model_status(ctx, on_reagent)
     assert String.starts_with?(resolved, @model <> ":")
-    assert %{^holder => {:ready, _}} = Aqua.Models.model_status(ctx, member)
   end
 
-  # A catalog action Aqua's list does not reach, of a tool no bundled
-  # reagent serves, so granting it adds no dependency.
-  defp ungranted_action(ctx) do
-    {:ok, soul} = Compendium.AquaAgent.get(ctx, "aqua")
-    held = Sanctum.Consent.ShapeDerivation.expand_tools(soul.tools)
+  # A catalog action Aqua's list does not hold, of a tool no bundled
+  # reagent serves.
+  defp unlisted_action(ctx) do
+    {:ok, soul} = Aqua.Files.Agent.get(ctx, "aqua")
 
     Enum.find(Sanctum.Catalog.tool_actions(), fn key ->
       [tool, _action] = String.split(key, ".", parts: 2)
 
-      key not in held and key not in Prima.Manifest.Caps.agent_only_tools() and
+      key not in soul.tools and key not in Prima.Manifest.Caps.agent_only_tools() and
         Sanctum.VirtualTools.reagent_for(tool) == nil
     end)
   end
 
+  # A turn pins Aqua's file, which names its member: rebuilt as recovery
+  # rebuilds it, it runs on the member it started on. Choosing another asks
+  # nothing: the next turn runs on the new member's brain.
   test "a member chosen during a turn does not retarget it; the next turn runs on the new one, asking nothing",
        %{ctx: ctx, room: room, holder: holder} do
     start_supervised!(
@@ -593,17 +520,15 @@ defmodule Aqua.SeatTest do
     first = accept!(ctx, room, "first")
     assert :completed = run(ctx, first)
     {:ok, pinned} = Tape.turn(ctx, first.id)
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-
     :ok = aqua!(ctx, %{"member" => "explorer"})
 
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
     assert %{state: :held, name: ^holder} = spec.agent["holder"]
     assert String.starts_with?(spec.brain_ref, @model <> ":")
     assert spec.model == "claude-sonnet-5-5"
 
     # The next turn is the new member's: its brain and model.
-    {:ok, next} = Compendium.agent_snapshot(ctx, "aqua")
+    {:ok, next} = Aqua.Files.Index.snapshot(ctx, "aqua")
 
     assert %{
              member: "explorer",
@@ -612,10 +537,8 @@ defmodule Aqua.SeatTest do
              holder: %{name: "explorer", state: :held}
            } = next.agent
 
-    # Choosing changed no grant: the next turn, its brain connected, runs
-    # on the new member's brain and model under the same grant.
-    assert {:ok, again} = Opus.authority_for(ctx, :default, @soul)
-    assert again.consent_id == authority.consent_id
+    # The next turn, its brain connected, runs on the new member's brain
+    # and model, nothing asked.
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     third = accept!(ctx, room, "third")
     assert :completed = run(ctx, third)
@@ -628,8 +551,8 @@ defmodule Aqua.SeatTest do
   end
 
   # A turn pins Aqua's file, which names its member; the member's file is
-  # read as it stands, under the capability digest the turn pinned and the
-  # consent its root was claimed under (`Compendium.AquaAgent.resolve/3`).
+  # read as it stands, under the capability digest the turn pinned
+  # (`Aqua.Files.Agent.resolve/3`).
   # A loop holds what it built for its whole run; a rebuilt one, as a
   # takeover after its runner dies rebuilds it (`Aqua.Loop.run_nested/1`),
   # runs on the member the pin names or is refused, never on another
@@ -677,10 +600,9 @@ defmodule Aqua.SeatTest do
       assert answers(ctx, room, same) == ["Taken over."]
       :ok = aqua!(ctx, %{"member" => holder})
 
-      # A member on another brain, chosen mid-call: the crew's grant does
-      # not follow it, so taken over, the turn runs on the member its pin
-      # names, and nothing reaches the other brain.
-      {:ok, %{consent_id: grant}} = Opus.authority_for(ctx, :default, @soul)
+      # A member on another brain, chosen mid-call: taken over, the turn
+      # runs on the member its pin names, and nothing reaches the other
+      # brain.
       {other, pids} = open_turn!(ctx, room, "third")
       :ok = aqua!(ctx, %{"member" => "explorer"})
       gone = take_over!(pids)
@@ -695,11 +617,9 @@ defmodule Aqua.SeatTest do
       assert List.duplicate("claude-sonnet-5-5", 5) ==
                Enum.map(chats(ctx, "aqua"), &request_of(&1)["model"])
 
-      # The file names the new member, and the grant is the one it was.
+      # The file names the new member.
       assert {:ok, %{agent: %{holder: %{name: "explorer", state: :held}}}} =
-               Compendium.agent_snapshot(ctx, "aqua")
-
-      assert {:ok, %{consent_id: ^grant}} = Opus.authority_for(ctx, :default, @soul)
+               Aqua.Files.Index.snapshot(ctx, "aqua")
     end
 
     test "a member whose brain or access moves while the turn is open never runs it on the " <>
@@ -716,9 +636,9 @@ defmodule Aqua.SeatTest do
       assert answers(ctx, room, live) == ["On sonnet."]
       edit.(%{"model" => "claude-sonnet-5-5"})
 
-      # Taken over after its model moved, which the grant does not hold
-      # and the turn's capability digest does: refused as a turn that moved
-      # on, and never run on the new model.
+      # Taken over after its model moved, which the turn's capability
+      # digest holds: refused as a turn that moved on, and never run on the
+      # new model.
       {model, pids} = open_turn!(ctx, room, "second")
       edit.(%{"model" => "claude-opus-5-5"})
       dead = take_over!(pids)
@@ -745,35 +665,8 @@ defmodule Aqua.SeatTest do
                Enum.map(chats(ctx, "aqua"), &request_of(&1)["model"])
     end
 
-    # A member's turn keeps the revision of the crew's grant it was claimed
-    # under: the person granting Aqua's sheet again while it is open, a
-    # rebuilt loop finds the grant moved and is refused, and nothing runs
-    # under the newer grant.
-    test "a member's job open while the crew's grant is granted again is refused once taken " <>
-           "over, never run under the newer grant",
-         %{ctx: ctx, room: room, holder: holder} do
-      script!([{:probe, self()}])
-      {:ok, child} = Threads.crew_thread(actor(ctx), room.id, holder)
-      :ok = Aqua.Runner.subscribe(Instances.a(), child.id, ctx.athanor_id)
-      job = handed!(ctx, room, child, holder, "tidy the notes")
-      pids = running!(child)
-
-      assert {:ok, %{agent: ^holder, consent_id: claimed, brain_consent_id: brain}} =
-               Tape.turn(ctx, job)
-
-      consent!(ctx, @soul, [])
-      assert {:ok, %{consent_id: newer}} = Opus.authority_for(ctx, :default, @soul)
-      refute newer == claimed
-
-      dead = take_over!(pids)
-      send(dead, :continue)
-      assert {:ok, %{status: "failed", error: @member_regranted}} = Tape.turn(ctx, job)
-      assert answered_by(ctx, child, job, holder) == []
-      assert [%{authority: %{consent_id: ^brain}}] = chats(ctx, holder)
-    end
-
-    # A member's turn keeps the brain's own grant it pinned at its start,
-    # beside Aqua's: the brain's key bound again while the job is open, a
+    # A member's turn keeps the brain's own grant it pinned at its start:
+    # the brain's key bound again while the job is open, a
     # rebuilt loop finds that grant moved and is refused, and nothing runs
     # under the newer one.
     test "a member's job open while its brain's own grant is given again is refused once " <>
@@ -982,9 +875,9 @@ defmodule Aqua.SeatTest do
   # error, and never completes with nothing said. The listing is unread
   # while its unit's edit is pending: query hooks in the turn's process
   # begin the edit at its first read of a message after it records the
-  # agent's revision, its root claimed and its release checked, just
-  # before its brain is resolved, and end it at the starting write, before
-  # any later read of the listing.
+  # agent's revision, its slot taken, just before its brain is resolved,
+  # and end it at the starting write, before any later read of the
+  # listing.
   test "a post whose brain's catalogue entry cannot be read at its start is refused there " <>
          "with a line, never completed empty when a later read finds it",
        %{ctx: ctx, room: room} do
@@ -1090,7 +983,7 @@ defmodule Aqua.SeatTest do
   test "a member that is unnamed, misnamed, gone, disabled or refused refuses Aqua's turn with its card's sentence",
        %{ctx: ctx, room: room, holder: holder} do
     script!([])
-    file = Compendium.AquaPath.crew_file(holder)
+    file = Aqua.Files.Path.crew_file(holder)
     {:ok, bytes} = Arca.get(actor(ctx), file)
 
     cases = [
@@ -1106,21 +999,21 @@ defmodule Aqua.SeatTest do
              "disabled" => true
            })
 
-         {:ok, _} = Compendium.AgentIndex.sync(ctx)
+         {:ok, _} = Aqua.Files.Index.sync(ctx)
        end, {:aqua_runs_on, :disabled, holder}},
       {fn ->
          :ok = Arca.put(actor(ctx), file, bytes <> "\nYou are Claude.\n")
-         {:ok, _} = Compendium.AgentIndex.sync(ctx)
+         {:ok, _} = Aqua.Files.Index.sync(ctx)
        end, {:aqua_runs_on, :refused, holder}},
       # Written by hand in Files, a name no crew member can have: the
       # tool refuses to write one, so only the file can name it.
       {fn ->
-         soul_file = Compendium.AquaPath.soul_file()
+         soul_file = Aqua.Files.Path.soul_file()
          {:ok, soul} = Arca.get(actor(ctx), soul_file)
          named = String.replace(soul, "\nmember: #{holder}\n", "\nmember: Claude Code\n")
          refute named == soul
          :ok = Arca.put(actor(ctx), soul_file, named)
-         {:ok, _} = Compendium.AgentIndex.sync(ctx)
+         {:ok, _} = Aqua.Files.Index.sync(ctx)
        end, {:aqua_runs_on, :invalid, "Claude Code"}}
     ]
 
@@ -1142,13 +1035,12 @@ defmodule Aqua.SeatTest do
     _ = room
   end
 
-  # A turn whose consent already stands on Aqua with no member runs as
-  # far as its pinned file, which refuses it with the same sentence.
-  test "Aqua consented with no member refuses its turn with the sentence, never a missing model",
+  # A turn of Aqua with no member runs as far as its pinned file, which
+  # refuses it with the same sentence.
+  test "Aqua with no member refuses its turn with the sentence, never a missing model",
        %{ctx: ctx, room: room} do
     script!([])
     :ok = aqua!(ctx, %{"member" => nil})
-    consent!(ctx, @soul, [])
 
     turn = accept!(ctx, room, "hello?")
     assert {:failed, {:aqua_runs_on, :none, nil}} = run(ctx, turn)
@@ -1169,7 +1061,6 @@ defmodule Aqua.SeatTest do
        %{ctx: ctx, room: room} do
     script!([])
     :ok = aqua!(ctx, %{"member" => "claude-code"})
-    consent!(ctx, @soul, [])
 
     turn = accept!(ctx, room, "hello?")
     reason = {:crew_unready, "Claude Code", :program_missing}
@@ -1185,7 +1076,7 @@ defmodule Aqua.SeatTest do
   test "Aqua's file with a brain of its own is refused with the sentence that says what to delete",
        %{ctx: ctx, room: room} do
     script!([])
-    file = Compendium.AquaPath.soul_file()
+    file = Aqua.Files.Path.soul_file()
     {:ok, bytes} = Arca.get(actor(ctx), file)
     "---\n" <> rest = bytes
 
@@ -1196,12 +1087,12 @@ defmodule Aqua.SeatTest do
         "---\nbrain_ref: #{@model}\nmodel: claude-sonnet-5-5\n" <> rest
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
 
     sentence = Prima.AgentRef.seat_has_brain()
 
     assert {:error, {:conflict, ^sentence}} =
-             Compendium.Providers.Aqua.handle(ctx, %{"action" => "list", "detail" => true})
+             Aqua.Providers.Aqua.handle(ctx, %{"action" => "list", "detail" => true})
 
     turn = accept!(ctx, room, "hello?")
     assert {:failed, :seat_has_brain} = run(ctx, turn)
@@ -1220,7 +1111,7 @@ defmodule Aqua.SeatTest do
           {"options_patch", %{"effort" => "high"}}
         ] do
       assert {:error, {:invalid_argument, said}} =
-               Compendium.Providers.Aqua.handle(ctx, %{
+               Aqua.Providers.Aqua.handle(ctx, %{
                  "action" => "update",
                  "name" => "aqua",
                  key => value
@@ -1230,14 +1121,14 @@ defmodule Aqua.SeatTest do
     end
 
     assert {:error, {:invalid_argument, _}} =
-             Compendium.Providers.Aqua.handle(ctx, %{
+             Aqua.Providers.Aqua.handle(ctx, %{
                "action" => "update",
                "name" => holder,
                "member" => "explorer"
              })
 
     assert {:error, {:invalid_argument, _}} =
-             Compendium.Providers.Aqua.handle(ctx, %{
+             Aqua.Providers.Aqua.handle(ctx, %{
                "action" => "update",
                "name" => "aqua",
                "member" => "aqua"
@@ -1250,7 +1141,7 @@ defmodule Aqua.SeatTest do
 
     refute Map.has_key?(got, "member_refusal")
 
-    {:ok, aqua} = Arca.get(actor(ctx), Compendium.AquaPath.soul_file())
+    {:ok, aqua} = Arca.get(actor(ctx), Aqua.Files.Path.soul_file())
     assert aqua =~ "\nmember: explorer\n"
     refute aqua =~ "brain_ref"
   end

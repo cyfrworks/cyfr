@@ -104,7 +104,7 @@ defmodule Arca.ExecutionStanding do
   defp athanor(athanor_id), do: from(a in Athanor, where: a.id == ^athanor_id)
 
   @doc """
-  Up to `limit` open attempts — `running` or `paused`, and their
+  Up to `limit` open attempts — `running`, and their
   execution's current one — whose stored generation no longer matches
   their athanor's active standing (an athanor archived, reopened since, or
   gone), with attempt ids after `cursor` (nil for the first page), in

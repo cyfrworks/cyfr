@@ -210,13 +210,6 @@ defmodule Sanctum.ConsentAfterInstallTest do
       {:ok, profiles} = Sanctum.Consent.profiles(in_athanor, ref)
       assert profile_id in Enum.map(profiles, & &1.id)
     end
-
-    # The bundled assistant names nothing the install touched: its closure
-    # ships in the seed, so its consent stands and a turn still pins it.
-    assert Aqua.ConsentStatus.state(in_athanor, Prima.AgentRef.soul_ref()) == {:ok, :current}
-
-    assert {:ok, %Prima.Authority{}} =
-             Opus.authority_for(in_athanor, :default, "agent:local.aqua")
   end
 
   # A local reagent that runs others and may use the published provider

@@ -5,7 +5,7 @@ defmodule Compendium.Providers.Shared do
   @moduledoc """
   Helpers shared across the Compendium MCP tool modules
   (`Compendium.Provider` facade, `Compendium.Providers.Entry`,
-  `Compendium.Providers.Aqua`, `Compendium.Providers.Registry`).
+  `Compendium.Providers.Registry`).
   """
 
   alias Sanctum.Context

@@ -12,8 +12,8 @@ defmodule Prima.AgentRef do
   publisher, the soul's reserved name, and the predicate that says whether
   a ref is an agent's.
 
-  What an agent row *contains* is `Compendium.AgentSource`'s and what its
-  file looks like is `Compendium.AquaAgent`'s; neither is here.
+  What an agent's file looks like is `Aqua.Files.Agent`'s, and it is not
+  here.
   """
 
   @type_name "agent"
@@ -59,7 +59,7 @@ defmodule Prima.AgentRef do
 
   @doc """
   The sentence a person reads where an agent file that still holds the
-  retired `tool_policy` is refused (`Compendium.AquaAgent`): on the Aqua
+  retired `tool_policy` is refused (`Aqua.Files.Agent`): on the Aqua
   page, as the line a thread is given, and for a post that names no one.
   It says what to change and that nothing else must.
   """
@@ -73,7 +73,7 @@ defmodule Prima.AgentRef do
 
   @doc """
   The sentence a person reads where the soul's file still names a brain,
-  a model or options of its own (`Compendium.AquaAgent`), which Aqua
+  a model or options of its own (`Aqua.Files.Agent`), which Aqua
   takes from the crew member it runs on: on the Aqua page, as the line a
   thread is given, and for a post that names no one. It says what to delete and where to choose instead.
   """
@@ -87,7 +87,7 @@ defmodule Prima.AgentRef do
 
   @doc """
   The sentence a person reads where the soul's file is refused for an
-  entry of its `tools` list that names no one action (`Compendium.AquaAgent`:
+  entry of its `tools` list that names no one action (`Aqua.Files.Agent`:
   a `tool.*`, a null, anything outside the list's grammar): on the Aqua
   page, as the line a thread is given, and for a post that names no one.
   It names the entry and says to list each action by name.

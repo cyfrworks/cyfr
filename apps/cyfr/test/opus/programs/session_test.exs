@@ -3,8 +3,8 @@
 
 defmodule Opus.Programs.SessionTest do
   @moduledoc """
-  A start of a program that loads the person's packs, through the box's
-  one open (`Opus.Programs.box_open/4`), against the scripted backends
+  A start of a program that loads the person's packs, read through the
+  packs port Aqua implements (`Opus.Packs`), through the box's one open (`Opus.Programs.box_open/4`), against the scripted backends
   service (`Cyfr.Test.ScriptedBackends`), which reads each put's stream
   as the keeper does: the copy is held before the one open, put only when
   it is missing, made from the selection as it stands and from the
@@ -121,13 +121,54 @@ defmodule Opus.Programs.SessionTest do
 
   defp paths(%{manifest: lines}), do: Enum.map(lines, & &1["path"])
 
-  defp digest(ctx), do: elem(Compendium.pack_digest(ctx, ctx.athanor_id), 1)
+  defp digest(ctx), do: elem(Opus.Packs.impl!().digest(ctx, ctx.athanor_id), 1)
 
   # The athanor the service keeps the copies under: the one the box sends it.
   defp athanor(ctx), do: Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id)
 
   @skill "---\nname: a\ndescription: d\n---\n\nb\n"
   @script "#!/bin/sh\necho ok\n"
+
+  # A packs port that answers as Aqua's own and tells the test each read,
+  # so a start is seen reading the packs through the port alone.
+  defmodule TellingPacks do
+    @moduledoc false
+    @behaviour Opus.Packs
+
+    @impl true
+    def digest(ctx, athanor),
+      do: told({:digest, athanor}, Aqua.Files.Packs.digest(ctx, athanor))
+
+    @impl true
+    def view(ctx, athanor, digest),
+      do: told({:view, athanor, digest}, Aqua.Files.Packs.view(ctx, athanor, digest))
+
+    defp told(read, answer) do
+      if test = Process.whereis(:session_test_packs), do: send(test, {__MODULE__, read})
+      answer
+    end
+  end
+
+  test "a start reads the person's packs through Opus.Packs, the port Aqua implements", %{
+    ctx: ctx,
+    actor: actor
+  } do
+    {:ok, _} = Files.write(actor, "aqua/scrolls/mine/skills/a/SKILL.md", @skill)
+    {grant, _program} = held(ctx)
+    d = digest(ctx)
+
+    installed = Opus.Packs.impl!()
+    on_exit(fn -> Opus.Packs.install!(installed) end)
+    Process.register(self(), :session_test_packs)
+    Opus.Packs.install!(TellingPacks)
+
+    {_lifetime, {:ok, _}} = start(grant)
+    assert opened(told()) == [d]
+
+    athanor = ctx.athanor_id
+    assert_received {TellingPacks, {:digest, ^athanor}}
+    assert_received {TellingPacks, {:view, ^athanor, ^d}}
+  end
 
   test "a first start is answered missing, puts its copy in parts, and opens once naming the " <>
          "digest; a second start puts nothing",
@@ -329,7 +370,7 @@ defmodule Opus.Programs.SessionTest do
     {_lifetime, {:ok, _}} = start(grant)
     told()
 
-    :ok = Compendium.switch_pack(ctx, "garden", false)
+    :ok = Aqua.Files.Packs.switch(ctx, "garden", false)
     off = digest(ctx)
     {_lifetime, {:ok, _}} = start(grant)
     off_told = told()

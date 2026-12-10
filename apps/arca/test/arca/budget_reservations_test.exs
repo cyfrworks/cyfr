@@ -151,20 +151,7 @@ defmodule Arca.BudgetReservationsTest do
     budget: budget,
     attempt: attempt
   } do
-    :ok =
-      ExecutionAttempts.close(actor, attempt.attempt, "completed", "ok", Arca.Test.Actor.stored())
-
-    assert :stale_attempt = charge(actor, budget, attempt.attempt, "c1")
-
-    {:ok, %{attempt: successor}} =
-      ExecutionAttempts.takeover(actor, root.id,
-        boot_id: "b2",
-        lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
-        grant: :stored,
-        verify: &Arca.Test.Actor.admits/1
-      )
-
-    assert :ok = charge(actor, budget, successor.attempt, "c1")
+    assert :ok = charge(actor, budget, attempt.attempt, "c1")
 
     assert {:ok, given} =
              Arca.Repo.transaction(fn ->
@@ -174,16 +161,20 @@ defmodule Arca.BudgetReservationsTest do
     assert given == %{}
     assert %{released_at: %DateTime{}} = BudgetReservations.lookup(actor, budget)
 
-    assert :released = charge(actor, budget, successor.attempt, "c2")
+    assert :released = charge(actor, budget, attempt.attempt, "c2")
+
+    :ok =
+      ExecutionAttempts.close(actor, attempt.attempt, "completed", "ok", Arca.Test.Actor.stored())
+
+    assert :stale_attempt = charge(actor, budget, attempt.attempt, "c3")
   end
 
-  test "reclamation follows the holder's fate, keeps a paused parent's children, and drops dead holds",
+  test "reclamation follows the holder's fate and drops dead holds",
        %{actor: actor, root: root, budget: budget, attempt: attempt} do
     a = attempt.attempt
     child_attempt = child!(actor, root, "exec_child_a")
 
-    # An admitted charge whose holder still runs survives the sweep even
-    # while the authorizing parent is paused.
+    # An admitted charge whose holder still runs survives the sweep.
     :ok = charge(actor, budget, a, "held", holder: "exec_child_a")
 
     {1, _} =
@@ -191,9 +182,6 @@ defmodule Arca.BudgetReservationsTest do
         from(c in Arca.Schemas.BudgetCharge, where: c.id == "held"),
         set: [admitted_at: DateTime.utc_now()]
       )
-
-    {:ok, _} =
-      Arca.Repo.transaction(fn -> ExecutionAttempts.pause!(actor, a) end)
 
     assert {:ok, 0} = BudgetReservations.sweep(actor)
     assert charged(actor, budget) == 1

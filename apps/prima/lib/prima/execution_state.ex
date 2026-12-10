@@ -13,40 +13,30 @@ defmodule Prima.ExecutionState do
   the baseline's CHECKs read these sets; they are defined nowhere else. A
   turn's statuses are `Prima.TurnState`'s, never these.
 
-  A write states the narrowest move its operation makes (a pause moves
-  only a running row); `transition?/3` is the bound every such write stays
-  within. An execution reopens only by a recovery: a successor takes up a
-  `failed` row whose current attempt lapsed (`Arca.ExecutionAttempts`),
-  and a `completed` or `cancelled` row never moves. An attempt never
-  reopens: a successor is a new attempt.
+  A row is inserted `running` and every write that moves it ends it;
+  `transition?/3` is the bound every such write stays within. Neither an
+  execution nor an attempt ever reopens: an end is final.
   """
 
-  @statuses ~w(running paused completed failed cancelled)
-  @open ~w(running paused)
+  @statuses ~w(running completed failed cancelled)
+  @open ~w(running)
   @terminal ~w(completed failed cancelled)
 
-  @attempt_states ~w(running paused completed failed cancelled lapsed)
-  @attempt_open ~w(running paused)
+  @attempt_states ~w(running completed failed cancelled lapsed)
+  @attempt_open ~w(running)
   @attempt_terminal ~w(completed failed cancelled lapsed)
   @outcomes ~w(ok error result_lost cancelled uncertain)
 
   # The statuses each status may be written over, keyed by the status
-  # written. A recovery's successor puts a lapsed `failed` row back to
-  # `running`, or straight to `paused` when it resumes held.
+  # written: every end leaves the open one.
   @execution_from %{
-    "running" => ~w(running paused failed),
-    "paused" => ~w(running paused failed),
     "completed" => @open,
     "failed" => @open,
     "cancelled" => @open
   }
 
-  # An attempt is inserted `running`; a pause and a resume move it
-  # between the open two, and every end, a lapse among them, leaves an
-  # open one.
+  # Every end of an attempt, a lapse among them, leaves the open one.
   @attempt_from %{
-    "running" => ~w(paused),
-    "paused" => ~w(running),
     "completed" => @attempt_open,
     "failed" => @attempt_open,
     "cancelled" => @attempt_open,

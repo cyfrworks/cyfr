@@ -3,35 +3,35 @@
 
 # A store that cannot give the Aqua crew listing; every other read is the
 # local adapter's.
-defmodule Compendium.Providers.AquaListTest.UnreadableCrew do
+defmodule Aqua.Files.ProviderListTest.UnreadableCrew do
   @moduledoc false
   use Arca.Storage.TestDouble
 
-  @crew Compendium.AquaPath.crew_root()
+  @crew Aqua.Files.Path.crew_root()
 
   def list_typed(_actor, @crew), do: {:error, :eacces}
   def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
 end
 
 # A store that refuses the Aqua crew listing with a typed refusal.
-defmodule Compendium.Providers.AquaListTest.TypedRefusalCrew do
+defmodule Aqua.Files.ProviderListTest.TypedRefusalCrew do
   @moduledoc false
   use Arca.Storage.TestDouble
 
-  @crew Compendium.AquaPath.crew_root()
+  @crew Aqua.Files.Path.crew_root()
 
   def list_typed(_actor, @crew), do: {:error, :database_error}
   def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
 end
 
 # A store that holds the soul's file but cannot give it.
-defmodule Compendium.Providers.AquaListTest.UnreadableSoul do
+defmodule Aqua.Files.ProviderListTest.UnreadableSoul do
   @moduledoc false
   use Arca.Storage.TestDouble
 
   # The soul's one object, read under its revision's prefix as the unit's
   # own name.
-  @soul List.last(Compendium.AquaPath.soul_file())
+  @soul List.last(Aqua.Files.Path.soul_file())
 
   def get(actor, path) do
     if List.last(path) == @soul,
@@ -42,11 +42,11 @@ end
 
 # A store that cannot give one crew member's file, the explorer the test
 # makes.
-defmodule Compendium.Providers.AquaListTest.UnreadableRole do
+defmodule Aqua.Files.ProviderListTest.UnreadableRole do
   @moduledoc false
   use Arca.Storage.TestDouble
 
-  @explorer List.last(Compendium.AquaPath.agent_file("explorer"))
+  @explorer List.last(Aqua.Files.Path.agent_file("explorer"))
 
   def get(actor, path) do
     if List.last(path) == @explorer,
@@ -56,7 +56,7 @@ defmodule Compendium.Providers.AquaListTest.UnreadableRole do
 end
 
 # A store that answers, and holds no soul and no crew member.
-defmodule Compendium.Providers.AquaListTest do
+defmodule Aqua.Files.ProviderListTest do
   @moduledoc """
   The `aqua` tool's list answers the agents it read or refuses: a crew
   listing the store refuses, or a soul it holds but cannot give, is refused
@@ -68,7 +68,7 @@ defmodule Compendium.Providers.AquaListTest do
 
   use ExUnit.Case, async: false
 
-  alias Compendium.Providers.AquaListTest.{
+  alias Aqua.Files.ProviderListTest.{
     TypedRefusalCrew,
     UnreadableRole,
     UnreadableCrew,
@@ -114,7 +114,7 @@ defmodule Compendium.Providers.AquaListTest do
     :ok =
       Arca.put(
         Sanctum.Context.actor(ctx),
-        Compendium.AquaPath.crew_file("explorer"),
+        Aqua.Files.Path.crew_file("explorer"),
         "---\ntitle: Explorer\nbrain_ref: r:local.openrouter\nmodel: google/gemini-2.5-pro\n---\n"
       )
   end
@@ -169,6 +169,18 @@ defmodule Compendium.Providers.AquaListTest do
              Arca.Overlay.with_internal_writes(fn ->
                Arca.delete_tree(Sanctum.Context.actor(ctx), ["aqua"])
              end)
+
+    # Another attempt holds the athanor's claim, so a read of its agents
+    # seeds no Aqua again (`Aqua.Files.Seed`): the store answers as the
+    # delete left it.
+    {:ok, _held} =
+      Arca.ProvisioningClaims.claim(
+        Sanctum.Context.actor(ctx),
+        "boot_elsewhere/seed_held",
+        "first_need",
+        60_000,
+        :none
+      )
 
     assert {:ok, listed} = list(ctx)
     assert names(listed) == @guides

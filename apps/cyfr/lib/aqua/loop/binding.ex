@@ -6,8 +6,8 @@ defmodule Aqua.Loop.Binding do
   The one host-side table from a model-visible call to what runs it.
 
   A model names a tool as `"<tool>.<action>"`; the binding answers what
-  that is — a hand (`Aqua.Hands`, run as a child of the pinned authority
-  on a local reagent), a catalog action (dispatched in-chain through the
+  that is — a hand (`Aqua.Hands`, run as a root of its own on a local
+  reagent, under that reagent's own grant), a catalog action (dispatched in-chain through the
   one gate), an outside server's tool (`server__tool` to a model, a
   name of `outside_name/1`'s grammar alone, `server:tool` in the soul's
   list), the `ui` event, or an application
@@ -21,10 +21,10 @@ defmodule Aqua.Loop.Binding do
   policy runs it, its arguments as the model wrote them, the
   account it names (`connection`) among them.
 
-  `dispatch/2` runs a hand, a catalog call or an external call under the
-  turn's authority from a worker of the loop's, with the turn root as
-  lineage and the step's charge identity; a launch and the `ui` event are
-  the loop's to handle. `render/2` turns a result into the text
+  `dispatch/2` runs a hand, a catalog call or an external call from a
+  worker of the loop's: a hand as a root naming the turn and its step, a
+  catalog or external call under the turn's authority with the turn's
+  lineage; a launch and the `ui` event are the loop's to handle. `render/2` turns a result into the text
   the model reads.
   """
 
@@ -303,35 +303,32 @@ defmodule Aqua.Loop.Binding do
     do: {:error, "a #{kind} call builds no reagent's call"}
 
   @doc """
-  Run a resolved call under the turn's authority. `dispatch`:
-  `:ctx` (guest-planed), `:authority`, `:root_execution_id`,
-  `:thread_id`, `:charge` (the step's charge map),
-  `:execution_id` (a hand's pre-minted child id), `:step_id`,
-  `:playground` (the turn's thread's playground folder,
-  `Aqua.Hands.playground_folder/1`), `:call_id`
-  (the admission the root's row was started under, the parent call of a
-  catalog or external call; nil when none was recorded). A hand runs
-  as a child of the root on its reagent; a catalog or external call goes
-  in-chain through the one gate. A launch and the `ui` event are not
-  dispatched here.
+  Run a resolved call. `dispatch`: `:ctx` (guest-planed), `:root_ctx`
+  (the actor's external-plane context a hand's root is admitted in),
+  `:authority` (the turn's, `Prima.Authority.turn/3`), `:turn` (its row,
+  as the loop holds it under its fence), `:step` (`%{id, generation}`),
+  `:execution_id` (a hand's pre-minted id), `:playground` (the turn's
+  thread's playground folder, `Aqua.Hands.playground_folder/1`) and
+  `:called_by_page`. A hand runs as a root of its own on its reagent,
+  under that reagent's own grant, naming the turn and its step, its read
+  threads seeded from the turn's; a catalog or external call goes
+  in-chain through the one gate with the turn's lineage and no charge. A
+  launch and the `ui` event are not dispatched here.
   """
   @spec dispatch(Call.t(), map()) :: {:ok, term()} | {:error, term()}
   def dispatch(%Call{kind: :hand} = call, dispatch) do
+    turn = Map.fetch!(dispatch, :turn)
+
     with {:ok, %{reagent: reagent, call: input}} <-
            child_input(call, Map.get(dispatch, :playground)) do
-      Opus.run_child(
-        Map.fetch!(dispatch, :authority),
-        reagent,
-        nil,
-        input,
-        ctx: Map.fetch!(dispatch, :ctx),
+      Opus.run_root(Map.fetch!(dispatch, :root_ctx), :default, reagent, input,
+        turn_id: turn.id,
+        step: Map.fetch!(dispatch, :step),
         execution_id: Map.get(dispatch, :execution_id),
-        step_id: Map.get(dispatch, :step_id),
-        parent_execution_id: Map.fetch!(dispatch, :root_execution_id),
-        root_execution_id: Map.fetch!(dispatch, :root_execution_id),
-        declared_needs: [],
-        retention_class: "chat_step",
-        charge: Map.get(dispatch, :charge)
+        # The turn's read threads as its row stands now: a thread it joined
+        # since the loop read the turn reaches this run too.
+        read_threads: Aqua.Tape.turn_threads(Map.fetch!(dispatch, :ctx), turn.id),
+        retention_class: "chat_step"
       )
     end
   end
@@ -348,18 +345,7 @@ defmodule Aqua.Loop.Binding do
       Map.fetch!(dispatch, :ctx),
       args,
       Map.fetch!(dispatch, :authority),
-      lineage: %{
-        parent_execution_id: Map.fetch!(dispatch, :root_execution_id),
-        root_execution_id: Map.fetch!(dispatch, :root_execution_id),
-        attempt: Map.get(dispatch, :attempt),
-        thread_id: Map.get(dispatch, :thread_id),
-        # Whether a page in Aqua's browser made the call through the turn.
-        called_by_page: Map.get(dispatch, :called_by_page),
-        # The admission the turn's root execution was started under, read
-        # off its row: the parent call of every call the turn makes.
-        call_id: Map.get(dispatch, :call_id)
-      },
-      charge: Map.get(dispatch, :charge),
+      lineage: lineage(dispatch),
       cancel_handle: Map.get(dispatch, :cancel_handle),
       execution_id: Map.get(dispatch, :execution_id),
       step: Map.get(dispatch, :step),
@@ -405,14 +391,19 @@ defmodule Aqua.Loop.Binding do
   @doc "The bound on a rendered result's bytes in the projection."
   def max_result_bytes, do: @max_result_bytes
 
-  @doc "The charge identity of a step's dispatch, bound to the turn's attempt."
-  @spec charge(map(), map()) :: map()
-  def charge(step, turn) do
+  # The turn's lineage, which the gate admits while the turn stands at its
+  # fence and stamps on the call's arguments (`Sanctum.Dispatch`): a turn
+  # has no admitting call, so its call names no parent call.
+  defp lineage(dispatch) do
+    turn = Map.fetch!(dispatch, :turn)
+
     %{
-      id: "#{step.idempotency_key}:g#{step.generation}",
-      attempt: turn.attempt,
-      generation: step.generation,
-      holder_execution_id: step.child_execution_id
+      turn_id: turn.id,
+      fence: turn.fence,
+      step_id: Map.fetch!(dispatch, :step).id,
+      thread_id: turn.thread_id,
+      # Whether a page in Aqua's browser made the call through the turn.
+      called_by_page: Map.get(dispatch, :called_by_page)
     }
   end
 

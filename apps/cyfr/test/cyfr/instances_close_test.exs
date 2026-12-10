@@ -2579,7 +2579,7 @@ defmodule Cyfr.InstancesCloseTest do
       turn = paused_turn!(person)
       {:ok, runner} = Aqua.Runner.ensure(a, turn.thread_id, person.athanor_id)
 
-      assert %{running: false, paused: true, paused_reason: :uncertain} =
+      assert %{running: false, paused: true} =
                Aqua.Runner.state(a, turn.thread_id, person.athanor_id)
 
       assert Gate.tickets(a) == 1
@@ -2605,11 +2605,10 @@ defmodule Cyfr.InstancesCloseTest do
 
       person = %{person!(next) | origin: :interactive}
 
-      assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
-               Aqua.Tape.turn(person, turn.id)
+      assert {:ok, %{status: "paused"}} = Aqua.Tape.turn(person, turn.id)
 
       # A call reaching the thread starts its runner, which finds the turn.
-      assert %{running: false, paused: true, paused_reason: :uncertain} =
+      assert %{running: false, paused: true} =
                Aqua.Runner.state(next, turn.thread_id, person.athanor_id)
 
       :ok = Aqua.Runner.quiesce(next)
@@ -2617,33 +2616,8 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
-  describe "a turn of A paused around a dispatched launch" do
-    test "still wakes A at its close, and A's next opening starts its runner, which stops it " <>
-           "on the launch",
-         %{a: a, a_person: person} = ctx do
-      person = %{person | origin: :interactive}
-      turn = paused_turn!(person)
-
-      before = DateTime.utc_now()
-      assert {:ok, wake_at} = Instances.close(a.id, :idle, persist())
-      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
-      assert DateTime.compare(wake_at, before) != :lt
-      assert DateTime.compare(wake_at, DateTime.utc_now()) != :gt
-      b_serves!(ctx)
-
-      next = request!(:a)
-      assert Aqua.Runner.recover_all(next) == :ok
-      assert is_pid(Aqua.Runner.whereis(next, turn.thread_id))
-
-      assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
-               Aqua.Tape.turn(%{person!(next) | origin: :interactive}, turn.id)
-
-      :ok = Aqua.Runner.quiesce(next)
-      b_serves!(ctx)
-    end
-  end
-
-  # The grant of `ctx`'s athanor as a root's admission in its CYFR reads it.
+  # The standing of `ctx`'s athanor as a turn's start in its CYFR captures
+  # it.
   defp grant(ctx) do
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
@@ -2653,10 +2627,10 @@ defmodule Cyfr.InstancesCloseTest do
     grant
   end
 
-  # A turn of `ctx`'s person in its CYFR's file, paused around a launch
-  # already dispatched, as a server stopped mid-launch leaves it: the
-  # runner that recovers it stops it on the launch, an unknown outcome
-  # (`Aqua.Runner.RecoveryTable`), and it then waits for its sender.
+  # A turn of `ctx`'s person in its CYFR's file, paused on a launch
+  # already dispatched whose outcome is unknown, as a server stopped
+  # mid-launch leaves it once recovered (`Aqua.Runner.RecoveryTable`): it
+  # waits for its sender.
   defp paused_turn!(ctx) do
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
 
@@ -2666,27 +2640,9 @@ defmodule Cyfr.InstancesCloseTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
 
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        ctx.instance,
-        %{
-          id: "exec_close_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-        grant: grant(ctx),
-        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
-      )
-
     {:ok, turn} =
       Aqua.Tape.start_turn(ctx, turn, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
+        grant: grant(ctx),
         recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
       })
 
@@ -2727,11 +2683,13 @@ defmodule Cyfr.InstancesCloseTest do
         }
       )
 
-    {:ok, %{status: "paused", paused_reason: "launch"}} =
-      Arca.TurnStorage.pause(Sanctum.Context.actor(ctx), turn.id, %{
-        fence: turn.fence,
-        reason: "launch",
-        launch_step_id: proposed.id
+    {:ok, launched} = Aqua.Tape.mark_dispatched(ctx, turn, proposed)
+
+    {:ok, %{turn: %{status: "paused"}}} =
+      Aqua.Tape.pause_uncertain(ctx, turn, %{
+        step_id: launched.id,
+        generation: launched.generation,
+        reason: "the server stopped while the application was launched"
       })
 
     turn

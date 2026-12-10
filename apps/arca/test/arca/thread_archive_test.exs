@@ -96,33 +96,14 @@ defmodule Arca.ThreadArchiveTest do
     )
   end
 
-  # A running turn of `thread`, with its root.
+  # A running turn of `thread`, started under its athanor's standing.
   defp running!(actor, thread) do
     {:ok, %{turn: turn}} = post(actor, thread)
-    budget_id = "bgt_#{System.unique_integer([:positive])}"
-
-    {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(
-        Arca.Test.Actor.instance(),
-        %{
-          id: "exec_root_#{System.unique_integer([:positive])}",
-          reference: "agent:local.aqua",
-          user_id: actor.user_id,
-          athanor_id: actor.athanor_id,
-          kind: "turn",
-          turn_id: turn.id,
-          origin: :interactive
-        },
-        reservation: %{budget_id: budget_id, cap: 4},
-        grant: Arca.Test.Actor.grant(actor.athanor_id),
-        verify: &Arca.Test.Actor.admits/1
-      )
 
     {:ok, started} =
       TurnStorage.start(actor, turn.id, %{
-        root_execution_id: execution.id,
-        attempt: attempt.attempt,
-        budget_id: budget_id,
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
         recovery_limit: 3,
         fence: turn.fence
       })

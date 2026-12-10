@@ -63,6 +63,9 @@ defmodule Aqua.WorkspaceStopTest do
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
+    # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
+    :ok = Aqua.Files.Seed.ensure(ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
     member!(ctx, "planner")
@@ -89,12 +92,12 @@ defmodule Aqua.WorkspaceStopTest do
     :ok =
       Arca.put(
         actor(ctx),
-        Compendium.AquaPath.crew_file(name),
+        Aqua.Files.Path.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
           "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @model, script: items})
@@ -241,7 +244,7 @@ defmodule Aqua.WorkspaceStopTest do
 
     %{
       state: state(ctx, workspace.id),
-      turn: Map.take(turn, [:status, :error, :paused_reason]),
+      turn: Map.take(turn, [:status, :error]),
       tape:
         for(
           row <- rows(ctx, workspace.id),

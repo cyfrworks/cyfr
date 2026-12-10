@@ -254,7 +254,7 @@ defmodule Arca.SchemaBaselineTest do
     assert :athanor_generation in Arca.Schemas.ExecutionAttempt.__schema__(:fields)
   end
 
-  test "a turn is fenced, pins its brain release and stores its recovery limit" do
+  test "a turn is fenced, pins its brain release and stores its recovery limit and its standing" do
     columns = Map.new(columns("turns"), &{&1.name, &1})
 
     assert columns["fence"].not_null?
@@ -265,6 +265,28 @@ defmodule Arca.SchemaBaselineTest do
     # accepted turn has none, and storage never supplies one.
     refute columns["recovery_limit"].not_null?
     assert is_nil(columns["recovery_limit"].default)
+
+    # The athanor's generation the turn was admitted at, taken when it
+    # starts: null while it is only accepted, never storage's default.
+    refute columns["athanor_generation"].not_null?
+    assert is_nil(columns["athanor_generation"].default)
+    assert :athanor_generation in Arca.Schemas.Turn.__schema__(:fields)
+
+    # A turn is no execution: nothing of a root, a launch pause or its
+    # reason is stored on it.
+    for name <-
+          ~w(root_execution_id attempt budget_id profile_id consent_id paused_reason launch_step_id) do
+      refute Map.has_key?(columns, name), "turns.#{name} is gone"
+    end
+  end
+
+  test "a turn writes no execution events; a schedule's occurrence names the turn its fire started" do
+    refute "turn_id" in Enum.map(columns("execution_events"), & &1.name)
+
+    column = Enum.find(columns("schedule_occurrences"), &(&1.name == "turn_id"))
+    assert column, "schedule_occurrences.turn_id is missing"
+    refute column.not_null?, "schedule_occurrences.turn_id is nullable"
+    assert :turn_id in Arca.Schemas.ScheduleOccurrence.__schema__(:fields)
   end
 
   test "threads hold the messages" do

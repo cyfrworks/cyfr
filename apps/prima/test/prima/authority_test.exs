@@ -15,6 +15,7 @@ defmodule Prima.AuthorityTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Prima.Authority.Blob.Edge
+  alias Prima.Authority.Transition
 
   @caller "r:local.daily-report"
   @callee "r:supabase.com.database"
@@ -233,6 +234,31 @@ defmodule Prima.AuthorityTest do
   end
 
   # ============================================================================
+  # A turn's authority
+  # ============================================================================
+
+  describe "turn/3" do
+    test "reaches exactly the soul's list, with no consent behind it" do
+      servers = [%{server_digest: "sha256:a", tool_patterns: ["lookup"]}]
+      turn = Authority.turn("agent:local.aqua", ["notes.keep", "native_search"], servers)
+
+      assert Transition.tool_granted?(turn, "notes", "keep")
+      refute Transition.tool_granted?(turn, "notes", "forget")
+      assert Transition.external_tool_granted?(turn, "sha256:a", "lookup")
+      refute Transition.external_tool_granted?(turn, "sha256:b", "lookup")
+      assert "native_search" in turn.resources.tools
+
+      assert turn.cursor == {:bound, "agent:local.aqua"}
+      assert turn.policy == :none
+      assert %{profile_id: nil, consent_id: nil, source_ref: nil, profile_kind: nil} = turn
+      assert turn.budget.cap == 10
+
+      plain = Authority.turn("agent:local.aqua", ["notes.keep"], [])
+      refute "native_search" in plain.resources.tools
+    end
+  end
+
+  # ============================================================================
   # Child construction
   # ============================================================================
 
@@ -360,11 +386,10 @@ defmodule Prima.AuthorityTest do
       assert Authority.depth_cap() == 8
     end
 
-    test "a bound Authority without limits of its own is unrepresentable, on the wire too" do
-      # Fail-closed: the constructors never pair a bound cursor with a
-      # policy that has no limits for it, and a literal one the compiler
-      # refuses at the call site. The wire is where such a pairing can
-      # still arrive, and `limits/1` — which the boundary promises a
+    test "a bound Authority without limits of its own is refused on the wire" do
+      # Fail-closed: only a turn's authority pairs a bound cursor with no
+      # policy, and a turn is no execution, so no assignment carries one.
+      # The wire is where such a pairing can still arrive, and `limits/1` — which the boundary promises a
       # refusal from, never a raise — has no clause for it, so the decoder
       # refuses both shapes: no policy at all, and one without the node.
       bound = fn wire, ref -> Map.put(wire, "cursor", %{"bound" => ref}) end

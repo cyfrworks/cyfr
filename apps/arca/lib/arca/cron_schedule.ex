@@ -569,7 +569,8 @@ defmodule Arca.CronSchedule do
   end
 
   # What an ended occurrence leaves of its schedule: it is removed when
-  # the occurrence started (a run was admitted for it), was claimed as the
+  # the occurrence started (a run was admitted for it, or a turn started
+  # for an Aqua line's fire), was claimed as the
   # row's one fire, and is still the row's last: no later fire was claimed
   # and no time given since (the row, under its lock, still fires once
   # with no cursor). A recurring occurrence ending after the row was made
@@ -583,7 +584,8 @@ defmodule Arca.CronSchedule do
       from(o in Arca.Schemas.ScheduleOccurrence,
         as: :ended,
         where: o.athanor_id == ^schedule.athanor_id and o.schedule_id == ^schedule.id,
-        where: o.id == ^occurrence_id and o.once == true and not is_nil(o.execution_id),
+        where: o.id == ^occurrence_id and o.once == true,
+        where: not is_nil(o.execution_id) or not is_nil(o.turn_id),
         where:
           not exists(
             from(later in Arca.Schemas.ScheduleOccurrence,

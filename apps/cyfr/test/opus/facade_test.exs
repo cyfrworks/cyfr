@@ -26,16 +26,14 @@ defmodule Opus.FacadeTest do
 
   @roster [
     admit_child: 5,
-    adopt_turn_root: 3,
     authority_for: 3,
     authority_for: 4,
     available?: 0,
     available?: 1,
     cancel: 2,
-    claim_turn_root: 3,
     count_by_request: 2,
-    # What follows a turn's end, after its commit, for the descendants its
-    # terminal write settled: Aqua's turn-end sites (`Aqua.Tape`) call it.
+    # What follows a turn's end, after its commit, for the runs its
+    # terminal write cancelled: Aqua's turn-end sites (`Aqua.Tape`) call it.
     descendants_settled: 2,
     end_schedule_turn: 4,
     end_turn_programs: 3,
@@ -52,11 +50,8 @@ defmodule Opus.FacadeTest do
     # (`Opus.Memory`).
     memory: 2,
     participants: 0,
-    pause_turn_root: 3,
     read_threads: 2,
-    release_turn_root: 3,
     resume_lease_watch: 1,
-    resume_turn_root: 3,
     run_child: 5,
     run_root: 5,
     run_root_edge: 5,

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Compendium.AquaTemplate do
+defmodule Aqua.Files.Template do
   @moduledoc """
   The shipped Aqua tree — seed media under the reserved `seed/aqua` root
   (`Arca.Storage.seed_roots/0`), read in place from the seed tree: the
@@ -15,7 +15,7 @@ defmodule Compendium.AquaTemplate do
   until a reset pulls it. The seed ships no crew member: every member is
   one the athanor made. The packs under `aqua/scrolls/` are no part of a
   reset or of this status: `cyfr` follows the release at each boot and
-  every other pack is the person's (`Compendium.Packs`).
+  every other pack is the person's (`Aqua.Files.Packs`).
 
   This module is the seed-side surface: `seed_check/1` (is the
   install's template well-formed — provisioning fails loud on a mount
@@ -29,8 +29,8 @@ defmodule Compendium.AquaTemplate do
 
   require Logger
 
-  alias Compendium.AquaAgent
-  alias Compendium.AquaPath
+  alias Aqua.Files.Agent, as: AquaAgent
+  alias Aqua.Files.Path, as: AquaPath
   alias Sanctum.Context
 
   @seed_prefix Arca.Storage.seed_prefix("aqua")
@@ -53,9 +53,9 @@ defmodule Compendium.AquaTemplate do
 
   @doc """
   The seed's agent `name` as it runs: the shipped file parsed, a crew
-  member under the shipped soul's tools (`Compendium.AquaAgent.under_soul/2`),
+  member under the shipped soul's tools (`Aqua.Files.Agent.under_soul/2`),
   the soul seated on the shipped crew member it names, if any
-  (`Compendium.AquaAgent.seated/2`). `{:error, :not_found}` when the seed
+  (`Aqua.Files.Agent.seated/2`). `{:error, :not_found}` when the seed
   ships no such agent.
   """
   @spec shipped_agent(Prima.Instance.t(), String.t()) :: {:ok, AquaAgent.t()} | {:error, term()}
@@ -91,7 +91,7 @@ defmodule Compendium.AquaTemplate do
 
       {:error, reason} ->
         Logger.error(
-          "[Compendium.AquaTemplate] the seed tree could not be listed: #{inspect(reason)}"
+          "[Aqua.Files.Template] the seed tree could not be listed: #{inspect(reason)}"
         )
 
         []
@@ -99,8 +99,8 @@ defmodule Compendium.AquaTemplate do
   end
 
   @doc """
-  Each aqua unit the athanor holds, in the one provenance vocabulary
-  (`Compendium.Provenance`): `:bundled` (a copy of what ships),
+  Each aqua unit the athanor holds, in the entries' provenance words:
+  `:bundled` (a copy of what ships),
   `:bundled_modified` (the athanor wrote into its copy), `:user`
   (athanor-made). A shipped unit the athanor does not hold is not the
   athanor's and is not listed. Aqua's own file is edited by its prompt's
@@ -109,7 +109,8 @@ defmodule Compendium.AquaTemplate do
   leave it a copy; every other unit is edited by its bytes.
   """
   @spec status(Context.t()) ::
-          {:ok, [%{path: String.t(), state: Compendium.Provenance.t()}]} | {:error, term()}
+          {:ok, [%{path: String.t(), state: :bundled | :bundled_modified | :user}]}
+          | {:error, term()}
   def status(%Context{} = ctx) do
     with {:ok, statuses} <- agent_statuses(ctx) do
       statuses
@@ -177,7 +178,7 @@ defmodule Compendium.AquaTemplate do
   copy of a shipped one (edited as `status/1` reads it) is restored to
   what ships, and every
   shipped one the athanor does not hold is copied in. The packs of
-  `aqua/scrolls/` are no part of it: `cyfr` follows CYFR's release (`Compendium.Packs`), and
+  `aqua/scrolls/` are no part of it: `cyfr` follows CYFR's release (`Aqua.Files.Packs`), and
   every other pack is the person's. By default athanor-made agents are KEPT
   and reported, and so is the crew member Aqua runs on, the `member` its
   restored file names; `all: true` deletes them too, so the tree is
@@ -331,7 +332,7 @@ defmodule Compendium.AquaTemplate do
   end
 
   # The shipped member the seed's soul names, read as an athanor's soul
-  # reads its own (`Compendium.AquaAgent.resolve/3`).
+  # reads its own (`Aqua.Files.Agent.resolve/3`).
   defp seed_holder(_ctx, %{member: nil}), do: :none
 
   defp seed_holder(ctx, %{member: member}) do

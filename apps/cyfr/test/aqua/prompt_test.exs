@@ -584,7 +584,7 @@ defmodule Aqua.PromptTest do
   end
 
   # An athanor keeps its own copy of the soul across a release
-  # (`Compendium.AquaTemplate`): a copy filled before `workspace.open`
+  # (`Aqua.Files.Template`): a copy filled before `workspace.open`
   # moved the screen still tells Aqua to show the thread after the call,
   # and the prelude every turn reads says what the call does.
   test "a soul whose copy predates the move is told by the prelude that workspace.open " <>
@@ -610,11 +610,11 @@ defmodule Aqua.PromptTest do
     :ok =
       Arca.put(
         actor,
-        Compendium.AquaPath.agent_file("aqua"),
+        Aqua.Files.Path.agent_file("aqua"),
         String.replace(shipped, now, before)
       )
 
-    {:ok, soul} = Compendium.AquaAgent.get(ctx, "aqua")
+    {:ok, soul} = Aqua.Files.Agent.get(ctx, "aqua")
 
     instructions =
       Prompt.compose(ctx,
@@ -731,7 +731,7 @@ defmodule Aqua.PromptTest do
     # told nothing of them, its scroll index included.
     test "the shipped soul offered its list less card.put holds no word of cards", %{ctx: ctx} do
       soul_file = Path.expand("../../../../seed/aqua/aqua.md", __DIR__)
-      {:ok, parsed} = Compendium.AquaAgent.parse("aqua", File.read!(soul_file))
+      {:ok, parsed} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file))
       assert "card.put" in parsed.tools
 
       soul = %{
@@ -978,6 +978,18 @@ defmodule Aqua.PromptTest do
 
     test "an athanor with no rules file is told nothing of one" do
       {_ath_a, bare} = Sanctum.TestContext.two_contexts()
+
+      # Not seeded, another attempt holding its claim (`Aqua.Files.Seed`):
+      # the athanor holds no rules file.
+      {:ok, _held} =
+        Arca.ProvisioningClaims.claim(
+          Sanctum.Context.actor(bare),
+          "boot_elsewhere/seed_held",
+          "first_need",
+          60_000,
+          :none
+        )
+
       assert {:error, _} = Arca.Files.read(Sanctum.Context.actor(bare), "aqua/rules.md")
       refute instructions(bare) =~ "## Rules"
     end
@@ -1141,7 +1153,7 @@ defmodule Aqua.PromptTest do
       {_before, rest} = split_last(prompt, "## Scrolls")
       assert rest =~ "- mine:shown — listed"
       refute rest =~ "mine:how"
-      assert {:ok, %{name: "mine:how", body: "Ask."}} = Compendium.skill(home, "mine:how")
+      assert {:ok, %{name: "mine:how", body: "Ask."}} = Aqua.Files.Packs.skill(home, "mine:how")
     end
 
     # The composed sections come after the authored prompt, and the shipped

@@ -9,20 +9,18 @@ defmodule Sanctum.Consent.Entries do
   A consent governs the shape of what a source may do, so deciding one
   means reading what the athanor actually holds: the activation a ref
   resolves to, the verified graph and its digest, the registry row a ref
-  names, the athanor's enabled agents, what the install media ships at
-  a row's path, the newer version it ships of a row's entry, and
-  whether a tincture's declaration reads as a desktop or an app under the
-  frame's rules. None of that is identity's to know, and all of it
+  names, what the install media ships at a row's path, the newer version
+  it ships of a row's entry, and whether a tincture's declaration reads
+  as a desktop or an app under the frame's rules. None of that is identity's to know, and all of it
   lives in the Compendium — so the contract is written here, in the
   domain that depends on it, and the Compendium implements it
   (`Compendium.ConsentFacts`).
 
   The *shapes* consent and the Compendium agree on are not here: a manifest's
-  `needs` and `caps` blocks, an entry path, an activation node key, the
-  ordering that picks a name's newest row and an agent ref are data both
-  sides read from
-  `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.EntryPath`,
-  `Prima.EntryRow` and `Prima.AgentRef`. Carrying them through a
+  `needs` and `caps` blocks, an entry path, an activation node key and
+  the ordering that picks a name's newest row are data both sides read
+  from `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.EntryPath`
+  and `Prima.EntryRow`. Carrying them through a
   callback would be an indirection around data that changes nothing.
   What is here takes a context and reads state, except `fill/4`.
 
@@ -115,9 +113,6 @@ defmodule Sanctum.Consent.Entries do
               String.t() | nil,
               String.t() | nil
             ) :: {:ok, map()} | {:error, term()}
-
-  @doc "The row of every enabled agent in the athanor's tree, the soul first."
-  @callback agent_rows(Context.t()) :: {:ok, [map()]} | {:error, term()}
 
   @doc """
   What the install media ships for each of `rows`, as a map from node key
@@ -233,10 +228,6 @@ defmodule Sanctum.Consent.Entries do
         ) :: {:ok, map()} | {:error, term()}
   def get_entry(%Context{} = ctx, name, version, publisher, type) when is_binary(name),
     do: call(& &1.get_entry(ctx, name, version, publisher, type))
-
-  @doc "The row of every enabled agent in the athanor's tree."
-  @spec agent_rows(Context.t()) :: {:ok, [map()]} | {:error, term()}
-  def agent_rows(%Context{} = ctx), do: call(& &1.agent_rows(ctx))
 
   @doc "The release digest the install media ships for each of `rows`, by node key."
   @spec shipped_nodes(Context.t(), [map()]) ::

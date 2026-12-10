@@ -526,8 +526,9 @@ defmodule Aqua.Providers.ThreadTest do
       {:ok, ctx: ctx, thread: thread}
     end
 
-    # This athanor's tree holds no assistant: the send is Aqua's turn all
-    # the same, and the turn says why it cannot answer.
+    # This athanor's Aqua, seeded as the send is admitted, runs on no crew
+    # member yet: the send is Aqua's turn all the same, and the turn says
+    # why it cannot answer.
     test "a send in an athanor with no assistant opens Aqua's turn, which says why", %{
       ctx: ctx,
       thread: thread
@@ -553,9 +554,8 @@ defmodule Aqua.Providers.ThreadTest do
       # Here neither the tree nor Aqua's grant was made: the start meets
       # the grant first.
       assert said ==
-               "You have not granted yet what Aqua and its crew members may use. Your message " <>
-                 "was not answered: grant it here when it is asked, or on your Aqua page, then " <>
-                 "send your message again."
+               "Aqua isn't set up yet — on your Aqua page, connect a brain, make a crew member " <>
+                 "and choose the one Aqua runs on"
     end
 
     test "a send naming no thread joins today's daily thread and answers its id", %{
@@ -1080,10 +1080,9 @@ defmodule Aqua.Providers.ThreadTest do
   end
 
   describe "post" do
-    # A running turn with its root, as the loop starts one; its chain's
-    # calls carry the lineage the gate stamps.
-    # A running turn of `agent` in `thread`: Aqua's, by default, opened by
-    # the person's line; a crew member's opened by Aqua's request.
+    # A running turn of `agent` in `thread` under its athanor's standing,
+    # as the loop starts one: Aqua's, by default, opened by the person's
+    # line; a crew member's opened by Aqua's request.
     defp running!(ctx, thread, agent \\ "aqua") do
       alias Aqua.Tape
 
@@ -1096,46 +1095,28 @@ defmodule Aqua.Providers.ThreadTest do
           turn: %{agent: agent, requested_by: ctx.user_id}
         })
 
-      {:ok, %{execution: execution, attempt: attempt}} =
-        Arca.Execution.admit(
-          Instances.a(),
-          %{
-            id: "exec_tool_#{System.unique_integer([:positive])}",
-            reference: "agent:local.aqua",
-            user_id: ctx.user_id,
-            athanor_id: ctx.athanor_id,
-            kind: "turn",
-            turn_id: turn.id,
-            origin: :interactive
-          },
-          reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
-          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-          verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
-        )
-
       {:ok, turn} =
         Tape.start_turn(ctx, turn, %{
-          root_execution_id: execution.id,
-          attempt: attempt.attempt,
-          profile_id: "prof_x",
-          consent_id: "consent_x",
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
           recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
         })
 
       turn
     end
 
+    # The lineage the gate stamps on a call the turn makes.
+    defp lineage(turn),
+      do: %{
+        "turn_id" => turn.id,
+        "fence" => turn.fence,
+        "step_id" => "step_of_#{turn.id}",
+        "thread_id" => turn.thread_id
+      }
+
     defp post(ctx, turn, args) do
       call(
         Sanctum.Context.enter_guest(ctx),
-        Map.merge(
-          %{
-            "action" => "post",
-            "thread_id" => turn.thread_id,
-            "root_execution_id" => turn.root_execution_id
-          },
-          args
-        )
+        lineage(turn) |> Map.put("action", "post") |> Map.merge(args)
       )
     end
 
@@ -1179,11 +1160,10 @@ defmodule Aqua.Providers.ThreadTest do
       turn = running!(ctx, thread)
       before = Threads.messages(Sanctum.Context.actor(ctx), thread.id)
 
-      # The root's own call names the attempt that made it, which the
-      # turn no longer runs.
+      # The holder's call names the fence it was made under, which a
+      # takeover has since moved past.
       stale = %{
-        "parent_execution_id" => turn.root_execution_id,
-        "attempt" => "att_replaced",
+        "fence" => turn.fence - 1,
         "text" => "late",
         "files" => [@png]
       }
@@ -1205,7 +1185,7 @@ defmodule Aqua.Providers.ThreadTest do
                call(ctx, %{"action" => "post", "text" => "from outside"})
 
       assert {:error, :not_in_a_turn} =
-               post(ctx, %{turn | root_execution_id: "exec_forged"}, %{"text" => "forged"})
+               post(ctx, %{turn | id: "turn_forged"}, %{"text" => "forged"})
 
       assert {:error, {:invalid_argument, _}} = post(ctx, turn, %{"text" => "  "})
 
@@ -1369,15 +1349,8 @@ defmodule Aqua.Providers.ThreadTest do
     defp search(ctx, args), do: call(ctx, Map.put(args, "action", "search"))
 
     # A turn's call, with the lineage the gate stamps.
-    defp in_turn(ctx, turn, args) do
-      call(
-        Sanctum.Context.enter_guest(ctx),
-        Map.merge(
-          %{"thread_id" => turn.thread_id, "root_execution_id" => turn.root_execution_id},
-          args
-        )
-      )
-    end
+    defp in_turn(ctx, turn, args),
+      do: call(Sanctum.Context.enter_guest(ctx), Map.merge(lineage(turn), args))
 
     defp read_threads(ctx, turn) do
       {:ok, %{read_threads: read}} = Aqua.Tape.turn(ctx, turn.id)
@@ -1790,17 +1763,12 @@ defmodule Aqua.Providers.ThreadTest do
       say!(ctx, daily, "a private plan")
       turn = running!(ctx, daily)
 
-      stale = %{
-        "parent_execution_id" => turn.root_execution_id,
-        "attempt" => "att_replaced",
-        "action" => "search",
-        "q" => "private"
-      }
+      stale = %{"fence" => turn.fence - 1, "action" => "search", "q" => "private"}
 
       assert {:error, {:conflict, _}} = in_turn(ctx, turn, stale)
 
       assert {:error, :not_in_a_turn} =
-               in_turn(ctx, %{turn | root_execution_id: "exec_forged"}, %{
+               in_turn(ctx, %{turn | id: "turn_forged"}, %{
                  "action" => "search",
                  "q" => "private"
                })

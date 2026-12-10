@@ -15,7 +15,6 @@ defmodule Aqua.ConsentStatusTest do
   alias Cyfr.Test.Instances
 
   alias Aqua.ConsentStatus
-  alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
@@ -74,12 +73,46 @@ defmodule Aqua.ConsentStatusTest do
   test "an outage fails the whole list; it is never an empty one", %{ctx: ctx} do
     assert {:ok, []} = Aqua.stale_consent_refs(ctx)
 
-    # The agent index is behind its tree: which agents there are cannot
-    # be said, so neither can whether any of them drifted.
-    {:ok, _pending} =
-      Arca.StorageProjectionChanges.begin_edit(Context.actor(ctx), "aqua", "roles/scout.md")
+    # The store cannot list the athanor's entries: which sources there are
+    # cannot be said, so neither can whether any of them drifted.
+    Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
     assert {:error, :unavailable} = Aqua.stale_consent_refs(ctx)
+  end
+
+  # A local reagent whose stored manifest is damaged, beside one whose
+  # consent no longer answers for it: the list fails on the damage alone,
+  # and the row of the source it could read is kept beside the refusal.
+  @tag :capture_log
+  test "a source that cannot be read fails alone: its refusal comes with the rows read",
+       %{ctx: ctx} do
+    for name <- ["status-readable", "status-damaged"] do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest: Jason.encode!(%{"caps" => %{"tools" => ["notes.keep"]}})
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+    end
+
+    readable = "r:local.status-readable"
+    _profile = ConsentFixtures.bindable_profile(ctx, readable)
+    assert {:ok, :stale} = ConsentStatus.state(ctx, readable)
+
+    require Ecto.Query
+
+    {1, _} =
+      Ecto.Query.from(e in Arca.Schemas.Entry,
+        where: e.name == "status-damaged" and e.athanor_id == ^ctx.athanor_id
+      )
+      |> Arca.Repo.update_all(set: [manifest: "{"])
+
+    assert {:error, :corrupt, [%{ref: ^readable, state: :stale}]} = ConsentStatus.stale_refs(ctx)
   end
 
   # The loader answers a head three ways; a page that read an outage as

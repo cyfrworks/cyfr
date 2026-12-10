@@ -182,7 +182,7 @@ defmodule Arca.SchemaVocabularyTest do
 
   describe "a direct write of a status" do
     test "lands every value of an execution's vocabulary and refuses any other", ctx do
-      for status <- ~w(running paused completed failed cancelled) do
+      for status <- ~w(running completed failed cancelled) do
         assert {1, _} = insert!("executions", execution(ctx, status))
       end
 
@@ -193,7 +193,7 @@ defmodule Arca.SchemaVocabularyTest do
          ctx do
       execution_id = execution_row!(ctx)
 
-      for state <- ~w(running paused completed failed cancelled lapsed) do
+      for state <- ~w(running completed failed cancelled lapsed) do
         assert {1, _} = insert!("execution_attempts", attempt(ctx, execution_id, state, nil))
       end
 

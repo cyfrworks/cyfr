@@ -8,7 +8,7 @@ defmodule Arca.Test.UnitLocator do
 
   `Arca.Storage.UnitLocator` is a port: the storage layer must know where
   a unit's bytes begin and end, and cannot know what an entry or an
-  aqua tree is. `Compendium.EntryPath` and `Compendium.AquaPath`
+  aqua tree is. `Compendium.EntryPath` and `Aqua.Files.Path`
   answer it in a deployment; neither exists in a build that holds the
   contracts and Arca alone, so a suite of that build brings its own.
 
@@ -48,7 +48,7 @@ defmodule Arca.Test.UnitLocator do
   end
 
   defmodule Aqua do
-    @moduledoc "Stands in for `Compendium.AquaPath` (`aqua/`)."
+    @moduledoc "Stands in for `Aqua.Files.Path` (`aqua/`)."
 
     @behaviour Arca.Storage.UnitLocator
 

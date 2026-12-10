@@ -5,15 +5,14 @@ defmodule Arca.Schemas.ExecutionAttempt do
   @moduledoc """
   One attempt at an execution: the fence every attempt-scoped write
   names. An execution's `current_attempt` points at the attempt that
-  owns it; `fence` increases with each successor. `state` walks
-  `running | paused` to `completed | failed | cancelled | lapsed`, and
+  owns it, opened with it at its admission under `fence` 1. `state` walks
+  from `running` to `completed | failed | cancelled | lapsed`, and
   `outcome` records what a terminal attempt established:
   `ok | error | result_lost | cancelled | uncertain`. `claimed_by` names
   the runner that attached to the attempt (`Arca.ExecutionAttempts.claim/4`)
-  and stays nil until then; a turn root is never claimed.
+  and stays nil until then.
   `athanor_generation` is the athanor standing the attempt was admitted under
-  (`Prima.ExecutionGrant`), inherited unchanged by a successor and never
-  written after insert. `ended_by` is what ended a lapsed attempt's runner
+  (`Prima.ExecutionGrant`), never written after insert. `ended_by` is what ended a lapsed attempt's runner
   for memory, `cap`, `machine` or `either` (the kernel's counts, which a
   worker service's report of the runner's end carries), written only in
   the write that lapses the attempt (`Arca.ExecutionAttempts.lapse!/4`),

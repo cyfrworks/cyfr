@@ -401,10 +401,8 @@ defmodule Prima.RefusalTest do
     {:held, :conflict},
     {:not_accepted, :conflict},
     {:not_paused, :conflict},
-    {:attempt_not_paused, :conflict},
     {:already_finished, :conflict},
     {:steer_pending, :conflict},
-    {:no_root, :conflict},
     {:turn_over, :conflict},
     {:turn_exists, :conflict},
     {:stale, :conflict},
@@ -561,59 +559,19 @@ defmodule Prima.RefusalTest do
      "Aqua did not start within a minute."}
   ]
 
-  @stale "What Aqua and its crew members may use changed since you granted it."
   @ungranted "You have not granted yet what Aqua and its crew members may use."
-  @revoked "You revoked your grant of what Aqua and its crew members may use."
-  @revoked_while "stopped because you revoked your grant of what Aqua and its crew members " <>
-                   "may use while it worked. Grant it again on your Aqua page"
-  @regranted "stopped because a grant it was working under, Aqua's or its model's key, " <>
+  @regranted "stopped because the grant of its model's key it was working under " <>
                "changed while it worked."
 
   # A turn refused for a grant that moved past it: what moved, then what
   # the person does where it is read.
   @grant_rows [
-    {:agent_changed, :consent_required, @stale},
-    {{:agent_changed, "Aqua", :message}, :consent_required,
-     @stale <>
-       " Your message was not answered: grant it again here when it is asked, or on your " <>
-       "Aqua page, then send your message again."},
-    {{:agent_changed, "Scout", :ask}, :consent_required,
-     @stale <>
-       " Scout did not do this job: grant it again on your Aqua page, then ask Scout for it " <>
-       "again."},
-    {{:agent_changed, "Aqua", :none}, :consent_required,
-     @stale <> " Grant it again on your Aqua page."},
     {:ungranted, :consent_required, @ungranted},
-    {{:ungranted, "Aqua", :message}, :consent_required,
-     @ungranted <>
-       " Your message was not answered: grant it here when it is asked, or on your Aqua " <>
-       "page, then send your message again."},
-    {{:ungranted, "Scout", :ask}, :consent_required,
-     @ungranted <>
-       " Scout did not do this job: grant it on your Aqua page, then ask Scout for it again."},
-    {{:ungranted, "Aqua", :none}, :consent_required,
-     @ungranted <> " Grant it on your Aqua page."},
     {{:consent_moved, "Aqua", :message}, :conflict,
      "Aqua " <> @regranted <> " Send a message to go on."},
     {{:consent_moved, "Scout", :ask}, :conflict,
      "Scout " <> @regranted <> " Ask Scout for it again."},
-    {{:consent_moved, "Aqua", :none}, :conflict, "Aqua " <> @regranted},
-    {:grant_revoked, :consent_required, @revoked},
-    {{:grant_revoked, "Aqua", :message}, :consent_required,
-     @revoked <>
-       " Your message was not answered: grant it again here when it is asked, or on your " <>
-       "Aqua page, then send your message again."},
-    {{:grant_revoked, "Scout", :ask}, :consent_required,
-     @revoked <>
-       " Scout did not do this job: grant it again on your Aqua page, then ask Scout for it " <>
-       "again."},
-    {{:grant_revoked, "Aqua", :none}, :consent_required,
-     @revoked <> " Grant it again on your Aqua page."},
-    {{:consent_revoked, "Aqua", :message}, :consent_required,
-     "Aqua " <> @revoked_while <> ", then send a message to go on."},
-    {{:consent_revoked, "Scout", :ask}, :consent_required,
-     "Scout " <> @revoked_while <> ", then ask Scout for it again."},
-    {{:consent_revoked, "Aqua", :none}, :consent_required, "Aqua " <> @revoked_while <> "."}
+    {{:consent_moved, "Aqua", :none}, :conflict, "Aqua " <> @regranted}
   ]
 
   # The access, setup, program and grant rows are rostered with their
@@ -728,16 +686,8 @@ defmodule Prima.RefusalTest do
                "#{inspect(reason)} reads as #{inspect(Refusal.classify(reason))}"
       end
 
-      # What the Aqua page link says is what a refusal with nothing else
-      # to offer ends with.
-      for {state, ends} <- [
-            agent_changed: "Grant it again on your Aqua page.",
-            ungranted: "Grant it on your Aqua page.",
-            grant_revoked: "Grant it again on your Aqua page."
-          ] do
-        assert Refusal.grant_action(state) == ends
-        assert String.ends_with?(Refusal.message({state, "Aqua", :none}), " " <> ends)
-      end
+      # What the Aqua page link says for a grant not given yet.
+      assert Refusal.grant_action(:ungranted) == "Grant it on your Aqua page."
     end
 
     test "every end of a turn's work on a program reads as its class and its words" do

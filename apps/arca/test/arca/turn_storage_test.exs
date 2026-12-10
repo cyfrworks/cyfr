@@ -40,6 +40,8 @@ defmodule Arca.TurnStorageTest do
 
       {:ok, started} =
         TurnStorage.start(actor, turn.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
           fence: turn.fence,
           recovery_limit: 5
         })
