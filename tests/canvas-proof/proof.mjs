@@ -1481,7 +1481,9 @@ async function chatAfloat(page, viewport) {
   if (!OK(archived)) throw new Error(`the chat was not archived: ${JSON.stringify(archived)}`);
   await showCanvas(page, "start");
 
-  const localTime = line.time !== null && !/UTC$/.test(line.time);
+  // The server writes the time in UTC, `2026-12-11 09:30 UTC`; the page's
+  // own form of it (`localTimes`) is another.
+  const localTime = line.time !== null && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(line.time);
   const onShelf = viewport.posture !== "hand" || (line.shelf_top !== null && line.foot <= line.shelf_top);
   return {
     held: line.inert && line.by && localTime && onShelf && !hit.in_layer && hit.frame === shown.id && reached &&
