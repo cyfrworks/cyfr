@@ -366,6 +366,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
     ref = publish_probe!(ctx, %{"storage" => %{"paths" => ["data/"], "actions" => ["write"]}})
+    always!(ctx, ref, "storage write data/")
     id = Prima.UUID7.execution_id()
     write = %{"write" => ["data/unknown.txt", Base.encode64("x")]}
     input = %{"function" => @in_turn, "args" => %{"ops" => [write]}}
