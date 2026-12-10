@@ -335,6 +335,26 @@ defmodule Opus.TinctureTest do
 
       assert [%{execution_id: _}, %{execution_id: _}] = ScriptedWorker.calls()
     end
+
+    # The arguments name the tincture, never the caller: the person's own
+    # call and the key's are each its own run, so only its own standing
+    # answers cover it, never the tincture's.
+    test "each caller's run names that caller, never the tincture its arguments name",
+         %{issuer: issuer} do
+      _node = tincture!(issuer, "tinc-callers")
+      worker!([%{"answer" => 1}, %{"answer" => 2}])
+      ScriptedWorker.fresh_limits!(issuer, [@dep_ref])
+      narrowed = key_ctx!(issuer, "callers", ["t:local.tinc-callers"])
+
+      assert {:ok, %{"answer" => 1}} = Opus.Tincture.invoke(issuer, args("tinc-callers"))
+      assert {:ok, %{"answer" => 2}} = Opus.Tincture.invoke(narrowed, args("tinc-callers"))
+
+      callers =
+        for %{execution_id: id} <- ScriptedWorker.calls(),
+            do: Arca.Repo.get!(Arca.Schemas.Execution, id).caller
+
+      assert callers == ["person", "key:" <> narrowed.api_key_id]
+    end
   end
 
   describe "telemetry" do

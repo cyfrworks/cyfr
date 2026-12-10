@@ -12,6 +12,17 @@ defmodule Opus.Tincture do
   and its edge to `reference` decides what the dependency may reach
   (`Opus.run_root_edge/5`).
 
+  Whose run it is comes from what admitted the call, never from an
+  argument (`Opus.Record`), so only that caller's own standing answers
+  cover its lines. A frame's call is its tincture's: the one its
+  credential's row pins (`Sanctum.Context`'s `frame_ref`, which only
+  CYFR's own code sets) is the run's caller, and arguments naming another
+  tincture answer `not_found`, as a tincture the frame cannot reach. Any
+  other caller's call is its own, as its `execution.run` would be: a
+  key's, a paired device's or a person's, run on its own context, naming
+  a tincture as far as that context reaches (a key narrowed to named
+  tools opens only a listed tincture's route).
+
   The arguments are the gate's cast of the declared operation's
   (`Opus.Providers.Tincture`); the gate is their one validator, and the
   dependency's `function` and `args` become the run's call document
@@ -39,10 +50,11 @@ defmodule Opus.Tincture do
   @stop [:cyfr, :opus, :tincture, :invoke, :stop]
 
   @doc """
-  Invoke `args["function"]` of `args["reference"]` with `args["args"]` on
-  behalf of the tincture `args["publisher"]`/`args["tincture_name"]`,
-  rooted at the tincture's manifest. The arguments are the gate's cast of
-  the declared operation's.
+  Invoke `args["function"]` of `args["reference"]` with `args["args"]`,
+  rooted at the manifest of the tincture
+  `args["publisher"]`/`args["tincture_name"]`, as the caller `ctx` admits
+  (moduledoc). The arguments are the gate's cast of the declared
+  operation's.
   """
   @spec invoke(Context.t(), map()) :: {:ok, result()} | {:error, Prima.Refusal.t()}
   def invoke(%Context{plane: :guest}, _args),
@@ -57,13 +69,37 @@ defmodule Opus.Tincture do
       "args" => call_args
     } = args
 
-    with {:ok, call} <- Opus.Provider.call(function, call_args),
+    with :ok <- framed(ctx, publisher, name),
+         {:ok, call} <- Opus.Provider.call(function, call_args),
          {:ok, tincture} <- found(Sanctum.TinctureAccess.get_private(ctx, publisher, name)) do
       run(ctx, tincture, reference, call)
     else
       {:error, reason} -> {:error, refusal(reason)}
     end
   end
+
+  # A frame's call names its own tincture, or nothing runs.
+  defp framed(%Context{frame_ref: nil}, _publisher, _name), do: :ok
+  defp framed(%Context{frame_ref: %{publisher: publisher, name: name}}, publisher, name), do: :ok
+  defp framed(%Context{}, _publisher, _name), do: {:error, :not_found}
+
+  # The run's context and the caller handed to it. A frame's run is its
+  # tincture's: the tincture's own context, correlated by the request the
+  # gate filed this call under and started on the frame's admission path
+  # (the root's row records the frame's origin), its caller the tincture
+  # the frame's credential pins. Any other caller's run is on its own
+  # context, whose key, device or person `Opus.Record` names the caller.
+  defp runs_as(%Context{frame_ref: %{publisher: publisher, name: name}} = ctx, tincture) do
+    run_ctx = %{
+      Sanctum.build_tincture_context(ctx, tincture)
+      | request_id: ctx.request_id,
+        origin: ctx.origin
+    }
+
+    {run_ctx, [caller: {:tincture, %{publisher: publisher, name: name}}]}
+  end
+
+  defp runs_as(%Context{} = ctx, _tincture), do: {ctx, []}
 
   # A refusal reads as absence; a store that cannot answer stays
   # unavailable.
@@ -76,15 +112,7 @@ defmodule Opus.Tincture do
   # identity derives from.
   defp run(ctx, tincture, reference, call) do
     tincture_ref = Prima.EntryRef.build("t", tincture.publisher, tincture.name)
-
-    # The run's context is the tincture's, correlated by the request the
-    # gate filed this call under, and started on the caller's admission
-    # path: the root's row records the caller's origin, not the source's.
-    run_ctx = %{
-      Sanctum.build_tincture_context(ctx, tincture)
-      | request_id: ctx.request_id,
-        origin: ctx.origin
-    }
+    {run_ctx, caller} = runs_as(ctx, tincture)
 
     if is_binary(run_ctx.request_id), do: Prima.LoggerContext.set_request_id(run_ctx.request_id)
     Prima.LoggerContext.set_from_context(run_ctx)
@@ -104,15 +132,15 @@ defmodule Opus.Tincture do
     # With no worker service answering, dispatch refuses it
     # `:execution_unavailable` before anything is admitted.
     outcome =
-      Opus.run_root_edge(run_ctx, tincture_ref, reference, call,
-        # The tincture is the run's caller, nearer than the key or person
-        # behind it: the run's context is the tincture's own, which names
-        # no frame.
-        caller: {:tincture, %{publisher: tincture.publisher, name: tincture.name}},
+      Opus.run_root_edge(
+        run_ctx,
+        tincture_ref,
+        reference,
+        call,
         # A frame's invoke names its run: the endpoint minted the id and
         # streams that run's events to the frame. Any other caller's
         # context carries none, and the run takes an id of its own.
-        execution_id: ctx.execution_id
+        caller ++ [execution_id: ctx.execution_id]
       )
 
     duration_ms =

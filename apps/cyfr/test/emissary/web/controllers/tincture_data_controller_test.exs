@@ -539,6 +539,74 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   end
 
   # ---------------------------------------------------------------------------
+  # Whose dependency a frame's call runs
+  # ---------------------------------------------------------------------------
+
+  describe "a frame's call through the tincture action" do
+    # The frame's action `tincture.invoke_protected`, naming the tincture
+    # `name` and the dependency `reference` in its arguments.
+    defp invoke_action(frame, name, reference) do
+      body =
+        TinctureWire.request(:action, %{
+          operation: "tincture.invoke_protected",
+          args: %{
+            "publisher" => "local",
+            "tincture_name" => name,
+            "reference" => reference,
+            "function" => @qualified,
+            "args" => %{"request" => "hello"}
+          }
+        })
+
+      data(:action, body, bearer: frame.bearer)
+    end
+
+    defp root_callers(source),
+      do:
+        Arca.Repo.all(
+          from(e in Arca.Schemas.Execution,
+            where: e.athanor_id == ^source.athanor_id and is_nil(e.parent_execution_id),
+            select: e.caller
+          )
+        )
+
+    test "naming another tincture is refused as one it cannot reach, and nothing runs",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+
+      # B declares the reagent; A declares no reagent, only the action.
+      tincture!(source, "other-b", %{}, [%{"ref" => dep, "reason" => "chat"}])
+      a = tincture!(source, "frame-a", %{"actions" => ["tincture.invoke_protected"]}, [])
+      frame = frame!(source, "frame-a", a)
+
+      conn = invoke_action(frame, "other-b", reference)
+
+      assert conn.status == 404
+      assert %{class: "not_found"} = refused(conn, :action)
+      assert Cyfr.Test.ScriptedWorker.calls() == []
+      assert root_callers(source) == []
+    end
+
+    test "naming its own tincture runs its own dependency, with itself the run's caller",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+
+      a =
+        tincture!(source, "frame-own", %{"actions" => ["tincture.invoke_protected"]}, [
+          %{"ref" => dep, "reason" => "chat"}
+        ])
+
+      frame = frame!(source, "frame-own", a)
+
+      assert invoke_action(frame, "frame-own", reference).status == 200
+      assert [%{input: _}] = Cyfr.Test.ScriptedWorker.calls()
+      assert root_callers(source) == ["tincture:local.frame-own"]
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # A frame's invoke: its run as it happens
   # ---------------------------------------------------------------------------
 

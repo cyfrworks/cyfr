@@ -7,8 +7,10 @@ defmodule Opus.Providers.Tincture do
   declared operation, `invoke_protected`, which roots the run at the
   tincture's manifest and serves a person signed in to this CYFR under
   Sanctum's private-access policy, in the caller's own athanor. Nothing in
-  the arguments selects a tenant. Every surface — the HTTP tincture
-  endpoint, the console shell's iframe bridge and `/mcp` — reaches the
+  the arguments selects a tenant or the run's caller: a frame's call is
+  its own tincture's, and any other caller's its own
+  (`Opus.Tincture`). Every surface — the HTTP tincture endpoint and
+  `/mcp` — reaches the
   invocation through the gate, which authorizes, casts and logs the call
   once; `Opus.Tincture.invoke/2` does the rest. It is not reachable from a
   running chain.
