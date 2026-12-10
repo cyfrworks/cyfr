@@ -1032,11 +1032,11 @@ defmodule PrismWeb.VaultLiveTest do
       refute has_element?(view, share_button(open_ended))
       assert has_element?(view, ~s([data-test="shared-by-you-none"]), "You share no key.")
 
-      # True whatever a recipient grants the key to: no kind is named.
+      # True whatever a recipient uses the key in: no kind is named.
       assert has_element?(
                view,
                ~s([data-test="shared-by-you"] p),
-               "Keys of yours that others on this CYFR may grant to what they run."
+               "Keys of yours that others on this CYFR may use in what they run."
              )
 
       view |> element(share_button(market)) |> render_click()
@@ -1393,7 +1393,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert has_element?(
                view,
                ~s([data-test="shared-with-you"] p),
-               "Keys others on this CYFR share with you, which you may grant to what you run."
+               "Keys others on this CYFR share with you, which you may use in what you run."
              )
 
       Cyfr.Test.Sandbox.end_views()

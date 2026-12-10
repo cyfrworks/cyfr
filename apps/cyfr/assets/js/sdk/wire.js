@@ -301,11 +301,12 @@ export function request(kind, fields, publicIdentity = null) {
   return body
 }
 
-// A public tincture opened as a top-level page has no shell and so no frame
-// credential: its requests carry no bearer and name the tincture instead,
-// as `public: {athanor, publisher, name}`, read from the page's own path
-// (`/t/<athanor>/<publisher>/<name>/…`). The endpoint admits such a request
-// only for a tincture that is public. Any other
+// A tincture's page opened at its address as a top-level page, as Aqua's
+// browser opens one, has no shell and so no frame credential: its requests
+// carry no bearer and name the tincture instead, as `public: {athanor,
+// publisher, name}`, read from the page's own path
+// (`/t/<athanor>/<publisher>/<name>/…`). Aqua's browser answers them as
+// Aqua's calls (`Aqua.PageCalls`) and the endpoint admits none. Any other
 // path — a private version's `/_s/` path among them — names no identity.
 const ATHANOR_SEGMENT = /^@[a-z0-9]+(-[a-z0-9]+)*$/
 const PUBLISHER_SEGMENT = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/

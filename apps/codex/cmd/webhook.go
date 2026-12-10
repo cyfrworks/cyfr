@@ -96,8 +96,7 @@ var webhookUpdateCmd = &cobra.Command{
 	Short: "Update a webhook (no secret rotation)",
 	Long: `Update mutable fields on a webhook: the reagent and function it calls, the
 arguments every delivery passes, signature header, description, or rate limit.
-The HMAC secret is unchanged — use 'cyfr webhook rotate' to replace it. The
-grant a webhook runs under is changed on CYFR's Webhooks page.`,
+The HMAC secret is unchanged — use 'cyfr webhook rotate' to replace it.`,
 	Example: `  cyfr webhook update github-push --target r:local.new-handler --function api#on-push
   cyfr webhook update slack-alerts --args '{"channel":"on-call"}'`,
 	Args: cobra.ExactArgs(1),

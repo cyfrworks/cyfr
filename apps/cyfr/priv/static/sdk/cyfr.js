@@ -957,7 +957,7 @@
       get frame() {
         return frame;
       },
-      /** The public tincture a top-level `/t/…` page names itself as, or null. */
+      /** The tincture a page in Aqua's browser names itself as, from its `/t/…` address, or null. */
       get public() {
         return standalone;
       },
@@ -1030,8 +1030,8 @@
        * frame's one stream connection. On a canvas, a pair the canvas does
        * not declare is refused as `forbidden` before anything is sent; asked
        * for while the canvas is hidden, it sends nothing and opens once the
-       * canvas is shown. A page that is not a frame, a public page among
-       * them, opens no stream: it is refused as `no_frame`.
+       * canvas is shown. A page that is not a frame, one in Aqua's browser
+       * among them, opens no stream: it is refused as `no_frame`.
        * @param {string} name - the stream's name
        * @param {string|null} subject - a literal subject, or null for a stream that takes none
        * @param {function} onEvent - called with {id, event, data} per event; a stream the

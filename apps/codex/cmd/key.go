@@ -53,7 +53,7 @@ var keyCreateCmd = &cobra.Command{
 Run without --name for an interactive form.
 
 Without --scope the key may run tools and read their runs (` + strings.Join(ops.KeyDefaultPermissions, ", ") + `).
-Without --tool it runs any tool you granted.`,
+Without --tool it runs any tool.`,
 	Example: `  cyfr key create --name ci-runner
   cyfr key create --name deploy --tool r:local.ship
   cyfr key create --name builder --scope execute,entry_read,storage_read,entry_manage,storage_write

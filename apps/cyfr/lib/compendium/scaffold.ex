@@ -419,8 +419,8 @@ defmodule Compendium.Scaffold do
         "comment is the description its callers read — and implement it in src/src/lib.rs",
       "Declare the needs and caps blocks in #{Compendium.EntryPath.manifest_name()} " <>
         "through Files — the console's Files page or the files tool; a chain's source tool " <>
-        "reads the manifest but never changes it (storage grants default to none; 'data/' " <>
-        "is the reagent's private scope — grant 'entries/' only when the reagent genuinely " <>
+        "reads the manifest but never changes it (storage defaults to none; 'data/' " <>
+        "is the reagent's private scope — declare 'entries/' only when the reagent genuinely " <>
         "manages entry trees)",
       "For an authenticated API, declare a need with type api_key:<provider>, fields, " <>
         "hosts and attach, plus matching caps.egress; name that need as the connection of " <>
@@ -531,9 +531,6 @@ defmodule Compendium.Scaffold do
     // Shell verbs: cyfr.title("…"), cyfr.close(), cyfr.open("t:local.other").
     // A secret is typed into the shell, never the page: cyfr.credential("name")
     // resolves with {saved} once the shell's prompt closes.
-    // At a public tincture's address the same calls run with no credential.
-    // No page in Prism, the CYFR app or the command line makes a tincture
-    // public yet.
     //
     // On a canvas, cards.js holds the pieces that draw the cards of the thread
     // it is bound to; a module script imports them (cards.js says how).
@@ -1073,9 +1070,6 @@ defmodule Compendium.Scaffold do
     // Shell verbs: cyfr.title("…"), cyfr.close(), cyfr.open("t:local.other").
     // A secret is typed into the shell, never the page: cyfr.credential("name")
     // resolves with {saved} once the shell's prompt closes.
-    // At a public tincture's address the same calls run with no credential.
-    // No page in Prism, the CYFR app or the command line makes a tincture
-    // public yet.
 
     cyfr.ready();
     """

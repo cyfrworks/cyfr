@@ -23,7 +23,7 @@ A frame hidden behind another is **suspended** unless it declares `frame.backgro
 
 ### Reaching the outside
 
-A tincture opens for a person signed in to this CYFR, from its version's files under an asset credential the shell mints for them; it has no address of its own. Its page reaches CYFR alone, and no manifest key adds an origin to it. It reaches the outside through a reagent its manifest names in `dependencies.static`, whose run reaches what that reagent's manifest declares and asks the person at each guarded call, with the tincture as its caller ([Requests](#requests)). Weather Lookup 0.3.0, which CYFR ships, works so: its page calls `r:local.http` with `cyfr.invoke`, the request to `wttr.in` asks the person on a card naming the tincture, and an answer of always for the tincture lets its next lookups through; the run's events reach the invoke that asked as they happen, in a frame and in Aqua's browser alike.
+A tincture opens for a person signed in to this CYFR, from its version's files under an asset credential the shell mints for them; it has no address of its own. Its page reaches CYFR alone, and no manifest key adds an origin to it. It reaches the outside through a reagent its manifest names in `dependencies.static`, or any installed reagent once its `actions` name `execution.run`; either run reaches what that reagent's manifest declares and asks the person at each guarded call, with the tincture as its caller ([Requests](#requests)). Weather Lookup 0.3.0, which CYFR ships, works so: its page calls `r:local.http` with `cyfr.invoke`, the request to `wttr.in` asks the person on a card naming the tincture, and an answer of always for the tincture lets its next lookups through; the run's events reach the invoke that asked as they happen, in a frame and in Aqua's browser alike.
 
 ---
 
@@ -50,7 +50,7 @@ A tincture opens over a canvas, or is one, and its manifest says which: the `tin
 | `tincture.canvas.params` | no | yes | what the canvas reads of a card's `params` ([The canvas declaration](#the-canvas-declaration)) | one shape, as a stream's shape is written |
 | `tincture.canvas.acts` | no | yes | the acts on a card the canvas sends | each of `answer.words`, `dismiss`, `change.words`, `change.params`, once |
 
-Every key of the canvas block is optional. What a tincture without a canvas block may do is its frame's capabilities and background, its streams and its actions; a canvas's is its `data`, its `feeds` and its `acts`. A version that declares more asks again, and one that changes only a size hint, its subjects, its `params`, its `prefs` or its `chrome` asks nothing again.
+Every key of the canvas block is optional. What a tincture without a canvas block may do is its frame's capabilities and background, its streams and its actions; a canvas's is its `data`, its `feeds` and its `acts`. A version reaches what it declares, and nothing asks the person when it declares more.
 
 The smallest tincture without a canvas block and the smallest canvas that reads something:
 
@@ -98,7 +98,7 @@ A tincture is a canvas when its manifest carries the `tincture.canvas` block. Ev
 - `params` is what the canvas reads of a card's `params`, the values a card holds for the canvas that draws it: one shape, of any type, in the grammar a stream's shape is written in ([Streams and feeds](#streams-and-feeds)), each field with its name and type and an `enum`'s values with their readable `labels`. It is the canvas's own layout, kept with the block for whoever writes a card for it to read, and no card is held to it. A card's `params` of `{}` are none: a card reads as holding no `params`, and a `change.params` of `{}` clears them.
 - `acts` names the acts on a card the canvas sends, each once, from `answer.words` (an answer: its picks, its words or both, words the canvas may send as the person's), `dismiss`, `change.words` (a change of a card's `title` or `text`) and `change.params`. A block that declares `acts` names `cards.changes` in its `data`, the stream of the cards it acts on, or publish refuses it.
 
-What the canvas reads and sends is its `data`, `feeds` and `acts`, and a version reaches what it declares. Its `params`, `prefs` and `chrome` carry no authority, so a version that changes only them asks nothing again.
+What the canvas reads and sends is its `data`, `feeds` and `acts`, and a version reaches what it declares. Its `params`, `prefs` and `chrome` carry no authority.
 
 ```json
 {
@@ -599,7 +599,7 @@ Each setting is a platform setting (see the [Configuration Guide](configuration-
 
 ## Security Model
 
-- **The declaration is the ceiling.** A frame opens, and each of its requests is admitted, only for what its version declares. It reaches only the reagents in `dependencies.static`, the actions in `actions` and the streams in `streams`; everything else is refused before dispatch, and every request is recorded as the gate's decision.
+- **The declaration is the ceiling.** A frame opens, and each of its requests is admitted, only for what its version declares. It reaches only the reagents in `dependencies.static`, any installed reagent once `actions` names `execution.run`, the actions in `actions` and the streams in `streams`; everything else is refused before dispatch, and every request is recorded as the gate's decision. Its calls run as its own tincture, one naming another tincture refused `not_found`, and either way a reagent's run asks the person at each guarded call.
 - **One credential per open.** The frame credential is minted for one frame of one person, held to that person's session or key at every request, suspended with its frame, resumed under a new bearer with a deadline of its own when the frame is shown again, and revoked when it closes. A copy of it carries exactly the frame's authority for its remaining life and nothing wider.
 - **Files by path.** A private version's files open only under an asset credential that names that version's digest; a credential leaked in a URL opens that version's bytes for its window and nothing more.
 - **No secrets in the frame.** A reagent's credentials are resolved server-side and outputs are secret-masked before they reach the browser.
