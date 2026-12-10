@@ -562,8 +562,7 @@ defmodule Opus.Host.AttachedFetch do
            %{uri | host: unbracket(pin.host)},
            PinnedTarget.address(pin),
            private_policy: :allow_all,
-           receive_timeout: max(deadline - now(), 1),
-           protocols: [:http1]
+           receive_timeout: max(deadline - now(), 1)
          ) do
       {:ok, pinned} ->
         # The pin's own connect options, opened as a pooled client opens

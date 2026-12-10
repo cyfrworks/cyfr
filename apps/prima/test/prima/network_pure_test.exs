@@ -39,13 +39,11 @@ defmodule Prima.NetworkPureTest do
     assert {:ok, %{uri: ^uri, ip_tuple: ^ip, req_opts: opts}} =
              Network.pin(uri, ip,
                receive_timeout: 71,
-               protocols: [:http1],
                transport_opts: [verify: :verify_peer]
              )
 
     assert opts[:url] == "https://[2001:db8::1]:8443/path?q=1"
     assert opts[:connect_options][:hostname] == "example.test"
-    assert opts[:connect_options][:protocols] == [:http1]
     assert opts[:connect_options][:transport_opts] == [verify: :verify_peer]
 
     assert opts[:receive_timeout] == 71
