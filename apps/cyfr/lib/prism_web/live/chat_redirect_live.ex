@@ -4,9 +4,9 @@
 defmodule PrismWeb.ChatRedirectLive do
   @moduledoc """
   `/chat`, the retired chat page's address, forwards to the person's
-  desktop (`PrismWeb.DesktopLive`), where the chat is CYFR's own overlay
-  beside Aqua's (`PrismWeb.ChatOverlayLive`, its control on the shelf).
-  Its query is dropped: the overlay opens from the shelf, never from an
+  desktop (`PrismWeb.DesktopLive`), where the threads they share with
+  people are rows of the list beside the screen (`PrismWeb.AquaPanelLive`).
+  Its query is dropped: a thread is picked from the list, never from this
   address.
   """
 

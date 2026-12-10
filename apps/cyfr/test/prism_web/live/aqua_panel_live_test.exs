@@ -2,11 +2,15 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule PrismWeb.AquaPanelLiveTest do
-  # The person's own Aqua on the desktop: it opens on today's daily
-  # thread, steps back and forward by day, and its button carries today's
-  # unread count. Beside the shared thread the chat overlay shows, the
-  # panel's send lands in today's thread with that thread read into the
-  # turn, and an answer pastes back onto it, attributed.
+  # The person's list of threads and the one panel on the desktop: the
+  # list picks every thread, Daily, Workspaces and External, whether the
+  # panel is open or not; the panel opens on today's daily thread, steps
+  # back and forward by day, and its button sums today's unread posts and
+  # the External threads holding unread lines. An External thread picked
+  # holds two tabs, its chat and Aqua on today's daily thread, whose send
+  # reads the chat into the turn and whose answer pastes onto a chat,
+  # attributed. Chat's own cases live here: the pair and the thread with
+  # people made, the refusals said, and a seat's end.
   # The panel itself: what the assistant points at stays in the panel, a
   # halt reaches its own turn, a grant is asked in its own layer, Escape
   # and Ctrl+J close it, it keeps its place, its size and its docking
@@ -132,18 +136,32 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {panel, html}
   end
 
-  # The chat overlay on the desktop, opened on the shared thread `thread`.
+  # The panel open on the External thread `thread`, picked from the list,
+  # on its Aqua tab.
   defp beside!(view, thread) do
-    overlay = child!(view, "chat-overlay")
-    overlay |> element("#chat-button") |> render_click()
-    overlay |> element("#shared-thread-#{thread.id} button") |> render_click()
-    overlay
+    {panel, _html} = open_panel(view)
+    panel |> element("#shared-thread-#{thread.id} button") |> render_click()
+    external!(panel, thread)
+    panel |> element("#aqua-panel-to-aqua") |> render_click()
+    panel
+  end
+
+  # The panel turned to the External thread `thread` once the shell shows
+  # it: its chat tab is mounted.
+  defp external!(panel, thread) do
+    wait_until(
+      fn -> render(panel) && find_live_child(panel, "chat-thread-" <> thread.id) != nil end,
+      5_000,
+      "the panel on #{thread.id}"
+    )
+
+    panel
   end
 
   # The panel's pane, turned to thread `id` as a canvas's `aqua` setting
   # turns it: the desktop opens the panel there.
   defp show!(panel, id) do
-    send(panel.pid, {:open, id})
+    send(panel.pid, {:open, :aqua, id})
     render(panel)
     on_thread!(child!(panel, "aqua-panel-pane"), id)
   end
@@ -182,26 +200,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
              Date.to_iso8601(thread.day)
   end
 
-  test "the panel opens on today's daily thread beside the shared thread the chat shows, and a send with its box ticked lands there with that thread read into the turn",
+  test "an External thread's Aqua tab is today's daily thread, its box ticked for that chat, and a plain send lands there with the chat read into the turn",
        %{conn: conn, me: me, team: team, user: user} do
     view = desktop!(conn)
-    beside!(view, team)
+    panel = beside!(view, team)
 
-    {panel, _html} = open_panel(view)
-    assert has_element?(panel, ~s(#aqua-panel-sheet[aria-label="Your Aqua"] header), "Aqua")
+    assert has_element?(
+             panel,
+             ~s(#aqua-panel-sheet[aria-label="Your Aqua"][data-to="aqua"] header),
+             "Aqua"
+           )
 
     pane = child!(panel, "aqua-panel-pane")
     today = today!(me)
     assert thread_of(pane).id == today.id
-    named!(panel, today)
     assert render(pane) =~ "Read #{team.title} with each message"
 
     refute has_element?(pane, ~s(label[title*="room"])),
            "the shared-thread read tooltip still says room"
 
     assert has_element?(pane, ~s(label[title*="thread beside it"]))
-
-    pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
     assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
     Cyfr.Test.ScriptedWorker.script([model_reply("They mean Friday.")])
@@ -328,14 +346,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "beside a shared thread the box starts unticked, and a send that does not ask about it reads nothing of it",
+  test "beside an External thread the box starts ticked, and a send with it unticked reads nothing of the chat",
        %{conn: conn, me: me, team: team} do
     view = desktop!(conn)
-    beside!(view, team)
-    {panel, _html} = open_panel(view)
+    panel = beside!(view, team)
     pane = child!(panel, "aqua-panel-pane")
 
-    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"]))
+    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+    pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
     refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
     Cyfr.Test.ScriptedWorker.script([model_reply("Hello.")])
@@ -353,18 +371,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the pane's box names what the chat shows: another shared thread, and none once the chat closes",
+  test "the pane's box names the External thread picked: another one picked, and none once Daily is picked",
        %{conn: conn, team: team, user: user} do
     {:ok, second} =
       Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Second thread")
 
     view = desktop!(conn)
-    overlay = beside!(view, team)
-    {panel, _html} = open_panel(view)
+    panel = beside!(view, team)
     pane = child!(panel, "aqua-panel-pane")
     assert render(pane) =~ "Read #{team.title} with each message"
 
-    overlay |> element("#shared-thread-#{second.id} button") |> render_click()
+    panel |> element("#shared-thread-#{second.id} button") |> render_click()
 
     wait_until(
       fn -> render(pane) =~ "Read Second thread with each message" end,
@@ -372,13 +389,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "the box naming the second thread"
     )
 
-    overlay |> element("#chat-close") |> render_click()
+    panel |> element("#aqua-panel-daily-row") |> render_click()
     wait_until(fn -> not (render(pane) =~ "with each message") end, 5_000, "no box")
+    refute find_live_child(panel, "chat-thread-" <> second.id)
 
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the tick to read a shared thread is given for that thread alone: the chat on another starts it unticked, and a send there reads nothing of it",
+  test "the box is ticked afresh for each External thread picked: unticked on one, another picked starts ticked, and a send there reads that one",
        %{conn: conn, me: me, team: team, user: user} do
     {:ok, second} =
       Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Second thread")
@@ -392,14 +410,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       )
 
     view = desktop!(conn)
-    overlay = beside!(view, team)
-    {panel, _html} = open_panel(view)
+    panel = beside!(view, team)
     pane = child!(panel, "aqua-panel-pane")
 
     pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
-    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+    refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
-    overlay |> element("#shared-thread-#{second.id} button") |> render_click()
+    panel |> element("#shared-thread-#{second.id} button") |> render_click()
 
     wait_until(
       fn -> render(pane) =~ "Read Second thread with each message" end,
@@ -407,7 +424,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "the box naming the second thread"
     )
 
-    refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
     Cyfr.Test.ScriptedWorker.script([model_reply("Hello.")])
     pane |> form("form", %{"message" => "hello"}) |> render_submit()
@@ -415,17 +432,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     [request] = model_requests()
     text = request_text(request)
-    refute text =~ "the second thread's words"
-    refute text =~ "Read from a shared thread"
+    assert text =~ "the second thread's words"
+    assert text =~ "Read from a shared thread"
 
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "an answer in the panel pastes onto the shared thread, attributed, and that thread's pane shows it",
+  test "an answer in the panel pastes onto the External thread, attributed, and its chat shows it",
        %{conn: conn, user: user, me: me, team: team} do
     view = desktop!(conn)
-    overlay = beside!(view, team)
-    {panel, _html} = open_panel(view)
+    panel = beside!(view, team)
     pane = child!(panel, "aqua-panel-pane")
     Cyfr.Test.ScriptedWorker.script([model_reply("They mean Friday.")])
     pane |> form("form", %{"message" => "what do they mean?"}) |> render_submit()
@@ -466,8 +482,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     assert stored.payload["shared_agent"] == true
 
-    # The shared thread's own pane in the chat heard of it.
-    shared_pane = child!(overlay, "chat-thread-" <> team.id)
+    # The External thread's chat tab heard of it.
+    shared_pane = child!(panel, "chat-thread-" <> team.id)
 
     wait_until(
       fn -> render(shared_pane) =~ "They mean Friday." end,
@@ -575,8 +591,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
     view = desktop!(conn)
-    overlay = beside!(view, team)
-    {panel, _html} = open_panel(view)
+    panel = beside!(view, team)
     Cyfr.Test.ScriptedWorker.script([model_reply("ok")])
     {pane, you_thread} = panel_thread(panel, me, "where are my activities?")
 
@@ -585,11 +600,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert html =~ "Aqua points to"
     assert html =~ PrismWeb.Focus.path(route(mine), "/activities?id=req_abc")
 
-    # The panel is on the thread it was on, and the chat beside it is where
-    # it was.
+    # The panel is on the thread it was on, the External thread's Aqua tab,
+    # and its chat is where it was.
     on_thread!(child!(panel, "aqua-panel-pane"), you_thread.id)
-    named!(panel, you_thread)
-    assert find_live_child(overlay, "chat-thread-" <> team.id)
+    assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
+    assert find_live_child(panel, "chat-thread-" <> team.id)
 
     # Dismissed, it is gone.
     pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
@@ -803,7 +818,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     {200, _} = Arca.Repo.insert_all(Arca.Schemas.Thread, days)
 
-    {panel, _html} = open_panel(desktop!(conn))
+    # The list is drawn with the panel closed.
+    panel = child!(desktop!(conn), "aqua-panel")
+    refute has_element?(panel, "#aqua-panel-sheet")
 
     assert drawn(panel, "#aqua-panel-works", "aqua-panel-work-") == [finished.id]
     Cyfr.Test.Sandbox.end_views()
@@ -1022,7 +1039,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {202, _} = Arca.Repo.insert_all(Arca.Schemas.Thread, rows)
     {listed, [shelved]} = Enum.split(rows, 201)
 
-    {panel, _html} = open_panel(desktop!(conn))
+    panel = child!(desktop!(conn), "aqua-panel")
+    refute has_element?(panel, "#aqua-panel-sheet")
     drawn = drawn(panel, "#aqua-panel-works", "aqua-panel-work-")
 
     assert drawn == Enum.map(listed, & &1.id)
@@ -1216,7 +1234,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "All threads opens the whole list in the panel: daily, workspace, shared and archived ones, each marked, and the search narrows it by title",
+  test "the list's foot shows the whole list: daily, workspace, shared and archived ones, each marked, and the search narrows it by title",
        %{conn: conn, me: me, team: team} do
     today = today!(me)
     going = workspace!(me, "Going")
@@ -1256,16 +1274,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a shared thread chosen from All threads opens in Chat", %{conn: conn, team: team} do
+  test "a shared thread chosen from the whole list is picked: the panel shows its chat and the list marks it",
+       %{conn: conn, team: team} do
     view = desktop!(conn)
-    overlay = child!(view, "chat-overlay")
     {panel, _html} = open_panel(view)
 
     panel |> element("#aqua-panel-all-threads") |> render_click()
     panel |> element("#aqua-panel-thread-#{team.id} button") |> render_click()
 
-    wait_until(fn -> has_element?(overlay, "#chat-sheet") end)
-    wait_until(fn -> find_live_child(overlay, "chat-thread-" <> team.id) != nil end)
+    external!(panel, team)
+    assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+    assert has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"]))
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -1553,13 +1572,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     fire!(me, today!(me), "Morning brief")
-    wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "1") end)
+    # Today's one post and the setup's External thread with an unread line.
+    wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end)
 
     :ok = Aqua.mark_read(me, workspace.id, seen.seq)
 
     # The workspace thread's announcement is heard, and today's count stands.
     render(panel)
-    assert has_element?(panel, "#aqua-panel-unread", "1")
+    assert has_element?(panel, "#aqua-panel-unread", "2")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -1618,11 +1638,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    # The desktop has its own layer, beside the shared thread the chat
-    # shows; the panel is on today's thread.
+    # The desktop has its own layer; the panel is on an External thread's
+    # Aqua tab, today's thread.
     view = desktop!(conn)
-    beside!(view, team)
-    {panel, _html} = open_panel(view)
+    panel = beside!(view, team)
     you_thread = today!(me)
     pane = on_thread!(child!(panel, "aqua-panel-pane"), you_thread.id)
 
@@ -2288,7 +2307,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     refute has_element?(panel, "#aqua-panel-sheet select")
     refute has_element?(panel, "#aqua-panel-delete")
     refute has_element?(panel, ~s(#aqua-panel-sheet [phx-click="delete_thread"]))
-    refute html =~ "New thread"
+    # Its one making is a thread with people.
+    refute html =~ ~r/New thread(?! with people)/
     # Today is where the panel is: no step forward, no Today to return to.
     assert has_element?(panel, "#aqua-panel-day-after[disabled]")
     refute has_element?(panel, "#aqua-panel-today")
@@ -2386,12 +2406,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
     row
   end
 
-  test "the button carries today's unread count: a post raises it, and showing today's thread clears it",
+  test "the button sums today's unread posts and the External threads with unread lines: a post raises it, and showing today's thread takes today's away",
        %{conn: conn, me: me} do
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     today = today!(me)
-    refute has_element?(panel, "#aqua-panel-unread")
+    # The setup's External thread holds a line the person has not read.
+    assert has_element?(panel, "#aqua-panel-unread", "1")
 
     # A post on an earlier day's thread is not today's.
     {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -1))
@@ -2400,7 +2421,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     post = fire!(me, today, "Evening brief")
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+      fn -> has_element?(panel, "#aqua-panel-unread", "3") end,
       5_000,
       "today's two posts counted on the button"
     )
@@ -2409,9 +2430,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
     on_thread!(child!(panel, "aqua-panel-pane"), today.id)
 
     wait_until(
-      fn -> not has_element?(panel, "#aqua-panel-unread") end,
+      fn -> has_element?(panel, "#aqua-panel-unread", "1") end,
       5_000,
-      "the count cleared once today's thread is shown"
+      "today's count cleared once today's thread is shown"
     )
 
     assert {:ok, %{read_seq: seq}} = Threads.get(Sanctum.Context.actor(me), today.id)
@@ -2431,7 +2452,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     panel = child!(view, "aqua-panel")
     _ = render(panel)
     refute has_element?(panel, "#aqua-panel-sheet")
-    refute has_element?(panel, "#aqua-panel-unread")
+    # The setup's External thread's unread line alone.
+    assert has_element?(panel, "#aqua-panel-unread", "1")
     assert Threads.list(actor) == before
 
     {panel, _html} = open_panel(view)
@@ -2459,8 +2481,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
     today = today!(me)
     fire!(me, today, "Morning brief")
 
+    # Each count with the setup's External thread's unread line.
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "1") end,
+      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
       5_000,
       "the post on today's thread counted"
     )
@@ -2474,7 +2497,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     fire!(me, next, "Evening brief")
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+      fn -> has_element?(panel, "#aqua-panel-unread", "3") end,
       5_000,
       "the next day's posts counted"
     )
@@ -2494,8 +2517,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
     fire!(me, east, "Morning brief")
     fire!(me, east, "Evening brief")
 
+    # Each count with the setup's External thread's unread line.
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+      fn -> has_element?(panel, "#aqua-panel-unread", "3") end,
       5_000,
       "the eastern day's two posts counted"
     )
@@ -2508,7 +2532,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     fire!(me, west, "Weekly")
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "1") end,
+      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
       5_000,
       "the western day's one post counted, not the eastern day's two"
     )
@@ -2555,7 +2579,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     render_hook(desktop, "switch_canvas", %{"canvas" => "daily"})
     assert screen(desktop) == "daily"
-    send(panel.pid, {:open, under.id})
+    send(panel.pid, {:open, :aqua, under.id})
     render(panel)
     on_thread!(child!(panel, "aqua-panel-pane"), under.id)
     assert screen(desktop) == workspace.id
@@ -2569,7 +2593,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {:ok, foreign} =
       Arca.Test.Days.thread(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), theirs.id))
 
-    send(panel.pid, {:open, foreign.id})
+    send(panel.pid, {:open, :aqua, foreign.id})
     on_thread!(child!(panel, "aqua-panel-pane"), workspace.id)
     assert screen(desktop) == workspace.id
 
@@ -2727,5 +2751,763 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+  end
+
+  describe "the list and an External thread" do
+    defp instance, do: Arca.Test.SuiteBoot.instance()
+
+    defp named(person), do: Sanctum.Tenancy.Users.display_name(instance(), person.user_id)
+
+    # The person's row of a shared thread, as their list reads it.
+    defp listed_row(person, thread) do
+      {:ok, rows} = Sanctum.SharedThreads.listed(instance(), person.user_id)
+      Enum.find(rows, &(&1.id == thread.id))
+    end
+
+    defp read_seq(me, thread) do
+      {:ok, %{read_seq: seq}} = Threads.get(Sanctum.Context.actor(me), thread.id)
+      seq
+    end
+
+    defp cancel_ask(panel) do
+      panel
+      |> element(~s(#system-layer-panel button[phx-click="dismiss"]), "Cancel")
+      |> render_click()
+
+      render(panel)
+    end
+
+    test "the list shows Daily, each workspace thread not archived and each shared thread the person sits in, a pair by the other's name marked DM, each with its count; a pick of each turns the panel and the screen",
+         %{conn: conn, me: me, user: user, other: other, team: team} do
+      today = today!(me)
+      going = workspace!(me, "Going")
+      _post = finished!(me, going)
+      shelved = workspace!(me, "Shelved")
+      {:ok, _} = Threads.archive(Sanctum.Context.actor(me), shelved.id)
+      {:ok, pair} = Sanctum.SharedThreads.pair(instance(), user.user_id, other.user_id)
+      fire!(me, today, "Morning brief")
+
+      desktop = settled_desktop!(conn)
+      panel = child!(desktop, "aqua-panel")
+
+      # Drawn with the panel closed.
+      refute has_element?(panel, "#aqua-panel-sheet")
+
+      assert has_element?(
+               panel,
+               "#aqua-panel-daily-row",
+               PrismWeb.DisplayHelpers.day_name(today.day)
+             )
+
+      assert has_element?(panel, ~s(#aqua-panel-daily-row [aria-label="1 new"]))
+      assert has_element?(panel, ~s(#aqua-panel-work-#{going.id} [aria-label="1 new"]), "Going")
+      refute has_element?(panel, "#aqua-panel-work-#{shelved.id}")
+      assert has_element?(panel, "#shared-thread-#{pair.id}", named(other))
+      assert has_element?(panel, "#shared-thread-#{pair.id}", "DM")
+      assert has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread="1"]), team.title)
+      refute has_element?(panel, "#shared-thread-#{team.id}", "DM")
+      assert drawn(panel, "#aqua-panel-external", "shared-thread-") == [pair.id, team.id]
+
+      # Each pick turns the panel and the screen, and the list marks it.
+      {panel, _html} = open_panel(desktop)
+      panel |> element("#aqua-panel-work-#{going.id} button") |> render_click()
+      assert screen(desktop) == going.id
+      on_thread!(child!(panel, "aqua-panel-pane"), going.id)
+      assert has_element?(panel, ~s(#aqua-panel-work-#{going.id} button[aria-current="true"]))
+
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+      assert has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"]))
+      refute has_element?(panel, ~s(#aqua-panel-work-#{going.id} button[aria-current]))
+
+      panel |> element("#shared-thread-#{pair.id} button") |> render_click()
+      external!(panel, pair)
+      assert has_element?(panel, "#aqua-panel-external-name", named(other))
+
+      panel |> element("#aqua-panel-daily-row") |> render_click()
+      assert screen(desktop) == "daily"
+      on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+      assert has_element?(panel, ~s(#aqua-panel-daily-row[aria-current="true"]))
+      refute find_live_child(panel, "chat-thread-" <> pair.id)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the search finds a pair by the other's name and an archived thread, whose pick shows its pane; the foot shows earlier days and archived threads; No thread found. where none is",
+         %{conn: conn, me: me, user: user, other: other} do
+      actor = Sanctum.Context.actor(me)
+      today = today!(me)
+      {:ok, earlier} = Threads.daily(actor, Date.add(today.day, -3))
+      shelved = workspace!(me, "Shelved")
+      _post = finished!(me, shelved)
+      {:ok, _} = Threads.archive(actor, shelved.id)
+      {:ok, pair} = Sanctum.SharedThreads.pair(instance(), user.user_id, other.user_id)
+
+      desktop = settled_desktop!(conn)
+      {panel, _html} = open_panel(desktop)
+
+      panel |> form("#aqua-panel-threads-search", %{"title" => named(other)}) |> render_change()
+      assert has_element?(panel, ~s(#aqua-panel-thread-#{pair.id}[data-kind="shared"]), "DM")
+      refute has_element?(panel, "#aqua-panel-external")
+
+      panel |> form("#aqua-panel-threads-search", %{"title" => "sHELV"}) |> render_change()
+      assert drawn(panel, "#aqua-panel-threads", "aqua-panel-thread-") == [shelved.id]
+      assert has_element?(panel, "#aqua-panel-thread-#{shelved.id}", "Archived")
+
+      panel |> element("#aqua-panel-thread-#{shelved.id} button") |> render_click()
+      on_thread!(child!(panel, "aqua-panel-pane"), shelved.id)
+      assert screen(desktop) == shelved.id
+      assert has_element?(panel, "#aqua-panel-day-name", "Shelved")
+      refute has_element?(panel, "#aqua-panel-threads")
+
+      panel
+      |> form("#aqua-panel-threads-search", %{"title" => "no thread is called this"})
+      |> render_change()
+
+      assert has_element?(panel, "#aqua-panel-threads", "No thread found.")
+      panel |> form("#aqua-panel-threads-search", %{"title" => ""}) |> render_change()
+      refute has_element?(panel, "#aqua-panel-threads")
+      assert has_element?(panel, "#aqua-panel-external")
+
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+
+      assert has_element?(
+               panel,
+               ~s(#aqua-panel-thread-#{earlier.id}[data-kind="daily"]),
+               PrismWeb.DisplayHelpers.day_name(earlier.day)
+             )
+
+      assert has_element?(panel, ~s(#aqua-panel-thread-#{shelved.id}[data-archived="true"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "with the panel closed, a workspace thread made and a daily card raised on another screen reach the list",
+         %{conn: conn, me: me} do
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      refute has_element?(panel, "#aqua-panel-sheet")
+
+      work = workspace!(me, "Made elsewhere")
+
+      wait_until(
+        fn -> has_element?(panel, "#aqua-panel-work-#{work.id}", "Made elsewhere") end,
+        5_000,
+        "the workspace thread in the closed panel's list"
+      )
+
+      _card = daily_asks!(me, "Call Ana?")
+
+      wait_until(
+        fn -> has_element?(panel, "#aqua-panel-daily-row", "Needs you") end,
+        5_000,
+        "Needs you on the Daily row of the closed panel's list"
+      )
+
+      refute has_element?(panel, "#aqua-panel-sheet")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an earlier day and then today each mark their own row", %{conn: conn, me: me} do
+      today = today!(me)
+      {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -2))
+      {panel, _html} = open_panel(desktop!(conn))
+      assert has_element?(panel, ~s(#aqua-panel-daily-row[aria-current="true"]))
+
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      assert has_element?(panel, ~s(#aqua-panel-thread-#{today.id} button[aria-current="true"]))
+
+      panel |> element("#aqua-panel-day-before") |> render_click()
+      on_thread!(child!(panel, "aqua-panel-pane"), earlier.id)
+      assert has_element?(panel, ~s(#aqua-panel-thread-#{earlier.id} button[aria-current="true"]))
+      refute has_element?(panel, ~s(#aqua-panel-thread-#{today.id} button[aria-current]))
+
+      panel |> element("#aqua-panel-today") |> render_click()
+      on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+      assert has_element?(panel, ~s(#aqua-panel-thread-#{today.id} button[aria-current="true"]))
+      refute has_element?(panel, ~s(#aqua-panel-thread-#{earlier.id} button[aria-current]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an External pick holds two tabs, one shown, the other keeping its draft; data-to and the button name the tab",
+         %{conn: conn, me: me, team: team} do
+      view = desktop!(conn)
+      {panel, _html} = open_panel(view)
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+
+      # A pick shows the chat; the pane, on today's daily thread, stays
+      # mounted under it, hidden.
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+      assert has_element?(panel, ~s(#aqua-panel-to-chat[aria-selected="true"]))
+      assert has_element?(panel, "#aqua-panel-button", team.title)
+      assert has_element?(panel, ~s(div.hidden > #aqua-panel-pane))
+      refute has_element?(panel, ~s(#aqua-panel-chat.hidden))
+      chat = child!(panel, "chat-thread-" <> team.id)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
+
+      chat |> element("#shared-input") |> render_change(%{"content" => "to the people"})
+      panel |> element("#aqua-panel-to-aqua") |> render_click()
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
+      assert has_element?(panel, "#aqua-panel-button", "Aqua")
+      refute has_element?(panel, "#aqua-panel-button", team.title)
+      assert has_element?(panel, ~s(#aqua-panel-chat.hidden))
+      refute has_element?(panel, ~s(div.hidden > #aqua-panel-pane))
+
+      pane |> element("textarea[name=message]") |> render_change(%{"message" => "to Aqua"})
+      panel |> element("#aqua-panel-to-chat") |> render_click()
+
+      assert :sys.get_state(chat.pid).socket.assigns.input == "to the people"
+      assert :sys.get_state(pane.pid).socket.assigns.input == "to Aqua"
+      assert find_live_child(panel, "chat-thread-" <> team.id).pid == chat.pid
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a second External pick made as the pane mounts is the room its next send reads",
+         %{conn: conn, me: me, team: team, user: user} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Second thread")
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), user.user_id, second.id, "second words")
+
+      view = desktop!(conn)
+      panel = child!(view, "aqua-panel")
+
+      # Picked with the panel closed: the list marks it, and the panel opens
+      # on it next.
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+
+      wait_until(
+        fn -> has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"])) end,
+        5_000,
+        "the pick marked"
+      )
+
+      # Opened, its pane mounts on that room; the second pick follows at once.
+      panel |> element("#aqua-panel-button") |> render_click()
+      panel |> element("#shared-thread-#{second.id} button") |> render_click()
+      external!(panel, second)
+      panel |> element("#aqua-panel-to-aqua") |> render_click()
+      pane = child!(panel, "aqua-panel-pane")
+
+      wait_until(
+        fn -> render(pane) =~ "Read Second thread with each message" end,
+        5_000,
+        "the box naming the second thread"
+      )
+
+      Cyfr.Test.ScriptedWorker.script([model_reply("Noted.")])
+      pane |> form("form", %{"message" => "what is there?"}) |> render_submit()
+      settled_today!(me)
+
+      [request] = model_requests()
+      text = request_text(request)
+      assert text =~ "second words"
+      refute text =~ "ship friday"
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "each view's read mark moves only while it is in sight: not the daily thread under the chat, not the chat under Aqua, neither under the hand's list",
+         %{conn: conn, me: me, team: team, user: user, other: other} do
+      view = desktop!(conn)
+      {panel, _html} = open_panel(view)
+      today = today!(me)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+      assert %{unread: 1} = listed_row(user, team)
+
+      # The chat in sight: everything in it is read.
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
+
+      # A daily line lands while the chat shows: today stays unread.
+      post = fire!(me, today, "Morning brief")
+      wait_until(fn -> render(pane) =~ "Morning brief" end, 5_000, "the line in the pane")
+      refute read_seq(me, today) == post.seq
+
+      # The Aqua tab brings it into sight; a chat line landing there stays
+      # unread.
+      panel |> element("#aqua-panel-to-aqua") |> render_click()
+      wait_until(fn -> read_seq(me, today) == post.seq end, 5_000, "today read in sight")
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "are you there?")
+      chat = child!(panel, "chat-thread-" <> team.id)
+      wait_until(fn -> render(chat) =~ "are you there?" end, 5_000, "the line in the chat")
+      render(panel)
+      assert %{unread: 1} = listed_row(user, team)
+
+      # The hand's list hides both: neither moves.
+      render_click(panel, "back", %{})
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
+      later = fire!(me, today, "Evening brief")
+      wait_until(fn -> render(pane) =~ "Evening brief" end, 5_000, "the second line in the pane")
+      panel |> element("#aqua-panel-to-chat") |> render_click()
+      render(panel)
+      assert read_seq(me, today) == post.seq
+      assert %{unread: 1} = listed_row(user, team)
+
+      # Picked again, the chat comes into sight and is read.
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="thread"]))
+      wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
+      refute read_seq(me, today) == later.seq
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Paste on an Aqua answer in a workspace thread and in an earlier day names the External thread last picked, offers the others, and lands in the one chosen with its credit",
+         %{conn: conn, me: me, team: team, user: user} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Second thread")
+      work = workspace!(me, "Moon report")
+      post = finished!(me, work)
+
+      view = desktop!(conn)
+      panel = beside!(view, team)
+      panel |> element("#shared-thread-#{second.id} button") |> render_click()
+      external!(panel, second)
+
+      panel |> element("#aqua-panel-work-#{work.id} button") |> render_click()
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+      first = ~s(button[phx-click="paste"][phx-value-id="#{post.id}"])
+
+      assert has_element?(
+               pane,
+               ~s(#{first}[phx-value-to="#{second.id}"]),
+               "Paste to Second thread"
+             )
+
+      assert has_element?(pane, ~s(details #{first}[phx-value-to="#{team.id}"]), team.title)
+
+      pane |> element(~s(details #{first}[phx-value-to="#{team.id}"])) |> render_click()
+      {:ok, said} = Sanctum.SharedThreads.messages(instance(), user.user_id, team.id)
+      copy = Enum.find(said, &(&1.content == "Done here"))
+      assert copy.author == user.user_id
+
+      {:ok, stored} =
+        Arca.SharedMessages.get(Prima.Actor.system(instance()), team.id, user.user_id, copy.id)
+
+      assert stored.payload["shared_agent"] == true
+      {:ok, second_said} = Sanctum.SharedThreads.messages(instance(), user.user_id, second.id)
+      refute Enum.any?(second_said, &(&1.content == "Done here"))
+
+      # An earlier day's answer names the same chat first.
+      actor = Sanctum.Context.actor(me)
+      {:ok, earlier} = Threads.daily(actor, Date.add(today!(me).day, -1))
+      said = said!(me, earlier, "An earlier answer")
+      panel |> element("#aqua-panel-daily-row") |> render_click()
+      on_thread!(pane, today!(me).id)
+      panel |> element("#aqua-panel-day-before") |> render_click()
+      on_thread!(pane, earlier.id)
+
+      assert has_element?(
+               pane,
+               ~s(button[phx-click="paste"][phx-value-id="#{said.id}"][phx-value-to="#{second.id}"]),
+               "Paste to Second thread"
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Delete in the pane and Leave in the chat each ask on the panel's layer, from each tab; Cancel changes nothing and the yes does the act",
+         %{conn: conn, me: me, team: team, user: user} do
+      actor = Sanctum.Context.actor(me)
+      view = desktop!(conn)
+      panel = beside!(view, team)
+      today = today!(me)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+      chat = child!(panel, "chat-thread-" <> team.id)
+      delete = ~s([id$="-menu"] button[phx-click="ask_delete"])
+
+      # Leave, from the chat tab.
+      panel |> element("#aqua-panel-to-chat") |> render_click()
+      chat |> element(~s([phx-click="ask_leave"])) |> render_click()
+      render(panel)
+      assert %{label: _leave} = ask_card(panel, "system-layer-panel")
+      cancel_ask(panel)
+      render(chat)
+      assert ask_card(panel, "system-layer-panel") == nil
+      assert {:ok, _} = Sanctum.SharedThreads.get(instance(), user.user_id, team.id)
+
+      # Delete, from the Aqua tab.
+      panel |> element("#aqua-panel-to-aqua") |> render_click()
+      pane |> element(delete) |> render_click()
+      render(panel)
+      assert %{title: "Delete this thread?"} = ask_card(panel, "system-layer-panel")
+      cancel_ask(panel)
+      render(pane)
+      assert {:ok, _} = Threads.get(actor, today.id)
+
+      pane |> element(delete) |> render_click()
+      render(panel)
+      answer_ask(panel, "system-layer-panel")
+      render(pane)
+      assert {:error, :not_found} = Threads.get(actor, today.id)
+
+      panel |> element("#aqua-panel-to-chat") |> render_click()
+      chat |> element(~s([phx-click="ask_leave"])) |> render_click()
+      render(panel)
+      answer_ask(panel, "system-layer-panel")
+      render(chat)
+
+      wait_until(
+        fn ->
+          match?({:error, _}, Sanctum.SharedThreads.get(instance(), user.user_id, team.id))
+        end,
+        5_000,
+        "the person left the thread"
+      )
+
+      wait_until(fn -> not has_element?(panel, "#shared-thread-#{team.id}") end)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the shell opens the panel on the list, on an External thread's chat and on its Aqua tab",
+         %{conn: conn, team: team} do
+      panel = child!(desktop!(conn), "aqua-panel")
+
+      send(panel.pid, {:open, :list, nil})
+      render(panel)
+      assert has_element?(panel, "#aqua-panel-sheet")
+      assert_push_event(panel, "aqua:list", %{})
+
+      send(panel.pid, {:open, :chat, team.id})
+      external!(panel, team)
+      wait_until(fn -> has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"])) end)
+
+      send(panel.pid, {:open, :aqua, team.id})
+
+      wait_until(fn ->
+        render(panel) && has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
+      end)
+
+      # No ref: the External thread picked, on the tab asked.
+      send(panel.pid, {:open, :chat, nil})
+
+      wait_until(fn ->
+        render(panel) && has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+      end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  describe "Chat's cases, in the list" do
+    test "a click on a person finds or makes the pair and picks it", %{
+      conn: conn,
+      user: user,
+      other: other
+    } do
+      {panel, _html} = open_panel(desktop!(conn))
+
+      panel
+      |> element(~s(#aqua-panel-people button[phx-value-user-id="#{other.user_id}"]))
+      |> render_click()
+
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      assert [pair] = for(%{kind: "pair"} = thread <- threads, do: thread)
+      external!(panel, pair)
+      assert has_element?(panel, "#shared-thread-" <> pair.id)
+      assert has_element?(panel, ~s(#shared-thread-#{pair.id} button[aria-current="true"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a refused pair, a thread the person does not sit in and a name that is no name each say so",
+         %{conn: conn, user: user} do
+      stranger = test_user()
+
+      {:ok, theirs} =
+        Sanctum.SharedThreads.create(instance(), stranger.user_id, "Theirs #{stranger.namespace}")
+
+      {panel, _html} = open_panel(desktop!(conn))
+      refute has_element?(panel, "#shared-thread-" <> theirs.id)
+
+      render_click(panel, "open_dm", %{"user-id" => stranger.user_id})
+      assert has_element?(panel, "#aqua-panel-error", "Could not open a pair: ")
+
+      render_click(panel, "open_shared", %{"id" => theirs.id})
+      assert has_element?(panel, "#aqua-panel-error", "That thread cannot be opened")
+      refute render(panel) =~ "Theirs #{stranger.namespace}"
+      refute find_live_child(panel, "chat-thread-" <> theirs.id)
+
+      panel |> element("#aqua-panel-error") |> render_click()
+      refute has_element?(panel, "#aqua-panel-error")
+
+      panel |> element("#new-with-people") |> render_click()
+
+      html =
+        panel
+        |> form("#new-shared-thread", %{"title" => "Nope", "people" => "Not A Name"})
+        |> render_submit()
+
+      assert html =~ "is not a name"
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      refute Enum.any?(threads, &(&1.title == "Nope"))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "New thread with people makes the thread with the people named, picks it, and says who could not be added",
+         %{conn: conn, user: user} do
+      carol = test_user()
+
+      %{account: %{identifier: identifier}, dir: dir} =
+        Sanctum.Test.DirectoryServer.member!(carol.user_id)
+
+      record_namespace!(carol)
+      Sanctum.Test.RegistryStub.handles!(%{carol.namespace => identifier}, dir.url)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-with-people") |> render_click()
+
+      panel
+      |> form("#new-shared-thread", %{
+        "title" => "Garden",
+        "people" => "@#{carol.namespace}, nobody-here"
+      })
+      |> render_submit()
+
+      render_async(panel, 5_000)
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      garden = Enum.find(threads, &(&1.title == "Garden"))
+      external!(panel, garden)
+      assert has_element?(panel, "#aqua-panel-error", "Not added: nobody-here")
+
+      {:ok, people} = Sanctum.SharedThreads.people(instance(), user.user_id, garden.id)
+
+      assert Enum.sort(for %{status: "active", user_id: id} <- people, do: id) ==
+               Enum.sort([user.user_id, carol.user_id])
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A name is asked of the registry, which holds it here until the test
+    # releases it, past the browser's 30 s wait on the event (stood in for
+    # by one second), then answers that no one holds it.
+    test "New thread with people, a name held at the registry, answers at once, says so, starts no second thread, and shows who could not be added",
+         %{conn: conn, user: user} do
+      test = self()
+
+      Sanctum.Test.RegistryStub.start!(fn %{method: "GET", path: "/v1/handles/" <> _} ->
+        send(test, {:held, self()})
+
+        receive do
+          :release -> :ok
+        end
+
+        Sanctum.Test.RegistryStub.refusal(:handle_not_found)
+      end)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-with-people") |> render_click()
+      form = %{"title" => "Slow", "people" => "slow-name"}
+
+      start = fn ->
+        pushed(fn -> panel |> form("#new-shared-thread", form) |> render_submit() end)
+      end
+
+      html = start.()
+      assert_receive {:held, held}, 5_000
+
+      try do
+        assert is_binary(html), "the panel did not answer while the registry held the name"
+        assert html =~ "Starting the thread…"
+        assert is_binary(start.())
+        # sleep-ok: two seconds held, past the browser's wait twice, in which the panel must not
+        # leave "Starting the thread…"
+        Process.sleep(2_000)
+        assert render(panel) =~ "Starting the thread…"
+      after
+        send(held, :release)
+      end
+
+      render_async(panel, 5_000)
+      refute_receive {:held, _second}, 500
+
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      assert [slow] = Enum.filter(threads, &(&1.title == "Slow"))
+      external!(panel, slow)
+      assert render(panel) =~ "Not added: slow-name"
+      refute render(panel) =~ "Starting the thread…"
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a person added in the new thread's chat takes back the refusal of their name, and the others stay said",
+         %{conn: conn, user: user} do
+      dave = test_user()
+
+      %{account: %{identifier: identifier}, dir: dir} =
+        Sanctum.Test.DirectoryServer.member!(dave.user_id)
+
+      record_namespace!(dave)
+      # No account holds the name yet.
+      Sanctum.Test.RegistryStub.handles!(%{}, dir.url)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#new-with-people") |> render_click()
+
+      panel
+      |> form("#new-shared-thread", %{
+        "title" => "Garden",
+        "people" => "#{dave.namespace}, nobody-here"
+      })
+      |> render_submit()
+
+      render_async(panel, 5_000)
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      garden = Enum.find(threads, &(&1.title == "Garden"))
+      external!(panel, garden)
+      assert has_element?(panel, "#aqua-panel-error", "Not added: #{dave.namespace} (")
+      assert has_element?(panel, "#aqua-panel-error", "nobody-here (")
+
+      # The name's account appears, and the person is added from the chat.
+      Sanctum.Test.RegistryStub.handles!(%{dave.namespace => identifier}, dir.url)
+      chat = child!(panel, "chat-thread-" <> garden.id)
+      chat |> form("#shared-add", %{"person" => "@#{dave.namespace}"}) |> render_submit()
+      render_async(chat, 5_000)
+      assert has_element?(chat, "#shared-flash-info", "Added.")
+
+      wait_until(
+        fn -> not has_element?(panel, "#aqua-panel-error", dave.namespace) end,
+        5_000,
+        "the refusal of the name added taken back"
+      )
+
+      assert has_element?(panel, "#aqua-panel-error", "Not added: nobody-here (")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A list never read is no empty list: the panel says it could not be
+    # read, and never that the person shares no thread. The failed reads log.
+    @tag :capture_log
+    test "a list of shared threads that cannot be read is said, and not as no thread shared; one that reads empty says so",
+         %{conn: conn} do
+      Arca.Repo.query!("ALTER TABLE thread_members RENAME TO thread_members_gone")
+
+      try do
+        panel = child!(desktop!(conn), "aqua-panel")
+
+        assert has_element?(panel, "#aqua-panel-error", "Your shared threads could not be read")
+        refute render(panel) =~ "You share no thread with anyone yet."
+      after
+        Arca.Repo.query!("ALTER TABLE thread_members_gone RENAME TO thread_members")
+      end
+
+      loner = test_user()
+      own = Sanctum.Test.People.athanor!(loner.user_id)
+      hold_fill!(own)
+      panel = child!(desktop!(log_in_user(build_conn(), loner, athanor_id: own.id)), "aqua-panel")
+      assert has_element?(panel, "#aqua-panel-external", "You share no thread with anyone yet.")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the list reads the threads again on each change, and a thread the person was taken out of says so and leaves the list",
+         %{conn: conn, user: user, other: other} do
+      {panel, _html} = open_panel(desktop!(conn))
+      user_id = user.user_id
+      :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.shared_threads(user.user_id))
+
+      {:ok, late} =
+        Sanctum.SharedThreads.create(instance(), other.user_id, "Late #{other.namespace}")
+
+      late_id = late.id
+      refute has_element?(panel, "#shared-thread-" <> late.id)
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance(), other.user_id, late.id, user_id: user.user_id)
+
+      assert_receive %Cyfr.Bus.SharedThreadChanged{user_id: ^user_id, thread_id: ^late_id}, 5_000
+
+      wait_until(
+        fn -> has_element?(panel, "#shared-thread-#{late.id}", "Late #{other.namespace}") end,
+        5_000,
+        "the added thread in the list"
+      )
+
+      {:ok, _} =
+        Sanctum.SharedThreads.rename(
+          instance(),
+          other.user_id,
+          late.id,
+          "Later #{other.namespace}"
+        )
+
+      wait_until(
+        fn -> has_element?(panel, "#shared-thread-#{late.id}", "Later #{other.namespace}") end,
+        5_000,
+        "the renamed thread in the list"
+      )
+
+      panel |> element("#shared-thread-#{late.id} button") |> render_click()
+      external!(panel, late)
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, late.id, user_id: user.user_id)
+
+      wait_until(
+        fn -> render(panel) =~ "You are no longer in that thread." end,
+        5_000,
+        "the thread the person left said"
+      )
+
+      refute has_element?(panel, "#shared-thread-" <> late.id)
+      refute find_live_child(panel, "chat-thread-" <> late.id)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the chat is CYFR's own: no frame, and every sharing act in its own thread view",
+         %{conn: conn, team: team} do
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      chat = child!(panel, "chat-thread-" <> team.id)
+      html = render(panel) <> render(chat)
+
+      refute html =~ "<iframe"
+      refute html =~ "phx-hook=\"IframeBridge\""
+      assert html =~ "ship friday"
+
+      for click <- ~w(toggle_invite ask_archive ask_leave),
+          do: assert(has_element?(chat, ~s([phx-click="#{click}"])), click)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  # An event as the browser pushes it: waited on no longer than the
+  # browser waits, stood in for by one second.
+  defp pushed(fun) do
+    task = Task.async(fun)
+
+    case Task.yield(task, 1_000) do
+      {:ok, html} -> html
+      nil -> :unanswered
+    end
+  end
+
+  # A line of Aqua's on `thread`, put by a turn that then ends.
+  defp said!(me, thread, content) do
+    actor = Sanctum.Context.actor(me)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: me.user_id, sent_by: "person", content: "say something"},
+        turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
+      })
+
+    {:ok, post} =
+      Aqua.Tape.post(me, turn, %{
+        id: Prima.UUID7.generate_id("msg"),
+        content: content,
+        payload: %{"post" => true}
+      })
+
+    {:ok, current} = Aqua.Tape.turn(me, turn.id)
+    {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
+    post
   end
 end
