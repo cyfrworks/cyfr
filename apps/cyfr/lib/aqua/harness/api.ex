@@ -15,8 +15,8 @@ defmodule Aqua.Harness.Api do
   nothing. It drains the steer, reads the turn's rows (`work.history`),
   plans the request (a compaction first when the window is full, preceded
   by a note flush), records the model step before the call, starts the
-  call host-side in a child worker under the turn's pinned brain grant
-  (the guest's HostAPI names no such grant), and commits
+  call host-side in a child worker as a root of the brain release the
+  turn pinned, on its own manifest (`Opus.run_root/4`), and commits
   the whole answer, its text, its asks and its usage, in one write
   (`Aqua.Tape.commit_events/3`) before the loop is told of it. The loop
   decides and runs the asks, a flush's among them; an answer that calls
@@ -31,8 +31,8 @@ defmodule Aqua.Harness.Api do
   Every end is a reason (`Prima.Refusal`), never a sentence; the engine
   writes it.
 
-  Its call runs as a root of its own under the brain's grant the turn
-  pinned, naming the turn and its step. A newer post supersedes the
+  Its call runs as a root of its own on the brain's manifest, naming the
+  turn and its step. A newer post supersedes the
   calls not yet started (`supersedes?`). A Stop while the call runs stops
   its worker, cancels its child, joins what the child read and closes the
   step as stopped (`stop/1`).
@@ -53,7 +53,7 @@ defmodule Aqua.Harness.Api do
   # abandoned, so text a declined step streamed is withdrawn, never shown
   # beside the retry's (`Aqua.Loop.Stream`).
   @recoverable ~w(rate-limited overloaded incomplete-stream)
-  # A decline for want of a key bound to the brain is the brain's own
+  # A decline for want of a key the brain may use is the brain's own
   # state, a key to enter (`Aqua.Loop.Turn.key_refusals/0`); a key the
   # provider refused (`authentication`) is the provider's to say.
   @setup Turn.key_refusals()
@@ -168,8 +168,8 @@ defmodule Aqua.Harness.Api do
   # ask of the last round or a page's, whose result the next request
   # carries; a round when a post waits or the last answer was not one that
   # called nothing, and otherwise the work is done. A turn whose row pins
-  # no brain grant (a server's line that no longer stood) asks no model:
-  # it is done, unless a post asks it again, which no brain can answer.
+  # no brain (a server's line that no longer stood) asks no model: it is
+  # done, unless a post asks it again, which no brain can answer.
   defp act(%__MODULE__{over?: true} = state), do: state
 
   defp act(%__MODULE__{} = state) do
@@ -178,7 +178,7 @@ defmodule Aqua.Harness.Api do
         Enum.any?(steps, &open_ask?/1) ->
           state
 
-        state.spec.brain_authority == nil ->
+        not is_binary(state.turn.brain_ref) ->
           if Tape.steer_pending?(guest(state), state.turn),
             do: refused(state, {:crew_unready, Turn.brain_title(state.spec.agent), :unavailable}),
             else: done(state)
@@ -262,8 +262,6 @@ defmodule Aqua.Harness.Api do
   defp unopened(state, _reason), do: lost(state, :write_failed)
 
   defp ask_model(%__MODULE__{} = state, step, request, retained, retries) do
-    pinned = state.turn.brain_profile_id
-
     case model_call(state, step, request, retained) do
       {:ok, data} ->
         on_response(state, step, data)
@@ -295,23 +293,9 @@ defmodule Aqua.Harness.Api do
             end
         end
 
-      # The brain's grant stands but holds no key to use, as the brain
-      # declines or as its admission refuses it: the brain's own state.
+      # The brain has no key to use, as it declines: the brain's own state.
       {:declined, %{"kind" => kind} = declined} when kind in @setup ->
         no_key(state, step, declined["message"])
-
-      # The brain's grant the turn pinned moved since: its key bound again
-      # (its root's admission refuses the moved revision, or its attempt
-      # finds it moved) or taken back (its profile no longer selectable).
-      # The turn stops saying so.
-      {:error, moved} when moved == :retry_grant_moved or moved == {:not_found, pinned} ->
-        regranted(state, step)
-
-      {:error, {:setup_required, %{reason: "consent_moved"}}} ->
-        regranted(state, step)
-
-      {:error, {:setup_required, _detail}} ->
-        no_key(state, step, "setup_required")
 
       {:declined, %{"kind" => @refused_key} = declined} ->
         then_refused(
@@ -339,9 +323,9 @@ defmodule Aqua.Harness.Api do
     end
   end
 
-  # A brain whose grant holds no key to use is said as the brain's own
-  # state, a line pointing at the Aqua page (`Aqua.Crew.unready/1`'s
-  # `:no_key`), where its row in Aqua's setup takes the key.
+  # A brain with no key to use is said as the brain's own state, a line
+  # pointing at the Aqua page (`Aqua.Crew.unready/1`'s `:no_key`), whose
+  # row links the Vault page, where the key is entered.
   defp no_key(%__MODULE__{} = state, step, error) do
     then_refused(
       state,
@@ -603,14 +587,14 @@ defmodule Aqua.Harness.Api do
     end
   end
 
-  # The request offers web search when the policy turns it on, the grant
-  # carries it and the model has the tool.
+  # The request offers web search when the policy turns it on, the turn's
+  # authority carries it and the model has the tool.
   defp offers_search?(spec),
     do: Request.offers_search?(spec.offered, spec.authority, spec.capabilities)
 
   # The brain runs as a root of its own, started host-side in a worker,
-  # under the brain's own profile and consent the turn pinned
-  # (`Aqua.Loop.Turn`), naming the turn and its step: the
+  # on the manifest of the release the turn pinned (`Aqua.Loop.Turn`),
+  # naming the turn and its step: the
   # answer is the chat's response, its `declined`, CYFR's error, or the
   # worker's death. The worker is waited for until the run ends, as every
   # worker is (`model_wait/3`). A chat step's text streams to the
@@ -628,12 +612,7 @@ defmodule Aqua.Harness.Api do
   # mark, the engine's frames and rule then given it, as the `chat` call
   # (`Aqua.ModelChat.chat/1`). The one place a request of any purpose
   # passes before it leaves.
-  defp regranted(state, step) do
-    moved = {:consent_moved, state.work.title, Aqua.Loop.Turn.again(state.turn)}
-    then_refused(state, closed(state, step, "consent_moved"), moved)
-  end
-
-  defp model_call(%__MODULE__{spec: spec} = state, step, request, retained) do
+  defp model_call(%__MODULE__{} = state, step, request, retained) do
     instance = ctx(state).instance
     mark = Reader.mark(instance, state.turn.thread_id)
     call = Aqua.ModelChat.chat(Reader.deliver(instance, request, mark))
@@ -645,8 +624,7 @@ defmodule Aqua.Harness.Api do
     stream = streamed && Aqua.Loop.Stream.open(guest, step.child_execution_id, streamed)
 
     run = fn ->
-      Opus.run_root(ctx(state), {:id, turn.brain_profile_id}, spec.brain_ref, call,
-        consent_id: turn.brain_consent_id,
+      Opus.run_root(ctx(state), turn.brain_ref, call,
         turn_id: turn.id,
         step: %{id: step.id, generation: step.generation},
         execution_id: step.child_execution_id,
@@ -794,7 +772,7 @@ defmodule Aqua.Harness.Api do
 
   defp compact(%__MODULE__{spec: spec} = state, rows, reading, files, flush? \\ true) do
     # Size the request the way the executor will: it encodes the call and
-    # refuses it past the consented cap of the node being entered, which for
+    # refuses it past the manifest's cap of the node being entered, which for
     # a model call is the brain, not the agent. Without this the turn
     # fails at admission on a request compaction could have made fit.
     excerpt = if state.excerpt_sent?, do: nil, else: spec.excerpt

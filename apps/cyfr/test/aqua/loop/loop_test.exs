@@ -161,11 +161,11 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(run(ctx, again), 30_000)
   end
 
-  test "the brain's consented cap answers to a name, not to the ref the spec carries", %{
+  test "the cap the brain's manifest asks answers to a name, not to the ref the spec carries", %{
     ctx: ctx
   } do
-    # The brain's own grant consents its cap.
-    {:ok, authority} = Opus.authority_for(ctx, :default, @model)
+    # The root a run of the brain stands on, built from its manifest.
+    {:ok, authority} = Opus.authority_for(ctx, nil, @model)
 
     # What `Aqua.Models.release/2` resolves, and so what the spec holds.
     versioned = @model <> ":2.0.0"
@@ -182,7 +182,7 @@ defmodule Aqua.LoopTest do
     assert is_integer(cap) and cap > 0
   end
 
-  test "the spec a turn runs on carries the cap its brain is consented at", %{
+  test "the spec a turn runs on carries the cap its brain's manifest asks", %{
     ctx: ctx,
     thread: thread
   } do
@@ -201,18 +201,19 @@ defmodule Aqua.LoopTest do
   end
 
   test "a turn has no deadline of its own: it completes, each answer of its brain held to the " <>
-         "brain's consented timeout",
+         "timeout its manifest asks",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "take your time")
     script!([reply("hi")])
     assert :completed = Task.await(run(ctx, turn), 30_000)
 
-    # What still bounds it is each answer of its brain, held to the brain's
-    # own consented timeout.
+    # What still bounds it is each answer of its brain, held to the timeout
+    # its manifest asks, on the root each call stands on.
     {:ok, pinned} = Tape.turn(ctx, turn.id)
     {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
     {:ok, name_ref} = Prima.EntryRef.to_name_ref(spec.brain_ref)
-    {:ok, brain} = Prima.Authority.node_limits(spec.brain_authority, name_ref)
+    {:ok, authority} = Opus.authority_for(ctx, nil, spec.brain_ref)
+    {:ok, brain} = Prima.Authority.node_limits(authority, name_ref)
     assert Prima.Limits.timeout_ms(brain) == {:ok, 3 * 60_000}
   end
 
@@ -392,26 +393,6 @@ defmodule Aqua.LoopTest do
 
   # The turns holding a slot of Aqua's own (`Aqua.Slots`).
   defp turn_slots, do: Prima.Slots.status(Aqua.Slots).root_active
-
-  test "request_setup.open opens the setup form for its entry and the turn goes on",
-       %{ctx: ctx, thread: thread} do
-    ref = "r:local.openai:2.0.0"
-
-    script!([
-      calls([{"c1", "request_setup", %{"action" => "open", "entry_ref" => ref}}]),
-      reply("ok")
-    ])
-
-    turn = accept!(ctx, thread, "set up the model")
-    assert :completed = Task.await(run(ctx, turn), 30_000)
-    user = ctx.user_id
-
-    assert_receive %ThreadEvent{kind: :consent_required, data: %{ref: ^ref, user_id: ^user}},
-                   5_000
-
-    {:ok, steps} = Tape.steps(ctx, turn)
-    assert %{outcome: "ok"} = Enum.find(steps, &(&1.kind == "ui"))
-  end
 
   # The person's consent binds a profile to a timer; a turn cannot give
   # it, so its ask reaches the person as the form they press Create on.
@@ -1013,8 +994,7 @@ defmodule Aqua.LoopTest do
     assert [_answered] = chat_messages()
   end
 
-  test "a soul whose file names no tools offers nothing: its request carries only the ui event " <>
-         "and request_setup",
+  test "a soul whose file names no tools offers nothing: its request carries only the ui event",
        %{ctx: ctx, thread: thread} do
     script!([reply("hi"), reply("hi again")])
 
@@ -1050,7 +1030,7 @@ defmodule Aqua.LoopTest do
 
     assert offered_nothing == Map.take(none, ["tools", "provider-tools"])
 
-    assert Enum.map(offered_nothing["tools"], & &1["name"]) == ["ui", "request_setup"]
+    assert Enum.map(offered_nothing["tools"], & &1["name"]) == ["ui"]
   end
 
   test "the person's browser setting turned off while the model answers refuses a browser " <>
@@ -2855,9 +2835,9 @@ defmodule Aqua.LoopTest do
   # ---------------------------------------------------------------------------
 
   # A reagent of the person's own whose own calls carry one credential
-  # need, disclosed to it, granted with a default entry alone. A root runs
-  # only in a filled athanor (`Sanctum.Provisioning.ready/1`), and a launch
-  # decided to run starts at once.
+  # need, disclosed to it, with an entry of the person's that fits it. A
+  # root runs only in a filled athanor (`Sanctum.Provisioning.ready/1`),
+  # and a launch decided to run starts at once.
   defp launchable_app!(ctx) do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     name = "named-app-#{System.unique_integer([:positive])}"
@@ -2884,10 +2864,7 @@ defmodule Aqua.LoopTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    ref = "r:local." <> name
-    default = disclosed_entry!(ctx, "#{name} default")
-    profile_id = walk!(ctx, %{ref: ref, bindings: [%{need: "api_key", entry_id: default.id}]})
-    %{ref: ref, profile_id: profile_id, default: default}
+    %{ref: "r:local." <> name, default: disclosed_entry!(ctx, "#{name} default")}
   end
 
   defp disclosed_entry!(ctx, name) do
@@ -2902,256 +2879,6 @@ defmodule Aqua.LoopTest do
       })
 
     view
-  end
-
-  # A grant through the consent walk, as a person makes it: a walk whose
-  # head moved between its plan and its commit is refused `:stale_plan`
-  # and planned again, as the conflict asks, a bounded number of times.
-  defp walk!(ctx, decisions, tries \\ 20) do
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, Map.take(decisions, [:ref, :label]))
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    case Sanctum.Consent.Commit.commit(ctx, %{
-           decisions: decisions,
-           plan_token: plan.plan_token,
-           proof: preview.proof,
-           commit_digest: preview.commit_digest,
-           expected_consent_revision: plan.expected_consent_revision
-         }) do
-      {:ok, %{profile_id: profile_id}} ->
-        profile_id
-
-      {:error, {:consent_conflict, %{cause: :stale_plan}}} when tries > 1 ->
-        # sleep-ok: backoff of walk!'s bounded retry (tries) after a stale plan, before planning
-        # again
-        Process.sleep(50)
-        walk!(ctx, decisions, tries - 1)
-    end
-  end
-
-  defp pins(turn),
-    do:
-      Map.take(turn, [
-        :agent_revision_digest,
-        :agent_capability_digest,
-        :athanor_generation,
-        :brain_ref,
-        :brain_profile_id,
-        :brain_consent_id
-      ])
-
-  test "a named-account grant leaves the running turn pinned and only a new turn uses it", %{
-    ctx: ctx,
-    thread: thread
-  } do
-    %{ref: app, default: default} = launchable_app!(ctx)
-    versioned = app <> ":1.0.0"
-    {:ok, app_name} = Prima.EntryRef.to_name_ref(app)
-
-    launch = fn id ->
-      calls([
-        {id, "execution",
-         %{
-           "action" => "run",
-           "reference" => versioned,
-           "function" => "api#run",
-           "args" => %{},
-           "connection" => "Supabase 2"
-         }}
-      ])
-    end
-
-    start_supervised!(
-      {ScriptedWorker,
-       ref: [@model, app],
-       script: [launch.("c1"), launch.("c2"), {:output, %{"answered" => true}}, reply("launched")]}
-    )
-
-    # The app's profile binds no "Supabase 2": the launch ends its turn as
-    # setup required, naming the app and the account, never an entry.
-    first = accept!(ctx, thread, "@aqua run it as Supabase 2")
-
-    assert {:failed, {:setup_required, {^versioned, nil, "Supabase 2"}}} =
-             Task.await(run(ctx, first), 60_000)
-
-    # It names the ended turn's own message, the one a retry sends again.
-    first_message = first.message_id
-
-    assert_receive %ThreadEvent{
-                     kind: :consent_required,
-                     data: %{
-                       ref: ^versioned,
-                       account: %{name: "Supabase 2", need: nil},
-                       message_id: ^first_message
-                     }
-                   },
-                   5_000
-
-    assert is_binary(first_message)
-
-    {:ok, ended} = Tape.turn(ctx, first.id)
-    assert %{status: "failed", error: error} = ended
-    assert error =~ "Supabase 2" and error =~ app
-
-    {:ok, steps} = Tape.steps(ctx, ended)
-
-    assert %{dispatch_state: "closed", outcome: "denied", error: said} =
-             Enum.find(steps, &(&1.kind == "launch"))
-
-    assert said =~ "Supabase 2"
-    refute said =~ default.id
-    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
-
-    pinned = pins(ended)
-
-    # The person grants "Supabase 2" on the app's own profile.
-    supabase = disclosed_entry!(ctx, "#{app} supabase 2")
-
-    walk!(ctx, %{
-      ref: app,
-      bindings: [
-        %{need: "api_key", entry_id: default.id},
-        %{need: "api_key", name: "Supabase 2", entry_id: supabase.id}
-      ]
-    })
-
-    # The ended turn's pins are what they were: the grant is the app's,
-    # never the turn's.
-    {:ok, after_grant} = Tape.turn(ctx, first.id)
-    assert pins(after_grant) == pinned
-    assert after_grant.status == "failed"
-
-    # The retry is a new turn: its launch is decided on the entry
-    # "Supabase 2" resolves to now, and runs at once.
-    second = accept!(ctx, thread, "@aqua run it as Supabase 2 again")
-    refute second.id == first.id
-    assert :completed = Task.await(run(ctx, second), 60_000)
-
-    # The new turn's launch rooted the app under the named binding, by its
-    # own key.
-    assert [%{authority: launched}] =
-             Enum.filter(ScriptedWorker.calls(), &(&1.input == @app_call))
-
-    assert launched.resources.vault.entry_id == supabase.id
-
-    assert launched.resources.vault.binding_key ==
-             Prima.Authority.Blob.binding_key(app_name, "@ingress", "Supabase 2")
-
-    {:ok, steps} = Tape.steps(ctx, second)
-    assert %{dispatch_state: "closed", outcome: "ok"} = Enum.find(steps, &(&1.kind == "launch"))
-  end
-
-  # The account a launch's decision bound is read again as the launch is
-  # decided again at its dispatch. A head stored damaged since the decision
-  # refuses the launch in the damaged head's sentence, never a stale
-  # decision and never an outcome that could not be confirmed: the thread's
-  # row the pane draws, and what an MCP client reads of the thread
-  # (`thread.events`, since no tool dispatches a launch), carry it. Nothing
-  # of the app starts.
-  test "a launch whose app's own head is stored damaged after its decision says so in " <>
-         "the thread, and starts nothing",
-       %{ctx: ctx, thread: thread} do
-    %{ref: app, profile_id: profile_id, default: default} = launchable_app!(ctx)
-    work = disclosed_entry!(ctx, "#{app} work")
-
-    walk!(ctx, %{
-      ref: app,
-      bindings: [
-        %{need: "api_key", entry_id: default.id},
-        %{need: "api_key", name: "Work", entry_id: work.id}
-      ]
-    })
-
-    # The head is damaged while the read decided beside the launch is
-    # admitted: after the launch's decision, before its dispatch.
-    handler = {__MODULE__, make_ref()}
-    {:ok, once} = Agent.start_link(fn -> false end)
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:cyfr, :sanctum, :decision, :admitted],
-        fn _event, _measurements, %{tool: tool, action: action}, _config ->
-          if {tool, action} == {"crew", "list"} and not Agent.get_and_update(once, &{&1, true}) do
-            # The decision is told in a process bound to no CYFR: the edit
-            # binds to the test's.
-            :ok =
-              Arca.Instance.bind(ctx.instance, fn ->
-                Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, profile_id,
-                  blob_digest: "sha256:" <> String.duplicate("0", 64)
-                )
-              end)
-          end
-        end,
-        nil
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-
-    start_supervised!(
-      {ScriptedWorker,
-       ref: [@model, app],
-       script: [
-         calls([
-           {"c0", "crew", %{"action" => "list"}},
-           {"c1", "execution",
-            %{
-              "action" => "run",
-              "reference" => app <> ":1.0.0",
-              "function" => "api#run",
-              "args" => %{},
-              "connection" => "Work"
-            }}
-         ]),
-         reply("not launched")
-       ]}
-    )
-
-    turn = accept!(ctx, thread, "@aqua look, then run it as Work")
-
-    log =
-      ExUnit.CaptureLog.capture_log(fn ->
-        assert :completed = Task.await(run(ctx, turn), 60_000)
-      end)
-
-    assert Agent.get(once, & &1)
-
-    sentence =
-      "the account \"Work\" of #{app}:1.0.0 could not be read: This consent is " <>
-        "damaged and cannot be used — revoke profile #{profile_id} and grant it again."
-
-    # Nothing of the app started: no run of it, and no row.
-    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
-
-    assert Arca.Repo.all(
-             from(e in Arca.Schemas.Execution,
-               where: e.athanor_id == ^ctx.athanor_id and like(e.reference, ^"#{app}%"),
-               select: e.id
-             )
-           ) == []
-
-    {:ok, steps} = Tape.steps(ctx, turn)
-
-    # Decided again as it dispatched, it was refused on the head as it
-    # stood then.
-    assert %{dispatch_state: "closed", outcome: "denied", result_message_id: result} =
-             Enum.find(steps, &(&1.kind == "launch"))
-
-    # The thread's row the pane draws, and what an MCP client reads of the
-    # same row, say the damaged head in the same words.
-    assert {:ok, %{kind: "tool_result", content: shown}} = Tape.message(ctx, result)
-
-    assert %{"kind" => "tool_result", "content" => read} =
-             mcp_thread_messages(ctx, thread) |> Enum.find(&(&1["id"] == result))
-
-    assert {shown, read} == {sentence, sentence}
-
-    # Nothing read the refusal as a reason the refusal table does not know.
-    refute log =~ "Prima.Refusal"
-
-    # Refused before its run was asked for, the launch brought nothing into
-    # the turn.
-    assert read_threads(ctx, turn) == []
   end
 
   # The thread the launching turn read before its launch.
@@ -3294,9 +3021,7 @@ defmodule Aqua.LoopTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    ref = "r:local." <> name
-    walk!(ctx, %{ref: ref, bindings: []})
-    ref
+    "r:local." <> name
   end
 
   defp workspace!(ctx) do

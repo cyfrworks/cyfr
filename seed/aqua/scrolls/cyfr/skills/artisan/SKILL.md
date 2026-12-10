@@ -67,7 +67,6 @@ Every library is bundled; nothing is imported from a remote URL.
 5. Verify (below)
 
 **Verify.** A tincture is not done until it loads and its requests succeed:
-- `entry(action: "setup_plan", reference: "t:local.my-viewer")` — `ready: true`; for anything not ready, `request_setup(entry_ref: "...")` and wait for the form
 - `execution(action: "run", reference: "r:local.my-api", function: "api#list", args: {...})` — the reagent behind it answers what the tincture will ask
 - `browser(action: "page", tincture: "t:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
 - Ask the person to open the tincture and say what they see; fix from there

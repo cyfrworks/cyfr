@@ -6,7 +6,6 @@ apps/cyfr/test/aqua/aqua_tool_edits_test.exs	1	pending
 apps/cyfr/test/aqua/attachment_write_race_test.exs	3	pending
 apps/cyfr/test/aqua/attachments_test.exs	3	pending
 apps/cyfr/test/aqua/canvas_write_test.exs	1	pending
-apps/cyfr/test/aqua/consent_status_test.exs	1	pending
 apps/cyfr/test/aqua/files/template_test.exs	1	pending
 apps/cyfr/test/aqua/hands_test.exs	1	pending
 apps/cyfr/test/aqua/launch_test.exs	1	pending

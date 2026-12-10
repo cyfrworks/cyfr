@@ -60,8 +60,7 @@ defmodule Aqua.ScheduleNotes do
   The note's bytes are staged outside any transaction, then published in
   one transaction under this member's live slot (`Aqua.Notes.keep_fenced/6`)
   whose `verify:` holds the job claim at its fence and checks that the
-  schedule still exists, its profile is active and that profile's head
-  consent is still at the snapshot's revision
+  athanor is not archived and the schedule still exists
   (`Arca.ScheduleOccurrences.authority/2`), and whose `also:` writes the
   `applied` receipt. A claim lost there writes nothing and stops the
   drain; authority gone writes the `refused` receipt instead. A receipt
@@ -395,11 +394,7 @@ defmodule Aqua.ScheduleNotes do
   end
 
   defp published(ctx, actor, %Prima.OutboxRecord{snapshot: snapshot} = record, name, over, claim) do
-    authority = %{
-      schedule_id: snapshot["schedule_id"],
-      profile_id: snapshot["profile_id"],
-      consent_revision: snapshot["consent_revision"]
-    }
+    authority = %{schedule_id: snapshot["schedule_id"]}
 
     applied = receipt(record, "applied")
 

@@ -100,9 +100,6 @@ defmodule Aqua.Loop.BindingTest do
     assert {:ok, %Call{kind: :ui, tool: "ui", action: "navigate"}} =
              Binding.resolve("ui", %{"action" => "navigate"})
 
-    assert {:ok, %Call{kind: :ui, tool: "request_setup", action: "open"}} =
-             Binding.resolve("request_setup.open", %{})
-
     assert {:ok, %Call{kind: :external, tool: "github:search", target: "github:search"}} =
              Binding.resolve("github__search", %{"q" => "x"})
 

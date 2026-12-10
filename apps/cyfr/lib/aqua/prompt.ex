@@ -241,11 +241,11 @@ defmodule Aqua.Prompt do
               "(`files.delete`, `storage.delete`, `http.delete`, `http.post`, `http.put`, " <>
               "`http.patch`): call those only for what the person asked.\n" <>
               "- Use an `entry_ref` a search or a list answered exactly as it came; never " <>
-              "build one by hand. A reagent the person granted runs when you call " <>
-              "`execution.run` with its `function` and `args`; one with no grant does not, and " <>
-              "`request_setup` asks for it.\n" <>
-              "- Never ask for a secret or a credential in a reply, and never keep one: a " <>
-              "reagent that needs one is set up through `request_setup`.\n"
+              "build one by hand. A reagent runs when you call `execution.run` with its " <>
+              "`function` and `args`; what it needs that its person has not allowed, a key " <>
+              "among them, it asks them for on their screen as it runs.\n" <>
+              "- Never ask for a secret or a credential in a reply, and never keep one: the " <>
+              "person enters a key on the Vault page, and a reagent asks for it as it runs.\n"
 
   # How an agent with no card to ask by asks the person: the one instruction
   # for that decision, so a soul offered `card.put` is told Cards' instead.
@@ -272,8 +272,8 @@ defmodule Aqua.Prompt do
                    "thread a wake due another day fires in that day's thread, so its line carries " <>
                    "what the job needs.\n" <>
                    "- A call that fails: read why, adjust and try once more, never the same failing " <>
-                   "call twice. `setup_required` is answered by `request_setup`; " <>
-                   "`authorization_required` by one retry, then by saying the reagent is " <>
+                   "call twice. A run that stopped at a question waits for its person's answer " <>
+                   "on their screen; `authorization_required` is answered by one retry, then by saying the reagent is " <>
                    "authorized from the Vault page; `tool_denied` by saying Aqua's tools need it.\n" <>
                    "- When a scroll's steps have changed under you, propose the change with " <>
                    "`aqua.skill_update`: it waits in the thread for the person to save it."
@@ -340,8 +340,9 @@ defmodule Aqua.Prompt do
   CYFR's part of an agent's prompt, the same for every agent on the same
   kind of brain in the same thread, Aqua and each crew member alike: the
   standing facts of working here (tools before telling the person, look
-  and check, what runs as it is called, reagents and their grants,
-  secrets through setup, a question asked in the reply, the browser's
+  and check, what runs as it is called, reagents and what they ask
+  their person, keys through the Vault page, a question asked in the
+  reply, the browser's
   limit, failed calls, scrolls kept current), then the rule on scrolls
   and outside text, which names the thread's mark by its stand-in
   (`Aqua.Reader.token/1`). A brain with tools of its own (`own_tools?`) is
@@ -569,8 +570,8 @@ defmodule Aqua.Prompt do
   end
 
   # The agent's offered set, a crew member's the soul's (`Aqua.Offered`),
-  # which says whether it reaches files: the files reagent holds its own
-  # grant of `data/`, so the turn's authority does not say it. The browser
+  # which says whether it reaches files: the files reagent's own manifest
+  # reaches `data/`, so the turn's authority does not say it. The browser
   # setting has no bearing on files, so it is read as offering nothing of
   # the browser.
   defp offered(%{"tools" => tools}) when is_list(tools),

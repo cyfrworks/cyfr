@@ -79,7 +79,11 @@ defmodule Aqua.Runner do
   turn's origin, and is queued as any turn. At most `@queue_max` wait; past that a call is
   refused `:busy`, and a stop drops those waiting as it drops the queue.
   Its answer is its step's `page_result` row, heard on the thread's
-  topic and handed back through `Opus.Browser.answer/5`; a call whose
+  topic and handed back through `Opus.Browser.answer/6`. An invoke that
+  carries the page's event token has each event of its run, which it
+  names as it is heard, handed to the page from the moment the call is
+  taken (`Opus.Browser.event/6`), in the run's commit order, and every
+  event its run wrote before the answer goes; a call whose
   turn ended without answering it is answered as cancelled. A call whose
   request ended, or whose browser is gone, which the runner monitors from
   the moment it takes a call of it, is dropped while it waits here; once
@@ -1474,6 +1478,16 @@ defmodule Aqua.Runner do
   defp handle_owned_info(%ThreadEvent{kind: :message, data: %{kind: "page_result"} = row}, state),
     do: {:noreply, answer(state, row)}
 
+  defp handle_owned_info(%Cyfr.Bus.ExecutionEvent{execution_id: id} = live, state) do
+    case hearing(state, id) do
+      {request, held} ->
+        {:noreply, hand_event(state, request, held, Cyfr.Bus.ExecutionEvent.event(live))}
+
+      nil ->
+        {:noreply, state}
+    end
+  end
+
   defp handle_owned_info(%ThreadEvent{kind: :message, data: row}, state) do
     told(state)
     {:noreply, %{state | partials: Aqua.Loop.Stream.landed(state.partials, row)}}
@@ -2111,19 +2125,92 @@ defmodule Aqua.Runner do
   # ---------------------------------------------------------------------------
 
   defp answering(state, call) do
-    answering = %{user_id: call.user_id, monitor: Process.monitor(call.browser)}
+    answering =
+      %{user_id: call.user_id, monitor: Process.monitor(call.browser)}
+      |> Map.merge(heard(state, call))
+
     %{state | answering: Map.put(state.answering, call.request, answering)}
   end
+
+  # An invoke whose page hears its run: the run's events are heard from
+  # before it is dispatched, so none is missed.
+  defp heard(state, %{ev: ev, execution_id: id}) when is_binary(ev) and is_binary(id) do
+    :ok = Opus.subscribe_events(id, events_scope(state))
+    %{ev: ev, execution_id: id, cursor: {0, 0}}
+  end
+
+  defp heard(_state, _call), do: %{}
+
+  defp events_scope(state), do: Prima.Actor.in_athanor(state.instance, state.athanor_id)
 
   defp unanswering(state, request) do
     case Map.pop(state.answering, request) do
       {nil, _answering} ->
         state
 
-      {%{monitor: monitor}, answering} ->
+      {%{monitor: monitor} = held, answering} ->
         Process.demonitor(monitor, [:flush])
+        unheard(state, held)
         %{state | answering: answering}
     end
+  end
+
+  defp unheard(state, %{execution_id: id}), do: Opus.unsubscribe_events(id, events_scope(state))
+  defp unheard(_state, _held), do: :ok
+
+  # One event of a run whose page hears it, handed on in the order its
+  # run committed it: the next one goes straight out, one already handed
+  # on is dropped, and anything else, which a notification overtook, has
+  # every event after the cursor read from the store in its place
+  # (`Opus.events_since/4`). The cursor is where the page is.
+  defp hand_event(state, request, %{cursor: {durable, n} = cursor} = held, event) do
+    cond do
+      behind?(event, cursor) -> state
+      next?(event, durable, n) -> handed(state, request, held, [event])
+      true -> handed(state, request, held, since(state, held))
+    end
+  end
+
+  defp since(state, %{execution_id: id, cursor: cursor}),
+    do: Opus.events_since(state.instance, id, cursor, state.athanor_id)
+
+  defp handed(state, request, held, events) do
+    held =
+      Enum.reduce(events, held, fn event, held ->
+        if behind?(event, held.cursor) do
+          held
+        else
+          :ok =
+            Opus.Browser.event(
+              state.instance,
+              state.athanor_id,
+              held.user_id,
+              request,
+              held.ev,
+              event
+            )
+
+          %{held | cursor: cursor_after(event)}
+        end
+      end)
+
+    %{state | answering: Map.put(state.answering, request, held)}
+  end
+
+  defp behind?(%{durable: d, delta: nil}, {durable, _n}), do: d <= durable
+
+  defp behind?(%{durable: d, delta: delta}, {durable, n}),
+    do: d < durable or (d == durable and delta <= n)
+
+  defp next?(%{durable: d, delta: nil}, durable, _n), do: d == durable + 1
+  defp next?(%{durable: d, delta: delta}, durable, n), do: d == durable and delta == n + 1
+
+  defp cursor_after(%{durable: d, delta: nil}), do: {d, 0}
+  defp cursor_after(%{durable: d, delta: delta}), do: {d, delta}
+
+  # The page's call whose run `id` is.
+  defp hearing(state, id) do
+    Enum.find(state.answering, fn {_request, held} -> Map.get(held, :execution_id) == id end)
   end
 
   # A page's call whose request ended, or whose browser is gone: dropped
@@ -2271,7 +2358,13 @@ defmodule Aqua.Runner do
     request = payload["tool_call_id"]
 
     case Map.fetch(state.answering, request) do
-      {:ok, %{user_id: user_id}} ->
+      {:ok, %{user_id: user_id} = held} ->
+        # Every event the run wrote goes before its answer.
+        state =
+          if Map.has_key?(held, :ev),
+            do: handed(state, request, held, since(state, held)),
+            else: state
+
         {status, body} = Aqua.PageCalls.answered(%{content: row.content, payload: payload})
         Opus.Browser.answer(state.instance, state.athanor_id, user_id, request, status, body)
         unanswering(state, request)

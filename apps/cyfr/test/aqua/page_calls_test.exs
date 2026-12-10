@@ -13,8 +13,9 @@ defmodule Aqua.PageCallsTest do
   A tincture's page calls only what its manifest declares, and a call it
   does not declare leaves no step; a plain page's call is held to no
   declaration. A call is decided in the turn it joins or opens, and
-  nothing asks: what Aqua is offered runs at once, a reagent whatever
-  of the page its grant lets out. A call Aqua is not offered is refused,
+  nothing asks: what Aqua is offered runs at once, a reagent on its own
+  manifest, and a tincture's page as that tincture, its run's caller. A
+  call Aqua is not offered is refused,
   and a turn a schedule started is decided as any other. A request that is gone
   runs nothing, a call its runner dies holding is answered unavailable,
   and a call over the rate is refused.
@@ -81,7 +82,7 @@ defmodule Aqua.PageCallsTest do
     {:ok, %{provisioned_at: %DateTime{}}} =
       Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    brain_key!(ctx)
     browser_row!(ctx)
 
     {:ok, ctx: ctx, driver: driver}
@@ -96,6 +97,19 @@ defmodule Aqua.PageCallsTest do
     tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
     tree
+  end
+
+  # A key of the person's own that fits the brain's need, so its model rows
+  # read ready (`Aqua.Models`); the scripted worker answers the model.
+  defp brain_key!(ctx) do
+    {:ok, _entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "openai-key",
+        kind: "api_key",
+        provider_hint: "openai.com",
+        fields: %{"OPENAI_API_KEY" => "sk-test"},
+        destination: %{"hosts" => ["api.openai.com"], "scheme" => "https"}
+      })
   end
 
   defp browser_row!(ctx, chrome \\ :person) do
@@ -176,9 +190,9 @@ defmodule Aqua.PageCallsTest do
 
   @html %{"html" => "<p>a page Aqua wrote</p>"}
 
-  # A reagent of the person's own, granted with nothing to bind: with no
-  # egress at all, or with the egress `caps` declare.
-  defp app!(ctx, caps \\ nil, grant? \\ true) do
+  # A reagent of the person's own, with no egress at all, or with the
+  # egress `caps` declare.
+  defp app!(ctx, caps \\ nil) do
     name = "page-app-#{System.unique_integer([:positive])}"
 
     manifest =
@@ -192,30 +206,11 @@ defmodule Aqua.PageCallsTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    ref = "r:local." <> name
-    if grant?, do: walk!(ctx, %{ref: ref, bindings: []})
-    ref
+    "r:local." <> name
   end
 
   # One egress domain.
   @exit %{"egress" => %{"domains" => ["api.example.com"]}}
-
-  # A grant through the consent walk, as a person makes it.
-  defp walk!(ctx, decisions) do
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, Map.take(decisions, [:ref, :label]))
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, %{profile_id: profile_id}} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    profile_id
-  end
 
   # Aqua offered its tools less `tools`, as the Aqua page writes it.
   defp unoffer!(ctx, tools) do
@@ -230,8 +225,8 @@ defmodule Aqua.PageCallsTest do
   # A tincture version in the athanor, declaring `deps` as its static
   # dependencies and `actions` as its system actions, with an entry the
   # browser puts.
-  defp tincture!(ctx, deps, actions) do
-    name = "page-tincture-#{System.unique_integer([:positive])}"
+  defp tincture!(ctx, deps, actions, name \\ nil) do
+    name = name || "page-tincture-#{System.unique_integer([:positive])}"
 
     manifest = %{
       "name" => name,
@@ -490,10 +485,10 @@ defmodule Aqua.PageCallsTest do
   # ---------------------------------------------------------------------------
 
   # A turn opened on a page's call asks no model, so it needs no brain:
-  # the brain's own grant taken away once the pages are open, a reagent
-  # call and a catalog call still run.
-  test "a granted reagent with no egress, or with egress, runs once in two workspace " <>
-         "threads, as a model's launch runs, with the brain's grant taken away",
+  # the brain's key taken away once the pages are open, a reagent call and
+  # a catalog call still run.
+  test "a reagent with no egress, or with egress, runs once in two workspace threads, as a " <>
+         "model's launch runs, with the brain's key taken away",
        %{ctx: ctx, driver: driver} do
     quiet = app!(ctx)
     reaching = app!(ctx, @exit)
@@ -503,13 +498,8 @@ defmodule Aqua.PageCallsTest do
       for {app, room} <- [{quiet, workspace!(ctx)}, {reaching, workspace!(ctx)}],
           do: {app, room, put!(ctx, room, @html)}
 
-    {:ok, [brain]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @model)
-
-    assert {:ok, %{status: "revoked"}} =
-             Sanctum.Providers.Profile.handle(ctx, %{
-               "action" => "revoke",
-               "profile_id" => brain.id
-             })
+    {:ok, [key]} = Sanctum.Vault.list(ctx)
+    assert {:ok, _revoked} = Sanctum.Vault.revoke(ctx, key.id)
 
     for {{app, room, put}, id} <- Enum.with_index(opened, 1) do
       ScriptedWorker.script([{:output, %{"answered" => id}}])
@@ -998,25 +988,46 @@ defmodule Aqua.PageCallsTest do
   # Found by these tests; each passes once its fix outside Aqua.PageCalls lands
   # ---------------------------------------------------------------------------
 
-  test "a reagent with no grant is answered consent_required, and the thread asks for its grant",
+  # The page's run is the tincture's: its caller is the tincture its
+  # manifest declares, never Aqua, so its person's answers for that
+  # tincture are the ones that count.
+  test "a Weather Lookup call in Aqua's browser runs with the tincture as caller, and its " <>
+         "row says so",
        %{ctx: ctx, driver: driver} do
-    app = app!(ctx, nil, false)
-    worker!([app])
+    worker!([@http])
     room = workspace!(ctx)
-    put = put!(ctx, room, @html)
+    weather = tincture!(ctx, [@http], [], "weather-lookup")
+    put = put!(ctx, room, %{"tincture" => weather})
 
-    invoke(driver, room, 1, app <> ":1.0.0")
-    assert {403, %{"ok" => false, "error" => %{"class" => "consent_required"}}} = answered!(1)
+    # The page fetches through the http reagent, as Weather Lookup does.
+    ScriptedWorker.script([{:output, @fetched}])
 
-    assert_receive %ThreadEvent{kind: :consent_required, data: %{ref: ref, user_id: user_id}},
-                   10_000
+    body =
+      Prima.TinctureWire.request(:invoke, %{
+        ref: @http,
+        function: "api#fetch",
+        args: %{"url" => "https://example.test/x", "method" => "get"}
+      })
 
-    assert {ref, user_id} == {app <> ":1.0.0", ctx.user_id}
-    [launch] = requests(ctx, room)
+    :ok = Driver.call(driver, 1, room.id, put_of(room), "invoke", Jason.encode!(body))
+    assert answered!(1) == {200, result(@fetched)}
+
     assert [{%{id: work}, _}] = turns_after(ctx, room, put)
     assert %{status: "completed"} = ended!(ctx, work)
-    said = "Consent required: #{app} has not been granted — grant it to run it"
-    assert steps!(ctx, work) == [page_step(1, work, launch, "execution.run", "error", said)]
-    assert runs_of(ctx, app) == [] and app_runs() == 0
+    assert [%{id: run}] = runs_of(ctx, @http)
+    assert caller_of(ctx, run) == "tincture:local.weather-lookup"
+    assert [%{"tincture" => ^weather, "execution_id" => ^run}] = page_calls(ctx, room)
   end
+
+  defp caller_of(ctx, id) do
+    Arca.Repo.one(
+      from(e in Arca.Schemas.Execution,
+        where: e.athanor_id == ^ctx.athanor_id and e.id == ^id,
+        select: e.caller
+      )
+    )
+  end
+
+  defp page_calls(ctx, room),
+    do: for(%{kind: "page_call", payload: call} <- page_rows(ctx, room), do: Jason.decode!(call))
 end

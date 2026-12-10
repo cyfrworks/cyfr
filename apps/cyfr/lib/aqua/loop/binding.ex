@@ -7,7 +7,7 @@ defmodule Aqua.Loop.Binding do
 
   A model names a tool as `"<tool>.<action>"`; the binding answers what
   that is — a hand (`Aqua.Hands`, run as a root of its own on a local
-  reagent, under that reagent's own grant), a catalog action (dispatched in-chain through the
+  reagent, on that reagent's own manifest), a catalog action (dispatched in-chain through the
   one gate), an outside server's tool (`server__tool` to a model, a
   name of `outside_name/1`'s grammar alone, `server:tool` in the soul's
   list), the `ui` event, or an application
@@ -235,13 +235,10 @@ defmodule Aqua.Loop.Binding do
     end
   end
 
-  defp resolve_action("request_setup", "open", args),
-    do: {:ok, %Call{kind: :ui, tool: "request_setup", action: "open", args: args}}
-
   defp resolve_action("files", action, args) do
     case Hands.canonical_files(action, args) do
-      # An entry's source is host-side: the files reagent's grant is
-      # `data/`, so the path never belonged to a hand.
+      # An entry's source is host-side: the files reagent's manifest
+      # reaches `data/`, so the path never belonged to a hand.
       {:ok, %{tool: "source", action: canonical_action, args: canonical_args}} ->
         {:ok,
          %Call{kind: :catalog, tool: "source", action: canonical_action, args: canonical_args}}
@@ -305,12 +302,14 @@ defmodule Aqua.Loop.Binding do
   @doc """
   Run a resolved call. `dispatch`: `:ctx` (guest-planed), `:root_ctx`
   (the actor's external-plane context a hand's root is admitted in),
-  `:authority` (the turn's, `Prima.Authority.turn/3`), `:turn` (its row,
+  `:authority` (the turn's, `Prima.Authority.turn/4`), `:turn` (its row,
   as the loop holds it under its fence), `:step` (`%{id, generation}`),
   `:execution_id` (a hand's pre-minted id), `:playground` (the turn's
-  thread's playground folder, `Aqua.Hands.playground_folder/1`) and
-  `:called_by_page`. A hand runs as a root of its own on its reagent,
-  under that reagent's own grant, naming the turn and its step, its read
+  thread's playground folder, `Aqua.Hands.playground_folder/1`),
+  `:called_by_page` and `:page_tincture` (the tincture whose page made the
+  call, `%{publisher, name}`, or nil). A hand runs as a root of its own
+  on its reagent's own manifest (`Opus.run_root/4`), its caller the page's
+  tincture when one made it, naming the turn and its step, its read
   threads seeded from the turn's; a catalog or external call goes
   in-chain through the one gate with the turn's lineage and no charge. A
   launch and the `ui` event are not dispatched here.
@@ -321,14 +320,20 @@ defmodule Aqua.Loop.Binding do
 
     with {:ok, %{reagent: reagent, call: input}} <-
            child_input(call, Map.get(dispatch, :playground)) do
-      Opus.run_root(Map.fetch!(dispatch, :root_ctx), :default, reagent, input,
-        turn_id: turn.id,
-        step: Map.fetch!(dispatch, :step),
-        execution_id: Map.get(dispatch, :execution_id),
-        # The turn's read threads as its row stands now: a thread it joined
-        # since the loop read the turn reaches this run too.
-        read_threads: Aqua.Tape.turn_threads(Map.fetch!(dispatch, :ctx), turn.id),
-        retention_class: "chat_step"
+      Opus.run_root(
+        Map.fetch!(dispatch, :root_ctx),
+        reagent,
+        input,
+        page_caller(dispatch) ++
+          [
+            turn_id: turn.id,
+            step: Map.fetch!(dispatch, :step),
+            execution_id: Map.get(dispatch, :execution_id),
+            # The turn's read threads as its row stands now: a thread it
+            # joined since the loop read the turn reaches this run too.
+            read_threads: Aqua.Tape.turn_threads(Map.fetch!(dispatch, :ctx), turn.id),
+            retention_class: "chat_step"
+          ]
       )
     end
   end
@@ -355,6 +360,13 @@ defmodule Aqua.Loop.Binding do
   end
 
   def dispatch(%Call{kind: kind}, _dispatch), do: {:error, {:not_dispatchable, kind}}
+
+  # A hand a tincture's page runs names that tincture its caller, nearer
+  # than Aqua's turn (`Opus.Record`).
+  defp page_caller(%{page_tincture: %{publisher: _, name: _} = tincture}),
+    do: [caller: {:tincture, tincture}]
+
+  defp page_caller(_dispatch), do: []
 
   @doc """
   The text a result becomes for the model. A hand's answer is its

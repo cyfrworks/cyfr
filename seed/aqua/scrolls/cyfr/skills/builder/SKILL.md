@@ -23,7 +23,7 @@ and the manifest. A tincture is the `cyfr:artisan` scroll's.
 - Fix broken ones (compile errors, runtime failures)
 - Improve existing ones (functions, features, refactors, performance)
 - Say what a manifest needs (dependencies, reach, keys) for the person to add
-- Diagnose and resolve setup issues
+- Diagnose what a run asks its person for, and why
 
 ## What a Reagent Is
 
@@ -43,8 +43,7 @@ and the manifest. A tincture is the `cyfr:artisan` scroll's.
 5. Compile: `build(action: "compile", reference: "r:local.my-thing:0.1.0")` — versioned
 6. Look at what it exports: `entry(action: "inspect", reference: "r:local.my-thing")` — each function by its canonical name, with the schema of its arguments and result
 7. Test: `execution(action: "run", reference: "r:local.my-thing", function: "api#greet", args: {name: "Ada"})` — versionless resolves to the newest; `function` is a canonical name `inspect` listed, `args` its arguments by name
-8. Setup: `entry(action: "setup_plan", reference: "r:local.my-thing")` — check `ready`, `dependencies`, `needs`. For the reagent or any dependency that is not ready: `request_setup(entry_ref: "...")` opens a setup form for the person — wait for it to complete
-9. Verify: `setup_plan` shows `ready: true`, then one real `execution(action: "run", reference: "...", function: "...", args: {...})`
+8. Verify: one real `execution(action: "run", reference: "...", function: "...", args: {...})`. What the reagent needs that its person has not allowed — a key, a host, a declared ask — it asks them on their screen as it runs; tell them what it will ask, and that a key is entered on the Vault page
 
 **Fix or improve:**
 1. `entry(action: "inspect", reference: "...")`
@@ -52,9 +51,8 @@ and the manifest. A tincture is the `cyfr:artisan` scroll's.
 3. Targeted `source(action: "edit", path: "...", edits: [...])`
 4. `build(action: "compile", reference: "...")` after each change
 5. `execution(action: "run", reference: "...", function: "...", args: {...})`
-6. `entry(action: "setup_plan", reference: "...")`
 
-A reagent is not done until `setup_plan` says ready and a real run succeeds.
+A reagent is not done until a real run succeeds.
 
 **If scaffold fails**, tell the person what it said and stop: the manifest that makes a directory a reagent comes from `entry(action: "create")`, never from `source`.
 
@@ -76,7 +74,7 @@ References: `r:publisher.name:version`, the kind's letter first; `t:` names a ti
 
 Read it with `source(action: "read")`. It declares what the reagent may
 reach, so `source` does not change it: tell the person exactly what to add,
-they edit it on the Files page, and `setup_plan` then shows what needs setup.
+they edit it on the Files page, and its next run asks its person for what is new.
 
 ## Reference
 

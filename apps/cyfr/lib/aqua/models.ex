@@ -21,9 +21,9 @@ defmodule Aqua.Models do
       installed brain that has what it needs connected asked for its
       models;
     * `model_status/2` — whether each agent's brain is ready: installed,
-      and bound to the key its own grant runs it with, or, for a brain
-      that is a program, the program row of its name standing
-      (`t:status/0`);
+      with an own or shared entry that fits the need its manifest
+      declares, or, for a brain that is a program, the program row of its
+      name standing (`t:status/0`);
     * `program_listing/2` — what an agent's program lists, by asking it;
       `known_program/2` — what is known of that program, never asking;
     * `providers/1` — every brain the athanor can connect, with what it
@@ -38,24 +38,20 @@ defmodule Aqua.Models do
   alias Sanctum.Context
 
   @typedoc """
-  An agent's brain as `model_status/2` reads it. The first five carry the
-  release the agent's ref resolves to; `:missing` and `:model_unavailable`
-  carry the ref the agent names, whether or not the listing resolved it:
+  An agent's brain as `model_status/2` reads it. The first three carry
+  the release the agent's ref resolves to; `:missing` and
+  `:model_unavailable` carry the ref the agent names, whether or not the
+  listing resolved it:
 
-    * `:ready` — its own grant holds what its own plan requires, which
-      every crew member's model call on it runs under;
-    * `:needs_key` — a key to connect;
-    * `:needs_grant` — the person's grant of the brain is all it asks, as
-      Aqua's setup reads it (`t:provider/0`): a brain that needs nothing
-      else;
-    * `:consent_damaged`, `:consent_unavailable` — the brain's own grant
-      is damaged, or the store could not answer it;
+    * `:ready` — the need its manifest declares (`need_of/1`) has an own
+      or shared entry that fits it, or it declares none;
+    * `:needs_key` — no own or shared entry fits its need: a key to
+      enter on the Vault page;
+    * `:needs_model` — its key is there, and the agent names no model;
     * `:missing` — the brain is none of `brains/0`, or no release of it
-      is installed, or its setup plan answers that the registry holds no
-      such entry;
-    * `:model_unavailable` — whether the brain is installed could not be
-      read, or its setup plan was refused for any other reason, so whether
-      it is installed is not known.
+      is installed;
+    * `:model_unavailable` — whether the brain is installed, or whether an
+      entry fits its need, could not be read.
 
   A brain that is a program (the agent's `"program"`, the name of one of
   the athanor's program rows) reads on the row of that name alone, since
@@ -72,9 +68,6 @@ defmodule Aqua.Models do
   @type status ::
           {:ready
            | :needs_key
-           | :needs_grant
-           | :consent_damaged
-           | :consent_unavailable
            | :missing
            | :needs_model
            | :model_unavailable
@@ -425,13 +418,12 @@ defmodule Aqua.Models do
   @doc """
   The model listing the console shows: every installed brain
   (`installed/1`), at its newest release, asked for `models` through the
-  catalog, so consent applies to what runs. A brain whose setup plan
-  (`entry.setup_plan`, as `model_status/2` reads it) leaves a key, a
-  program or its grant to connect is not run, and no run, failed or
+  catalog, so the gate applies to what runs. A brain that reads
+  `:needs_key` (`model_status/2`) is not run, and no run, failed or
   otherwise, is recorded for it. It is listed under `errors` with
-  `:connection_not_granted`'s sentence, the one its run is refused with.
-  Any other plan, or a plan that cannot be read, runs the listing, whose
-  own refusal is the brain's row.
+  `:connection_not_granted`'s sentence. Any other brain, one whose need
+  could not be read among them, runs the listing, whose own refusal is
+  the brain's row.
 
   Returns `{:ok, %{"models" => %{provider => [id]}, "refs" => %{provider
   => brain}, "errors" => %{provider => message}, "refused" => %{provider
@@ -484,31 +476,17 @@ defmodule Aqua.Models do
     end
   end
 
-  # A listing opened on every pane mount runs nothing for a brain
-  # still waiting on its key, program or grant: such a run could only
-  # fail, and a failed run stands as something waiting on the person
+  # A listing opened on every pane mount runs nothing for a brain still
+  # waiting on its key: such a run could only ask for one, and a failed
+  # run stands as something waiting on the person
   # (`Cyfr.Providers.Attention`).
   defp list_models(ctx, ref) do
-    case to_connect(ctx, ref) do
-      nil -> ask_models(ctx, ref)
-      sentence -> {:error, sentence}
-    end
-  end
-
-  # What the brain's own consent leaves the person to connect, as the
-  # sentence its row shows, or nil to run it: a damaged consent, one the
-  # store could not answer, or a plan that could not be read is no setup
-  # the person can make, and runs as it always has.
-  defp to_connect(ctx, ref) do
-    case Aqua.Ops.call_tool("entry", ctx, %{"action" => "setup_plan", "reference" => ref}) do
-      {:ok, %{ready: false} = plan} ->
-        case unready(plan, ref) do
-          {:connect, _} -> refusal_text(:connection_not_granted)
-          _no_setup -> nil
-        end
-
-      _ready_or_unread ->
-        nil
+    with {:ok, resolved} <- release(ctx, ref),
+         {:ok, need} <- declared_need(ctx, resolved),
+         {:ok, []} <- fitting(ctx, need) do
+      {:error, refusal_text(:connection_not_granted)}
+    else
+      _fits_or_unread -> ask_models(ctx, ref)
     end
   end
 
@@ -557,117 +535,112 @@ defmodule Aqua.Models do
   @typedoc """
   A brain the athanor can connect (`providers/1`): its `provider` (as
   `catalogue/1` names it), its versionless `ref`, which the newest
-  installed release answers, the `need`
-  connecting it meets — the first required one, `%{name, kind, qualifier,
-  reason}` with `kind` the credential kind (`qualifier` the provider its
-  key is for), or nil for a brain that needs nothing — its `state` as its
-  own consent reads it (`:needs_grant` for a brain never granted, or whose
-  grant was revoked, that needs nothing else of the person: no required
-  need), and `shared`, `%{owner, person_daily}`
-  when what binds it is a key someone shared with the person.
+  installed release answers, the `need` its manifest declares
+  (`need_of/1`) — `%{name, kind, qualifier, reason}` with `kind` the
+  credential kind (`qualifier` the provider its key is for), or nil for a
+  brain that needs nothing — its `state`, `:ready` when an own or shared
+  entry fits that need (or it has none) and `:needs_key` when none does,
+  and `shared`, `%{owner, person_daily}` when the first entry that fits is
+  a key someone shared with the person.
   """
   @type provider :: %{
           provider: String.t(),
           ref: String.t(),
           need: map() | nil,
-          state:
-            :ready
-            | :needs_grant
-            | :needs_key
-            | :consent_damaged
-            | :consent_unavailable
-            | :model_unavailable,
+          state: :ready | :needs_key | :model_unavailable,
           shared: %{owner: String.t(), person_daily: non_neg_integer() | nil} | nil
         }
 
   @doc """
   Every brain the athanor can connect: each of `brains/0` installed
-  (`installed/1`), read through its setup plan (`entry.setup_plan`) as
-  `t:provider/0`. A brain bound to a key shared with the person comes
-  first, then the rest by provider. A brain of the list installed later
-  is listed on the next read; a reagent the list does not name never is.
-  A setup plan that cannot be read is that brain's `:model_unavailable`;
-  the shares offered to the person that cannot be read leave `shared` nil.
-  A caller that may not read the athanor's entries is
-  `{:error, :forbidden}`; a store that cannot answer is
-  `{:error, :unavailable}`.
+  (`installed/1`), read through the need its manifest declares as
+  `t:provider/0`. A brain a key shared with the person fits comes first,
+  then the rest by provider. A brain of the list installed later is
+  listed on the next read; a reagent the list does not name never is. A
+  brain whose need, or the entries that could fit it, cannot be read is
+  that brain's `:model_unavailable`. A caller that may not read the
+  athanor's entries is `{:error, :forbidden}`; a store that cannot
+  answer is `{:error, :unavailable}`.
   """
   @spec providers(Context.t()) :: {:ok, [provider()]} | {:error, :forbidden | :unavailable}
   def providers(%Context{} = ctx) do
     with {:ok, brains} <- offered(ctx) do
-      shares = offered_shares(ctx)
-
       {:ok,
        brains
-       |> Enum.map(fn {provider, ref} -> provider(ctx, provider, ref, shares) end)
+       |> Enum.map(fn {provider, ref} -> provider(ctx, provider, ref) end)
        |> Enum.sort_by(&{is_nil(&1.shared), &1.provider})}
     end
   end
 
-  defp provider(ctx, provider, ref, shares) do
-    case Aqua.Ops.call_tool("entry", ctx, %{"action" => "setup_plan", "reference" => ref}) do
-      {:ok, plan} ->
-        %{
-          provider: provider,
-          ref: ref,
-          need: need_of(plan),
-          state: plan_state(plan, ref),
-          shared: shared(plan, shares)
-        }
+  defp provider(ctx, provider, ref) do
+    unread = %{provider: provider, ref: ref, need: nil, state: :model_unavailable, shared: nil}
 
-      {:error, _unread} ->
-        %{provider: provider, ref: ref, need: nil, state: :model_unavailable, shared: nil}
+    with {:ok, resolved} <- release(ctx, ref),
+         {:ok, need} <- declared_need(ctx, resolved),
+         {:ok, fitting} <- fitting(ctx, need) do
+      %{
+        unread
+        | need: need && Map.take(need, [:name, :kind, :qualifier, :reason]),
+          state: fit_state(fitting),
+          shared: shared(fitting)
+      }
+    else
+      _unread -> unread
     end
   end
 
-  defp need_of(plan) do
-    case for(need <- plan[:needs] || [], need[:required] != false, do: need) do
-      [need | _] -> Map.take(need, [:name, :kind, :qualifier, :reason])
-      [] -> nil
+  # The first entry that fits is a share: what the person's brain is
+  # likely to run on, said with whose it is.
+  defp shared([%{source: "share"} = share | _rest]),
+    do: Map.take(share, [:owner, :person_daily])
+
+  defp shared(_own_or_none), do: nil
+
+  # A brain is ready when an own or shared entry fits its need, or it
+  # declares none; a key to enter otherwise.
+  defp fit_state(:no_need), do: :ready
+  defp fit_state([]), do: :needs_key
+  defp fit_state([_ | _]), do: :ready
+
+  # The need a brain's run asks a key for: the first required credential
+  # need its manifest declares (`Prima.Manifest.Needs.from_manifest/1`),
+  # or nil. Read from the release's stored manifest.
+  defp declared_need(ctx, resolved) do
+    with {:ok, entry} <- Compendium.inspect_entry(ctx, resolved),
+         {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]) do
+      needs = Prima.Manifest.Needs.from_manifest(manifest) || []
+
+      {:ok,
+       Enum.find(
+         needs,
+         &(&1.required != false and &1.kind in Prima.Manifest.Needs.binding_kinds())
+       )}
+    else
+      {:error, {:not_found, _entry}} -> {:error, :not_found}
+      _unread -> {:error, :unavailable}
     end
   end
 
-  defp plan_state(%{ready: true}, _ref), do: :ready
+  # The own entries and shares a card of the need's line would offer the
+  # person (`Sanctum.Questions.offered_entries/3`): a need the brain reads
+  # itself is a `secret` line, one CYFR attaches a `credential` line.
+  defp fitting(_ctx, nil), do: {:ok, :no_need}
 
-  defp plan_state(plan, ref) do
-    case unready(plan, ref) do
-      {:connect, _} -> connect_state(plan)
-      {state, _} -> state
-    end
-  end
+  defp fitting(ctx, need) do
+    kind =
+      if Prima.Manifest.Needs.disclose_only?(need) or need.disclose,
+        do: :secret,
+        else: :credential
 
-  # A brain with no grant to stand on, never made or revoked, and no
-  # required need: the person's grant is all it asks, so no key is offered.
-  # A required need already met before a revocation is not told apart
-  # here, since an ungranted plan carries no binding to read it from.
-  defp grant_only?(plan),
-    do: head_state(plan) in ["missing", "revoked"] and is_nil(need_of(plan))
-
-  # A bound need whose binding is a share offered to the person: the share
-  # the setup plan names is the one the person's consent holds.
-  defp shared(plan, shares) do
-    Enum.find_value(get_in(plan, [:consent, :needs]) || [], fn
-      %{entry_id: id, satisfied: true} when is_map_key(shares, id) ->
-        Map.take(shares[id], [:owner, :person_daily])
-
-      _other ->
-        nil
-    end)
-  end
-
-  defp offered_shares(ctx) do
-    case Aqua.Ops.call_tool("share", ctx, %{"action" => "offered"}) do
-      {:ok, %{shares: shares}} -> Map.new(shares, &{&1.id, &1})
-      _unread -> %{}
-    end
+    Sanctum.Questions.offered_entries(ctx, need, kind)
   end
 
   @doc """
   For each agent given (the roster's string-keyed projection: `"name"`,
   `"brain_ref"` and `"program"`), its brain: the installed release its
   brain reference resolves to (`release/2`) and whether it is connected —
-  `%{name => t:status/0}`: `{:ready | :needs_key | :needs_grant |
-  :consent_damaged | :consent_unavailable, resolved_ref}`, or
+  `%{name => t:status/0}`: `{:ready | :needs_key | :needs_model,
+  resolved_ref}`, or
   `{:missing | :model_unavailable, brain_ref}` — or, for a brain that is
   a program, how its row stands
   (`t:status/0`). An agent that names no brain has no entry; one that
@@ -677,20 +650,16 @@ defmodule Aqua.Models do
   names none on a brain whose key is connected reads `:needs_model`,
   never ready: a brain has no default model, so a turn on it would ask
   none. A map that carries no model asks how the brain alone stands. An
-  agent, Aqua or a crew member, holds no consent of its own: it is ready
-  when its brain is connected, since every turn's model call runs under
-  the brain's own grant, its key, network and limits (`Aqua.Loop`), so
-  making a member on a connected brain, or choosing it as Aqua's, asks
-  nothing.
+  agent, Aqua or a crew member, is ready when its brain is connected,
+  since every turn's model call runs on the brain's own manifest, its
+  key, network and limits (`Aqua.Loop`), so making a member on a
+  connected brain, or choosing it as Aqua's, asks nothing.
 
-  A brain is connected on a bound need of either kind: a key the
-  brain's requests carry, or a program row whose folder it runs its
-  program in (`Sanctum.Mount`), as the setup plan reads it. The brain's
-  own grant that is damaged, or that the store could not answer, is
-  `:consent_damaged` or `:consent_unavailable`, never a key to connect
-  over a consent that exists. A brain whose release could not be read
-  is not one that is missing, and a setup plan refused for any reason
-  but the entry's absence (`{:not_found, _}`) is not an absence: each is
+  A brain is connected when an own or shared entry fits the need its
+  manifest declares, the entries a card of its line would offer
+  (`Sanctum.Questions.offered_entries/3`); which one a call uses is the
+  person's answer to that card. A brain whose release, need or entries
+  could not be read is not one that is missing: it is
   `:model_unavailable`, never a model to install.
 
   A soul with no key is the one thing that keeps a fresh athanor's Aqua
@@ -786,60 +755,18 @@ defmodule Aqua.Models do
   defp suited({:error, :not_found}), do: {:error, :program_missing}
   defp suited({:error, _unanswered}), do: {:error, :unavailable}
 
-  # A brain is ready when its own profile binds what it needs: the grant
-  # every member's model call on it runs under. A reagent none of the
-  # list names is missing, as one with no release installed is.
+  # A brain is ready when an own or shared entry fits its need. A
+  # reagent none of the list names is missing, as one with no release
+  # installed is.
   defp reagent_status(ctx, ref) do
-    case release(ctx, ref) do
-      {:ok, resolved} -> planned_status(ctx, ref, resolved)
+    with {:ok, resolved} <- release(ctx, ref),
+         {:ok, need} <- declared_need(ctx, resolved),
+         {:ok, fitting} <- fitting(ctx, need) do
+      {fit_state(fitting), resolved}
+    else
       {:error, :brain_not_found} -> {:missing, ref}
-      {:error, :unavailable} -> {:model_unavailable, ref}
+      {:error, :not_found} -> {:missing, ref}
+      {:error, _unread} -> {:model_unavailable, ref}
     end
   end
-
-  # The setup plan's refusal is classed on its typed reason: the
-  # registry's answer that it holds no such entry is an absence, and
-  # every other refusal (a store that could not answer, which the
-  # Compendium answers as a sentence, a damaged row, a timeout, a
-  # forbidden call, anything else) leaves whether it is installed unknown.
-  # A brain whose own plan reads ready is ready: every turn's model call
-  # runs under that grant.
-  defp planned_status(ctx, ref, resolved) do
-    case Aqua.Ops.call_tool("entry", ctx, %{
-           "action" => "setup_plan",
-           "reference" => resolved
-         }) do
-      {:ok, plan} ->
-        case plan_state(plan, resolved) do
-          :ready -> {:ready, resolved}
-          state -> {state, resolved}
-        end
-
-      {:error, {:not_found, _entry}} ->
-        {:missing, ref}
-
-      {:error, _refused} ->
-        {:model_unavailable, ref}
-    end
-  end
-
-  # A plan that is not ready because the model's own consent is damaged,
-  # or the store could not answer it, is nothing to connect: connecting
-  # cannot repair a consent that exists. A head never granted, or no
-  # profile, is `:connect`, which `connect_state/2` names.
-  defp unready(plan, resolved) do
-    case head_state(plan) do
-      "damaged" -> {:consent_damaged, resolved}
-      "unavailable" -> {:consent_unavailable, resolved}
-      _missing_or_ungranted -> {:connect, resolved}
-    end
-  end
-
-  # What connecting a brain asks of the person, the one rule Aqua's setup
-  # and every agent's status read: its grant alone (`grant_only?/1`), else
-  # a key.
-  defp connect_state(plan), do: if(grant_only?(plan), do: :needs_grant, else: :needs_key)
-
-  defp head_state(%{consent: %{head_state: state}}), do: state
-  defp head_state(_plan), do: nil
 end

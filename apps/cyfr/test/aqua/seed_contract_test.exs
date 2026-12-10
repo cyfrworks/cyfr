@@ -17,7 +17,7 @@ defmodule Aqua.SeedContractTest do
   less than its list claims. This pins the three to each other and the
   soul's list itself; the seed ships the soul and no crew member.
 
-  Hands (`files`, `storage`, `http`, `request_setup`) and the
+  Hands (`files`, `storage`, `http`) and the
   `native_search` gate are the loop's own and not MCP actions — they must
   not appear in caps, and are not checked against them here.
   """
@@ -41,7 +41,7 @@ defmodule Aqua.SeedContractTest do
     canvas.catalog canvas.versions canvas.write
     card.put card.read
     crew.ask crew.list
-    entry.create entry.inspect entry.list entry.pull entry.search entry.setup_plan
+    entry.create entry.inspect entry.list entry.pull entry.search
     execution.logs execution.run
     feed.bind feed.list feed.remove
     files.delete files.edit files.grep files.list files.read files.search files.tree files.write
@@ -51,7 +51,6 @@ defmodule Aqua.SeedContractTest do
     native_search
     notes.forget notes.keep notes.list notes.pin notes.read notes.search
     program.list program.read program.send program.start program.stop program.wait
-    request_setup.open
     schedule.create
     schedule.delete
     schedule.get
@@ -72,7 +71,7 @@ defmodule Aqua.SeedContractTest do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert soul.tools == @shipped_tools
-    assert length(soul.tools) == 101
+    assert length(soul.tools) == 99
     # The browser's switch is the person's alone: no member is offered it.
     refute "browser.turn_on" in soul.tools
   end

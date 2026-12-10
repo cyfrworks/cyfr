@@ -20,7 +20,6 @@ defmodule Aqua.ModelsTest do
   require Ecto.Query
 
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -234,87 +233,27 @@ defmodule Aqua.ModelsTest do
              %{}
   end
 
-  # A model whose own consent exists but is damaged, or that the store
-  # could not answer, is no key to connect: connecting cannot repair a
-  # consent that exists. One never granted is a key to connect.
-  @tag :capture_log
-  test "a model whose consent is damaged or unreadable says so, never that it needs a key" do
-    {ctx, ref, profile, status} = status_model!()
-
-    :ok =
-      ConsentFixtures.seed_profile!(ctx, %{
-        id: profile,
-        source_ref: ref,
-        kind: :owner,
-        label: "default",
-        status: :active
-      })
+  # A brain is connected when an entry fits the need its manifest declares,
+  # the entries a card of its line would offer (decisions.md §13): an own
+  # entry, or a key shared with the person; none, and it is a key to enter.
+  test "a brain reads needs_key with no own or shared entry fitting its need, and ready with one" do
+    {ctx, ref, status} = status_model!()
 
     assert {:needs_key, resolved} = status.()
     assert resolved =~ ref
 
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{id: profile, source_ref: ref, kind: :owner, label: "default", status: :active},
-        %{
-          id: "cons_statusmodel",
-          revision: 1,
-          scope: :versionless,
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          resolved_policy: "{}",
-          activation: %{ref => "sha256:act"},
-          vault_refs: []
-        }
-      )
+    # An entry for another host fits nothing.
+    entry!(ctx, "elsewhere", %{"STATUSMODEL_API_KEY" => "k"}, "api.elsewhere.test")
+    assert {:needs_key, ^resolved} = status.()
 
-    :ok = ConsentFixtures.hand_edit_head!(ctx, profile, scope: "sideways")
-    assert {:consent_damaged, ^resolved} = status.()
-
-    :ok = ConsentFixtures.hand_edit_head!(ctx, profile, scope: "versionless")
-    Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
-    assert {:consent_unavailable, ^resolved} = status.()
+    entry!(ctx, "fits", %{"STATUSMODEL_API_KEY" => "k"})
+    assert {:ready, ^resolved} = status.()
   end
 
-  # A profile row that does not decode, or a profile list the store could
-  # not answer, reads as a head that does: damaged or unanswered, never a
-  # key to connect.
-  @tag :capture_log
-  test "a model whose profile row is damaged or unreadable says so, never that it needs a key" do
-    {ctx, ref, profile, status} = status_model!()
-
-    :ok =
-      ConsentFixtures.seed_profile!(ctx, %{
-        id: profile,
-        source_ref: ref,
-        kind: :owner,
-        label: "default",
-        status: :active
-      })
-
-    assert {:needs_key, resolved} = status.()
-
-    {1, _} =
-      Arca.Repo.update_all(
-        Ecto.Query.from(p in Arca.Schemas.Profile,
-          where: p.athanor_id == ^ctx.athanor_id and p.id == ^profile
-        ),
-        set: [kind: "sideways"]
-      )
-
-    assert {:consent_damaged, ^resolved} = status.()
-
-    Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
-    assert {:consent_unavailable, ^resolved} = status.()
-  end
-
-  # A person's walk, from their own page.
-  # A brain with no grant to stand on asks for what connecting it takes:
-  # the grant alone when it needs nothing else of the person, never a key
-  # it does not need, both before its first grant and after a revocation.
-  test "a brain whose grant is all it needs asks for the grant, never granted or revoked" do
-    ctx = storage_root!("models_grant_only")
+  # A brain that declares no need asks for nothing; one that does asks for
+  # a key, whatever was granted before.
+  test "a brain that needs nothing reads ready, and a keyed one needs a key until one fits" do
+    ctx = storage_root!("models_no_need")
     brain!(ctx, "openrouter", %{})
 
     brain!(ctx, "openai", %{
@@ -327,36 +266,19 @@ defmodule Aqua.ModelsTest do
       }
     })
 
-    assert states(ctx) == %{"openai" => :needs_key, "openrouter" => :needs_grant}
-
-    commit!(ctx, "r:local.openrouter", %{})
     assert states(ctx) == %{"openai" => :needs_key, "openrouter" => :ready}
 
-    {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "r:local.openrouter")
-    assert states(ctx) == %{"openai" => :needs_key, "openrouter" => :needs_grant}
-  end
+    {:ok, _entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "keyed",
+        kind: "api_key",
+        provider_hint: "keyed.test",
+        fields: %{"KEYED_API_KEY" => "k-test"},
+        destination: %{"hosts" => ["api.keyed.test"], "scheme" => "https"},
+        disclose: true
+      })
 
-  # The limit: an ungranted plan carries no binding, so a brain whose key
-  # was bound before its grant was revoked asks for the key again, as one
-  # never connected does.
-  test "a keyed brain whose grant was revoked asks for its key" do
-    ctx = storage_root!("models_revoked_key")
-
-    brain!(ctx, "openai", %{
-      "api_key" => %{
-        "type" => "api_key:keyed.test",
-        "reason" => "to call the model with your key",
-        "fields" => ["KEYED_API_KEY"],
-        "required" => true,
-        "hosts" => ["api.keyed.test"]
-      }
-    })
-
-    ConsentFixtures.bind_key!(ctx, "r:local.openai", %{"KEYED_API_KEY" => "k-test"})
-    assert states(ctx) == %{"openai" => :ready}
-
-    {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "r:local.openai")
-    assert states(ctx) == %{"openai" => :needs_key}
+    assert states(ctx) == %{"openai" => :ready, "openrouter" => :ready}
   end
 
   # The removal at a test's end: a root it cannot remove fails the test with
@@ -418,21 +340,6 @@ defmodule Aqua.ModelsTest do
     Map.new(providers, &{&1.provider, &1.state})
   end
 
-  defp commit!(ctx, ref, over) do
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    decisions = Map.merge(%{ref: ref}, over)
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-  end
-
   # A context whose storage root is the test's own, removed when it ends.
   defp storage_root!(prefix) do
     test_path = Path.join(System.tmp_dir!(), "#{prefix}_#{System.unique_integer([:positive])}")
@@ -492,8 +399,8 @@ defmodule Aqua.ModelsTest do
   end
 
   # A brain whose one need is a key, published under a storage root of
-  # the test's own: the context, its ref, the id its owner profile takes,
-  # and a read of its status as the soul names it.
+  # the test's own: the context, its ref and a read of its status as the
+  # soul names it.
   defp status_model! do
     test_path =
       Path.join(System.tmp_dir!(), "models_status_#{System.unique_integer([:positive])}")
@@ -525,6 +432,22 @@ defmodule Aqua.ModelsTest do
     })
 
     soul = [%{"name" => "aqua", "type" => Aqua.Files.Agent.soul_type(), "brain_ref" => ref}]
-    {ctx, ref, "prof_statusmodel", fn -> Map.fetch!(Aqua.model_status(ctx, soul), "aqua") end}
+    {ctx, ref, fn -> Map.fetch!(Aqua.model_status(ctx, soul), "aqua") end}
+  end
+
+  # A disclosed key of the person's own for the status model's provider,
+  # to `host`, holding `fields`.
+  defp entry!(ctx, name, fields, host \\ "api.statusmodel.test") do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: name,
+        kind: "api_key",
+        provider_hint: "statusmodel.test",
+        fields: fields,
+        destination: %{"hosts" => [host], "scheme" => "https"},
+        disclose: true
+      })
+
+    entry
   end
 end

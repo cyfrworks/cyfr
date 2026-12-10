@@ -3,33 +3,35 @@
 
 defmodule Aqua.Loop.Policy do
   @moduledoc """
-  What a resolved call may do: run, or be refused with a sentence — and
-  whether it may run beside others.
+  What a resolved call may do: run, ask its person first, or be refused
+  with a sentence — and whether it may run beside others.
 
-  A call is decided in this order, and nothing is ever asked:
+  A call is decided in this order:
 
-    1. **Shown, not run.** The `ui` event and `request_setup.open` run:
-       they only show the person something.
+    1. **Shown, not run.** The `ui` event runs: it only shows the person
+       something. So does the turn's own start of its program brain
+       (`:host_start`), which is no call of its job.
     2. **Not offered.** A call whose key the turn's offered set
        (`Aqua.Offered`) does not hold is refused; a browser action the
        person's browser setting turned off is refused in the browser's
-       own words. A launch is offered by `execution.run` or
-       `execution.run_stream`, an outside server's tool by its
+       own words, in either mode. A launch is offered by `execution.run`
+       or `execution.run_stream`, an outside server's tool by its
        `server:tool`.
-    3. **Run.** Every offered call runs. A crew member's access is its
+    3. **Run, or ask first.** Under the soul's `tools_mode` `automatic`
+       every offered call runs. Under `manual` (`:tools_mode`, the turn's
+       authority's `ask`) each asks first, `{:ask, key, then}`: `key` its
+       key as the offered set holds it, `then` what it does once its
+       person allows it. The loop asks the `tool <key>` question for the
+       call's step (`Sanctum.Questions.ask_step/3`), which a standing
+       always or no answers at once. A crew member's access is its
        harness's own setting (`Opus.Brain`), never a step here.
 
-  A launch is refused when its reference names no entry, and a
-  launch naming an account (`connection`) has it
-  resolved first (`launch_account/2`), as account names compare: the
-  vault entry the launched reagent's own profile binds under that name, and the
-  name as the binding stores it. A name the profile does not bind ends
-  the call as setup required. A launch that runs is decided `{:run,
-  decided}`: the call and its account, which `Aqua.Launch` holds the run
-  to as it dispatches (`t:Aqua.Launch.decided/0`).
-  It pins no grant: the grant the reagent roots at when it runs decides its
-  sends, and a reagent with none is answered `consent_required` by the
-  gate.
+  A launch is refused when its reference names no entry. A launch that
+  runs is decided `{:run, decided}`: the call, which `Aqua.Launch` holds
+  the run to as it dispatches (`t:Aqua.Launch.decided/0`). The account it
+  names (`connection`) is the name of one of the person's own entries,
+  which the run's admission checks; the reagent runs on its own manifest,
+  and its person's answers decide which entry a line uses.
 
   `answer_of/1` says what a call's answer is to the model that asked:
   a scroll, CYFR's own words, or outside data, which the loop frames its
@@ -42,26 +44,18 @@ defmodule Aqua.Loop.Policy do
   """
 
   alias Aqua.Loop.Binding.Call
-  alias Prima.Authority.RootSelect
 
   @typedoc """
-  A launch's account as its decision binds it: the entry the name
-  resolved to and the name as its binding stores it (`launch_account/2`).
-  """
-  @type account :: %{vault_entry: String.t(), name: String.t()}
-
-  @typedoc """
-  What a call does: run, a launch with what its decision read; be denied
-  or refused, with a sentence; or, for a launch naming an account its reagent's profile does not bind, end the turn
-  as setup required, naming the reagent, its credential need (nil: the one
-  need, or one no binding tells) and the account.
+  What a call does: run, a launch with what its decision read; ask its
+  person first, by its key, then do what it would; or be denied or
+  refused, with a sentence.
   """
   @type decision ::
           :run
           | {:run, Aqua.Launch.decided()}
+          | {:ask, String.t(), :run | {:run, Aqua.Launch.decided()}}
           | {:deny, String.t()}
           | {:refuse, String.t()}
-          | {:setup_required, String.t(), {String.t() | nil, String.t()}}
 
   @doc """
   The decision for `call` among the `offered` set. A restricted turn's
@@ -69,9 +63,8 @@ defmodule Aqua.Loop.Policy do
   first). Every member is offered the same set on every job.
   `opts`: `:host_start` (true for the turn's own start of its program
   brain, which is no call of its job), `:title` (the member's title, which
-  a refusal names) and `:ctx` (the member's context a launch's account is
-  resolved under). Without a context a launch naming an account is
-  refused.
+  a refusal names) and `:tools_mode` (the soul's, `:automatic` when
+  absent).
   """
   @spec decide(Call.t(), Aqua.Offered.t(), keyword()) :: decision()
   def decide(%Call{} = call, offered, opts) when is_map(offered) do
@@ -117,20 +110,27 @@ defmodule Aqua.Loop.Policy do
 
   defp decide_offered(%Call{} = call, offered, opts) do
     case Map.get(offered, offered_key(call)) do
-      "offered" -> offered(call, opts)
+      "offered" -> call |> offered() |> asked_first(offered_key(call), opts)
       "off" -> {:deny, Aqua.Providers.Browser.turned_off()}
       nil -> {:deny, "#{name(call)} is not among the tools #{title(opts)} is offered"}
     end
   end
 
   # A launch is refused when it names no entry.
-  defp offered(%Call{kind: :launch, target: reference} = call, opts) do
+  defp offered(%Call{kind: :launch, target: reference} = call) do
     if entry_ref?(reference),
-      do: launch(call, opts),
+      do: {:run, %{call: %{action: call.action, args: call.args}}},
       else: {:refuse, "#{inspect(reference)} is not an entry's reference, as r:local.x"}
   end
 
-  defp offered(%Call{}, _opts), do: :run
+  defp offered(%Call{}), do: :run
+
+  # Under `manual`, an offered call that would run asks its person first.
+  defp asked_first({:refuse, _message} = refused, _key, _opts), do: refused
+
+  defp asked_first(then, key, opts) do
+    if Keyword.get(opts, :tools_mode) == :manual, do: {:ask, key, then}, else: then
+  end
 
   # The key a call is offered under: an outside server's tool by its
   # `server:tool`, anything else by its `tool.action`.
@@ -141,14 +141,6 @@ defmodule Aqua.Loop.Policy do
   defp name(%Call{} = call), do: key(call)
 
   defp title(opts), do: Keyword.get(opts, :title) || "Aqua"
-
-  # A launch that runs binds what its decision read: its call and the
-  # account it names as resolved now.
-  defp launch(%Call{} = call, opts) do
-    with {:ok, account} <- decided_account(call, Keyword.get(opts, :ctx)) do
-      {:run, %{call: %{action: call.action, args: call.args}, account: account}}
-    end
-  end
 
   defp key(%Call{tool: tool, action: action}), do: "#{tool}.#{action}"
 
@@ -196,66 +188,6 @@ defmodule Aqua.Loop.Policy do
 
   defp entry_ref?(reference), do: match?({:ok, _}, Prima.EntryRef.parse(reference))
 
-  # The account a launch names, resolved as its decision binds it; nil
-  # for one naming none.
-  defp decided_account(%Call{} = call, ctx) do
-    case launch_account(call, ctx) do
-      {:ok, nil} ->
-        {:ok, nil}
-
-      {:ok, %{entry_id: entry_id, name: stored}} ->
-        {:ok, %{vault_entry: entry_id, name: stored}}
-
-      {:error, :connection_not_granted} ->
-        {:setup_required, call.target, {nil, call.args["connection"]}}
-
-      {:error, reason} ->
-        {:refuse,
-         "the account #{inspect(call.args["connection"])} of #{call.target} could not be read: " <>
-           Aqua.Ops.render_refusal(reason)}
-    end
-  end
-
-  @doc """
-  The entry a launch's named account resolves to, read under `ctx`, with
-  the account's name as its binding stores it: the `connection` an
-  `execution.run` names, resolved on the ingress of the profile the
-  launch roots at (its `profile` argument, else the default owner
-  profile) from that profile's stored head, as account names compare
-  (`Sanctum.Consent.Accounts.resolve/4`). `{:ok, nil}` for a call that is
-  no `execution.run` launch or names no account. A name the profile does
-  not bind is `{:error, :connection_not_granted}`; a store that cannot
-  answer is its own refusal; a launch naming an account with no context
-  to read it under is `{:error, :no_context}`.
-
-  The account an `execution.run_stream` names is never resolved: the
-  action declares no `connection`, and the gate refuses it as an unknown
-  argument.
-  """
-  @spec launch_account(Call.t(), Sanctum.Context.t() | nil) ::
-          {:ok, %{entry_id: String.t(), name: String.t()} | nil} | {:error, term()}
-  def launch_account(
-        %Call{kind: :launch, action: "run", target: reference, args: %{"connection" => name}} =
-          call,
-        ctx
-      )
-      when is_binary(name) do
-    case ctx do
-      %Sanctum.Context{} ->
-        Sanctum.Consent.Accounts.resolve(
-          ctx,
-          RootSelect.decode(call.args["profile"]),
-          reference,
-          name
-        )
-
-      _none ->
-        {:error, :no_context}
-    end
-  end
-
-  def launch_account(%Call{}, _ctx), do: {:ok, nil}
-
   @doc """
   What a model or hand child's answer says of its read threads:
   `{:carried, threads}` for a completion result carrying those its
@@ -286,7 +218,7 @@ defmodule Aqua.Loop.Policy do
   @doc """
   What `call`'s answer is: `:scroll` for a scroll read by name
   (`aqua.skill_get`); `:own` for a family whose answers are CYFR's own
-  words, and the `ui` and `request_setup` calls; `:outside` for every
+  words, and the `ui` event; `:outside` for every
   other, an outside server's tool, a launch and a family not named among
   them, whose answer is what an outside source returned. A shared
   thread's lines (`threads.read`) are outside too: what other people

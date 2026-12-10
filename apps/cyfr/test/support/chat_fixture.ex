@@ -16,12 +16,14 @@ defmodule Cyfr.Test.ChatFixture do
     person's own athanor from the configured seed as their first sign-in
     fills it (`Compendium.Provisioning.provision/2`). In `:disclosed` mode
     the need declares no attach rule and the fixture reads its key:
-    `bind_key!/2` connects a disclosed key through the consent walk. In
-    `:attach` mode the need attaches the key as `x-api-key` and the
-    fixture never reads it: `upstream!/1` starts the loopback upstream its
-    egress names, and `share_key!/4`, run before `athanor!/0`, has the
-    platform administrator (`administrator!/0`) share with everyone a key
-    to that upstream, which the person's first sign-in binds.
+    `bind_key!/2` enters a disclosed key and answers its `secret` line
+    always, as a person does at its card. In `:attach` mode the need
+    attaches the key as `x-api-key` and the fixture never reads it:
+    `upstream!/1` starts the loopback upstream its egress names,
+    `share_key!/4`, run before `athanor!/0`, has the platform
+    administrator (`administrator!/0`) share with everyone a key to that
+    upstream, and `allow_share!/2` answers the person's `credential` line
+    always with that share.
   - The script: `message/2` is the line a person sends, the script in a
     fenced block of it; `text/1`, `call_start/3`, `call_delta/2`,
     `call_end/1`, `usage/1`, `stop/1` and `declined/2` are the seven
@@ -213,12 +215,49 @@ defmodule Cyfr.Test.ChatFixture do
   end
 
   @doc """
-  Connect `key` to the fixture laid in `:disclosed` mode as a person does,
-  through the consent walk: a disclosed entry, which the fixture reads.
+  Connect `key` to the fixture laid in `:disclosed` mode as a person does:
+  a disclosed entry, which the fixture reads, and their "always" for its
+  `secret` line, asked by the fixture with the person's Aqua as caller
+  (`Sanctum.Questions.set/7`).
   """
   @spec bind_key!(Sanctum.Context.t(), String.t()) :: :ok
   def bind_key!(ctx, key) when is_binary(key) do
-    _entry = Sanctum.Test.ConsentFixtures.bind_key!(ctx, @ref, %{@key_field => key})
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "chat-fixture-#{System.unique_integer([:positive])}",
+        kind: "api_key",
+        provider_hint: @name,
+        fields: %{@key_field => key},
+        destination: %{"hosts" => [@disclosed_host], "scheme" => "https"},
+        disclose: true
+      })
+
+    allow!(ctx, "secret api_key", %{vault_entry_id: entry.id})
+  end
+
+  @doc """
+  The person's "always" for the fixture's attach-mode `credential` line
+  to the loopback upstream, naming `share`, the administrator's
+  (`share_key!/4`), with the person's Aqua as caller.
+  """
+  @spec allow_share!(Sanctum.Context.t(), map()) :: :ok
+  def allow_share!(ctx, %{id: share_id}),
+    do: allow!(ctx, "credential api_key #{@upstream_host}", %{share_id: share_id})
+
+  # A standing "always" of the person for the fixture's `line`, its caller
+  # the person's Aqua, which every turn's model call runs as.
+  defp allow!(ctx, line, entry) do
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        @entry,
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}},
+        entry
+      )
+
     :ok
   end
 
@@ -321,8 +360,8 @@ defmodule Cyfr.Test.ChatFixture do
   upstream at `port` (`http`, `POST` and the paths under `/v1/`), and
   shares it with everyone, each under the confirmation it asks. `caps`
   are the share's (`:person_daily`, `:total_daily`), absent for no
-  limit. Run before `athanor!/0`, whose first sign-in binds it. Answers
-  the share as its owner reads it.
+  limit. Run before `athanor!/0`; the person allows it with
+  `allow_share!/2`. Answers the share as its owner reads it.
   """
   @spec share_key!(Sanctum.Context.t(), :inet.port_number(), String.t(), map()) :: map()
   def share_key!(admin, port, key, caps \\ %{}) when is_binary(key) do
