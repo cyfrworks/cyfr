@@ -386,6 +386,24 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
+  What the newest question of the turn `turn_id`'s step `step_id` answers
+  now, as `decision/2` answers one by its ref: `{:answer, answer}` or
+  `{:pending, ref}`, and `none(invalid)` when the step asked none. The
+  read a turn's gate makes before a step's call under ask: an `allowed`
+  question, this time only or always, admits that step's one call.
+  """
+  @spec step_decision(Context.t(), String.t(), String.t()) ::
+          {:answer, answer()} | {:pending, String.t()}
+  def step_decision(%Context{} = ctx, turn_id, step_id)
+      when is_binary(turn_id) and is_binary(step_id) do
+    case Store.by_step(Context.actor(ctx), turn_id, step_id) do
+      {:ok, row} -> held(row)
+      {:error, :not_found} -> invalid()
+      {:error, _unanswered} -> unavailable()
+    end
+  end
+
+  @doc """
   Announce the questions a run-ending write closed (`closed`, each its
   `ref`, `user_id` and `deadline`, as `Arca.Questions.close_run!/2`
   answers them), after that write committed: `:expired` when the run's

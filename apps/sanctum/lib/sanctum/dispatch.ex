@@ -883,7 +883,9 @@ defmodule Sanctum.Dispatch do
   # tools_mode manual) runs a call of a tool its list names only once its
   # person said so (Q1), whatever the loop decided: a standing "always"
   # for the call's `tool <key>` line, asked by the soul with the person's
-  # Aqua as its exact caller. Decided before the transition charges
+  # Aqua as its exact caller, or an allowed question of the call's own
+  # step, which admits that step's one call while the next step asks
+  # again. Decided before the transition charges
   # anything. The turn's own start of its program brain, its admission
   # step, is no call of the turn's and asks nothing; a tool the list does
   # not name is the transition's to refuse.
@@ -896,7 +898,8 @@ defmodule Sanctum.Dispatch do
        when is_binary(turn_id) and is_binary(step_id) do
     with {:ok, key} <- listed(authority, name, target),
          false <- admission_step?(ctx, turn_id, step_id),
-         false <- standing_always?(ctx, Prima.Question.Line.encode({:tool, key})) do
+         false <- standing_always?(ctx, Prima.Question.Line.encode({:tool, key})),
+         false <- allowed_at_step?(ctx, turn_id, step_id) do
       {:error, {:tool_unanswered, key}}
     else
       :unlisted -> :ok
@@ -938,6 +941,16 @@ defmodule Sanctum.Dispatch do
 
       {:error, _absent} ->
         false
+    end
+  end
+
+  # Whether the step's own question was answered allow, this time only or
+  # always (`Sanctum.Questions.step_decision/3`).
+  defp allowed_at_step?(ctx, turn_id, step_id) do
+    case Sanctum.Questions.step_decision(ctx, turn_id, step_id) do
+      {:answer, :allowed} -> true
+      {:answer, {:none, :unavailable}} -> {:error, {:unavailable, "The calling turn's questions"}}
+      _pending_denied_or_none -> false
     end
   end
 

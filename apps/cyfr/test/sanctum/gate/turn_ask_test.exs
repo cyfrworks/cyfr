@@ -7,7 +7,9 @@ defmodule Sanctum.Gate.TurnAskTest do
   authority's `ask`) calls a tool its list names only once its person
   said so, whatever the loop decided: the gate refuses the call before the
   transition charges anything, and admits it under a standing "always"
-  for its `tool <key>` line. The turn's own start of its program brain,
+  for its `tool <key>` line, or under an allowed question of the call's
+  own step, which admits that step's call alone. The turn's own start of
+  its program brain,
   its admission step, asks nothing; a turn that does not ask is admitted
   as before.
   """
@@ -110,11 +112,58 @@ defmodule Sanctum.Gate.TurnAskTest do
           line: Prima.Question.Line.encode({:tool, @key}),
           caller: Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()}),
           effect: "allow",
-          until: nil
+          until: nil,
+          declaration_digest:
+            Sanctum.Questions.line_digest(Prima.Question.Line.encode({:tool, @key}))
         },
         verify: fn -> :ok end
       )
 
     assert {:ok, _received} = chain(ctx, authority(:manual), lineage)
+  end
+
+  test "the step's own question answered this time only admits that step's call; " <>
+         "the turn's next step asks again",
+       %{ctx: ctx, lineage: lineage} do
+    authority = authority(:manual)
+    line = {:tool, @key}
+
+    step = %{
+      turn_id: lineage.turn_id,
+      step_id: lineage.step_id,
+      deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+    }
+
+    request = %{
+      line: line,
+      summary: "Run #{@key}",
+      operation: @key,
+      masked: false,
+      request_digest: String.duplicate("a", 64)
+    }
+
+    # Asked of a person watching, so the question waits on its card.
+    assert {:pending, ref} =
+             Sanctum.Questions.ask_step(%{ctx | origin: :interactive}, step, request)
+
+    assert {:error, %Refusal{reason: {:tool_unanswered, @key}}} =
+             chain(ctx, authority, lineage)
+
+    # Answered this time only: the question allowed, no standing answer.
+    assert {:ok, %{state: "allowed"}} =
+             Arca.Questions.answer(Sanctum.Context.actor(ctx), ref, "allowed", nil,
+               verify: fn -> :ok end
+             )
+
+    assert {:ok, _received} = chain(ctx, authority, lineage)
+
+    {:ok, next} =
+      Arca.TurnStorage.put_step(Sanctum.Context.actor(ctx), lineage.turn_id, %{
+        kind: "model",
+        fence: lineage.fence
+      })
+
+    assert {:error, %Refusal{reason: {:tool_unanswered, @key}}} =
+             chain(ctx, authority, %{lineage | step_id: next.id})
   end
 end
