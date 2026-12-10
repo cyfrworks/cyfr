@@ -200,18 +200,27 @@ defmodule Aqua.ToolsModeTest do
   # Every call asks, whatever its arguments and the member's title hold:
   # a card's words keep to what the question's rule takes, each character
   # it refuses shown escaped and a summary too long shortened.
+  # The card's words follow the question's own rule
+  # (`Sanctum.Questions.text_rule/0`), whatever it refuses: the title and
+  # the arguments hold characters of kinds it refuses and of kinds it
+  # takes, so a rule that refuses one more kind still gets its card.
   test "manual: a call whose arguments hold format characters, by a member whose title " <>
          "holds one and runs long, asks on a card that shows each escaped",
        %{ctx: ctx, thread: thread} do
+    rule = Sanctum.Questions.text_rule()
     zwj = <<0x200D::utf8>>
     shy = <<0x00AD::utf8>>
     bom = <<0xFEFF::utf8>>
+    private = <<0xE000::utf8>> <> <<0xF0000::utf8>>
+    controls = <<0x007F::utf8>> <> <<0x0085::utf8>>
 
     content =
       "remember " <>
         <<0x1F469::utf8>> <> zwj <> <<0x1F4BB::utf8>> <> ", co" <> shy <> "op, " <> bom <> "this"
 
-    manual!(ctx, "Aqua" <> zwj <> String.duplicate("q", 220))
+    content = content <> ", " <> private <> <<0x0378::utf8>> <> controls
+
+    manual!(ctx, "Aqua" <> zwj <> private <> String.duplicate("q", 220))
 
     script!([calls([{"c1", "notes", %{@keep | "content" => content}}]), reply("kept")])
     turn = accept!(ctx, thread, "keep a note")
@@ -219,10 +228,12 @@ defmodule Aqua.ToolsModeTest do
 
     card = card!(ctx, "tool notes.keep")
 
-    for unit <- ~w(200D 00AD FEFF), do: assert(card.operation =~ "\\" <> "u" <> unit)
-    refute card.operation =~ ~r/\p{Cf}/u
-    assert card.summary =~ ~r/\AAqua\\u200Dq+… asks to call notes\.keep\z/u
-    assert length(String.codepoints(card.summary)) == 200
+    for unit <- ~w(200D 00AD FEFF 007F 0085), do: assert(card.operation =~ "\\" <> "u" <> unit)
+    refute card.operation =~ rule.operation_refuses
+    refute card.summary =~ rule.summary_refuses
+    assert String.starts_with?(card.summary, "Aqua\\u200D")
+    assert String.ends_with?(card.summary, "q… asks to call notes.keep")
+    assert length(String.codepoints(card.summary)) == rule.summary_max
 
     assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, card.ref, once("allow"))
     assert :completed = Task.await(task, 60_000)

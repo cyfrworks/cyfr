@@ -137,14 +137,6 @@ defmodule Aqua.Loop do
   # turn waits on it, and can be answered for this long.
   @ask_poll_ms 1_000
   @ask_deadline_s 24 * 60 * 60
-  # What a step's card may hold, as `Sanctum.Questions` takes it: a
-  # summary of one line, at most this long, with no control or format
-  # character and no line or paragraph separator; an operation with no
-  # control or format character but a line feed, a carriage return and a
-  # tab.
-  @summary_max 200
-  @not_one_line ~r/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
-  @unprintable ~r/[^\P{Cc}\n\r\t]|\p{Cf}/u
   # A turn's schedule of a reagent: what the Schedules form holds, and the
   # answer once it is offered (`schedule_form/2`).
   @aqua_line Arca.CronSchedule.aqua_line()
@@ -1619,9 +1611,11 @@ defmodule Aqua.Loop do
       summary: summary_text(state.spec.agent["title"] || "Aqua", key),
       operation: operation_text(key, call.args),
       masked: false,
+      # The same key and arguments, rebuilt on a resume, take the same
+      # digest, so the step is answered by the question it asked already.
       request_digest:
         :sha256
-        |> :crypto.hash(:erlang.term_to_binary({key, call.args}))
+        |> :crypto.hash(:erlang.term_to_binary({key, call.args}, [:deterministic]))
         |> Base.encode16(case: :lower)
     }
 
@@ -1649,28 +1643,30 @@ defmodule Aqua.Loop do
   end
 
   # What the card says: the member asks to call the key. A card's words
-  # are written as the question's own rule takes them
-  # (`Sanctum.Questions`, "An ask", 1), so every call asks: a character
-  # the rule refuses is shown as its JSON escape, a backslash, `u` and
-  # four hexadecimal digits, so the person sees it is there, and a summary
-  # over the rule's length keeps the key whole and shortens the member's
-  # title, or itself, to an ellipsis.
+  # are written to the question's own rule (`Sanctum.Questions.text_rule/0`),
+  # so every call asks: a character the rule refuses is shown as its JSON
+  # escape, a backslash, `u` and four hexadecimal digits, so the person
+  # sees it is there, and a summary over the rule's length keeps the key
+  # whole and shortens the member's title, or itself, to an ellipsis.
   defp summary_text(title, key) do
-    tail = " asks to call " <> escaped(key, @not_one_line)
-    room = max(@summary_max - length(String.codepoints(tail)), 1)
-    shortened(shortened(escaped(title, @not_one_line), room) <> tail, @summary_max)
+    %{summary_max: limit, summary_refuses: refuses} = Sanctum.Questions.text_rule()
+    tail = " asks to call " <> escaped(key, refuses)
+    room = max(limit - length(String.codepoints(tail)), 1)
+    shortened(shortened(escaped(title, refuses), room) <> tail, limit)
   end
 
   # What the card shows of the call: its key, then its arguments as the
   # model wrote them.
   defp operation_text(key, args) do
+    %{operation_refuses: refuses} = Sanctum.Questions.text_rule()
+
     text =
       case Jason.encode(args, pretty: true) do
         {:ok, json} -> key <> "\n" <> json
         {:error, _not_json} -> key
       end
 
-    escaped(text, @unprintable)
+    escaped(text, refuses)
   end
 
   defp escaped(text, refused), do: Regex.replace(refused, text, &escape/1)
