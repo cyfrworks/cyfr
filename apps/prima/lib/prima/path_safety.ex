@@ -40,6 +40,14 @@ defmodule Prima.PathSafety do
   @spec max_segment_bytes() :: pos_integer()
   def max_segment_bytes, do: @max_segment_bytes
 
+  @doc "The most segments a storage path holds."
+  @spec max_depth() :: pos_integer()
+  def max_depth, do: @max_depth
+
+  @doc "The most bytes a storage path holds, its segments joined by `/`."
+  @spec max_path_bytes() :: pos_integer()
+  def max_path_bytes, do: @max_path_bytes
+
   @doc """
   Validate a list of path segments. Raises `ArgumentError` on the first
   unsafe segment. Returns `:ok`.

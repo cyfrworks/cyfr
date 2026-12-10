@@ -17,6 +17,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   actor: the sheet a pack is brought in after, the switch, copying a
   scroll into a pack of the person's own, and Download. It reads itself
   when it is first rendered and when the page tells it to.
+
+  An Aqua's offer of a pack opens the page at `?pack_offer=<row>`, and the
+  page hands the row here (`pack_offer`): the group opens on that offer's
+  sheet, its archive fetched from GitHub off the page's process
+  (`Aqua.offered_pack_sheet/2`) and held for Bring in as an upload's is,
+  with the folder of GitHub's archive the sheet is read from inside.
   """
 
   use PrismWeb, :live_component
@@ -44,6 +50,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
      |> assign(:scroll_open, nil)
      |> assign(:editor, nil)
      |> assign(:bring, nil)
+     |> assign(:offer_waiting, false)
      |> allow_upload(:pack,
        accept: :any,
        max_entries: 1,
@@ -55,6 +62,26 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
   def update(%{asked: {event, params}}, socket) do
     {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
+  # The page's `?pack_offer=`: the offer's sheet, its archive fetched off
+  # the page's process.
+  def update(%{pack_offer: id} = assigns, socket) when is_binary(id) do
+    {:ok, socket} = update(Map.delete(assigns, :pack_offer), socket)
+
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.guard(socket, fn socket ->
+        ctx = socket.assigns.context
+        tag = CyfrWeb.ContextGuard.capture(socket)
+
+        {:noreply,
+         socket
+         |> assign(:bring, nil)
+         |> assign(:offer_waiting, true)
+         |> start_async(:offered_sheet, fn -> {tag, Aqua.offered_pack_sheet(ctx, id)} end)}
+      end)
+
     {:ok, socket}
   end
 
@@ -266,7 +293,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         end)
 
       case uploaded do
-        [{filename, bytes}] -> {:noreply, sheet(socket, filename, bytes, %{})}
+        [{filename, bytes}] -> {:noreply, sheet(socket, filename, bytes, nil, %{})}
         [] -> {:noreply, put_flash(socket, :error, "Choose a .zip or .tar.gz archive first.")}
       end
     end)
@@ -275,7 +302,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   def handle_event("bring_choose", params, %{assigns: %{bring: %{} = bring}} = socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       opts = Map.take(params, ["folder", "name"])
-      {:noreply, sheet(socket, bring.filename, bring.bytes, opts)}
+      {:noreply, sheet(socket, bring.filename, bring.bytes, bring.root, opts)}
     end)
   end
 
@@ -286,6 +313,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       ) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       params = %{
+        "root" => bring.root,
         "folder" => sheet.folder,
         "name" => sheet.name,
         "agreed" => sheet.agreed,
@@ -318,6 +346,25 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     end)
   end
 
+  @impl true
+  def handle_async(:offered_sheet, {:ok, {tag, answer}}, socket) do
+    CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
+      socket = assign(socket, :offer_waiting, false)
+
+      case answer do
+        {:ok, %{filename: filename, bytes: bytes, root: root, sheet: sheet}} ->
+          {:noreply,
+           assign(socket, :bring, %{filename: filename, bytes: bytes, root: root, sheet: sheet})}
+
+        {:error, reason} ->
+          {:noreply,
+           put_flash(socket, :error, "Could not read the offered pack: #{error_message(reason)}")}
+      end
+    end)
+  end
+
+  def handle_async(:offered_sheet, {:exit, _reason}, socket), do: {:noreply, socket}
+
   # ============================================================================
   # Reads and writes
   # ============================================================================
@@ -332,10 +379,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     assign(socket, :packs, packs)
   end
 
-  defp sheet(socket, filename, bytes, opts) do
-    case Aqua.pack_sheet(socket.assigns.context, bytes, filename, opts) do
+  # An offer's archive is read from inside its `root`, GitHub's top
+  # folder; an upload's has none.
+  defp sheet(socket, filename, bytes, root, opts) do
+    case Aqua.pack_sheet(socket.assigns.context, bytes, filename, Map.put(opts, "root", root)) do
       {:ok, sheet} ->
-        assign(socket, :bring, %{filename: filename, bytes: bytes, sheet: sheet})
+        assign(socket, :bring, %{filename: filename, bytes: bytes, root: root, sheet: sheet})
 
       {:error, reason} ->
         socket
@@ -520,7 +569,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         target={@target}
         details_id="aqua-scrolls"
         sentence={Prima.Glossary.sentence(:scroll)}
-        open={@editor != nil or @bring != nil}
+        open={@editor != nil or @bring != nil or @offer_waiting}
       >
         <div class="space-y-2 px-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -561,6 +610,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               </button>
             </div>
           </div>
+
+          <p :if={@offer_waiting} id="aqua-offer-waiting" class="text-[11px] text-gray-400">
+            Fetching the offered pack from GitHub…
+          </p>
 
           <%!-- The sheet: once for each pack, at bringing it in and at each update. --%>
           <div

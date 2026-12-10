@@ -13,9 +13,11 @@ defmodule Aqua.Files.Packs do
 
     * `cyfr`, the scrolls that ship with CYFR, refreshed to the seed's at
       each boot (`settle/2`) and kept as shipped;
-    * a pack brought in from an archive the person uploaded, after one
-      sheet that says what its scripts reach (`sheet/4`, `bring_in/4`),
-      kept exactly as it was taken until an update the person takes;
+    * a pack brought in from an archive, after one sheet that says what
+      its scripts reach (`sheet/4`, `bring_in/4`), kept exactly as it was
+      taken until an update the person takes: an archive the person
+      uploaded, or GitHub's archive of a repository fetched when the person
+      opens the sheet of an Aqua's offer (`offered_sheet/3`);
     * a pack of the person's own, made by the write of its first file
       (`admit_edit/4`): `mine`, which today's scrolls moved into, and any
       other the person names.
@@ -36,10 +38,11 @@ defmodule Aqua.Files.Packs do
   ## The record
 
   `.cyfr-pack.json` holds the origin (`cyfr`, `brought` or `own`), the
-  source (an upload's file name, or none), the folder chosen inside the
-  archive, the author's version, whether the pack is switched on, the time
-  and the digest the person agreed to, and, for a brought pack and `cyfr`,
-  the paths whose executable bit its archive set. No ordinary write reaches
+  source (an upload's file name, the GitHub repository and ref it was
+  fetched from, or none), the folder chosen inside the archive, the
+  author's version, whether the pack is switched on, the time and the
+  digest the person agreed to, and, for a brought pack and `cyfr`, the
+  paths whose executable bit its archive set. No ordinary write reaches
   it, and no archive may carry it at the pack's root. In a pack of the
   person's own a file is executable exactly when its bytes begin with
   `#!`, reckoned from the committed bytes.
@@ -2269,11 +2272,15 @@ defmodule Aqua.Files.Packs do
   scrolls, scripts by count, hooks, agents, commands and MCP servers, the
   digest the person would agree to (`files_digest/1`), what an update
   would change, scripts and hooks first, and the sentence that refuses it
-  (`refusal`), if any. Reads the archive alone and writes nothing.
+  (`refusal`), if any. With `opts["root"]`, the archive is read from
+  inside that folder, so every folder it names is the one inside the root,
+  `""` for the root itself: an offer's archive is read from inside GitHub's
+  top folder (`offered_sheet/3`). Reads the archive alone and writes
+  nothing.
   """
   @spec sheet(Context.t(), binary(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def sheet(%Context{} = ctx, archive, filename, opts \\ %{}) when is_binary(archive) do
-    with {:ok, entries} <- PackArchive.read(archive) do
+    with {:ok, entries} <- read_archive(archive, opts["root"]) do
       case candidates(entries) do
         [] ->
           refuse(
@@ -2551,8 +2558,9 @@ defmodule Aqua.Files.Packs do
   must still hold what the sheet showed, nothing or the same files, so a
   pack that appeared or changed since is refused with the sheet made
   again, `{:error, {:changed, sheet}}`, for the person to read again. A
-  switch alone changes no files and leaves the agreement good. Answers
-  `{:ok, name}`.
+  switch alone changes no files and leaves the agreement good. An offer's
+  archive is brought in with the `root` its sheet was made with
+  (`offered_sheet/3`). Answers `{:ok, name}`.
   """
   @spec bring_in(Context.t(), binary(), String.t(), map()) ::
           {:ok, String.t()} | {:error, term()}
@@ -2566,7 +2574,7 @@ defmodule Aqua.Files.Packs do
           {:error, {:changed, sheet}}
 
         true ->
-          case land(ctx, archive, sheet, params["against"]) do
+          case land(ctx, archive, sheet, params) do
             :changed ->
               with {:ok, again} <- sheet(ctx, archive, filename, params),
                    do: {:error, {:changed, again}}
@@ -2578,9 +2586,10 @@ defmodule Aqua.Files.Packs do
     end
   end
 
-  defp land(ctx, archive, sheet, against) do
+  defp land(ctx, archive, sheet, params) do
     actor = Context.actor(ctx)
-    {:ok, entries} = PackArchive.read(archive)
+    against = params["against"]
+    {:ok, entries} = read_archive(archive, params["root"])
     candidate = Enum.find(sheet.candidates, &(&1.folder == sheet.folder))
     files = pack_files(entries, candidate)
     unit = AquaPath.pack_dir(sheet.name)
@@ -2628,6 +2637,23 @@ defmodule Aqua.Files.Packs do
   end
 
   defp sheet_clash(name), do: "A pack named `#{name}` is already here: give this one another name"
+
+  # An archive's files as the sheet chooses from them: from inside `root`
+  # when one is given, each path then the one inside it. An upload gives
+  # none.
+  defp read_archive(archive, root) do
+    with {:ok, entries} <- PackArchive.read(archive), do: {:ok, rooted(entries, root)}
+  end
+
+  defp rooted(entries, root) when root in [nil, ""], do: entries
+
+  defp rooted(entries, root) when is_binary(root) do
+    prefix = root <> "/"
+
+    for %{path: path} = entry <- entries,
+        String.starts_with?(path, prefix),
+        do: %{entry | path: String.replace_prefix(path, prefix, "")}
+  end
 
   # The packs an archive holds: each folder with a `skills/` of scrolls or
   # a plugin manifest, and each folder of a lone `SKILL.md` that is no
@@ -2701,6 +2727,175 @@ defmodule Aqua.Files.Packs do
       _none -> fallback
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # An offer's archive, from GitHub
+  # ---------------------------------------------------------------------------
+
+  # The one address CYFR fetches for an Aqua's offer of a pack
+  # (`aqua.skill_pack`): GitHub's archive of a repository at a ref. The
+  # offer's grammar holds `owner`, `repo` and `ref` to characters that add
+  # no path, query or host to it (`Aqua.Providers.Aqua`).
+  @archive_address "https://codeload.github.com/{owner}/{repo}/tar.gz/{ref}"
+  @fetch_deadline_ms 120_000
+
+  @doc """
+  The address of an offer's archive, GitHub's archive form filled from
+  the offer's row: its `owner`, `repo` and `ref`.
+  """
+  @spec archive_address(map()) :: String.t()
+  def archive_address(%{"owner" => owner, "repo" => repo, "ref" => ref})
+      when is_binary(owner) and is_binary(repo) and is_binary(ref) do
+    @archive_address
+    |> String.replace("{owner}", owner)
+    |> String.replace("{repo}", repo)
+    |> String.replace("{ref}", ref)
+  end
+
+  @doc """
+  One `GET` of an offer's archive through the control plane's pinned
+  transport (`Sanctum.Egress.pinned_request/5`), carrying no credential:
+  `{:ok, bytes}` for a `200` of at most `PackArchive.max_input/0` bytes,
+  else the refusal. A redirect is not followed and any other status is
+  refused. The whole request is held to one deadline, `opts[:deadline]`
+  milliseconds, 120 s unless the caller gives another: it runs in a task
+  killed when that passes, which releases its connection. The other
+  options pass to the transport.
+  """
+  @spec fetch(String.t(), keyword()) ::
+          {:ok, binary()} | {:error, {:invalid_argument, String.t()}}
+  def fetch(address, opts \\ []) when is_binary(address) and is_list(opts) do
+    {deadline, opts} = Keyword.pop(opts, :deadline, @fetch_deadline_ms)
+    opts = Keyword.put(opts, :max_response_bytes, PackArchive.max_input())
+
+    task =
+      Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn ->
+        Sanctum.Egress.pinned_request(:get, address, [], nil, opts)
+      end)
+
+    case Task.yield(task, deadline) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, 200, _headers, body}} ->
+        {:ok, body}
+
+      {:ok, {:ok, status, _headers, _body}} ->
+        refuse(
+          "The archive was not there: its address answered #{status}, and only the archive " <>
+            "itself is taken"
+        )
+
+      {:ok, {:error, {:response_too_large, _size, max}}} ->
+        refuse("The archive is larger than #{max} bytes")
+
+      {:ok, {:error, {:refused, _type, sentence}}} ->
+        refuse("The archive could not be fetched: #{sentence}")
+
+      {:ok, {:error, _reason}} ->
+        refuse("The archive could not be fetched")
+
+      {:exit, _reason} ->
+        refuse("The archive could not be fetched")
+
+      nil ->
+        refuse("The archive did not come in time")
+    end
+  end
+
+  @doc """
+  The sheet of the pack an Aqua's offer names, for the person who opens
+  it. The row `id` is read under the person's own actor, as a proposed
+  file's Save reads it (`Aqua.Providers.Aqua`): anything but a proposed
+  pack offer of their own athanor is not found. Its archive is fetched
+  from `archive_address/1` by `fetch` (`fetch/2`, which a test replaces);
+  every entry of GitHub's archive sits in one top folder, `<repo>-<ref>/`,
+  which is the sheet's root, and an archive with no one top folder is
+  refused. The sheet is `sheet/4`'s of the offered folder and name, from
+  "<owner>/<repo> at <ref>"; an offered folder that holds no pack is
+  refused, naming the packs the archive holds. Answers
+  `{:ok, %{filename, bytes, root, sheet}}`, the bytes held for Bring in
+  (`bring_in/4` with the root). Writes nothing.
+  """
+  @spec offered_sheet(Context.t(), term(), (String.t(), keyword() ->
+                                              {:ok, binary()} | {:error, term()})) ::
+          {:ok, %{filename: String.t(), bytes: binary(), root: String.t(), sheet: map()}}
+          | {:error, term()}
+  def offered_sheet(%Context{} = ctx, id, fetch) when is_function(fetch, 2) do
+    with {:ok, offer} <- offer(ctx, id),
+         {:ok, bytes} <- fetch.(archive_address(offer), []),
+         {:ok, root} <- archive_root(bytes),
+         filename = "#{offer["owner"]}/#{offer["repo"]} at #{offer["ref"]}",
+         opts = %{"root" => root, "folder" => offer["folder"], "name" => offer["pack"]},
+         {:ok, sheet} <- sheet(ctx, bytes, filename, opts),
+         :ok <- offered_folder(sheet, offer["folder"], filename) do
+      {:ok, %{filename: filename, bytes: bytes, root: root, sheet: sheet}}
+    end
+  end
+
+  # The offer on a model's result row the loop marked `proposed`: a
+  # proposal that holds `repo` is a pack offer.
+  defp offer(ctx, id) when is_binary(id) do
+    case Arca.ThreadStorage.get_message(Context.actor(ctx), id) do
+      {:ok, %{kind: "tool_result", status: "proposed"} = row} ->
+        case Arca.ThreadStorage.payload(row)["proposal"] do
+          %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder} =
+              offer
+          when is_binary(pack) and is_binary(owner) and is_binary(repo) and is_binary(ref) and
+                 is_binary(folder) ->
+            {:ok, offer}
+
+          _not_an_offer ->
+            offer_not_found(id)
+        end
+
+      {:ok, _not_proposed} ->
+        offer_not_found(id)
+
+      {:error, reason} when reason in [:not_found, :no_athanor] ->
+        offer_not_found(id)
+
+      {:error, _reason} = failed ->
+        failed
+    end
+  end
+
+  defp offer(_ctx, id), do: offer_not_found(inspect(id))
+
+  defp offer_not_found(id), do: {:error, {:not_found, "Offer", id}}
+
+  defp archive_root(bytes) do
+    with {:ok, entries} <- PackArchive.read(bytes) do
+      case entries |> Enum.map(&top_folder(&1.path)) |> Enum.uniq() do
+        [root] when is_binary(root) ->
+          {:ok, root}
+
+        _none_or_many ->
+          refuse(
+            "The archive does not hold its files in one top folder, as GitHub's archive of a " <>
+              "repository does"
+          )
+      end
+    end
+  end
+
+  defp top_folder(path) do
+    case String.split(path, "/", parts: 2) do
+      [top, _rest] -> top
+      [_file] -> nil
+    end
+  end
+
+  # The sheet shows the first pack when the folder it was asked for holds
+  # none, as an upload's does; an offer names one folder, and only it.
+  defp offered_folder(%{folder: folder}, folder, _filename), do: :ok
+
+  defp offered_folder(%{candidates: candidates}, folder, filename) do
+    refuse(
+      "#{folder_words(folder)} in #{filename} holds no pack. The packs it holds: " <>
+        Enum.map_join(candidates, ", ", &folder_words(&1.folder))
+    )
+  end
+
+  defp folder_words(""), do: "The repository's top"
+  defp folder_words(folder), do: "`#{folder}`"
 
   # ---------------------------------------------------------------------------
   # Download

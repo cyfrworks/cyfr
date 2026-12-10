@@ -13,8 +13,9 @@ defmodule Aqua.Files.PackArchive do
   `max_input/0` bytes in, `max_expanded/0` bytes of content out, and
   `max_entries/0` entries. It takes regular files and directories alone:
   a link of any kind, a device, a path that climbs out (`..`) or starts at
-  the root, a duplicate destination and a file where a directory is (or
-  the other way about) each refuse the whole archive, saying which. The
+  the root, a path past a stored path's bounds (`Prima.PathSafety`), a
+  duplicate destination and a file where a directory is (or the other way
+  about) each refuse the whole archive, saying which. The
   pack's own bounds and its path grammar are the pack's (`Aqua.Files.Packs`).
 
   `tar_gz_stream/1` writes files as one `.tar.gz`, made as it is read, and
@@ -417,6 +418,9 @@ defmodule Aqua.Files.PackArchive do
 
   # The archive's own path spelled as segments: `./` and a trailing `/`
   # are framing; an absolute path, a `..`, a backslash or a NUL refuses.
+  # A path past a stored path's bounds (`Prima.PathSafety`) refuses before
+  # `place/5` builds any ancestor of it: that work grows with the square
+  # of the path's length.
   defp segments(name) do
     parts = name |> String.split("/") |> Enum.reject(&(&1 in ["", "."]))
 
@@ -426,6 +430,18 @@ defmodule Aqua.Files.PackArchive do
 
       ".." in parts ->
         refuse("The archive holds #{inspect(name)}, a path that climbs out with '..'")
+
+      length(parts) > Prima.PathSafety.max_depth() ->
+        refuse(
+          "The archive holds a path #{inspect(String.slice(name, 0, 64))}… deeper than " <>
+            "#{Prima.PathSafety.max_depth()} folders"
+        )
+
+      IO.iodata_length(Enum.intersperse(parts, "/")) > Prima.PathSafety.max_path_bytes() ->
+        refuse(
+          "The archive holds a path #{inspect(String.slice(name, 0, 64))}… longer than " <>
+            "#{Prima.PathSafety.max_path_bytes()} bytes"
+        )
 
       parts == [] ->
         {:ok, []}
