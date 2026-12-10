@@ -73,18 +73,18 @@ defmodule Cyfr.Instances do
   end
 
   @doc """
-  Close the open CYFR `id` (`ARCHITECTURE.md` §6.9): `:idle` only when
-  nothing of its opening is under way, `:operator` ending what resumes at
+  Close the open CYFR `id`, apart from its neighbours on this machine:
+  `:idle` only when nothing of its opening is under way, `:operator` ending what resumes at
   its next opening and waiting up to 30 s for the rest. Before it commits
   it calls `persist` with the state it is leaving the CYFR in and the time
   the CYFR must open again, the earliest any participant has work due and
   never later than 24 hours from now; a `persist` that fails undoes the
   close. Answers that wake time once the opening has ended, `:busy` while
   it has work it cannot end or wait out, `:not_open` when no opening of
-  `id` is open, or `{:failed, step, reason}`: before the commit the
-  CYFR serves on as before; after it the opening ended all the same, and
-  the next request or its due time opens it (`Cyfr.Instances.Owner`, "The
-  close").
+  `id` is open, or `{:failed, step, reason}`: before the commit, which
+  stores its wake time, the CYFR serves on as before unless the machine
+  stops; after it the opening ended all the same, and the next request
+  or its due time opens it (`Cyfr.Instances.Owner`, "The close").
   """
   @spec close(Instance.id(), :idle | :operator, Owner.persist()) ::
           {:ok, DateTime.t()} | {:error, :busy | :not_open | {:failed, atom(), term()}}

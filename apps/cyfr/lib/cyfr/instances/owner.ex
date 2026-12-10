@@ -53,8 +53,9 @@ defmodule Cyfr.Instances.Owner do
 
   ## The close
 
-  `close/3` ends the opening on purpose, in two phases (`ARCHITECTURE.md`
-  §6.9), run in the owner's own process with the closer monitored.
+  `close/3` ends the opening on purpose, in two phases
+  (`Cyfr.Instances.close/3`), run in the owner's own process with the
+  closer monitored.
 
   Phase 1 can be undone: any failure in it opens the gate again and the
   opening serves as before, unless the server is stopping, whose closing

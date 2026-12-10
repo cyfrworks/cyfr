@@ -67,8 +67,8 @@ defmodule Arca.Shares do
   alias Arca.Schemas.{
     Athanor,
     Share,
-    SharedThread,
     SharedThreadMember,
+    Thread,
     User,
     VaultEntry
   }
@@ -270,34 +270,37 @@ defmodule Arca.Shares do
 
   defp thread_admits(%{audience: "thread", thread_id: thread_id}, user_id) do
     case lock_thread(thread_id) do
-      %SharedThread{status: "active"} ->
+      %Thread{archived_at: nil} ->
         if active_member?(thread_id, user_id), do: :ok, else: {:error, :not_member}
 
-      _archived_or_absent ->
+      _closed_or_absent ->
         {:error, :not_member}
     end
   end
 
+  # A share's thread, locked by its id before the creator's seat in it is
+  # read: a shared thread or a pair, so an athanor's own thread's id
+  # answers as a missing one does.
   # arca:unscoped-ok a share's thread is no athanor's: it is read by its id.
   defp lock_thread(thread_id) do
-    from(t in SharedThread, where: t.id == ^thread_id)
+    from(t in Thread, where: t.id == ^thread_id and is_nil(t.athanor_id))
     |> Arca.Repo.one()
   end
 
-  # Whether `user_id` is an active person seated in the active shared
+  # Whether `user_id` is an active person seated in the open shared
   # thread `thread_id`: the one seat read a thread share is made, moved
   # and used by.
   # arca:unscoped-ok a share's thread is no athanor's: one seat, read by
   # the thread and the person.
   defp active_member?(thread_id, user_id) do
     from(m in SharedThreadMember,
-      join: t in SharedThread,
+      join: t in Thread,
       on: t.id == m.thread_id,
       join: u in User,
       on: u.id == m.user_id,
       where:
         m.thread_id == ^thread_id and m.user_id == ^user_id and m.status == "active" and
-          t.status == "active" and u.status == "active"
+          is_nil(t.archived_at) and u.status == "active"
     )
     |> Arca.Repo.exists?()
   end
@@ -665,7 +668,7 @@ defmodule Arca.Shares do
   @doc """
   The active shares offered to the actor's person (`user_id`): every
   share to `everyone`, and every share to a shared thread the person is
-  seated in, while that thread is active. The person is active,
+  seated in, while that thread is open. The person is active,
   and a share is never offered to its owner. Each comes with its source
   entry's binding facts and its owner, newest first. `provider_hint:`
   narrows to one provider's entries.
@@ -680,9 +683,9 @@ defmodule Arca.Shares do
     Arca.Repo.Errors.on_file(actor, "Arca.Shares.offered_to", fn ->
       threads =
         from(m in SharedThreadMember,
-          join: t in SharedThread,
+          join: t in Thread,
           on: t.id == m.thread_id,
-          where: m.user_id == ^user_id and m.status == "active" and t.status == "active",
+          where: m.user_id == ^user_id and m.status == "active" and is_nil(t.archived_at),
           select: m.thread_id
         )
 

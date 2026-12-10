@@ -184,13 +184,13 @@ defmodule Aqua.Providers.ThreadsTest do
   end
 
   # Fires once, in the reading process, after its second read of a seat:
-  # the first is the thread's title (`SharedThreads.get/2`), the second
-  # the read of the mark and the lines (`SharedThreads.tail/3`).
+  # the first is the thread's title (`SharedThreads.get/3`), the second
+  # the read of the mark and the lines (`SharedThreads.tail/4`).
   @doc false
   def arrive(_event, _measurements, metadata, %{test: test, act: act}) do
     with true <- self() == test,
          {:armed, seen} <- Process.get(:threads_race),
-         "shared_thread_members" <- metadata[:source] do
+         "thread_members" <- metadata[:source] do
       if seen == 1 do
         Process.put(:threads_race, :fired)
         act.()
@@ -265,14 +265,17 @@ defmodule Aqua.Providers.ThreadsTest do
         %{
           id: Prima.UUID7.generate_id("shm"),
           thread_id: thread.id,
+          athanor_id: nil,
           seq: seq,
           author: other,
+          kind: "text",
+          sent_by: "person",
           content: "line #{seq}",
           inserted_at: DateTime.utc_now()
         }
       end
 
-    {^unread, _} = Arca.Repo.insert_all("shared_messages", rows)
+    {^unread, _} = Arca.Repo.insert_all("messages", rows)
 
     assert {:ok, %{unread: ^unread, text: text}} =
              threads(me, %{"action" => "read", "thread" => thread.id}, turn)

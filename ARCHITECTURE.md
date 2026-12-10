@@ -110,7 +110,6 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - The system layer, the frame manager, the shell, the canvas and its pages (§7), and browser sign-in.
 - Beside the gate it calls a domain or Sanctum only through modules a roster names, each with its reason (`Cyfr.Boundaries`). Its sign-in pages decide through Sanctum (§5.3).
-- Its setup page makes the current setup link's holder administrator, once, never touching the machine.
 
 ### Codex: the command line and the CYFR app
 
@@ -189,7 +188,7 @@ The person decides; Sanctum validates, records and checks; and the place that re
 - Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events, cache keys and ids sent to Locus; a session cookie counts only where issued.
 - Two widenings cross athanors: a share of a vault entry, which its audience uses only through their own consent and never sees the material of (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
 - A platform administrator holds a capability over one CYFR, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
-- A shared thread belongs to no athanor and holds no assistant or execution; every read and write checks the caller's seat (`Sanctum.SharedThreads`).
+- A shared thread is a thread with no athanor in the store every thread uses, holding no assistant, execution or turn; every read and write checks its caller's seat in the same snapshot, but for the reads its module documents as made before a seat, and an athanor's reads never match it (`Sanctum.SharedThreads`).
 - Outsiders learn nothing of an athanor's private resources: for those, anyone but its person gets the answer a missing athanor gets. What a person published is public.
 - Nothing lands in an athanor its person did not accept.
 - A hosting operator never reads a CYFR's content; a setup link is a credential.
@@ -263,7 +262,6 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 - A machine is ordinary, one CYFR on image `cyfr`, or hosting, many on `cyfr-enterprise`, as `.env`'s `CYFR_ENTERPRISE` says.
 - Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. Each refuses while a lease outside the stack stands, whatever its release.
 - A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, live again with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
-- A CYFR closes apart from its neighbours (`Cyfr.Instances.close/3`): failing before storing its wake time, it serves on unless the machine stops; after, its opening ends.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads and what takes authority away, and renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order; the proof that measures a latency budget states it.
 

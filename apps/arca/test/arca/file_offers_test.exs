@@ -1598,9 +1598,7 @@ defmodule Arca.FileOffersRaceTest do
           Ecto.Query.from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id)
         )
 
-        Arca.Repo.delete_all(
-          Ecto.Query.from(t in Arca.Schemas.SharedThread, where: t.id == ^thread.id)
-        )
+        Arca.Repo.delete_all(Ecto.Query.from(t in Arca.Schemas.Thread, where: t.id == ^thread.id))
       end)
 
       Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
@@ -1762,9 +1760,7 @@ defmodule Arca.FileOffersLockOrderTest do
           Ecto.Query.from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id)
         )
 
-        Arca.Repo.delete_all(
-          Ecto.Query.from(t in Arca.Schemas.SharedThread, where: t.id == ^thread.id)
-        )
+        Arca.Repo.delete_all(Ecto.Query.from(t in Arca.Schemas.Thread, where: t.id == ^thread.id))
 
         for who <- [sender, recipient] do
           Arca.Repo.delete_all(

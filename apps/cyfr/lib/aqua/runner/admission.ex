@@ -51,8 +51,6 @@ defmodule Aqua.Runner.Admission do
   # A person's rooms: the threads a crew member's child thread works under.
   @rooms Aqua.Tape.room_kinds()
 
-  # One human line, in bytes: the one bound every sender passes through.
-  @max_message_bytes 32 * 1024
   @person "person"
   @server Prima.Author.system()
 
@@ -96,14 +94,18 @@ defmodule Aqua.Runner.Admission do
 
     cond do
       text == "" and attachments == [] -> {:error, :empty}
-      byte_size(text) > @max_message_bytes -> {:error, :message_too_long}
+      byte_size(text) > max_message_bytes() -> {:error, :message_too_long}
       true -> with :ok <- standing(ctx, athanor_id), do: addressed(ctx, thread, text, opts)
     end
   end
 
-  @doc "One message's text, in bytes, at most: the bound every sender passes through."
+  @doc """
+  One message's text, in bytes, at most: the bound every sender passes
+  through, the one a shared thread's line passes too
+  (`Sanctum.SharedThreads.max_line_bytes/0`).
+  """
   @spec max_message_bytes() :: pos_integer()
-  def max_message_bytes, do: @max_message_bytes
+  def max_message_bytes, do: Sanctum.SharedThreads.max_line_bytes()
 
   @doc "The athanor is open and the caller's own."
   @spec standing(Context.t(), String.t()) ::

@@ -223,15 +223,15 @@ fi
 m=apps/arca/priv/repo/migrations/20260815000000_baseline.exs
 nullable="$(grep -cE 'add :athanor_id' "$m" || true)"
 notnull="$(grep -cE 'add :athanor_id.*null: false' "$m" || true)"
-if [ "$((nullable - notnull))" -ne 2 ]; then
-  echo "::error::exactly two nullable athanor_id columns are allowed (sessions, decision_logs); found $((nullable - notnull))"; fail=1
+if [ "$((nullable - notnull))" -ne 4 ]; then
+  echo "::error::exactly four nullable athanor_id columns are allowed (sessions, decision_logs, threads, messages); found $((nullable - notnull))"; fail=1
 fi
 for other in apps/arca/priv/repo/migrations/*.exs; do
   [ "$other" = "$m" ] && continue
   n="$(grep -cE 'add :athanor_id' "$other" || true)"
   nn="$(grep -cE 'add :athanor_id.*null: false' "$other" || true)"
   if [ "$n" -ne "$nn" ]; then
-    echo "::error file=$other::athanor_id must be null: false outside the baseline (the two nullable fabrics are baseline-only)"; fail=1
+    echo "::error file=$other::athanor_id must be null: false outside the baseline (the four nullable fabrics are baseline-only)"; fail=1
   fi
 done
 if grep -nE 'add :athanor_id.*default:' apps/arca/priv/repo/migrations/*.exs; then

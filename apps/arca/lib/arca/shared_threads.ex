@@ -3,12 +3,15 @@
 
 defmodule Arca.SharedThreads do
   @moduledoc """
-  Shared threads (`Arca.Schemas.SharedThread`): places people talk in,
-  which no athanor holds. A `shared` thread has a title and the people
-  seated in it (`Arca.SharedThreadMembers`); a `pair` is two people, made
-  once for them and named by `pair_of`, the two user ids sorted and joined
-  with `:`, which no other active pair holds. Who may make, rename, archive
-  or reopen one is `Sanctum.SharedThreads`'.
+  Shared threads: places people talk in, which no athanor holds, rows of
+  the one store every thread uses (`Arca.Schemas.Thread`) with no
+  `athanor_id`. A `shared` thread has a title and the people seated in it
+  (`Arca.SharedThreadMembers`); a `pair` is two people, made once for them
+  and named by `pair_of`, the two user ids sorted and joined with `:`,
+  which no other open pair holds. A thread is closed while its
+  `archived_at` is set: it takes no line and no seat, and a pair's close
+  frees its `pair_of`. Who may make, rename, close or reopen one is
+  `Sanctum.SharedThreads`'.
 
   ## The first argument
 
@@ -16,6 +19,35 @@ defmodule Arca.SharedThreads do
   with `{:error, :cross_tenant}`: a shared thread is no athanor's, so no
   athanor-scoped actor can name one, and its people are read across
   athanors.
+
+  ## Reads through a seat
+
+  Every statement that has a caller reads through that caller's active
+  seat: in the same statement (`get/3`, `list_for/2`), or in a
+  transaction that read the seat under the thread's lock (`lock!/1`),
+  which every change of a seat takes first. Every other statement here
+  over `threads` holds `athanor_id IS NULL`, so an athanor's own thread
+  answers as a missing one does. These hold no caller's seat, each within
+  its bound (the seat rule's listed exceptions):
+
+    * The making: `create/2` and `pair/3` insert the thread's row and read
+      it back, and `pair/3` finds the open pair by `pair_of` after both
+      people's seats were read under their locks, in the one transaction
+      that makes or finds the thread, whose first seats it writes
+      (`Arca.SharedThreadMembers.seat!/4`). Bound: the one thread that
+      transaction makes or finds.
+    * The two quota counts, each answering a count alone under the
+      people's locks: a creator's open threads by `created_by`, whether
+      they still sit in them or not, and each of a pair's two people's
+      open pairs by that person's own seats, which may be pairs the caller
+      never joined.
+    * A reopening's read of its creator, to lock them before the thread,
+      so its count and a creation's serialize. It answers the caller
+      nothing; the reopening then reads the caller's seat under the
+      thread's lock.
+    * `get/2`, the thread by its id alone, for the announcements made
+      after a change already committed under its caller's seat
+      (`Sanctum.SharedThreads`); nothing it reads reaches a caller.
 
   ## Writes
 
@@ -27,14 +59,13 @@ defmodule Arca.SharedThreads do
   take the caller and read their seat after the thread's lock, in the
   transaction that writes, so a removal that committed first refuses them.
   A creation and a reopening count the threads its
-  creator made that stand active against `max_shared_threads_per_person`,
-  and a new pair the active pairs each of its two sits in against
+  creator made that stand open against `max_shared_threads_per_person`,
+  and a new pair the open pairs each of its two sits in against
   `max_pairs_per_person`, under those people's locks
   (`Prima.Caps.check_counted/3`); a pair found is not counted. Renaming,
-  archiving and reopening
-  each lock the thread, then make one write conditional on its kind and
-  status, whose row count is its answer; archiving or reopening a thread
-  raises its `security_generation` by one in the same statement.
+  closing and reopening each lock the thread, then make one write
+  conditional on its kind and `archived_at`, whose row count is its
+  answer.
 
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
   `:pair` (a pair has no title and stays ended once archived),
@@ -46,11 +77,22 @@ defmodule Arca.SharedThreads do
 
   import Ecto.Query
 
-  alias Arca.Schemas.{SharedThread, SharedThreadMember}
+  alias Arca.Schemas.{SharedThreadMember, Thread}
   alias Arca.SharedThreadMembers
 
   @typedoc "A shared thread row, as a plain map."
   @type row :: map()
+
+  @typedoc """
+  A thread as `list_for/2` answers it: its row, with its seats and
+  invitations, oldest first (`people`), and how many of its lines someone
+  else wrote past the reader's mark (`unread`).
+  """
+  @type listed_row :: %{
+          required(:people) => [map()],
+          required(:unread) => non_neg_integer(),
+          optional(atom()) => term()
+        }
 
   @type refusal :: {:error, :cross_tenant | :not_owner | :database_error | :instance_closed}
 
@@ -59,7 +101,7 @@ defmodule Arca.SharedThreads do
   `:created_by`, who is seated in it in the same transaction.
   """
   @spec create(Prima.Actor.t(), map()) :: {:ok, row()} | {:error, {:invalid, map()}} | refusal()
-  # arca:unscoped-ok a shared thread is no athanor's; it is written with its first seat.
+  # arca:unscoped-ok the making: a shared thread is no athanor's; it is written with its first seat.
   def create(%Prima.Actor{scope: :platform} = actor, attrs) when is_map(attrs) do
     title = attrs[:title]
     by = attrs[:created_by]
@@ -73,12 +115,19 @@ defmodule Arca.SharedThreads do
           id = Prima.UUID7.generate_id("sth")
 
           {1, _} =
-            Arca.Repo.insert_all(SharedThread, [
-              %{id: id, kind: "shared", title: title, created_by: by, created_at: now}
+            Arca.Repo.insert_all(Thread, [
+              %{
+                id: id,
+                kind: "shared",
+                title: title,
+                created_by: by,
+                inserted_at: now,
+                updated_at: now
+              }
             ])
 
-          :ok = SharedThreadMembers.seat!(id, by, by, now)
-          {:ok, Arca.Repo.get!(SharedThread, id)}
+          with :ok <- SharedThreadMembers.seat!(id, [by], by, now),
+               do: {:ok, Arca.Repo.one!(by_id(id))}
         end
       end)
     end
@@ -87,14 +136,14 @@ defmodule Arca.SharedThreads do
   def create(%Prima.Actor{}, _attrs), do: {:error, :cross_tenant}
 
   @doc """
-  The active pair of `by` and `other`, made for them by `by` when there is
+  The open pair of `by` and `other`, made for them by `by` when there is
   none: the thread and both seats in one transaction, found or made only
-  while the two sit together in an active thread (`:not_together`
-  otherwise): the two people locked, then every active thread they share,
+  while the two sit together in an open thread (`:not_together`
+  otherwise): the two people locked, then every open thread they share,
   in id order, then their seats read again, so a removal, a leave or a
   denial of either seat waits for the pair or is read by it. Of two callers
   asking at once, one writes the pair and the other answers it, because
-  the baseline lets one active pair hold its `pair_of`.
+  the baseline lets one open pair hold its `pair_of`.
   """
   @spec pair(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, row()} | {:error, :not_together | {:invalid, map()}} | refusal()
@@ -118,8 +167,8 @@ defmodule Arca.SharedThreads do
   def pair(%Prima.Actor{}, _by, _other), do: {:error, :cross_tenant}
 
   defp found_or_made(actor, pair_of, by, other) do
-    case active_pair(pair_of) do
-      %SharedThread{} = found ->
+    case open_pair(pair_of) do
+      %Thread{} = found ->
         {:ok, found}
 
       nil ->
@@ -129,77 +178,97 @@ defmodule Arca.SharedThreads do
     end
   end
 
-  # The threads `by` made that stand active, counted under their lock.
-  # arca:unscoped-ok a shared thread is no athanor's; a person's are counted by their creator.
+  # The open threads `by` made, counted under their lock: a quota count,
+  # whether they still sit in them or not.
+  # arca:unscoped-ok a quota count: a person's open shared threads by their creator, no athanor's.
   defp created(by) do
     fn ->
       {:ok,
        Arca.Repo.one(
-         from(t in SharedThread,
-           where: t.created_by == ^by and t.kind == "shared" and t.status == "active",
+         from(t in Thread,
+           where:
+             t.created_by == ^by and t.kind == "shared" and is_nil(t.archived_at) and
+               is_nil(t.athanor_id),
            select: count(t.id)
          )
        )}
     end
   end
 
-  # The active pairs `user_id` sits in, counted under their lock.
-  # arca:unscoped-ok a pair is no athanor's; a person's are counted by their seats.
+  # The open pairs `user_id` sits in, counted under their lock: a quota
+  # count by that person's own seats, which may be pairs the caller never
+  # joined.
+  # arca:unscoped-ok a quota count: a person's open pairs by their own seats, no athanor's.
   defp pairs_cap(actor, user_id) do
     Prima.Caps.check_counted(actor, :max_pairs_per_person, fn ->
       {:ok,
        Arca.Repo.one(
-         from(t in SharedThread,
+         from(t in Thread,
            join: m in SharedThreadMember,
            on: m.thread_id == t.id,
            where:
-             t.kind == "pair" and t.status == "active" and m.user_id == ^user_id and
-               m.status == "active",
+             t.kind == "pair" and is_nil(t.archived_at) and is_nil(t.athanor_id) and
+               m.user_id == ^user_id and m.status == "active",
            select: count(t.id)
          )
        )}
     end)
   end
 
-  # The pair is written only when no active pair holds `pair_of`; a pair
+  # The pair is written only when no open pair holds `pair_of`; a pair
   # another transaction committed first leaves this insert a no-op, and the
   # read after it answers that pair.
-  # arca:unscoped-ok a pair is no athanor's; it is written by its two people.
+  # arca:unscoped-ok the making: a pair is no athanor's; it is written by its two people.
   defp make_pair(pair_of, by, other) do
     now = Arca.ServerMetaStorage.now!()
     id = Prima.UUID7.generate_id("sth")
-    row = %{id: id, kind: "pair", pair_of: pair_of, created_by: by, created_at: now}
 
-    case Arca.Repo.insert_all(SharedThread, [row],
+    row = %{
+      id: id,
+      kind: "pair",
+      pair_of: pair_of,
+      created_by: by,
+      inserted_at: now,
+      updated_at: now
+    }
+
+    case Arca.Repo.insert_all(Thread, [row],
            on_conflict: :nothing,
-           conflict_target: {:unsafe_fragment, "(pair_of) WHERE status = 'active'"}
+           conflict_target:
+             {:unsafe_fragment, "(pair_of) WHERE kind = 'pair' AND archived_at IS NULL"}
          ) do
       {1, _} ->
-        :ok = SharedThreadMembers.seat!(id, by, by, now)
-        :ok = SharedThreadMembers.seat!(id, other, by, now)
-        {:ok, Arca.Repo.get!(SharedThread, id)}
+        with :ok <- SharedThreadMembers.seat!(id, [by, other], by, now),
+             do: {:ok, Arca.Repo.one!(by_id(id))}
 
       {0, _} ->
         # The pair another transaction committed first, unless it was
-        # archived since: then this one is made after all.
-        case active_pair(pair_of) do
-          %SharedThread{} = found -> {:ok, found}
+        # closed since: then this one is made after all.
+        case open_pair(pair_of) do
+          %Thread{} = found -> {:ok, found}
           nil -> make_pair(pair_of, by, other)
         end
     end
   end
 
-  # arca:unscoped-ok a pair is no athanor's; the active one is found by its two people.
-  defp active_pair(pair_of),
-    do: Arca.Repo.get_by(SharedThread, pair_of: pair_of, status: "active")
+  # arca:unscoped-ok the making: a pair is no athanor's; the open one is found by its two people.
+  defp open_pair(pair_of) do
+    from(t in by_kind("pair"), where: t.pair_of == ^pair_of and is_nil(t.archived_at))
+    |> Arca.Repo.one()
+  end
 
-  @doc "The thread `id` names."
+  @doc """
+  The thread `id` names, by its id alone: what the announcements read
+  after a change already committed under its caller's seat
+  (`Sanctum.SharedThreads`), and nothing they read reaches a caller. A
+  caller's read is `get/3`.
+  """
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok a shared thread is no athanor's; it is read by its id.
+  # arca:unscoped-ok an announcement's read: a shared thread is no athanor's; it is read by its id.
   def get(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
     Arca.Repo.Errors.on_file(actor, "Arca.SharedThreads.get", fn ->
-      found(Arca.Repo.get(SharedThread, id))
+      found(Arca.Repo.one(by_id(id)))
     end)
     |> Arca.Data.project()
   end
@@ -207,25 +276,76 @@ defmodule Arca.SharedThreads do
   def get(%Prima.Actor{}, _id), do: {:error, :cross_tenant}
 
   @doc """
-  The threads `user_id` is seated in, active and archived, the latest
-  message or birth first.
+  The thread `id` names, for `user_id`, through their active seat in it,
+  in one statement: `:not_found` when they hold none, so an athanor's own
+  thread, a thread they left and one that is gone answer alike.
   """
-  @spec list_for(Prima.Actor.t(), String.t()) ::
-          {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok a shared thread is no athanor's; a person's are read by their seats.
-  def list_for(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
-    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreads.list_for", fn ->
-      {:ok,
-       Arca.Repo.all(
-         from(t in SharedThread,
-           join: m in SharedThreadMember,
-           on: m.thread_id == t.id,
-           where: m.user_id == ^user_id and m.status == "active",
-           order_by: [desc: coalesce(t.last_message_at, t.created_at), desc: t.id]
-         )
-       )}
+  @spec get(Prima.Actor.t(), String.t(), String.t()) ::
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
+  # arca:unscoped-ok a shared thread is no athanor's; it is read through the reader's own seat.
+  def get(%Prima.Actor{scope: :platform} = actor, id, user_id)
+      when is_binary(id) and is_binary(user_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreads.get", fn ->
+      from(m in SharedThreadMember,
+        join: t in Thread,
+        on: t.id == m.thread_id,
+        where: m.thread_id == ^id and m.user_id == ^user_id and m.status == "active",
+        select: t
+      )
+      |> Arca.Repo.one()
+      |> found()
     end)
     |> Arca.Data.project()
+  end
+
+  def get(%Prima.Actor{}, _id, _user_id), do: {:error, :cross_tenant}
+
+  @doc """
+  The threads `user_id` is seated in, open and closed, the latest message
+  or birth first, each read in the same statement as the reader's seat
+  with its seats and invitations, oldest first (`people`), and how many of
+  its lines someone else wrote past the reader's mark (`unread`): one
+  snapshot, so a seat removed or added meanwhile is in all of it or none.
+  """
+  @spec list_for(Prima.Actor.t(), String.t()) ::
+          {:ok, [listed_row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
+  # arca:unscoped-ok a shared thread is no athanor's; a person's are read through their own seats.
+  def list_for(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreads.list_for", fn ->
+      from(t in Thread,
+        join: mine in SharedThreadMember,
+        on: mine.thread_id == t.id and mine.user_id == ^user_id and mine.status == "active",
+        join: m in SharedThreadMember,
+        on: m.thread_id == t.id,
+        order_by: [
+          desc: coalesce(t.last_message_at, t.inserted_at),
+          desc: t.id,
+          asc: m.created_at,
+          asc: m.id
+        ],
+        select: {
+          t,
+          m,
+          fragment(
+            "(SELECT count(*) FROM messages AS u WHERE u.thread_id = ? AND u.kind = 'text' AND u.seq > ? AND u.author <> ?)",
+            t.id,
+            mine.read_seq,
+            mine.user_id
+          )
+        }
+      )
+      |> Arca.Repo.all()
+      |> Enum.chunk_by(fn {thread, _member, _unread} -> thread.id end)
+      |> Enum.map(fn [{thread, _, unread} | _] = rows ->
+        thread
+        |> Arca.Data.project()
+        |> Map.merge(%{
+          people: Enum.map(rows, fn {_, member, _} -> Arca.Data.project(member) end),
+          unread: unread
+        })
+      end)
+      |> then(&{:ok, &1})
+    end)
   end
 
   def list_for(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
@@ -242,7 +362,7 @@ defmodule Arca.SharedThreads do
     with :ok <- valid([{:title, title?(title)}, {:by, Prima.PersonId.person?(by)}]) do
       Arca.Repo.owned(actor.instance, "Arca.SharedThreads.rename", fn ->
         transition(id, by, dynamic([t], t.kind == "shared"), [set: [title: title]], fn
-          %SharedThread{kind: "pair"} -> {:error, :pair}
+          %Thread{kind: "pair"} -> {:error, :pair}
         end)
       end)
     end
@@ -251,22 +371,18 @@ defmodule Arca.SharedThreads do
   def rename(%Prima.Actor{}, _id, _by, _title), do: {:error, :cross_tenant}
 
   @doc """
-  Archive the thread `id`, as `by`, who sits in it: its status, the time
-  and one more `security_generation`. One archived already answers as it
-  stands.
+  Close the thread `id`, as `by`, who sits in it: its `archived_at`. One
+  closed already answers as it stands.
   """
   @spec archive(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, row()} | {:error, :not_found | :not_member} | refusal()
   def archive(%Prima.Actor{scope: :platform} = actor, id, by) when is_binary(id) do
     with :ok <- valid([{:by, Prima.PersonId.person?(by)}]) do
       Arca.Repo.owned(actor.instance, "Arca.SharedThreads.archive", fn ->
-        changes = [
-          set: [status: "archived", archived_at: Arca.ServerMetaStorage.now!()],
-          inc: [security_generation: 1]
-        ]
+        changes = [set: [archived_at: Arca.ServerMetaStorage.now!()]]
 
-        transition(id, by, dynamic([t], t.status == "active"), changes, fn
-          %SharedThread{status: "archived"} = thread -> {:ok, thread}
+        transition(id, by, dynamic([t], is_nil(t.archived_at)), changes, fn
+          %Thread{archived_at: %DateTime{}} = thread -> {:ok, thread}
         end)
       end)
     end
@@ -275,11 +391,10 @@ defmodule Arca.SharedThreads do
   def archive(%Prima.Actor{}, _id, _by), do: {:error, :cross_tenant}
 
   @doc """
-  Reopen the archived thread `id`, as `by`, who still sits in it, with one
-  more `security_generation`, while its creator stays under
-  `max_shared_threads_per_person`, counted as a creation counts it, under
-  the creator's lock and then the thread's. One active already answers as
-  it stands; a pair, once ended, stays ended.
+  Reopen the closed thread `id`, as `by`, who still sits in it, while its
+  creator stays under `max_shared_threads_per_person`, counted as a
+  creation counts it, under the creator's lock and then the thread's. One
+  open already answers as it stands; a pair, once ended, stays ended.
   """
   @spec unarchive(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, row()} | {:error, :not_found | :not_member | :pair} | refusal()
@@ -292,8 +407,8 @@ defmodule Arca.SharedThreads do
 
           creator ->
             SharedThreadMembers.hold_people!(Enum.uniq([creator, by]))
-            changes = [set: [status: "active", archived_at: nil], inc: [security_generation: 1]]
-            reopenable = dynamic([t], t.kind == "shared" and t.status == "archived")
+            changes = [set: [archived_at: nil]]
+            reopenable = dynamic([t], t.kind == "shared" and not is_nil(t.archived_at))
 
             counted = fn ->
               Prima.Caps.check_counted(actor, :max_shared_threads_per_person, created(creator))
@@ -305,8 +420,8 @@ defmodule Arca.SharedThreads do
               reopenable,
               changes,
               fn
-                %SharedThread{kind: "pair"} -> {:error, :pair}
-                %SharedThread{status: "active"} = thread -> {:ok, thread}
+                %Thread{kind: "pair"} -> {:error, :pair}
+                %Thread{archived_at: nil} = thread -> {:ok, thread}
               end,
               counted
             )
@@ -318,8 +433,10 @@ defmodule Arca.SharedThreads do
   def unarchive(%Prima.Actor{}, _id, _by), do: {:error, :cross_tenant}
 
   # Whose thread it is, which no write changes: the lock a reopening takes
-  # before the thread's, so its count and a creation's serialize.
-  # arca:unscoped-ok a shared thread is no athanor's; its creator is read by its id.
+  # before the thread's, so its count and a creation's serialize. It
+  # answers the caller nothing; the reopening reads their seat under the
+  # thread's lock.
+  # arca:unscoped-ok a reopening's read of its creator: a shared thread is no athanor's; read by its id.
   defp creator(id), do: Arca.Repo.one(from(t in by_id(id), select: t.created_by))
 
   # The thread locked, `by`'s seat in it read under that lock, then one
@@ -332,14 +449,14 @@ defmodule Arca.SharedThreads do
   # and a removal of `by` that committed first is read here.
   # arca:unscoped-ok a shared thread is no athanor's; it is changed by its id.
   defp transition(id, by, condition, changes, unchanged, counted \\ fn -> :ok end) do
-    with %SharedThread{} = thread <- lock!(id) || {:error, :not_found},
+    with %Thread{} = thread <- lock!(id) || {:error, :not_found},
          true <- SharedThreadMembers.seated?(id, by) || {:error, :not_member} do
       changing = from(t in by_id(id), where: ^condition)
 
       if Arca.Repo.exists?(changing) do
         with :ok <- counted.() do
           case Arca.Repo.update_all(changing, changes) do
-            {1, _} -> {:ok, Arca.Repo.get!(SharedThread, id)}
+            {1, _} -> {:ok, Arca.Repo.one!(by_id(id))}
             {0, _} -> unchanged.(thread)
           end
         end
@@ -352,9 +469,10 @@ defmodule Arca.SharedThreads do
   @doc false
   # The thread row, locked against every other writer of it until the
   # caller's transaction ends, or nil: a step inside the transactions of
-  # this module and of `Arca.SharedThreadMembers` that change a thread or
-  # write a seat or an invitation into it.
-  @spec lock!(String.t()) :: SharedThread.t() | nil
+  # this module, `Arca.SharedThreadMembers` and `Arca.SharedMessages` that
+  # change a thread or write a seat, an invitation or a line into it. An
+  # athanor's own thread is nil, as a missing one is.
+  @spec lock!(String.t()) :: Thread.t() | nil
   # arca:unscoped-ok a shared thread is no athanor's; it is locked by its id.
   # arca:db-raise-ok a step inside the caller's transaction.
   def lock!(id) when is_binary(id) do
@@ -363,7 +481,10 @@ defmodule Arca.SharedThreads do
     by_id(id) |> Arca.Repo.one()
   end
 
-  defp by_id(id), do: from(t in SharedThread, where: t.id == ^id)
+  # A shared thread or a pair by its id: never an athanor's own thread.
+  defp by_id(id), do: from(t in Thread, where: t.id == ^id and is_nil(t.athanor_id))
+
+  defp by_kind(kind), do: from(t in Thread, where: t.kind == ^kind and is_nil(t.athanor_id))
 
   defp title?(title), do: is_binary(title) and String.trim(title) != ""
 
@@ -373,5 +494,5 @@ defmodule Arca.SharedThreads do
   end
 
   defp found(nil), do: {:error, :not_found}
-  defp found(%SharedThread{} = thread), do: {:ok, thread}
+  defp found(%Thread{} = thread), do: {:ok, thread}
 end

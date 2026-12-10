@@ -38,12 +38,19 @@ defmodule Sanctum.SharedThreads do
   ## What is said
 
   A member posts and reads; nothing runs in a thread, so nothing claims
-  one. A message's files are stored under
-  `shared/{thread}/{message}/{n}-{name}` in the server's `:global` class
-  before its row lands, and removed again if it does not; every read and
-  write of one goes through here, after the caller's seat is read, and
-  that seat is the whole policy for a shared blob. A file is bounded by
-  `max_file_bytes` alone, and a message carries any number of them.
+  one. A message's words are at most `max_line_bytes/0`. Its files are
+  stored under `shared/{thread}/{message}/{n}-{name}` in the server's
+  `:global` class before its row lands, and removed again if it does
+  not; every read and write of one goes through here, through the
+  caller's seat, and that seat is the whole policy for a shared blob. A
+  file is bounded by `max_file_bytes` alone, and a message carries any
+  number of them.
+
+  Every read by a caller reads through their seat in the same statement
+  as what it reads (`Arca.SharedThreads.get/3`,
+  `Arca.SharedMessages.list/4`), so a removal that commits between the
+  seat's read and the read shows the removed person nothing posted after
+  it: a list answers empty and one message not found.
 
   Each seat keeps its person's read mark: the newest message of the
   thread they have had open (`mark_read/3`), which only rises. What
@@ -71,6 +78,7 @@ defmodule Sanctum.SharedThreads do
   alias Sanctum.Tenancy.{Athanors, Users}
 
   @max_file_bytes 20_000_000
+  @max_line_bytes 32 * 1024
   @name_max 120
 
   @typedoc "A thread as a person seated in it reads it."
@@ -103,6 +111,13 @@ defmodule Sanctum.SharedThreads do
   @spec limits() :: %{max_file_bytes: pos_integer()}
   def limits, do: %{max_file_bytes: @max_file_bytes}
 
+  @doc """
+  One line's words, in bytes, at most: the one bound every sender's line
+  passes, in a shared thread and in a person's own (`Aqua.Runner.Admission`).
+  """
+  @spec max_line_bytes() :: pos_integer()
+  def max_line_bytes, do: @max_line_bytes
+
   # ---- reading ---------------------------------------------------------------
 
   @doc """
@@ -131,9 +146,11 @@ defmodule Sanctum.SharedThreads do
   """
   @spec people(Prima.Instance.t(), String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def people(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, _thread} <- seated(instance, user_id, thread_id),
-         {:ok, rows} <- rows(instance, thread_id) do
-      {:ok, Enum.map(rows, &person(instance, &1))}
+    with {:ok, _thread} <- seated(instance, user_id, thread_id) do
+      case Arca.SharedThreadMembers.people(server(instance), thread_id, user_id) do
+        {:ok, rows} -> {:ok, Enum.map(rows, &person(instance, &1))}
+        {:error, reason} -> unavailable(reason)
+      end
     end
   end
 
@@ -144,14 +161,20 @@ defmodule Sanctum.SharedThreads do
   are called (`Sanctum.Tenancy.Users.public_name/2`, never an address or
   an id), oldest seat first, when it last moved, that it waits on no
   one, since nothing in a shared thread asks one person to decide, and
-  how many of its messages are unread to the person (`unread`).
+  how many of its messages are unread to the person (`unread`). The
+  threads, their people and the counts are one read of the store, so a
+  seat removed or added meanwhile shows in all of it or none.
   """
   @spec listed(Prima.Instance.t(), String.t()) :: {:ok, [listing()]} | {:error, term()}
   def listed(instance, user_id) when is_binary(user_id) do
     case Arca.SharedThreads.list_for(server(instance), user_id) do
       {:ok, rows} ->
-        with {:ok, unread} <- unread(instance, [user_id: user_id], :thread_id),
-             do: listed_rows(instance, Enum.filter(rows, &listed?/1), unread)
+        {:ok,
+         for(
+           thread <- rows,
+           listed?(thread),
+           do: listing(instance, thread, seated(thread.people), thread.unread)
+         )}
 
       {:error, reason} ->
         unavailable(reason)
@@ -172,9 +195,9 @@ defmodule Sanctum.SharedThreads do
   def listings(instance, thread_id, user_ids) when is_binary(thread_id) and is_list(user_ids) do
     with {:ok, thread} <- listed_thread(instance, thread_id),
          {:ok, rows} <- rows(instance, thread_id),
-         {:ok, unread} <- unread(instance, [thread_id: thread_id], :user_id) do
+         {:ok, unread} <- unread(instance, thread_id) do
       seated = seated(rows)
-      listed? = match?(%{status: "active"}, thread)
+      listed? = match?(%{archived_at: nil}, thread)
 
       for user_id <- Enum.uniq(user_ids),
           {:ok, %{id: athanor_id, status: "active"}} <- [Athanors.get_by_owner(instance, user_id)] do
@@ -199,7 +222,7 @@ defmodule Sanctum.SharedThreads do
   def messages(%Prima.Instance{} = instance, user_id, thread_id, opts \\ [])
       when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
-      case Arca.SharedMessages.list(server(instance), thread_id, opts) do
+      case Arca.SharedMessages.list(server(instance), thread_id, user_id, opts) do
         {:ok, rows} -> {:ok, Enum.map(rows, &message/1)}
         {:error, reason} -> unavailable(reason)
       end
@@ -222,8 +245,8 @@ defmodule Sanctum.SharedThreads do
   def tail(instance, user_id, thread_id, count)
       when is_binary(user_id) and is_binary(thread_id) and is_integer(count) and count > 0 do
     case Arca.SharedMessages.read_tail(server(instance), thread_id, user_id, count) do
-      {:ok, %{status: status, read_seq: read_seq, unread: unread, messages: rows}} ->
-        if listed?(%{status: status}),
+      {:ok, %{archived_at: archived_at, read_seq: read_seq, unread: unread, messages: rows}} ->
+        if listed?(%{archived_at: archived_at}),
           do: {:ok, %{read_seq: read_seq, unread: unread, messages: Enum.map(rows, &message/1)}},
           else: missing(thread_id)
 
@@ -271,7 +294,7 @@ defmodule Sanctum.SharedThreads do
     missing = {:error, {:not_found, "Attachment", stored_name}}
 
     with {:ok, _thread} <- seated(instance, user_id, thread_id),
-         {:ok, message} <- message(instance, thread_id, message_id, missing),
+         {:ok, message} <- message(instance, thread_id, user_id, message_id, missing),
          %{} = ref <- carried(message, stored_name) || missing,
          {:ok, bytes} <- read_blob(instance, thread_id, message_id, stored_name, missing) do
       {:ok, %{filename: ref["filename"], media_type: ref["media_type"], bytes: bytes}}
@@ -585,6 +608,7 @@ defmodule Sanctum.SharedThreads do
   `aloud`, given by `Aqua.Aloud` alone, is the provenance of a line said
   aloud from the person's own thread (`"aloud_from"`, and `"shared_agent"`
   when the words were their assistant's), kept in the message's payload.
+  Words over `max_line_bytes/0` are refused before any file is stored.
   """
   @spec post(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, [file()], map()) ::
           {:ok, map()} | {:error, term()}
@@ -593,6 +617,7 @@ defmodule Sanctum.SharedThreads do
     message_id = Prima.UUID7.generate_id("shm")
 
     with :ok <- said(content, files),
+         :ok <- short(content),
          :ok <- bounded(files),
          {:ok, _thread} <- seated(instance, user_id, thread_id),
          {:ok, refs} <- store(instance, thread_id, message_id, files) do
@@ -624,6 +649,11 @@ defmodule Sanctum.SharedThreads do
 
   defp said(content, _files) when is_nil(content) or is_binary(content), do: :ok
   defp said(_content, _files), do: {:error, {:invalid_argument, "A message's words are text"}}
+
+  defp short(content) when is_binary(content) and byte_size(content) > @max_line_bytes,
+    do: {:error, {:invalid_argument, "A message is at most 32 KiB"}}
+
+  defp short(_content), do: :ok
 
   defp bounded(files) do
     cond do
@@ -725,9 +755,10 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  # The message by its own id, never by a page of the thread's.
-  defp message(instance, thread_id, message_id, missing) do
-    case Arca.SharedMessages.get(server(instance), thread_id, message_id) do
+  # The message by its own id, never by a page of the thread's, through
+  # the reader's seat.
+  defp message(instance, thread_id, user_id, message_id, missing) do
+    case Arca.SharedMessages.get(server(instance), thread_id, user_id, message_id) do
       {:ok, message} -> {:ok, message}
       {:error, :not_found} -> missing
       {:error, reason} -> unavailable(reason)
@@ -806,7 +837,7 @@ defmodule Sanctum.SharedThreads do
   @spec mark_read(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def mark_read(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id),
-         {:ok, seq} <- newest(instance, thread_id) do
+         {:ok, seq} <- newest(instance, thread_id, user_id) do
       case Arca.SharedThreadMembers.mark_read(server(instance), thread_id, user_id, seq) do
         {:ok, :moved} -> Sanctum.Telemetry.shared_thread(instance, :read, thread_id, [user_id])
         {:ok, :unchanged} -> :ok
@@ -815,9 +846,10 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  # The `seq` of the thread's newest message, 0 before any.
-  defp newest(instance, thread_id) do
-    case Arca.SharedMessages.latest(server(instance), thread_id, 1) do
+  # The `seq` of the thread's newest line, 0 before any, read through the
+  # reader's seat: 0 once they no longer sit there.
+  defp newest(instance, thread_id, user_id) do
+    case Arca.SharedMessages.latest(server(instance), thread_id, user_id, 1) do
       {:ok, [%{seq: seq}]} -> {:ok, seq}
       {:ok, []} -> {:ok, 0}
       {:error, reason} -> unavailable(reason)
@@ -828,38 +860,6 @@ defmodule Sanctum.SharedThreads do
   @spec joined(Prima.Instance.t(), String.t()) :: :ok
   def joined(instance, thread_id) when is_binary(thread_id),
     do: announce(instance, :changed, thread_id)
-
-  @doc """
-  The title of the thread `thread_id` names, read by the server for the
-  invitation and sign-in pages before anyone is seated: a pair has none.
-  """
-  @spec title_of(Prima.Instance.t(), String.t()) ::
-          {:ok, String.t() | nil} | {:error, :not_found | :unavailable}
-  def title_of(instance, thread_id) when is_binary(thread_id) do
-    case Arca.SharedThreads.get(server(instance), thread_id) do
-      {:ok, %{title: title}} -> {:ok, title}
-      {:error, :not_found} -> {:error, :not_found}
-      {:error, _unanswered} -> {:error, :unavailable}
-    end
-  end
-
-  @doc """
-  Whether the thread `thread_id` is active and `user_id` sits in it, read
-  by the server: an invitation's issuer check.
-  """
-  @spec active_seat?(Prima.Instance.t(), String.t(), String.t()) ::
-          {:ok, boolean()} | {:error, :unavailable}
-  def active_seat?(instance, user_id, thread_id)
-      when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, %{status: "active"}} <- Arca.SharedThreads.get(server(instance), thread_id),
-         {:ok, _seat} <- Arca.SharedThreadMembers.find(server(instance), thread_id, user_id) do
-      {:ok, true}
-    else
-      {:ok, %{}} -> {:ok, false}
-      {:error, :not_found} -> {:ok, false}
-      {:error, _unanswered} -> {:error, :unavailable}
-    end
-  end
 
   @doc """
   Tell everyone a committed denial changed a thread for, from what it
@@ -873,40 +873,20 @@ defmodule Sanctum.SharedThreads do
 
   # ---- internals --------------------------------------------------------------
 
-  # The thread, for a person seated in it; to anyone else a missing one.
+  # The thread, for a person seated in it, read through their seat; to
+  # anyone else, an athanor's own thread among them, a missing one.
   defp seated(instance, user_id, thread_id) do
-    with {:ok, thread} <- Arca.SharedThreads.get(server(instance), thread_id),
-         {:ok, _seat} <- Arca.SharedThreadMembers.find(server(instance), thread_id, user_id) do
-      {:ok, thread}
-    else
+    case Arca.SharedThreads.get(server(instance), thread_id, user_id) do
+      {:ok, thread} -> {:ok, thread}
       {:error, :not_found} -> missing(thread_id)
       {:error, reason} -> unavailable(reason)
     end
   end
 
   # A thread a person's list names, among those they hold a seat in: an
-  # active one (`listed/2`, `tail/4`).
-  defp listed?(%{status: "active"}), do: true
+  # open one (`listed/2`, `tail/4`).
+  defp listed?(%{archived_at: nil}), do: true
   defp listed?(_thread), do: false
-
-  # The threads of a list, each read with its people; one that cannot be
-  # read leaves the list unanswered rather than shorter.
-  defp listed_rows(instance, threads, unread) do
-    Enum.reduce_while(threads, {:ok, []}, fn thread, {:ok, acc} ->
-      case rows(instance, thread.id) do
-        {:ok, rows} ->
-          listing = listing(instance, thread, seated(rows), Map.get(unread, thread.id, 0))
-          {:cont, {:ok, [listing | acc]}}
-
-        {:error, _} = error ->
-          {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, listings} -> {:ok, Enum.reverse(listings)}
-      error -> error
-    end
-  end
 
   # A thread gone is no one's to list: `nil`, which every person drops.
   defp listed_thread(instance, thread_id) do
@@ -926,7 +906,7 @@ defmodule Sanctum.SharedThreads do
       title: thread.title,
       tags: [],
       people: Enum.map(seated, &Users.public_name(instance, &1)),
-      last_activity: thread.last_message_at || thread.created_at,
+      last_activity: thread.last_message_at || thread.inserted_at,
       waits_on_you: false,
       unread: unread
     }
@@ -968,6 +948,8 @@ defmodule Sanctum.SharedThreads do
 
   defp changed(_instance, {:error, reason}, _user_id, thread_id), do: refused(reason, thread_id)
 
+  # Who the thread holds, by its id alone: an announcement's read, after a
+  # change already committed under its caller's seat (`listings/3`).
   defp rows(instance, thread_id) do
     case Arca.SharedThreadMembers.list(server(instance), thread_id) do
       {:ok, rows} -> {:ok, rows}
@@ -975,10 +957,10 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  # What is unread at each seat `seats` names, keyed by `key`.
-  defp unread(instance, seats, key) do
-    case Arca.SharedThreadMembers.unread(server(instance), seats) do
-      {:ok, rows} -> {:ok, Map.new(rows, &{Map.fetch!(&1, key), &1.unread})}
+  # What is unread at each seat of the thread, by the person seated.
+  defp unread(instance, thread_id) do
+    case Arca.SharedThreadMembers.unread(server(instance), thread_id: thread_id) do
+      {:ok, rows} -> {:ok, Map.new(rows, &{&1.user_id, &1.unread})}
       {:error, reason} -> unavailable(reason)
     end
   end
@@ -999,14 +981,16 @@ defmodule Sanctum.SharedThreads do
     Sanctum.Telemetry.shared_thread(instance, kind, thread_id, people ++ also)
   end
 
+  # A thread as every operation answers it: closed (`archived_at` set) is
+  # its `"archived"` status, open its `"active"`.
   defp view(instance, thread, user_id) do
     base = %{
       id: thread.id,
       kind: thread.kind,
       title: thread.title,
-      status: thread.status,
+      status: if(is_nil(thread.archived_at), do: "active", else: "archived"),
       created_by: thread.created_by,
-      created_at: thread.created_at,
+      created_at: thread.inserted_at,
       archived_at: thread.archived_at,
       last_message_at: thread.last_message_at
     }

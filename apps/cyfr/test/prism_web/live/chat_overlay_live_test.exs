@@ -262,7 +262,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
   @tag :capture_log
   test "a list of threads that cannot be read is said, and not as no thread shared",
        %{conn: conn} do
-    Arca.Repo.query!("ALTER TABLE shared_thread_members RENAME TO shared_thread_members_gone")
+    Arca.Repo.query!("ALTER TABLE thread_members RENAME TO thread_members_gone")
 
     try do
       {view, _feed} = mount_chat(conn)
@@ -271,7 +271,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
       assert has_element?(view, "#chat-error", "Your shared threads could not be read")
       refute render(view) =~ "You share no thread with anyone yet."
     after
-      Arca.Repo.query!("ALTER TABLE shared_thread_members_gone RENAME TO shared_thread_members")
+      Arca.Repo.query!("ALTER TABLE thread_members_gone RENAME TO thread_members")
     end
   end
 
