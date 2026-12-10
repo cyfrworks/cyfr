@@ -144,7 +144,8 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_DATABASE_PATH", "The SQLite file (default `cyfr.db` under `CYFR_DATA_PATH`)."},
     {"CYFR_DATA_PATH",
      "The one runtime storage root: every athanor's tree, the caches and the SQLite database (default `data`, under the working directory: `/app/data` in the image)."},
-    {"CYFR_DB_POOL_SIZE", "The database connection pool's size (default 20)."},
+    {"CYFR_DB_POOL_SIZE",
+     "Each CYFR's database connection pool's size, a positive whole number: 20 where it is unset, and 4 on a hosting machine (`CYFR_ENTERPRISE=on`), where each open CYFR's connections are most of what it holds (about 13 MiB and 43 open files at 20, 3.5 MiB and 11 at 4); anything else refuses the boot."},
     {"CYFR_DIRECTORY_URL",
      "The account service this deployment's people sign in through, whose account pages a browser is sent to and whose accounts this CYFR reads: an `https` URL, or an `http` one on this machine's loopback (`127.0.0.0/8` or `::1`), since loopback has no network path for TLS to protect and an account service is trusted only to order signed entries; the address is still reached only when `CYFR_PRIVATE_EGRESS_TARGETS` lists it, and accounts made there sign in at no CYFR on another machine. Default `https://cyfr.run` in every build, the account service cyfr.run hosts, whose registry takes requests only from the accounts it keeps; another is a registry its operator runs, since no CYFR keeps accounts itself. Choosing another is a choice about how long an account lasts. A malformed value, `http` on any other host, or one longer than 1,024 bytes refuses the boot."},
     {"CYFR_HOST",
@@ -244,8 +245,8 @@ defmodule Cyfr.Platform.Settings.Roster do
 
   # The names a deployment's `.env` carries that no release reads: the
   # `${…}` names docker-compose.yml interpolates (cyfr's CPU limit, the
-  # Locus pool's numbers, each role's and each runner's processors and the
-  # runners' count, which cyfr-locus writes into its groups and its pool, Locus's AppArmor profile, and the two devices a
+  # Locus pool's numbers, each role's and each runner's processors, which
+  # cyfr-locus writes into its groups, Locus's AppArmor profile, and the two devices a
   # person's VM needs, where the machine has them), the tunnel key's
   # private half, and the machine's kind, which the `cyfr` command reads
   # to choose its image, each with the sentence `configuration-guide.md`
@@ -269,12 +270,10 @@ defmodule Cyfr.Platform.Settings.Roster do
      "The memory kept beside Locus for CYFR itself (the cyfr container and the screen), in bytes (default 2415919104, 2304 MiB): all of Locus's work shares one memory bound, the machine's memory less this reserve, or the Locus container's own limit where that is less, less `LOCUS_SERVICE_BYTES`, never below 0, and at 0 no work starts. The default holds CYFR itself at about 1.7 GiB at its peak, the screen's app included; a machine where CYFR itself holds more needs a higher reserve, about 3072 MiB for 700 MiB more."},
     {"LOCUS_RUNTIME_CPU_LIMIT",
      "The processor bound of Locus's runtime role (default 4), split between its service, which takes the lesser of one processor and half the bound, and its runners, which take the rest; neither lends to the other. At the default the service takes 1 processor and the runners 3. With the builds' it may exceed the machine's processors: CYFR itself has no share set apart."},
-    {"LOCUS_RUNTIME_RUNNERS",
-     "How many runners Locus's runtime has at once, each under a pooled uid of its own: 8 where it is unset or empty, else a whole number from 1 to the image's 64, and anything else stops Locus at its start with a sentence saying what it may be. A runner runs one athanor's reagents; one that completes cleanly is kept for that athanor, so this many athanors keep theirs, and while any runner is free one of them is a warm runner kept ready for a new athanor. With every runner kept, a new athanor's start takes the runner kept longest, which adds about 30 ms to that start; with every runner at work, a start is refused at once for capacity. At 1, the one runner is kept for its athanor, and another athanor's first run pays for its retirement and a new runner. Each kept runner holds memory of its own, about 30 MiB idle, of the work's one memory bound, and each runner past 8 adds about 5 MiB to what Locus's services hold: at 64 they held up to 635 MiB of `LOCUS_SERVICE_BYTES`' 800 MiB in the heaviest load measured, heavy streaming, so a high count with heavier work than that needs `LOCUS_SERVICE_BYTES` raised. Every runner shares the runtime's processors (`LOCUS_RUNTIME_CPU_LIMIT` less its service's): raising this with `LOCUS_RUNTIME_RUNNER_PROCESSORS` gives each runner more of one share, which nothing checks against the count."},
     {"LOCUS_RUNTIME_RUNNER_PROCESSORS",
      "Each runner's processors (default 1), so one run's children use as many at once: a whole number from 1 to the lesser of the machine's processors and those `LOCUS_RUNTIME_CPU_LIMIT` leaves the runtime's runners, rounded down and never less than 1 (3 at its default of 4). The runners have the bound less their service's one processor from a bound of 2 up, and half the bound below 2, so a runner may have one processor fewer than when the service took half of one: an `.env` giving runners 2 at a bound of 2.5, or 3 at 3.5, now stops Locus at its start. Every runner takes them from that one share, and its children share its one memory bound. Anything else stops Locus at its start with a sentence saying what it may be, so an `.env` carried to a smaller machine needs it lowered there."},
     {"LOCUS_SERVICE_BYTES",
-     "What Locus's three services hold beside their work, in bytes (default 838860800, 800 MiB): the services sit outside the work's shared memory bound, which leaves them this much of the budget."}
+     "What Locus's three services hold beside their work, in bytes (default 838860800, 800 MiB): the services sit outside the work's shared memory bound, which leaves them this much of the budget. Each runner at work adds about 5 MiB to what they hold, which the work's admission does not count, and what they hold past this share comes out of `LOCUS_CORE_RESERVE_BYTES`: with the image's 96 runners at work at once, each streaming 1,000 deltas and a 600 KB answer, they held at most 540 MiB, and heavier work than that needs this raised."}
   ]
 
   # Names under the prefix that other programs own. A trailing `*` is a

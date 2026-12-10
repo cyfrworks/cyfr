@@ -27,6 +27,7 @@ defmodule Arca.Schemas.MemoryCounter do
     field :bytes, :integer
     field :mib_ms, :integer
     field :measured_ms, :integer
+    field :cpu_ms, :integer
     field :peak_bytes, :integer
     field :cap, :integer
     field :machine, :integer

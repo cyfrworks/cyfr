@@ -27,8 +27,9 @@ const (
 // Counter is what the keeper counted of one role's places of one kind,
 // athanor and subject on one UTC day, as of its last change, Rev: the
 // bytes its places' latest readings hold, the MiB-milliseconds and the
-// milliseconds its readings measured, the most bytes it held at once, and
-// the kills for memory at its places' releases.
+// milliseconds its readings measured, the milliseconds of processor time
+// its places used, the most bytes it held at once, and the kills for
+// memory at its places' releases.
 type Counter struct {
 	Rev                    uint64
 	Day                    string
@@ -36,6 +37,7 @@ type Counter struct {
 	Bytes                  uint64
 	MiBMs                  uint64
 	MeasuredMs             uint64
+	CPUMs                  uint64
 	PeakBytes              uint64
 	Cap, Machine, Either   uint64
 }
@@ -70,6 +72,8 @@ type counter struct {
 	// byteMs is what its readings measured below one MiB-millisecond, kept
 	// so that no reading's share is lost to rounding.
 	byteMs uint64
+	// cpuUs is its processor time below one millisecond, kept so.
+	cpuUs uint64
 	// measured is what its places' latest readings measure, which
 	// PeakBytes follows; Bytes beside it is what they hold now, which for a
 	// computer may hold a start's room as well (Entry.countedMeasured).
@@ -188,12 +192,13 @@ func (cs *counters) move(e *Entry, now time.Time) {
 }
 
 // read counts a reading of e: bytes it holds now, measured of them its
-// readings' use, gap after its last reading within ReadingGap (0 for none).
-// The counter of its key at now holds both in place of e's last, gains gap
-// as measured and gap times measured as MiB-milliseconds, and its peak
+// readings' use, gap after its last reading within ReadingGap (0 for none),
+// and ran microseconds of processor time. The counter of its key at now
+// holds both in place of e's last, gains gap as measured, gap times
+// measured as MiB-milliseconds and ran as processor time, and its peak
 // follows what is measured: a place's bytes and measured are its reading,
 // and a computer's bytes may hold a start's room beside its use.
-func (cs *counters) read(e *Entry, bytes, measured uint64, gap time.Duration, now time.Time) {
+func (cs *counters) read(e *Entry, bytes, measured uint64, gap time.Duration, ran uint64, now time.Time) {
 	key := e.keyAt(now)
 	if e.counted != nil && e.counted != cs.held[key] {
 		cs.withdraw(e, now)
@@ -221,6 +226,30 @@ func (cs *counters) read(e *Entry, bytes, measured uint64, gap time.Duration, no
 	hi += carry
 	c.MiBMs += hi<<44 | lo>>20
 	c.byteMs = lo & (1<<20 - 1)
+	c.addCPU(ran)
+	cs.change(c, before, now)
+}
+
+// addCPU adds us microseconds of processor time to c, in whole
+// milliseconds, its remainder kept.
+func (c *counter) addCPU(us uint64) {
+	us += c.cpuUs
+	c.CPUMs += us / 1000
+	c.cpuUs = us % 1000
+}
+
+// ran counts us microseconds of processor time of e's, with no reading, in
+// the counter of its key at now, made if it is not held.
+func (cs *counters) ran(e *Entry, us uint64, now time.Time) {
+	if us == 0 {
+		return
+	}
+	c := cs.at(e.keyAt(now), now)
+	if c == nil {
+		return
+	}
+	before := c.Counter
+	c.addCPU(us)
 	cs.change(c, before, now)
 }
 

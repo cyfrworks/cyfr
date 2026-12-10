@@ -516,7 +516,7 @@ func (c *Client) refused(r protocol.ErrorReply) {
 	}
 	c.mu.Unlock()
 	if a.spawn != nil {
-		a.spawn.refused(r.Code, r.SpawnID)
+		a.spawn.refused(r.Code, r.SpawnID, r.Held)
 		return
 	}
 	a.done <- answer{err: &Refusal{Code: r.Code, Held: r.Held}}

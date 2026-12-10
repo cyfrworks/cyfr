@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -274,5 +275,21 @@ func TestAReportCarriesTheWallTheKeepersStartDecided(t *testing.T) {
 		if wall := got["report"].(map[string]any)["wall"]; wall != c.want || k.s.wall != (c.want == protocol.WallGiven) {
 			t.Errorf("a keeper whose start found %q reports the wall %v (it gives the wall: %t)", c.want, wall, k.s.wall)
 		}
+	}
+}
+
+// A person's VM is given the pool's rest at most 8 GiB, never under 128
+// MiB, and its own allowance and the wall's first session follow that
+// size: on a machine whose rest is 58 GiB its guest is 8 GiB and its own
+// allowance 500 MiB.
+func TestAPersonsVMIsGivenTheRestAtMostEightGiB(t *testing.T) {
+	for rest, want := range map[uint64]int{59322 << 20: 8192, 8192 << 20: 8192, 4792 << 20: 4792, 64 << 20: 128} {
+		s := &server{rest: rest}
+		if got := s.machineMiB(); got != want {
+			t.Errorf("a rest of %d MiB: a guest of %d MiB, want %d", rest>>20, got, want)
+		}
+	}
+	if own := admission.MachineBytes((&server{rest: 59322 << 20}).machineGuest()); own != 500<<20 {
+		t.Errorf("a VM's own allowance on a rest of 59,322 MiB is %d MiB, want 500", own>>20)
 	}
 }

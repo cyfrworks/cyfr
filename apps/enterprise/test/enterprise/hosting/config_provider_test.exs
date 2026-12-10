@@ -30,6 +30,13 @@ defmodule Enterprise.Hosting.ConfigProviderTest do
     assert config[:enterprise][:storage] == :local
   end
 
+  test "opens each CYFR on a pool of 4, or the pool CYFR_DB_POOL_SIZE names, over the repo's other settings" do
+    config = [arca: [{Arca.Repo, [pool_size: 20, journal_mode: :wal]}]]
+
+    assert Enum.sort(load(%{}, config)[:arca][Arca.Repo]) == [journal_mode: :wal, pool_size: 4]
+    assert load(%{"CYFR_DB_POOL_SIZE" => "12"}, config)[:arca][Arca.Repo][:pool_size] == 12
+  end
+
   test "resolves the data root as the ordinary release does" do
     {:ok, paths} =
       Cyfr.RuntimeConfig.resolve_paths(fn
@@ -72,7 +79,8 @@ defmodule Enterprise.Hosting.ConfigProviderTest do
          "CYFR_S3_ACCESS_KEY_ID" => "AKIA",
          "CYFR_S3_SECRET_ACCESS_KEY" => @secret,
          "CYFR_S3_RECEIVE_TIMEOUT_MS" => "soon"
-       }, "CYFR_S3_RECEIVE_TIMEOUT_MS", "must be a positive integer"}
+       }, "CYFR_S3_RECEIVE_TIMEOUT_MS", "must be a positive integer"},
+      {%{"CYFR_DB_POOL_SIZE" => "0"}, "CYFR_DB_POOL_SIZE", "must be a positive integer"}
     ]
 
     for {env, setting, rule} <- cases do

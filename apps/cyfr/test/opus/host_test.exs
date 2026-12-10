@@ -809,7 +809,7 @@ defmodule Opus.HostTest do
     for {memory, said} <- [
           {"cap",
            "The run stopped: it needed more memory than one piece of work may use on this machine."},
-          {"machine", "The run stopped: CYFR ran out of memory for what it runs."},
+          {"machine", "The run stopped: the memory it shares with other work ran out."},
           {"either",
            "The run stopped: it ran out of memory, and CYFR could not tell whether its own cap " <>
              "or a limit above it did it."}
@@ -854,7 +854,7 @@ defmodule Opus.HostTest do
         memory: :machine
       }
 
-      said = "The run stopped: CYFR ran out of memory for what it runs."
+      said = "The run stopped: the memory it shares with other work ran out."
       assert :ok = Opus.Attempt.stop_unclosed(instance(), fixture.attempt, holder)
       assert {:error, {:uncertain, ^said}} = AttemptWaiter.await(fixture.pid, fixture.close)
       assert %{status: "failed", error_message: ^said, error_class: "uncertain"} = row(fixture)

@@ -6,6 +6,7 @@ package backends
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -594,5 +595,22 @@ func TestAnOpenOfAHomeAnotherAthanorHoldsTouchesNothingOfIt(t *testing.T) {
 	}
 	if got := r.c.Session(t, a, "send", map[string]any{"session": held, "lines": []string{"x"}}); got.Body["status"] != "running" {
 		t.Fatalf("the home's own session answered %s", got.Raw)
+	}
+}
+
+// A start in its person's VM the VM had no room for: the keeper refuses
+// its spawn no_memory once made, with what holds the VM, the person's own
+// work there, and the open answers capacity with that held, as a place
+// refused for room does, not unavailable.
+func TestASpawnRefusedForRoomInItsVMIsCapacityWithItsHeld(t *testing.T) {
+	held := `{"need":402653184,"free":134217728,"mine":[{"kind":"program","subject":"mcp_a","bytes":4831838208}],"others_bytes":0}`
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"spawns": json.RawMessage(`[{"no_memory":` + held + `}]`)}})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", nil))
+	a := r.openOf(t, o, 1, nil)
+	var want map[string]any
+	_ = json.Unmarshal([]byte(held), &want)
+	if a.Code() != "capacity" || !reflect.DeepEqual(a.Body["held"], want) {
+		t.Fatalf("an open whose spawn its VM had no room for answered %s", a.Raw)
 	}
 }

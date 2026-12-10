@@ -43,7 +43,7 @@
 //	{"v":13,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
 //	{"v":13,"type":"give_way","place":…}
 //	{"v":13,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":13,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
+//	{"v":13,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
 //	{"v":13,"type":"released","spawn_id":…}
 //	{"v":13,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
 //	{"v":13,"type":"home_made","id":…,"uid":…}
@@ -153,7 +153,8 @@
 // The keeper counts who used what (package admission's counters): for each
 // role, UTC day, athanor, kind and subject, a `counter` of the bytes its
 // places' latest readings hold now, the `mib_ms` and `measured_ms` its
-// readings measured, its `peak_bytes`, and the kills for memory at its
+// readings measured, the `cpu_ms` of processor time they used, its
+// `peak_bytes`, and the kills for memory at its
 // places' releases, each `cap`, `machine` or `either` as the `exited`
 // said. A counter's `athanor` and `subject` are absent where its places had
 // none. A `report` has an id of its own and an `after`, a whole number
@@ -517,7 +518,9 @@ const (
 	// its athanor is under way: the start it is for holds again.
 	CodePacksBusy = "packs_busy"
 	// CodeNoMemory refuses a place the pool found no room for within
-	// RoomWait, or could never hold; its reply carries Held.
+	// RoomWait, or could never hold; its reply carries Held. A spawn in a
+	// person's VM whose guest refused its place so is refused so once
+	// made, carrying the guest's Held, its spawn id beside its id.
 	CodeNoMemory = "no_memory"
 )
 
@@ -1353,7 +1356,8 @@ type ErrorReply struct {
 	ID      string `json:"id,omitempty"`
 	SpawnID string `json:"spawn_id,omitempty"`
 	Code    string `json:"code"`
-	// Held is a CodeNoMemory refusal's account of the pool, and only its.
+	// Held is a CodeNoMemory refusal's account of the pool, or of the
+	// person's VM, and only its.
 	Held *Held `json:"held,omitempty"`
 }
 
@@ -1454,11 +1458,13 @@ type Whose struct {
 }
 
 // Reading is one reading of a group: the bytes it uses that cannot be
-// given back, and whether they are the lesser sum of a kernel with no
-// `kernel` count.
+// given back, whether they are the lesser sum of a kernel with no
+// `kernel` count, and the processor time its processes used since the
+// group was made, in microseconds.
 type Reading struct {
 	Bytes  uint64 `json:"bytes"`
 	Lesser bool   `json:"lesser"`
+	CPUUs  uint64 `json:"cpu_us"`
 }
 
 // Measured answers the `measure` named by ID: whose the place is, its last
@@ -1605,6 +1611,7 @@ type Counter struct {
 	Bytes      uint64 `json:"bytes"`
 	MiBMs      uint64 `json:"mib_ms"`
 	MeasuredMs uint64 `json:"measured_ms"`
+	CPUMs      uint64 `json:"cpu_ms"`
 	PeakBytes  uint64 `json:"peak_bytes"`
 	Cap        uint64 `json:"cap"`
 	Machine    uint64 `json:"machine"`

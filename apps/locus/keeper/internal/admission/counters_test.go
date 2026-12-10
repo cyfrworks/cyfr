@@ -40,23 +40,23 @@ func TestAReadingMeasuresTheTimeSinceTheLast(t *testing.T) {
 	a := session("ath_a", "p1")
 	admitted(t, l.Place(a, atMs(0)), a)
 	l.Spawned(a, atMs(0))
-	l.Read(a, 100*mib, false, atMs(0))
+	l.Read(a, 100*mib, false, 0, atMs(0))
 	want := program(1, "2026-11-26", "p1")
 	want.Bytes, want.PeakBytes = 100*mib, 100*mib
 	counted(t, l, "backends", want)
 
-	l.Read(a, 60*mib, false, atMs(1000))
+	l.Read(a, 60*mib, false, 0, atMs(1000))
 	want.Rev, want.Bytes, want.MeasuredMs, want.MiBMs = 2, 60*mib, 1000, 60*1000
 	counted(t, l, "backends", want)
 
-	l.Read(a, 60*mib, false, atMs(3000))
+	l.Read(a, 60*mib, false, 0, atMs(3000))
 	want.Rev, want.MeasuredMs, want.MiBMs = 3, 3000, 60*3000
 	counted(t, l, "backends", want)
 
-	l.Read(a, 60*mib, false, atMs(5001))
+	l.Read(a, 60*mib, false, 0, atMs(5001))
 	counted(t, l, "backends", want)
 
-	l.Read(a, 80*mib, false, atMs(5500))
+	l.Read(a, 80*mib, false, 0, atMs(5500))
 	want.Rev, want.Bytes, want.MeasuredMs, want.MiBMs = 4, 80*mib, 3499, 60*3000+80*499
 	counted(t, l, "backends", want)
 }
@@ -71,11 +71,11 @@ func TestNoReadingsShareIsLostToRoundingOrOverflow(t *testing.T) {
 	admitted(t, l.Place(small, atMs(0)), small)
 	admitted(t, l.Place(huge, atMs(0)), huge)
 	for i := int64(0); i <= 400; i++ {
-		l.Read(small, 3, false, atMs(i*1000))
+		l.Read(small, 3, false, 0, atMs(i*1000))
 	}
 	const big = 1<<63 + 12345
-	l.Read(huge, big, false, atMs(398_000))
-	l.Read(huge, big, false, atMs(400_000))
+	l.Read(huge, big, false, 0, atMs(398_000))
+	l.Read(huge, big, false, 0, atMs(400_000))
 	got := l.Report("backends", 0, t0).Counters
 	if len(got) != 2 {
 		t.Fatalf("counters %+v", got)
@@ -96,7 +96,7 @@ func TestACountersBytesAreItsPlacesLatestReadings(t *testing.T) {
 	a, b := session("ath_a", "p1"), session("ath_a", "p1")
 	spawned(t, l, a, 0, 100*mib)
 	spawned(t, l, b, 0, 50*mib)
-	l.Read(a, 20*mib, false, atMs(500))
+	l.Read(a, 20*mib, false, 0, atMs(500))
 	want := program(3, "2026-11-26", "p1")
 	want.Bytes, want.PeakBytes, want.MeasuredMs, want.MiBMs = 70*mib, 150*mib, 500, 20*500
 	counted(t, l, "backends", want)
@@ -132,9 +132,9 @@ func TestADaysEndMovesEachPlacesBytesToTheNewDay(t *testing.T) {
 	a := session("ath_a", "p1")
 	night := 12*time.Hour - 500*time.Millisecond
 	admitted(t, l.Place(a, t0.Add(night)), a)
-	l.Read(a, 100*mib, false, t0.Add(night))
+	l.Read(a, 100*mib, false, 0, t0.Add(night))
 	l.Tick(t0.Add(night + 700*time.Millisecond))
-	l.Read(a, 100*mib, false, t0.Add(night+time.Second))
+	l.Read(a, 100*mib, false, 0, t0.Add(night+time.Second))
 	old := program(2, "2026-11-26", "p1")
 	old.PeakBytes = 100 * mib
 	today := program(4, "2026-11-27", "p1")
@@ -176,7 +176,7 @@ func TestEachRolesChangesTakeItsOwnRevs(t *testing.T) {
 	a := session("ath_a", "p1")
 	spawned(t, l, r, 0, 100*mib)
 	spawned(t, l, a, 0, 200*mib)
-	l.Read(r, 120*mib, false, atMs(1000))
+	l.Read(r, 120*mib, false, 0, atMs(1000))
 	warm := Counter{Rev: 2, Day: "2026-11-26", Kind: "warm", Bytes: 120 * mib, PeakBytes: 120 * mib, MeasuredMs: 1000, MiBMs: 120 * 1000}
 	mine := program(1, "2026-11-26", "p1")
 	mine.Bytes, mine.PeakBytes = 200*mib, 200*mib
@@ -258,11 +258,11 @@ func TestAtTheMostCountersTheOldestEmptyOfAPastDayGoes(t *testing.T) {
 	for _, x := range []*Entry{d, e, f} {
 		admitted(t, l.Place(x, day2), x)
 	}
-	l.Read(d, 1*mib, false, day2)
-	l.Read(e, 1*mib, false, day2.Add(time.Millisecond))
+	l.Read(d, 1*mib, false, 0, day2)
+	l.Read(e, 1*mib, false, 0, day2.Add(time.Millisecond))
 	// d's counter, of today, holds no bytes once d goes, and still stays.
 	l.Drop(d, day2.Add(2*time.Millisecond))
-	l.Read(f, 1*mib, false, day2.Add(3*time.Millisecond))
+	l.Read(f, 1*mib, false, 0, day2.Add(3*time.Millisecond))
 	if got, want := days(), []string{"2026-11-27 c", "2026-11-27 e", "2026-11-27 d"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("today's three: %v, want %v", got, want)
 	}
@@ -310,5 +310,89 @@ func TestAReportPagesARolesCountersByRev(t *testing.T) {
 	}
 	if none := New(1<<30, false).Report("backends", 0, at(0)); none.Floor != 0 || none.Used != 0 || len(none.Counters) != 0 {
 		t.Fatalf("a keeper keeping no floor: %+v", none)
+	}
+}
+
+// A place's processor time is what its group's grew between readings, a
+// first reading all its group used since its spawn, whatever the gap: a
+// reading after a gap longer than ReadingGap, which measures no RAM time,
+// counts the processor time of the whole gap. What is below a millisecond
+// is kept for the next reading, never lost to rounding.
+func TestAReadingCountsTheProcessorTimeItsGroupUsedSinceTheLast(t *testing.T) {
+	l := New(4096*mib, false)
+	a := session("ath_a", "p1")
+	admitted(t, l.Place(a, atMs(0)), a)
+	l.Spawned(a, atMs(0))
+	l.Read(a, 100*mib, false, 1500, atMs(0))
+	want := program(1, "2026-11-26", "p1")
+	want.Bytes, want.PeakBytes, want.CPUMs = 100*mib, 100*mib, 1
+	counted(t, l, "backends", want)
+
+	l.Read(a, 100*mib, false, 2600, atMs(1000))
+	want.Rev, want.MeasuredMs, want.MiBMs, want.CPUMs = 2, 1000, 100*1000, 2
+	counted(t, l, "backends", want)
+
+	l.Read(a, 100*mib, false, 9_000_000, atMs(9000))
+	want.Rev, want.CPUMs = 3, 9000
+	counted(t, l, "backends", want)
+
+	// A reading that sees less than the last, which a group's count never
+	// does, counts nothing.
+	l.Read(a, 100*mib, false, 10, atMs(9500))
+	want.Rev, want.MeasuredMs, want.MiBMs = 4, 1500, 100*1500
+	counted(t, l, "backends", want)
+}
+
+// A person's VM's processor time is its VMM's, counted once among the
+// person's counters: each session what its guest's reading grew, held to
+// what of the VMM's latest reading no one was counted yet; the computer
+// what of the VMM's reading before its latest the sessions were not; and,
+// at the VM's release, the computer the rest of its VMM's last reading. A
+// guest that says its session used more than its VMM did moves none of
+// the VMM's time to that session beyond the VMM's own.
+func TestAVMsProcessorTimeIsItsVMMsCountedOnce(t *testing.T) {
+	l := New(4096*mib, false)
+	m := NewMachine("backends", "ath_a", testGuest, nil)
+	a := inVM(m, "pa")
+	admitted(t, l.Place(a, at(0)), a)
+	l.Spawned(m, at(0))
+	l.Spawned(a, at(0))
+	cpu := func() (computer, session uint64) {
+		for _, c := range l.Report("backends", 0, at(0)).Counters {
+			switch c.Kind {
+			case ComputerKind:
+				computer += c.CPUMs
+			case "program":
+				session += c.CPUMs
+			}
+		}
+		return computer, session
+	}
+	// The VMM read first: nothing of it is the computer's yet, its sessions
+	// not yet read.
+	l.Read(m, 200*mib, false, 500_000, at(1))
+	if c, s := cpu(); c != 0 || s != 0 {
+		t.Fatalf("after the VMM's first reading the computer has %d ms and its session %d, want none", c, s)
+	}
+	// The session's 300 ms are its own; at the VMM's next reading the
+	// computer has the rest of the reading before, 200 ms.
+	l.Read(a, 90*mib, false, 300_000, at(1))
+	l.Read(m, 200*mib, false, 900_000, at(2))
+	if c, s := cpu(); c != 200 || s != 300 {
+		t.Fatalf("the computer has %d ms and its session %d, want 200 and 300", c, s)
+	}
+	// The guest says its session used 10 s, beyond what the VMM's latest
+	// reading leaves anyone: the session is counted that rest, 400 ms.
+	l.Read(a, 90*mib, false, 10_300_000, at(2))
+	if c, s := cpu(); c != 200 || s != 700 {
+		t.Fatalf("after the guest's overstatement the computer has %d ms and its session %d, want 200 and 700", c, s)
+	}
+	// The session goes; the VMM's last reading holds 300 ms more, and the
+	// VM's release counts them to the computer: together the VMM's 1.2 s.
+	l.Read(m, 200*mib, false, 1_200_000, at(3))
+	l.Drop(a, at(3))
+	l.Drop(m, at(3))
+	if c, s := cpu(); c+s != 1200 || s != 700 {
+		t.Fatalf("at the VM's release the computer has %d ms and its session %d, want 500 and 700, the VMM's 1,200", c, s)
 	}
 }

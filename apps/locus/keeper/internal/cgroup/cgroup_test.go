@@ -424,7 +424,8 @@ func TestKilledForTellsTheSpawnsBoundFromALimitAbove(t *testing.T) {
 // A group's use is the memory that cannot be given back, summed from one
 // memory.stat of either shape: with a `kernel` line the whole, without one
 // the lesser, of the parts that kernel names. File cache is none of it,
-// whatever memory.current says, and no reading is zero.
+// whatever memory.current says, and no reading is zero. Its processor time
+// is its cpu.stat's usage_usec, and a group without one is not read.
 func TestUsedIsTheMemoryThatCannotBeGivenBack(t *testing.T) {
 	const whole = "anon 8192\nfile 2097152\nkernel 40960\nkernel_stack 16384\npagetables 4096\nsec_pagetables 0\n" +
 		"percpu 512\nsock 4096\nvmalloc 1024\nshmem 12288\ninactive_file 0\nactive_file 2084864\n" +
@@ -439,6 +440,7 @@ func TestUsedIsTheMemoryThatCannotBeGivenBack(t *testing.T) {
 		current string
 		want    uint64
 		lesser  bool
+		cpu     string
 		fails   bool
 	}{
 		{name: "with a kernel line", stat: whole, current: "2142208", want: 8192 + 12288 + 40960 - 8192},
@@ -453,17 +455,30 @@ func TestUsedIsTheMemoryThatCannotBeGivenBack(t *testing.T) {
 		{name: "a kernel line and no slab_reclaimable", stat: "anon 4096\nkernel 4096\nshmem 0\ninactive_file 0\n", current: "8192", fails: true},
 		{name: "a count that does not read", stat: "anon max\nkernel 4096\nshmem 0\ninactive_file 0\nslab_reclaimable 0\n", current: "8192", fails: true},
 		{name: "no memory.stat", current: "8192", fails: true},
+		{name: "no cpu.stat", stat: whole, cpu: "-", fails: true},
+		{name: "a cpu.stat without usage_usec", stat: whole, cpu: "user_usec 5\nsystem_usec 2\n", fails: true},
 	} {
-		files := map[string]string{}
+		files := map[string]string{"cpu.stat": "usage_usec 1234567\nuser_usec 1000000\nsystem_usec 234567\nnr_periods 0\n"}
+		switch c.cpu {
+		case "-":
+			delete(files, "cpu.stat")
+		case "":
+		default:
+			files["cpu.stat"] = c.cpu
+		}
 		if c.stat != "" {
 			files["memory.stat"] = c.stat
 		}
 		if c.current != "" {
 			files["memory.current"] = c.current + "\n"
 		}
+		want := Use{Bytes: c.want, Lesser: c.lesser, CPUUsec: 1234567}
+		if c.fails {
+			want = Use{}
+		}
 		used, err := (&Group{path: namespaceRoot(t, files)}).Used()
-		if (err != nil) != c.fails || used != (Use{Bytes: c.want, Lesser: c.lesser}) {
-			t.Errorf("%s: Used = %v, %v; want %d, lesser %t, failing %t", c.name, used, err, c.want, c.lesser, c.fails)
+		if (err != nil) != c.fails || used != want {
+			t.Errorf("%s: Used = %v, %v; want %+v, failing %t", c.name, used, err, want, c.fails)
 		}
 	}
 }

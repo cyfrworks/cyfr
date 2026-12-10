@@ -32,12 +32,13 @@ defmodule Prima.LocusPool do
   Where a machine runs each person's sessions in a VM of their own, the
   keeper charges that VM once, by its reading: its sessions are charged
   nothing of their own, and the start that boots it holds the VM's own
-  allowance (`machine_bytes/1`), which follows the guest's size, beside its
-  session's. The VM is the person's computer: its counter and a refusal's
-  holding of it, of kind `computer` (`counter_kinds/0`), are its charge
-  less its sessions' readings, beside which each session is counted and
-  held at its reading, so a person's counters, and their holdings, of a VM
-  together are its charge.
+  allowance (`machine_bytes/1`), which follows the guest's size, the
+  pool's rest at most 8 GiB (`guest_bytes/1`), beside its session's. The
+  VM is the person's computer: its counter and a refusal's holding of it,
+  of kind `computer` (`counter_kinds/0`), are its charge less its
+  sessions' readings, beside which each session is counted and held at its
+  reading, so a person's counters, and their holdings, of a VM together
+  are its charge.
 
   A runner's least is a base of its own and the reagents' hard ceiling
   together (`Prima.Limits.Ceiling`'s compiled `max_memory_bytes`), so one
@@ -110,7 +111,14 @@ defmodule Prima.LocusPool do
   Each successful reading adds the time since that place's previous one,
   at most `reading_gap_ms/0`, to `measured_ms`, and that time multiplied
   by the reading's bytes to `mib_ms`; the first reading adds nothing and a
-  longer gap goes uncounted. A counter's `bytes` is the sum of its places'
+  longer gap goes uncounted. Each reading also adds to `cpu_ms` the
+  processor time the place's group used since its previous reading, the
+  first all it used since its spawn, whatever the gap; what a place uses
+  after its last reading, under a second, is counted to no one, and a run
+  shorter than one reading is counted nothing. A person's VM's processor
+  time is its VMM's, counted once among that person's counters: each
+  session the time its guest reads, held to what of the VMM's no one was
+  counted yet, and the computer the rest, at the latest at the VM's end. A counter's `bytes` is the sum of its places'
   latest readings, real use and not a charge, so during a start's first
   `allowance_ms/0` it shows less than the start is charged, and a reading
   gone stale shows its last; `peak_bytes` is the most it held. An
@@ -176,6 +184,11 @@ defmodule Prima.LocusPool do
   @runner_base_bytes 160 * @mib
   @machine_base_bytes 340 * @mib
   @machine_per_gib_bytes 20 * @mib
+  # A person's VM's guest is never more than this: a VM holds 18.9 MiB a
+  # GiB of its guest with no session in it (the image suite's readings, 349
+  # MiB at 8 GiB against 1,271 at a 58 GiB pool), and every person's VM on
+  # a large machine paid that for memory none of their sessions asked for.
+  @guest_ceiling_bytes 8 * 1024 * @mib
   @kinds %{
     "warm" => :runner,
     "run" => :runner,
@@ -228,7 +241,8 @@ defmodule Prima.LocusPool do
   One counter of who used what: its role's `rev` at its last change, its
   UTC `day`, its athanor and subject or nil, its kind, the sum of its
   places' latest readings, its MiB-milliseconds and measured
-  milliseconds, the most bytes it held, and its kills for memory by cause.
+  milliseconds, its milliseconds of processor time, the most bytes it
+  held, and its kills for memory by cause.
   """
   @type counter :: %{
           rev: pos_integer(),
@@ -239,6 +253,7 @@ defmodule Prima.LocusPool do
           bytes: non_neg_integer(),
           mib_ms: non_neg_integer(),
           measured_ms: non_neg_integer(),
+          cpu_ms: non_neg_integer(),
           peak_bytes: non_neg_integer(),
           cap: non_neg_integer(),
           machine: non_neg_integer(),
@@ -279,12 +294,12 @@ defmodule Prima.LocusPool do
   def floor_bytes, do: @floor_bytes
 
   @doc """
-  A person's VM's own allowance for a guest of `guest_bytes` of memory, the
-  pool's work W in a keeper: 340 MiB, and 20 MiB a GiB of the guest, by the
-  guest's whole MiB (20 KiB a MiB). It is what a VM holds above its first
+  A person's VM's own allowance for a guest of `guest_bytes` of memory,
+  `guest_bytes/1` of the pool's rest in a keeper: 340 MiB, and 20 MiB a GiB
+  of the guest, by the guest's whole MiB (20 KiB a MiB). It is what a VM holds above its first
   session: the image suite's measurements of a VMM's anonymous memory and
   the kernel's for it, at guests of 2,560 MiB, 8 GiB and 58 GiB, came within
-  it. A bound on large machines' guests is one more line here.
+  it, as a guest at `guest_bytes/1`'s ceiling does.
   Where a person's sessions run in their own VM, the start that boots it is
   admitted when its session's allowance and this one fit together, and the
   VM holds this one until `allowance_ms/0` after its VMM's start. The keeper
@@ -295,6 +310,17 @@ defmodule Prima.LocusPool do
   @spec machine_bytes(non_neg_integer()) :: pos_integer()
   def machine_bytes(guest_bytes) when is_integer(guest_bytes) and guest_bytes >= 0,
     do: @machine_base_bytes + div(@machine_per_gib_bytes, 1024) * div(guest_bytes, @mib)
+
+  @doc """
+  A person's VM's guest memory on a pool whose `rest` is `rest_bytes`: all
+  of it, at most 8 GiB. The ceiling bounds what one person's sessions hold
+  together in their VM, and the VM's own allowance (`machine_bytes/1`)
+  follows the guest; on a machine whose rest is less, the rest is the
+  bound.
+  """
+  @spec guest_bytes(non_neg_integer()) :: non_neg_integer()
+  def guest_bytes(rest_bytes) when is_integer(rest_bytes) and rest_bytes >= 0,
+    do: min(rest_bytes, @guest_ceiling_bytes)
 
   @doc "How many fresh runners the warm floor keeps: one."
   @spec floor_runners() :: pos_integer()
@@ -554,7 +580,7 @@ defmodule Prima.LocusPool do
     |> put_present("next", next)
   end
 
-  @counter_numbers ~w(rev bytes mib_ms measured_ms peak_bytes cap machine either)a
+  @counter_numbers ~w(rev bytes mib_ms measured_ms cpu_ms peak_bytes cap machine either)a
 
   defp counter_wire(counter) do
     counter
@@ -765,13 +791,17 @@ defmodule Prima.LocusPool do
     {"computer", ["computer"]}
   ]
   @stoppable ~w(program terminal)
-  @withheld "This CYFR has not enough memory free. Stop one on the Programs page, or wait."
+  # The room refusal's opening, true of this CYFR's pool and of a person's
+  # own VM alike: which of the two it was, the holdings say.
+  @not_enough "Not enough memory is free for it."
+  @withheld @not_enough <> " Stop one on the Programs page, or wait."
 
   @doc """
   The one sentence a person reads of a start refused for room, from what
   holds the pool (`held`) and the names CYFR read for its subjects
   (`names`, a subject to the name its row has, read under the person's
-  own scope). It says that this CYFR has not enough memory free and what
+  own scope): the pool's, or a person's own VM's, where the VM's keeper
+  refused it. It says that not enough memory is free for it and what
   holds it: the person's own work, each holding whose subject `names`
   names by that name with its size (one name's holdings as one), every
   other by kind with a count and its size, and everyone else's as one
@@ -791,7 +821,7 @@ defmodule Prima.LocusPool do
 
   `:withheld` in place of `held` is the sentence told to a caller that
   is told nothing of what holds the memory, a reagent in a chain among
-  them: that this CYFR has not enough memory free, with no name, size or
+  them: that not enough memory is free for it, with no name, size or
   sum.
   """
   @spec refusal_sentence(held() | :withheld, %{String.t() => String.t()}) :: String.t()
@@ -816,7 +846,8 @@ defmodule Prima.LocusPool do
 
   defp room_held(%{mine: [], others_bytes: others}, _names),
     do:
-      "This CYFR has not enough memory free. Work under way uses " <>
+      @not_enough <>
+        " Work under way uses " <>
         "#{Prima.Bytes.format(others)}. Wait, or try again later."
 
   defp room_held(%{mine: mine, others_bytes: others}, names) do
@@ -830,7 +861,8 @@ defmodule Prima.LocusPool do
     {named, unnamed} = Enum.split_with(mine, &is_map_key(names, &1.subject))
 
     IO.iodata_to_binary([
-      "This CYFR has not enough memory free. Of yours, ",
+      @not_enough,
+      " Of yours, ",
       (by_name(named, names) ++ yours(unnamed)) |> joined(),
       ".",
       others,

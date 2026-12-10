@@ -299,7 +299,7 @@ def keeper(sock, requests):
                 send({"v": 13, "type": "error", "id": request["id"], "code": "unmeasured"})
             else:
                 send({"v": 13, "type": "measured", "id": request["id"], **owner, "bytes": memory.HELD + (90 << 20), "lesser": False,
-                      "age_ms": 0})
+                      "cpu_us": 287_499, "age_ms": 0})
             if releasing:
                 send({"v": 13, "type": "exited", "spawn_id": SPAWN_ID, "code": None, "signal": "SIGKILL", "memory": None})
                 relay.sendall(frame(1, b"") + frame(2, b""))
@@ -376,6 +376,12 @@ class MeasuredBuild(unittest.TestCase):
         def edit(spawn):
             spawn["measures"][-3]["reply"]["athanor"] = "ath_other"
         self.fails(self.spawn(edit), "while the build runs")
+
+    def test_a_reading_without_its_processor_time_or_below_zero_fails(self):
+        for edit in (lambda reply: reply.pop("cpu_us"), lambda reply: reply.update(cpu_us=-1)):
+            def change(spawn, edit=edit):
+                edit(spawn["measures"][-3]["reply"])
+            self.fails(self.spawn(change), "while the build runs")
 
     def test_a_reading_taken_before_the_build_held_its_memory_fails(self):
         def edit(spawn):
@@ -475,7 +481,7 @@ def room_keeper(sock, requests):
                 send({"v": 13, "type": "error", "id": request["id"], "code": "unmeasured"})
             else:
                 send({"v": 13, "type": "measured", "id": request["id"], "kind": "build", "athanor": holder["athanor"],
-                      "subject": holder["subject"], "bytes": HOLDER_BYTES, "lesser": False, "age_ms": 0})
+                      "subject": holder["subject"], "bytes": HOLDER_BYTES, "lesser": False, "cpu_us": 0, "age_ms": 0})
         elif kind == "place" and released:
             send({"v": 13, "type": "placed", "id": request["id"], "memory_bytes": memory.BOUND})
         elif kind == "place":

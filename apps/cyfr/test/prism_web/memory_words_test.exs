@@ -50,7 +50,12 @@ defmodule PrismWeb.MemoryWordsTest do
   end
 
   test "a day's use is its average, then its most at once and the time measured in all" do
-    day = %{mib_ms: 32 * 3_600_000, measured_ms: 3_660_000, peak_bytes: 246 * 1_048_576}
+    day = %{
+      mib_ms: 32 * 3_600_000,
+      measured_ms: 3_660_000,
+      cpu_ms: 0,
+      peak_bytes: 246 * 1_048_576
+    }
 
     # The second line breaks only between its two halves.
     assert MemoryWords.used(day) == [
@@ -58,17 +63,53 @@ defmodule PrismWeb.MemoryWordsTest do
              "at\u00a0most\u00a0246.0\u00a0MB, for\u00a01\u00a0hour\u00a01\u00a0minute\u00a0in\u00a0all"
            ]
 
-    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 500, peak_bytes: 100 * 1_048_576}) == [
+    assert MemoryWords.used(%{
+             mib_ms: 0,
+             measured_ms: 500,
+             cpu_ms: 0,
+             peak_bytes: 100 * 1_048_576
+           }) == [
              "0 B on average",
              "at\u00a0most\u00a0100.0\u00a0MB, for\u00a0under\u00a0a\u00a0second\u00a0in\u00a0all"
            ]
   end
 
   test "with no time measured a day's use is one line: its peak alone, or nothing measured" do
-    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 0, peak_bytes: 40 * 1_048_576}) ==
+    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 0, cpu_ms: 0, peak_bytes: 40 * 1_048_576}) ==
              ["at\u00a0most\u00a040.0\u00a0MB"]
 
-    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 0, peak_bytes: 0}) == ["nothing measured"]
+    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 0, cpu_ms: 0, peak_bytes: 0}) == [
+             "nothing measured"
+           ]
+  end
+
+  test "a day's processor time follows its memory, kept together, where it used any" do
+    day = %{
+      mib_ms: 32 * 3_600_000,
+      measured_ms: 3_660_000,
+      cpu_ms: 125_000,
+      peak_bytes: 246 * 1_048_576
+    }
+
+    assert MemoryWords.used(day) == [
+             "31.5 MB on average",
+             "at\u00a0most\u00a0246.0\u00a0MB, for\u00a01\u00a0hour\u00a01\u00a0minute\u00a0in\u00a0all",
+             "2\u00a0minutes\u00a0of\u00a0processor\u00a0time"
+           ]
+
+    # A place read once is measured no time, but its processor time since
+    # its spawn is counted.
+    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 0, cpu_ms: 400, peak_bytes: 40 * 1_048_576}) ==
+             [
+               "at\u00a0most\u00a040.0\u00a0MB",
+               "under\u00a0a\u00a0second\u00a0of\u00a0processor\u00a0time"
+             ]
+
+    # A row of no memory measured, a computer whose sessions' readings held
+    # all of its VM's, says its processor time alone, not "nothing
+    # measured" before it.
+    assert MemoryWords.used(%{mib_ms: 0, measured_ms: 0, cpu_ms: 2_000, peak_bytes: 0}) ==
+             ["2\u00a0seconds\u00a0of\u00a0processor\u00a0time"]
   end
 
   describe "the services that have not answered" do

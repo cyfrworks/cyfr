@@ -2081,7 +2081,7 @@ defmodule Opus.Schedules.SchedulerTest do
                 run_count: 0,
                 error_count: 1,
                 last_error:
-                  "Last run stopped: CYFR ran out of memory for what it runs. " <>
+                  "Last run stopped: the memory it shares with other work ran out. " <>
                     "Whether it had its effect is not known.",
                 last_execution_id: ^run
               }} = CronSchedule.get_for_daemon(instance(), schedule.id)

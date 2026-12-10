@@ -49,10 +49,12 @@ defmodule Cyfr.RuntimeConfigTest do
     end
   end
 
-  describe "resolve_pool_size/1" do
-    test "unset => 20; a value must be a positive integer" do
+  describe "resolve_pool_size/2" do
+    test "unset => 20, or the default given; a value must be a positive integer" do
       assert {:ok, 20} = RuntimeConfig.resolve_pool_size(env(%{}))
+      assert {:ok, 4} = RuntimeConfig.resolve_pool_size(env(%{}), 4)
       assert {:ok, 64} = RuntimeConfig.resolve_pool_size(env(%{"CYFR_DB_POOL_SIZE" => "64"}))
+      assert {:ok, 64} = RuntimeConfig.resolve_pool_size(env(%{"CYFR_DB_POOL_SIZE" => "64"}), 4)
 
       # Set-or-default, never silent fallback: quietly serving 20
       # connections to an operator who asked for 200 is a capacity

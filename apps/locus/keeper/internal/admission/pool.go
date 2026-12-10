@@ -81,12 +81,6 @@ const BuildCapBytes uint64 = 1 << 30
 // for a session.
 var LeastCapBytes = map[Class]uint64{Runner: 416 << 20, Session: 384 << 20}
 
-// DefaultRunners is how many runners the floor's role has where the
-// keeper's setting of them (serve.Config.Runners) is absent, and what the
-// direct launcher, which stands in for a keeper given nothing, answers as
-// its pool's size. It is the keeper's alone: Prima.LocusPool has none.
-const DefaultRunners = 8
-
 // Processors are each class's processors, its spawns' cpu.max: a runner's
 // the default of the keeper's setting of them (serve.RunnerProcessors).
 var Processors = map[Class]uint64{Runner: 1, Build: 1, Session: 2}
@@ -119,6 +113,14 @@ const (
 	MachineBaseBytes   uint64 = 340 << 20
 	MachinePerGiBBytes uint64 = 20 << 20
 )
+
+// GuestCeilingBytes is the most memory a person's VM's guest is given
+// (Prima.LocusPool's guest_bytes/1, which holds its reason).
+const GuestCeilingBytes uint64 = 8 << 30
+
+// GuestBytes is a person's VM's guest memory on a pool of rest bytes: all
+// of it, at most GuestCeilingBytes.
+func GuestBytes(rest uint64) uint64 { return min(rest, GuestCeilingBytes) }
 
 // MachineBytes is a person's VM's own allowance for a guest of guest bytes
 // (Prima.LocusPool's machine_bytes/1, which holds the measurements):

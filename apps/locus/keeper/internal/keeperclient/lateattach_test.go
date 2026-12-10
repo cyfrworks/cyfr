@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -219,5 +220,24 @@ func TestASpawnRefusedOnceMadeIsReleasedAtOnce(t *testing.T) {
 	}
 	if took := time.Since(start); took >= DrainBound {
 		t.Fatalf("released after %v", took)
+	}
+}
+
+// A spawn in a person's VM the VM had no room for is refused for room once
+// made: its refusal carries what holds the VM to the spawn's owner.
+func TestASpawnRefusedForRoomOnceMadeCarriesItsHeld(t *testing.T) {
+	c, p, _ := newPeer(t)
+	sp, err := c.Spawn(protocol.Request{Place: "pl-1", Pool: "backends", Argv: []string{"/bin/sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := p.request(t)
+	held := protocol.Held{Need: 384 << 20, Free: 128 << 20, Mine: []protocol.Holding{{Kind: protocol.KindProgram, Subject: "mcp_one", Bytes: 7 << 30}}}
+	refusal := protocol.NewNoMemory(req.ID, held)
+	refusal.SpawnID = peerSpawnID
+	p.reply(t, refusal)
+	if e := next(t, sp); e.Kind != EventRefused || e.Code != protocol.CodeNoMemory || e.SpawnID != peerSpawnID ||
+		e.Held == nil || !reflect.DeepEqual(*e.Held, held) {
+		t.Fatalf("heard %+v", e)
 	}
 }

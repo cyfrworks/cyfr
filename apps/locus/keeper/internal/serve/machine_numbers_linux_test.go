@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,11 +37,19 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 			return nil, false
 		}
 		id, _ := req["id"].(string)
-		return []any{protocol.NewMeasured(id, protocol.Whose{Kind: "program"}, protocol.Reading{Bytes: 1 << 54}, 0)}, true
+		return []any{protocol.NewMeasured(id, protocol.Whose{Kind: "program"}, protocol.Reading{Bytes: 1 << 54, CPUUs: 1 << 54}, 0)}, true
 	}
 	k.guest.mu.Unlock()
+	first.mu.Lock()
+	first.cpu = 3_000_000
+	first.mu.Unlock()
 	k.s.read()()
 	k.s.read()()
+	// What the place's measure answers is its reading: held too.
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: "m1", Place: "p-s1"})
+	if cpu := k.expect(t, "measured")["cpu_us"].(float64); cpu > float64(protocol.MaxRev) {
+		t.Errorf("person A's session measures %.0f µs of processor time, past %d", cpu, uint64(protocol.MaxRev))
+	}
 	req, perr := protocol.ParseRequest([]byte(`{"v":13,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
@@ -51,7 +60,7 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 	for _, c := range report["counters"].([]any) {
 		c := c.(map[string]any)
 		athanors[fmt.Sprint(c["athanor"])] = true
-		for _, n := range []string{"bytes", "peak_bytes", "mib_ms", "measured_ms"} {
+		for _, n := range []string{"bytes", "peak_bytes", "mib_ms", "measured_ms", "cpu_ms"} {
 			if v, ok := c[n].(float64); ok && v > float64(protocol.MaxRev) {
 				t.Errorf("counter of %v: %s is %.0f, past %d, in a report that carries %v's counters", c["athanor"], n, v, uint64(protocol.MaxRev), athanors)
 			}
@@ -62,6 +71,52 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 	}
 	if !athanors["ath_a"] || !athanors["ath_b"] {
 		t.Fatalf("the report's counters are of %v, want both people's", athanors)
+	}
+}
+
+// A person's VM's processor time reaches their counters through both of
+// its readings: the VMM's group's, the host's own, and each session's, its
+// guest's word. Three rounds of a VMM at 1, 2 and 3 s and a session at
+// 0.4, 0.8 and 1.2 s: a round reads the two side by side, and each of the
+// eight orders of first readings counts the session and the computer each
+// at least 0.8 s and the two together 2 to 3 s.
+func TestAVMsProcessorTimeReachesItsCounters(t *testing.T) {
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	f := k.guest.booted()[0]
+	var guestCPU atomic.Uint64
+	k.guest.mu.Lock()
+	k.guest.answer = func(_ *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] != protocol.TypeMeasure {
+			return nil, false
+		}
+		id, _ := req["id"].(string)
+		return []any{protocol.NewMeasured(id, protocol.Whose{Kind: "program"}, protocol.Reading{Bytes: 1 << 20, CPUUs: guestCPU.Load()}, 0)}, true
+	}
+	k.guest.mu.Unlock()
+	for round := uint64(1); round <= 3; round++ {
+		f.mu.Lock()
+		f.cpu = round * 1_000_000
+		f.mu.Unlock()
+		guestCPU.Store(round * 400_000)
+		k.s.read()()
+	}
+	req, perr := protocol.ParseRequest([]byte(`{"v":13,"type":"report","id":"r1","after":0}`))
+	if perr != nil {
+		t.Fatal(perr.Detail)
+	}
+	k.s.handle(k.c, req)
+	cpu := map[string]float64{}
+	for _, c := range k.expect(t, "reported")["report"].(map[string]any)["counters"].([]any) {
+		c := c.(map[string]any)
+		if c["athanor"] == "ath_a" {
+			cpu[c["kind"].(string)] += c["cpu_ms"].(float64)
+		}
+	}
+	program, computer := cpu[protocol.KindProgram], cpu[protocol.KindComputer]
+	if program < 800 || computer < 800 || program+computer < 2000 || program+computer > 3000 {
+		t.Fatalf("the session was counted %.0f ms and the computer %.0f ms of a VMM's 3,000 ms and a session's 1,200 ms", program, computer)
 	}
 }
 

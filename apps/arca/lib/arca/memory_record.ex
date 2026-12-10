@@ -82,7 +82,7 @@ defmodule Arca.MemoryRecord do
     "computer" => "computer"
   }
   @shown_names ~w(run build program terminal browser tool computer)
-  @numbers ~w(bytes mib_ms measured_ms peak_bytes cap machine either)a
+  @numbers ~w(bytes mib_ms measured_ms cpu_ms peak_bytes cap machine either)a
 
   defguardp resolved(athanor_id) when is_binary(athanor_id) and athanor_id != ""
   defguardp platform(actor) when is_struct(actor, Prima.Actor) and actor.scope == :platform
@@ -107,6 +107,7 @@ defmodule Arca.MemoryRecord do
           bytes: non_neg_integer(),
           mib_ms: non_neg_integer(),
           measured_ms: non_neg_integer(),
+          cpu_ms: non_neg_integer(),
           peak_bytes: non_neg_integer(),
           cap: non_neg_integer(),
           machine: non_neg_integer(),

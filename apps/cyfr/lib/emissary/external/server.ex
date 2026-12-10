@@ -80,7 +80,7 @@ defmodule Emissary.External.Server do
   awaiting it fails, saying so (and, where memory ended it, which of its
   three causes did, `Prima.Refusal`'s `{:memory, name, cause}`), and the
   next call opens the session again, initializing the program afresh. A
-  session refused for room says that this CYFR has not enough memory free,
+  session refused for room says that not enough memory is free for it,
   and names no program, size or sum: a reagent calling the tool is told
   as much as anyone. The tools listed stay listed meanwhile.
 

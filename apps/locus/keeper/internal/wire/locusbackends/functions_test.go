@@ -27,6 +27,7 @@ type functionVectors struct {
 		Spawn []struct {
 			KeeperCode string `json:"keeper_code"`
 			Code       string `json:"code"`
+			Held       bool   `json:"held"`
 		} `json:"spawn"`
 		Place []struct {
 			KeeperCode string `json:"keeper_code"`
@@ -375,7 +376,7 @@ func TestAKeepersRefusalIsTheBackendsCodeTheVectorsName(t *testing.T) {
 	var spawn, place []string
 	for _, r := range v.Spawn {
 		spawn = append(spawn, r.KeeperCode)
-		if got := SpawnRefusal(r.KeeperCode); got != r.Code {
+		if got := SpawnRefusal(r.KeeperCode); got != r.Code || r.Held != (r.KeeperCode == protocol.CodeNoMemory) {
 			t.Errorf("a spawn refused %s answers %s, the vectors %s", r.KeeperCode, got, r.Code)
 		}
 		if _, ok := Status(r.Code); !ok {

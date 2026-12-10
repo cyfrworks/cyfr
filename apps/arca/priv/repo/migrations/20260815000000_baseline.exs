@@ -2861,6 +2861,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :bytes, :bigint, null: false
       add :mib_ms, :bigint, null: false
       add :measured_ms, :bigint, null: false
+      add :cpu_ms, :bigint, null: false
       add :peak_bytes, :bigint, null: false
       add :cap, :bigint, null: false
       add :machine, :bigint, null: false

@@ -264,7 +264,7 @@ defmodule Opus.StartRefusalTest do
     {result, row, id} = run(ctx)
 
     sentence =
-      "This CYFR has not enough memory free. Work under way uses 2.0 GB. Wait, or try again later."
+      "Not enough memory is free for it. Work under way uses 2.0 GB. Wait, or try again later."
 
     assert result == {:error, sentence}
     assert row.status == "failed"

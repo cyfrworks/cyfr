@@ -244,7 +244,7 @@ def keeper(sock, requests, marks):
                 send({"v": V, "type": "error", "id": request["id"], "code": "unmeasured"})
             else:
                 send({"v": V, "type": "measured", "id": request["id"], **owner, "bytes": (180 << 20) + (64 << 20) * holding(),
-                      "lesser": False, "age_ms": 412})
+                      "lesser": False, "cpu_us": 41_250, "age_ms": 412})
             if releasing:
                 send({"v": V, "type": "exited", "spawn_id": SPAWN_ID, "code": None, "signal": "SIGTERM", "memory": None})
                 send({"v": V, "type": "released", "spawn_id": SPAWN_ID})
@@ -355,6 +355,11 @@ class PlacesClient(unittest.TestCase):
         self.fails(self.edited("assigned", lambda got: [{**reply, "athanor": "ath_other"} for reply in got]),
                    f"assigned a run of {namespace.ATHANOR}")
 
+    def test_a_reading_without_its_processor_time_or_below_zero_fails(self):
+        without = lambda got: [{key: value for key, value in reply.items() if key != "cpu_us"} for reply in got]
+        for edit in (without, lambda got: [{**reply, "cpu_us": -1} for reply in got]):
+            self.fails(self.edited("assigned", edit), f"assigned a run of {namespace.ATHANOR}")
+
     def test_a_reading_of_zero_fails(self):
         self.fails(self.edited("reused", lambda got: [{**reply, "bytes": 0} for reply in got]), "reused for another run")
 
@@ -370,7 +375,7 @@ class PlacesClient(unittest.TestCase):
     def test_a_place_read_after_released_fails(self):
         self.fails(self.edited("after", lambda got: [{"v": V, "type": "measured", "id": got[0]["id"], "kind": "run",
                                                       "athanor": namespace.ATHANOR, "bytes": 1 << 20, "lesser": False,
-                                                      "age_ms": 9}]),
+                                                      "cpu_us": 0, "age_ms": 9}]),
                    "the runner's place is free")
 
 

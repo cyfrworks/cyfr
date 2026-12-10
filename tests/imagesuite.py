@@ -90,6 +90,12 @@ ROLE_KINDS = {"runtime": {"warm", "run"}, "builds": {"build"}, "backends": {"pro
 POOL_WALLS = ("given", "no_room", "lacking")
 
 
+def guest_bytes(rest):
+    """A person's VM's guest memory on a pool whose rest is `rest` bytes, as Prima.LocusPool.guest_bytes/1 makes it:
+    all of it, at most the vector's guest_ceiling."""
+    return min(rest, _MACHINE["guest_ceiling"])
+
+
 def machine_bytes(guest):
     """A person's VM's own allowance for a guest of `guest` bytes, as Prima.LocusPool.machine_bytes/1 makes it: its
     base, and its share a GiB of the guest by the guest's whole MiB."""

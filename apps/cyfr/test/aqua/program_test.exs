@@ -5020,7 +5020,7 @@ defmodule Aqua.ProgramTest do
              "once. Stop one on the Programs page, or wait."},
           {{"capacity", %{need: 402_653_184, free: 0, mine: [], others_bytes: 1_073_741_824}},
            "the pool's memory, carrying what holds it",
-           "this CYFR has not enough memory free. Work under way uses 1.0 GB. Wait, or try " <>
+           "not enough memory is free for it. Work under way uses 1.0 GB. Wait, or try " <>
              "again later."}
         ] do
       @refusal refusal
@@ -5057,7 +5057,7 @@ defmodule Aqua.ProgramTest do
       turn = accept!(ctx, thread, row, "hello")
 
       line =
-        "#{@title} could not start: this CYFR has not enough memory free. Of yours, #{row.name} " <>
+        "#{@title} could not start: not enough memory is free for it. Of yours, #{row.name} " <>
           "uses 700.0 MB and a program uses 100.0 MB. Others use 1.0 GB. Stop one on the " <>
           "Programs page, or wait."
 
@@ -5067,7 +5067,7 @@ defmodule Aqua.ProgramTest do
 
     for {cause, words} <- [
           cap: "it needed more memory than one piece of work may use on this machine.",
-          machine: "CYFR ran out of memory for what it runs.",
+          machine: "the memory it shares with other work ran out.",
           either:
             "it ran out of memory, and CYFR could not tell whether its own cap or a limit " <>
               "above it did it."
@@ -5104,7 +5104,7 @@ defmodule Aqua.ProgramTest do
 
       # The start is written and not yet answered when memory ends it.
       Scripted.end_sessions_for_memory(fake, row.id, :machine)
-      line = "#{@title} stopped: CYFR ran out of memory for what it runs."
+      line = "#{@title} stopped: the memory it shares with other work ran out."
 
       assert {:failed, ^line} = Task.await(loop, 30_000)
       assert system_lines(ctx, thread, turn) == [line]

@@ -121,12 +121,6 @@ func Main(args []string) int {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
 	}
-	// From here the floor's role's pool is its runners' uids alone:
-	// accounts, residue, spaces and the pool's answer never see the rest.
-	if cfg, err = cfg.Runners(environ); err != nil {
-		log.Error("refusing to start: %v", err)
-		return ExitConfig
-	}
 	runner := admission.Processors[admission.Runner]
 	for i, r := range cfg.Roles {
 		if cpus[i], err = RoleCPU(environ, r); err != nil {
@@ -767,6 +761,10 @@ type spawn struct {
 	guest      string
 	guestPlace string
 	guestPID   int
+	// roomHeld is what holds the VM where its guest refused its place for
+	// room (guestRoom), sent with its refusal; its start alone, on one
+	// goroutine, writes and reads it.
+	roomHeld *protocol.Held
 	// announced closes once its start has settled, its `spawned` sent or
 	// its refusal's exit settled as none; guestEvents carries its guest's
 	// exit and release to its follower (followGuest); guestEnded closes
@@ -1578,7 +1576,12 @@ func (s *server) handleSpawn(c *client, req *protocol.Request) {
 	default:
 		// A start refused once made is retired before it counts as done
 		// (c.starts): a role's end waiting for it then finds nothing of it.
-		s.send(c, protocol.NewError(req.ID, made.id, code))
+		refusal := protocol.NewError(req.ID, made.id, code)
+		if code == protocol.CodeNoMemory {
+			refusal = protocol.NewNoMemory(req.ID, *made.roomHeld)
+			refusal.SpawnID = made.id
+		}
+		s.send(c, refusal)
 		made.exitOnce.Do(func() {})
 		s.retire(made, 0, true)
 		<-made.retired

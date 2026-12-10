@@ -25,6 +25,15 @@ defmodule Prima.LocusPoolTest do
                |> Enum.filter(&(&1["code"] == "no_memory"))
                |> Enum.map(& &1["held"])
 
+  # The keeper's refusal of a start its person's VM had no room for: the
+  # one refusal for room made once spawned, so naming a spawn id.
+  @keeper_vm_held Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+                  |> File.read!()
+                  |> Jason.decode!()
+                  |> Map.fetch!("replies")
+                  |> Enum.filter(&(&1["code"] == "no_memory" and is_map_key(&1, "spawn_id")))
+                  |> Enum.map(& &1["held"])
+
   # The lines every reader of the keeper's replies refuses (the vector's
   # invalid_replies): each refusal for room among them carries a held that
   # read_held refuses as well.
@@ -51,6 +60,8 @@ defmodule Prima.LocusPoolTest do
 
     assert machine["per_gib"] ==
              LocusPool.machine_bytes(1024 * 1024 * 1024) - LocusPool.machine_bytes(0)
+
+    assert machine["guest_ceiling"] == LocusPool.guest_bytes(machine["guest_ceiling"] + 1)
 
     for [guest, bytes] <- machine["cases"],
         do: assert(LocusPool.machine_bytes(guest) == bytes, "a guest of #{guest} bytes")
@@ -87,6 +98,9 @@ defmodule Prima.LocusPoolTest do
     assert LocusPool.floor_bytes() == 40 * mib
     assert LocusPool.floor_bytes() == 41_943_040
     assert LocusPool.machine_bytes(8 * 1024 * mib) == 500 * mib
+    # A person's VM's guest is the pool's rest, at most 8 GiB.
+    assert LocusPool.guest_bytes(4792 * mib) == 4792 * mib
+    assert LocusPool.guest_bytes(59_322 * mib) == 8 * 1024 * mib
     assert LocusPool.allowance_bytes(:runner) == LocusPool.floor_bytes()
 
     assert {LocusPool.allowance_bytes(:build), LocusPool.allowance_bytes(:session)} ==
@@ -315,6 +329,7 @@ defmodule Prima.LocusPoolTest do
       "bytes" => 0,
       "mib_ms" => 0,
       "measured_ms" => 0,
+      "cpu_ms" => 0,
       "peak_bytes" => 0,
       "cap" => 0,
       "machine" => 0,
@@ -390,7 +405,7 @@ defmodule Prima.LocusPoolTest do
 
   describe "what holds the pool" do
     test "the keeper's refusals for room read and write back to the same members" do
-      assert length(@keeper_held) == 2
+      assert length(@keeper_held) == 3
 
       for wire <- @keeper_held do
         assert {:ok, held} = LocusPool.read_held(wire)
@@ -405,6 +420,26 @@ defmodule Prima.LocusPoolTest do
                   %{kind: "run", subject: nil}
                 ]
               }} = LocusPool.read_held(hd(@keeper_held))
+    end
+
+    test "a start its person's VM had no room for reads the room sentence of the person's own work" do
+      assert [wire] = @keeper_vm_held
+      assert {:ok, held} = LocusPool.read_held(wire)
+      names = %{"mcp_one" => "fetch", "mcp_two" => "shell"}
+
+      sentence =
+        "Not enough memory is free for it. Of yours, fetch uses 4.5 GB and " <>
+          "shell uses 3.0 GB. Stop one on the Programs page, or wait."
+
+      assert LocusPool.refusal_sentence(held, names) == sentence
+
+      # The Programs page names the program's row; Aqua's crew names the
+      # member: each reads the same room sentence (Prima.Refusal).
+      for member <- ["fetch", "Scout"] do
+        assert Prima.Refusal.message({:program_full, member, held, names}) ==
+                 "#{member} could not start: not enough memory is free for it. Of yours, " <>
+                   "fetch uses 4.5 GB and shell uses 3.0 GB. Stop one on the Programs page, or wait."
+      end
     end
 
     test "every held the keeper's invalid refusals for room carry is refused, a computer's with a subject among them" do
@@ -501,7 +536,7 @@ defmodule Prima.LocusPoolTest do
       sentence = plain!(LocusPool.refusal_sentence(held))
 
       assert sentence ==
-               "This CYFR has not enough memory free. Of yours, 2 programs use 768.0 MB, " <>
+               "Not enough memory is free for it. Of yours, 2 programs use 768.0 MB, " <>
                  "a build uses 900.0 MB and 2 runs use 144.0 MB. Others use 1.5 GB. " <>
                  "Stop one on the Programs page, or wait."
 
@@ -527,7 +562,7 @@ defmodule Prima.LocusPoolTest do
       sentence = plain!(LocusPool.refusal_sentence(held, names))
 
       assert sentence ==
-               "This CYFR has not enough memory free. Of yours, claude-code uses 700.0 MB, " <>
+               "Not enough memory is free for it. Of yours, claude-code uses 700.0 MB, " <>
                  "codex uses 300.0 MB, a program uses 200.0 MB and a build uses 900.0 MB. " <>
                  "Others use 1.0 GB. Stop one on the Programs page, or wait."
 
@@ -553,7 +588,7 @@ defmodule Prima.LocusPoolTest do
         [own] = held.mine
 
         assert plain!(LocusPool.refusal_sentence(held)) ==
-                 "This CYFR has not enough memory free. Of yours, a program uses " <>
+                 "Not enough memory is free for it. Of yours, a program uses " <>
                    "#{Prima.Bytes.format(own.bytes)}. Others use " <>
                    "#{Prima.Bytes.format(held.others_bytes)}. Stop one on the Programs page, or wait."
       end
@@ -571,14 +606,14 @@ defmodule Prima.LocusPoolTest do
       }
 
       assert plain!(LocusPool.refusal_sentence(held, %{"mcp_codex" => "openai-codex"})) ==
-               "This CYFR has not enough memory free. Of yours, openai-codex uses 239.0 MB " <>
+               "Not enough memory is free for it. Of yours, openai-codex uses 239.0 MB " <>
                  "and your computer uses 368.0 MB. Others use 3.0 GB. " <>
                  "Stop one on the Programs page, or wait."
 
       idle = %{held | mine: [%{kind: "computer", subject: nil, bytes: 370 * @mib}]}
 
       assert plain!(LocusPool.refusal_sentence(idle)) ==
-               "This CYFR has not enough memory free. Of yours, your computer uses 370.0 MB. " <>
+               "Not enough memory is free for it. Of yours, your computer uses 370.0 MB. " <>
                  "Others use 3.0 GB. Wait, or try again later."
     end
 
@@ -588,7 +623,7 @@ defmodule Prima.LocusPoolTest do
       sentence = plain!(LocusPool.refusal_sentence(held))
 
       assert sentence ==
-               "This CYFR has not enough memory free. Work under way uses 2.0 GB. " <>
+               "Not enough memory is free for it. Work under way uses 2.0 GB. " <>
                  "Wait, or try again later."
 
       refute sentence =~ ~r/others|yours/i
@@ -603,7 +638,7 @@ defmodule Prima.LocusPoolTest do
       }
 
       assert plain!(LocusPool.refusal_sentence(held)) ==
-               "This CYFR has not enough memory free. Of yours, a build uses 1.0 GB. " <>
+               "Not enough memory is free for it. Of yours, a build uses 1.0 GB. " <>
                  "Wait, or try again later."
     end
 
@@ -649,13 +684,13 @@ defmodule Prima.LocusPoolTest do
       }
 
       assert plain!(LocusPool.refusal_sentence(held)) ==
-               "This CYFR has not enough memory free. Of yours, a program uses 600.0 MB. " <>
+               "Not enough memory is free for it. Of yours, a program uses 600.0 MB. " <>
                  "Stop one on the Programs page, or wait."
     end
   end
 
-  test "a withheld refusal says only that there is not enough memory free" do
+  test "a withheld refusal says only that not enough memory is free for it" do
     assert LocusPool.refusal_sentence(:withheld) ==
-             "This CYFR has not enough memory free. Stop one on the Programs page, or wait."
+             "Not enough memory is free for it. Stop one on the Programs page, or wait."
   end
 end

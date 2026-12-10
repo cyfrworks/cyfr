@@ -662,11 +662,14 @@ defmodule Cyfr.RuntimeConfig do
   end
 
   @doc """
-  Resolve `CYFR_DB_POOL_SIZE` (default 20, must be a positive integer).
+  Resolve `CYFR_DB_POOL_SIZE`: a positive integer, or `default` where it is
+  unset (20, the ordinary release's; the hosting release passes its own,
+  `Enterprise.Hosting.ConfigProvider`).
   """
-  @spec resolve_pool_size(getenv) :: {:ok, pos_integer()} | {:error, String.t()}
-  def resolve_pool_size(getenv) when is_function(getenv, 1),
-    do: parse_pool_size(getenv.("CYFR_DB_POOL_SIZE"))
+  @spec resolve_pool_size(getenv, pos_integer()) :: {:ok, pos_integer()} | {:error, String.t()}
+  def resolve_pool_size(getenv, default \\ 20)
+      when is_function(getenv, 1) and is_integer(default) and default > 0,
+      do: parse_pool_size(getenv.("CYFR_DB_POOL_SIZE"), default)
 
   @doc """
   Resolve the storage backend from `CYFR_STORAGE` (`local` default | `s3`).
@@ -1615,11 +1618,11 @@ defmodule Cyfr.RuntimeConfig do
 
   # Set-or-default, never silent fallback: an unset variable takes the
   # default, but a variable the operator set and got wrong fails the boot.
-  # Quietly serving 20 connections to someone who asked for 200 is a
+  # Quietly serving the default to someone who asked for 200 is a
   # capacity incident discovered under load.
-  defp parse_pool_size(nil), do: {:ok, 20}
+  defp parse_pool_size(nil, default), do: {:ok, default}
 
-  defp parse_pool_size(raw) do
+  defp parse_pool_size(raw, _default) do
     case Integer.parse(String.trim(raw)) do
       {n, ""} when n > 0 ->
         {:ok, n}

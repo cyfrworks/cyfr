@@ -73,7 +73,7 @@ defmodule Opus.Programs.RoomRefusalTest do
       said = sentence(person, "Aqua", held([program(own.id, mine_mib)], others_mib * @mib))
 
       assert said ==
-               "Aqua could not start: this CYFR has not enough memory free. Of yours, #{name} " <>
+               "Aqua could not start: not enough memory is free for it. Of yours, #{name} " <>
                  "uses #{Prima.Bytes.format(mine_mib * @mib)}. Others use " <>
                  "#{Prima.Bytes.format(others_mib * @mib)}. Stop one on the Programs page, or wait."
 
@@ -97,7 +97,7 @@ defmodule Opus.Programs.RoomRefusalTest do
       )
 
     assert said ==
-             "Aqua could not start: this CYFR has not enough memory free. Of yours, claude-code " <>
+             "Aqua could not start: not enough memory is free for it. Of yours, claude-code " <>
                "uses 500.0 MB and 2 programs use 300.0 MB. Stop one on the Programs page, or wait."
 
     refute said =~ "codex"

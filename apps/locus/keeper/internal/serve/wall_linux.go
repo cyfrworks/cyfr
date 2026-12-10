@@ -24,11 +24,11 @@ import (
 // (vm.Firecracker, vm.Kernel), its guard routes a person's VM (the hello's
 // machines member, guard.Client.Machines), and a first session in a VM
 // fits rest beside the floor: a session's allowance and the VM's own,
-// which follows the guest's size, rest (machineGuest). Each device is read
-// by its numbers, as docker-compose.yml gives /dev/null at a path whose
-// device the machine lacks, by the bits a VMM's own open needs, and opened:
-// a VMM opens KVM through its group, which is never root's, and tun as
-// anyone. It decides once, at its start, from its own W and F, and the
+// which follows the guest's size, rest at most 8 GiB (machineGuest). Each
+// device is read by its numbers, as docker-compose.yml gives /dev/null at
+// a path whose device the machine lacks, by the bits a VMM's own open
+// needs, and opened: a VMM opens KVM through its group, which is never
+// root's, and tun as anyone. It decides once, at its start, from its own W and F, and the
 // decision is whole before any disk is touched (giveWall); elsewhere the
 // same spaces run on the shared kernel, as they do without KVM.
 
