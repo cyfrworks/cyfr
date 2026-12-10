@@ -218,10 +218,18 @@ defmodule Opus.Host.Question do
                step(caller, "wait"),
                {:question, nil}
              ) do
-        {:ok, waited}
+        {:ok, waited(waited)}
       end
     end
   end
+
+  # What a wait tells the runner. The entry a credential answer chose is
+  # the attempt's to read when the call repeats, never the guest's; a
+  # question left by its run's deadline still waits for its person, and
+  # the attempt's own check ends the run.
+  defp waited({:answer, {:allowed, _entry}}), do: {:answer, :allowed}
+  defp waited({:answer, :asked}), do: :pending
+  defp waited(waited), do: waited
 
   @doc """
   Decide `request`'s line for the run `question` (`t:Opus.Attempt.question/0`)

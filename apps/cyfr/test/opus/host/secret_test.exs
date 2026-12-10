@@ -1,0 +1,281 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Opus.Host.SecretTest do
+  @moduledoc """
+  A guest holds a credential's field only through `secret_get`
+  (`Opus.Host`), each get its own guarded call: the field of a need its
+  manifest declares to disclose, after the line `secret <need>`, read
+  from the entry the answer chose, added to the attempt's masking set and
+  the run marked as holding a credential before the reply. A field no
+  declared need holds, and a field of a need CYFR attaches, are refused
+  before any card. A run that holds a credential calls no reagent and no
+  tool, and what it emits is masked. An OAuth token is dispensed so too,
+  after the line `credential <need> <provider>` of the need declared for
+  its provider.
+  """
+
+  use ExUnit.Case, async: false
+
+  alias Cyfr.Test.AttemptFixtures
+
+  @secret "sk-secret-canary-0123456789"
+
+  @needs %{
+    "api" => %{
+      "type" => "api_key:upstream.test",
+      "reason" => "to sign the upstream's requests",
+      "fields" => ["KEY"],
+      "hosts" => ["upstream.test"],
+      "disclose" => true
+    },
+    "hooked" => %{
+      "type" => "api_key:upstream.test",
+      "reason" => "to call the upstream with your key",
+      "fields" => ["HOOK"],
+      "hosts" => ["upstream.test"],
+      "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+    },
+    "gh" => %{
+      "type" => "oauth:google",
+      "reason" => "to read your calendar",
+      "scopes" => ["fixture.scope"],
+      "hosts" => ["www.googleapis.com"],
+      "disclose" => true
+    }
+  }
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    Cyfr.Test.QuestionFixtures.isolate!()
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    {:ok, ctx: ctx}
+  end
+
+  # A reagent declaring `@needs`, shipped into the person's athanor, and a
+  # watched run of it under the authority its manifest grants: each need
+  # unbound, with its provider, fields and attach rule.
+  defp run!(ctx) do
+    name = "secret-#{System.unique_integer([:positive])}"
+
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "needs" => @needs
+    }
+
+    {:ok, reagent} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
+        manifest: manifest
+      )
+
+    needs =
+      for need <- Prima.Manifest.Needs.from_manifest(manifest), into: %{} do
+        {need.name,
+         %{
+           provider: need.qualifier,
+           fields: need.fields,
+           scopes: need.scopes,
+           attach: need.attach
+         }}
+      end
+
+    ctx
+    |> then(
+      &AttemptFixtures.attached!(
+        ctx: &1,
+        authority: %{
+          Prima.Authority.zero()
+          | resources: %Prima.Authority.Blob.Edge{needs: needs}
+        },
+        entry_ref: Prima.EntryRef.build("r", "local", name, "1.0.0"),
+        release_digest: reagent.release_digest
+      )
+    )
+    |> Map.put(:reagent, reagent)
+  end
+
+  # The person's own disclosed entry fitting the need `api`.
+  defp entry!(ctx) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "upstream key #{System.unique_integer([:positive])}",
+        kind: "api_key",
+        provider_hint: "upstream.test",
+        fields: %{"KEY" => @secret},
+        disclose: true,
+        destination: %{"hosts" => ["upstream.test"], "scheme" => "https"}
+      })
+
+    entry
+  end
+
+  # The person's own disclosed OAuth entry fitting the need `gh`.
+  defp oauth_entry!(ctx) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "calendar #{System.unique_integer([:positive])}",
+        kind: "oauth",
+        provider_hint: "google",
+        oauth: %{"access_token" => "ya29.tok"},
+        oauth_scopes: ["fixture.scope"],
+        disclose: true,
+        destination: %{"hosts" => ["www.googleapis.com"], "scheme" => "https"}
+      })
+
+    entry
+  end
+
+  # The person's standing always for `line` (`secret api` unless named)
+  # and the run's caller, naming `entry`.
+  defp always!(fixture, line \\ "secret api", entry) do
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               fixture.ctx,
+               "local",
+               fixture.reagent.name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: caller},
+               %{vault_entry_id: entry.id}
+             )
+  end
+
+  defp get(fixture, ask_no, field),
+    do: AttemptFixtures.call(fixture, "secret_get", %{"ask_no" => ask_no, "field" => field})
+
+  defp waiting(ctx) do
+    {:ok, waiting} = Sanctum.Questions.pending(ctx)
+    waiting
+  end
+
+  # Each `[:cyfr, :opus, :secret, stage]` the attempt emits, sent here.
+  defp audits! do
+    test = self()
+    handler = "secret-test-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach_many(
+      handler,
+      [[:cyfr, :opus, :secret, :dispensed], [:cyfr, :opus, :secret, :denied]],
+      fn [_, _, _, stage], _measurements, metadata, _config ->
+        send(test, {:secret, stage, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  test "each get asks, and the answer covers its number until the get spends it", %{ctx: ctx} do
+    fixture = run!(ctx)
+    entry = entry!(ctx)
+
+    assert get(fixture, 1, "KEY") == %{"v" => 4, "error" => "asked", "ask_no" => 1}
+    assert [%{ref: ref, preview: %{line: "secret api"}}] = waiting(ctx)
+
+    {:ok, once} = Prima.Question.Answer.decode(%{"effect" => "allow", "lasts" => "once"})
+
+    assert {:ok, _answered} =
+             Sanctum.Questions.answer(ctx, ref, once, %{vault_entry_id: entry.id})
+
+    assert get(fixture, 1, "KEY") == %{"v" => 4, "ok" => @secret}
+    assert get(fixture, 1, "KEY") == %{"v" => 4, "error" => "spent", "ask_no" => 1}
+    assert get(fixture, 2, "KEY") == %{"v" => 4, "error" => "asked", "ask_no" => 2}
+  end
+
+  test "with always naming the entry, each get passes unasked under a number of its own", %{
+    ctx: ctx
+  } do
+    fixture = run!(ctx)
+    always!(fixture, entry!(ctx))
+    audits!()
+
+    for ask_no <- [1, 2], do: assert(get(fixture, ask_no, "KEY") == %{"v" => 4, "ok" => @secret})
+
+    assert get(fixture, 1, "KEY") == %{"v" => 4, "error" => "spent", "ask_no" => 1}
+    assert waiting(ctx) == []
+    assert_received {:secret, :dispensed, %{field: "KEY"} = audit}
+    refute inspect(audit) =~ @secret
+  end
+
+  test "a field no declared need holds and a field of an attached need are refused before any card",
+       %{ctx: ctx} do
+    fixture = run!(ctx)
+    always!(fixture, entry!(ctx))
+    audits!()
+
+    assert %{"error" => "guest_error", "type" => "secret_denied", "message" => "NOPE"} =
+             get(fixture, 1, "NOPE")
+
+    assert %{"error" => "guest_error", "type" => "disclosure_refused", "message" => "HOOK"} =
+             get(fixture, 2, "HOOK")
+
+    assert waiting(ctx) == []
+    assert_received {:secret, :denied, %{field: "NOPE", reason: "secret_denied"}}
+    assert_received {:secret, :denied, %{field: "HOOK", reason: "disclosure_refused"}}
+    refute_received {:secret, :dispensed, _}
+
+    # Neither refusal bound its number: the get the line covers passes.
+    assert get(fixture, 1, "KEY") == %{"v" => 4, "ok" => @secret}
+  end
+
+  test "a run that got a secret calls no reagent and no tool, and its output is masked", %{
+    ctx: ctx
+  } do
+    fixture = run!(ctx)
+    always!(fixture, entry!(ctx))
+
+    assert %{"v" => 4, "ok" => @secret} = get(fixture, 1, "KEY")
+
+    assert %{"error" => "guest_error", "type" => "credential_holder"} =
+             AttemptFixtures.call(fixture, "admit_child", %{
+               "reference" => fixture.entry_ref,
+               "function" => "api#run",
+               "args" => %{},
+               "child_key" => "ck_#{System.unique_integer([:positive])}"
+             })
+
+    assert %{"error" => "guest_error", "type" => "credential_holder"} =
+             AttemptFixtures.call(fixture, "tool_call", %{
+               "name" => "system.status",
+               "args" => %{}
+             })
+
+    assert %{"ok" => %{"said" => "[REDACTED]"}} =
+             AttemptFixtures.call(fixture, "complete", %{
+               "outcome" =>
+                 AttemptFixtures.outcome(fixture, "completed", %{"output" => %{"said" => @secret}})
+             })
+  end
+
+  test "a token's line names its provider's need, and the token is masked before it is answered",
+       %{ctx: ctx} do
+    fixture = run!(ctx)
+
+    assert AttemptFixtures.call(fixture, "oauth_token", %{"ask_no" => 1, "provider" => "google"}) ==
+             %{"v" => 4, "error" => "asked", "ask_no" => 1}
+
+    assert [%{preview: %{line: "credential gh google"}}] = waiting(ctx)
+
+    fresh = run!(ctx)
+    always!(fresh, "credential gh google", oauth_entry!(ctx))
+
+    assert %{"v" => 4, "ok" => "ya29.tok"} =
+             AttemptFixtures.call(fresh, "oauth_token", %{"ask_no" => 1, "provider" => "google"})
+
+    # A provider no declared need names asks nobody.
+    assert %{"error" => "guest_error", "type" => "oauth_error"} =
+             AttemptFixtures.call(fresh, "oauth_token", %{"ask_no" => 2, "provider" => "github"})
+
+    assert %{"ok" => %{"said" => "[REDACTED]"}} =
+             AttemptFixtures.call(fresh, "complete", %{
+               "outcome" =>
+                 AttemptFixtures.outcome(fresh, "completed", %{
+                   "output" => %{"said" => "ya29.tok"}
+                 })
+             })
+  end
+end

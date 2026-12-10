@@ -59,10 +59,15 @@ defmodule Opus.Host.StorageTest do
   @moduledoc """
   A runner's `storage`, `fetch_artifact` and `record_denial` host calls act
   for its attempt, never for what the call names: a validly signed storage
-  write outside the attempt's consented scope is refused on CYFR and writes
-  nothing, an artifact is answered only by the attempt's own digest, and a
-  denial is recorded for the attempt's reagent, by its reference, in its
-  athanor, and a field denial is audited under it.
+  write outside the attempt's declared scope is refused on CYFR, asks
+  nobody and writes nothing, an artifact is answered only by the attempt's
+  own digest, and a denial is recorded for the attempt's reagent, by its
+  reference, in its athanor; a field a runner reports refused is not the
+  runner's to audit.
+
+  A declared storage act raises the line `storage <act> <declared path>`,
+  the declared entry its path falls under, and its card shows the actual
+  path: an answer "always" covers that entry for that act alone.
 
   A storage write is accepted only while the attempt holds its row, decided
   with the record of its intent: a cancel that commits first
@@ -109,19 +114,73 @@ defmodule Opus.Host.StorageTest do
     :ok
   end
 
+  # An unwatched run whose edge declares `actions` on `paths`, each act on
+  # each declared path standing answered always for its caller, so the
+  # declared calls these cases make run unasked.
   defp attached(paths, actions \\ ["read", "write", "append", "list", "delete", "exists"]) do
-    edge = %Edge{storage: %{paths: paths, actions: actions}}
+    fixture = run!(person(:api), paths, actions)
 
-    AttemptFixtures.attached!(
-      ctx: Sanctum.TestContext.local(:api),
-      authority: %{Authority.zero() | resources: edge}
+    for path <- paths, action <- actions, do: always!(fixture, "storage #{action} #{path}")
+
+    fixture
+  end
+
+  # A run of a reagent of its own, shipped into the context's athanor,
+  # whose edge declares `actions` on `paths`.
+  defp run!(ctx, paths, actions) do
+    reagent =
+      Cyfr.Test.QuestionFixtures.reagent!(ctx, "storage-#{System.unique_integer([:positive])}")
+
+    ctx
+    |> then(
+      &AttemptFixtures.attached!(
+        ctx: &1,
+        authority: %{
+          Authority.zero()
+          | resources: %Edge{storage: %{paths: paths, actions: actions}}
+        },
+        entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
+        release_digest: reagent.release_digest
+      )
     )
+    |> Map.put(:reagent, reagent)
+  end
+
+  # A signed-in person's context, admitted through `path`.
+  defp person(path),
+    do: path |> Sanctum.TestContext.local() |> Sanctum.TestContext.person!() |> elem(0)
+
+  # The person's standing always for the run's reagent, `line` and caller.
+  defp always!(fixture, line) do
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               fixture.ctx,
+               "local",
+               fixture.reagent.name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: caller}
+             )
+  end
+
+  defp waiting(ctx) do
+    {:ok, waiting} = Sanctum.Questions.pending(ctx)
+    waiting
   end
 
   defp write(path, text),
     do: %{"action" => "write", "path" => path, "content" => Base.encode64(text)}
 
-  defp storage(fixture, args), do: AttemptFixtures.call(fixture, "storage", args)
+  # Each storage call is its own guarded call, with a number of its own.
+  defp storage(fixture, args),
+    do:
+      AttemptFixtures.call(
+        fixture,
+        "storage",
+        Map.put_new_lazy(args, "ask_no", fn -> System.unique_integer([:positive]) end)
+      )
 
   defp gated_adapter, do: Application.put_env(:arca, :test_storage_adapter, GatedAdapter)
 
@@ -137,7 +196,7 @@ defmodule Opus.Host.StorageTest do
       )
 
   describe "storage" do
-    test "a validly signed operation outside the consented scope is refused on CYFR and writes nothing" do
+    test "a validly signed operation outside the declared scope is refused on CYFR and writes nothing" do
       fixture = attached(["data/reports/"], ["read", "write"])
 
       for {path, type} <- [
@@ -412,7 +471,7 @@ defmodule Opus.Host.StorageTest do
                AttemptFixtures.call(fixture, "record_denial", %{"type" => "domain_blocked"})
     end
 
-    test "a disclosure refusal is audited by field and reason, apart from a secret denial" do
+    test "a field a runner reports refused is not its to audit: it is ignored" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       test = self()
       handler = "storage-denied-#{System.unique_integer([:positive])}"
@@ -434,34 +493,66 @@ defmodule Opus.Host.StorageTest do
                  })
       end
 
-      assert_received {:denied, %{field: "API_KEY", reason: "disclosure_refused"} = refused}
-      assert refused.execution_id == fixture.execution_id
-      assert refused.entry_ref == fixture.entry_ref
-      assert_received {:denied, secret}
-      assert secret.field == "API_KEY" and not Map.has_key?(secret, :reason)
-      assert secret.entry_ref == fixture.entry_ref
-
-      # Each audit carries these members exactly; only a disclosure
-      # refusal adds its reason.
-      audit_keys =
-        ~w(athanor_id attempt consent_id entry_ref execution_id fence field runner service
-           user_id)a
-
-      assert Enum.sort(Map.keys(refused)) == Enum.sort([:reason | audit_keys])
-      assert Enum.sort(Map.keys(secret)) == audit_keys
-
-      # The same field-name bound as a secret denial: a name that is no
-      # field name is lost and audits nothing.
-      for name <- ["", String.duplicate("f", 257), "bad\nname"] do
-        assert %{"error" => "lost"} =
-                 AttemptFixtures.call(fixture, "record_denial", %{
-                   "type" => "disclosure_refused",
-                   "message" => name
-                 })
-      end
-
       refute_received {:denied, _}
       assert rows(fixture) == []
+    end
+  end
+
+  describe "the storage line" do
+    test "an undeclared act is refused with no question" do
+      ctx = person(:prism)
+      fixture = run!(ctx, ["data/"], ["read", "write"])
+
+      assert %{"error" => "guest_error", "type" => "action_denied"} =
+               storage(fixture, %{
+                 "action" => "append",
+                 "path" => "data/a.txt",
+                 "content" => Base.encode64("x")
+               })
+
+      assert waiting(ctx) == []
+    end
+
+    test "two declared writes to different files each ask, showing their own path" do
+      ctx = person(:prism)
+      fixture = run!(ctx, ["data/"], ["write"])
+
+      for path <- ["data/a.txt", "data/b.txt"] do
+        assert %{"v" => 4, "error" => "asked", "ask_no" => _n} =
+                 storage(fixture, write(path, "x"))
+      end
+
+      assert ctx |> waiting() |> Enum.map(&{&1.preview.line, &1.preview.operation}) |> Enum.sort() ==
+               [
+                 {"storage write data/", "write data/a.txt"},
+                 {"storage write data/", "write data/b.txt"}
+               ]
+
+      refute Arca.exists?(Sanctum.Context.actor(ctx), ["data", "a.txt"])
+    end
+
+    test "a write under the longest declared folder asks for it, and always covers that folder's write alone" do
+      ctx = person(:prism)
+      fixture = run!(ctx, ["*", "data/notes/"], ["write", "append"])
+
+      assert %{"error" => "asked", "ask_no" => 1} =
+               storage(fixture, Map.put(write("data/notes/a.txt", "x"), "ask_no", 1))
+
+      assert [%{ref: ref, preview: %{line: "storage write data/notes/"}}] = waiting(ctx)
+      {:ok, always} = Prima.Question.Answer.decode(%{"effect" => "allow", "lasts" => "always"})
+      assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, always)
+
+      assert %{"ok" => %{"written" => true}} =
+               storage(fixture, Map.put(write("data/notes/a.txt", "x"), "ask_no", 1))
+
+      assert %{"ok" => %{"written" => true}} = storage(fixture, write("data/notes/b.txt", "y"))
+
+      assert %{"error" => "asked"} =
+               storage(fixture, %{
+                 "action" => "append",
+                 "path" => "data/notes/b.txt",
+                 "content" => Base.encode64("z")
+               })
     end
   end
 end
