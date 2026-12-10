@@ -1641,12 +1641,17 @@ defmodule Cyfr.BoundariesTest do
       assert "apps/cyfr/lib/**/*.ex" in row.from
     end
 
-    test "the console may call the consent entries and nothing of the plane behind them" do
+    test "the console names nothing of consent" do
+      console = "apps/cyfr/lib/prism_web/**/*.ex"
+
+      refute Enum.any?(
+               Boundaries.surfaces(),
+               &(&1.into == "Sanctum.Consent" and console in &1.from)
+             )
+
       row =
-        Enum.find(
-          Boundaries.surfaces(),
-          &(&1.into == "Sanctum.Consent" and "apps/cyfr/lib/prism_web/**/*.ex" in &1.from)
-        ) || flunk("no surface row fences the console out of the consent plane")
+        Enum.find(Boundaries.surfaces(), &(&1.into == "Sanctum" and console in &1.from)) ||
+          flunk("no surface row fences the console into Sanctum")
 
       planted = [
         {"apps/cyfr/lib/prism_web/live/planted_consent_live.ex",
@@ -1658,18 +1663,7 @@ defmodule Cyfr.BoundariesTest do
          ''')}
       ]
 
-      assert Boundaries.surface_violations(row, planted) == ["Sanctum.Consent.Commit"]
-
-      entries_only = [
-        {"apps/cyfr/lib/prism_web/live/planted_consent_live.ex",
-         CodeLines.aliases(~S'''
-         defmodule PrismWeb.PlantedConsentLive do
-           def public?(ctx, ref), do: Sanctum.Consent.profiles(ctx, ref)
-         end
-         ''')}
-      ]
-
-      assert Boundaries.surface_violations(row, entries_only) == []
+      assert Boundaries.surface_violations(row, planted) == ["Sanctum.Consent"]
     end
 
     test "execution naming a Compendium-domain internal is reported" do
