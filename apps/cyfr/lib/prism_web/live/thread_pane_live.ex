@@ -241,9 +241,10 @@ defmodule PrismWeb.ThreadPaneLive do
         _ -> nil
       end
 
-    # The tree reads through the seed overlay from the first moment, so the
-    # roster is real before anything is filled. What is not ready is the
-    # consent a turn pins, which is why sending is held rather than reading.
+    # The roster is what the athanor holds: none until Aqua's seed is made,
+    # which another attempt's claim, the fill's among them, holds back. The
+    # composer stays open while the athanor is prepared, and a send the seed
+    # cannot yet admit is held (`deliver/2`) until the fill completes.
     preparing? = preparing?(athanor)
     roster = if connected?(socket), do: Aqua.roster(ctx), else: []
 
@@ -2513,11 +2514,14 @@ defmodule PrismWeb.ThreadPaneLive do
               composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
             }
             class="min-h-9 max-h-40 flex-1 resize-none overflow-y-auto rounded-[10px] border border-border-default bg-surface-base px-2.5 py-2 text-sm text-text-primary placeholder-text-muted focus:border-border-focus focus:outline-none focus:ring-0"
-            disabled={@roster == []}
+            disabled={@roster == [] and not @preparing?}
           >{@input}</textarea>
           <button
             type="submit"
-            disabled={@roster == [] or (@input == "" and @uploads.attachments.entries == [])}
+            disabled={
+              (@roster == [] and not @preparing?) or
+                (@input == "" and @uploads.attachments.entries == [])
+            }
             class="h-9 self-end rounded-[10px] bg-accent-primary px-3.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             Send
