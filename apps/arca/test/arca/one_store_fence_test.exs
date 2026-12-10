@@ -1080,6 +1080,39 @@ defmodule Arca.OneStoreFenceTest do
                read.(b, busy, [line], [daily])
     end
 
+    # `join_threads/4` keeps the ids it is handed and reads none of them;
+    # the turn's read threads are read back by `join_read/3`, as what a
+    # row carrying the turn's words depends on, and only threads of the
+    # actor's athanor stand there.
+    test "ids join_threads/4 kept of another's thread and a shared thread stand nowhere the " <>
+           "turn's read threads are read, with nothing written",
+         %{a: a, mine: mine} = ctx do
+      foreign = ii_b_threads(ctx)
+      carried = ii_b_turn!(a, mine.daily.id)
+      own = ii_b_turn!(a, mine.daily.id)
+
+      assert :ok = TurnStorage.join_threads(a, carried.id, foreign, %{fence: carried.fence})
+      assert :ok = TurnStorage.join_threads(a, own.id, [mine.workspace.id], %{fence: own.fence})
+
+      assert Threads.threads_of(Arca.Repo.get!(Turn, carried.id).read_threads) ==
+               Enum.sort(foreign)
+
+      # Ann's daily line, read as carrying a turn's words.
+      read = fn from ->
+        TurnStorage.join_read(a, own.id, %{
+          fence: own.fence,
+          also: fn _row -> %{names: [], copies: [], from: [from.id], cites: nil} end,
+          rows: [mine.daily_line.id]
+        })
+      end
+
+      assert {:ok, %{rows: [], read_threads: []}} = unwritten(fn -> read.(carried) end)
+
+      line = mine.daily_line.id
+      assert {:ok, %{rows: [%{id: ^line}], read_threads: joined}} = read.(own)
+      assert joined == Enum.sort([mine.daily.id, mine.workspace.id])
+    end
+
     test "carry/3 delivers no row of another's thread or a shared thread to an own program " <>
            "turn, with nothing written",
          %{a: a, mine: mine} = ctx do
