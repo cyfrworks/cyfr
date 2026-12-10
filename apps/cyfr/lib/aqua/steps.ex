@@ -43,6 +43,7 @@ defmodule Aqua.Steps do
     {"aqua", "skill_file"} => "Wrote a file beside a scroll",
     {"aqua", "skill_get"} => "Read a scroll",
     {"aqua", "skill_list"} => "Looked at the scrolls",
+    {"aqua", "skill_pack"} => "Offered a pack",
     {"aqua", "skill_update"} => "Changed a scroll",
     {"aqua", "wait"} => "Waited",
     {"build", "compile"} => "Built a reagent",

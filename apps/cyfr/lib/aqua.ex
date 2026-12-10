@@ -445,6 +445,15 @@ defmodule Aqua do
   defdelegate pack_sheet(ctx, archive, filename, opts), to: Aqua.Files.Packs, as: :sheet
 
   @doc """
+  The sheet of the pack an Aqua's offer names, by the offer's row, its
+  archive fetched from GitHub (`Aqua.Files.Packs.offered_sheet/3`): the
+  sheet, the archive's bytes and the root Bring in passes with them.
+  """
+  @spec offered_pack_sheet(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  def offered_pack_sheet(ctx, id),
+    do: Aqua.Files.Packs.offered_sheet(ctx, id, &Aqua.Files.Packs.fetch/2)
+
+  @doc """
   One scroll by its full name, `<pack>:<scroll>`, read under the caller's
   actor (`Aqua.Files.Packs.skill/2`): the one read of a scroll by its
   name. A bare name is refused with a sentence naming the full names that
