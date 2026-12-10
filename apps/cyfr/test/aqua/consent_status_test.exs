@@ -80,6 +80,41 @@ defmodule Aqua.ConsentStatusTest do
     assert {:error, :unavailable} = Aqua.stale_consent_refs(ctx)
   end
 
+  # A local reagent whose stored manifest is damaged, beside one whose
+  # consent no longer answers for it: the list fails on the damage alone,
+  # and the row of the source it could read is kept beside the refusal.
+  @tag :capture_log
+  test "a source that cannot be read fails alone: its refusal comes with the rows read",
+       %{ctx: ctx} do
+    for name <- ["status-readable", "status-damaged"] do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest: Jason.encode!(%{"caps" => %{"tools" => ["notes.keep"]}})
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+    end
+
+    readable = "r:local.status-readable"
+    _profile = ConsentFixtures.bindable_profile(ctx, readable)
+    assert {:ok, :stale} = ConsentStatus.state(ctx, readable)
+
+    require Ecto.Query
+
+    {1, _} =
+      Ecto.Query.from(e in Arca.Schemas.Entry,
+        where: e.name == "status-damaged" and e.athanor_id == ^ctx.athanor_id
+      )
+      |> Arca.Repo.update_all(set: [manifest: "{"])
+
+    assert {:error, :corrupt, [%{ref: ^readable, state: :stale}]} = ConsentStatus.stale_refs(ctx)
+  end
+
   # The loader answers a head three ways; a page that read an outage as
   # damage would tell the person their grant is broken while the store is
   # only away.

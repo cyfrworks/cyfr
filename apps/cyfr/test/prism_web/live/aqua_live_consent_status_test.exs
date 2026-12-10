@@ -27,6 +27,19 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
     end
   end
 
+  # One source could not be read while the rest could: the status is
+  # unread as a whole, and the rows read beside the refusal offer nothing
+  # to press.
+  test "a status one source could not be read for is the one line, its rows read beside it unshown" do
+    rows = [row("r:local.keeper", :narrowed, %{actions: ["notes.keep"]})]
+    html = render_component(&AquaLive.consent_status/1, stale_consents: {:error, :corrupt, rows})
+
+    assert html =~ "Consent status unavailable"
+    assert [_one] = Regex.scan(~r/role="status"/, html)
+    refute html =~ "Grant again"
+    refute html =~ "keeper"
+  end
+
   # A row as `Aqua.stale_consent_refs/1` gives it.
   defp row(ref, state, gaps, profile_id \\ "prof-test") do
     %{

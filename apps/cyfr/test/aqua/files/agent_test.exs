@@ -437,3 +437,56 @@ defmodule Aqua.Files.AgentTest do
     end
   end
 end
+
+defmodule Aqua.Files.AgentTest.ListTest do
+  @moduledoc """
+  The roster is the tree's grammar: a Markdown file under the crew folder
+  whose name the path grammar refuses is plain storage, never a crew
+  member offered the soul's tools.
+  """
+
+  use ExUnit.Case, async: false
+
+  alias Aqua.Files.Agent, as: AquaAgent
+  alias Aqua.Files.Path, as: AquaPath
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+
+    test_path = Path.join(System.tmp_dir!(), "aqua_agents_#{System.unique_integer([:positive])}")
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
+    on_exit(fn -> File.rm_rf(test_path) end)
+
+    n = System.unique_integer([:positive])
+    user = "local|idp|aqua-agents-#{n}"
+
+    {:ok, athanor} =
+      Sanctum.Tenancy.Athanors.create_personal(
+        Arca.Test.SuiteBoot.instance(),
+        %{name: "Aqua agents #{n}", owner_user_id: user, created_by: user},
+        ["aqua-agents-#{n}"]
+      )
+
+    {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
+    :ok = Sanctum.TestContext.shipped!(athanor.id)
+    {:ok, ctx: %{Sanctum.TestContext.local() | user_id: user, athanor_id: athanor.id}}
+  end
+
+  test "a crew file whose name the path grammar refuses is plain storage, never crew", %{
+    ctx: ctx
+  } do
+    junk = ["aqua", "crew", "bad name.md"]
+    assert AquaPath.locate(junk) == :above_unit
+
+    :ok =
+      Arca.put(
+        Sanctum.Context.actor(ctx),
+        junk,
+        "---\ntitle: Bad\nbrain_ref: r:local.openai\nmodel: m\n---\n"
+      )
+
+    assert {:ok, agents, []} = AquaAgent.list(ctx)
+    assert "aqua" in Enum.map(agents, & &1.name)
+    refute "bad name" in Enum.map(agents, & &1.name)
+  end
+end
