@@ -6388,7 +6388,8 @@ defmodule PrismWeb.AquaLiveTest do
 
   # What the brain `resolved` declares in its `describe` of each model,
   # by the options of each, as the capabilities it was read for keep it
-  # (`Aqua.Models.capabilities/5`), a whole description, since a turn on
+  # (`Aqua.Models.capabilities/5`), a whole description as the scripted
+  # brain's describe answers it (its window, streaming), since a turn on
   # that model reads the same entry, forgotten when the test ends.
   defp described!(ctx, resolved, options_by_model) do
     on_exit(fn ->
@@ -6399,7 +6400,7 @@ defmodule PrismWeb.AquaLiveTest do
         do:
           Arca.Cache.put(
             {ctx.instance.id, {:model_caps, ctx.athanor_id, resolved, model, nil}},
-            %{Aqua.Models.none() | options: options},
+            %{Aqua.Models.none() | context_window: 200_000, streaming: true, options: options},
             600_000
           )
 
