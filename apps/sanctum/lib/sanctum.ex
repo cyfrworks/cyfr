@@ -519,10 +519,10 @@ defmodule Sanctum do
   def system_context(%Prima.Instance{} = instance), do: Context.internal(instance, [])
 
   @doc """
-  Build the scoped execution context for a tincture invocation: the
-  *invoke* path (the reagent a tincture calls runs with `:execute`). A
-  tincture opens for a person signed in to this CYFR alone, so the caller
-  is an authenticated person.
+  Build the scoped execution context a tincture frame's call runs under
+  (`Opus.Tincture`): the run of the tincture its frame's credential pins,
+  whose caller is that tincture. A tincture opens for a person signed in
+  to this CYFR alone, so the caller is an authenticated person.
 
   Uses `:tincture` authentication through the shared authorization path.
   The invocation acts in the caller's CYFR: its instance is the caller
@@ -530,13 +530,8 @@ defmodule Sanctum do
   (identity-only, possibly nil) and permissions are carried through, no
   stronger and no weaker. The athanor is inherited from the caller and the
   context stays athanor-scoped (NOT platform-scoped), so tenant isolation
-  still applies to the invocation.
-
-  An invocation an API key stands behind (`Sanctum.Context.key_bound?/1`)
-  carries the key's id and binding into the run, so the run is still the
-  key's and works in the athanor the key was minted in alone
-  (`Sanctum.Context.focus/2`) rather than in every athanor the key's
-  creator sits in. Any other caller's binding stays behind: a run is not a
+  still applies to the invocation. No key and no sign-in's binding rides
+  into the run: a frame's credential is neither, and a run is not a
   sign-in and issues nothing on one.
   """
   @spec build_tincture_context(Context.t(), map()) :: Context.t()
@@ -545,11 +540,6 @@ defmodule Sanctum do
         _tincture
       )
       when is_binary(user_id) and user_id != "" do
-    {api_key_id, binding} =
-      if Context.key_bound?(caller_ctx),
-        do: {caller_ctx.api_key_id, caller_ctx.credential_binding},
-        else: {nil, nil}
-
     Context.build(
       instance: caller_ctx.instance,
       user_id: user_id,
@@ -560,8 +550,6 @@ defmodule Sanctum do
       athanor_id: caller_ctx.athanor_id,
       scope: :athanor,
       auth_method: :tincture,
-      api_key_id: api_key_id,
-      credential_binding: binding,
       authenticated: true
     )
   end

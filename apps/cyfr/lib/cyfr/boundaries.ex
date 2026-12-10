@@ -501,8 +501,8 @@ defmodule Cyfr.Boundaries do
           "(`retire_elsewhere/0`). " <>
           "`Sanctum` bare is the domain's own " <>
           "entry point — `system_context/0` mints the context the server's own work " <>
-          "runs under, and `build_tincture_context/2` is a tincture " <>
-          "invocation's. A call on the root is a reach like any other and is rostered " <>
+          "runs under, and `build_tincture_context/2` the one a tincture frame's " <>
+          "call runs under (`Opus.Tincture`). A call on the root is a reach like any other and is rostered " <>
           "like one. `Sanctum.Caller` is " <>
           "here for `drop_memo/1` alone: the identity domain announces that an " <>
           "established-caller memo is no longer good and never broadcasts, so the " <>
@@ -1884,6 +1884,8 @@ defmodule Cyfr.Boundaries do
       # its kind (`PrismWeb.SettingsLive`).
       browser: 1,
       browser_address: 1,
+      # A tincture frame's call runs as its tincture under this context
+      # (`Opus.Tincture`); any other caller's runs on its own.
       build_tincture_context: 2,
       # A CYFR's opening hands Sanctum its description's values and its
       # end takes them back (`Cyfr.Instances.Owner`); a maintenance command
