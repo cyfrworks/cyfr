@@ -1855,6 +1855,21 @@ defmodule Opus.ProviderTest do
       assert Enum.sort(for(%{execution_id: id} <- listed, do: id)) == Enum.sort(mine)
     end
 
+    test "list lists the turn's runs when the athanor's newer runs outnumber its limit",
+         %{ctx: ctx, lineage: lineage, mine: mine} do
+      # Newer than every run of the turn, and as many as the limit takes.
+      for _ <- mine, do: turn_run!(ctx, [])
+
+      assert {:ok, %{executions: listed}} =
+               Provider.handle(
+                 "execution",
+                 ctx,
+                 Map.merge(lineage, %{"action" => "list", "limit" => length(mine)})
+               )
+
+      assert Enum.sort(for(%{execution_id: id} <- listed, do: id)) == Enum.sort(mine)
+    end
+
     test "an in-chain call carrying no lineage is refused, never shown the athanor's runs",
          %{ctx: ctx, mine: mine, others: others} do
       guest = Context.enter_guest(ctx)

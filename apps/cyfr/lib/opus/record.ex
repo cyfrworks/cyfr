@@ -1075,10 +1075,11 @@ defmodule Opus.Record do
   - `:limit` - Maximum number of records (default: 20)
   - `:status` - Filter by status (:running, :completed, :failed, :all)
   - `:chain` - the chain an in-chain caller is scoped to, as `get/3`
-    takes it (nil, the default, scopes nothing): of the rows the limit
-    takes, only those in it, judged on their stored id, root and turn
-    before any row is read, so a row outside the chain, intact or
-    damaged, is never read
+    takes it (nil, the default, scopes nothing): only the rows in it,
+    judged on their stored id, root and turn before any row is read, so a
+    row outside the chain, intact or damaged, is never read. A turn's
+    chain is the query's own filter, so the limit takes the turn's rows
+    alone; a root's is judged on the rows the limit takes
   """
   @spec list(Context.t(), keyword()) :: {:ok, [t()]} | {:error, term()}
   def list(%Context{} = ctx, opts \\ []) do
@@ -1087,6 +1088,12 @@ defmodule Opus.Record do
     chain = Keyword.get(opts, :chain)
 
     opts = [limit: limit]
+
+    opts =
+      case chain do
+        {:turn, turn_id} -> Keyword.put(opts, :turn_id, turn_id)
+        _root_or_none -> opts
+      end
 
     opts =
       if status_filter != :all,

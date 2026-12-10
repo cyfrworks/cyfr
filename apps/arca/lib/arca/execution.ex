@@ -455,6 +455,7 @@ defmodule Arca.Execution do
   - `:user_id` - Filter by user ID
   - `:status` - Filter by status (`Prima.ExecutionState.statuses/0`, or `:all`)
   - `:parent_execution_id` - Filter by parent
+  - `:turn_id` - Filter by the turn the runs name, before the limit
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -578,6 +579,9 @@ defmodule Arca.Execution do
 
     query =
       if parent_id, do: where(query, [e], e.parent_execution_id == ^parent_id), else: query
+
+    turn_id = Keyword.get(opts, :turn_id)
+    query = if turn_id, do: where(query, [e], e.turn_id == ^turn_id), else: query
 
     Arca.Repo.all(query)
   end
