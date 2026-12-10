@@ -2010,44 +2010,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       :ok
     end
 
-    test "a consent that exists but is damaged is said as such, never as no model",
-         %{conn: conn, athanor: athanor, here: here} do
-      :ok =
-        Sanctum.Test.ConsentFixtures.hand_edit_head!(here, "prof_soul_claude", scope: "sideways")
-
-      pane = empty_pane(conn, athanor)
-
-      assert has_element?(
-               pane,
-               ~s([data-test="model-consent"]),
-               "A consent this model runs under is damaged and cannot be used — " <>
-                 "revoke the damaged profile and grant it again."
-             )
-
-      refute render(pane) =~ "has no model yet"
-      refute render(pane) =~ @connect
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    @tag :capture_log
-    test "a consent the store cannot answer is said as such, never as no model",
-         %{conn: conn, athanor: athanor} do
-      Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
-      pane = empty_pane(conn, athanor)
-
-      assert has_element?(
-               pane,
-               ~s([data-test="model-consent"]),
-               "A consent this model runs under cannot be read right now — try again."
-             )
-
-      refute render(pane) =~ "has no model yet"
-      refute render(pane) =~ @connect
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
     # Aqua with no crew member, or one that does not stand, has no model
     # to connect: the pane says why in the sentence Aqua's card says and
     # its turn is refused with (`Prima.Refusal`), with the way to the
@@ -2141,39 +2103,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                @connect
              )
 
-      refute has_element?(pane, ~s([data-test="model-consent"]))
-
       Cyfr.Test.Sandbox.end_views()
     end
-  end
-
-  # On a ready athanor, Aqua on a crew member whose brain is a model reagent
-  # that needs nothing of the person, never granted: the person's grant is
-  # all it waits on, given on the Aqua page, never a model to connect.
-  test "a model that needs only the grant says so, given on the Aqua page",
-       %{conn: conn, athanor: athanor, here: here} do
-    {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
-    :ok = soul_on_claude!(here)
-    brain!(here, %{})
-
-    pane = empty_pane(conn, athanor)
-
-    assert has_element?(
-             pane,
-             ~s([data-test="model-grant"]),
-             "your Aqua's model needs only your grant."
-           )
-
-    assert has_element?(
-             pane,
-             ~s(a[href="#{athanor_path("/aqua#aqua-keys", athanor)}"]),
-             "Grant it on your Aqua page."
-           )
-
-    refute render(pane) =~ "has no model yet"
-    refute render(pane) =~ @connect
-
-    Cyfr.Test.Sandbox.end_views()
   end
 
   describe "the pane's empty state over a model that runs a program" do
@@ -2210,7 +2141,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute render(pane) =~ "has no model yet"
       refute render(pane) =~ @connect
       refute has_element?(pane, ~s([data-test="model-program"]))
-      refute has_element?(pane, ~s([data-test="model-consent"]))
       assert render(pane) =~ "anything."
 
       Cyfr.Test.Sandbox.end_views()
@@ -2402,70 +2332,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, ~s([data-test="model-pending"]))
 
     Cyfr.Test.Sandbox.end_views()
-  end
-
-  @damaged "A consent this model runs under is damaged and cannot be used — " <>
-             "revoke the damaged profile and grant it again."
-
-  # What the pane's empty state and the Aqua page's agents panel each say
-  # of the athanor's model: `sentence`, with no model to connect and no key
-  # to change over a consent that exists.
-  defp model_consent_reads!(conn, athanor, sentence) do
-    pane = empty_pane(conn, athanor)
-    assert has_element?(pane, ~s([data-test="model-consent"]), sentence)
-    refute render(pane) =~ "has no model yet"
-    refute render(pane) =~ "anything."
-    refute render(pane) =~ @connect
-
-    # The Aqua page says it on the card of the member Aqua runs on, with
-    # nothing to press there, never reads Aqua ready, and offers no model
-    # to connect and no key to add over the consent that exists.
-    {panel, _html} = mount_athanor(conn, "/aqua", athanor)
-    assert has_element?(panel, ~s([data-test="brain-grant"]), sentence)
-    refute has_element?(panel, ~s(#aqua-may-use button[phx-click="open_consent"]))
-    refute has_element?(panel, ~s(#aqua-header [data-test="aqua-state"]), "Ready")
-    refute render(panel) =~ "the model has no key yet"
-    refute has_element?(panel, ~s(a[data-test="connect"]))
-    refute has_element?(panel, ~s([data-test="add-key"]))
-
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  describe "a connected model whose own consent cannot load" do
-    # The soul's model reads ready on its own setup plan; what stands in
-    # the way is the model's own grant. One refused for damage is said as
-    # such by the pane and by the agents panel alike, never as a model to
-    # connect.
-    setup %{athanor: athanor, user: user} do
-      {:ok, ctx: connected!(athanor, user)}
-    end
-
-    test "a damaged second profile row of the model's reagent reads damaged",
-         %{conn: conn, athanor: athanor, ctx: ctx} do
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_profile!(ctx, %{
-          id: "prof_claude_twin",
-          source_ref: "r:local.openai",
-          kind: :owner,
-          label: "twin",
-          status: :active
-        })
-
-      {1, _} =
-        Arca.Repo.update_all(
-          from(p in Arca.Schemas.Profile,
-            where: p.athanor_id == ^ctx.athanor_id and p.id == "prof_claude_twin"
-          ),
-          set: [kind: "sideways"]
-        )
-
-      # The model's own grant, the one its calls run under, cannot be
-      # chosen past the damaged row.
-      assert {:error, refused} = Opus.authority_for(ctx, :default, "r:local.openai")
-      assert {:error, :corrupt} = Aqua.ConsentStatus.classify_refusal(refused)
-
-      model_consent_reads!(conn, athanor, @damaged)
-    end
   end
 
   @model_unread "This model cannot be read right now — try again."

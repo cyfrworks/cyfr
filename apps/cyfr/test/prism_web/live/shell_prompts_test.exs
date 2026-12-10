@@ -126,7 +126,7 @@ defmodule PrismWeb.ShellPromptsTest do
     :ok
   end
 
-  defp tincture!(ctx, name, tincture \\ %{}) do
+  defp tincture!(ctx, name, tincture) do
     lay!(ctx, name, Map.merge(%{"entry" => "index.html"}, tincture), [
       {"index.html", "<html><head></head><body>#{name}</body></html>"}
     ])

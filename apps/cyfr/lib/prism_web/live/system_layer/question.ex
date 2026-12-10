@@ -238,12 +238,11 @@ defmodule PrismWeb.SystemLayer.Question do
           >{need}</span>
           at <span class={@named} data-test="question-host">{target}</span>.
         <% {:storage, {act, pattern}} -> %>
-          <.reagent subject={@subject} /> to
-          <span
+          <.reagent subject={@subject} />
+          to <span
             class={@named}
             data-test="question-act"
-          >{act}</span>
-          <span class={@named} data-test="question-path">{actual_path(@subject, act)}</span>, under <span
+          >{act}</span>{" "}<span class={@named} data-test="question-path">{actual_path(@subject, act)}</span>, under <span
             class={@named}
             data-test="question-pattern"
           >{pattern}</span>.
@@ -439,7 +438,7 @@ defmodule PrismWeb.SystemLayer.Question do
                 class="max-h-56 overflow-auto [overflow-wrap:anywhere] [contain:paint]"
                 tabindex="0"
                 role="region"
-                aria-label={"What #{@subject.name} would run"}
+                aria-label={"What #{@subject.name} says it will run"}
                 data-test="question-block"
               >
                 <pre

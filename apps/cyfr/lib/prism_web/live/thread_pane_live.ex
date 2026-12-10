@@ -1722,10 +1722,7 @@ defmodule PrismWeb.ThreadPaneLive do
   defp unready_model(statuses) do
     cond do
       Enum.any?(statuses, &match?({:ready, _}, &1)) -> :ready
-      Enum.any?(statuses, &match?({:consent_damaged, _}, &1)) -> :consent_damaged
-      Enum.any?(statuses, &match?({:consent_unavailable, _}, &1)) -> :consent_unavailable
       Enum.any?(statuses, &match?({:model_unavailable, _}, &1)) -> :model_unavailable
-      Enum.any?(statuses, &match?({:needs_grant, _}, &1)) -> :needs_grant
       Enum.any?(statuses, &match?({:needs_model, _}, &1)) -> :no_model
       program = Enum.find_value(statuses, &program_state/1) -> program
       true -> :no_key
@@ -2078,25 +2075,6 @@ defmodule PrismWeb.ThreadPaneLive do
                     {:crew_unready, elem(@model_ready, 2) || athanor_label(@athanor, @context),
                      elem(@model_ready, 1)}
                   )}
-                </span>
-              <% @model_ready == :needs_grant -> %>
-                <%!-- A model with nothing left to set up waits on the
-                     person's grant alone, given on its key's row
-                     of the Aqua page. --%>
-                <span data-test="model-grant">
-                  {athanor_label(@athanor, @context)}'s model needs only your grant.
-                </span>
-                <.link
-                  navigate={PrismWeb.Focus.path(@athanor, "/aqua#aqua-keys")}
-                  class="text-blue-400 hover:underline"
-                >
-                  {Prima.Refusal.grant_action(:ungranted)}
-                </.link>
-              <% @model_ready in [:consent_damaged, :consent_unavailable] -> %>
-                <%!-- A consent that exists but is damaged, or could not be read,
-                     is no model to connect: it is said as such. --%>
-                <span data-test="model-consent">
-                  {PrismWeb.AquaLive.AgentsComponent.grant_sentence(@model_ready)}
                 </span>
               <% @model_ready == :agents_unavailable -> %>
                 <%!-- Whether the room has agents, or a model, could not be

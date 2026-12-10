@@ -2231,22 +2231,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp notice(assigns), do: ~H""
 
-  @doc """
-  The sentence for a state of a brain's own grant (`Aqua.Models.t:status/0`):
-  damaged or unread; nil for any other state, as a thread's pane words
-  them, since neither is a key to connect.
-  """
-  @spec grant_sentence(atom()) :: String.t() | nil
-  def grant_sentence(:consent_damaged),
-    do:
-      "A consent this model runs under is damaged and cannot be used — " <>
-        "revoke the damaged profile and grant it again."
-
-  def grant_sentence(:consent_unavailable),
-    do: "A consent this model runs under cannot be read right now — try again."
-
-  def grant_sentence(_state), do: nil
-
   attr :myself, :any, required: true
   attr :agent, :map, required: true
   attr :soul, :map, default: nil
