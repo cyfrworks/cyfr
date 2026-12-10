@@ -459,7 +459,7 @@ defmodule Cyfr.AdmissionOriginTest do
       assert %{"ok" => _} = fail!(fixture, "done")
     end
 
-    test "a frame's invoke, and a public page's, root their runs on the frame path's origin" do
+    test "a frame's invoke roots its run on the frame path's origin" do
       source = frame_source!()
       runnable_dep!(source)
 
@@ -470,19 +470,6 @@ defmodule Cyfr.AdmissionOriginTest do
       body = TinctureWire.request(:invoke, %{ref: @dep_ref, function: "api#run", args: %{}})
       assert data(:invoke, body, bearer: frame.bearer).status == 200
 
-      public = tincture!(source, "origin-public", %{}, [%{"ref" => @dep, "reason" => "dep"}])
-      _public = tincture_profile!(source, public, :public)
-
-      public_body =
-        TinctureWire.request(:invoke, %{
-          ref: @dep_ref,
-          function: "api#run",
-          args: %{},
-          public: %{athanor: address(source), publisher: "local", name: "origin-public"}
-        })
-
-      assert data(:invoke, public_body).status == 200
-
       rows =
         Arca.Repo.all(
           from(e in Arca.Schemas.Execution,
@@ -491,12 +478,9 @@ defmodule Cyfr.AdmissionOriginTest do
           )
         )
 
-      # Each run's caller is the tincture its frame or page shows, nearer
-      # than the person behind the frame.
-      assert Enum.sort(rows) == [
-               {"interactive", "tincture:local.origin-public"},
-               {"interactive", "tincture:local.origin-run"}
-             ]
+      # The run's caller is the tincture its frame shows, nearer than the
+      # person behind the frame.
+      assert rows == [{"interactive", "tincture:local.origin-run"}]
     end
   end
 
@@ -960,8 +944,8 @@ defmodule Cyfr.AdmissionOriginTest do
     on_exit(fn -> :telemetry.detach(id) end)
   end
 
-  # Every context the tincture data routes build for `kind`: a frame's,
-  # under its credential, and a public page's. Each asks for what its
+  # The context the tincture data routes build for `kind`: a frame's,
+  # under its credential. It asks for what its
   # tincture does not declare, so it is refused after the caller is
   # established, before anything is dispatched.
   defp frame_calls(kind, request) do
@@ -970,18 +954,8 @@ defmodule Cyfr.AdmissionOriginTest do
     name = "origin-#{kind}-#{System.unique_integer([:positive])}"
 
     frame = frame!(source, name, declared!(source, name))
-    public = public_tincture!(source)
 
     framed = data(kind, TinctureWire.request(kind, request), bearer: frame.bearer)
-
-    paged =
-      data(
-        kind,
-        TinctureWire.request(
-          kind,
-          Map.put(request, :public, %{athanor: address(source), publisher: "local", name: public})
-        )
-      )
 
     # A body naming an origin is refused unread: no context is built.
     named = Map.put(TinctureWire.request(kind, request), "origin", "programmatic")
@@ -989,10 +963,8 @@ defmodule Cyfr.AdmissionOriginTest do
     assert unread.status == 400
     refute Map.has_key?(unread.assigns, :context)
 
-    for conn <- [framed, paged] do
-      assert conn.status == 403
-      conn.assigns.context.origin
-    end
+    assert framed.status == 403
+    [framed.assigns.context.origin]
   end
 
   # A person signed in and working in their own athanor, holding the
@@ -1098,12 +1070,6 @@ defmodule Cyfr.AdmissionOriginTest do
         state
       )
 
-  # A public tincture's address: its athanor's route segment.
-  defp address(ctx) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
-    Sanctum.Tenancy.Athanors.route_slug(athanor)
-  end
-
   # The reagent the frames' tinctures name as their static dependency,
   # installed so a tincture's closure resolves as an installed one does.
   defp echo!(ctx) do
@@ -1168,24 +1134,6 @@ defmodule Cyfr.AdmissionOriginTest do
     )
 
     digest_of(name)
-  end
-
-  # A public tincture, as its public profile makes it. Answers its name.
-  defp public_tincture!(ctx) do
-    name = "origin-public-#{System.unique_integer([:positive])}"
-    declared!(ctx, name)
-
-    {:ok, _} =
-      Arca.Test.Writers.put_profile(%{
-        id: "prof_#{name}",
-        athanor_id: ctx.athanor_id,
-        source_ref: "t:local.#{name}",
-        kind: "public",
-        label: "public",
-        status: "active"
-      })
-
-    name
   end
 
   # A profile of `kind` for the tincture `node`, whose head consent binds

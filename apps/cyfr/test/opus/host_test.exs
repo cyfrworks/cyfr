@@ -1617,6 +1617,43 @@ defmodule Opus.HostTest do
     end
 
     @tag :capture_log
+    test "a self-call's connection is checked and kept by its key like any child's",
+         %{ctx: ctx} do
+      %{root: root} = declared = declared_edge!(ctx)
+      _work = entry!(ctx, "Work")
+      fixture = connection_caller!(ctx, declared.authority, root)
+
+      args = %{
+        "reference" => root <> ":0.1.0",
+        "function" => "api#run",
+        "args" => %{},
+        "need" => nil,
+        "child_key" => "ck_self_entry",
+        "connection" => "Elsewhere"
+      }
+
+      # A name that is none of the person's entries is refused, a self-call
+      # as any child.
+      assert %{"error" => "guest_error", "type" => "connection_not_granted"} =
+               AttemptFixtures.call(fixture, "admit_child", args)
+
+      assert children_of(fixture) == []
+
+      # The person's own entry admits it, and its key keeps that entry.
+      named = %{args | "connection" => "Work"}
+
+      assert %{"ok" => %{"assignment" => token}} =
+               AttemptFixtures.call(fixture, "admit_child", named)
+
+      {:ok, %{execution_id: id}} = Assignment.read(token)
+
+      assert %{"error" => "guest_error", "type" => "invalid_request"} =
+               AttemptFixtures.call(fixture, "admit_child", Map.delete(named, "connection"))
+
+      assert [^id] = children_of(fixture)
+    end
+
+    @tag :capture_log
     test "a child admitted naming the person's own entry is answered again under its key " <>
            "naming it, and refused naming none",
          %{ctx: ctx} do

@@ -25,11 +25,13 @@
   "Sanctum" => [
     "Sanctum.Annotations",
     "Sanctum.Attach",
+    "Sanctum.Authority.Manifest",
     "Sanctum.Consent",
     "Sanctum.Decisions",
     "Sanctum.DeviceCerts",
     "Sanctum.Gate",
     "Sanctum.Pairing",
+    "Sanctum.Policy.Ceiling",
     "Sanctum.Questions",
     "Sanctum.RegistryCredentials",
     "Sanctum.RequestLog",
