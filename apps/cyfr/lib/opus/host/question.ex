@@ -71,16 +71,15 @@ defmodule Opus.Host.Question do
         }
 
   @typedoc """
-  A credential line's need and the entry its answer chose: the need's
-  name, provider, fields and scopes, and the person's own entry or a
-  share offered to them.
+  A credential line's need, by its name and as the manifest declares it
+  (`Prima.Authority.Blob.Edge.need/2`), and the entry its answer chose:
+  the person's own entry or a share offered to them
+  (`t:Sanctum.Attach.choice/0`).
   """
   @type credential :: %{
-          need: String.t(),
-          provider: String.t(),
-          fields: [String.t()],
-          scopes: [String.t()],
-          entry: %{vault_entry_id: String.t()} | %{share_id: String.t()}
+          name: String.t(),
+          need: map(),
+          choice: {:entry, String.t()} | {:share, String.t()}
         }
 
   @typedoc """
@@ -187,15 +186,11 @@ defmodule Opus.Host.Question do
     }
 
     case line(caller, ask_no, call, request) do
-      {:ok, entry} ->
-        {:ok,
-         %{
-           need: line_need(line),
-           provider: need.provider,
-           fields: need.fields,
-           scopes: need.scopes,
-           entry: entry
-         }}
+      {:ok, %{vault_entry_id: id}} ->
+        {:ok, %{name: line_need(line), need: need, choice: {:entry, id}}}
+
+      {:ok, %{share_id: id}} ->
+        {:ok, %{name: line_need(line), need: need, choice: {:share, id}}}
 
       :ok ->
         {:error, :unavailable}
@@ -247,37 +242,20 @@ defmodule Opus.Host.Question do
           deadline: question.deadline
         }
 
-        case Sanctum.Questions.ask(question.ctx, run, ask_no, request) do
-          {:answer, :allowed} -> {:allowed, nil}
-          {:answer, {:allowed, entry}} -> {:allowed, entry}
-          {:answer, :denied} -> :denied
-          {:answer, {:none, reason}} -> {:none, reason}
-          {:pending, _ref} -> :pending
-          {:left, _ref} -> :left
-        end
+        question.ctx |> Sanctum.Questions.ask(run, ask_no, request) |> decision()
 
       :error ->
         {:none, :unavailable}
     end
   end
 
-  @doc """
-  The vault resource `credential`'s chosen entry is read through
-  (`Sanctum.VaultReader`): the person's own entry or the share, projecting
-  `field` alone for a secret, or the need's scopes for a token.
-  """
-  @spec resource(credential(), String.t() | nil) :: map()
-  def resource(%{entry: entry} = credential, field) do
-    projection =
-      if field,
-        do: %{fields: %{field => field}, scopes: []},
-        else: %{fields: %{}, scopes: credential.scopes}
-
-    case entry do
-      %{vault_entry_id: id} -> %{scope: "athanor", entry_id: id, projection: projection}
-      %{share_id: id} -> %{scope: "share", share_id: id, projection: projection}
-    end
-  end
+  # What `Sanctum.Questions.ask/4` answered, as the attempt takes it.
+  defp decision({:answer, :allowed}), do: {:allowed, nil}
+  defp decision({:answer, {:allowed, entry}}), do: {:allowed, entry}
+  defp decision({:answer, :denied}), do: :denied
+  defp decision({:answer, {:none, reason}}), do: {:none, reason}
+  defp decision({:answer, :asked}), do: :left
+  defp decision({:pending, _ref}), do: :pending
 
   # The caller is the root's: a root's own record carries it, and a child,
   # which records none, reads its root's row (`Opus.Record.caller/1`).

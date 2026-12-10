@@ -1969,22 +1969,21 @@ defmodule Opus.Attempt do
 
   # The field the chosen entry holds, read through the vault reader's
   # checks for this use; the value is masked from then on, and the run
-  # holds a readable credential.
-  defp disclose(state, credential, field) do
-    case Sanctum.VaultReader.fetch(
-           state.ctx,
-           Host.Question.resource(credential, field),
-           dispense_use(state)
-         ) do
+  # holds a readable credential. A share's material never crosses.
+  defp disclose(state, %{choice: {:entry, entry_id}, need: need}, field) do
+    case Sanctum.VaultReader.secret(state.ctx, entry_id, need) do
       {:ok, %{^field => value}} when is_binary(value) ->
         audit_disclosed(state, field)
 
         {:reply, {:ok, value}, %{state | dispensed: [value | state.dispensed], disclosed: true}}
 
-      {:error, reason} ->
-        {:reply, {:error, {:guest_error, "secret_denied", refusal_message(reason)}}, state}
+      {:error, :unavailable} ->
+        {:reply, {:error, :unavailable}, state}
 
-      _no_value ->
+      {:error, :disclosure_refused} ->
+        {:reply, {:error, {:guest_error, "disclosure_refused", field}}, state}
+
+      _refused ->
         {:reply, {:error, {:guest_error, "secret_denied", field}}, state}
     end
   rescue
@@ -1997,8 +1996,8 @@ defmodule Opus.Attempt do
       {:reply, {:error, :unavailable}, state}
   end
 
-  # What a credential's read is made for: the run's root.
-  defp dispense_use(state), do: %{root_execution_id: state.root_execution_id}
+  defp disclose(state, %{choice: {:share, _share_id}}, field),
+    do: {:reply, {:error, {:guest_error, "disclosure_refused", field}}, state}
 
   # A root's asks are paced in this BEAM, shared by every run under it:
   # a flood guard on its own work, as a root's emit budget is, not an
@@ -2115,7 +2114,7 @@ defmodule Opus.Attempt do
     end
   end
 
-  defp dispense(state, ask_no, call, %{provider: provider} = credential) do
+  defp dispense(state, ask_no, call, %{need: %{provider: provider}} = credential) do
     start_time = System.monotonic_time(:millisecond)
 
     case resolve_token(state, credential) do
@@ -2138,14 +2137,11 @@ defmodule Opus.Attempt do
   end
 
   # The token comes from the entry the line chose, through the vault
-  # reader's checks for this use.
-  defp resolve_token(state, %{provider: provider} = credential) do
-    Sanctum.VaultReader.oauth_token(
-      state.ctx,
-      Host.Question.resource(credential, nil),
-      provider,
-      dispense_use(state)
-    )
+  # reader's checks for this use; a share offers no token.
+  defp resolve_token(_state, %{choice: {:share, _share_id}}), do: {:error, :no_oauth_material}
+
+  defp resolve_token(state, %{choice: {:entry, entry_id}, need: need}) do
+    Sanctum.VaultReader.token(state.ctx, entry_id, need)
   rescue
     exception ->
       Logger.error(

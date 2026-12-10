@@ -35,17 +35,22 @@ defmodule Opus.Host.AttachedFetch do
        and the entry it uses: the one the run names where it fits the
        need, else the one a standing answer allows, else the one the
        person's answer to the card names;
-    5. the chosen entry checked for this use (`Sanctum.Attach.resolve/5`:
-       the person's own entry active and inside its own destination, or a
-       share held to its audience, its owner's standing, its source's
-       destination and its caps), which decides the value;
+    5. the chosen entry held to this use, nothing unsealed
+       (`Sanctum.Attach.check/4`: the person's own entry active and
+       fitting the need, or a share offered to the run's recipient, its
+       owner standing and its source fitting the need), and the URL and
+       method inside that entry's own destination
+       (`destination_mismatch`); an entry deleted, revoked or no longer
+       fitting since the answer asks the line again;
     6. the URL is pinned once, under the attempt's authority, through
        `Opus.Host.Egress.pin/2` with the purpose `:attached`: the
        decision a guest's own fetch gets, metadata refused and a private
        address only under the grant's `private_ips`
        (`private_ip_blocked`, `dns_error`, `invalid_request`);
     7. the `http:` rate of the node is taken once (`rate_limited`);
-    8. the number is spent: the decision that admits the request.
+    8. `Sanctum.Attach.attach/5` decides the value, checking the entry
+       again;
+    9. the number is spent: the decision that admits the request.
 
   A refusal by the call's number (`asked`, `line_denied`, `spent`,
   `call_mismatch`) names the request's `ask_no` and its call id. Every
@@ -179,10 +184,13 @@ defmodule Opus.Host.AttachedFetch do
          :ok <- no_collision(request, uri, need.attach),
          :ok <- egress(chain.authority, uri, request.method),
          :ok <- request_size(chain.limits, request),
+         {:ok, recipient} <- recipient(chain),
          {:ok, credential} <- line(caller, request, uri, need),
-         {:ok, attached} <- resolve(chain, request, uri, credential, need),
+         {:ok, checked} <- check(chain, recipient, credential),
+         :ok <- within_destination(checked.destination, uri, request.method),
          {:ok, pin} <- pin(caller, request, uri),
          :ok <- rate(caller, chain),
+         {:ok, attached} <- resolve(chain, recipient, request, uri, credential),
          :ok <- spend(caller, request),
          :ok <- audit(caller, chain, request.connection, need, uri),
          :ok <- masked(caller, attached.value) do
@@ -367,19 +375,39 @@ defmodule Opus.Host.AttachedFetch do
     {:attached_fetch, Opus.Host.call_digest(:attached_fetch, stable)}
   end
 
-  # 5. The chosen entry checked for this use: the vault decides the value.
-  defp resolve(chain, request, uri, credential, need) do
-    resource =
-      credential
-      |> Question.resource(attached_field(need))
-      |> Map.put(:attach, need.attach)
+  # The person the run's questions ask, whose offer a share is read under.
+  defp recipient(chain) do
+    case Sanctum.Questions.recipient(chain.ctx) do
+      {:ok, recipient} -> {:ok, recipient}
+      :none -> refuse(:connection_not_granted, :denied)
+      {:error, :unavailable} -> {:error, :unavailable}
+    end
+  end
 
-    case Sanctum.Attach.resolve(
+  # 5. The chosen entry held to this use, nothing unsealed: an entry
+  # deleted, revoked or no longer fitting asks the line again.
+  defp check(chain, recipient, credential) do
+    case Sanctum.Attach.check(chain.ctx, recipient, credential.need, credential.choice) do
+      {:ok, checked} -> {:ok, checked}
+      {:error, reason} -> attach_refusal(reason)
+    end
+  end
+
+  # The request inside the chosen entry's own destination.
+  defp within_destination(destination, uri, method) do
+    if Prima.Destination.matches?(destination, uri, method),
+      do: :ok,
+      else: refuse(:destination_mismatch, :denied)
+  end
+
+  # 8. The vault decides the value, checking the entry again.
+  defp resolve(chain, recipient, request, uri, credential) do
+    case Sanctum.Attach.attach(
            chain.ctx,
-           resource,
-           request.connection,
-           %{uri: uri, method: request.method},
-           %{root_execution_id: chain.root_execution_id}
+           recipient,
+           {credential.name, credential.need},
+           credential.choice,
+           %{uri: uri, method: request.method}
          ) do
       {:ok, attached} -> {:ok, attached}
       {:error, reason} -> attach_refusal(reason)
@@ -392,7 +420,7 @@ defmodule Opus.Host.AttachedFetch do
   defp attached_field(%{fields: [field]}), do: field
   defp attached_field(_need), do: nil
 
-  # 8. The decision that admits the request spends its number.
+  # 9. The decision that admits the request spends its number.
   defp spend(caller, request) do
     Attempt.call(
       caller.instance,
@@ -412,9 +440,6 @@ defmodule Opus.Host.AttachedFetch do
 
   defp attach_refusal({:connection_cap, _reset_at}), do: refuse(:connection_cap, :denied)
   defp attach_refusal({:provider_mismatch, _hint}), do: refuse(:provider_mismatch, :denied)
-
-  defp attach_refusal(reason) when reason in [:binding_mismatch, :binding_went_stale],
-    do: refuse(:grant_expired, :denied)
 
   defp attach_refusal(:denied), do: refuse(:not_offered, :denied)
 
