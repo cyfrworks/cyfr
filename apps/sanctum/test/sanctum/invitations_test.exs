@@ -34,6 +34,8 @@ defmodule Sanctum.InvitationsTest do
   alias Sanctum.Tenancy.Users
   alias Sanctum.TestContext
 
+  @pause {__MODULE__, :pause}
+
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     :ok
@@ -117,6 +119,36 @@ defmodule Sanctum.InvitationsTest do
 
   defp door(identifier),
     do: Enum.filter(Sanctum.Door.Store.list(instance()), &(&1.value == identifier))
+
+  # A workspace of the person's own athanor, opened from a day of it.
+  defp own_workspace!(user) do
+    actor = %{
+      Prima.Actor.in_athanor(instance(), Sanctum.Test.People.athanor!(user).id)
+      | user_id: user.id,
+        authenticated: true
+    }
+
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Own work",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: user.id,
+          content: "own work",
+          payload: %{}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: "Own work", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: user.id,
+        origin: :interactive
+      })
+
+    workspace
+  end
 
   # The person's seat in the thread, as its row of people.
   defp seat(user, thread) do
@@ -493,6 +525,77 @@ defmodule Sanctum.InvitationsTest do
     end
   end
 
+  describe "the thread, read through its issuer's seat" do
+    setup do
+      handler = {__MODULE__, make_ref()}
+      on_exit(fn -> :telemetry.detach(handler) end)
+      :ok = :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.pause/4, nil)
+    end
+
+    test "a title renamed after the issuer left is never shown, and their invitation admits no one" do
+      alice = person!()
+      bob = person!()
+      thread = thread!(alice, [bob])
+      title = thread.title
+      {:ok, %{code: code}} = Invitations.create(ctx(bob), thread.id)
+      assert {:ok, %{thread: ^title}} = Invitations.lookup(instance(), code)
+
+      # The lookup pauses after its first read of the thread's people;
+      # meanwhile the issuer leaves and a member renames the thread.
+      test = self()
+
+      looking =
+        Task.async(fn ->
+          Process.put(@pause, test)
+          Invitations.lookup(instance(), code)
+        end)
+
+      assert_receive {:paused, reader}, 5_000
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob.id, thread.id)
+
+      {:ok, %{title: "Renamed"}} =
+        SharedThreads.rename(instance(), alice.id, thread.id, "Renamed")
+
+      send(reader, :continue)
+
+      # The title is read in the statement that reads the issuer's seat:
+      # the thread as it stood while they sat there.
+      assert {:ok, %{thread: ^title}} = Task.await(looking, 10_000)
+
+      assert {:error, :invitation_invalid} = Invitations.lookup(instance(), code)
+      assert {:error, :invitation_invalid} = redeemable(code)
+    end
+
+    test "a person's own workspace thread takes none, and an invitation naming one admits no one" do
+      alice = person!()
+      carol = remote!()
+      workspace = own_workspace!(alice)
+      id = workspace.id
+
+      assert {:error, {:not_found, "Thread", ^id}} = Invitations.create(ctx(alice), id)
+      assert invitations() == 0
+
+      # No issuing writes one: the row is pointed at the workspace here.
+      {:ok, %{invitation: invitation, code: code}} =
+        Invitations.create(ctx(alice), thread!(alice).id)
+
+      {1, _} =
+        Arca.Repo.update_all(from(i in Invitation, where: i.id == ^invitation.id),
+          set: [thread_id: id]
+        )
+
+      assert {:error, :invitation_invalid} = Invitations.lookup(instance(), code)
+      assert {:error, :invitation_invalid} = redeemable(code)
+
+      assert {:error, :invitation_invalid} =
+               Invitations.redeem_for(instance(), hash(code), carol.id)
+
+      assert %{redeemed_at: nil, redeemed_by: nil} = row(invitation.id)
+      assert people_rows(workspace) == 0
+      assert door(carol.identifier) == []
+    end
+  end
+
   describe "redeem_for/2" do
     test "a known person's redemption writes nothing after this member loses its slot" do
       alice = person!()
@@ -663,6 +766,26 @@ defmodule Sanctum.InvitationsTest do
       assert :ok = redeemable(code)
     end
   end
+
+  # A process holding `@pause`, a case's pid, pauses right after its
+  # first read naming a thread's people, until the case sends `:continue`.
+  @doc false
+  def pause(_event, _measurements, %{query: query}, _config) do
+    with test when is_pid(test) <- Process.get(@pause),
+         true <- String.starts_with?(query, "SELECT"),
+         true <- String.contains?(query, ~s("thread_members")) do
+      Process.delete(@pause)
+      send(test, {:paused, self()})
+
+      receive do
+        :continue -> :ok
+      after
+        15_000 -> raise "paused past the case"
+      end
+    end
+
+    :ok
+  end
 end
 
 defmodule Sanctum.InvitationsRaceTest do
@@ -681,8 +804,8 @@ defmodule Sanctum.InvitationsRaceTest do
     Athanor,
     Invitation,
     PersonIdentity,
-    SharedThread,
     SharedThreadMember,
+    Thread,
     User
   }
 
@@ -813,13 +936,13 @@ defmodule Sanctum.InvitationsRaceTest do
     Arca.Repo.delete_all(from(i in Invitation, where: i.issued_by in ^people))
 
     threads =
-      Arca.Repo.all(from(t in SharedThread, where: t.created_by in ^people, select: t.id))
+      Arca.Repo.all(from(t in Thread, where: t.created_by in ^people, select: t.id))
 
     Arca.Repo.delete_all(
       from(m in SharedThreadMember, where: m.thread_id in ^threads or m.user_id in ^people)
     )
 
-    Arca.Repo.delete_all(from(t in SharedThread, where: t.id in ^threads))
+    Arca.Repo.delete_all(from(t in Thread, where: t.id in ^threads))
 
     Arca.Repo.delete_all(from(p in PersonIdentity, where: p.user_id in ^people))
     Arca.Repo.delete_all(from(a in Athanor, where: a.id in ^athanors))

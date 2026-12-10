@@ -3,23 +3,28 @@
 
 defmodule Arca.SharedMessagesTest do
   @moduledoc """
-  The messages of a shared thread: appended at the next `seq`, dense from
-  1, with their author, text and payload, each setting the thread's
-  `last_message_at`, under the id the caller drew when it gave one;
-  refused in an archived or unknown thread, for an author who is not a
-  person or not seated in the thread, and for an id that is not a
-  message's; read oldest first, after a `seq` and by the
-  page, or its newest by the page (`latest/3`), or a reader's mark with
-  the newest and the count unread to them in one statement (`read_tail/4`). The baseline holds one message per `seq` in a thread, and many
-  appending at once each land on a `seq` of their own
-  (`Arca.SharedMessagesRaceTest`). Every function is the platform's and
-  refuses an athanor's actor.
+  The messages of a shared thread: `text` rows a person sent, of no
+  athanor, appended at the next `seq`, dense from 1, with their author,
+  text and payload, each setting the thread's `last_message_at`, under the
+  id the caller drew when it gave one; refused in an archived or unknown
+  thread or an athanor's own, for an author who is not a person or not
+  seated in the thread, and for an id that is not a message's; read
+  through the reader's seat, oldest first, after a `seq` and by the page,
+  or its newest by the page (`latest/4`), or a reader's mark with the
+  newest and the count unread to them in one statement (`read_tail/4`),
+  each of the thread's `text` rows alone. The baseline holds one message
+  per `seq` in a thread, and many appending at once each land on a `seq`
+  of their own (`Arca.SharedMessagesRaceTest`). Every function is the
+  platform's and refuses an athanor's actor.
   """
 
   # A full page of appends holds SQLite's write lock until the sandbox ends.
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Arca.{SharedMessages, SharedThreadMembers, SharedThreads}
+  alias Arca.Schemas.{Message, Thread}
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -29,6 +34,7 @@ defmodule Arca.SharedMessagesTest do
   end
 
   defp server, do: Arca.Test.Actor.platform()
+  defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   describe "append/3" do
     test "writes each message at the next seq and moves the thread's last message",
@@ -55,6 +61,27 @@ defmodule Arca.SharedMessagesTest do
       assert last == second.inserted_at
     end
 
+    test "writes a line as a text row a person sent, which no athanor holds",
+         %{by: by, thread: thread} do
+      payload = %{"aloud" => true}
+
+      {:ok, line} =
+        SharedMessages.append(server(), thread.id, %{author: by, content: "hi", payload: payload})
+
+      assert %Message{
+               kind: "text",
+               sent_by: "person",
+               author: ^by,
+               athanor_id: nil,
+               client_id: nil,
+               thread_id: thread_id,
+               payload: json
+             } = Arca.Repo.get!(Message, line.id)
+
+      assert thread_id == thread.id
+      assert Jason.decode!(json) == payload
+    end
+
     test "refuses an archived or unknown thread, writing nothing", %{by: by, thread: thread} do
       assert {:error, :not_found} =
                SharedMessages.append(server(), "sth_nobody", %{author: by, content: "x"})
@@ -64,7 +91,7 @@ defmodule Arca.SharedMessagesTest do
       assert {:error, :archived} =
                SharedMessages.append(server(), thread.id, %{author: by, content: "x"})
 
-      assert {:ok, []} = SharedMessages.list(server(), thread.id)
+      assert {:ok, []} = SharedMessages.list(server(), thread.id, by)
       assert {:ok, %{last_message_at: nil}} = SharedThreads.get(server(), thread.id)
     end
 
@@ -80,7 +107,7 @@ defmodule Arca.SharedMessagesTest do
                  payload: ["x"]
                })
 
-      assert {:ok, []} = SharedMessages.list(server(), thread.id)
+      assert {:ok, []} = SharedMessages.list(server(), thread.id, by)
     end
   end
 
@@ -95,7 +122,7 @@ defmodule Arca.SharedMessagesTest do
                  SharedMessages.append(server(), thread.id, %{author: author, content: "x"})
       end
 
-      assert {:ok, []} = SharedMessages.list(server(), thread.id)
+      assert {:ok, []} = SharedMessages.list(server(), thread.id, by)
       assert {:ok, %{last_message_at: nil}} = SharedThreads.get(server(), thread.id)
     end
 
@@ -105,7 +132,7 @@ defmodule Arca.SharedMessagesTest do
       assert {:ok, %{id: ^id, seq: 1, content: "drawn"}} =
                SharedMessages.append(server(), thread.id, %{id: id, author: by, content: "drawn"})
 
-      assert {:ok, [%{id: ^id}]} = SharedMessages.list(server(), thread.id)
+      assert {:ok, [%{id: ^id}]} = SharedMessages.list(server(), thread.id, by)
     end
 
     test "refuses an id that is not a message's, writing nothing", %{by: by, thread: thread} do
@@ -114,29 +141,49 @@ defmodule Arca.SharedMessagesTest do
                  SharedMessages.append(server(), thread.id, %{id: id, author: by})
       end
 
-      assert {:ok, []} = SharedMessages.list(server(), thread.id)
+      assert {:ok, []} = SharedMessages.list(server(), thread.id, by)
     end
   end
 
-  describe "list/3" do
+  describe "insert!/3" do
+    test "writes nothing into an athanor's own thread or one that is not there", %{by: by} do
+      Arca.Test.Actor.athanor!()
+      {:ok, own} = Arca.Test.Days.thread(Arca.Test.Actor.local())
+      own_row = Arca.Repo.get!(Thread, own.id)
+      before = Arca.Repo.aggregate(Message, :count)
+      fields = %{author: by, content: "x", kind: "text", sent_by: "person"}
+
+      for thread_id <- [own.id, "sth_nobody"] do
+        assert {:ok, {:error, :not_found}} =
+                 Arca.Repo.transaction(fn ->
+                   SharedMessages.insert!(thread_id, fields, DateTime.utc_now())
+                 end)
+      end
+
+      assert Arca.Repo.aggregate(Message, :count) == before
+      assert Arca.Repo.get!(Thread, own.id) == own_row
+    end
+  end
+
+  describe "list/4" do
     test "reads oldest first, after a seq and by the page", %{by: by, thread: thread} do
       for n <- 1..5,
           do:
             {:ok, _} = SharedMessages.append(server(), thread.id, %{author: by, content: "#{n}"})
 
-      assert {:ok, all} = SharedMessages.list(server(), thread.id)
+      assert {:ok, all} = SharedMessages.list(server(), thread.id, by)
       assert Enum.map(all, & &1.seq) == [1, 2, 3, 4, 5]
       assert Enum.map(all, & &1.content) == ~w(1 2 3 4 5)
 
-      assert {:ok, page} = SharedMessages.list(server(), thread.id, after_seq: 2, limit: 2)
+      assert {:ok, page} = SharedMessages.list(server(), thread.id, by, after_seq: 2, limit: 2)
       assert Enum.map(page, & &1.seq) == [3, 4]
 
-      assert {:ok, [%{seq: 5}]} = SharedMessages.list(server(), thread.id, after_seq: 4)
-      assert {:ok, []} = SharedMessages.list(server(), "sth_nobody")
+      assert {:ok, [%{seq: 5}]} = SharedMessages.list(server(), thread.id, by, after_seq: 4)
+      assert {:ok, []} = SharedMessages.list(server(), "sth_nobody", by)
     end
   end
 
-  describe "latest/3" do
+  describe "latest/4" do
     test "reads the newest messages, oldest first, however long the thread", %{
       by: by,
       thread: thread
@@ -145,14 +192,14 @@ defmodule Arca.SharedMessagesTest do
           do:
             {:ok, _} = SharedMessages.append(server(), thread.id, %{author: by, content: "#{n}"})
 
-      assert {:ok, tail} = SharedMessages.latest(server(), thread.id, 3)
+      assert {:ok, tail} = SharedMessages.latest(server(), thread.id, by, 3)
       assert Enum.map(tail, & &1.seq) == [3, 4, 5]
       assert Enum.map(tail, & &1.content) == ~w(3 4 5)
 
-      assert {:ok, all} = SharedMessages.latest(server(), thread.id, 10)
+      assert {:ok, all} = SharedMessages.latest(server(), thread.id, by, 10)
       assert Enum.map(all, & &1.seq) == [1, 2, 3, 4, 5]
 
-      assert {:ok, []} = SharedMessages.latest(server(), "sth_nobody", 3)
+      assert {:ok, []} = SharedMessages.latest(server(), "sth_nobody", by, 3)
     end
 
     test "reads at most a page, the newest of it", %{by: by, thread: thread} do
@@ -162,21 +209,72 @@ defmodule Arca.SharedMessagesTest do
           do:
             {:ok, _} = SharedMessages.append(server(), thread.id, %{author: by, content: "#{n}"})
 
-      assert {:ok, tail} = SharedMessages.latest(server(), thread.id, max + 1)
+      assert {:ok, tail} = SharedMessages.latest(server(), thread.id, by, max + 1)
       assert length(tail) == max
       assert Enum.map(tail, & &1.seq) == Enum.to_list(2..(max + 1))
     end
   end
 
+  describe "list/4, latest/4 and get/4" do
+    test "read through the reader's seat, and nothing to someone not seated or removed",
+         %{by: by, thread: thread} do
+      removed = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, removed, by)
+      {:ok, line} = SharedMessages.append(server(), thread.id, %{author: removed, content: "x"})
+      {:ok, _} = SharedThreadMembers.remove(server(), thread.id, removed, by)
+
+      assert {:ok, ^line} = SharedMessages.get(server(), thread.id, by, line.id)
+      assert {:ok, [^line]} = SharedMessages.latest(server(), thread.id, by, 3)
+
+      for who <- [person(), removed] do
+        assert {:ok, []} = SharedMessages.list(server(), thread.id, who)
+        assert {:ok, []} = SharedMessages.latest(server(), thread.id, who, 3)
+        assert {:error, :not_found} = SharedMessages.get(server(), thread.id, who, line.id)
+      end
+    end
+
+    test "read a thread's text rows alone, and count no other row unread",
+         %{by: by, thread: thread} do
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+
+      for content <- ~w(a b),
+          do:
+            {:ok, _} =
+              SharedMessages.append(server(), thread.id, %{author: other, content: content})
+
+      {:ok, {:ok, card}} =
+        Arca.Repo.transaction(fn ->
+          SharedMessages.insert!(
+            thread.id,
+            %{author: other, sent_by: "person", kind: "card", card_rev: 1, content: "card"},
+            DateTime.utc_now()
+          )
+        end)
+
+      {:ok, _} = SharedMessages.append(server(), thread.id, %{author: other, content: "c"})
+
+      assert {:ok, lines} = SharedMessages.list(server(), thread.id, by)
+      assert Enum.map(lines, & &1.content) == ~w(a b c)
+      assert {:ok, tail} = SharedMessages.latest(server(), thread.id, by, 2)
+      assert Enum.map(tail, & &1.content) == ~w(b c)
+      assert {:error, :not_found} = SharedMessages.get(server(), thread.id, by, card.id)
+
+      assert {:ok, %{unread: 3, messages: tail}} =
+               SharedMessages.read_tail(server(), thread.id, by, 2)
+
+      assert Enum.map(tail, & &1.content) == ~w(b c)
+      assert {:ok, [%{unread: 3}]} = SharedThreads.list_for(server(), by)
+      assert {:ok, [%{unread: 3}]} = SharedThreadMembers.unread(server(), user_id: by)
+    end
+  end
+
   describe "read_tail/4" do
-    # Messages written straight into the table, `seq` dense from the next
+    # Lines written straight into the table, `seq` dense from the next
     # one: as many as a case needs without a page of appends.
     defp written!(thread, author, contents) do
-      next =
-        case SharedMessages.latest(server(), thread.id, 1) do
-          {:ok, [%{seq: seq}]} -> seq + 1
-          {:ok, []} -> 1
-        end
+      last = from(m in Message, where: m.thread_id == ^thread.id, select: max(m.seq))
+      next = (Arca.Repo.one(last) || 0) + 1
 
       rows =
         contents
@@ -187,12 +285,14 @@ defmodule Arca.SharedMessagesTest do
             thread_id: thread.id,
             seq: seq,
             author: author,
+            kind: "text",
+            sent_by: "person",
             content: content,
             inserted_at: DateTime.utc_now()
           }
         end)
 
-      {_, _} = Arca.Repo.insert_all("shared_messages", rows)
+      {_, _} = Arca.Repo.insert_all("messages", rows)
       :ok
     end
 
@@ -209,7 +309,7 @@ defmodule Arca.SharedMessagesTest do
       max = SharedMessages.max_page()
       :ok = written!(thread, other, Enum.map(1..(max + 41), &"n#{&1}"))
 
-      assert {:ok, %{status: "active", read_seq: 3, unread: unread, messages: tail}} =
+      assert {:ok, %{archived_at: nil, read_seq: 3, unread: unread, messages: tail}} =
                SharedMessages.read_tail(server(), thread.id, by, 3)
 
       assert unread == max + 41
@@ -220,7 +320,7 @@ defmodule Arca.SharedMessagesTest do
 
     test "reads a thread with nothing said, and nothing for a person with no seat",
          %{by: by, thread: thread} do
-      assert {:ok, %{status: "active", read_seq: 0, unread: 0, messages: []}} =
+      assert {:ok, %{archived_at: nil, read_seq: 0, unread: 0, messages: []}} =
                SharedMessages.read_tail(server(), thread.id, by, 3)
 
       stranger = Prima.UUID7.generate_id(Prima.PersonId.prefix())
@@ -239,22 +339,24 @@ defmodule Arca.SharedMessagesTest do
       thread_id: thread.id,
       seq: 1,
       author: by,
+      kind: "text",
+      sent_by: "person",
       content: "again",
       inserted_at: DateTime.utc_now()
     }
 
     message =
       try do
-        Arca.Repo.transaction(fn -> Arca.Repo.insert_all("shared_messages", [duplicate]) end)
+        Arca.Repo.transaction(fn -> Arca.Repo.insert_all("messages", [duplicate]) end)
         nil
       rescue
         error -> Exception.message(error)
       end
 
     # The unique index's columns.
-    assert message =~ ~r/shared_messages\.thread_id, shared_messages\.seq/
+    assert message =~ ~r/messages\.thread_id, messages\.seq/
 
-    assert {:ok, [%{content: "first"}]} = SharedMessages.list(server(), thread.id)
+    assert {:ok, [%{content: "first"}]} = SharedMessages.list(server(), thread.id, by)
   end
 
   test "an athanor's actor reaches no function", %{by: by, thread: thread} do
@@ -263,10 +365,11 @@ defmodule Arca.SharedMessagesTest do
     assert {:error, :cross_tenant} =
              SharedMessages.append(actor, thread.id, %{author: by, content: "x"})
 
-    assert {:error, :cross_tenant} = SharedMessages.list(actor, thread.id)
-    assert {:error, :cross_tenant} = SharedMessages.latest(actor, thread.id, 3)
+    assert {:error, :cross_tenant} = SharedMessages.list(actor, thread.id, by)
+    assert {:error, :cross_tenant} = SharedMessages.latest(actor, thread.id, by, 3)
+    assert {:error, :cross_tenant} = SharedMessages.get(actor, thread.id, by, "shm_x")
     assert {:error, :cross_tenant} = SharedMessages.read_tail(actor, thread.id, by, 3)
-    assert {:ok, []} = SharedMessages.list(server(), thread.id)
+    assert {:ok, []} = SharedMessages.list(server(), thread.id, by)
   end
 end
 
@@ -283,7 +386,7 @@ defmodule Arca.SharedMessagesRaceTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, SharedMessages, SharedThreads}
-  alias Arca.Schemas.{Lease, SharedMessage, SharedThread, SharedThreadMember}
+  alias Arca.Schemas.{Lease, Message, SharedThreadMember, Thread}
   alias Ecto.Adapters.SQL.Sandbox
 
   @appenders 8
@@ -303,10 +406,10 @@ defmodule Arca.SharedMessagesRaceTest do
 
     on_exit(fn ->
       unboxed(fn ->
-        ids = from(t in SharedThread, where: t.created_by == ^by, select: t.id)
-        Arca.Repo.delete_all(from(m in SharedMessage, where: m.thread_id in subquery(ids)))
+        ids = from(t in Thread, where: t.created_by == ^by, select: t.id)
+        Arca.Repo.delete_all(from(m in Message, where: m.thread_id in subquery(ids)))
         Arca.Repo.delete_all(from(m in SharedThreadMember, where: m.thread_id in subquery(ids)))
-        Arca.Repo.delete_all(from(t in SharedThread, where: t.created_by == ^by))
+        Arca.Repo.delete_all(from(t in Thread, where: t.created_by == ^by))
       end)
     end)
 
@@ -328,7 +431,7 @@ defmodule Arca.SharedMessagesRaceTest do
     seqs = for {:ok, message} <- answers, do: message.seq
     assert Enum.sort(seqs) == Enum.to_list(1..@appenders)
 
-    {:ok, messages} = unboxed(fn -> SharedMessages.list(server(), thread.id) end)
+    {:ok, messages} = unboxed(fn -> SharedMessages.list(server(), thread.id, by) end)
     assert Enum.map(messages, & &1.seq) == Enum.to_list(1..@appenders)
 
     assert Enum.sort(Enum.map(messages, & &1.content)) ==

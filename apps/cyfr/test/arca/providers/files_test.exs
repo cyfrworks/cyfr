@@ -1191,7 +1191,7 @@ defmodule Arca.Providers.FilesRaceTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.Providers.Files, as: Tool
-  alias Arca.Schemas.{Athanor, FileOffer, FileReceipt, SharedThread}
+  alias Arca.Schemas.{Athanor, FileOffer, FileReceipt, Thread}
   alias Ecto.Adapters.SQL.Sandbox
 
   # Listed out of filename order, so the rows' order in the table is not
@@ -1222,7 +1222,7 @@ defmodule Arca.Providers.FilesRaceTest do
         end
 
         Arca.Repo.delete_all(from(a in Athanor, where: a.id in ^ids))
-        Arca.Repo.delete_all(from(t in SharedThread, where: t.id == ^shared.id))
+        Arca.Repo.delete_all(from(t in Thread, where: t.id == ^shared.id))
       end)
 
       File.rm_rf!(base)

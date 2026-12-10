@@ -4,12 +4,12 @@
 defmodule Arca.SharedThreadsTest do
   @moduledoc """
   Shared threads: a thread of people made with its first seat, found by its
-  id and listed by the people seated in it, renamed, archived and reopened
-  with its generation raised each time; and a pair of two people, made once
-  and found by either of them, which two callers asking at once cannot both
-  make (`Arca.SharedThreadsRaceTest`). The caps on threads and pairs are
-  `Arca.SharedThreadsCapsTest`'s. Every function is the platform's and
-  refuses an athanor's actor.
+  id and through a reader's seat, listed by the people seated in it with
+  its people and what is unread, renamed, closed and reopened; and a pair
+  of two people, made once and found by either of them, which two callers
+  asking at once cannot both make (`Arca.SharedThreadsRaceTest`). The caps
+  on threads and pairs are `Arca.SharedThreadsCapsTest`'s. Every function
+  is the platform's and refuses an athanor's actor.
   """
 
   use ExUnit.Case, async: true
@@ -17,7 +17,7 @@ defmodule Arca.SharedThreadsTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{SharedMessages, SharedThreadMembers, SharedThreads}
-  alias Arca.Schemas.SharedThread
+  alias Arca.Schemas.Thread
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -43,7 +43,7 @@ defmodule Arca.SharedThreadsTest do
   end
 
   describe "create/2" do
-    test "makes an active titled thread at generation 1 and seats its maker" do
+    test "makes an open titled thread of no athanor and seats its maker" do
       by = person()
 
       assert {:ok, thread} = SharedThreads.create(server(), %{title: "Plans", created_by: by})
@@ -52,11 +52,10 @@ defmodule Arca.SharedThreadsTest do
                kind: "shared",
                title: "Plans",
                pair_of: nil,
-               status: "active",
+               athanor_id: nil,
                created_by: ^by,
                archived_at: nil,
-               last_message_at: nil,
-               security_generation: 1
+               last_message_at: nil
              } = thread
 
       assert "sth_" <> _ = thread.id
@@ -67,7 +66,7 @@ defmodule Arca.SharedThreadsTest do
     end
 
     test "refuses a missing title or a maker who is not a person, writing nothing" do
-      before = Arca.Repo.aggregate(SharedThread, :count)
+      before = Arca.Repo.aggregate(Thread, :count)
 
       assert {:error, {:invalid, %{title: [_]}}} =
                SharedThreads.create(server(), %{title: "  ", created_by: person()})
@@ -75,13 +74,30 @@ defmodule Arca.SharedThreadsTest do
       assert {:error, {:invalid, %{title: [_], created_by: [_]}}} =
                SharedThreads.create(server(), %{created_by: "webhook:x"})
 
-      assert Arca.Repo.aggregate(SharedThread, :count) == before
+      assert Arca.Repo.aggregate(Thread, :count) == before
     end
   end
 
   describe "get/2" do
     test "answers not_found for an id no thread holds" do
       assert {:error, :not_found} = SharedThreads.get(server(), "sth_nobody")
+    end
+  end
+
+  describe "get/3" do
+    test "answers the thread through the reader's seat, and not_found to anyone not seated" do
+      {thread, by} = thread!()
+      removed = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, removed, by)
+      {:ok, _} = SharedThreadMembers.remove(server(), thread.id, removed, by)
+
+      assert {:ok, ^thread} = SharedThreads.get(server(), thread.id, by)
+
+      for who <- [person(), removed] do
+        assert {:error, :not_found} = SharedThreads.get(server(), thread.id, who)
+      end
+
+      assert {:error, :not_found} = SharedThreads.get(server(), "sth_nobody", by)
     end
   end
 
@@ -92,7 +108,7 @@ defmodule Arca.SharedThreadsTest do
 
       assert {:ok, pair} = SharedThreads.pair(server(), b, a)
 
-      assert %{kind: "pair", title: nil, status: "active", created_by: ^b} = pair
+      assert %{kind: "pair", title: nil, archived_at: nil, created_by: ^b} = pair
       assert pair.pair_of == a <> ":" <> b
 
       {:ok, seats} = SharedThreadMembers.list(server(), pair.id)
@@ -160,6 +176,30 @@ defmodule Arca.SharedThreadsTest do
       {:ok, threads} = SharedThreads.list_for(server(), by)
       refute quiet.id in Enum.map(threads, & &1.id)
     end
+
+    test "carries each thread's people, oldest first, and what someone else wrote past the reader's mark" do
+      {thread, by} = thread!()
+      {quiet, _} = thread!("Quiet")
+      who = person()
+      id = "per_#{System.unique_integer([:positive])}"
+      {:ok, seat} = SharedThreadMembers.seat(server(), thread.id, who, by)
+      {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
+      {:ok, _} = SharedThreadMembers.seat(server(), quiet.id, who, quiet.created_by)
+
+      for {author, content} <- [{by, "a"}, {who, "b"}, {who, "c"}],
+          do:
+            {:ok, _} =
+              SharedMessages.append(server(), thread.id, %{author: author, content: content})
+
+      assert {:ok, [listed]} = SharedThreads.list_for(server(), by)
+      assert %{id: thread_id, unread: 2, people: [%{user_id: ^by}, ^seat, ^invitation]} = listed
+      assert thread_id == thread.id
+
+      {:ok, threads} = SharedThreads.list_for(server(), who)
+      assert [{thread.id, 1}, {quiet.id, 0}] == Enum.map(threads, &{&1.id, &1.unread})
+
+      assert {:ok, []} = SharedThreads.list_for(server(), person())
+    end
   end
 
   describe "rename/3" do
@@ -189,17 +229,16 @@ defmodule Arca.SharedThreadsTest do
   end
 
   describe "archive/2 and unarchive/2" do
-    test "archive and reopen a thread, each raising its generation once" do
+    test "close and reopen a thread, each once" do
       {thread, _} = thread!()
 
       assert {:ok, archived} = SharedThreads.archive(server(), thread.id, thread.created_by)
-      assert %{status: "archived", security_generation: 2} = archived
       assert %DateTime{} = archived.archived_at
 
       assert {:ok, ^archived} = SharedThreads.archive(server(), thread.id, thread.created_by)
 
       assert {:ok, reopened} = SharedThreads.unarchive(server(), thread.id, thread.created_by)
-      assert %{status: "active", archived_at: nil, security_generation: 3} = reopened
+      assert %{archived_at: nil} = reopened
       assert {:ok, ^reopened} = SharedThreads.unarchive(server(), thread.id, thread.created_by)
     end
 
@@ -210,7 +249,7 @@ defmodule Arca.SharedThreadsTest do
       {:ok, _} = SharedThreads.archive(server(), pair.id, pair.created_by)
 
       assert {:error, :pair} = SharedThreads.unarchive(server(), pair.id, pair.created_by)
-      assert {:ok, %{status: "archived"}} = SharedThreads.get(server(), pair.id)
+      assert {:ok, %{archived_at: %DateTime{}}} = SharedThreads.get(server(), pair.id)
       assert {:error, :not_found} = SharedThreads.archive(server(), "sth_nobody", person())
       assert {:error, :not_found} = SharedThreads.unarchive(server(), "sth_nobody", person())
     end
@@ -224,6 +263,7 @@ defmodule Arca.SharedThreadsTest do
           fn -> SharedThreads.create(actor, %{title: "x", created_by: by}) end,
           fn -> SharedThreads.pair(actor, by, person()) end,
           fn -> SharedThreads.get(actor, thread.id) end,
+          fn -> SharedThreads.get(actor, thread.id, by) end,
           fn -> SharedThreads.list_for(actor, by) end,
           fn -> SharedThreads.rename(actor, thread.id, thread.created_by, "x") end,
           fn -> SharedThreads.archive(actor, thread.id, thread.created_by) end,
@@ -246,7 +286,7 @@ defmodule Arca.SharedThreadsTest do
       {:ok, _} = SharedThreads.archive(server(), thread.id, by)
       assert {:error, :not_member} = SharedThreads.unarchive(server(), thread.id, stranger)
 
-      assert {:ok, %{title: "Plans", status: "archived", security_generation: 2}} =
+      assert {:ok, %{title: "Plans", archived_at: %DateTime{}}} =
                SharedThreads.get(server(), thread.id)
     end
 
@@ -258,14 +298,14 @@ defmodule Arca.SharedThreadsTest do
 
       assert {:error, :not_member} = SharedThreads.rename(server(), thread.id, who, "Mine")
       assert {:error, :not_member} = SharedThreads.archive(server(), thread.id, who)
-      assert {:ok, %{title: "Plans", status: "active"}} = SharedThreads.get(server(), thread.id)
+      assert {:ok, %{title: "Plans", archived_at: nil}} = SharedThreads.get(server(), thread.id)
     end
   end
 
   defp active_pairs(pair_of),
     do:
       Arca.Repo.aggregate(
-        from(t in SharedThread, where: t.pair_of == ^pair_of and t.status == "active"),
+        from(t in Thread, where: t.pair_of == ^pair_of and is_nil(t.archived_at)),
         :count
       )
 end
@@ -273,9 +313,10 @@ end
 defmodule Arca.SharedThreadsCapsTest do
   @moduledoc """
   The caps a shared thread's making counts: `max_shared_threads_per_person`
-  bounds the threads a person made that stand active, and
-  `max_pairs_per_person` the active pairs each of a new pair's two sits
-  in, while a pair found again is not counted. The suite's cap port admits
+  bounds the threads a person made that stand open, whether they still sit
+  in them or not, and `max_pairs_per_person` the open pairs each of a new
+  pair's two sits in, the caller's partner's too, while a pair found again
+  is not counted. The suite's cap port admits
   everything (`Arca.Test.Caps`), so these cases install one of their own
   that holds the ceiling a case names; sync, because the port is one
   process-wide term, put back after each case.
@@ -286,7 +327,7 @@ defmodule Arca.SharedThreadsCapsTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.SharedThreads
-  alias Arca.Schemas.SharedThread
+  alias Arca.Schemas.Thread
 
   defmodule Ceilings do
     @moduledoc false
@@ -325,7 +366,7 @@ defmodule Arca.SharedThreadsCapsTest do
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   defp made_by(by),
-    do: Arca.Repo.aggregate(from(t in SharedThread, where: t.created_by == ^by), :count)
+    do: Arca.Repo.aggregate(from(t in Thread, where: t.created_by == ^by), :count)
 
   # A thread of people that `people` sit in together, made by someone else,
   # so their own counts are untouched: what a pair asks of its two.
@@ -373,14 +414,29 @@ defmodule Arca.SharedThreadsCapsTest do
     assert {:error, {:limit_reached, :max_shared_threads_per_person, 1}} =
              SharedThreads.unarchive(server(), first.id, by)
 
-    assert {:ok, %{status: "archived", security_generation: 2}} =
-             SharedThreads.get(server(), first.id)
+    assert {:ok, %{archived_at: %DateTime{}}} = SharedThreads.get(server(), first.id)
 
     {:ok, _} = SharedThreads.archive(server(), second.id, by)
-    assert {:ok, %{status: "active"}} = SharedThreads.unarchive(server(), first.id, by)
+    assert {:ok, %{archived_at: nil}} = SharedThreads.unarchive(server(), first.id, by)
+  end
+
+  test "a creator who left their thread still counts it while it stands open" do
+    by = person()
+    other = person()
+    Ceilings.put(:max_shared_threads_per_person, 1)
+    {:ok, left} = SharedThreads.create(server(), %{title: "Left", created_by: by})
+    {:ok, _} = Arca.SharedThreadMembers.seat(server(), left.id, other, by)
+    {:ok, %{ended: false}} = Arca.SharedThreadMembers.leave(server(), left.id, by)
+
+    assert {:error, {:limit_reached, :max_shared_threads_per_person, 1}} =
+             SharedThreads.create(server(), %{title: "Two", created_by: by})
+
+    assert made_by(by) == 1
+    assert {:ok, %{archived_at: nil}} = SharedThreads.get(server(), left.id, other)
   end
 
   test "a new pair is refused when either of its two is at max_pairs_per_person, " <>
+         "the partner's counted through pairs the caller never sat in, " <>
          "and a pair found again is not counted" do
     [a, b, c, d] = for _ <- 1..4, do: person()
     together!([a, b, c, d])
@@ -390,10 +446,16 @@ defmodule Arca.SharedThreadsCapsTest do
     assert {:error, {:limit_reached, :max_pairs_per_person, 1}} =
              SharedThreads.pair(server(), a, c)
 
+    # `c` sits in no pair: `a`'s count is the one that refuses it.
     assert {:error, {:limit_reached, :max_pairs_per_person, 1}} =
              SharedThreads.pair(server(), c, a)
 
     assert made_by(c) == 0
+
+    assert Arca.Repo.aggregate(
+             from(t in Thread, where: t.pair_of == ^Enum.join(Enum.sort([a, c]), ":")),
+             :count
+           ) == 0
 
     assert {:ok, ^pair} = SharedThreads.pair(server(), b, a)
     assert {:ok, ^pair} = SharedThreads.pair(server(), a, b)
@@ -413,7 +475,7 @@ defmodule Arca.SharedThreadsRaceTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, SharedThreads}
-  alias Arca.Schemas.{Lease, SharedThread, SharedThreadMember}
+  alias Arca.Schemas.{Lease, SharedThreadMember, Thread}
   alias Ecto.Adapters.SQL.Sandbox
 
   defp server, do: Arca.Test.Actor.platform()
@@ -440,7 +502,7 @@ defmodule Arca.SharedThreadsRaceTest do
     on_exit(fn ->
       unboxed(fn ->
         ids =
-          from(t in SharedThread,
+          from(t in Thread,
             where: t.pair_of == ^pair_of or t.id == ^shared.id,
             select: t.id
           )
@@ -448,7 +510,7 @@ defmodule Arca.SharedThreadsRaceTest do
         Arca.Repo.delete_all(from(m in SharedThreadMember, where: m.thread_id in subquery(ids)))
 
         Arca.Repo.delete_all(
-          from(t in SharedThread, where: t.pair_of == ^pair_of or t.id == ^shared.id)
+          from(t in Thread, where: t.pair_of == ^pair_of or t.id == ^shared.id)
         )
       end)
     end)
@@ -465,7 +527,7 @@ defmodule Arca.SharedThreadsRaceTest do
 
     unboxed(fn ->
       assert [^id] =
-               Arca.Repo.all(from(t in SharedThread, where: t.pair_of == ^pair_of, select: t.id))
+               Arca.Repo.all(from(t in Thread, where: t.pair_of == ^pair_of, select: t.id))
 
       assert Arca.Repo.aggregate(from(m in SharedThreadMember, where: m.thread_id == ^id), :count) ==
                2

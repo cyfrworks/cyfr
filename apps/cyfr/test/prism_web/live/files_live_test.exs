@@ -958,15 +958,13 @@ defmodule PrismWeb.FilesLiveTest do
       {view, _html} = mount_athanor(conn, "/files?p=data")
       view |> element(~s(#files-entries input[phx-value-path="data/a.txt"])) |> render_click()
 
-      Arca.Repo.query!("ALTER TABLE shared_thread_members RENAME TO shared_thread_members_gone")
+      Arca.Repo.query!("ALTER TABLE thread_members RENAME TO thread_members_gone")
 
       html =
         try do
           view |> element("#files-send-copy") |> render_click()
         after
-          Arca.Repo.query!(
-            "ALTER TABLE shared_thread_members_gone RENAME TO shared_thread_members"
-          )
+          Arca.Repo.query!("ALTER TABLE thread_members_gone RENAME TO thread_members")
         end
 
       refute html =~ "You share no thread with anyone yet."

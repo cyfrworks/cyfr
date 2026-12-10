@@ -137,7 +137,8 @@ defmodule Aqua.RoomExcerptTest do
     reader: reader,
     thread: thread
   } do
-    say(reader, thread, "huge " <> String.duplicate("é", @max_bytes))
+    # Past the excerpt's bound and within a line's own (32 KiB).
+    say(reader, thread, "huge " <> String.duplicate("é", div(@max_bytes, 2) + 100))
 
     assert {:ok, text} = RoomExcerpt.read(me, room(thread, %{title: "Huge"}))
     assert text =~ "huge "

@@ -28,10 +28,13 @@ defmodule Arca.TenantTablesTest do
     ConsumerReceipt,
     FencedDocument,
     FencedDocumentFloor,
+    Message,
     ObjectGeneration,
     ObjectRevision,
     OutboxRecord,
-    StorageStaging
+    SharedThreadMember,
+    StorageStaging,
+    Thread
   }
 
   setup tags do
@@ -191,10 +194,55 @@ defmodule Arca.TenantTablesTest do
     assert object_rows(kept) == %{revisions: 2, generations: 3}
   end
 
+  test "an athanor's own threads go with it, and the shared thread and the pair its person sits in stay whole" do
+    [purged, kept] = for _ <- 1..2, do: person()
+    server = Arca.Test.Actor.platform()
+
+    for actor <- [purged, kept], _ <- 1..2 do
+      {:ok, own} = Arca.Test.Days.thread(actor)
+
+      {:ok, _} =
+        Arca.ThreadStorage.append(actor, own.id, %{
+          author: actor.user_id,
+          sent_by: "person",
+          content: "mine"
+        })
+    end
+
+    {:ok, shared} =
+      Arca.SharedThreads.create(server, %{title: "Plans", created_by: purged.user_id})
+
+    {:ok, _} = Arca.SharedThreadMembers.seat(server, shared.id, kept.user_id, purged.user_id)
+    {:ok, pair} = Arca.SharedThreads.pair(server, purged.user_id, kept.user_id)
+
+    for thread <- [shared, pair], %Prima.Actor{user_id: author} <- [purged, kept] do
+      {:ok, _} = Arca.SharedMessages.append(server, thread.id, %{author: author, content: "ours"})
+    end
+
+    together = [shared.id, pair.id]
+    assert shared_rows(together) == %{threads: 2, messages: 4, members: 4}
+
+    assert {:ok, counts} = Arca.Test.TenantTables.delete_all_for(purged)
+    assert counts["threads"] == 2
+    assert counts["messages"] == 2
+
+    assert own_rows(purged) == %{threads: 0, messages: 0}
+    assert own_rows(kept) == %{threads: 2, messages: 2}
+    assert shared_rows(together) == %{threads: 2, messages: 4, members: 4}
+  end
+
   # ---- helpers ---------------------------------------------------------------
 
   defp actor,
     do: Arca.Test.Actor.local(athanor_id: "ath_tt_#{System.unique_integer([:positive])}")
+
+  # A person's caller in an athanor of their own, as a shared thread seats.
+  defp person do
+    Arca.Test.Actor.local(
+      athanor_id: "ath_tt_#{System.unique_integer([:positive])}",
+      user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+    )
+  end
 
   defp publish(actor, key, revision_read, slot) do
     {:ok, staged} = Arca.Storage.stage(actor, "attempt-#{System.unique_integer()}", key)
@@ -229,6 +277,29 @@ defmodule Arca.TenantTablesTest do
       generations:
         Arca.Repo.aggregate(
           from(g in ObjectGeneration, where: g.athanor_id == ^athanor_id),
+          :count
+        )
+    }
+  end
+
+  defp own_rows(%Prima.Actor{athanor_id: athanor_id}) do
+    %{
+      threads: Arca.Repo.aggregate(from(t in Thread, where: t.athanor_id == ^athanor_id), :count),
+      messages:
+        Arca.Repo.aggregate(from(m in Message, where: m.athanor_id == ^athanor_id), :count)
+    }
+  end
+
+  # A shared thread's or a pair's rows: the threads, their lines and their
+  # people, none of which an athanor holds.
+  defp shared_rows(thread_ids) do
+    %{
+      threads: Arca.Repo.aggregate(from(t in Thread, where: t.id in ^thread_ids), :count),
+      messages:
+        Arca.Repo.aggregate(from(m in Message, where: m.thread_id in ^thread_ids), :count),
+      members:
+        Arca.Repo.aggregate(
+          from(m in SharedThreadMember, where: m.thread_id in ^thread_ids),
           :count
         )
     }

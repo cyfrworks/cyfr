@@ -286,10 +286,11 @@ defmodule Arca.SharedThreads do
   def get(%Prima.Actor{scope: :platform} = actor, id, user_id)
       when is_binary(id) and is_binary(user_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.SharedThreads.get", fn ->
-      from(t in Thread,
-        join: m in SharedThreadMember,
-        on: m.thread_id == t.id and m.user_id == ^user_id and m.status == "active",
-        where: t.id == ^id
+      from(m in SharedThreadMember,
+        join: t in Thread,
+        on: t.id == m.thread_id,
+        where: m.thread_id == ^id and m.user_id == ^user_id and m.status == "active",
+        select: t
       )
       |> Arca.Repo.one()
       |> found()

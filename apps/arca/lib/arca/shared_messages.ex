@@ -104,7 +104,6 @@ defmodule Arca.SharedMessages do
   # takes none (`:archived`).
   @spec insert!(String.t(), map(), DateTime.t()) ::
           {:ok, Message.t()} | {:error, :not_found | :archived}
-  # arca:unscoped-ok a shared thread is no athanor's; its row is written by its id under its lock.
   # arca:db-raise-ok a step inside the caller's transaction.
   def insert!(thread_id, fields, %DateTime{} = now)
       when is_binary(thread_id) and is_map(fields) do
