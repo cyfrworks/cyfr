@@ -2747,9 +2747,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "when the chat is archived while the panel is closed on it, its floating line is taken down and the next does not float",
+    test "when the chat is archived while the panel is closed on it, its floating lines are taken down and the next does not float",
          %{conn: conn, user: user, other: other, team: team} do
-      panel = closed_on!(desktop!(conn), user, team)
+      # The page loaded on the chat's address, the panel closed: the
+      # panel holds no pick of it, only the screen.
+      view = desktop!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => team.id, "first" => true})
+      panel = child!(view, "aqua-panel")
+      wait_until(fn -> :sys.get_state(panel.pid).socket.assigns.screen == team.id end)
+      assert is_nil(:sys.get_state(panel.pid).socket.assigns.external)
       {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
       wait_until(fn -> has_element?(panel, chat_afloat(said)) end, 5_000, "the chat's line")
       {:ok, last} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "last word")
