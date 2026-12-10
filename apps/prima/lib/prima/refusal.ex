@@ -9,13 +9,13 @@ defmodule Prima.Refusal do
   A producer returns its own reason term; `classify/1` turns it into
   `%Prima.Refusal{class, reason, message}`, the normalized form every edge
   reads — the wire, the console, stored rows, bus payloads. The class is
-  one of sixteen (`classes/0`) and decides status and code at each
+  one of fifteen (`classes/0`) and decides status and code at each
   surface; the message is a sentence with no internal field name, no
   Elixir syntax and no `inspect/1` of a term.
 
   `confirmation_required` is a class of its own: the change stands and
-  waits for the person's fresh confirmation, so it is neither a denial
-  (`forbidden`) nor a consent to give (`consent_required`).
+  waits for the person's fresh confirmation, so it is no denial
+  (`forbidden`).
 
   The authorization vocabulary is `Sanctum.Unauthorized`'s, which
   classifies its own reasons; `Sanctum.Refusals.classify/1` tries it first
@@ -40,7 +40,6 @@ defmodule Prima.Refusal do
   @type class ::
           :unauthenticated
           | :forbidden
-          | :consent_required
           | :confirmation_required
           | :setup_required
           | :invalid_argument
@@ -67,7 +66,6 @@ defmodule Prima.Refusal do
   @classes [
     :unauthenticated,
     :forbidden,
-    :consent_required,
     :confirmation_required,
     :setup_required,
     :invalid_argument,
@@ -84,12 +82,6 @@ defmodule Prima.Refusal do
   ]
 
   @unconfirmed "The outcome could not be confirmed."
-
-  # A grant not given yet, in the one sentence every place says it in,
-  # and what granting it is there (`:ungranted`).
-  @grant_states %{
-    ungranted: {"You have not granted yet what Aqua and its crew members may use.", "grant it"}
-  }
 
   # The consent signals' tags and shape, read from their owner rather
   # than spelled: this table, `is_consent_signal/2` and every surface that
@@ -135,7 +127,6 @@ defmodule Prima.Refusal do
     "endpoints_immutable" => :invalid_argument,
     "connection_not_granted" => :setup_required,
     "connection_cap" => :rate_limited,
-    "grant_expired" => :consent_required,
     # An attached request's egress refusals, by the type a guest's own
     # fetch is refused with, and the rate and size it is charged against.
     "method_blocked" => :forbidden,
@@ -166,8 +157,7 @@ defmodule Prima.Refusal do
       {:invalid_argument, "An OAuth entry's endpoints are fixed when it is created."},
     connection_not_granted:
       {:setup_required, "This account is not granted to the reagent; grant it first."},
-    connection_cap: {:rate_limited, "This key's request cap for today is reached."},
-    grant_expired: {:consent_required, "The grant for this account has expired; grant it again."}
+    connection_cap: {:rate_limited, "This key's request cap for today is reached."}
   }
 
   # A turn or a runner refused a transition the caller asked for: the
@@ -329,7 +319,7 @@ defmodule Prima.Refusal do
        "turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`"}
   }
 
-  @doc "The sixteen refusal classes."
+  @doc "The fifteen refusal classes."
   @spec classes() :: [class()]
   def classes, do: @classes
 
@@ -337,7 +327,6 @@ defmodule Prima.Refusal do
     invalid_argument: 400,
     unauthenticated: 401,
     forbidden: 403,
-    consent_required: 403,
     # RFC 6585 §3: the request stands and needs its confirmation first —
     # neither a denial (403) nor a conflict (409).
     confirmation_required: 428,
@@ -473,15 +462,6 @@ defmodule Prima.Refusal do
       nil -> Prima.LoggerContext.shape(reason)
     end
   end
-
-  @doc """
-  What the person does on the Aqua page about a grant in `state`
-  (`:ungranted`), in the words a refusal ends with where nothing else is
-  offered.
-  """
-  @spec grant_action(:ungranted) :: String.t()
-  def grant_action(state) when is_map_key(@grant_states, state),
-    do: on_aqua_page(elem(@grant_states[state], 1))
 
   @doc """
   The JSON-RPC code name a row answers with in place of its class's code,
@@ -892,11 +872,6 @@ defmodule Prima.Refusal do
       {:setup_required,
        "#{member} has no model chosen yet — choose one on its card on the Aqua page"}
 
-  defp row({:crew_unready, member, :no_grant}) when is_binary(member),
-    do:
-      {:setup_required,
-       "#{member}'s brain needs only your grant — connect it from its card on the Aqua page"}
-
   # A brain that is a program stands on the row of its name alone
   # (`Aqua.Models`).
   defp row({:crew_unready, member, :program_missing}) when is_binary(member),
@@ -971,10 +946,6 @@ defmodule Prima.Refusal do
   defp row(:packs_moved),
     do: {:conflict, "Your packs changed while this program was starting; start it again."}
 
-  # A grant not given yet (`@grant_states`), bare, as the Aqua page and an
-  # empty thread say it.
-  defp row(:ungranted), do: {:consent_required, elem(@grant_states[:ungranted], 0)}
-
   # The grant of its model's key the turn pinned, given again or taken
   # back since: a turn continued from its rows, or a model's call, is
   # refused it.
@@ -1005,9 +976,6 @@ defmodule Prima.Refusal do
 
   defp row({:model_unreached, text}) when is_binary(text),
     do: {:unavailable, "The model could not be reached: #{text}"}
-
-  defp row({:crew_unready, member, :consent_damaged}) when is_binary(member),
-    do: {:corrupt, "#{member}'s brain's own grant is damaged — revoke it and grant it again"}
 
   defp row({:crew_unready, member, :unavailable}) when is_binary(member),
     do: {:unavailable, "#{member}'s brain cannot be read right now — retry shortly"}
@@ -1139,7 +1107,7 @@ defmodule Prima.Refusal do
   defp row(reason) when is_map_key(@credential, reason), do: Map.fetch!(@credential, reason)
 
   # A run that can read its credential runs no reagent, itself included,
-  # and calls no tool (`Prima.Authority.credential_holder?/2`); a guest
+  # and calls no tool (`Prima.Authority.credential_holder?/1`); a guest
   # error of the same name reads as it.
   defp row(:credential_holder),
     do:
@@ -1453,9 +1421,6 @@ defmodule Prima.Refusal do
   # A tincture invocation's outcomes (`Opus.invoke_tincture/3`).
   defp row(:invalid_params), do: {:invalid_argument, "The request's arguments are not valid"}
 
-  defp row(:consent_required),
-    do: {:consent_required, "The tincture is not consented to run here"}
-
   # More than one active profile answers the route: nothing says which.
   defp row({:ambiguous, ids}) when is_list(ids),
     do: {:conflict, "The reference matches more than one tincture."}
@@ -1576,17 +1541,6 @@ defmodule Prima.Refusal do
     do: {:conflict, "This attempt no longer owns the execution"}
 
   defp row(:conflict), do: {:conflict, "Another change landed first — read again and retry"}
-
-  # A launch whose root, as loaded, does not hold the account its decision
-  # bound (its entry, under the name its binding stored): nothing ran, and
-  # proposing it again is what to do. The launch itself answers
-  # in a sentence naming the account; this one is for a surface that
-  # renders the reason without it.
-  defp row(:approved_entry_moved),
-    do:
-      {:conflict,
-       "The account this launch was decided on has changed since, so nothing ran: propose it " <>
-         "again to run it on the account as it stands now."}
 
   # A run an API key narrowed to named tools may not start
   # (`Sanctum.ApiKey.admit_tool/2`).
@@ -2101,9 +2055,6 @@ defmodule Prima.Refusal do
       "CYFR_BROWSER is `tailnet`, but #{what}. Run `cyfr access browser tailnet`, which reads both from " <>
         "Tailscale."
 
-  defp signal_class(:setup_required), do: :setup_required
-  defp signal_class(:consent_required), do: :consent_required
-  defp signal_class(:consent_conflict), do: :conflict
   defp signal_class(:confirmation_required), do: :confirmation_required
 
   defp sha256_digest?(digest), do: Regex.match?(~r/\Asha256:[0-9a-f]{64}\z/, digest)
@@ -2269,9 +2220,6 @@ defmodule Prima.Refusal do
     do: {"#{member} did not start within #{minutes} minutes.", :again}
 
   defp start_failed(_member, _unknown), do: nil
-
-  # A grant's action as the Aqua page offers it (`grant_action/1`).
-  defp on_aqua_page(grant), do: String.capitalize(grant) <> " on your Aqua page."
 
   defp again(_member, :message), do: " Send a message to try again."
   defp again(member, :ask), do: " Ask #{member} for it again."

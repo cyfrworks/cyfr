@@ -4,14 +4,13 @@
 defmodule Prima.ActorTest do
   @moduledoc """
   An actor names the opening of the CYFR it acts in and carries its
-  tenant, plane, anonymous flag, tenancy scope and system flag beside its
-  four wire members; no actor is built without an opening. The wire map
+  tenant, plane, tenancy scope and system flag beside its four wire
+  members; no actor is built without an opening. The wire map
   carries exactly those four, round-trips through JSON, omits unset
   members, and decodes fail-closed: an unknown, missing or mistyped
   member, or a string member over 256 bytes, is refused. What it decodes
   to is a wire actor, never a live one: the CYFR, the tenant, the plane,
-  the anonymous flag, the scope and the system flag never cross the
-  wire — a worker cannot name a CYFR or claim platform scope or system
+  the scope and the system flag never cross the wire — a worker cannot name a CYFR or claim platform scope or system
   authority by sending one back.
   """
   use ExUnit.Case, async: true
@@ -50,7 +49,7 @@ defmodule Prima.ActorTest do
   defp tenant_resolved?(%Actor{athanor_id: id}) when is_binary(id), do: true
   defp tenant_resolved?(%Actor{}), do: false
 
-  test "defaults to no tenant, the external plane, a caller that is not anonymous, its own athanor's scope and no system authority" do
+  test "defaults to no tenant, the external plane, its own athanor's scope and no system authority" do
     assert %Actor{instance: @instance} == %Actor{
              instance: @instance,
              user_id: nil,
@@ -59,32 +58,29 @@ defmodule Prima.ActorTest do
              client_ip: nil,
              athanor_id: nil,
              plane: :external,
-             anonymous: false,
              scope: :athanor,
              system: false
            }
   end
 
-  test "carries the tenant, the plane and the anonymous flag beside the wire members" do
-    actor = %{@full | athanor_id: "ath_01a09fee", plane: :guest, anonymous: true}
+  test "carries the tenant and the plane beside the wire members" do
+    actor = %{@full | athanor_id: "ath_01a09fee", plane: :guest}
 
     assert actor.athanor_id == "ath_01a09fee"
     assert actor.plane == :guest
-    assert actor.anonymous
 
     assert {actor.user_id, actor.request_id, actor.authenticated, actor.client_ip} ==
              {@full.user_id, @full.request_id, @full.authenticated, @full.client_ip}
   end
 
-  test "an anonymous caller with a tenant and no tenant at all are different actors" do
-    anonymous = %Actor{instance: @instance, athanor_id: "ath_01a09fee", anonymous: true}
+  test "a caller with a tenant and no tenant at all are different actors" do
+    tenanted = %Actor{instance: @instance, athanor_id: "ath_01a09fee"}
     untenanted = %Actor{instance: @instance, user_id: "usr_1", authenticated: true}
 
     # A nil athanor is refused before any query, and it is never a sentinel.
-    assert tenant_resolved?(anonymous)
+    assert tenant_resolved?(tenanted)
     refute tenant_resolved?(untenanted)
     assert untenanted.athanor_id == nil
-    refute untenanted.anonymous
   end
 
   describe "system/1" do
@@ -97,14 +93,12 @@ defmodule Prima.ActorTest do
                client_ip: nil,
                athanor_id: nil,
                plane: :external,
-               anonymous: false,
                scope: :platform,
                system: true
              }
 
-      # No tenant resolved, and not the anonymous caller that has one.
+      # No tenant resolved.
       refute tenant_resolved?(Actor.system(@instance))
-      refute Actor.system(@instance).anonymous
     end
 
     test "an internal task inside one athanor keeps the system authority and gives up the cross-tenant read" do
@@ -154,7 +148,6 @@ defmodule Prima.ActorTest do
         @full
         | athanor_id: "ath_01a09fee",
           plane: :guest,
-          anonymous: true,
           scope: :platform,
           system: true,
           platform_admin: true
@@ -228,12 +221,11 @@ defmodule Prima.ActorTest do
              Prima.JCS.encode(Actor.to_wire(%Actor{instance: @instance, user_id: "usr_1"}))
   end
 
-  test "the tenant, the plane, the anonymous flag, the scope and the system flag never cross the wire" do
+  test "the tenant, the plane, the scope and the system flag never cross the wire" do
     host_side = %{
       @full
       | athanor_id: "ath_01a09fee",
         plane: :guest,
-        anonymous: true,
         scope: :platform,
         system: true
     }
@@ -246,14 +238,13 @@ defmodule Prima.ActorTest do
     assert {:ok, decoded} = wire |> json_round_trip() |> Actor.from_wire()
     assert decoded == @full_wire
 
-    # What comes back has no tenant, plane, anonymous flag, scope, system
-    # flag or platform-admin capability to read at all.
+    # What comes back has no tenant, plane, scope, system flag or
+    # platform-admin capability to read at all.
     assert fields(decoded) == @wire_fields
 
     for {key, value} <- [
           {"athanor_id", "ath_01a09fee"},
           {"plane", "guest"},
-          {"anonymous", true},
           {"scope", "platform"},
           {"system", true},
           {"platform_admin", true}

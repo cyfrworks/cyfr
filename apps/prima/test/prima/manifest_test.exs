@@ -360,16 +360,4 @@ defmodule Prima.ManifestTest do
       refute Manifest.declares_tools?(nil)
     end
   end
-
-  describe "valid_connect_domain?/1" do
-    test "a bare domain, optionally wildcarded, and nothing else" do
-      for good <- ["api.example.com", "*.example.org", "a-b.example.io"] do
-        assert Manifest.valid_connect_domain?(good), good
-      end
-
-      for bad <- ["*", "https://x.com", "1.2.3.4", "x.com/path", "x.com:8080", "evil.com\n", 7] do
-        refute Manifest.valid_connect_domain?(bad), inspect(bad)
-      end
-    end
-  end
 end

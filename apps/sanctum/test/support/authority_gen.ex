@@ -72,15 +72,12 @@ defmodule Sanctum.Test.AuthorityGen do
 
   @doc """
   A random resource set for one edge; sometimes empty (invocation-only).
-  A bound vault is an athanor entry with its destination, attached or
-  disclose-only; its binding key is its place's, set where the edge is
-  placed (`build_graph/8`).
+  A credential need is unbound, attached or disclose-only.
   """
   def edge_resources do
     gen all(
-          vault? <- boolean(),
+          need? <- boolean(),
           attached? <- boolean(),
-          entry <- string(?a..?z, min_length: 3, max_length: 6),
           domains <- list_of(member_of(["a.example", "b.example"]), max_length: 2),
           tools <-
             list_of(member_of(["storage.read", "storage.write", "execution.run"]),
@@ -89,31 +86,16 @@ defmodule Sanctum.Test.AuthorityGen do
         ) do
       base = %{"egress" => %{"domains" => Enum.uniq(domains)}, "tools" => Enum.uniq(tools)}
 
-      if vault? do
-        vault = %{
-          "entry_id" => "vault-" <> entry,
-          "binding_digest" => "sha256:bind-" <> entry,
-          "scope" => "athanor",
-          "destination" => %{"hosts" => ["a.example"], "scheme" => "https"},
-          "projection" => %{"fields" => %{"value" => "value"}, "scopes" => []}
-        }
-
+      if need? do
+        need = %{"provider" => "a.example", "fields" => ["value"]}
         attach = %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
-        Map.put(base, "vault", if(attached?, do: Map.put(vault, "attach", attach), else: vault))
+        need = if attached?, do: Map.put(need, "attach", attach), else: need
+        Map.put(base, "needs", %{"key" => need})
       else
         base
       end
     end
   end
-
-  # An edge's bound vault takes the key of the place it is put.
-  defp placed(%{"vault" => vault} = resources, from, edge_key),
-    do: %{
-      resources
-      | "vault" => Map.put(vault, "binding_key", Blob.binding_key(from, edge_key, nil))
-    }
-
-  defp placed(resources, _from, _edge_key), do: resources
 
   @doc """
   A randomized graph: `{graph_map, meta}`.
@@ -186,9 +168,9 @@ defmodule Sanctum.Test.AuthorityGen do
       |> Enum.zip(resources_list)
       |> Enum.reduce(base_nodes, fn {{from, to, need}, resources}, acc ->
         key = Blob.edge_key(to, need)
-        put_in(acc, [from, "edges", key], placed(resources, from, key))
+        put_in(acc, [from, "edges", key], resources)
       end)
-      |> put_in([source, "edges", "@ingress"], placed(ingress_resources, source, "@ingress"))
+      |> put_in([source, "edges", "@ingress"], ingress_resources)
 
     activation = node_refs |> Enum.zip(digests) |> Map.new()
 
@@ -223,17 +205,9 @@ defmodule Sanctum.Test.AuthorityGen do
 
   @doc "Root an authority over a generated graph."
   def rooted({graph_map, meta}, opts \\ []) do
-    profile = %{
-      profile_id: "prof-gen",
-      consent_id: "consent-gen",
-      source_ref: meta.source,
-      kind: Keyword.get(opts, :kind, :owner),
-      invoke_mode: Keyword.get(opts, :invoke_mode, :open_inert),
-      activation: meta.activation
-    }
-
+    spec = %{source_ref: meta.source, activation: meta.activation}
     ceiling = Keyword.get_lazy(opts, :ceiling, &Sanctum.Policy.Ceiling.platform_ceiling/0)
-    {:ok, auth} = Authority.root(profile, blob!(graph_map), ceiling: ceiling)
+    {:ok, auth} = Authority.root(spec, blob!(graph_map), ceiling: ceiling)
     auth
   end
 

@@ -112,7 +112,7 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 - A frame never places, sizes or raises itself or another: the SDK's `key`, sent on the person's own `Ctrl+Alt` arrow inside the frame, asks the shell for that chord, which tiles the active tincture or moves threads.
 - A frame never performs the person's own acts (a grant, a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers. A canvas asks the person for nothing.
 - A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `consent_required`, `unauthenticated`, …), with its `message` and, when the server refused it, its `stage`.
-- A public tincture's page at its address calls the same SDK with no credential, under its public profile. No page in Prism, the CYFR app or the command line makes a tincture public yet.
+- A public tincture's page at its address calls the same SDK with no credential. No page in Prism, the CYFR app or the command line makes a tincture public yet.
 
 The SDK talks only to these routes, with the frame's credential as a bearer, and over its stream connection, the credential in each subscription:
 

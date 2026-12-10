@@ -338,7 +338,7 @@ defmodule Prima.MCP.MessageTest do
 
     test "code?/1 knows exactly the table names" do
       assert Message.code?(:invalid_params)
-      assert Message.code?(:consent_conflict)
+      assert Message.code?(:setup_required)
       refute Message.code?(:no_such_code)
       refute Message.code?("invalid_params")
     end
@@ -351,7 +351,7 @@ defmodule Prima.MCP.MessageTest do
     test "each consent signal has its own code in the -335xx band" do
       codes = for tag <- Prima.ConsentSignal.tags(), do: Message.error_code(tag)
 
-      assert codes == [-33_501, -33_502, -33_503, -33_505]
+      assert codes == [-33_505]
       assert Message.error_code(:confirmation_required) == -33_505
     end
   end
@@ -373,7 +373,7 @@ defmodule Prima.MCP.MessageTest do
     end
 
     test "the override outranks the consent signal and the class" do
-      signal = refusal(:consent_required, {:consent_conflict, %{}})
+      signal = refusal(:forbidden, {:confirmation_required, %{"id" => "confirmation-7f3a"}})
       assert Message.refusal_code(signal, :tools_call, :auth_required) == :auth_required
 
       assert Message.refusal_code(refusal(:forbidden, :x), :tools_call, :auth_invalid) ==
@@ -383,7 +383,7 @@ defmodule Prima.MCP.MessageTest do
     test "a consent signal answers with its own tag" do
       for tag <- Prima.ConsentSignal.tags() do
         signal = {tag, %{"id" => "confirmation-7f3a"}}
-        assert Message.refusal_code(refusal(:consent_required, signal), :tools_call, nil) == tag
+        assert Message.refusal_code(refusal(:forbidden, signal), :tools_call, nil) == tag
       end
     end
 

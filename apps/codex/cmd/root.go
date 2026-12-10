@@ -300,7 +300,7 @@ func handleToolError(err error, prefix ...string) error {
 		}
 		return prompt.ErrAborted
 	}
-	if pending := (*mcp.ConsentError)(nil); errors.As(err, &pending) && pending.Tag == "confirmation_required" {
+	if pending := (*mcp.ConfirmationError)(nil); errors.As(err, &pending) && pending.Tag == "confirmation_required" {
 		return errors.New(confirmationSentence(pending))
 	}
 	if len(prefix) > 0 && prefix[0] != "" {
@@ -353,7 +353,7 @@ func str(value any) string {
 // is this request's secret: the CLI repeats the change under it and never
 // shows it. The person confirms the record on a device of theirs, which
 // names it by its ref and names this key or client as the one asking.
-func confirmationSentence(pending *mcp.ConsentError) string {
+func confirmationSentence(pending *mcp.ConfirmationError) string {
 	payload := pending.Payload
 	operation, _ := payload["operation"].(string)
 	if operation == "" {
@@ -413,7 +413,7 @@ func nextInterrupt() (<-chan os.Signal, func()) {
 	return next, func() { signal.Stop(next) }
 }
 
-func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, again bool) error {
+func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConfirmationError, again bool) error {
 	expiresAt, expires := confirmationExpiry(pending.Payload)
 	if !w.interactive() || (expires && !w.now().Before(expiresAt)) {
 		return pending
@@ -449,10 +449,10 @@ func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, 
 }
 
 // leave is the person's Ctrl-C at the wait: the request is withdrawn
-// (mcp.ConsentError.Withdraw), within w.bound and until a second Ctrl-C,
+// (mcp.ConfirmationError.Withdraw), within w.bound and until a second Ctrl-C,
 // and one line says what became of it. Every way out exits 130, and none
 // claims a cancel the CYFR did not report.
-func (w *confirmationWait) leave(pending *mcp.ConsentError, expiresAt time.Time, expires bool) error {
+func (w *confirmationWait) leave(pending *mcp.ConfirmationError, expiresAt time.Time, expires bool) error {
 	id, _ := pending.Payload["id"].(string)
 	ref := confirmation.Ref(id)
 	until := ""

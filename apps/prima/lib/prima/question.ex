@@ -172,8 +172,7 @@ defmodule Prima.Question.Preview do
   `caller` (its text, `Prima.Question.Caller`); the `deadline`; and
   whether a credential was `masked` in the summary or the operation. It
   carries no sentence: the words are the surface's, as
-  `Prima.Confirmation.Preview`'s are. `action` is the line's forerunner,
-  nil once its writer names the line.
+  `Prima.Confirmation.Preview`'s are.
   """
 
   alias Prima.Question.Time
@@ -182,7 +181,7 @@ defmodule Prima.Question.Preview do
     :publisher,
     :name,
     :release_digest,
-    :action,
+    :line,
     :title,
     :summary,
     :operation,
@@ -191,15 +190,14 @@ defmodule Prima.Question.Preview do
     :masked
   ]
 
-  @enforce_keys @fields -- [:action]
-  defstruct @fields ++ [line: nil]
+  @enforce_keys @fields
+  defstruct @fields
 
   @type t :: %__MODULE__{
           publisher: String.t(),
           name: String.t(),
           release_digest: String.t(),
-          action: String.t() | nil,
-          line: String.t() | nil,
+          line: String.t(),
           title: String.t(),
           summary: String.t(),
           operation: String.t(),

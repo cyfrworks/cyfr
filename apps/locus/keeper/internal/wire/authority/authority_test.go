@@ -76,19 +76,17 @@ func wire(t *testing.T) wireSections {
 }
 
 // Every authority reads to the limits its cursor stands on, a bound
-// cursor's other members read past; every one Prima refuses in a part the
-// service reads is refused; and one refused in a part the service carries
-// unread, marked so and no other way, is read.
+// cursor's other members read past, and every one Prima refuses in a part
+// the service reads is refused.
 func TestEveryAuthorityReadsAsPrimaReadsItsParts(t *testing.T) {
 	top := wire(t)
-	for _, raw := range wiretest.Cases(t, top.Read, 12) {
+	for _, raw := range wiretest.Cases(t, top.Read, 7) {
 		var c struct {
-			Why            string          `json:"why"`
-			Authority      json.RawMessage `json:"authority"`
-			Limits         wireLimits      `json:"limits"`
-			AttachedFields []string        `json:"attached_fields"`
+			Why       string          `json:"why"`
+			Authority json.RawMessage `json:"authority"`
+			Limits    wireLimits      `json:"limits"`
 		}
-		wiretest.Decode(t, raw, &c, []string{"why", "authority", "limits", "attached_fields"})
+		wiretest.Decode(t, raw, &c, []string{"why", "authority", "limits"})
 		a, err := read(t, c.Authority)
 		l := c.Limits
 		want := limits.Limits{Timeout: l.Timeout, MaxMemoryBytes: l.MaxMemoryBytes,
@@ -98,29 +96,15 @@ func TestEveryAuthorityReadsAsPrimaReadsItsParts(t *testing.T) {
 			t.Errorf("%s: %+v, %v", c.Why, a.Limits, err)
 		}
 	}
-	unread := 0
 	for _, raw := range wiretest.Cases(t, top.Refused, 20) {
 		var c struct {
 			Why       string          `json:"why"`
 			Authority json.RawMessage `json:"authority"`
-			Unread    *bool           `json:"unread_by_service"`
 		}
 		wiretest.Decode(t, raw, &c, []string{"why", "authority"})
-		_, err := read(t, c.Authority)
-		switch {
-		case c.Unread != nil && !*c.Unread:
-			t.Errorf("%s: a marker that says nothing", c.Why)
-		case c.Unread != nil:
-			unread++
-			if err != nil {
-				t.Errorf("%s: refused, though the service carries that part unread", c.Why)
-			}
-		case err == nil:
+		if _, err := read(t, c.Authority); err == nil {
 			t.Errorf("%s: read; Prima refuses it", c.Why)
 		}
-	}
-	if unread == 0 {
-		t.Error("no refused case is marked as carried unread")
 	}
 }
 

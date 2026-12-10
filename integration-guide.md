@@ -383,6 +383,7 @@ table after them they are every code the server can put on the wire.
 | -33106 | `uncertain` | The call may or may not have taken effect — check before retrying |
 | -33304 | `rate_limited` | Too many requests — back off and retry. Honour `Retry-After` when present |
 | -33305 | `request_cancelled` | The call was cancelled |
+| -33501 | `setup_required` | Something the person sets up first is missing — a key, a model, the CYFR's own setup; the message says what |
 | -33505 | `confirmation_required` | A sensitive change waits for the person's fresh confirmation and nothing was changed; `error.data.payload.id` is the asking client's own secret for this request — keep it, and never log or show it. The person confirms it with a fresh proof; `confirmation.pending` lists the pending confirmation by its ref, never by that id, and names the client that asked. Once it is confirmed, repeat the same `tools/call` with `params._meta["cyfr/confirmationId"]` set to that id, never as an argument: a repeat before the proof answers the same id and changes nothing, and a value not spelled `cnf_` and 43 base64url characters is refused `-32602` at HTTP 400 ([Typed errors](#typed-errors)). `params._meta["cyfr/confirmationWithdraw"]` `true` beside that id withdraws the request instead ([Error Responses](#error-responses)); any other value, or one with no id beside it, is refused the same way |
 
 `-33304` is the one to branch on for backoff; `-33505` is a fresh

@@ -382,7 +382,7 @@ func TestConfirmationSentence(t *testing.T) {
 	t.Cleanup(func() { time.Local = local })
 
 	tag, payload := loadSignal(t).value(t)
-	text := confirmationSentence(&mcp.ConsentError{Tag: tag, Payload: payload})
+	text := confirmationSentence(&mcp.ConfirmationError{Tag: tag, Payload: payload})
 
 	want := "Confirmation required: vault.create needs a fresh confirmation; nothing was changed.\n" +
 		"  Confirm " + pendingRef + " in Prism or on the box before 2026-09-21 23:48:20 GMT+9:30, where this key or client is named as the one asking."
@@ -414,13 +414,13 @@ func newWait(interactive bool, lines chan []byte, now func() time.Time) (*confir
 
 // pendingAt is the vector's signal as the client reads it, waiting on the
 // confirmation whose secret is id and expiring at expiresAt.
-func pendingAt(t *testing.T, id string, expiresAt time.Time) *mcp.ConsentError {
+func pendingAt(t *testing.T, id string, expiresAt time.Time) *mcp.ConfirmationError {
 	t.Helper()
 	v := loadSignal(t)
 	tag, payload := v.value(t)
 	payload["id"] = id
 	payload["expires_at"] = expiresAt.UTC().Format(time.RFC3339Nano)
-	return &mcp.ConsentError{Tag: tag, Message: v.Signal.Message, Payload: payload}
+	return &mcp.ConfirmationError{Tag: tag, Message: v.Signal.Message, Payload: payload}
 }
 
 // Off a terminal the wait ends at once with the signal, which the command

@@ -4,9 +4,8 @@
 defmodule Prima.Manifest.Tincture do
   @moduledoc """
   What a tincture declares about its frame, beside its entry: the blocks
-  of the manifest's `tincture` object and their digest, the subjects an
-  app is opened with, and the `connect` origins its frame may reach
-  (`connect/1`).
+  of the manifest's `tincture` object and the subjects an app is opened
+  with.
 
     * `frame` — `capabilities` (names; which names exist, and what each
       opens, are `Compendium.Tincture.Rules`'), `background` (a boolean,
@@ -34,18 +33,6 @@ defmodule Prima.Manifest.Tincture do
   (`Compendium.Tincture.Rules.validate_declaration/1`), which answers this
   struct.
 
-  `digest/1` is taken over the canonical JSON of the blocks
-  (`Prima.JCS`): sets sorted and deduplicated, absent fields omitted. Of
-  a desktop it covers `data` and `feeds`, through the streams derived
-  from them, and the `acts` it sends on a card, sorted, and omitted when
-  it declares none; `params`, `prefs` and `chrome` carry no authority and
-  stay out, as `frame.size` and `subjects` do.
-
-  A frame block declares something only when it names reach: a
-  capability or `background` true. A block that names none, empty or
-  holding only its `size` hint, declares nothing (`declared?/1`), and the
-  digest leaves `size` out, so a version that only adds or changes a hint
-  asks nothing again, whatever its frame block held before.
   """
 
   defmodule Size do
@@ -175,8 +162,8 @@ defmodule Prima.Manifest.Tincture do
   # The stream of a thread's cards, which a canvas that declares acts reads.
   @cards_stream "cards.changes"
 
-  # Bounds on what one manifest may declare, so a declaration a digest,
-  # a consent sheet and a shell render is bounded before any rule reads it.
+  # Bounds on what one manifest may declare, so a declaration a shell
+  # renders is bounded before any rule reads it.
   @max_streams 32
   @max_actions 64
   @max_capabilities 16
@@ -291,43 +278,6 @@ defmodule Prima.Manifest.Tincture do
   def literal_subject?(subject), do: is_binary(subject) and Regex.match?(@subject, subject)
 
   @doc """
-  The external origins the manifest's `tincture.connect` declares: the
-  domains the served page's CSP `connect-src` admits over `https`, each a
-  bare domain `Prima.Manifest.valid_connect_domain?/1` reads, sorted and
-  without duplicates. An entry that does not read is no origin, as the
-  CSP drops it; a manifest write refuses it first.
-  """
-  @spec connect(term()) :: [String.t()]
-  def connect(%{"tincture" => %{"connect" => connect}}) when is_list(connect),
-    do:
-      connect
-      |> Enum.filter(&Prima.Manifest.valid_connect_domain?/1)
-      |> Enum.uniq()
-      |> Enum.sort()
-
-  def connect(_manifest), do: []
-
-  @doc """
-  Whether the manifest's `tincture` object declares any of the blocks: a
-  `streams`, `actions` or `canvas` block present, or a frame block that
-  names reach (see the module's documentation). A tincture that declares
-  none has no digest in its consent shape.
-  """
-  @spec declared?(term()) :: boolean()
-  def declared?(%{"tincture" => %{} = tincture}),
-    do: Enum.any?(@blocks, &declares?(tincture, &1))
-
-  def declared?(_manifest), do: false
-
-  defp declares?(%{"frame" => %{} = frame}, "frame"), do: reaches?(frame)
-  defp declares?(tincture, block), do: Map.has_key?(tincture, block)
-
-  defp reaches?(frame) do
-    Map.get(frame, "capabilities", []) not in [[], nil] or
-      Map.get(frame, "background") == true
-  end
-
-  @doc """
   The blocks of a decoded manifest, held to their shapes. A manifest with
   no `tincture` object, or one declaring none of them, answers the empty
   declaration. The first shape that is wrong is the refusal. A desktop's
@@ -354,51 +304,6 @@ defmodule Prima.Manifest.Tincture do
   end
 
   def from_manifest(_manifest), do: {:ok, %__MODULE__{}}
-
-  @doc """
-  The canonical JSON-shaped map `digest/1` hashes: string keys, sets
-  sorted and deduplicated, absent optional fields omitted, and the frame's
-  size hint and the subjects left out. A canvas's `data` and `feeds` are
-  in it as the streams derived from them, and the `acts` it declares,
-  sorted and only when it declares any, under `canvas`; its `params`,
-  `prefs`, `chrome` and `playground` are not, so a version that gains or
-  moves its playground is not asked its grant again.
-  """
-  @spec canonical(t()) :: map()
-  def canonical(%__MODULE__{} = declaration) do
-    %{
-      "frame" => %{
-        "capabilities" => declaration.frame.capabilities |> Enum.uniq() |> Enum.sort(),
-        "background" => declaration.frame.background
-      },
-      "streams" =>
-        declaration.streams
-        |> Enum.map(&(%{"name" => &1.name} |> put_present("subject", &1.subject)))
-        |> Enum.uniq()
-        |> Enum.sort_by(&{&1["name"], &1["subject"] || ""}),
-      "actions" => declaration.actions |> Enum.uniq() |> Enum.sort()
-    }
-    |> put_present("canvas", canonical_desktop(declaration.desktop))
-  end
-
-  defp canonical_desktop(nil), do: nil
-
-  defp canonical_desktop(%Desktop{acts: acts}),
-    do: put_present(%{}, "acts", canonical_acts(acts))
-
-  # A block that declares no act canonicalises as one without the key.
-  defp canonical_acts([]), do: nil
-  defp canonical_acts(acts), do: Enum.sort(acts)
-
-  @doc "The declaration's digest: `sha256:` over the JCS encoding of `canonical/1`."
-  @spec digest(t()) :: String.t()
-  def digest(%__MODULE__{} = declaration) do
-    {:ok, digest} = Prima.JCS.hash(canonical(declaration))
-    digest
-  end
-
-  defp put_present(map, _key, nil), do: map
-  defp put_present(map, key, value), do: Map.put(map, key, value)
 
   # ---- frame -----------------------------------------------------------------
 

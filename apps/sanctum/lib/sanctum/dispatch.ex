@@ -542,7 +542,7 @@ defmodule Sanctum.Dispatch do
         :telemetry.execute(
           [:cyfr, :sanctum, :tool_server, :description_drift],
           %{count: 1},
-          %{server: grant.server_name, profile_id: authority.profile_id}
+          %{server: grant.server_name}
         )
       end
 

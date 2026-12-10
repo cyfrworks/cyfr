@@ -69,7 +69,6 @@
   var MAX_TITLE = 120;
   var SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
   var OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/;
-  var GRANT_OPERATION = "grant";
   var REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/;
   var MAX_CALL = 2147483647;
   var ACCENT = /^#[0-9a-f]{6}$/;
@@ -109,7 +108,6 @@
   };
   var isBoundedText = (value, max) => isText(value) && value !== "" && codePointCount(value) <= max && !Array.from(value).some(isControl);
   var isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL;
-  var isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null;
   var isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id);
   var MAX_PICKS = 8;
   var isPicked = (picked) => Array.isArray(picked) && picked.length <= MAX_PICKS && [...picked].every((place) => Number.isInteger(place) && place >= 0 && place < MAX_PICKS);
@@ -129,7 +127,7 @@
     }
   };
   var isActs = (acts) => Array.isArray(acts) && acts.length > 0 && [...acts].every(isAct) && new Set(acts.map(({ card }) => card)).size === acts.length;
-  var isRequest = (operation, args) => operation === GRANT_OPERATION ? isGrantArgs(args) : typeof operation === "string" && OPERATION.test(operation) && isObject(args);
+  var isRequest = (operation, args) => typeof operation === "string" && OPERATION.test(operation) && isObject(args);
   var isSubject = (subject) => isObject(subject) && sameKeys(subject, ["kind", "id"]) && SUBJECT_KINDS.includes(subject.kind) && typeof subject.id === "string" && SUBJECT_ID.test(subject.id);
   function isFrameId(id) {
     return typeof id === "string" && FRAME_ID.test(id);
@@ -1120,15 +1118,14 @@
       },
       /**
        * Ask the person for an act only they may do: an operation by its
-       * name, "tool.action", with its arguments, or "grant" with `{ref}`, an
-       * entry's reference, e.g. "r:local.openai". The person decides in
+       * name, "tool.action", with its arguments. The person decides in
        * CYFR's own prompt, never in the frame, and the frame performs
        * nothing: CYFR runs what they approve. Which operations a frame may
        * ask for, and what the person is shown, are CYFR's. Only from an
        * app's frame the person can see: a canvas asks for nothing, and its
        * request settles `{outcome: "cancelled"}` at once.
-       * @param {string} operation - "tool.action", or "grant"
-       * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
+       * @param {string} operation - "tool.action"
+       * @param {object} [args] - its arguments
        * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
        *   the decision: `{outcome: "approved"}` once it ran, `{outcome:
        *   "refused", reason}` (`declined` when the person refused it, or a
@@ -1142,7 +1139,7 @@
        */
       request(operation, args = {}) {
         if (!isRequest(operation, args)) {
-          const refused = invalid("a request names tool.action with an object of arguments, or grant with exactly a ref");
+          const refused = invalid("a request names tool.action with an object of arguments");
           return requestHandle(refused, Promise.resolve(null));
         }
         if (!framed) return requestHandle(Promise.resolve(CANCELLED), Promise.resolve(null));

@@ -32,7 +32,6 @@ import {
   isEventToken,
   isFunctionName,
   isReagentRef,
-  isRequest,
   isSubject,
   publicIdentity,
   request,
@@ -151,9 +150,8 @@ describe("the wire agrees with the fixture", () => {
 describe("an entry's reference and a function's name", () => {
   const [{message: openMessage}] = fixture.shell.filter(({verb}) => verb === "open")
   const opens = (ref) => decodeShellMessage({...openMessage, args: {...openMessage.args, ref}}).ok
-  const grants = (ref) => isRequest("grant", {ref})
 
-  test("one pattern reads the kind's letter: invoke takes r, open takes t, a grant either", () => {
+  test("one pattern reads the kind's letter: invoke takes r, open takes t", () => {
     assert.equal(isReagentRef("r:local.x:1.0.0"), true)
     for (const ref of ["c:local.x", "tincture:local.x", "reagent:local.x:1.0.0", "t:local.x", "local.x"]) {
       assert.equal(isReagentRef(ref), false, ref)
@@ -168,7 +166,6 @@ describe("an entry's reference and a function's name", () => {
     for (const {ref, kind} of valid) {
       assert.equal(isReagentRef(ref), kind === "r", ref)
       assert.equal(opens(ref), kind === "t", ref)
-      assert.equal(grants(ref), true, ref)
     }
     // What the server reads past the letter is its own; a reference that
     // does not lead with r: or t: is refused here already.
@@ -177,7 +174,6 @@ describe("an entry's reference and a function's name", () => {
     for (const {ref} of otherKinds) {
       assert.equal(isReagentRef(ref), false, ref)
       assert.equal(opens(ref), false, ref)
-      assert.equal(grants(ref), false, ref)
     }
   })
 

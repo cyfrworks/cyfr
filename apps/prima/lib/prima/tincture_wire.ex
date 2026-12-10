@@ -25,8 +25,7 @@ defmodule Prima.TinctureWire do
   its requests carry no bearer and name the tincture instead, as
   `public: {"athanor", "publisher", "name"}` (the athanor's URL segment,
   the publisher and the name, `public_identity?/1`). The endpoint admits
-  such a request only for a tincture that is public, under its public
-  profile.
+  such a request only for a tincture that is public.
 
   An `invoke` whose page hears its run's events may carry `ev`, the event
   token the SDK mints for that invoke (`event_token?/1`). A page in Aqua's
@@ -150,9 +149,8 @@ defmodule Prima.TinctureWire do
       on that page to open at; which pages exist, and which take a record,
       are Prism's;
     * `request` — an app's: ask the person for an act only they may do:
-      `args.operation`, `grant` or an operation's name (`tool.action`,
-      `request_operation?/1`), `args.args`, its arguments (an object; for
-      a grant exactly `ref`, an entry's reference, `Prima.EntryRef`),
+      `args.operation`, an operation's name (`tool.action`,
+      `request_operation?/1`), `args.args`, its arguments (an object),
       and `args.call`, the number its answers carry back (`call?/1`).
       Which operations an app may ask for, what the person is shown and
       what runs are the shell's: the frame performs nothing;
@@ -320,7 +318,6 @@ defmodule Prima.TinctureWire do
   @request_outcomes ~w(approved refused cancelled)
   @request_cancel_reasons ~w(busy expired dismissed)
   @declined "declined"
-  @grant_operation "grant"
   @ended_reasons ~w(frame_suspended)
 
   @frame_id ~r/\A[A-Za-z0-9_-]{8,64}\z/
@@ -563,18 +560,12 @@ defmodule Prima.TinctureWire do
   @spec max_function_name_bytes() :: pos_integer()
   def max_function_name_bytes, do: @max_function_name_bytes
 
-  @doc "The operation a request for a grant names: `grant`."
-  @spec grant_operation() :: String.t()
-  def grant_operation, do: @grant_operation
-
   @doc """
-  Whether `operation` is one a request may name by its form: `grant`, or
-  an operation's name (`tool.action`). Which of them the shell asks the
+  Whether `operation` is one a request may name by its form: an
+  operation's name (`tool.action`). Which of them the shell asks the
   person for is the shell's.
   """
   @spec request_operation?(term()) :: boolean()
-  def request_operation?(@grant_operation), do: true
-
   def request_operation?(operation),
     do: is_binary(operation) and Prima.Manifest.Tincture.operation_name?(operation)
 
@@ -1506,13 +1497,10 @@ defmodule Prima.TinctureWire do
        when map_size(args) == 3 do
     cond do
       not request_operation?(operation) ->
-        {:error, "a request names grant or an operation, tool.action"}
+        {:error, "a request names an operation, tool.action"}
 
       not (is_map(request_args) and not is_struct(request_args)) ->
         {:error, "a request's args are an object"}
-
-      operation == @grant_operation and not grant_args?(request_args) ->
-        {:error, "a request for a grant names exactly an entry's reference"}
 
       not call?(call) ->
         {:error, "a request's call is a whole number from 1 to #{@max_call}"}
@@ -1602,16 +1590,6 @@ defmodule Prima.TinctureWire do
   # points, as both ends count them.
   defp words?(words) when is_binary(words), do: Prima.Card.words_fit?(words)
   defp words?(_words), do: false
-
-  # Exactly `ref`, an entry's reference: a reagent's or a tincture's.
-  defp grant_args?(%{"ref" => ref} = args) when map_size(args) == 1 do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, %{kind: kind}} -> kind in Prima.EntryRef.kinds()
-      _ -> false
-    end
-  end
-
-  defp grant_args?(_args), do: false
 
   defp only(map, keys) do
     case map |> Map.keys() |> Enum.reject(&(&1 in keys)) do

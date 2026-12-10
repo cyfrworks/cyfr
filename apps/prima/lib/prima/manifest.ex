@@ -300,28 +300,6 @@ defmodule Prima.Manifest do
   end
 
   @doc """
-  Whether a `tincture.connect` entry is a bare domain with an optional
-  `*.` prefix — the grammar the served page's CSP `connect-src` is built
-  from. Rejects a wildcard without a domain, IP addresses, paths, ports,
-  schemes, and characters outside the domain grammar.
-  """
-  @spec valid_connect_domain?(term()) :: boolean()
-  def valid_connect_domain?(domain) when is_binary(domain) do
-    base = String.replace_prefix(domain, "*.", "")
-
-    cond do
-      domain == "*" -> false
-      String.contains?(domain, "/") -> false
-      String.contains?(domain, ":") -> false
-      String.contains?(domain, " ") -> false
-      not Regex.match?(~r/\A[a-zA-Z0-9][a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\z/, base) -> false
-      true -> true
-    end
-  end
-
-  def valid_connect_domain?(_), do: false
-
-  @doc """
   A manifest value as a map: nil is the empty manifest, a map is itself,
   and JSON text is its decoded object. Anything else, text that is not a
   JSON object among it, is `{:error, :malformed_manifest}`.

@@ -12,47 +12,45 @@ import "encoding/json"
 
 // Tools.
 const (
-	Aqua               = "aqua"
-	Athanor            = "athanor"
-	Browser            = "browser"
-	Build              = "build"
-	Canvas             = "canvas"
-	Card               = "card"
-	Confirmation       = "confirmation"
-	Decision           = "decision"
-	Door               = "door"
-	Entry              = "entry"
-	Execution          = "execution"
-	Feed               = "feed"
-	File               = "file"
-	Invitation         = "invitation"
-	Key                = "key"
-	Layout             = "layout"
-	McpLog             = "mcp_log"
-	McpServers         = "mcp_servers"
-	Notes              = "notes"
-	Oauth              = "oauth"
-	Pairing            = "pairing"
-	PolicyLog          = "policy_log"
-	Profile            = "profile"
-	Question           = "question"
-	Record             = "record"
-	Registry           = "registry"
-	Resource           = "resource"
-	Retention          = "retention"
-	Schedule           = "schedule"
-	Session            = "session"
-	Settings           = "settings"
-	Share              = "share"
-	SharedThread       = "shared_thread"
-	System             = "system"
-	Thread             = "thread"
-	Tincture           = "tincture"
-	TinctureVisibility = "tincture_visibility"
-	Tools              = "tools"
-	Vault              = "vault"
-	Webhook            = "webhook"
-	Workspace          = "workspace"
+	Aqua         = "aqua"
+	Athanor      = "athanor"
+	Browser      = "browser"
+	Build        = "build"
+	Canvas       = "canvas"
+	Card         = "card"
+	Confirmation = "confirmation"
+	Decision     = "decision"
+	Door         = "door"
+	Entry        = "entry"
+	Execution    = "execution"
+	Feed         = "feed"
+	File         = "file"
+	Invitation   = "invitation"
+	Key          = "key"
+	Layout       = "layout"
+	McpLog       = "mcp_log"
+	McpServers   = "mcp_servers"
+	Notes        = "notes"
+	Oauth        = "oauth"
+	Pairing      = "pairing"
+	PolicyLog    = "policy_log"
+	Question     = "question"
+	Record       = "record"
+	Registry     = "registry"
+	Resource     = "resource"
+	Retention    = "retention"
+	Schedule     = "schedule"
+	Session      = "session"
+	Settings     = "settings"
+	Share        = "share"
+	SharedThread = "shared_thread"
+	System       = "system"
+	Thread       = "thread"
+	Tincture     = "tincture"
+	Tools        = "tools"
+	Vault        = "vault"
+	Webhook      = "webhook"
+	Workspace    = "workspace"
 )
 
 // Actions, as tool then action.
@@ -116,10 +114,8 @@ const (
 	EntryPull               = "pull"
 	EntryPush               = "push"
 	EntryReadResource       = "read_resource"
-	EntryRegister           = "register"
 	EntryReset              = "reset"
 	EntrySearch             = "search"
-	EntrySetupPlan          = "setup_plan"
 	EntryStatus             = "status"
 	EntryYank               = "yank"
 	ExecutionCancel         = "cancel"
@@ -130,7 +126,6 @@ const (
 	ExecutionRun            = "run"
 	ExecutionRunStream      = "run_stream"
 	ExecutionStatus         = "status"
-	ExecutionUsage          = "usage"
 	FeedBind                = "bind"
 	FeedList                = "list"
 	FeedPress               = "press"
@@ -197,14 +192,6 @@ const (
 	PolicyLogCorrelate      = "correlate"
 	PolicyLogGet            = "get"
 	PolicyLogList           = "list"
-	ProfileCommit           = "commit"
-	ProfileGrant            = "grant"
-	ProfileGrants           = "grants"
-	ProfileList             = "list"
-	ProfilePlan             = "plan"
-	ProfilePreview          = "preview"
-	ProfilePublish          = "publish"
-	ProfileRevoke           = "revoke"
 	QuestionAnswer          = "answer"
 	QuestionAnswers         = "answers"
 	QuestionForget          = "forget"
@@ -285,15 +272,12 @@ const (
 	ThreadEvents            = "events"
 	ThreadGet               = "get"
 	ThreadList              = "list"
-	ThreadRestartForConsent = "restart_for_consent"
 	ThreadSearch            = "search"
 	ThreadSend              = "send"
 	ThreadStop              = "stop"
 	ThreadTags              = "tags"
 	ThreadToday             = "today"
 	TinctureInvokeProtected = "invoke_protected"
-	TinctureInvokePublic    = "invoke_public"
-	TinctureVisibilityGet   = "get"
 	ToolsList               = "list"
 	VaultAuthorize          = "authorize"
 	VaultCreate             = "create"
@@ -318,50 +302,48 @@ const (
 
 // Actions lists every action the catalog serves, per tool.
 var Actions = map[string][]string{
-	"aqua":                {"create", "delete", "get", "list", "reset", "skill_create", "skill_delete", "skill_file", "skill_get", "skill_list", "skill_update", "status", "update"},
-	"athanor":             {"get", "provision", "settings"},
-	"browser":             {"status", "turn_off", "turn_on", "watch"},
-	"build":               {"compile", "status", "toolchains", "validate"},
-	"canvas":              {"activate", "catalog", "restore", "versions", "write"},
-	"card":                {"act"},
-	"confirmation":        {"cancel", "confirm", "pending", "request"},
-	"decision":            {"correlate", "get", "get_global", "list", "list_global"},
-	"door":                {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
-	"entry":               {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "register", "reset", "search", "setup_plan", "status", "yank"},
-	"execution":           {"cancel", "list", "logs", "read_resource", "retry", "run", "run_stream", "status", "usage"},
-	"feed":                {"bind", "list", "press", "remove"},
-	"file":                {"accept", "decline", "delete", "list", "move", "offer", "offers", "read", "withdraw", "write"},
-	"invitation":          {"create", "list", "revoke"},
-	"key":                 {"create", "get", "list", "reenable", "revoke", "rotate"},
-	"layout":              {"arrange", "edit", "get"},
-	"mcp_log":             {"correlate", "get", "list", "stats"},
-	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "test", "update", "upgrade"},
-	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
-	"oauth":               {"delete_client", "list", "set_client"},
-	"pairing":             {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
-	"policy_log":          {"correlate", "get", "list"},
-	"profile":             {"commit", "grant", "grants", "list", "plan", "preview", "publish", "revoke"},
-	"question":            {"answer", "answers", "forget", "pending", "set"},
-	"record":              {"get", "list", "payload"},
-	"registry":            {"appeal", "claim_publisher", "get_namespace", "legal_page", "legal_version", "list_my_reports", "members_add", "members_list", "members_remove", "members_update", "report", "sync", "tokens_issue", "tokens_list", "tokens_revoke", "verify_publisher", "whoami"},
-	"resource":            {"read"},
-	"retention":           {"cleanup", "get", "set"},
-	"schedule":            {"create", "delete", "get", "list", "pause", "re_resolve", "resume", "update"},
-	"session":             {"end", "list", "lock", "logout", "name", "read_resource", "unlock", "whoami"},
-	"settings":            {"list", "reset", "set"},
-	"share":               {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
-	"shared_thread":       {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "unarchive", "withdraw"},
-	"system":              {"notify", "status"},
-	"thread":              {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "restart_for_consent", "search", "send", "stop", "tags", "today"},
-	"tincture":            {"invoke_protected", "invoke_public"},
-	"tincture_visibility": {"get"},
-	"tools":               {"list"},
-	"vault":               {"authorize", "create", "delete", "list", "rebind", "rename", "revoke", "rotate", "set_default", "status"},
-	"webhook":             {"create", "get", "list", "reenable", "revoke", "rotate", "update"},
-	"workspace":           {"list", "open"},
+	"aqua":          {"create", "delete", "get", "list", "reset", "skill_create", "skill_delete", "skill_file", "skill_get", "skill_list", "skill_update", "status", "update"},
+	"athanor":       {"get", "provision", "settings"},
+	"browser":       {"status", "turn_off", "turn_on", "watch"},
+	"build":         {"compile", "status", "toolchains", "validate"},
+	"canvas":        {"activate", "catalog", "restore", "versions", "write"},
+	"card":          {"act"},
+	"confirmation":  {"cancel", "confirm", "pending", "request"},
+	"decision":      {"correlate", "get", "get_global", "list", "list_global"},
+	"door":          {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
+	"entry":         {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "reset", "search", "status", "yank"},
+	"execution":     {"cancel", "list", "logs", "read_resource", "retry", "run", "run_stream", "status"},
+	"feed":          {"bind", "list", "press", "remove"},
+	"file":          {"accept", "decline", "delete", "list", "move", "offer", "offers", "read", "withdraw", "write"},
+	"invitation":    {"create", "list", "revoke"},
+	"key":           {"create", "get", "list", "reenable", "revoke", "rotate"},
+	"layout":        {"arrange", "edit", "get"},
+	"mcp_log":       {"correlate", "get", "list", "stats"},
+	"mcp_servers":   {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "test", "update", "upgrade"},
+	"notes":         {"forget", "keep", "list", "pin", "read", "search"},
+	"oauth":         {"delete_client", "list", "set_client"},
+	"pairing":       {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
+	"policy_log":    {"correlate", "get", "list"},
+	"question":      {"answer", "answers", "forget", "pending", "set"},
+	"record":        {"get", "list", "payload"},
+	"registry":      {"appeal", "claim_publisher", "get_namespace", "legal_page", "legal_version", "list_my_reports", "members_add", "members_list", "members_remove", "members_update", "report", "sync", "tokens_issue", "tokens_list", "tokens_revoke", "verify_publisher", "whoami"},
+	"resource":      {"read"},
+	"retention":     {"cleanup", "get", "set"},
+	"schedule":      {"create", "delete", "get", "list", "pause", "re_resolve", "resume", "update"},
+	"session":       {"end", "list", "lock", "logout", "name", "read_resource", "unlock", "whoami"},
+	"settings":      {"list", "reset", "set"},
+	"share":         {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
+	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "unarchive", "withdraw"},
+	"system":        {"notify", "status"},
+	"thread":        {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
+	"tincture":      {"invoke_protected"},
+	"tools":         {"list"},
+	"vault":         {"authorize", "create", "delete", "list", "rebind", "rename", "revoke", "rotate", "set_default", "status"},
+	"webhook":       {"create", "get", "list", "reenable", "revoke", "rotate", "update"},
+	"workspace":     {"list", "open"},
 }
 
-// BindingKinds lists every need kind a consent binds: the credential kinds.
+// BindingKinds lists every need kind a vault entry answers: the credential kinds.
 var BindingKinds = []string{"api_key", "oauth", "bundle"}
 
 // KeyDefaultPermissions lists the permissions an API key made without any holds.
@@ -633,6 +615,8 @@ type AquaUpdateArgs struct {
 	ToolsAdd Field[[]string] `json:"tools_add,omitzero"`
 	// update only: tools to take off the soul's list as it is when the write lands. Not with tools.
 	ToolsRemove Field[[]string] `json:"tools_remove,omitzero"`
+	// update only, the soul: 'manual' asks before each tool call
+	ToolsMode Field[*string] `json:"tools_mode,omitzero"`
 	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content Field[string] `json:"content,omitzero"`
 	// Take a crew member out of the crew without deleting its file (for update; shipped members cannot be deleted — disable them instead)
@@ -1458,21 +1442,6 @@ func (args EntryReadResourceArgs) MarshalJSON() ([]byte, error) {
 	}{Action: EntryReadResource, fields: fields(args)})
 }
 
-// EntryRegisterArgs carries arguments for entry.register.
-type EntryRegisterArgs struct {
-	// Correlation ID for registration progress events
-	RegisterId Field[string] `json:"register_id,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args EntryRegisterArgs) MarshalJSON() ([]byte, error) {
-	type fields EntryRegisterArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: EntryRegister, fields: fields(args)})
-}
-
 // EntryResetArgs carries arguments for entry.reset.
 type EntryResetArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
@@ -1515,21 +1484,6 @@ func (args EntrySearchArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntrySearch, fields: fields(args)})
-}
-
-// EntrySetupPlanArgs carries arguments for entry.setup_plan.
-type EntrySetupPlanArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
-	Reference string `json:"reference"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args EntrySetupPlanArgs) MarshalJSON() ([]byte, error) {
-	type fields EntrySetupPlanArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: EntrySetupPlan, fields: fields(args)})
 }
 
 // EntryStatusArgs carries arguments for entry.status.
@@ -1628,7 +1582,7 @@ func (args ExecutionReadResourceArgs) MarshalJSON() ([]byte, error) {
 
 // ExecutionRetryArgs carries arguments for execution.retry.
 type ExecutionRetryArgs struct {
-	// retry: the failed run to run again, one a schedule or a feed started; it runs as a new run with the same reagent, call and grant, answered accepted with the new run's id once it starts
+	// retry: the failed run to run again, one a schedule or a feed started; it runs as a new run with the same reagent and call, answered accepted with the new run's id once it starts
 	ExecutionId string `json:"execution_id"`
 }
 
@@ -1651,9 +1605,7 @@ type ExecutionRunArgs struct {
 	Args Field[map[string]any] `json:"args,omitzero"`
 	// Optional signature verification requirements (run action)
 	Verify Field[ExecutionRunArgsVerify] `json:"verify,omitzero"`
-	// The owner profile ID or label; omitted selects the default owner profile
-	Profile Field[string] `json:"profile,omitzero"`
-	// The account the run's root or call uses, by the name it was granted under: a reagent's child call asks its edge for it, and a run started outside a chain asks its profile's own calls for it. Omitted uses the default account. A name not granted is refused `connection_not_granted`.
+	// The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own live entries. A name that is none of them is refused `connection_not_granted`. Omitted names none.
 	Connection Field[string] `json:"connection,omitzero"`
 }
 
@@ -1694,8 +1646,6 @@ type ExecutionRunStreamArgs struct {
 	Args Field[map[string]any] `json:"args,omitzero"`
 	// Optional signature verification requirements (run action)
 	Verify Field[ExecutionRunStreamArgsVerify] `json:"verify,omitzero"`
-	// The owner profile ID or label; omitted selects the default owner profile
-	Profile Field[string] `json:"profile,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1738,23 +1688,6 @@ func (args ExecutionStatusArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ExecutionStatus, fields: fields(args)})
 }
 
-// ExecutionUsageArgs carries arguments for execution.usage.
-type ExecutionUsageArgs struct {
-	// usage: the profile whose runs to show, with each run's origin
-	ProfileId string `json:"profile_id"`
-	// Maximum results to return (list action)
-	Limit Field[int] `json:"limit,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ExecutionUsageArgs) MarshalJSON() ([]byte, error) {
-	type fields ExecutionUsageArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ExecutionUsage, fields: fields(args)})
-}
-
 // FeedBindArgs carries arguments for feed.bind.
 type FeedBindArgs struct {
 	// bind: the feed's name, unique among the athanor's live feeds; a canvas reads the feed by it
@@ -1763,8 +1696,6 @@ type FeedBindArgs struct {
 	Label string `json:"label"`
 	// bind: the reagent, versionless (e.g. 'r:local.http'); its installed version is pinned
 	Reference string `json:"reference"`
-	// bind: the profile the feed runs under; its grant must admit runs on a schedule
-	ProfileId string `json:"profile_id"`
 	// bind: the function the feed calls, by its canonical name (e.g. 'api#forecast'), one the reagent's manifest declares a result shape for: the shape of its result
 	Function string `json:"function"`
 	// bind: the function's fixed arguments, a JSON object
@@ -2948,659 +2879,14 @@ func (args PolicyLogListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: PolicyLogList, fields: fields(args)})
 }
 
-// ProfileCommitArgs carries arguments for profile.commit.
-type ProfileCommitArgs struct {
-	// The operator's choices: ref, scope, invoke_mode, bindings [{need:'@ingress', entry_id | share_id, name, lifetime, renew, fields, scopes}], selections, override
-	Decisions ProfileCommitArgsDecisions `json:"decisions"`
-	// From plan
-	PlanToken string `json:"plan_token"`
-	// From preview
-	Proof string `json:"proof"`
-	// The digest preview rendered — what is being approved
-	CommitDigest string `json:"commit_digest"`
-	// The revision plan reported
-	ExpectedConsentRevision *int `json:"expected_consent_revision"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfileCommitArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfileCommitArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfileCommit, fields: fields(args)})
-}
-
-type ProfileCommitArgsDecisions struct {
-	Ref        Field[string] `json:"ref,omitzero"`
-	Kind       Field[string] `json:"kind,omitzero"`
-	Label      Field[string] `json:"label,omitzero"`
-	Scope      Field[string] `json:"scope,omitzero"`
-	InvokeMode Field[string] `json:"invoke_mode,omitzero"`
-	// The credentials to bind, one need's: [{need:'@ingress', entry_id | share_id, name, lifetime, renew, fields, scopes}]
-	Bindings       Field[[]ProfileCommitArgsDecisionsBindingsItem]    `json:"bindings,omitzero"`
-	Selections     Field[[]ProfileCommitArgsDecisionsSelectionsItem]  `json:"selections,omitzero"`
-	ToolServers    Field[[]ProfileCommitArgsDecisionsToolServersItem] `json:"tool_servers,omitzero"`
-	Override       Field[bool]                                        `json:"override,omitzero"`
-	PublishFrom    Field[string]                                      `json:"publish_from,omitzero"`
-	NeedIds        Field[[]string]                                    `json:"need_ids,omitzero"`
-	DurableStorage Field[bool]                                        `json:"durable_storage,omitzero"`
-	// Per consent-graph source, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none
-	Subset Field[map[string]ProfileCommitArgsDecisionsSubsetItem] `json:"subset,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisions) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisions
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisions(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsBindingsItem struct {
-	Need Field[string] `json:"need,omitzero"`
-	// An entry of the athanor (vlt_…); exactly one of entry_id and share_id
-	EntryId Field[string] `json:"entry_id,omitzero"`
-	// A key shared with you (shr_…), attached and never disclosed; exactly one of entry_id and share_id
-	ShareId Field[string] `json:"share_id,omitzero"`
-	// The account name of a named binding beside the need's default; absent for the default
-	Name Field[string] `json:"name,omitzero"`
-	// How long the binding lives; standing when absent
-	Lifetime Field[ProfileCommitArgsDecisionsBindingsItemLifetime] `json:"lifetime,omitzero"`
-	// true makes a consumed once binding consumable again; false by default
-	Renew Field[bool] `json:"renew,omitzero"`
-	// Each field the need reads to the entry field that answers it; absent, the automatic map: equal names, or one field to one field
-	Fields Field[map[string]string] `json:"fields,omitzero"`
-	Scopes Field[[]string]          `json:"scopes,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsBindingsItem) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsBindingsItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsBindingsItem(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsBindingsItemLifetime struct {
-	// standing until revoked, until a time, or once (one root run)
-	Kind string `json:"kind"`
-	// until only: an RFC 3339 instant in UTC, after now and at most 24 hours away
-	Until Field[string] `json:"until,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsBindingsItemLifetime) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsBindingsItemLifetime
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsBindingsItemLifetime(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsSelectionsItem struct {
-	Dep string `json:"dep"`
-	// The dependency's profile that lends its key; at most one of label, entry_id and share_id, label 'default' when none
-	Label Field[string] `json:"label,omitzero"`
-	// An entry of the athanor bound on the dependency's edge
-	EntryId Field[string] `json:"entry_id,omitzero"`
-	// A key shared with you, bound on the edge
-	ShareId Field[string] `json:"share_id,omitzero"`
-	// The dependency's credential need the entry is for; required when it declares several, never with a label
-	Need Field[string] `json:"need,omitzero"`
-	// The account name of a named selection beside the edge's default entry; it names an entry, never a label; absent for the default
-	Name Field[string] `json:"name,omitzero"`
-	From Field[string] `json:"from,omitzero"`
-	// For an entry: each field the need reads to the entry field that answers it, absent for the automatic map; never with a label, which lends its profile's map
-	Fields Field[map[string]string] `json:"fields,omitzero"`
-	// How long the binding lives; standing when absent
-	Lifetime Field[ProfileCommitArgsDecisionsSelectionsItemLifetime] `json:"lifetime,omitzero"`
-	// true makes a consumed once binding consumable again; false by default
-	Renew Field[bool] `json:"renew,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsSelectionsItem) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsSelectionsItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsSelectionsItem(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsSelectionsItemLifetime struct {
-	// standing until revoked, until a time, or once (one root run)
-	Kind string `json:"kind"`
-	// until only: an RFC 3339 instant in UTC, after now and at most 24 hours away
-	Until Field[string] `json:"until,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsSelectionsItemLifetime) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsSelectionsItemLifetime
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsSelectionsItemLifetime(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsToolServersItem struct {
-	ServerName   string          `json:"server_name"`
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsToolServersItem) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsToolServersItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsToolServersItem(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsSubsetItem struct {
-	Egress  Field[ProfileCommitArgsDecisionsSubsetItemEgress]  `json:"egress,omitzero"`
-	Storage Field[ProfileCommitArgsDecisionsSubsetItemStorage] `json:"storage,omitzero"`
-	Tools   Field[[]string]                                    `json:"tools,omitzero"`
-	Limits  Field[ProfileCommitArgsDecisionsSubsetItemLimits]  `json:"limits,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsSubsetItem) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsSubsetItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsSubsetItem(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsSubsetItemEgress struct {
-	Domains    Field[[]string] `json:"domains,omitzero"`
-	Methods    Field[[]string] `json:"methods,omitzero"`
-	Schemes    Field[[]string] `json:"schemes,omitzero"`
-	PrivateIps Field[[]string] `json:"private_ips,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsSubsetItemEgress) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsSubsetItemEgress
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsSubsetItemEgress(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsSubsetItemStorage struct {
-	Paths   Field[[]string] `json:"paths,omitzero"`
-	Actions Field[[]string] `json:"actions,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsSubsetItemStorage) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsSubsetItemStorage
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsSubsetItemStorage(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsSubsetItemLimits struct {
-	MaxConcurrentTasks Field[int]                                                 `json:"max_concurrent_tasks,omitzero"`
-	MaxMemoryBytes     Field[int]                                                 `json:"max_memory_bytes,omitzero"`
-	MaxRequestSize     Field[int]                                                 `json:"max_request_size,omitzero"`
-	MaxResponseSize    Field[int]                                                 `json:"max_response_size,omitzero"`
-	RateLimit          Field[ProfileCommitArgsDecisionsSubsetItemLimitsRateLimit] `json:"rate_limit,omitzero"`
-	Timeout            Field[string]                                              `json:"timeout,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsSubsetItemLimits) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsSubsetItemLimits
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsSubsetItemLimits(value)
-	return nil
-}
-
-type ProfileCommitArgsDecisionsSubsetItemLimitsRateLimit struct {
-	Requests Field[int]    `json:"requests,omitzero"`
-	Window   Field[string] `json:"window,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileCommitArgsDecisionsSubsetItemLimitsRateLimit) UnmarshalJSON(data []byte) error {
-	type fields ProfileCommitArgsDecisionsSubsetItemLimitsRateLimit
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileCommitArgsDecisionsSubsetItemLimitsRateLimit(value)
-	return nil
-}
-
-// ProfileGrantArgs carries arguments for profile.grant.
-type ProfileGrantArgs struct {
-	// Profile id (grant/list/revoke)
-	ProfileId string `json:"profile_id"`
-	// The credentials to bind, one need's: [{need:'@ingress', entry_id | share_id, name, lifetime, renew, fields, scopes}]
-	Bindings Field[[]ProfileGrantArgsBindingsItem] `json:"bindings,omitzero"`
-	// The revision plan reported
-	ExpectedConsentRevision *int `json:"expected_consent_revision"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfileGrantArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfileGrantArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfileGrant, fields: fields(args)})
-}
-
-type ProfileGrantArgsBindingsItem struct {
-	Need Field[string] `json:"need,omitzero"`
-	// An entry of the athanor (vlt_…); exactly one of entry_id and share_id
-	EntryId Field[string] `json:"entry_id,omitzero"`
-	// A key shared with you (shr_…), attached and never disclosed; exactly one of entry_id and share_id
-	ShareId Field[string] `json:"share_id,omitzero"`
-	// The account name of a named binding beside the need's default; absent for the default
-	Name Field[string] `json:"name,omitzero"`
-	// How long the binding lives; standing when absent
-	Lifetime Field[ProfileGrantArgsBindingsItemLifetime] `json:"lifetime,omitzero"`
-	// true makes a consumed once binding consumable again; false by default
-	Renew Field[bool] `json:"renew,omitzero"`
-	// Each field the need reads to the entry field that answers it; absent, the automatic map: equal names, or one field to one field
-	Fields Field[map[string]string] `json:"fields,omitzero"`
-	Scopes Field[[]string]          `json:"scopes,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileGrantArgsBindingsItem) UnmarshalJSON(data []byte) error {
-	type fields ProfileGrantArgsBindingsItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileGrantArgsBindingsItem(value)
-	return nil
-}
-
-type ProfileGrantArgsBindingsItemLifetime struct {
-	// standing until revoked, until a time, or once (one root run)
-	Kind string `json:"kind"`
-	// until only: an RFC 3339 instant in UTC, after now and at most 24 hours away
-	Until Field[string] `json:"until,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfileGrantArgsBindingsItemLifetime) UnmarshalJSON(data []byte) error {
-	type fields ProfileGrantArgsBindingsItemLifetime
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfileGrantArgsBindingsItemLifetime(value)
-	return nil
-}
-
-// ProfileGrantsArgs carries arguments for profile.grants.
-type ProfileGrantsArgs struct {
-	// grants: an egress domain; name exactly one of domain, path, entry_id
-	Domain Field[string] `json:"domain,omitzero"`
-	// grants: a storage path; name exactly one of domain, path, entry_id
-	Path Field[string] `json:"path,omitzero"`
-	// grants: a vault entry (vlt_…); name exactly one of domain, path, entry_id
-	EntryId Field[string] `json:"entry_id,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfileGrantsArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfileGrantsArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfileGrants, fields: fields(args)})
-}
-
-// ProfileListArgs carries arguments for profile.list.
-type ProfileListArgs struct {
-	// Source reference to grant (name-level or versioned)
-	Ref string `json:"ref"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfileListArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfileListArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfileList, fields: fields(args)})
-}
-
-// ProfilePlanArgs carries arguments for profile.plan.
-type ProfilePlanArgs struct {
-	// Source reference to grant (name-level or versioned)
-	Ref  string        `json:"ref"`
-	Kind Field[string] `json:"kind,omitzero"`
-	// Profile label (default 'default')
-	Label Field[string] `json:"label,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfilePlanArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfilePlanArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfilePlan, fields: fields(args)})
-}
-
-// ProfilePreviewArgs carries arguments for profile.preview.
-type ProfilePreviewArgs struct {
-	// The operator's choices: ref, scope, invoke_mode, bindings [{need:'@ingress', entry_id | share_id, name, lifetime, renew, fields, scopes}], selections, override
-	Decisions ProfilePreviewArgsDecisions `json:"decisions"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfilePreviewArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfilePreviewArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfilePreview, fields: fields(args)})
-}
-
-type ProfilePreviewArgsDecisions struct {
-	Ref        Field[string] `json:"ref,omitzero"`
-	Kind       Field[string] `json:"kind,omitzero"`
-	Label      Field[string] `json:"label,omitzero"`
-	Scope      Field[string] `json:"scope,omitzero"`
-	InvokeMode Field[string] `json:"invoke_mode,omitzero"`
-	// The credentials to bind, one need's: [{need:'@ingress', entry_id | share_id, name, lifetime, renew, fields, scopes}]
-	Bindings       Field[[]ProfilePreviewArgsDecisionsBindingsItem]    `json:"bindings,omitzero"`
-	Selections     Field[[]ProfilePreviewArgsDecisionsSelectionsItem]  `json:"selections,omitzero"`
-	ToolServers    Field[[]ProfilePreviewArgsDecisionsToolServersItem] `json:"tool_servers,omitzero"`
-	Override       Field[bool]                                         `json:"override,omitzero"`
-	PublishFrom    Field[string]                                       `json:"publish_from,omitzero"`
-	NeedIds        Field[[]string]                                     `json:"need_ids,omitzero"`
-	DurableStorage Field[bool]                                         `json:"durable_storage,omitzero"`
-	// Per consent-graph source, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none
-	Subset Field[map[string]ProfilePreviewArgsDecisionsSubsetItem] `json:"subset,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisions) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisions
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisions(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsBindingsItem struct {
-	Need Field[string] `json:"need,omitzero"`
-	// An entry of the athanor (vlt_…); exactly one of entry_id and share_id
-	EntryId Field[string] `json:"entry_id,omitzero"`
-	// A key shared with you (shr_…), attached and never disclosed; exactly one of entry_id and share_id
-	ShareId Field[string] `json:"share_id,omitzero"`
-	// The account name of a named binding beside the need's default; absent for the default
-	Name Field[string] `json:"name,omitzero"`
-	// How long the binding lives; standing when absent
-	Lifetime Field[ProfilePreviewArgsDecisionsBindingsItemLifetime] `json:"lifetime,omitzero"`
-	// true makes a consumed once binding consumable again; false by default
-	Renew Field[bool] `json:"renew,omitzero"`
-	// Each field the need reads to the entry field that answers it; absent, the automatic map: equal names, or one field to one field
-	Fields Field[map[string]string] `json:"fields,omitzero"`
-	Scopes Field[[]string]          `json:"scopes,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsBindingsItem) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsBindingsItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsBindingsItem(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsBindingsItemLifetime struct {
-	// standing until revoked, until a time, or once (one root run)
-	Kind string `json:"kind"`
-	// until only: an RFC 3339 instant in UTC, after now and at most 24 hours away
-	Until Field[string] `json:"until,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsBindingsItemLifetime) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsBindingsItemLifetime
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsBindingsItemLifetime(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsSelectionsItem struct {
-	Dep string `json:"dep"`
-	// The dependency's profile that lends its key; at most one of label, entry_id and share_id, label 'default' when none
-	Label Field[string] `json:"label,omitzero"`
-	// An entry of the athanor bound on the dependency's edge
-	EntryId Field[string] `json:"entry_id,omitzero"`
-	// A key shared with you, bound on the edge
-	ShareId Field[string] `json:"share_id,omitzero"`
-	// The dependency's credential need the entry is for; required when it declares several, never with a label
-	Need Field[string] `json:"need,omitzero"`
-	// The account name of a named selection beside the edge's default entry; it names an entry, never a label; absent for the default
-	Name Field[string] `json:"name,omitzero"`
-	From Field[string] `json:"from,omitzero"`
-	// For an entry: each field the need reads to the entry field that answers it, absent for the automatic map; never with a label, which lends its profile's map
-	Fields Field[map[string]string] `json:"fields,omitzero"`
-	// How long the binding lives; standing when absent
-	Lifetime Field[ProfilePreviewArgsDecisionsSelectionsItemLifetime] `json:"lifetime,omitzero"`
-	// true makes a consumed once binding consumable again; false by default
-	Renew Field[bool] `json:"renew,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsSelectionsItem) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsSelectionsItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsSelectionsItem(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsSelectionsItemLifetime struct {
-	// standing until revoked, until a time, or once (one root run)
-	Kind string `json:"kind"`
-	// until only: an RFC 3339 instant in UTC, after now and at most 24 hours away
-	Until Field[string] `json:"until,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsSelectionsItemLifetime) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsSelectionsItemLifetime
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsSelectionsItemLifetime(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsToolServersItem struct {
-	ServerName   string          `json:"server_name"`
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsToolServersItem) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsToolServersItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsToolServersItem(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsSubsetItem struct {
-	Egress  Field[ProfilePreviewArgsDecisionsSubsetItemEgress]  `json:"egress,omitzero"`
-	Storage Field[ProfilePreviewArgsDecisionsSubsetItemStorage] `json:"storage,omitzero"`
-	Tools   Field[[]string]                                     `json:"tools,omitzero"`
-	Limits  Field[ProfilePreviewArgsDecisionsSubsetItemLimits]  `json:"limits,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsSubsetItem) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsSubsetItem
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsSubsetItem(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsSubsetItemEgress struct {
-	Domains    Field[[]string] `json:"domains,omitzero"`
-	Methods    Field[[]string] `json:"methods,omitzero"`
-	Schemes    Field[[]string] `json:"schemes,omitzero"`
-	PrivateIps Field[[]string] `json:"private_ips,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsSubsetItemEgress) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsSubsetItemEgress
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsSubsetItemEgress(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsSubsetItemStorage struct {
-	Paths   Field[[]string] `json:"paths,omitzero"`
-	Actions Field[[]string] `json:"actions,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsSubsetItemStorage) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsSubsetItemStorage
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsSubsetItemStorage(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsSubsetItemLimits struct {
-	MaxConcurrentTasks Field[int]                                                  `json:"max_concurrent_tasks,omitzero"`
-	MaxMemoryBytes     Field[int]                                                  `json:"max_memory_bytes,omitzero"`
-	MaxRequestSize     Field[int]                                                  `json:"max_request_size,omitzero"`
-	MaxResponseSize    Field[int]                                                  `json:"max_response_size,omitzero"`
-	RateLimit          Field[ProfilePreviewArgsDecisionsSubsetItemLimitsRateLimit] `json:"rate_limit,omitzero"`
-	Timeout            Field[string]                                               `json:"timeout,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsSubsetItemLimits) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsSubsetItemLimits
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsSubsetItemLimits(value)
-	return nil
-}
-
-type ProfilePreviewArgsDecisionsSubsetItemLimitsRateLimit struct {
-	Requests Field[int]    `json:"requests,omitzero"`
-	Window   Field[string] `json:"window,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProfilePreviewArgsDecisionsSubsetItemLimitsRateLimit) UnmarshalJSON(data []byte) error {
-	type fields ProfilePreviewArgsDecisionsSubsetItemLimitsRateLimit
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProfilePreviewArgsDecisionsSubsetItemLimitsRateLimit(value)
-	return nil
-}
-
-// ProfilePublishArgs carries arguments for profile.publish.
-type ProfilePublishArgs struct {
-	// Profile id (grant/list/revoke)
-	ProfileId string `json:"profile_id"`
-	// publish only: edge keys whose credentials the public profile keeps (default none — expose without credentials)
-	NeedIds Field[[]string] `json:"need_ids,omitzero"`
-	// publish only: allow durable writes (default false — read-only storage)
-	DurableStorage Field[bool] `json:"durable_storage,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfilePublishArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfilePublishArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfilePublish, fields: fields(args)})
-}
-
-// ProfileRevokeArgs carries arguments for profile.revoke.
-type ProfileRevokeArgs struct {
-	// Profile id (grant/list/revoke)
-	ProfileId string `json:"profile_id"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProfileRevokeArgs) MarshalJSON() ([]byte, error) {
-	type fields ProfileRevokeArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProfileRevoke, fields: fields(args)})
-}
-
 // QuestionAnswerArgs carries arguments for question.answer.
 type QuestionAnswerArgs struct {
 	// The question's ref, as question.pending and the prompt.changes stream name it
 	Ref string `json:"ref"`
 	// answer: {effect: allow or deny, lasts: once, always or {until: a UTC time}, covers: any_caller or this_caller}
 	Answer any `json:"answer"`
+	// For a credential or secret line's allow: the entry it uses, {vault_entry_id: an own entry's id} or {share_id: a share's id}
+	Entry Field[any] `json:"entry,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3665,12 +2951,14 @@ type QuestionSetArgs struct {
 	Publisher string `json:"publisher"`
 	// The reagent's name
 	Name string `json:"name"`
-	// set: the action, as the reagent's manifest names it under asks
-	ActionName string `json:"action_name"`
-	// set: the digest of the action's name and title as you were shown them (64 lowercase hexadecimal characters)
+	// set: the line, as http <host>, credential <need> <host or provider>, storage <act> <declared path>, secret <need> or ask <action>
+	Line string `json:"line"`
+	// set: for an ask line, the digest of the action's name and title as you were shown them; for any other line, the SHA-256 of the line's text (64 lowercase hexadecimal characters)
 	DeclarationDigest string `json:"declaration_digest"`
-	// set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller}
+	// set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller; any only for an ask line}
 	Standing any `json:"standing"`
+	// For a credential or secret line's allow: the entry it uses, {vault_entry_id: an own entry's id} or {share_id: a share's id}
+	Entry Field[any] `json:"entry,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4146,8 +3434,6 @@ type ScheduleCreateArgs struct {
 	At Field[string] `json:"at,omitzero"`
 	// The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)
 	Reference string `json:"reference"`
-	// Profile the schedule fires under; its consent authorizes the binding (create, required for a reagent, refused for a line for Aqua; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument.
-	ProfileId Field[string] `json:"profile_id,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
 	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
@@ -4271,10 +3557,8 @@ type ScheduleUpdateArgs struct {
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
 	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
-	// The reagent's reference to run under the schedule's profile, or agent:local.aqua for a line for Aqua
+	// The reagent's reference to run, or agent:local.aqua for a line for Aqua
 	Reference Field[string] `json:"reference,omitzero"`
-	// Profile the schedule fires under; its consent authorizes the binding (create, required; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument.
-	ProfileId Field[string] `json:"profile_id,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
 	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
@@ -4285,7 +3569,7 @@ type ScheduleUpdateArgs struct {
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip)
 	CatchUpLimit Field[int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read (get/list answer it): the update is refused as changed when its name, time, reference, profile, input or missed-run policy moved since; a fire or a pause does not move it
+	// The schedule's definition as read (get/list answer it): the update is refused as changed when its name, time, reference, input or missed-run policy moved since; a fire or a pause does not move it
 	Definition Field[string] `json:"definition,omitzero"`
 }
 
@@ -5047,25 +4331,6 @@ func (args ThreadListArgs) MarshalJSON() ([]byte, error) {
 	}{Action: ThreadList, fields: fields(args)})
 }
 
-// ThreadRestartForConsentArgs carries arguments for thread.restart_for_consent.
-type ThreadRestartForConsentArgs struct {
-	// Thread id (all actions except today and list)
-	Thread string `json:"thread"`
-	// restart_for_consent: the profile the consent was granted on
-	ProfileId Field[*string] `json:"profile_id,omitzero"`
-	// restart_for_consent: the consent revision granted
-	Revision Field[*int] `json:"revision,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ThreadRestartForConsentArgs) MarshalJSON() ([]byte, error) {
-	type fields ThreadRestartForConsentArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ThreadRestartForConsent, fields: fields(args)})
-}
-
 // ThreadSearchArgs carries arguments for thread.search.
 type ThreadSearchArgs struct {
 	// search: the words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
@@ -5212,48 +4477,6 @@ func (args TinctureInvokeProtectedArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: TinctureInvokeProtected, fields: fields(args)})
-}
-
-// TinctureInvokePublicArgs carries arguments for tincture.invoke_public.
-type TinctureInvokePublicArgs struct {
-	// The tincture's public address: its athanor's URL segment ('@<namespace>')
-	Athanor string `json:"athanor"`
-	// The tincture's publisher (e.g. 'local')
-	Publisher string `json:"publisher"`
-	// The tincture's name
-	TinctureName string `json:"tincture_name"`
-	// The reagent to invoke, as the tincture's manifest declares it
-	Reference string `json:"reference"`
-	// The reagent's function to call, by its canonical name (e.g. 'api#forecast')
-	Function string `json:"function"`
-	// The function's arguments, a JSON object keyed by parameter name; an optional parameter may be left out
-	Args map[string]any `json:"args"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args TinctureInvokePublicArgs) MarshalJSON() ([]byte, error) {
-	type fields TinctureInvokePublicArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: TinctureInvokePublic, fields: fields(args)})
-}
-
-// TinctureVisibilityGetArgs carries arguments for tincture_visibility.get.
-type TinctureVisibilityGetArgs struct {
-	// Tincture publisher (e.g. 'local', 'moonmoon69')
-	Publisher string `json:"publisher"`
-	// Tincture name
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args TinctureVisibilityGetArgs) MarshalJSON() ([]byte, error) {
-	type fields TinctureVisibilityGetArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: TinctureVisibilityGet, fields: fields(args)})
 }
 
 // ToolsListArgs carries arguments for tools.list.
@@ -5574,8 +4797,6 @@ type WebhookCreateArgs struct {
 	TargetRef string `json:"target_ref"`
 	// The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata.
 	Function string `json:"function"`
-	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability.
-	ProfileId string `json:"profile_id"`
 	// The function's arguments by parameter name, as a JSON object, passed on every delivery. It never names webhook, the parameter the delivery fills. Max 16 KB.
 	ArgsTemplate Field[map[string]any] `json:"args_template,omitzero"`
 	// HTTP header carrying the HMAC signature (default 'x-cyfr-signature'). Use 'x-hub-signature-256' for GitHub, 'stripe-signature' for Stripe, etc.
@@ -5682,8 +4903,6 @@ type WebhookUpdateArgs struct {
 	TargetRef Field[string] `json:"target_ref,omitzero"`
 	// The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata.
 	Function Field[string] `json:"function,omitzero"`
-	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability.
-	ProfileId Field[string] `json:"profile_id,omitzero"`
 	// The function's arguments by parameter name, as a JSON object, passed on every delivery. It never names webhook, the parameter the delivery fills. Max 16 KB.
 	ArgsTemplate Field[map[string]any] `json:"args_template,omitzero"`
 	// HTTP header carrying the HMAC signature (default 'x-cyfr-signature'). Use 'x-hub-signature-256' for GitHub, 'stripe-signature' for Stripe, etc.

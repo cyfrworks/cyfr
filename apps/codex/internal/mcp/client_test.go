@@ -251,9 +251,9 @@ func TestCallTool_ConfirmationRequired(t *testing.T) {
 		t.Errorf("a pending confirmation is not an auth problem, got %v", err)
 	}
 
-	var ce *ConsentError
+	var ce *ConfirmationError
 	if !errors.As(err, &ce) {
-		t.Fatalf("expected a ConsentError, got %T: %v", err, err)
+		t.Fatalf("expected a ConfirmationError, got %T: %v", err, err)
 	}
 	if ce.Tag != "confirmation_required" {
 		t.Errorf("expected tag confirmation_required, got %q", ce.Tag)
@@ -269,13 +269,10 @@ func TestCallTool_ConfirmationRequired(t *testing.T) {
 	}
 }
 
-// Every consent code is typed, and names its tag even when a proxy stripped
-// error.data.
+// The confirmation code is typed, and names its tag even when a proxy
+// stripped error.data.
 func TestCallTool_ConsentCodesNameTheirTag(t *testing.T) {
 	want := map[int]string{
-		-33501: "setup_required",
-		-33502: "consent_required",
-		-33503: "consent_conflict",
 		-33505: "confirmation_required",
 	}
 	if len(consentTagByCode) != len(want) {
@@ -295,9 +292,9 @@ func TestCallTool_ConsentCodesNameTheirTag(t *testing.T) {
 		_, err := NewClient(srv.URL).CallTool(t.Context(), "test-tool", nil)
 		srv.Close()
 
-		var ce *ConsentError
+		var ce *ConfirmationError
 		if !errors.As(err, &ce) {
-			t.Errorf("%d: expected a ConsentError, got %T: %v", code, err, err)
+			t.Errorf("%d: expected a ConfirmationError, got %T: %v", code, err, err)
 			continue
 		}
 		if ce.Tag != tag {
@@ -582,7 +579,7 @@ type confirmer struct {
 	answers []error
 }
 
-func (c *confirmer) confirm(_ context.Context, pending *ConsentError, again bool) error {
+func (c *confirmer) confirm(_ context.Context, pending *ConfirmationError, again bool) error {
 	id, _ := pending.Payload["id"].(string)
 	label := id
 	if again {
@@ -742,7 +739,7 @@ func TestCallTool_NoWaitOrNoIdRepeatsNothing(t *testing.T) {
 		c.Confirm = waited.confirm
 		_, err := c.CallTool(t.Context(), "vault", map[string]any{"action": "create"})
 
-		var ce *ConsentError
+		var ce *ConfirmationError
 		if !errors.As(err, &ce) || ce.Tag != "confirmation_required" {
 			t.Errorf("expected the signal, got %v", err)
 		}
@@ -787,7 +784,7 @@ func TestConfirmationRequired_WithdrawSendsTheSameCallAndReadsItsAnswer(t *testi
 			var found Withdrawal
 			var withdrawErr error
 			client := NewClient(srv.URL)
-			client.Confirm = func(ctx context.Context, pending *ConsentError, _ bool) error {
+			client.Confirm = func(ctx context.Context, pending *ConfirmationError, _ bool) error {
 				found, withdrawErr = pending.Withdraw(ctx)
 				return left
 			}
@@ -819,7 +816,7 @@ func TestConfirmationRequired_WithdrawSendsTheSameCallAndReadsItsAnswer(t *testi
 
 // An answer no wait was asked about names no request to withdraw.
 func TestConfirmationRequired_WithdrawNeedsAWait(t *testing.T) {
-	if _, err := (&ConsentError{Tag: "confirmation_required"}).Withdraw(t.Context()); err == nil {
+	if _, err := (&ConfirmationError{Tag: "confirmation_required"}).Withdraw(t.Context()); err == nil {
 		t.Error("an answer outside a wait withdrew something")
 	}
 }

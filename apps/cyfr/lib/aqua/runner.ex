@@ -61,7 +61,7 @@ defmodule Aqua.Runner do
   ## A turn's budget, lease and runs
 
   A turn's steps run ten at a time at most, the cap of its authority's
-  budget (`Prima.Authority.turn/3`); the rest wait their turn. Its lease
+  budget (`Prima.Authority.turn/4`); the rest wait their turn. Its lease
   is its own: the runner its row names (`turns.runner_id`) and the
   opening's lease, which recovery reads (`Aqua.RunnerRecovery`). A
   model's call is a run of its brain naming its turn and step, a root of

@@ -2,19 +2,20 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Prima.Authority.Blob do
   @moduledoc """
-  The parsed, typed form of a consent revision's resolved policy blob.
+  The parsed, typed form of the policy blob a run's root is built on
+  (`Sanctum.Authority.Manifest`).
 
-  A blob is one JSON document per consent revision: a map of graph nodes
-  (name-level entry refs) to their resolved limits and outgoing edges.
-  Edges are keyed by target ref plus named-need slot and carry the exact
-  resources that edge grants — vault projection, egress, storage, expanded
-  tool actions and tool servers. The reserved `"@ingress"` edge carries the
-  resources a profile's source node receives when invoked directly.
+  A blob is one JSON document: a map of graph nodes (name-level entry
+  refs) to their resolved limits and outgoing edges. Edges are keyed by
+  target ref plus named-need slot and carry the exact resources that edge
+  grants — egress, storage, expanded tool actions, tool servers and
+  unbound credential needs. The reserved `"@ingress"` edge carries the
+  resources the source node receives when invoked directly.
 
   Parsing is a fail-closed allowlist: unknown keys anywhere, malformed
   limits, dangling edge targets, or a version-pinned ref in a key are
-  errors, never warnings. Code identity is carried by the consent's
-  activation map, so blob keys are always name-level.
+  errors, never warnings. Code identity is carried by the activation map,
+  so blob keys are always name-level.
 
   Runtime consumers deserialize and look up edges — there is no policy
   computation here beyond `clamp/2`, applied once when an Authority is
@@ -22,42 +23,14 @@ defmodule Prima.Authority.Blob do
   """
 
   alias Prima.EntryRef
-  alias Prima.Destination
   alias Prima.Limits
   alias Prima.Manifest.Needs
-  alias Prima.Manifest.Provides
 
   defmodule Edge do
     @moduledoc """
-    The resources one consent edge grants. `"@ingress"` and resource-less
+    The resources one edge grants. `"@ingress"` and resource-less
     invocation edges are all-empty instances of the same type — an edge that
     authorizes invocation while granting nothing is representable.
-
-    A vault resource is one of three:
-
-      * **bound** — an entry, the binding digest the consent approved, the
-        entry's `scope` (`"athanor"` for an athanor's own entry,
-        `"share"` for a share, whose `entry_id` is the share's id), its
-        `destination` (`Prima.Destination`), the need's `attach` rule
-        (`Prima.Manifest.Needs`, nil for a disclose-only need) and the
-        binding's own `binding_key` (`binding_key/3`). Beside it, under
-        `named`, an edge may bind further entries by account name, each
-        its own bound resource with its own key; a call names one
-        (`vault_for/2`) and gets the default otherwise.
-      * **selected** — the entry that the edge's target binds on the
-        ingress of its own owner profile of the named label, pinned to a
-        binding digest when the consent pinned one. Loading a consent at
-        root turns a selection into a bound resource when that profile is
-        active and its ingress carries a matching entry: the bound
-        resource carries the borrower's `binding_key`, where it sits, and
-        pins the `lender` (`profile_id`, `consent_id` and the lender's own
-        `binding_key`), so a later revoke or revision refuses the next
-        unseal and a use answers to both bindings; a selection that does
-        not resolve stays a selection, and a run under it answers
-        setup_required.
-      * **provided** — a publisher's public configuration
-        (`Prima.Manifest.Provides`): its destination, its values and the
-        rule they are attached by.
 
     `needs` holds the edge's credential needs, each unbound, by the name
     its manifest declares it under: the `provider` its type names (the
@@ -70,43 +43,8 @@ defmodule Prima.Authority.Blob do
     (`Prima.Question.Line`).
     """
 
-    @typedoc """
-    What a bound entry hands its reagent: `fields`, each field the
-    need reads mapped to the entry field that answers it, and the
-    OAuth `scopes` the token is dispensed for. Every bound entry, the
-    default and each named account, carries one: a binding without it
-    does not parse.
-    """
-    @type projection ::
-            %{fields: %{optional(String.t()) => String.t()}, scopes: [String.t()]}
-
-    @type lender :: %{profile_id: String.t(), consent_id: String.t(), binding_key: String.t()}
-
     @type attach :: Prima.Manifest.Needs.attach() | nil
 
-    @type bound_vault :: %{
-            required(:entry_id) => String.t(),
-            required(:binding_digest) => String.t(),
-            required(:scope) => String.t(),
-            required(:binding_key) => String.t(),
-            required(:destination) => Prima.Destination.t(),
-            required(:attach) => attach(),
-            required(:projection) => projection(),
-            optional(:lender) => lender(),
-            optional(:named) => %{optional(String.t()) => bound_vault()}
-          }
-
-    @type selected_vault :: %{via: %{label: String.t(), binding_digest: String.t() | nil}}
-
-    @type provided_vault :: %{
-            provided: %{
-              destination: Prima.Destination.t(),
-              values: %{optional(String.t()) => String.t()},
-              attach: Prima.Manifest.Needs.attach()
-            }
-          }
-
-    @type vault :: bound_vault() | selected_vault() | provided_vault()
     @type egress :: %{
             domains: [String.t()],
             methods: [String.t()],
@@ -137,7 +75,6 @@ defmodule Prima.Authority.Blob do
           }
 
     @type t :: %__MODULE__{
-            vault: vault() | nil,
             egress: egress() | nil,
             storage: storage() | nil,
             tools: [String.t()],
@@ -145,7 +82,7 @@ defmodule Prima.Authority.Blob do
             needs: %{optional(String.t()) => need()}
           }
 
-    defstruct vault: nil, egress: nil, storage: nil, tools: [], tool_servers: [], needs: %{}
+    defstruct egress: nil, storage: nil, tools: [], tool_servers: [], needs: %{}
 
     # A nil edge (an authority with `resources: :none`) and a nil resource
     # group read as empty lists, and an empty list grants nothing.
@@ -202,14 +139,10 @@ defmodule Prima.Authority.Blob do
   @ingress_key "@ingress"
 
   defstruct canonical: @canonical, nodes: %{}
-  @scopes ["athanor", "share"]
-  @default_slot "default"
-  @name_slot "name:"
-  @max_name_bytes 128
 
   @doc """
-  Returns the reserved ingress edge-key string used by consent writers
-  and profile-tool node construction. `ingress/2` reads this edge.
+  The reserved ingress edge key, which `Sanctum.Authority.Manifest`
+  writes and `ingress/2` reads.
   """
   @spec ingress_key() :: String.t()
   def ingress_key, do: @ingress_key
@@ -266,16 +199,12 @@ defmodule Prima.Authority.Blob do
   def parse(other), do: {:error, {:invalid_json, other}}
 
   @doc """
-  Parse one edge from its map form (the shape `nodes[..].edges[..]` holds).
-
-  An edge read alone has no place in a graph, so its binding keys are held
-  to their grammar but not to a node, an edge or a slot: an Authority's
-  `resources` are the edge its cursor was reached through, and a child's
-  vault is the one binding its call picked, named or not.
+  Parse one edge from its map form (the shape `nodes[..].edges[..]` holds):
+  an Authority's `resources`, the edge its cursor was reached through.
   """
   @spec parse_edge(map()) :: {:ok, Edge.t()} | {:error, error()}
   def parse_edge(map) when is_map(map) and not is_struct(map) do
-    parse_edge(:unplaced, "<wire>", "<wire>", map)
+    parse_edge("<wire>", "<wire>", map)
   end
 
   # ============================================================================
@@ -306,7 +235,6 @@ defmodule Prima.Authority.Blob do
   @spec edge_to_map(Edge.t()) :: map()
   def edge_to_map(%Edge{} = edge) do
     %{}
-    |> put_resource("vault", edge.vault && vault_to_map(edge.vault))
     |> put_resource("egress", edge.egress && string_lists_to_map(edge.egress))
     |> put_resource("storage", edge.storage && string_lists_to_map(edge.storage))
     |> put_resource("tools", if(edge.tools == [], do: nil, else: edge.tools))
@@ -334,54 +262,6 @@ defmodule Prima.Authority.Blob do
 
   defp put_resource(map, _key, nil), do: map
   defp put_resource(map, key, value), do: Map.put(map, key, value)
-
-  @doc """
-  One vault resource as the JSON-ready map an edge's `vault` holds, which
-  parsing reads back. A disclose-only binding's nil `attach` is omitted,
-  as every absent value is: the canonical form (`Prima.JCS`) holds no
-  null, and an absent rule reads back as nil.
-  """
-  @spec vault_to_map(Edge.vault()) :: map()
-  def vault_to_map(%{entry_id: id, binding_digest: digest} = vault) do
-    %{
-      "entry_id" => id,
-      "binding_digest" => digest,
-      "scope" => vault.scope,
-      "binding_key" => vault.binding_key,
-      "destination" => Destination.to_map(vault.destination)
-    }
-    |> put_resource("attach", vault.attach && Needs.attach_to_map(vault.attach))
-    |> Map.put("projection", projection_to_map(vault.projection))
-    |> put_resource("lender", lender_to_map(Map.get(vault, :lender)))
-    |> put_resource("named", named_to_map(Map.get(vault, :named)))
-  end
-
-  def vault_to_map(%{via: %{label: label, binding_digest: digest}}) do
-    %{"via" => %{"label" => label} |> put_resource("binding_digest", digest)}
-  end
-
-  def vault_to_map(%{provided: %{destination: destination, values: values, attach: attach}}) do
-    %{
-      "provided" => %{
-        "destination" => Destination.to_map(destination),
-        "values" => values,
-        "attach" => Needs.attach_to_map(attach)
-      }
-    }
-  end
-
-  defp lender_to_map(%{profile_id: profile_id, consent_id: consent_id, binding_key: key}),
-    do: %{"profile_id" => profile_id, "consent_id" => consent_id, "binding_key" => key}
-
-  defp lender_to_map(_), do: nil
-
-  defp named_to_map(nil), do: nil
-
-  defp named_to_map(named),
-    do: Map.new(named, fn {name, vault} -> {name, vault_to_map(vault)} end)
-
-  defp projection_to_map(%{fields: fields, scopes: scopes}),
-    do: %{"fields" => fields, "scopes" => scopes}
 
   # `%{domains: [...], methods: [...]}` → `%{"domains" => [...], ...}`,
   # dropping nil lists (an absent key on the way in).
@@ -441,149 +321,6 @@ defmodule Prima.Authority.Blob do
   @spec edge_target(String.t()) :: {:ok, String.t()} | :ingress
   def edge_target(@ingress_key), do: :ingress
   def edge_target(key) when is_binary(key), do: {:ok, key |> String.split("|", parts: 2) |> hd()}
-
-  @doc """
-  Whether a vault resource is bound: to an entry, or to a publisher's
-  provided configuration (as opposed to selected from another profile,
-  or absent).
-  """
-  @spec bound_vault?(Edge.vault() | nil) :: boolean()
-  def bound_vault?(%{entry_id: _}), do: true
-  def bound_vault?(%{provided: _}), do: true
-  def bound_vault?(_), do: false
-
-  @doc """
-  The binding a call through `edge` uses: the named account `connection`
-  names, or the default when it names none. The default comes without
-  its `named` bindings, so a child holds the one binding its call picked.
-  A name the edge does not bind — on an edge with no vault, a selection
-  or a provided resource too — is `{:error, :connection_not_granted}`.
-  The name is matched as `same_account_name?/2` matches names, so a call
-  spelling a bound account in another case holds that binding, under the
-  key its stored name spells.
-  """
-  @spec vault_for(Edge.t() | nil, String.t() | nil) ::
-          {:ok, Edge.vault() | nil} | {:error, :connection_not_granted}
-  def vault_for(nil, nil), do: {:ok, nil}
-  def vault_for(%Edge{vault: vault}, nil), do: {:ok, without_named(vault)}
-
-  def vault_for(%Edge{vault: %{named: named}}, connection) when is_binary(connection) do
-    case Enum.find(named, fn {name, _vault} -> same_account_name?(name, connection) end) do
-      {_name, vault} -> {:ok, vault}
-      nil -> {:error, :connection_not_granted}
-    end
-  end
-
-  def vault_for(_edge, _connection), do: {:error, :connection_not_granted}
-
-  defp without_named(%{named: _} = vault), do: Map.delete(vault, :named)
-  defp without_named(vault), do: vault
-
-  @doc """
-  The key of the binding `slot` names on the edge `edge_key` of the node
-  `node_ref`: `<node>|<edge key>|default` for the unnamed binding (a nil
-  slot) and `<node>|<edge key>|name:<name>` for a named one. The edge key
-  is `edge_key/2`'s, `"@ingress"` for a root's own binding. One binding,
-  one key, so two edges or two names of one entry are two bindings.
-  """
-  @spec binding_key(String.t(), String.t(), String.t() | nil) :: String.t()
-  def binding_key(node_ref, edge_key, nil),
-    do: node_ref <> "|" <> edge_key <> "|" <> @default_slot
-
-  def binding_key(node_ref, edge_key, name) when is_binary(name),
-    do: node_ref <> "|" <> edge_key <> "|" <> @name_slot <> name
-
-  @doc """
-  The node, edge key and slot a binding key spells: the slot is nil for
-  the unnamed binding and the name for a named one. `:error` for a key
-  outside the grammar: a node that is no name-level ref, an edge key
-  `parse/1` would refuse, or a slot that is neither `default` nor
-  `name:` and a valid account name.
-  """
-  @spec parse_binding_key(term()) :: {:ok, {String.t(), String.t(), String.t() | nil}} | :error
-  def parse_binding_key(key) when is_binary(key) do
-    with [node_ref, rest] <- String.split(key, "|", parts: 2),
-         [_ | _] = parts <- String.split(rest, "|"),
-         {slot, edge_parts} = List.pop_at(parts, -1),
-         edge_key = Enum.join(edge_parts, "|"),
-         :ok <- validate_name_level_ref(node_ref, :error),
-         :ok <- validate_edge_key(node_ref, edge_key),
-         {:ok, name} <- read_slot(slot) do
-      {:ok, {node_ref, edge_key, name}}
-    else
-      _ -> :error
-    end
-  end
-
-  def parse_binding_key(_key), do: :error
-
-  @doc """
-  Whether `name` is an account name a named binding may carry: 1 to 128
-  bytes of text, no control character and no `|`, which the binding key
-  reserves.
-  """
-  @spec valid_account_name?(term()) :: boolean()
-  def valid_account_name?(name) when is_binary(name) do
-    byte_size(name) in 1..@max_name_bytes and String.valid?(name) and
-      not String.contains?(name, "|") and not String.match?(name, ~r/[\x00-\x1F\x7F]/)
-  end
-
-  def valid_account_name?(_name), do: false
-
-  @doc """
-  The form two account names share when they name one account: `name`
-  folded by Unicode's full lowercase mapping, without context and in no
-  language's tailoring (`String.downcase/1`'s default), so `İ` folds to
-  `i` and a combining dot, `ẞ` to `ß`, and a final `Σ` to `σ`. This is
-  the one rule account names are compared by, wherever they are: a
-  grant's slots and its digest, the blob's named bindings, a call
-  resolving the account it names, a reused child key, the grant sheet,
-  and the command line's slots (`tests/fixtures/account_names.json` pins
-  it on every side). A key is for comparing; what is recorded and shown
-  is always the name as the binding stores it.
-  """
-  @spec account_name_key(String.t()) :: String.t()
-  def account_name_key(name) when is_binary(name), do: String.downcase(name)
-
-  @doc """
-  Whether `a` and `b` name one account: their keys (`account_name_key/1`)
-  are equal.
-  """
-  @spec same_account_name?(String.t(), String.t()) :: boolean()
-  def same_account_name?(a, b) when is_binary(a) and is_binary(b),
-    do: account_name_key(a) == account_name_key(b)
-
-  defp read_slot(@default_slot), do: {:ok, nil}
-
-  defp read_slot(@name_slot <> name) do
-    if valid_account_name?(name), do: {:ok, name}, else: :error
-  end
-
-  defp read_slot(_slot), do: :error
-
-  @doc """
-  Entry ids that appear on more than one bound vault, named bindings
-  included, with unequal binding digests. Commit and the loader refuse
-  rather than pick.
-  """
-  @spec entry_digest_conflicts(t()) :: [String.t()]
-  def entry_digest_conflicts(%__MODULE__{nodes: nodes}) do
-    nodes
-    |> Enum.flat_map(fn {_ref, %Node{edges: edges}} ->
-      Enum.flat_map(edges, fn {_key, %Edge{vault: vault}} -> entry_digests(vault) end)
-    end)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.filter(fn {_id, digests} -> digests |> Enum.uniq() |> length() > 1 end)
-    |> Enum.map(&elem(&1, 0))
-    |> Enum.sort()
-  end
-
-  defp entry_digests(%{entry_id: id, binding_digest: digest} = vault) do
-    named = vault |> Map.get(:named, %{}) |> Map.values()
-    [{id, digest} | Enum.flat_map(named, &entry_digests/1)]
-  end
-
-  defp entry_digests(_vault), do: []
 
   @doc """
   A node's `"@ingress"` edge.
@@ -687,7 +424,7 @@ defmodule Prima.Authority.Blob do
   defp parse_edges(node_ref, edges_raw) do
     Enum.reduce_while(edges_raw, {:ok, %{}}, fn {edge_key, edge_raw}, {:ok, acc} ->
       with :ok <- validate_edge_key(node_ref, edge_key),
-           {:ok, edge} <- parse_edge(:placed, node_ref, edge_key, edge_raw) do
+           {:ok, edge} <- parse_edge(node_ref, edge_key, edge_raw) do
         {:cont, {:ok, Map.put(acc, edge_key, edge)}}
       else
         {:error, _} = err -> {:halt, err}
@@ -721,7 +458,6 @@ defmodule Prima.Authority.Blob do
   end
 
   @edge_resource_kinds %{
-    "vault" => :vault,
     "egress" => :egress,
     "storage" => :storage,
     "tools" => :tools,
@@ -729,29 +465,21 @@ defmodule Prima.Authority.Blob do
     "needs" => :needs
   }
 
-  # `placement` is `:placed` for an edge of a parsed graph, whose node and
-  # edge key a binding key must name, and `:unplaced` for an edge read
-  # alone (`parse_edge/1`).
-  defp parse_edge(placement, node_ref, edge_key, edge_raw) do
+  defp parse_edge(node_ref, edge_key, edge_raw) do
     path = "nodes[#{node_ref}].edges[#{edge_key}]"
 
     with {:ok, edge_map} <- as_object(edge_raw, path),
          :ok <- strict_keys(edge_map, Map.keys(@edge_resource_kinds), path),
-         {:ok, resources} <- parse_resources(placement, node_ref, edge_key, edge_map) do
+         {:ok, resources} <- parse_resources(node_ref, edge_key, edge_map) do
       {:ok, struct(Edge, resources)}
     end
   end
 
-  defp parse_resources(placement, node_ref, edge_key, edge_map) do
+  defp parse_resources(node_ref, edge_key, edge_map) do
     Enum.reduce_while(edge_map, {:ok, %{}}, fn {kind_str, raw}, {:ok, acc} ->
       kind = Map.fetch!(@edge_resource_kinds, kind_str)
 
-      validated =
-        if kind == :vault,
-          do: validate_vault(raw, place(placement, node_ref, edge_key)),
-          else: validate_resource(kind, raw)
-
-      case validated do
+      case validate_resource(kind, raw) do
         {:ok, validated} ->
           {:cont, {:ok, Map.put(acc, kind, validated)}}
 
@@ -761,134 +489,7 @@ defmodule Prima.Authority.Blob do
     end)
   end
 
-  defp place(:placed, node_ref, edge_key), do: {node_ref, edge_key}
-  defp place(:unplaced, _node_ref, _edge_key), do: :unplaced
-
-  # A selection binds the lender's entry when it resolves; it names no
-  # account of its own, carries no binding key until the loader resolves
-  # it where it sits, and no projection, since it reads under the
-  # lender's.
-  defp validate_vault(%{"via" => via} = raw, _place) do
-    with :ok <- refuse_named(raw, "a selection binds no named accounts"),
-         :ok <- keys_or_reason(raw, ["via"]),
-         {:ok, via_map} <- as_object(via, "via"),
-         :ok <- keys_or_reason(via_map, ["label", "binding_digest"]),
-         {:ok, label} <- required_string(via_map, "label"),
-         {:ok, digest} <- optional_string(via_map, "binding_digest") do
-      {:ok, %{via: %{label: label, binding_digest: digest}}}
-    end
-  end
-
-  defp validate_vault(%{"provided" => provided} = raw, _place) do
-    with :ok <- refuse_named(raw, "provided configuration binds no named accounts"),
-         :ok <- keys_or_reason(raw, ["provided"]),
-         {:ok, provided} <- as_reason_object(provided, "provided must be an object"),
-         :ok <- keys_or_reason(provided, ["destination", "values", "attach"]),
-         {:ok, attach} <- required_attach(provided),
-         {:ok, entry} <- read_provided(Map.delete(provided, "attach")) do
-      {:ok, %{provided: Map.put(entry, :attach, attach)}}
-    end
-  end
-
-  defp validate_vault(raw, place) when is_map(raw) and not is_struct(raw) do
-    with {:ok, vault} <- validate_bound(raw, place, nil),
-         {:ok, named} <- validate_named(Map.get(raw, "named"), place) do
-      {:ok, if(named, do: Map.put(vault, :named, named), else: vault)}
-    end
-  end
-
-  defp validate_vault(_raw, _place), do: {:error, "unexpected shape"}
-
-  @bound_keys ~w(entry_id binding_digest scope binding_key destination attach projection)
-
-  # One bound resource: the default (`slot` nil), whose map may also carry
-  # a lender and named bindings, or the named binding `slot`, which carries
-  # neither.
-  defp validate_bound(raw, place, slot) do
-    allowed = if slot, do: @bound_keys, else: @bound_keys ++ ["lender", "named"]
-
-    with :ok <- keys_or_reason(raw, allowed),
-         {:ok, entry_id} <- required_string(raw, "entry_id"),
-         {:ok, digest} <- required_string(raw, "binding_digest"),
-         {:ok, scope} <- validate_scope(raw["scope"]),
-         {:ok, binding_key} <- validate_binding_key(raw["binding_key"], place, slot),
-         {:ok, destination} <- validate_destination(raw["destination"]),
-         {:ok, attach} <- optional_attach(raw),
-         {:ok, projection} <- validate_projection(Map.get(raw, "projection")),
-         {:ok, lender} <- validate_lender(Map.get(raw, "lender")) do
-      vault = %{
-        entry_id: entry_id,
-        binding_digest: digest,
-        scope: scope,
-        binding_key: binding_key,
-        destination: destination,
-        attach: attach,
-        projection: projection
-      }
-
-      {:ok, if(lender, do: Map.put(vault, :lender, lender), else: vault)}
-    end
-  end
-
-  defp validate_named(nil, _place), do: {:ok, nil}
-
-  defp validate_named(named, place) when is_map(named) and map_size(named) > 0 do
-    with :ok <- distinct_names(Map.keys(named)) do
-      Enum.reduce_while(named, {:ok, %{}}, fn {name, raw}, {:ok, acc} ->
-        with true <- valid_account_name?(name),
-             {:ok, raw} <- as_reason_object(raw, "a named binding must be an object"),
-             {:ok, vault} <- validate_bound(raw, place, name) do
-          {:cont, {:ok, Map.put(acc, name, vault)}}
-        else
-          false -> {:halt, {:error, "named binding #{inspect(name)} is not an account name"}}
-          {:error, _reason} = error -> {:halt, error}
-        end
-      end)
-    end
-  end
-
-  defp validate_named(_named, _place), do: {:error, "named must be a non-empty object"}
-
-  # Two names a person would read as one are one name repeated.
-  defp distinct_names(names) do
-    folded = Enum.map(names, &if(is_binary(&1), do: account_name_key(&1), else: &1))
-
-    if length(Enum.uniq(folded)) == length(folded),
-      do: :ok,
-      else: {:error, "a named account repeats"}
-  end
-
-  defp refuse_named(raw, reason) do
-    if Map.has_key?(raw, "named"), do: {:error, reason}, else: :ok
-  end
-
-  defp validate_scope(scope) when scope in @scopes, do: {:ok, scope}
-  defp validate_scope(_scope), do: {:error, "scope must be athanor or share"}
-
-  # Placed, a binding key names the node and edge it sits on and its own
-  # slot: `default` for the unnamed binding, `name:<name>` for a named
-  # one. Unplaced, it is held to the grammar alone.
-  defp validate_binding_key(key, :unplaced, _slot) do
-    case parse_binding_key(key) do
-      {:ok, _parts} -> {:ok, key}
-      :error -> {:error, "binding_key is not a binding key"}
-    end
-  end
-
-  defp validate_binding_key(key, {node_ref, edge_key}, slot) do
-    if key == binding_key(node_ref, edge_key, slot),
-      do: {:ok, key},
-      else: {:error, "binding_key must name this node, edge and slot"}
-  end
-
-  defp validate_destination(raw) do
-    case Destination.from_map(raw) do
-      {:ok, destination} -> {:ok, destination}
-      {:error, {:invalid_destination, reason}} -> {:error, "destination: #{reason_kind(reason)}"}
-    end
-  end
-
-  # A disclose-only binding's rule is nil: written absent, and read back
+  # A disclose-only need's rule is nil: written absent, and read back
   # from an absent or a null member alike.
   defp optional_attach(raw) do
     case Map.get(raw, "attach") do
@@ -897,24 +498,10 @@ defmodule Prima.Authority.Blob do
     end
   end
 
-  defp required_attach(raw) do
-    case Map.get(raw, "attach") do
-      nil -> {:error, "provided configuration must name its attach rule"}
-      rule -> read_attach(rule)
-    end
-  end
-
   defp read_attach(rule) do
     case Needs.read_attach(rule) do
       {:ok, rule} -> {:ok, rule}
       {:error, reason} -> {:error, "attach: #{reason_kind(reason)}"}
-    end
-  end
-
-  defp read_provided(raw) do
-    case Provides.read_entry(raw) do
-      {:ok, entry} -> {:ok, entry}
-      {:error, reason} -> {:error, "provided: #{reason_kind(reason)}"}
     end
   end
 
@@ -1004,22 +591,6 @@ defmodule Prima.Authority.Blob do
       end
     end)
   end
-
-  defp validate_lender(nil), do: {:ok, nil}
-
-  # The lender's binding is in the lender's own graph, so its key is held
-  # to the grammar here and to its place by the lender's revision.
-  defp validate_lender(raw) when is_map(raw) do
-    with :ok <- keys_or_reason(raw, ["profile_id", "consent_id", "binding_key"]),
-         {:ok, profile_id} <- required_string(raw, "profile_id"),
-         {:ok, consent_id} <- required_string(raw, "consent_id"),
-         {:ok, key} <- required_string(raw, "binding_key"),
-         {:ok, key} <- validate_binding_key(key, :unplaced, nil) do
-      {:ok, %{profile_id: profile_id, consent_id: consent_id, binding_key: key}}
-    end
-  end
-
-  defp validate_lender(_), do: {:error, "lender must be an object"}
 
   # Match grants by server digest. server_name identifies configuration
   # drift; descriptions_digest records an advisory description baseline
@@ -1117,28 +688,6 @@ defmodule Prima.Authority.Blob do
       bad -> {:error, "invalid tool patterns: #{Enum.join(bad, ", ")}"}
     end
   end
-
-  defp validate_projection(raw) when is_map(raw) do
-    with :ok <- keys_or_reason(raw, ["fields", "scopes"]),
-         {:ok, fields} <- field_map(Map.get(raw, "fields")),
-         {:ok, scopes} <- required_string_list(raw, "scopes") do
-      {:ok, %{fields: fields, scopes: scopes}}
-    end
-  end
-
-  defp validate_projection(_raw), do: {:error, "projection must be an object"}
-
-  defp field_map(fields) when is_map(fields) do
-    if Enum.all?(fields, fn {need_field, entry_field} ->
-         non_empty_string?(need_field) and non_empty_string?(entry_field)
-       end),
-       do: {:ok, fields},
-       else: {:error, "fields must map non-empty names to non-empty names"}
-  end
-
-  defp field_map(_fields), do: {:error, "fields must be an object"}
-
-  defp non_empty_string?(value), do: is_binary(value) and value != ""
 
   defp string_list_resource(raw, keys) do
     with :ok <- keys_or_reason(raw, Enum.map(keys, &elem(&1, 0))) do

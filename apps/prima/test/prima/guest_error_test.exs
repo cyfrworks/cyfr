@@ -22,10 +22,6 @@ defmodule Prima.GuestErrorTest do
              "Bind a key"
 
     assert GuestError.render({:failed, "The child failed"}) == "The child failed"
-    # A setup signal reads as the table's sentence for it, the one a
-    # console reads too.
-    assert GuestError.render({:setup_required, %{"vault" => "x"}}) ==
-             Prima.Refusal.message({:setup_required, %{"vault" => "x"}})
   end
 
   test "a runner's own reasons render as the text they carry" do

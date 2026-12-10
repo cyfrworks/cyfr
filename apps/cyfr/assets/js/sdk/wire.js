@@ -112,10 +112,8 @@ const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
 // What a tincture is opened on (`Prima.TinctureWire.subject_id?/1`).
 const SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
-// An operation's name, `tool.action` (`Prima.Manifest.Tincture`), and the
-// operation a request for a grant names instead.
+// An operation's name, `tool.action` (`Prima.Manifest.Tincture`).
 const OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/
-const GRANT_OPERATION = "grant"
 // `Prima.TinctureWire.request_id?/1`.
 const REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/
 const MAX_CALL = 2147483647
@@ -193,8 +191,6 @@ const isDesktopId = (id) => typeof id === "string" && DESKTOP_ID.test(id)
 // answer carries back (`Prima.TinctureWire.call?/1`).
 export const isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL
 
-const isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null
-
 // The id of a card, or of the thread a frame is bound to, as its stream
 // carries it.
 export const isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id)
@@ -261,13 +257,10 @@ export const isActs = (acts) =>
 export const told = (acts) =>
   acts.some(({act, set}) => !(act === "change" && isObject(set) && sameKeys(set, ["params"])))
 
-// What a request may ask for by its form: `grant` with exactly an entry's
-// reference, or an operation's name with an object of arguments. Which the
-// shell asks the person for is the shell's.
+// What a request may ask for by its form: an operation's name with an object
+// of arguments. Which the shell asks the person for is the shell's.
 export const isRequest = (operation, args) =>
-  operation === GRANT_OPERATION
-    ? isGrantArgs(args)
-    : typeof operation === "string" && OPERATION.test(operation) && isObject(args)
+  typeof operation === "string" && OPERATION.test(operation) && isObject(args)
 
 // What a tincture is opened on: exactly a kind the tinctures accept and an id.
 export const isSubject = (subject) =>
@@ -312,7 +305,7 @@ export function request(kind, fields, publicIdentity = null) {
 // credential: its requests carry no bearer and name the tincture instead,
 // as `public: {athanor, publisher, name}`, read from the page's own path
 // (`/t/<athanor>/<publisher>/<name>/…`). The endpoint admits such a request
-// only for a tincture that is public, under its public profile. Any other
+// only for a tincture that is public. Any other
 // path — a private version's `/_s/` path among them — names no identity.
 const ATHANOR_SEGMENT = /^@[a-z0-9]+(-[a-z0-9]+)*$/
 const PUBLISHER_SEGMENT = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/
@@ -598,7 +591,7 @@ function argsError(verb, args) {
     case "request":
       return sameKeys(args, ["operation", "args", "call"]) && isRequest(args.operation, args.args) && isCall(args.call)
         ? null
-        : "request carries exactly grant or an operation, its args and its call"
+        : "request carries exactly an operation, its args and its call"
     case "failed":
       return sameKeys(args, ["stage"]) && STAGES.includes(args.stage) ? null : "failed names a stage"
     case "key":

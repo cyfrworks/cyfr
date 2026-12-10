@@ -26,8 +26,6 @@ const jsonForm = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/
 // tests read too.
 const frames = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/browser_frames.json", import.meta.url), "utf8"))
 
-const GRANT = fixture.shell.find(({verb, message}) => verb === "request" && message.args.operation === "grant").message.args.args.ref
-
 const FRAME = "frm_01a09fee2e4f"
 const CREDENTIAL_VALUE = credentialOf(fixture.requests[0].headers.authorization)
 
@@ -1443,7 +1441,7 @@ describe("a hidden canvas's stream opens once it is shown", () => {
 describe("a canvas hidden with its streams open has them again once it is shown", () => {
   const SUSPENDED_END = deliveryOf(4).find(({type}) => type === "ended")
   const SUSPENDED_OPEN = fixture.stream_rejections.cases.find(({why}) => why === "the frame is suspended").answer
-  const REVOKED = fixture.stream_rejections.cases.find(({answer}) => answer && answer.error.class === "consent_required").answer
+  const DENIED = fixture.stream_rejections.cases.find(({why}) => why === "a stream the tincture does not declare").answer
   const picture = (sub) => deliveryOf(1).slice(0, 3).map((reply) => ({...reply, sub}))
 
   // `answer` is how the endpoint answers a subscribe while the canvas is
@@ -1557,7 +1555,7 @@ describe("a canvas hidden with its streams open has them again once it is shown"
 
     tell("frozen")
     await eventually(() => states.at(-1) === "frozen")
-    sockets[0].say({...REVOKED, sub: 1})
+    sockets[0].say({...DENIED, sub: 1})
     await handle.closed
     assert.equal(handle.state, "denied")
     await tick()
@@ -1565,24 +1563,24 @@ describe("a canvas hidden with its streams open has them again once it is shown"
 
     tell("live")
     await eventually(() => events.length === 3)
-    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: REVOKED.error, revision: null, at: null})
+    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: DENIED.error, revision: null, at: null})
   })
 
-  test("a grant revoked while it was hidden is denied once it is shown", async () => {
+  test("a stream refused while it was hidden is denied once it is shown", async () => {
     const {api, sent, endpoint, hide, show} = await shownCanvas()
     const events = []
     const handle = await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event))
     await eventually(() => events.length === 2)
 
     await hide("end first")
-    endpoint.answer = (sub) => [{...REVOKED, sub}]
+    endpoint.answer = (sub) => [{...DENIED, sub}]
     await new Promise((resolve) => setTimeout(resolve, 1100))
     assert.equal(handle.state, "suspended")
 
     show()
     await handle.closed
     assert.equal(handle.state, "denied")
-    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: REVOKED.error, revision: null, at: null})
+    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: DENIED.error, revision: null, at: null})
     assert.equal(events.length, 3)
     await new Promise((resolve) => setTimeout(resolve, 1100))
     assert.equal(subscribes(sent).length, 2)
@@ -2048,10 +2046,10 @@ describe("a request asks the person from an app's frame, and from a canvas's sen
 
   test("a request decided before the person is asked settles with it, its requested null; another call's, verb's or frame's answer settles nothing", async () => {
     const {api, port, heard} = await appClient()
-    const asking = api.request("grant", {ref: GRANT})
+    const asking = api.request(ASK.args.operation, ASK.args.args)
     await eventually(() => heard.length === 1)
     const {call} = heard[0].args
-    assert.deepEqual(heard[0].args, {operation: "grant", args: {ref: GRANT}, call})
+    assert.deepEqual(heard[0].args, {operation: ASK.args.operation, args: ASK.args.args, call})
 
     answerOn(port, "card", {call, outcome: "accepted"}, FRAME)
     answerOn(port, "prefs", {call, outcome: "saved", document: {}, revision: 1}, FRAME)
@@ -2098,7 +2096,7 @@ describe("a request asks the person from an app's frame, and from a canvas's sen
     const early = api.request(ASK.args.operation, ASK.args.args)
     client.open(SHOWN)
     await eventually(() => api.frame === CANVAS)
-    const late = api.request("grant", {ref: GRANT})
+    const late = api.request(ASK.args.operation, ASK.args.args)
 
     for (const asking of [early, late]) {
       assert.deepEqual({...(await asking)}, {outcome: "cancelled"})
@@ -2124,9 +2122,7 @@ describe("a request asks the person from an app's frame, and from a canvas's sen
       ["schedule", {}],
       ["schedule.create", ["digest"]],
       ["schedule.create", null],
-      ["grant", {}],
-      ["grant", {ref: "https://example.com/"}],
-      ["grant", {ref: GRANT, label: "default"}],
+      ["grant", {ref: "r:local.openai"}],
       [7, {}]
     ]
     for (const [operation, args] of refused) {

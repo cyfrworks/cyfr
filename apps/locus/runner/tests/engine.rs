@@ -146,12 +146,7 @@ fn every_authority_reads_as_prima_reads_it() {
         };
         assert_eq!(read.limits, expected, "{why}");
     }
-    // The vault's projection is CYFR's alone: the runner, as its worker
-    // service, carries it unread.
     for case in cases(&v["refused"], "refused") {
-        if case["unread_by_service"] == true {
-            continue;
-        }
         let why = text(&case["why"]);
         let read = authority::read(&wire::Json::from_value(case["authority"].clone()));
         assert!(read.is_err(), "{why}: {read:?}");

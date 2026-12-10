@@ -584,24 +584,6 @@
         }
       },
       {
-        "why": "the tincture's grant does not name what its version declares",
-        "answer": {
-          "v": 1,
-          "type": "ended",
-          "sub": 1,
-          "error": {
-            "class": "consent_required",
-            "message": "The tincture is not consented to run here",
-            "stage": "admission"
-          }
-        },
-        "rejects": {
-          "class": "consent_required",
-          "message": "The tincture is not consented to run here",
-          "stage": "admission"
-        }
-      },
-      {
         "why": "the connection carries max_subscriptions subscriptions already",
         "answer": {
           "v": 1,
@@ -959,21 +941,6 @@
             "input": {}
           },
           "call": 4
-        }
-      }
-    },
-    {
-      "verb": "request",
-      "message": {
-        "v": 1,
-        "verb": "request",
-        "frame": "frm_01a09fee2e4f",
-        "args": {
-          "operation": "grant",
-          "args": {
-            "ref": "r:local.openai"
-          },
-          "call": 5
         }
       }
     },
@@ -1612,20 +1579,7 @@
       }
     },
     {
-      "why": "a request for a grant naming no entry",
-      "message": {
-        "v": 1,
-        "verb": "request",
-        "frame": "frm_01a09fee2e4f",
-        "args": {
-          "operation": "grant",
-          "args": {},
-          "call": 7
-        }
-      }
-    },
-    {
-      "why": "a request for a grant naming an address",
+      "why": "a request naming grant, which is no operation",
       "message": {
         "v": 1,
         "verb": "request",
@@ -1633,23 +1587,7 @@
         "args": {
           "operation": "grant",
           "args": {
-            "ref": "https://example.com/"
-          },
-          "call": 7
-        }
-      }
-    },
-    {
-      "why": "a request for a grant carrying more than its reference",
-      "message": {
-        "v": 1,
-        "verb": "request",
-        "frame": "frm_01a09fee2e4f",
-        "args": {
-          "operation": "grant",
-          "args": {
-            "ref": "r:local.openai",
-            "label": "default"
+            "ref": "r:local.openai"
           },
           "call": 7
         }

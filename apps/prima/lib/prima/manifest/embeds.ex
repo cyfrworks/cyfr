@@ -87,7 +87,7 @@ defmodule Prima.Manifest.Embeds do
   @digest ~r/\Asha256:[0-9a-f]{64}\z/
 
   # The blocks a library may not declare: each asks for something.
-  @asking_blocks ~w(needs caps asks dependencies provides embeds)
+  @asking_blocks ~w(needs caps asks dependencies embeds)
 
   # A WASI 0.2 interface, at any patch: `wasi:<package>/<interface>@0.2.N`.
   @wasi_02 ~r/\Awasi:[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*@0\.2\.(0|[1-9][0-9]*)\z/
@@ -256,7 +256,7 @@ defmodule Prima.Manifest.Embeds do
   `embeddable` filter of list and search (`embeddable?/2`).
 
   A library is a reagent that asks for nothing — no `needs`, `caps`,
-  `asks`, static `dependencies`, `provides` or `embeds` — and every name
+  `asks`, static `dependencies` or `embeds` — and every name
   it imports is a WASI 0.2 interface. `manifest` is the row's as stored:
   one that is absent asks for nothing, as an empty one does, and one
   that does not decode (`Prima.Manifest.decode_strict/1`) is damage,

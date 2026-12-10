@@ -1040,15 +1040,14 @@ export function createClient({
 
     /**
      * Ask the person for an act only they may do: an operation by its
-     * name, "tool.action", with its arguments, or "grant" with `{ref}`, an
-     * entry's reference, e.g. "r:local.openai". The person decides in
+     * name, "tool.action", with its arguments. The person decides in
      * CYFR's own prompt, never in the frame, and the frame performs
      * nothing: CYFR runs what they approve. Which operations a frame may
      * ask for, and what the person is shown, are CYFR's. Only from an
      * app's frame the person can see: a canvas asks for nothing, and its
      * request settles `{outcome: "cancelled"}` at once.
-     * @param {string} operation - "tool.action", or "grant"
-     * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
+     * @param {string} operation - "tool.action"
+     * @param {object} [args] - its arguments
      * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
      *   the decision: `{outcome: "approved"}` once it ran, `{outcome:
      *   "refused", reason}` (`declined` when the person refused it, or a
@@ -1062,7 +1061,7 @@ export function createClient({
      */
     request(operation, args = {}) {
       if (!isRequest(operation, args)) {
-        const refused = invalid("a request names tool.action with an object of arguments, or grant with exactly a ref")
+        const refused = invalid("a request names tool.action with an object of arguments")
         return requestHandle(refused, Promise.resolve(null))
       }
       if (!framed) return requestHandle(Promise.resolve(CANCELLED), Promise.resolve(null))

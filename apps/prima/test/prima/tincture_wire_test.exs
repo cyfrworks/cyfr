@@ -516,8 +516,8 @@ defmodule Prima.TinctureWireTest do
   end
 
   # A canvas runs no operation and asks the person for none: no frame
-  # presses a control or a feed, or asks for a grant but by an app's
-  # request, so a message naming press or grant reads as no verb.
+  # presses a control or a feed, or asks for a grant, so a message naming
+  # press or grant reads as no verb.
   test "press and grant are no verb: a message naming either is refused as an unknown verb is" do
     refute :press in TinctureWire.verbs()
     refute :grant in TinctureWire.verbs()

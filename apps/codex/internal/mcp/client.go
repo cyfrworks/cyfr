@@ -88,7 +88,7 @@ const (
 // confirmation is still waiting. Returning nil repeats the same call once
 // under the pending id; returning an error ends the wait, and the call
 // answers that error.
-type ConfirmFunc func(ctx context.Context, pending *ConsentError, again bool) error
+type ConfirmFunc func(ctx context.Context, pending *ConfirmationError, again bool) error
 
 // Client is a JSON-RPC 2.0 MCP client over HTTP.
 type Client struct {
@@ -331,8 +331,8 @@ func (c *Client) withdrawer(name string, encoded json.RawMessage, id string) fun
 // pendingConfirmation is the confirmation_required answer err carries and
 // its secret id, or nil when err is another answer or names no id to repeat
 // under (a proxy stripped error.data).
-func pendingConfirmation(err error) (*ConsentError, string) {
-	var ce *ConsentError
+func pendingConfirmation(err error) (*ConfirmationError, string) {
+	var ce *ConfirmationError
 	if !errors.As(err, &ce) || ce.Tag != "confirmation_required" {
 		return nil, ""
 	}
@@ -446,15 +446,14 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	return map[string]any{}, nil
 }
 
-// ConsentError is a typed refusal by one of the codes consentTagByCode
-// names. Its error.data contains {"tag": ..., "payload": {...}}. Commands
-// recover a confirmation_required one with errors.As and print its
-// sentence; the others print the server's own. A confirmation_required
-// error is never a success: the change waits for the person's fresh
+// ConfirmationError is the typed refusal by the code consentTagByCode
+// names, confirmation_required. Its error.data contains {"tag": ...,
+// "payload": {...}}. Commands recover it with errors.As and print its
+// sentence. It is never a success: the change waits for the person's fresh
 // confirmation. Its payload's id is this request's secret, which repeats
 // the change (Client.Confirm) and is never shown; the person reads the
 // record by its ref.
-type ConsentError struct {
+type ConfirmationError struct {
 	Tag     string
 	Message string
 	Payload map[string]any
@@ -469,23 +468,20 @@ type ConsentError struct {
 // answers what the CYFR found, or the error that kept it from answering,
 // when the request may still wait. Only a confirmation_required answer a
 // wait was asked about can be withdrawn.
-func (e *ConsentError) Withdraw(ctx context.Context) (Withdrawal, error) {
+func (e *ConfirmationError) Withdraw(ctx context.Context) (Withdrawal, error) {
 	if e.withdraw == nil {
 		return 0, errors.New("this answer names no request to withdraw")
 	}
 	return e.withdraw(ctx)
 }
 
-func (e *ConsentError) Error() string { return e.Message }
+func (e *ConfirmationError) Error() string { return e.Message }
 
 var consentTagByCode = map[int]string{
-	-33501: "setup_required",
-	-33502: "consent_required",
-	-33503: "consent_conflict",
 	-33505: "confirmation_required",
 }
 
-func consentError(e *JSONRPCError) *ConsentError {
+func confirmationError(e *JSONRPCError) *ConfirmationError {
 	data, _ := e.Data.(map[string]any)
 	tag, _ := data["tag"].(string)
 	payload, _ := data["payload"].(map[string]any)
@@ -493,7 +489,7 @@ func consentError(e *JSONRPCError) *ConsentError {
 		// The code names the tag even when a proxy stripped error.data.
 		tag = consentTagByCode[e.Code]
 	}
-	return &ConsentError{Tag: tag, Message: e.Message, Payload: payload}
+	return &ConfirmationError{Tag: tag, Message: e.Message, Payload: payload}
 }
 
 // rpcError preserves typed error identity for JSON-RPC errors regardless of HTTP status.
@@ -502,7 +498,7 @@ func rpcError(e *JSONRPCError) error {
 		return fmt.Errorf("%w: %s", ErrAuthRequired, e.Message)
 	}
 	if _, ok := consentTagByCode[e.Code]; ok {
-		return consentError(e)
+		return confirmationError(e)
 	}
 	return e
 }

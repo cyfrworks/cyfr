@@ -360,7 +360,7 @@ defmodule Aqua.Loop.Request do
   @doc """
   Whether a turn asks the provider for its own search: the member is
   offered `native_search` and the turn's authority carries it
-  (`Prima.Authority.turn/3`, which names it only when the soul's list
+  (`Prima.Authority.turn/4`, which names it only when the soul's list
   does). An authority that lacks it never searches, whatever the member
   is offered.
   """

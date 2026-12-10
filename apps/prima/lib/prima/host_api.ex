@@ -519,7 +519,7 @@ defmodule Prima.HostAPI do
 
   @typedoc """
   A refusal the runner hands its guest: its type and sentence, and for a
-  `setup_required` refusal its remediation (`Prima.Remediation`). The
+  `setup_required` refusal its remediation. The
   runner hands them on as the `kind`, `message` and `remediation` of its
   error's refusal record (`cyfr:host/types.refusal`).
   """

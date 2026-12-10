@@ -29,7 +29,6 @@ defmodule Cyfr.Test.AttemptFixtures do
   import ExUnit.Assertions
 
   alias Prima.Authority
-  alias Prima.Authority.Blob.Edge
   alias Opus.{Assignments, Attempt, Close, Keys, Record}
   alias Prima.Instance.Wire
 
@@ -41,10 +40,9 @@ defmodule Cyfr.Test.AttemptFixtures do
     and there is no default origin;
   - `:authority` — default `Prima.Authority.zero/0`;
   - `:vault` — attributes of a vault entry to create
-    (`Sanctum.Vault.create/2`); the authority's edge is bound to it, so
-    attach unseals its fields. The entry is disclosed, since the attach
-    reads it, and goes to the fixture's destination unless the attributes
-    name `:destination` and `:disclose` of their own;
+    (`Sanctum.Vault.create/2`), answered as the fixture's `entry`. The
+    entry is disclosed and goes to the fixture's destination unless the
+    attributes name `:destination` and `:disclose` of their own;
   - `:entry_ref` — default a reference of its own, so no two fixtures
     share a rate bucket;
   - `:limits` — the node's limits (default the authority's);
@@ -448,28 +446,19 @@ defmodule Cyfr.Test.AttemptFixtures do
 
     case Keyword.get(opts, :vault) do
       nil -> {authority, nil}
-      %{} = attrs -> vault_authority!(ctx, attrs, authority)
+      %{} = attrs -> {authority, vault_entry!(ctx, attrs)}
     end
   end
 
   @doc """
-  `authority` with its edge bound to a new vault entry made from `attrs` in
-  `ctx`'s athanor, so an attach unseals the entry. The entry is created
-  disclosed, to `fixture.test` over https, unless `attrs` name
-  `:disclose` and `:destination`; the bound resource carries the entry's
-  scope, destination and the binding's key. Answers the authority and the
-  entry.
+  A new vault entry made from `attrs` in `ctx`'s athanor. The entry is
+  created disclosed, to `fixture.test` over https, unless `attrs` name
+  `:disclose` and `:destination`. An OAuth entry names the provider it
+  dispenses for: `google`, as the fixtures' dispenses ask, whose preset
+  holds its endpoints, and a fixture scope, when the attrs name none.
   """
-  @spec vault_authority!(Sanctum.Context.t(), map(), Authority.t()) ::
-          {Authority.t(), Arca.Schemas.VaultEntry.t()}
-  def vault_authority!(ctx, attrs, authority \\ Authority.zero()) do
-    # The edge names the entry's fields, each read as itself, and for an
-    # OAuth entry its scopes (a fixture scope when the attrs name none).
-    # `:projection` in `attrs` replaces it whole. An OAuth entry names the
-    # provider it dispenses for: `google`, as the fixtures' dispenses ask,
-    # whose preset holds its endpoints, when the attrs name none.
-    {explicit, attrs} = Map.pop(attrs, :projection, :derived)
-
+  @spec vault_entry!(Sanctum.Context.t(), map()) :: Arca.Schemas.VaultEntry.t()
+  def vault_entry!(ctx, attrs) do
     attrs =
       if Map.get(attrs, :kind) == "oauth",
         do:
@@ -477,18 +466,6 @@ defmodule Cyfr.Test.AttemptFixtures do
           |> Map.put_new(:oauth_scopes, ["fixture.scope"])
           |> Map.put_new(:provider_hint, "google"),
         else: attrs
-
-    projection =
-      case explicit do
-        :derived ->
-          %{
-            fields: attrs |> Map.get(:fields, %{}) |> Map.new(fn {name, _} -> {name, name} end),
-            scopes: attrs |> Map.get(:oauth_scopes, []) |> Enum.sort()
-          }
-
-        given ->
-          given
-      end
 
     params =
       attrs
@@ -508,24 +485,6 @@ defmodule Cyfr.Test.AttemptFixtures do
     {:ok, view} = Sanctum.Vault.create(entering, params)
 
     {:ok, entry} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), view.id)
-    {:ok, digest} = Sanctum.VaultReader.binding_digest(entry)
-    source = "r:local.attempt-fixture"
-
-    binding_key =
-      Prima.Authority.Blob.binding_key(source, Prima.Authority.Blob.ingress_key(), nil)
-
-    {:ok, destination} = entry.destination |> Jason.decode!() |> Prima.Destination.from_map()
-
-    vault = %{
-      entry_id: entry.id,
-      binding_digest: digest,
-      scope: "athanor",
-      binding_key: binding_key,
-      destination: destination,
-      attach: nil,
-      projection: projection
-    }
-
-    {%{authority | resources: %Edge{vault: vault}}, entry}
+    entry
   end
 end

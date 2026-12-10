@@ -1189,7 +1189,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       known(
         "executions_error_class_known",
         "error_class",
-        ~w(unauthenticated forbidden consent_required confirmation_required setup_required
+        ~w(unauthenticated forbidden confirmation_required setup_required
            invalid_argument not_found conflict rate_limited not_owner unavailable corrupt
            timeout cancelled uncertain internal)
       )

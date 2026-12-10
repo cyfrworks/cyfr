@@ -26,7 +26,7 @@ defmodule Aqua.Prompt do
     * `search?` — whether the agent's requests offer its provider's own
       search (`Aqua.Loop.Request.offers_search?/3`), the one fact of a
       brain CYFR's part says only where it is true.
-    * `authority` — the turn's authority (`Prima.Authority.turn/3`), what
+    * `authority` — the turn's authority (`Prima.Authority.turn/4`), what
       the soul's list names. The only source for what the prompt may claim
       the agent can reach.
     * `crew` — the crew index (`Aqua.Crew.index/2`): the members the

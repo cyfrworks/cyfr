@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning the MCP wire CYFR's server and its CLI speak: Prima's codec (Prima.MCP.Protocol, Prima.MCP.Message) is the definition, and the CLI's client (apps/codex/internal/mcp) is held to it. Every request declares `protocol_version` in its params._meta under the `meta` keys, there being no handshake, and a server answers `supported`; progressToken is pinned in cyfr's tests, and the keys CYFR adds for a pending confirmation are `meta`'s too: `confirmation_id` names the secret a repeated `tools/call` presents, and `confirmation_withdraw`, `true` beside it, withdraws that request instead of repeating it. A request mirrors its method into the Mcp-Method header and its named subject into Mcp-Name: `named_subject` cases are a request in and the headers it carries out, Mcp-Name absent (null) for a method that names no subject and present, encoded, for one that names an empty one. A header value travels as itself when it is non-empty visible ASCII with no surrounding whitespace that does not start with the sentinel, and otherwise as =?base64?<standard base64 with padding>?=: `header_values` cases are a value and its header, which decodes back to the value, and `header_refused` are headers whose sentinel does not decode. `error_codes` are the JSON-RPC codes by name, the specification's and CYFR's; a code name no table knows answers `fallback_code`. `consent_tags` name the consent signals, each answered with its CYFR code, and a `consent_errors` case is a signal (`tag`, `payload`) and the whole JSON-RPC error `response` it is answered as: its message the signal's sentence and its data {\"tag\", \"payload\"}. confirmation_required's error is tests/fixtures/confirmation.json's `signal.mcp`, defined there alone. A client reads the tag from data, and from the code when a proxy stripped data (`data_stripped`). Each side plays the directions it implements: Prima's test (apps/prima/test/prima/mcp/wire_vectors_test.exs) encodes and decodes header values, derives the routing headers, answers every code and produces and decodes every consent error; the CLI's test (apps/codex/internal/mcp/wire_vectors_test.go) declares the version and keys, encodes header values, derives the routing headers and reads every consent error and the auth code.",
+  "comment": "The vectors pinning the MCP wire CYFR's server and its CLI speak: Prima's codec (Prima.MCP.Protocol, Prima.MCP.Message) is the definition, and the CLI's client (apps/codex/internal/mcp) is held to it. Every request declares `protocol_version` in its params._meta under the `meta` keys, there being no handshake, and a server answers `supported`; progressToken is pinned in cyfr's tests, and the keys CYFR adds for a pending confirmation are `meta`'s too: `confirmation_id` names the secret a repeated `tools/call` presents, and `confirmation_withdraw`, `true` beside it, withdraws that request instead of repeating it. A request mirrors its method into the Mcp-Method header and its named subject into Mcp-Name: `named_subject` cases are a request in and the headers it carries out, Mcp-Name absent (null) for a method that names no subject and present, encoded, for one that names an empty one. A header value travels as itself when it is non-empty visible ASCII with no surrounding whitespace that does not start with the sentinel, and otherwise as =?base64?<standard base64 with padding>?=: `header_values` cases are a value and its header, which decodes back to the value, and `header_refused` are headers whose sentinel does not decode. `error_codes` are the JSON-RPC codes by name, the specification's and CYFR's; a code name no table knows answers `fallback_code`. `consent_tags` name the consent signal, confirmation_required, answered with its CYFR code; its error is tests/fixtures/confirmation.json's `signal.mcp`, defined there alone. A client reads the tag from data, and from the code when a proxy stripped data: a `consent_errors` case is a signal (`tag`, and `payload` when its data was not stripped) and the whole JSON-RPC error `response` it is answered as, `data_stripped` when a proxy stripped its data. Each side plays the directions it implements: Prima's test (apps/prima/test/prima/mcp/wire_vectors_test.exs) encodes and decodes header values, derives the routing headers, answers every code and produces and decodes every consent error; the CLI's test (apps/codex/internal/mcp/wire_vectors_test.go) declares the version and keys, encodes header values, derives the routing headers and reads every consent error and the auth code.",
   "version": 1,
   "protocol_version": "2026-07-28",
   "supported": ["2026-07-28"],
@@ -99,66 +99,22 @@
       "rate_limited": -33304,
       "request_cancelled": -33305,
       "setup_required": -33501,
-      "consent_required": -33502,
-      "consent_conflict": -33503,
       "confirmation_required": -33505
     },
     "fallback_code": -32603
   },
-  "consent_tags": ["setup_required", "consent_required", "consent_conflict", "confirmation_required"],
+  "consent_tags": ["confirmation_required"],
   "consent_errors": [
     {
-      "why": "setup_required naming the node and its need",
-      "tag": "setup_required",
-      "payload": {"need": "api_key", "node_ref": "r:local.claude:1.4.3"},
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 3,
-        "error": {
-          "code": -33501,
-          "message": "Setup required: r:local.claude:1.4.3 needs a vault entry for \"api_key\" — grant it a profile first",
-          "data": {"tag": "setup_required", "payload": {"need": "api_key", "node_ref": "r:local.claude:1.4.3"}}
-        }
-      }
-    },
-    {
-      "why": "consent_required naming its cause and reagent",
-      "tag": "consent_required",
-      "payload": {"cause": "no_grant", "ref": "r:local.weather"},
-      "response": {
-        "jsonrpc": "2.0",
-        "id": "req-7",
-        "error": {
-          "code": -33502,
-          "message": "Consent required: r:local.weather has not been granted — grant it to run it",
-          "data": {"tag": "consent_required", "payload": {"cause": "no_grant", "ref": "r:local.weather"}}
-        }
-      }
-    },
-    {
-      "why": "consent_conflict",
-      "tag": "consent_conflict",
-      "payload": {},
-      "response": {
-        "jsonrpc": "2.0",
-        "id": 4,
-        "error": {
-          "code": -33503,
-          "message": "Consent conflict: the consent changed while deciding — re-run the grant",
-          "data": {"tag": "consent_conflict", "payload": {}}
-        }
-      }
-    },
-    {
-      "why": "a consent error whose data a proxy stripped: the code names the tag",
-      "tag": "consent_required",
+      "why": "a confirmation error whose data a proxy stripped: the code names the tag",
+      "tag": "confirmation_required",
       "data_stripped": true,
       "response": {
         "jsonrpc": "2.0",
         "id": 8,
         "error": {
-          "code": -33502,
-          "message": "Consent required: permissions changed since they were approved — review and re-grant"
+          "code": -33505,
+          "message": "Confirmation required: vault.create needs a fresh confirmation — confirm it in Prism"
         }
       }
     }
