@@ -719,14 +719,13 @@ defmodule Prima.HostAPI do
   is refused as a guest error.
 
   `connection` is the vault entry the child's run uses
-  (`t:connection/0`), named by the person's own live entry. A name that is
-  none of the person's live entries is refused as the guest error
-  `connection_not_granted`, setup required, and no other entry is used in
-  its place; one the vault's name rule refuses is refused
+  (`t:connection/0`), named by the person's own live entry, a self-call's
+  as any child's. A name that is none of the person's live entries is
+  refused as the guest error `connection_not_granted`, and no other entry
+  is used in its place; one the vault's name rule refuses is refused
   `invalid_request`. A key names the connection its child was admitted
-  with, none for a self-call, which crosses no edge, so a repeat under it
-  naming another is refused `invalid_request` before anything is answered
-  from that child.
+  with, so a repeat under it naming another is refused `invalid_request`
+  before anything is answered from that child.
   """
   @callback admit_child(
               caller(),
