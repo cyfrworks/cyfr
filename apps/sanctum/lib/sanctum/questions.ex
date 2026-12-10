@@ -476,7 +476,8 @@ defmodule Sanctum.Questions do
       case offered(ctx, row) do
         {:ok, entries} ->
           {:cont,
-           {:ok, [%{ref: row.ref, state: row.state, preview: preview(row), entries: entries} | acc]}}
+           {:ok,
+            [%{ref: row.ref, state: row.state, preview: preview(row), entries: entries} | acc]}}
 
         {:error, _} = refused ->
           {:halt, refused}
@@ -600,7 +601,7 @@ defmodule Sanctum.Questions do
         entry \\ nil
       )
       when is_binary(publisher) and is_binary(name) and is_binary(line_text) and
-           is_binary(declaration_digest) do
+             is_binary(declaration_digest) do
     with :ok <- answerer(ctx),
          {:ok, line} <- reagent_line(line_text),
          :ok <- known_caller(standing.caller),
@@ -1069,7 +1070,8 @@ defmodule Sanctum.Questions do
     with {:ok, own} <- read(Sanctum.Vault.list(ctx)),
          {:ok, defaults} <- read(Sanctum.Vault.defaults(ctx)),
          {:ok, shares} <- offered_shares(%{ctx | user_id: recipient}) do
-      {:ok, %{own: Enum.filter(own, &(&1.status == "active")), shares: shares, defaults: defaults}}
+      {:ok,
+       %{own: Enum.filter(own, &(&1.status == "active")), shares: shares, defaults: defaults}}
     end
   end
 
@@ -1352,10 +1354,17 @@ defmodule Sanctum.Questions do
   # A line a reagent raises: any but a turn's `tool`.
   defp reagent_line(text) do
     case Line.decode(text) do
-      {:ok, {:tool, _key}} -> {:error, :unknown_line}
-      {:ok, {:ask, _action} = line} -> if action?(line), do: {:ok, line}, else: {:error, :undeclared}
-      {:ok, line} -> {:ok, line}
-      {:error, _unknown} -> {:error, :unknown_line}
+      {:ok, {:tool, _key}} ->
+        {:error, :unknown_line}
+
+      {:ok, {:ask, _action} = line} ->
+        if action?(line), do: {:ok, line}, else: {:error, :undeclared}
+
+      {:ok, line} ->
+        {:ok, line}
+
+      {:error, _unknown} ->
+        {:error, :unknown_line}
     end
   end
 

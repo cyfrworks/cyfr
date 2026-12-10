@@ -238,6 +238,7 @@ defmodule Sanctum.Providers.Question do
 
   # The entry an allow names: one own entry or one share, by id.
   defp entry(%{"entry" => nil}), do: {:ok, nil}
+
   defp entry(%{"entry" => %{"vault_entry_id" => id} = e}) when map_size(e) == 1 and is_binary(id),
     do: {:ok, %{vault_entry_id: id}}
 
