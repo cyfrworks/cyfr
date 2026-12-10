@@ -131,6 +131,34 @@ defmodule Aqua.Files.SeedTest do
     assert {:error, :not_found} = Arca.get(actor, AquaPath.soul_file())
   end
 
+  # An athanor that holds Aqua's files is seeded, whatever its index
+  # holds: a soul the person left unparseable, with no crew, indexes no
+  # agent, and a read neither seeds again nor takes the claim, nor does any
+  # seed write over that soul.
+  test "an athanor holding an unparseable soul and no crew is seeded: a read takes no claim, " <>
+         "and no seed writes over the soul",
+       %{ctx: ctx, actor: actor, template: template} do
+    # Aqua ships with no crew here.
+    File.rm!(Path.join(template, "crew/scribe.md"))
+    _athanor = Sanctum.TestContext.ready!(ctx.athanor_id)
+    assert {:ok, [%{name: "aqua"}]} = Aqua.Files.Index.list(ctx)
+
+    unparseable = "---\ntitle: [the person's own words\n---\n"
+    :ok = Arca.put(actor, AquaPath.soul_file(), unparseable)
+    assert {:ok, []} = Aqua.Files.Index.list(ctx)
+    assert {:ok, []} = Arca.AgentStorage.list(actor)
+    assert {:ok, %{entry_kind: "aqua_seed", fence: fence}} = Claims.current(actor)
+
+    assert :ok = Aqua.Files.Seed.ensure(ctx)
+    assert [%{"name" => "aqua"}] = Aqua.roster(ctx)
+    assert :ok = Aqua.Files.Seed.ensure(ctx)
+    assert {:ok, %{fence: ^fence}} = Claims.current(actor)
+
+    # The boot's re-sync, a seed of its own, keeps it too.
+    assert :ok = Aqua.Files.Seed.sync(Arca.Test.SuiteBoot.instance())
+    assert {:ok, ^unparseable} = Arca.get(actor, AquaPath.soul_file())
+  end
+
   test "the boot's re-sync keeps a unit the person edited", %{ctx: ctx, actor: actor} do
     # The re-sync walks the filled athanors.
     _athanor = Sanctum.TestContext.ready!(ctx.athanor_id)
