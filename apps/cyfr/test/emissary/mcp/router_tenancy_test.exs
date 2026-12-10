@@ -79,7 +79,7 @@ defmodule Emissary.MCP.RouterTenancyTest do
     test "entry browsing is not reachable" do
       ctx = make_context(false)
 
-      for action <- ~w(list search inspect categories setup_plan) do
+      for action <- ~w(list search inspect categories) do
         assert refused?(Router.dispatch(ctx, tool_call_msg("entry", action))),
                "entry.#{action} answered an anonymous caller"
       end

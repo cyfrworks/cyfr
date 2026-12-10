@@ -501,7 +501,12 @@ fn args ->
                 deadline: DateTime.add(DateTime.utc_now(), 600, :second)
               }
 
-              request = %{action: action, summary: summary, operation: summary, masked: false}
+              request = %{
+                line: {:ask, action},
+                summary: summary,
+                operation: summary,
+                masked: false
+              }
 
               request =
                 Map.put(
@@ -515,7 +520,12 @@ fn args ->
               {:pending, ref} =
                 Sanctum.Questions.ask(%{ctx | origin: :interactive}, run, 1, request)
 
-              %{ref: ref, action: action, execution_id: id, attempt_id: attempt.attempt}
+              %{
+                ref: ref,
+                line: Prima.Question.Line.encode({:ask, action}),
+                execution_id: id,
+                attempt_id: attempt.attempt
+              }
             end
 
           answer.(%{questions: opened})
@@ -537,7 +547,7 @@ fn args ->
               {:ok, row} ->
                 %{
                   ref: ref,
-                  action: row.action,
+                  line: row.line,
                   state: row.state,
                   none_reason: row.none_reason,
                   standing: row.standing_answer_id != nil,
