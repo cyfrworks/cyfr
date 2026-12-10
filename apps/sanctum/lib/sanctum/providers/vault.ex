@@ -6,14 +6,16 @@ defmodule Sanctum.Providers.Vault do
   Vault tool handlers for the Sanctum MCP provider — thin argument
   mapping over `Sanctum.Vault`, which owns every rule. External plane
   only: guests have no enumeration API and no vault verbs. `list`
-  answers the living entries, each with the grants that bind it
-  (`used_by`, `null` when they cannot be read), beside the athanor's
+  answers the living entries, each with the standing answers that name
+  it (`used_by`, by asker and caller, `null` when they cannot be read),
+  beside the athanor's
   default per provider, an object keyed by provider hint naming one entry
   by id, and
   `set_default` makes one of the athanor's entries a provider's default:
   what a consent suggests, binding nothing. `status`
   answers each living entry's name, kind, status, created and updated
-  times and whether a consent binds it, under no consent class, and never
+  times and whether a standing answer names it, under no consent class,
+  and never
   a value or a field.
 
   Material flows one way: `create` and `rotate` accept field values,
@@ -310,7 +312,7 @@ defmodule Sanctum.Providers.Vault do
         )
       ],
       description:
-        "Manage vault entries — the operator's credentials, shared across profiles through consent edges. Material is sealed at rest and never read back; rotate replaces material without re-consent, rebind changes what the credential talks to and blocks affected profiles until re-consented.",
+        "Manage vault entries — the operator's credentials, used by the reagents a person's answer allows. Material is sealed at rest and never read back; rotate replaces material, rebind changes what the credential talks to, and revoke names the reagents whose answer it ends.",
       title: "Vault"
     )
   end
@@ -406,7 +408,7 @@ defmodule Sanctum.Providers.Vault do
   end
 
   # Each living entry's name, kind, status, created and updated times and
-  # whether a consent binds it: a read of standing that carries no
+  # whether a standing answer names it: a read of standing that carries no
   # material and no field.
   def handle(%Context{} = ctx, %{"action" => "status"}) do
     case Vault.status(ctx) do

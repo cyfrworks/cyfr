@@ -54,10 +54,10 @@ defmodule PrismWeb.VaultLive do
   list they saw. A list that cannot be read is no empty list: the form
   says it cannot tell who reads the entry, and nothing is renamed until a
   read succeeds. Each
-  row names the grants that use it, `Used by <entry>` for each active
-  grant whose head binds it (`vault.list`'s `used_by`), with the grant's
-  label when it is not `default`, or `Nothing uses it yet.`; when those
-  grants cannot be read the page says so once above the rows and says
+  row names what uses it, `Used by <reagent>` for each standing allow
+  that names it (`vault.list`'s `used_by`), with the caller it was given
+  for when it is not every caller, or `Nothing uses it yet.`; when those
+  answers cannot be read the page says so once above the rows and says
   neither. The programs and tool servers that read an entry by its name
   (a `vault:` header or environment value) are named on its row too, each
   as the Programs page names its kind.
@@ -472,7 +472,7 @@ defmodule PrismWeb.VaultLive do
         message =
           case affected do
             [] -> "Entry revoked."
-            list -> "Entry revoked — #{length(list)} profile(s) lose access at next run."
+            list -> "Entry revoked — #{length(list)} reagent(s) ask again at their next use."
           end
 
         {:noreply, socket |> fetch_entries() |> put_flash(:info, message)}
@@ -520,7 +520,7 @@ defmodule PrismWeb.VaultLive do
      SystemLayer.ask(socket, %{
        title: "Revoke this share?",
        sentence:
-         "The next request through it is refused, and everyone who granted it must grant it again.",
+         "The next request through it is refused, and what was allowed to use it asks again.",
        label: "Revoke share",
        event: "share_revoke",
        params: %{"id" => id}
@@ -648,12 +648,12 @@ defmodule PrismWeb.VaultLive do
 
   defp rebind(socket, %{"id" => id} = args) do
     case SystemLayer.call(socket, {:rebind, id}, "vault/rebind", args) do
-      {:ok, result, socket} ->
+      {:ok, _result, socket} ->
         {:noreply,
          socket
          |> fetch_entries()
          |> assign(:rebinding, nil)
-         |> put_flash(:info, rebound(result[:affected] || []))}
+         |> put_flash(:info, "Destination changed.")}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -662,11 +662,6 @@ defmodule PrismWeb.VaultLive do
         {:noreply, put_flash(socket, :error, "Not changed: #{fmt(reason)}")}
     end
   end
-
-  defp rebound([]), do: "Destination changed."
-
-  defp rebound(affected),
-    do: "Destination changed — #{length(affected)} grant(s) must be given again."
 
   defp client_stored(provider, true),
     do: "Client credentials stored for #{provider}. Start authorization again."
@@ -1268,7 +1263,7 @@ defmodule PrismWeb.VaultLive do
           class="mb-2 text-sm text-amber-400"
           data-test="entry-uses-unread"
         >
-          Which grants use these entries could not be read right now.
+          What uses these entries could not be read right now.
         </p>
         <.table :if={!@loading && @entries != []} id="vault-entries" rows={@entries}>
           <:col :let={entry} label="Name" sticky>
@@ -1660,8 +1655,7 @@ defmodule PrismWeb.VaultLive do
         >
           <input type="hidden" name="entry_id" value={entry.id} />
           <p class="text-sm">
-            Where {entry.name} may go. Every grant that uses it must be given again after the
-            change.
+            Where {entry.name} may go. A use it no longer fits asks again after the change.
           </p>
           <.destination_inputs
             prefix="rebind"
@@ -1835,19 +1829,18 @@ defmodule PrismWeb.VaultLive do
     """
   end
 
-  # A grant that binds an entry: what it is for, by name, and its label
-  # when it is not the default one.
+  # A standing allow that names an entry: the reagent it was given to, by
+  # name, and its caller when it is not every caller.
   defp use_words(use) do
     named =
-      case Prima.EntryRef.parse(use[:source_ref] || "") do
+      case Prima.EntryRef.parse(use[:asker] || "") do
         {:ok, %{name: name}} when is_binary(name) -> name
-        _unparsed -> use[:source_ref]
+        _unparsed -> use[:asker]
       end
 
-    case use[:label] do
-      label when label in [nil, "", "default"] -> named
-      label -> "#{named} (#{label})"
-    end
+    if use[:caller] in [nil, Prima.Question.Caller.any()],
+      do: named,
+      else: "#{named} (#{use[:caller]})"
   end
 
   # Grants that could not be read leave every entry's `used_by` nil.
@@ -1890,7 +1883,8 @@ defmodule PrismWeb.VaultLive do
   defp entry_name(_gone), do: "this entry"
 
   defp revoke_sentence(entry, used_by) do
-    base = "Profiles bound to this entry stop receiving it at their next run."
+    base =
+      "Reagents allowed to use this entry stop receiving it at their next use, and ask again."
 
     case readers_named(used_by, entry_name(entry)) do
       :unread ->

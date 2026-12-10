@@ -22,14 +22,12 @@ defmodule Sanctum.SharesTest do
   alias Sanctum.SharedThreads
   alias Sanctum.Shares
   alias Sanctum.Tenancy.{Athanors, Users}
-  alias Sanctum.Test.ConsentFixtures
   alias Sanctum.TestContext
 
   @secret "sk-market-material"
   @destination %{"hosts" => ["api.example.com"], "methods" => ["GET"], "paths" => ["/v1/"]}
   @inside "https://api.example.com/v1/quotes"
   @take {:field, "MARKET_KEY", "KEY"}
-  @source "r:local.stock-watcher"
   @everyone %{audience: "everyone", thread_id: nil}
 
   setup tags do
@@ -125,7 +123,7 @@ defmodule Sanctum.SharesTest do
   end
 
   defp revoke!(owner, share) do
-    {:ok, _blocked} = Shares.revoke(owner, share.id)
+    :ok = Shares.revoke(owner, share.id)
     id = share.id
     assert_received {:share, :revoked, %{share_id: ^id}}
     :ok
@@ -180,43 +178,6 @@ defmodule Sanctum.SharesTest do
   defp untouched!(owner, share, entry) do
     assert usage!(owner, share) == %{people: [], totals: []}
     assert last_used(owner, entry) == nil
-  end
-
-  # A profile of the recipient whose head binds `share` at `digest`: their
-  # grant, in their own athanor. Answers the profile's id.
-  defp grant!(recipient, share, digest) do
-    profile_id = "prof-share-#{uniq()}"
-    key = Prima.Authority.Blob.binding_key(@source, Prima.Authority.Blob.ingress_key(), nil)
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        recipient,
-        %{id: profile_id, source_ref: @source, kind: :owner, label: profile_id},
-        %{
-          id: Prima.UUID7.generate_id("cons"),
-          revision: 1,
-          scope: :versionless,
-          shape_digest: "sha256:shape-#{profile_id}",
-          commit_digest: "sha256:commit-#{profile_id}",
-          resolved_policy: "{}",
-          activation: %{},
-          vault_refs: [
-            %{
-              binding_key: key,
-              share_id: share.id,
-              binding_digest: digest,
-              admitted: %{audience: share.audience, thread_id: share.thread_id}
-            }
-          ]
-        }
-      )
-
-    profile_id
-  end
-
-  defp profile_status(ctx, profile_id) do
-    {:ok, profile} = Arca.ProfileStorage.get(Context.actor(ctx), profile_id)
-    profile.status
   end
 
   defp stored_share(owner, share) do
@@ -1142,18 +1103,13 @@ defmodule Sanctum.SharesTest do
       refute_received {:share, _, _}
     end
 
-    test "a revoke blocks the profile that binds the share in the recipient's athanor, and " <>
-           "the next use is refused",
-         %{terry: terry, alice: alice} do
+    test "a revoke refuses the next use through the share", %{terry: terry, alice: alice} do
       entry = key!(terry)
       share = share!(terry, entry)
       digest = digest!(entry)
-      profile = grant!(alice, share, digest)
       assert {:ok, @secret} = resolve(alice, share, digest)
 
-      assert {:ok, %{affected: affected}} = Shares.revoke(terry, share.id)
-      assert affected == [{alice.athanor_id, profile}]
-      assert profile_status(alice, profile) == "needs_consent"
+      assert :ok = Shares.revoke(terry, share.id)
 
       assert {:error, :not_offered} = resolve(alice, share, digest)
       assert counts(terry, share) == %{people: %{alice.user_id => 1}, total: 1}
@@ -1210,14 +1166,11 @@ defmodule Sanctum.SharesTest do
   # ---------------------------------------------------------------------------
 
   describe "the owner's rebind" do
-    test "blocks the recipient's profile, and a use under the digest it approved is stale " <>
-           "with nothing counted",
+    test "a use under the digest the recipient saw is stale with nothing counted",
          %{terry: terry, alice: alice} do
       entry = key!(terry)
       share = share!(terry, entry)
       approved = digest!(entry)
-      profile = grant!(alice, share, approved)
-      assert profile_status(alice, profile) == "active"
       before = stored_share(terry, share)
 
       assert {:ok, %{binding_digest: moved}} =
@@ -1234,7 +1187,6 @@ defmodule Sanctum.SharesTest do
                )
 
       assert moved != approved
-      assert profile_status(alice, profile) == "needs_consent"
 
       for url <- [@inside, "https://api.example.com/v2/quotes"] do
         assert {:error, :binding_went_stale} = resolve(alice, share, approved, request(url))
@@ -1270,7 +1222,7 @@ defmodule Sanctum.SharesTest do
                  expected: @everyone
                })
 
-      assert {:ok, _blocked} = Shares.revoke(terry, id)
+      assert :ok = Shares.revoke(terry, id)
 
       for kind <- [:created, :caps, :audience, :revoked] do
         assert_received {:share, ^kind, metadata}

@@ -255,11 +255,9 @@ defmodule Sanctum.Providers.Share do
     end
   end
 
-  # The profiles the revoke blocked are other athanors' rows, so the answer
-  # names the share alone.
   def handle(%Context{} = ctx, %{"action" => "revoke", "share_id" => id}) when is_binary(id) do
     case Shares.revoke(ctx, id) do
-      {:ok, _blocked} -> {:ok, %{status: "revoked", share_id: id}}
+      :ok -> {:ok, %{status: "revoked", share_id: id}}
       {:error, reason} -> {:error, fmt(reason)}
     end
   end

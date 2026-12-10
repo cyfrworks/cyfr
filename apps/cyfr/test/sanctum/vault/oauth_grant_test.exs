@@ -806,40 +806,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert after_entry.payload_rev == entry.payload_rev
     end
 
-    test "changed scopes are a rebind: digest moves, bound profile flips", %{ctx: ctx} do
-      # Bind a profile to the entry through the real consent walk.
-      wasm = Cyfr.Test.Guests.wasm(:reagent)
-
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          wasm,
-          %{
-            name: "grant-bound",
-            version: "1.0.0"
-          },
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
+    test "changed scopes are a rebind: the digest moves, the endpoints stay", %{ctx: ctx} do
       view = idp_entry!(ctx, "G2")
-
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: "r:local.grant-bound"})
-
-      decisions = %{
-        ref: "r:local.grant-bound",
-        bindings: [%{need: "@ingress", entry_id: view.id, scopes: @scopes}]
-      }
-
-      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(ctx, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
 
       {:ok, entry} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), view.id)
       digest_before = entry.binding_digest
@@ -856,10 +824,6 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert after_entry.binding_digest != digest_before
       assert Jason.decode!(after_entry.oauth_scopes) |> Enum.sort() == Enum.sort(wider)
 
-      {:ok, [profile]} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.grant-bound")
-
-      assert profile.status == :needs_consent
       # The scopes moved; the endpoints did not.
       assert after_entry.oauth_endpoints == entry.oauth_endpoints
     end

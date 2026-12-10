@@ -1013,7 +1013,7 @@ defmodule Cyfr.ModelContractTest do
     assert Fixture.upstream_request!().path == "/v1/messages"
     assert used(admin, share) == 2
 
-    assert {:ok, %{affected: [_ | _]}} = Sanctum.Shares.revoke(admin, share.id)
+    assert :ok = Sanctum.Shares.revoke(admin, share.id)
     played = play(ctx, attached_step(port, "Revoked."))
     # The revoke blocked the fixture's own profile, whose grant the turn's
     # model call runs under: the turn says the brain has no key before the

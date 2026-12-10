@@ -19,8 +19,8 @@ defmodule Arca.Questions do
   `lock_entry!/3`, `lock_entries!/2` and `delete_entry!/4` are bound to
   the athanor only: they are steps of an entry leaving the athanor, in
   the transaction that removes its releases, which may hold no person;
-  so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge, and
-  `by_step/3`, a turn's gate's read.
+  so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge,
+  `by_step/3`, a turn's gate's read, and `entry_uses/2`, the vault's.
 
   ## A question's life
 
@@ -273,6 +273,42 @@ defmodule Arca.Questions do
   end
 
   def by_step(%Prima.Actor{}, _turn_id, _step_id), do: {:error, :no_athanor}
+
+  @doc """
+  The standing allows in the actor's athanor that name one of its own
+  vault entries and stand at `now` (no `until`, or one to come), every
+  person's: each `%{vault_entry_id, publisher, kind, name, caller}`, by
+  entry, asker and caller. The vault's read of what draws on its entries;
+  bound to the athanor alone, as the entries are.
+  """
+  @spec entry_uses(Prima.Actor.t(), DateTime.t()) :: {:ok, [row()]} | {:error, term()}
+  def entry_uses(actor, %DateTime{} = now) when athanor(actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.entry_uses", fn ->
+      {:ok,
+       QuestionAnswer
+       |> QueryHelpers.where_tenant(actor)
+       |> where([a], a.effect == "allow" and not is_nil(a.vault_entry_id))
+       |> where([a], is_nil(a.until) or a.until > ^now)
+       |> distinct(true)
+       |> select([a], %{
+         vault_entry_id: a.vault_entry_id,
+         publisher: a.publisher,
+         kind: a.kind,
+         name: a.name,
+         caller: a.caller
+       })
+       |> order_by([a],
+         asc: a.vault_entry_id,
+         asc: a.kind,
+         asc: a.publisher,
+         asc: a.name,
+         asc: a.caller
+       )
+       |> Arca.Repo.all()}
+    end)
+  end
+
+  def entry_uses(%Prima.Actor{}, %DateTime{}), do: {:error, :no_athanor}
 
   @doc "The question `ref`: `{:ok, row}` or `{:error, :not_found}`."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, row()} | {:error, term()}

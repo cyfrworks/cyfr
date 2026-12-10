@@ -306,20 +306,18 @@ defmodule Sanctum.Shares do
   def set_caps(%Context{}, _params), do: {:error, :share_required}
 
   @doc """
-  Revoke a share of the context's own athanor: the next use through it is
-  refused, and every profile, in every athanor, whose head binds it is
-  blocked in the same transaction (`Arca.Shares.revoke/3`). A share
-  already revoked is revoked again, so a retry finishes the job. Answers
-  the blocked `{athanor_id, profile_id}` pairs.
+  Revoke a share of the context's own athanor (`Arca.Shares.revoke/3`):
+  the next use through it is refused, and a recipient's standing answer
+  that names it no longer serves, so its line asks again. A share
+  already revoked is revoked again, so a retry finishes the job.
   """
-  @spec revoke(Context.t(), String.t()) ::
-          {:ok, %{affected: [{String.t(), String.t()}]}} | {:error, term()}
+  @spec revoke(Context.t(), String.t()) :: :ok | {:error, term()}
   def revoke(%Context{} = ctx, share_id) when is_binary(share_id) do
     with :ok <- owner(ctx),
-         {:ok, %{blocked: blocked}} <-
+         {:ok, _revoked} <-
            Store.revoke(Context.actor(ctx), share_id, Sanctum.Vault.blocked_profile_status()) do
       announce(ctx.instance, ctx, :revoked, share_id)
-      {:ok, %{affected: blocked}}
+      :ok
     end
   end
 
