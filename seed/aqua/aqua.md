@@ -7,6 +7,7 @@ tools:
   - aqua.skill_file
   - aqua.skill_get
   - aqua.skill_list
+  - aqua.skill_pack
   - aqua.skill_update
   - aqua.wait
   - browser.click

@@ -3836,6 +3836,49 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
+  # A pack a turn offered from a GitHub repository waits for the person:
+  # its card names the pack, its folder, "its top" for the repository's,
+  # and the repository at its ref, and its one act, Read its sheet, opens
+  # the Aqua page on this offer's sheet. It keeps nothing itself.
+  describe "a pack a turn offered" do
+    test "its card shows the pack, its folder and the repository at its ref, and links to " <>
+           "its sheet",
+         %{conn: conn, athanor: athanor, here: here, thread: thread} do
+      top =
+        proposed!(here, thread, %{
+          "pack" => "superpowers",
+          "owner" => "obra",
+          "repo" => "superpowers",
+          "ref" => "main",
+          "folder" => ""
+        })
+
+      inner =
+        proposed!(here, thread, %{
+          "pack" => "review",
+          "owner" => "acme",
+          "repo" => "plugins",
+          "ref" => "v1.2.0",
+          "folder" => "plugins/review"
+        })
+
+      pane = open_pane(conn, athanor, thread)
+
+      assert pane |> element(card(top, "offer")) |> render() =~
+               "Aqua offers the pack superpowers, folder its top, from obra/superpowers at main"
+
+      assert pane |> element(card(inner, "offer")) |> render() =~
+               "Aqua offers the pack review, folder plugins/review, from acme/plugins at v1.2.0"
+
+      for row <- [top, inner] do
+        sheet = PrismWeb.Focus.path(athanor, "/aqua?pack_offer=" <> row.id)
+        assert pane |> element(card(row, "sheet")) |> render() =~ ~s(href="#{sheet}")
+        assert pane |> element(card(row, "sheet")) |> render() =~ "Read its sheet"
+        refute has_element?(pane, card(row, "save"))
+      end
+    end
+  end
+
   # A file a turn proposed beside a scroll waits for the person: its card
   # shows its path, its size and digest, what it replaces, the whole text,
   # and the two things true of a script, each by its rule; Save file keeps

@@ -129,6 +129,7 @@ defmodule PrismWeb.AquaLive do
       # check of every program while it runs, and whether the page leads
       # to the administrator's own setup.
       |> assign(:canvases_asked, false)
+      |> assign(:pack_offer, nil)
       |> assign(:providers, nil)
       |> assign(:asking, %{})
       |> assign(:agents_read, nil)
@@ -167,10 +168,22 @@ defmodule PrismWeb.AquaLive do
     {:ok, socket}
   end
 
-  # `?canvases=1` opens the canvas settings.
+  # `?canvases=1` opens the canvas settings. `?pack_offer=<row>`, an
+  # Aqua's offer's Read its sheet, opens the Scrolls group on that offer's
+  # sheet: handed to the group once the page has loaded, or now when it
+  # already has.
   @impl true
-  def handle_params(params, _uri, socket),
-    do: {:noreply, assign(socket, :canvases_asked, params["canvases"] == "1")}
+  def handle_params(params, _uri, socket) do
+    socket =
+      socket
+      |> assign(:canvases_asked, params["canvases"] == "1")
+      |> assign(:pack_offer, pack_offer(params["pack_offer"]))
+
+    {:noreply, if(socket.assigns.loading, do: socket, else: offer_pack(socket))}
+  end
+
+  defp pack_offer(id) when is_binary(id) and id != "", do: id
+  defp pack_offer(_none), do: nil
 
   @grant_gone "That grant is no longer there: reload the page to see your grants as they stand."
 
@@ -335,6 +348,7 @@ defmodule PrismWeb.AquaLive do
     load_agents(socket)
     load_notes(socket)
     load_skills(socket)
+    socket = offer_pack(socket)
     send(self(), {:refresh, :setup})
     send(self(), :loaded)
     {:noreply, load_models(socket)}
@@ -1047,6 +1061,17 @@ defmodule PrismWeb.AquaLive do
 
     socket
   end
+
+  # The offer the address named, handed to the Scrolls group once: a
+  # later read of the group opens no sheet again.
+  defp offer_pack(%{assigns: %{pack_offer: id}} = socket) when is_binary(id) do
+    if connected?(socket),
+      do: send_update(ScrollsComponent, id: "aqua-scrolls-section", pack_offer: id)
+
+    assign(socket, :pack_offer, nil)
+  end
+
+  defp offer_pack(socket), do: socket
 
   # The catalogue asked, under the number of its ask.
   defp load_models(socket) do

@@ -391,7 +391,7 @@ var Glossary = map[string]string{
 
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 	// Human-readable title (for create/update actions)
 	Title Field[string] `json:"title,omitzero"`
@@ -420,7 +420,7 @@ func (args AquaCreateArgs) MarshalJSON() ([]byte, error) {
 
 // AquaDeleteArgs carries arguments for aqua.delete.
 type AquaDeleteArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 }
 
@@ -435,7 +435,7 @@ func (args AquaDeleteArgs) MarshalJSON() ([]byte, error) {
 
 // AquaGetArgs carries arguments for aqua.get.
 type AquaGetArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 }
 
@@ -467,7 +467,7 @@ func (args AquaListArgs) MarshalJSON() ([]byte, error) {
 
 // AquaResetArgs carries arguments for aqua.reset.
 type AquaResetArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name Field[string] `json:"name,omitzero"`
 	// For reset: also DELETE the crew members the athanor made, so the soul, the rules file and the crew become exactly the shipped set (default false keeps them). Reset never touches a pack of scrolls
 	All Field[bool] `json:"all,omitzero"`
@@ -484,7 +484,7 @@ func (args AquaResetArgs) MarshalJSON() ([]byte, error) {
 
 // AquaSkillCreateArgs carries arguments for aqua.skill_create.
 type AquaSkillCreateArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description string `json:"description"`
@@ -507,7 +507,7 @@ func (args AquaSkillCreateArgs) MarshalJSON() ([]byte, error) {
 
 // AquaSkillDeleteArgs carries arguments for aqua.skill_delete.
 type AquaSkillDeleteArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 }
 
@@ -522,7 +522,7 @@ func (args AquaSkillDeleteArgs) MarshalJSON() ([]byte, error) {
 
 // AquaSkillFileArgs carries arguments for aqua.skill_file.
 type AquaSkillFileArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name Field[string] `json:"name,omitzero"`
 	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file proposes it, under the scroll's folder
 	Path Field[string] `json:"path,omitzero"`
@@ -545,7 +545,7 @@ func (args AquaSkillFileArgs) MarshalJSON() ([]byte, error) {
 
 // AquaSkillGetArgs carries arguments for aqua.skill_get.
 type AquaSkillGetArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file proposes it, under the scroll's folder
 	Path Field[string] `json:"path,omitzero"`
@@ -575,7 +575,7 @@ func (args AquaSkillListArgs) MarshalJSON() ([]byte, error) {
 
 // AquaSkillUpdateArgs carries arguments for aqua.skill_update.
 type AquaSkillUpdateArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description Field[string] `json:"description,omitzero"`
@@ -609,7 +609,7 @@ func (args AquaStatusArgs) MarshalJSON() ([]byte, error) {
 
 // AquaUpdateArgs carries arguments for aqua.update.
 type AquaUpdateArgs struct {
-	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
+	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
 	// Human-readable title (for create/update actions)
 	Title Field[*string] `json:"title,omitzero"`

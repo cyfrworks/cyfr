@@ -118,6 +118,10 @@ defmodule CyfrWeb.ContextGuardRosterTest do
          {"live/aqua_live.ex", :set_up_terminal},
          {"live/aqua_live.ex", :check_all}
        ]},
+    # An Aqua's offer's sheet, its archive fetched off the page's process,
+    # answered to the Scrolls group.
+    "live/aqua_live/scrolls_component.ex" =>
+      {1, [{"live/aqua_live/scrolls_component.ex", :offered_sheet}]},
     # Set up's steps: a program's install, its sign-in, the code that
     # finishes it, and its check, each answered to the window.
     "live/components/set_up_component.ex" =>
