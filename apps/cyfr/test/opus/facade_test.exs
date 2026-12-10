@@ -21,6 +21,8 @@ defmodule Opus.FacadeTest do
 
   @roster [
     admit_child: 5,
+    authority_for: 2,
+    authority_for: 3,
     available?: 0,
     available?: 1,
     cancel: 2,

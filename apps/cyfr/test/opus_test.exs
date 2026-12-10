@@ -56,7 +56,7 @@ defmodule OpusTest do
   # admits it and only the worker service can refuse it.
   defp run(ctx) do
     Opus.run_child(
-      AuthorityFixtures.spec_root!(),
+      AuthorityFixtures.root!(),
       AuthorityFixtures.callee_ref() <> ":1.0.0",
       "source",
       %{},
