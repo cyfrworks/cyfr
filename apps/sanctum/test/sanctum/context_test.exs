@@ -810,6 +810,7 @@ defmodule Sanctum.ContextTest do
 
     test "projects an authenticated external context one field each" do
       ctx = Context.build(@external)
+      assert tenant_resolved?(Context.actor(ctx))
 
       assert Context.actor(ctx) == %Prima.Actor{
                instance: @instance,
