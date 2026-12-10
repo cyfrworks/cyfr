@@ -25,7 +25,8 @@ defmodule Sanctum.Authority.ManifestTest do
         "hosts" => ["abc.supabase.co"],
         "reason" => "to reach the database",
         "fields" => ["anon_key"],
-        "attach" => %{"in" => "header", "name" => "apikey", "template" => "{value}"}
+        "attach" => %{"in" => "header", "name" => "apikey", "template" => "{value}"},
+        "disclose" => true
       },
       "signing" => %{
         "type" => "api_key:supabase.co",
@@ -84,9 +85,16 @@ defmodule Sanctum.Authority.ManifestTest do
                provider: "supabase.co",
                fields: ["anon_key"],
                scopes: [],
-               attach: %{in: "header", name: "apikey", template: "{value}"}
+               attach: %{in: "header", name: "apikey", template: "{value}"},
+               disclose: true
              },
-             "signing" => %{provider: "supabase.co", fields: ["secret"], scopes: [], attach: nil}
+             "signing" => %{
+               provider: "supabase.co",
+               fields: ["secret"],
+               scopes: [],
+               attach: nil,
+               disclose: false
+             }
            }
   end
 

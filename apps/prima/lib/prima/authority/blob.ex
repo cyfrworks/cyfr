@@ -63,8 +63,9 @@ defmodule Prima.Authority.Blob do
     its manifest declares it under: the `provider` its type names (the
     qualifier of `kind:provider`, `Prima.Manifest.Needs`), the `fields`
     the reagent reads it by, the OAuth `scopes` it is dispensed for
-    (empty for any other kind) and its `attach` rule (nil for a need that
-    is never attached). No entry is bound here: the entry a call uses is
+    (empty for any other kind), its `attach` rule (nil for a need that
+    is never attached) and `disclose`, true for an attached need the
+    reagent may also read (`Prima.Manifest.Needs`). No entry is bound here: the entry a call uses is
     the one the person's answer to its credential line names
     (`Prima.Question.Line`).
     """
@@ -119,7 +120,8 @@ defmodule Prima.Authority.Blob do
             provider: String.t(),
             fields: [String.t()],
             scopes: [String.t()],
-            attach: attach()
+            attach: attach(),
+            disclose: boolean()
           }
     @typedoc """
     A tool server a grant names: the digest it is pinned to, its name,
@@ -324,6 +326,7 @@ defmodule Prima.Authority.Blob do
         %{"provider" => need.provider, "fields" => need.fields}
         |> put_resource("scopes", if(need.scopes == [], do: nil, else: need.scopes))
         |> put_resource("attach", need.attach && Needs.attach_to_map(need.attach))
+        |> put_resource("disclose", if(need.disclose, do: true))
 
       {name, map}
     end)
@@ -974,18 +977,21 @@ defmodule Prima.Authority.Blob do
   defp validate_resource(_kind, _raw), do: {:error, "unexpected shape"}
 
   # A need's name is the manifest's (`Prima.Manifest.Needs`); written
-  # absent, its scopes read back empty and its attach rule nil.
+  # absent, its scopes read back empty, its attach rule nil and its
+  # disclose false.
   defp validate_need(name, raw) do
     named = if Needs.valid_name?(name), do: raw
 
     with {:ok, need} <- as_reason_object(named, "a need is an object under a need's name"),
-         :ok <- keys_or_reason(need, ["provider", "fields", "scopes", "attach"]),
+         :ok <- keys_or_reason(need, ["provider", "fields", "scopes", "attach", "disclose"]),
          {:ok, provider} <- required_string(need, "provider"),
          {:ok, fields} <- required_string_list(need, "fields"),
          :ok <- each_named(fields, "field"),
          {:ok, scopes} <- optional_string_list(need, "scopes"),
-         {:ok, attach} <- optional_attach(need) do
-      {:ok, %{provider: provider, fields: fields, scopes: scopes, attach: attach}}
+         {:ok, attach} <- optional_attach(need),
+         {:ok, disclose} <- optional_disclose(need) do
+      {:ok,
+       %{provider: provider, fields: fields, scopes: scopes, attach: attach, disclose: disclose}}
     end
   end
 
@@ -1222,16 +1228,19 @@ defmodule Prima.Authority.Blob do
   end
 
   defp required_string_list(map, key) do
-    case Map.get(map, key) do
-      list when is_list(list) ->
-        if Enum.all?(list, &is_binary/1) do
-          {:ok, list}
-        else
-          {:error, "#{key} must be a list of strings"}
-        end
+    with list when is_list(list) <- Map.get(map, key),
+         true <- Enum.all?(list, &is_binary/1) do
+      {:ok, list}
+    else
+      _other -> {:error, "#{key} must be a list of strings"}
+    end
+  end
 
-      _other ->
-        {:error, "#{key} must be a list of strings"}
+  # Written only when true; absent reads false.
+  defp optional_disclose(need) do
+    case Map.get(need, "disclose", false) do
+      disclose when is_boolean(disclose) -> {:ok, disclose}
+      _other -> {:error, "disclose must be true or false"}
     end
   end
 

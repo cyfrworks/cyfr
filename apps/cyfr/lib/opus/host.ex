@@ -797,14 +797,18 @@ defmodule Opus.Host do
   end
 
   # The declared need whose fields hold `field`: none is `secret_denied`,
-  # and a need CYFR attaches to requests is `disclosure_refused`, each
-  # recorded for the attempt before any question.
+  # and a need CYFR only attaches to requests, declaring no `disclose`, is
+  # `disclosure_refused`, each recorded for the attempt before any
+  # question. A need that both attaches and discloses is read.
   defp field_need(chain, field) do
     case chain.authority |> needs() |> Enum.find(fn {_name, need} -> field in need.fields end) do
       {name, %{attach: nil} = need} ->
         {:ok, name, need}
 
-      {_name, _attached} ->
+      {name, %{disclose: true} = need} ->
+        {:ok, name, need}
+
+      {_name, _attach_only} ->
         field_refused(chain, field, "disclosure_refused")
 
       nil ->

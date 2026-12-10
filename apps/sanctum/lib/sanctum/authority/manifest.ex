@@ -316,7 +316,8 @@ defmodule Sanctum.Authority.Manifest do
 
   # Each credential need the node is offered, unbound, under its declared
   # name: the qualifier of its `kind:provider` type, the fields, the
-  # scopes and the attach rule. A need naming a reagent binds nothing.
+  # scopes, the attach rule and, when the reagent may also read it,
+  # `disclose`. A need naming a reagent binds nothing.
   defp needs(manifest) do
     for need <- Needs.offered(manifest) || [],
         need.kind in Needs.binding_kinds(),
@@ -324,7 +325,8 @@ defmodule Sanctum.Authority.Manifest do
       {need.name,
        %{"provider" => need.qualifier, "fields" => need.fields}
        |> Prima.MapUtil.put_present("scopes", if(need.scopes == [], do: nil, else: need.scopes))
-       |> Prima.MapUtil.put_present("attach", need.attach && Needs.attach_to_map(need.attach))}
+       |> Prima.MapUtil.put_present("attach", need.attach && Needs.attach_to_map(need.attach))
+       |> Prima.MapUtil.put_present("disclose", if(need.disclose, do: true))}
     end
   end
 

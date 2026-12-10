@@ -8,8 +8,9 @@ defmodule Opus.Host.SecretTest do
   manifest declares to disclose, after the line `secret <need>`, read
   from the entry the answer chose, added to the attempt's masking set and
   the run marked as holding a credential before the reply. A field no
-  declared need holds, and a field of a need CYFR attaches, are refused
-  before any card. A run that holds a credential calls no reagent and no
+  declared need holds, and a field of a need CYFR only attaches, are
+  refused before any card; a need that both attaches and discloses is
+  read. A run that holds a credential calls no reagent and no
   tool, and what it emits is masked. An OAuth token is dispensed so too,
   after the line `credential <need> <provider>` of the need declared for
   its provider.
@@ -36,6 +37,14 @@ defmodule Opus.Host.SecretTest do
       "hosts" => ["upstream.test"],
       "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
     },
+    "signed" => %{
+      "type" => "api_key:upstream.test",
+      "reason" => "to sign the upstream's requests and its own payloads",
+      "fields" => ["SIGN"],
+      "hosts" => ["upstream.test"],
+      "attach" => %{"in" => "header", "name" => "x-signature-key", "template" => "{value}"},
+      "disclose" => true
+    },
     "gh" => %{
       "type" => "oauth:google",
       "reason" => "to read your calendar",
@@ -54,7 +63,7 @@ defmodule Opus.Host.SecretTest do
 
   # A reagent declaring `@needs`, shipped into the person's athanor, and a
   # watched run of it under the authority its manifest grants: each need
-  # unbound, with its provider, fields and attach rule.
+  # unbound, as `Sanctum.Authority.Manifest` offers it.
   defp run!(ctx) do
     name = "secret-#{System.unique_integer([:positive])}"
 
@@ -77,16 +86,18 @@ defmodule Opus.Host.SecretTest do
         manifest: manifest
       )
 
-    needs =
-      for need <- Prima.Manifest.Needs.from_manifest(manifest), into: %{} do
-        {need.name,
-         %{
-           provider: need.qualifier,
-           fields: need.fields,
-           scopes: need.scopes,
-           attach: need.attach
-         }}
-      end
+    source = "r:local." <> name
+
+    rows = %{
+      source => %{manifest: Jason.encode!(manifest), release_digest: reagent.release_digest}
+    }
+
+    {:ok, blob} =
+      Sanctum.Authority.Manifest.build(ctx, %{source => reagent.release_digest}, source,
+        rows: rows
+      )
+
+    {:ok, %Prima.Authority.Blob.Edge{needs: needs}} = Prima.Authority.Blob.ingress(blob, source)
 
     ctx
     |> then(
@@ -103,14 +114,15 @@ defmodule Opus.Host.SecretTest do
     |> Map.put(:reagent, reagent)
   end
 
-  # The person's own disclosed entry fitting the need `api`.
-  defp entry!(ctx) do
+  # The person's own disclosed entry holding `field`, fitting the need
+  # `api` (or `signed` for `SIGN`).
+  defp entry!(ctx, field \\ "KEY") do
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
         name: "upstream key #{System.unique_integer([:positive])}",
         kind: "api_key",
         provider_hint: "upstream.test",
-        fields: %{"KEY" => @secret},
+        fields: %{field => @secret},
         disclose: true,
         destination: %{"hosts" => ["upstream.test"], "scheme" => "https"}
       })
@@ -227,6 +239,13 @@ defmodule Opus.Host.SecretTest do
     # Neither refusal bound its number: a get of a declared field under
     # it asks its line.
     assert get(fixture, 1, "KEY") == %{"v" => 4, "error" => "asked", "ask_no" => 1}
+  end
+
+  test "a field of a need that both attaches and discloses is read under its line", %{ctx: ctx} do
+    fixture = run!(ctx)
+    always!(fixture, "secret signed", entry!(ctx, "SIGN"))
+
+    assert get(fixture, 1, "SIGN") == %{"v" => 4, "ok" => @secret}
   end
 
   test "a run that got a secret calls no reagent and no tool, and its output is masked", %{

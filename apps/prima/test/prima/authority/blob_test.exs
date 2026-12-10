@@ -193,16 +193,40 @@ defmodule Prima.Authority.BlobTest do
                  provider: "supabase.com",
                  fields: ["anon_key", "url"],
                  scopes: [],
-                 attach: %{in: "header", name: "Authorization", template: "Bearer {value}"}
+                 attach: %{in: "header", name: "Authorization", template: "Bearer {value}"},
+                 disclose: false
                }
              }
+
+      # An attached need the reagent may also read says so, and only then.
+      signed = %{
+        "provider" => "supabase.com",
+        "fields" => ["secret"],
+        "attach" => %{"in" => "header", "name" => "apikey", "template" => "{value}"},
+        "disclose" => true
+      }
+
+      assert {:ok, %Edge{needs: %{"signed" => %{disclose: true}}} = both} =
+               Blob.parse_edge(%{"needs" => %{"signed" => signed}})
+
+      assert Blob.edge_to_map(both) == %{"needs" => %{"signed" => signed}}
+
+      assert {:error, _} =
+               Blob.parse_edge(%{"needs" => %{"signed" => %{signed | "disclose" => "yes"}}})
 
       oauth = %{"provider" => "google", "fields" => [], "scopes" => ["calendar.readonly"]}
 
       assert {:ok, %Edge{needs: %{"calendar" => need}} = alone} =
                Blob.parse_edge(%{"needs" => %{"calendar" => oauth}})
 
-      assert need == %{provider: "google", fields: [], scopes: ["calendar.readonly"], attach: nil}
+      assert need == %{
+               provider: "google",
+               fields: [],
+               scopes: ["calendar.readonly"],
+               attach: nil,
+               disclose: false
+             }
+
       assert Blob.edge_to_map(alone) == %{"needs" => %{"calendar" => oauth}}
 
       # An edge with no need writes none.
