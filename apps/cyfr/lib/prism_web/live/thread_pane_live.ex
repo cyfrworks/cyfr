@@ -2261,6 +2261,12 @@ defmodule PrismWeb.ThreadPaneLive do
                     reply={msg}
                     athanor_route={@athanor_route}
                   />
+                <% pack_offer?(msg) -> %>
+                  <.pack_offer
+                    id={@dom <> "-proposal-" <> msg.id}
+                    msg={msg}
+                    athanor_route={@athanor_route}
+                  />
                 <% file_proposal?(msg) -> %>
                   <.file_proposal
                     id={@dom <> "-proposal-" <> msg.id}
@@ -2665,6 +2671,41 @@ defmodule PrismWeb.ThreadPaneLive do
         >
           Save file
         </button>
+      </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :msg, :map, required: true
+  attr :athanor_route, :string, default: nil
+
+  # A pack a turn offered from a GitHub repository: its name, its folder
+  # and the repository at its ref, and one act, Read its sheet, the Aqua
+  # page's Scrolls with this offer's sheet, which fetches the archive. No
+  # address is shown: the sheet composes the one it fetches.
+  defp pack_offer(assigns) do
+    offer = proposal(assigns.msg)
+
+    assigns =
+      assigns
+      |> assign(:offer, offer)
+      |> assign(:folder, if(offer["folder"] == "", do: "its top", else: offer["folder"]))
+
+    ~H"""
+    <div id={@id} class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs">
+      <p id={@id <> "-offer"} class="text-gray-300">
+        {"Aqua offers the pack #{@offer["pack"]}, folder #{@folder}, " <>
+          "from #{@offer["owner"]}/#{@offer["repo"]} at #{@offer["ref"]}"}
+      </p>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <.link
+          id={@id <> "-sheet"}
+          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua?pack_offer=" <> @msg.id)}
+          class="min-h-6 rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 font-medium text-white"
+        >
+          Read its sheet
+        </.link>
       </div>
     </div>
     """
@@ -3262,20 +3303,29 @@ defmodule PrismWeb.ThreadPaneLive do
   # The one rule of what the pane draws, as a row lands and when the thread
   # is opened: a post, a line of the server's to the thread's Aqua
   # (`Aqua.Nudge`), which is drawn as the server's and is no post, the
-  # line a stopped turn leaves (`turn_aborted`), and a scroll a turn
-  # proposed, drawn as a card under its turn. What else a turn writes for
+  # line a stopped turn leaves (`turn_aborted`), and a scroll, a file or
+  # a pack a turn proposed, drawn as a card under its turn. What else a turn writes for
   # itself, its calls, their results and its compaction, is none.
   defp drawn?(row), do: row.kind in drawn_kinds() or proposal?(row)
 
   # A model's call's result that proposes a scroll or a file beside one
-  # (`Aqua.Loop`): what Save would write and what it was made against. A
-  # page proposes nothing: only a turn's own call does.
+  # (`Aqua.Loop`): what Save would write and what it was made against; or
+  # one that offers a pack from a GitHub repository, which holds `repo`.
+  # A page proposes nothing: only a turn's own call does.
   defp proposal?(row), do: proposal(row) != nil
 
   defp file_proposal?(row), do: match?(%{"path" => _}, proposal(row))
 
+  defp pack_offer?(row), do: match?(%{"repo" => _}, proposal(row))
+
   defp proposal(%{kind: "tool_result"} = row) do
     case Threads.payload(row)["proposal"] do
+      %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder} =
+          offer
+      when is_binary(pack) and is_binary(owner) and is_binary(repo) and is_binary(ref) and
+             is_binary(folder) ->
+        offer
+
       %{"name" => name, "path" => path, "content" => content, "against" => _} = proposal
       when is_binary(name) and is_binary(path) and is_binary(content) ->
         proposal

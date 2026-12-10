@@ -142,6 +142,7 @@ defmodule Aqua.FacadeTest do
              "skill_update" => "Change a scroll",
              "skill_file" => "Write a file beside a scroll",
              "skill_delete" => "Remove a scroll",
+             "skill_pack" => "Offer a pack from a GitHub repository",
              "wait" => "Wait until a time"
            }
   end

@@ -28,11 +28,13 @@ defmodule Aqua.SeedContractTest do
   alias Aqua.Hands
 
   @seed Path.expand("../../../../seed/aqua", __DIR__)
+  @packs_source Path.expand("../../lib/aqua/files/packs.ex", __DIR__)
 
   # The soul's list as it ships. A tool added or dropped is a change to
   # what every member is offered, made here and in `aqua.md` together.
   @shipped_tools ~w(
-    aqua.get aqua.list aqua.skill_create aqua.skill_file aqua.skill_get aqua.skill_list aqua.skill_update aqua.wait
+    aqua.get aqua.list aqua.skill_create aqua.skill_file aqua.skill_get aqua.skill_list
+    aqua.skill_pack aqua.skill_update aqua.wait
     browser.click browser.close browser.key browser.open browser.page browser.read
     browser.screenshot browser.status browser.turn_off browser.type
     build.compile build.toolchains
@@ -70,7 +72,7 @@ defmodule Aqua.SeedContractTest do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert soul.tools == @shipped_tools
-    assert length(soul.tools) == 100
+    assert length(soul.tools) == 101
     # The browser's switch is the person's alone: no member is offered it.
     refute "browser.turn_on" in soul.tools
   end
@@ -181,8 +183,7 @@ defmodule Aqua.SeedContractTest do
   # (`taught/0`), or rostered here with the reason it is granted untaught.
   @granted_but_untaught %{
     # An execution's logs, named in CYFR's part as "a run's logs", not by key.
-    "execution.logs" => "the check after a change, in CYFR's part",
-    "aqua.skill_list" => "the scroll index the prompt carries"
+    "execution.logs" => "the check after a change, in CYFR's part"
   }
 
   test "every offered tool is taught, or rostered as granted untaught" do
@@ -200,6 +201,45 @@ defmodule Aqua.SeedContractTest do
     # The roster is exact: nothing on it is taught.
     assert for(key <- Map.keys(@granted_but_untaught), String.contains?(taught(), key), do: key) ==
              []
+  end
+
+  # A pack from a GitHub repository is offered by `aqua.skill_pack`, and
+  # the shipped scroll `cyfr:packs` teaches its format, so the soul says
+  # nothing more of it. The scroll's words of what a pack is and how large
+  # it may be are the code's: the plugin manifests `Aqua.Files.Packs`
+  # reads, and the bounds it and `Aqua.Files.PackArchive` hold.
+  test "cyfr ships packs, which teaches the offer and the list, the manifests read and the bounds" do
+    path = Path.join([@seed, "scrolls", "cyfr", "skills", "packs", "SKILL.md"])
+    {:ok, meta, body} = Aqua.Files.Agent.parse_frontmatter(File.read!(path))
+
+    assert meta["name"] == "packs"
+    refute soul_body() =~ "skill_pack"
+
+    text = String.replace(body, ~r/\s+/, " ")
+    for key <- ~w(aqua.skill_pack aqua.skill_list), do: assert(text =~ key, key)
+
+    [manifests] =
+      Regex.run(~r/@manifests \[(.*?)\]/s, File.read!(@packs_source), capture: :all_but_first)
+
+    manifests = ~r/"([^"]+)"/ |> Regex.scan(manifests, capture: :all_but_first) |> List.flatten()
+    assert length(manifests) == 3
+    for manifest <- manifests, do: assert(text =~ "`#{manifest}`", manifest)
+
+    bounds = Aqua.Files.Packs.bounds()
+    archive = Aqua.Files.PackArchive
+
+    for words <- [
+          "at most #{thousands(bounds.pack_files)} files and #{mib(bounds.pack_bytes)}",
+          "each file at most #{thousands(bounds.file_bytes)} bytes",
+          "each path inside it at most #{bounds.path_bytes} bytes",
+          "no `#{Aqua.Files.Path.record_name()}` at its top",
+          "at most #{mib(archive.max_input())}, #{mib(archive.max_expanded())} unpacked and " <>
+            "#{thousands(archive.max_entries())} entries",
+          "together hold at most #{thousands(bounds.set_files)} files and #{mib(bounds.set_bytes)}",
+          "at most #{bounds.name_bytes} bytes"
+        ] do
+      assert text =~ words, words
+    end
   end
 
   # A canvas is the soul's own to write: it is offered what a canvas may
@@ -453,6 +493,16 @@ defmodule Aqua.SeedContractTest do
   end
 
   defp soul_file, do: Path.join(@seed, "aqua.md")
+
+  # A bound as the scroll writes it: a count with its thousands, and bytes
+  # in whole MiB.
+  defp thousands(n),
+    do: n |> Integer.to_string() |> String.replace(~r/\B(?=(\d{3})+$)/, ",")
+
+  defp mib(bytes) do
+    assert rem(bytes, 1024 * 1024) == 0
+    "#{div(bytes, 1024 * 1024)} MiB"
+  end
 
   defp soul_body do
     {:ok, _meta, body} = Aqua.Files.Agent.parse_frontmatter(File.read!(soul_file()))
