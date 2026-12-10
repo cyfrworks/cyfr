@@ -2519,6 +2519,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, ~s(#aqua-panel-afloat[inert][phx-hook="AquaFloat"]))
       refute has_element?(panel, "#aqua-panel-afloat [data-afloat-line]")
 
+      # The hook places it through its style, which the server's patches,
+      # each line's arrival among them, leave alone.
+      [mounted] =
+        panel
+        |> element("#aqua-panel-afloat")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-mounted")
+
+      assert [["ignore_attrs", %{"attrs" => ["style"]}]] = Jason.decode!(mounted)
+
       post = fire!(me, today, "Morning brief")
 
       wait_until(

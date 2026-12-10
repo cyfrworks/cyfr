@@ -2202,11 +2202,12 @@ defmodule PrismWeb.AquaPanelLive do
             last change, the text still being written staying. Inert: no
             press, drag, scroll, hover or focus lands in it, so the page
             under it takes them all, and a link in a line is pressed in the
-            open panel. --%>
+            open panel. Its style is the hook's, as the panel's is. --%>
       <div
         :if={@phase == :ready and not @open}
         id="aqua-panel-afloat"
         phx-hook="AquaFloat"
+        phx-mounted={JS.ignore_attributes(["style"])}
         inert
         data-x={@place && @place.x}
         data-y={@place && @place.y}
