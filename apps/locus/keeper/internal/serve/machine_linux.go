@@ -1239,29 +1239,30 @@ func (s *server) letGo(m *machine) {
 	s.unplaced(m)
 }
 
-// guestCode is the code a refusal of the guest's keeper refuses its
-// session with here: its own where a role reads it as this keeper's, the
-// rest unavailable.
 // guestRoom is whether a guest's refusal of a place for room, h, is what
 // a person's own VM can hold: nothing of anyone else's, something of the
-// person's, and a need that stopping some of it makes room for. Only then
-// is it passed on as the room refusal, its figures shown to that person
-// alone (their session's open); any other is the guest's unavailability,
-// so no guest's word reads as the pool's or as anyone else's work.
+// person's holding some memory, and a need that stopping some of it makes
+// room for. Only then is it passed on as the room refusal, its figures
+// shown to that person alone (their session's open); any other is the
+// guest's unavailability, so no guest's word reads as the pool's or as
+// anyone else's work.
 func guestRoom(h protocol.Held) bool {
 	// Each count is within a reading's bound (protocol.Held.Valid), so
 	// the free and the person's holdings, of fewer than 2^10 of them,
 	// sum within a uint64.
-	if h.Others != 0 || len(h.Mine) == 0 || len(h.Mine) >= 1<<10 {
+	if h.Others != 0 || len(h.Mine) >= 1<<10 {
 		return false
 	}
-	room := h.Free
+	var mine uint64
 	for _, m := range h.Mine {
-		room += m.Bytes
+		mine += m.Bytes
 	}
-	return h.Need <= room
+	return mine > 0 && h.Need <= h.Free+mine
 }
 
+// guestCode is the code a refusal of the guest's keeper refuses its
+// session with here: its own where a role reads it as this keeper's, the
+// rest unavailable.
 func guestCode(code string) string {
 	switch code {
 	case protocol.CodeHomeOverCap, protocol.CodeCapacity, protocol.CodeHostsUnresolved, protocol.CodeExecFailed,

@@ -791,13 +791,17 @@ defmodule Prima.LocusPool do
     {"computer", ["computer"]}
   ]
   @stoppable ~w(program terminal)
-  @withheld "This CYFR has not enough memory free. Stop one on the Programs page, or wait."
+  # The room refusal's opening, true of this CYFR's pool and of a person's
+  # own VM alike: which of the two it was, the holdings say.
+  @not_enough "Not enough memory is free for it."
+  @withheld @not_enough <> " Stop one on the Programs page, or wait."
 
   @doc """
   The one sentence a person reads of a start refused for room, from what
   holds the pool (`held`) and the names CYFR read for its subjects
   (`names`, a subject to the name its row has, read under the person's
-  own scope). It says that this CYFR has not enough memory free and what
+  own scope): the pool's, or a person's own VM's, where the VM's keeper
+  refused it. It says that not enough memory is free for it and what
   holds it: the person's own work, each holding whose subject `names`
   names by that name with its size (one name's holdings as one), every
   other by kind with a count and its size, and everyone else's as one
@@ -817,7 +821,7 @@ defmodule Prima.LocusPool do
 
   `:withheld` in place of `held` is the sentence told to a caller that
   is told nothing of what holds the memory, a reagent in a chain among
-  them: that this CYFR has not enough memory free, with no name, size or
+  them: that not enough memory is free for it, with no name, size or
   sum.
   """
   @spec refusal_sentence(held() | :withheld, %{String.t() => String.t()}) :: String.t()
@@ -842,7 +846,8 @@ defmodule Prima.LocusPool do
 
   defp room_held(%{mine: [], others_bytes: others}, _names),
     do:
-      "This CYFR has not enough memory free. Work under way uses " <>
+      @not_enough <>
+        " Work under way uses " <>
         "#{Prima.Bytes.format(others)}. Wait, or try again later."
 
   defp room_held(%{mine: mine, others_bytes: others}, names) do
@@ -856,7 +861,8 @@ defmodule Prima.LocusPool do
     {named, unnamed} = Enum.split_with(mine, &is_map_key(names, &1.subject))
 
     IO.iodata_to_binary([
-      "This CYFR has not enough memory free. Of yours, ",
+      @not_enough,
+      " Of yours, ",
       (by_name(named, names) ++ yours(unnamed)) |> joined(),
       ".",
       others,

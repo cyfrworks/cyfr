@@ -5024,7 +5024,7 @@ defmodule Aqua.ProgramTest do
              "once. Stop one on the Programs page, or wait."},
           {{"capacity", %{need: 402_653_184, free: 0, mine: [], others_bytes: 1_073_741_824}},
            "the pool's memory, carrying what holds it",
-           "this CYFR has not enough memory free. Work under way uses 1.0 GB. Wait, or try " <>
+           "not enough memory is free for it. Work under way uses 1.0 GB. Wait, or try " <>
              "again later."}
         ] do
       @refusal refusal
@@ -5061,7 +5061,7 @@ defmodule Aqua.ProgramTest do
       turn = accept!(ctx, thread, row, "hello")
 
       line =
-        "#{@title} could not start: this CYFR has not enough memory free. Of yours, #{row.name} " <>
+        "#{@title} could not start: not enough memory is free for it. Of yours, #{row.name} " <>
           "uses 700.0 MB and a program uses 100.0 MB. Others use 1.0 GB. Stop one on the " <>
           "Programs page, or wait."
 

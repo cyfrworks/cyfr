@@ -133,7 +133,7 @@ defmodule Compendium.Builds.BuildRefusalsTest do
            # What holds the memory, said once, in the one sentence: the
            # person's own by kind, everyone else's as one sum, no name.
            assert err_msg(reason) ==
-                    "Builder: This CYFR has not enough memory free. Of yours, a program uses " <>
+                    "Builder: Not enough memory is free for it. Of yours, a program uses " <>
                       "384.0 MB. Others use 1.0 GB. Stop one on the Programs page, or wait."
          end},
         {{:refuse, {:unavailable, "the rust toolchain is not installed in this image"}},

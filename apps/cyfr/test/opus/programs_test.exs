@@ -1903,7 +1903,7 @@ defmodule Opus.ProgramsTest do
       assert {:error, sentence} = Servers.ensure_started(row, ctx)
 
       assert sentence =~
-               "refused could not start: this CYFR has not enough memory free. Stop one on the " <>
+               "refused could not start: not enough memory is free for it. Stop one on the " <>
                  "Programs page, or wait."
 
       refute sentence =~ "holder"
@@ -1937,7 +1937,7 @@ defmodule Opus.ProgramsTest do
       # The proxy's `classified/1`, then `Opus.Host.Children.tool_refusal/2`'s message.
       message = reason |> Sanctum.Refusals.classify() |> Sanctum.Refusals.render()
 
-      assert message =~ "not enough memory free"
+      assert message =~ "not enough memory is free"
       refute message =~ "holder"
       refute message =~ ~r/\d+(\.\d+)? ?[KMGT]?B\b/
       refute message =~ ~r/others|of yours/i

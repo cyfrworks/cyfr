@@ -76,10 +76,10 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 
 // A person's VM's processor time reaches their counters through both of
 // its readings: the VMM's group's, the host's own, and each session's, its
-// guest's word. Three rounds a second apart of a VMM at 1, 2 and 3 s and a
-// session at 0.4, 0.8 and 1.2 s count the session at least 0.8 s and the
-// computer at least 1.2 s, and the two together no more than the VMM's
-// 3 s, whichever of the two readings of a round comes first.
+// guest's word. Three rounds of a VMM at 1, 2 and 3 s and a session at
+// 0.4, 0.8 and 1.2 s: a round reads the two side by side, and each of the
+// eight orders of first readings counts the session and the computer each
+// at least 0.8 s and the two together 2 to 3 s.
 func TestAVMsProcessorTimeReachesItsCounters(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -115,7 +115,7 @@ func TestAVMsProcessorTimeReachesItsCounters(t *testing.T) {
 		}
 	}
 	program, computer := cpu[protocol.KindProgram], cpu[protocol.KindComputer]
-	if program < 800 || computer < 1200 || program+computer > 3000 {
+	if program < 800 || computer < 800 || program+computer < 2000 || program+computer > 3000 {
 		t.Fatalf("the session was counted %.0f ms and the computer %.0f ms of a VMM's 3,000 ms and a session's 1,200 ms", program, computer)
 	}
 }

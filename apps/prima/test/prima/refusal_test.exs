@@ -467,7 +467,7 @@ defmodule Prima.RefusalTest do
         ],
         others_bytes: 1_073_741_824
       }, %{"mcp_mine" => "claude-code"}}, :rate_limited,
-     "Aqua could not start: this CYFR has not enough memory free. Of yours, claude-code " <>
+     "Aqua could not start: not enough memory is free for it. Of yours, claude-code " <>
        "uses 800.0 MB and a program uses 300.0 MB. Others use 1.0 GB. Stop one on the " <>
        "Programs page, or wait."},
     {{:memory, "Aqua", :cap}, :unavailable,

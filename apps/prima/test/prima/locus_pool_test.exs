@@ -428,7 +428,7 @@ defmodule Prima.LocusPoolTest do
       names = %{"mcp_one" => "fetch", "mcp_two" => "shell"}
 
       sentence =
-        "This CYFR has not enough memory free. Of yours, fetch uses 4.5 GB and " <>
+        "Not enough memory is free for it. Of yours, fetch uses 4.5 GB and " <>
           "shell uses 3.0 GB. Stop one on the Programs page, or wait."
 
       assert LocusPool.refusal_sentence(held, names) == sentence
@@ -437,7 +437,7 @@ defmodule Prima.LocusPoolTest do
       # member: each reads the same room sentence (Prima.Refusal).
       for member <- ["fetch", "Scout"] do
         assert Prima.Refusal.message({:program_full, member, held, names}) ==
-                 "#{member} could not start: this CYFR has not enough memory free. Of yours, " <>
+                 "#{member} could not start: not enough memory is free for it. Of yours, " <>
                    "fetch uses 4.5 GB and shell uses 3.0 GB. Stop one on the Programs page, or wait."
       end
     end
@@ -536,7 +536,7 @@ defmodule Prima.LocusPoolTest do
       sentence = plain!(LocusPool.refusal_sentence(held))
 
       assert sentence ==
-               "This CYFR has not enough memory free. Of yours, 2 programs use 768.0 MB, " <>
+               "Not enough memory is free for it. Of yours, 2 programs use 768.0 MB, " <>
                  "a build uses 900.0 MB and 2 runs use 144.0 MB. Others use 1.5 GB. " <>
                  "Stop one on the Programs page, or wait."
 
@@ -562,7 +562,7 @@ defmodule Prima.LocusPoolTest do
       sentence = plain!(LocusPool.refusal_sentence(held, names))
 
       assert sentence ==
-               "This CYFR has not enough memory free. Of yours, claude-code uses 700.0 MB, " <>
+               "Not enough memory is free for it. Of yours, claude-code uses 700.0 MB, " <>
                  "codex uses 300.0 MB, a program uses 200.0 MB and a build uses 900.0 MB. " <>
                  "Others use 1.0 GB. Stop one on the Programs page, or wait."
 
@@ -588,7 +588,7 @@ defmodule Prima.LocusPoolTest do
         [own] = held.mine
 
         assert plain!(LocusPool.refusal_sentence(held)) ==
-                 "This CYFR has not enough memory free. Of yours, a program uses " <>
+                 "Not enough memory is free for it. Of yours, a program uses " <>
                    "#{Prima.Bytes.format(own.bytes)}. Others use " <>
                    "#{Prima.Bytes.format(held.others_bytes)}. Stop one on the Programs page, or wait."
       end
@@ -606,14 +606,14 @@ defmodule Prima.LocusPoolTest do
       }
 
       assert plain!(LocusPool.refusal_sentence(held, %{"mcp_codex" => "openai-codex"})) ==
-               "This CYFR has not enough memory free. Of yours, openai-codex uses 239.0 MB " <>
+               "Not enough memory is free for it. Of yours, openai-codex uses 239.0 MB " <>
                  "and your computer uses 368.0 MB. Others use 3.0 GB. " <>
                  "Stop one on the Programs page, or wait."
 
       idle = %{held | mine: [%{kind: "computer", subject: nil, bytes: 370 * @mib}]}
 
       assert plain!(LocusPool.refusal_sentence(idle)) ==
-               "This CYFR has not enough memory free. Of yours, your computer uses 370.0 MB. " <>
+               "Not enough memory is free for it. Of yours, your computer uses 370.0 MB. " <>
                  "Others use 3.0 GB. Wait, or try again later."
     end
 
@@ -623,7 +623,7 @@ defmodule Prima.LocusPoolTest do
       sentence = plain!(LocusPool.refusal_sentence(held))
 
       assert sentence ==
-               "This CYFR has not enough memory free. Work under way uses 2.0 GB. " <>
+               "Not enough memory is free for it. Work under way uses 2.0 GB. " <>
                  "Wait, or try again later."
 
       refute sentence =~ ~r/others|yours/i
@@ -638,7 +638,7 @@ defmodule Prima.LocusPoolTest do
       }
 
       assert plain!(LocusPool.refusal_sentence(held)) ==
-               "This CYFR has not enough memory free. Of yours, a build uses 1.0 GB. " <>
+               "Not enough memory is free for it. Of yours, a build uses 1.0 GB. " <>
                  "Wait, or try again later."
     end
 
@@ -684,13 +684,13 @@ defmodule Prima.LocusPoolTest do
       }
 
       assert plain!(LocusPool.refusal_sentence(held)) ==
-               "This CYFR has not enough memory free. Of yours, a program uses 600.0 MB. " <>
+               "Not enough memory is free for it. Of yours, a program uses 600.0 MB. " <>
                  "Stop one on the Programs page, or wait."
     end
   end
 
-  test "a withheld refusal says only that there is not enough memory free" do
+  test "a withheld refusal says only that not enough memory is free for it" do
     assert LocusPool.refusal_sentence(:withheld) ==
-             "This CYFR has not enough memory free. Stop one on the Programs page, or wait."
+             "Not enough memory is free for it. Stop one on the Programs page, or wait."
   end
 end

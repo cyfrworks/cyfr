@@ -324,7 +324,8 @@ func anyUID(t *testing.T) {
 // its place for room, is refused for room once made with what holds the
 // VM (the guest's held, the person's own work there), not unavailable.
 // Only such a held passes: a guest's word of anyone else's work, of
-// nothing of the person's, of a need nothing stopped makes room for, or a
+// nothing of the person's or holdings of theirs that hold nothing, of a
+// need nothing stopped makes room for, or a
 // refusal of another cause or at another step, is its unavailability, so
 // no guest reads as the pool's refusal nor makes one of another cause
 // read as this one.
@@ -347,7 +348,8 @@ func TestAStartItsVMHasNoRoomForIsRefusedForRoomWithWhatHoldsTheVM(t *testing.T)
 	}{
 		{"the VM's own work fills it", refusePlace(full), protocol.CodeNoMemory},
 		{"a guest that names others' work", refusePlace(protocol.Held{Need: full.Need, Free: full.Free, Mine: theirs, Others: gib}), protocol.CodeUnavailable},
-		{"a guest that names nothing of the person's", refusePlace(protocol.Held{Need: full.Need, Free: full.Free}), protocol.CodeUnavailable},
+		{"a guest that names nothing of the person's", refusePlace(protocol.Held{Need: full.Need, Free: gib}), protocol.CodeUnavailable},
+		{"a guest that names the person's holdings holding nothing", refusePlace(protocol.Held{Mine: []protocol.Holding{{Kind: protocol.KindProgram, Subject: "mcp_p-s1"}}}), protocol.CodeUnavailable},
 		{"a guest whose need nothing stopped makes room for", refusePlace(protocol.Held{Need: 8 * gib, Free: full.Free, Mine: theirs}), protocol.CodeUnavailable},
 		{"a guest refusing its place for another cause", func(req map[string]any) []any {
 			if req["type"] != protocol.TypePlace {

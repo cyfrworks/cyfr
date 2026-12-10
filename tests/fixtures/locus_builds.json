@@ -240,7 +240,7 @@
           "need": 838860800,
           "others_bytes": 1610612736
         },
-        "sentence": "This CYFR has not enough memory free. Of yours, a program uses 384.0 MB and a build uses 900.0 MB. Others use 1.5 GB. Stop one on the Programs page, or wait."
+        "sentence": "Not enough memory is free for it. Of yours, a program uses 384.0 MB and a build uses 900.0 MB. Others use 1.5 GB. Stop one on the Programs page, or wait."
       },
       {
         "body": "{\"class\":\"no_memory\",\"reason\":{\"free\":0,\"mine\":[],\"need\":838860800,\"others_bytes\":0},\"type\":\"refusal\",\"version\":4}",
