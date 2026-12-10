@@ -624,7 +624,7 @@ defmodule Cyfr.AdmissionOriginTest do
       assert %{"ok" => _} = fail!(fixture, "done")
     end
 
-    test "a key's invoke of a tincture names the tincture, over the key behind it" do
+    test "a key's invoke of a tincture names the key, never the tincture its arguments name" do
       %{source: source} = seated!()
       runnable_dep!(source)
       tincture!(source, "caller-key", %{}, [%{"ref" => @dep, "reason" => "dep"}])
@@ -659,9 +659,9 @@ defmodule Cyfr.AdmissionOriginTest do
           )
         )
 
-      # The run's context still carries the key (`Sanctum.build_tincture_context/2`);
-      # the tincture is nearer.
-      assert caller(id) == "tincture:local.caller-key"
+      # The arguments name the tincture whose manifest the run roots at,
+      # never the run's caller: the key's call is the key's run.
+      assert caller(id) == "key:" <> keyed.api_key_id
     end
   end
 
