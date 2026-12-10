@@ -478,12 +478,16 @@ defmodule PrismWeb.ThreadPaneLive do
   # name as it is now.
   defp hold_cards(socket, rows), do: Enum.reduce(rows, socket, &hold_card(&2, &1))
 
-  # A workspace thread's pointer or report: a post drawn as its card.
   defguardp is_card(kind, workspace_id)
             when kind in ["pointer", "report"] and is_binary(workspace_id)
 
-  defp card?(%{kind: kind, workspace_id: id}) when is_card(kind, id), do: true
-  defp card?(_row), do: false
+  @doc """
+  Whether a row is a workspace thread's pointer or report: a post drawn as
+  its card (`line/1`), with the thread as it is now (`read_work/3`).
+  """
+  @spec card?(map()) :: boolean()
+  def card?(%{kind: kind, workspace_id: id}) when is_card(kind, id), do: true
+  def card?(_row), do: false
 
   defp hold_card(socket, %{kind: kind, workspace_id: id} = row) when is_card(kind, id) do
     socket = assign(socket, :cards, Map.put(socket.assigns.cards, row.id, row))
@@ -537,18 +541,25 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # The workspace thread as it is now, under the pane's own context: one
-  # that cannot be found is gone, and one that cannot be read right now
-  # keeps what was held.
-  defp read_work(socket, id) do
+  defp read_work(socket, id),
+    do: assign(socket, :works, read_work(socket.assigns.works, socket.assigns.context, id))
+
+  @doc """
+  `works` with the workspace thread `id` as it is now, read under `ctx`:
+  one that cannot be found is gone, and one that cannot be read right now
+  keeps what `works` held. The pane's cards and the panel's floating ones
+  (`PrismWeb.AquaPanelLive`) both hold their threads by it.
+  """
+  @spec read_work(map(), Sanctum.Context.t(), String.t()) :: map()
+  def read_work(works, ctx, id) do
     work =
-      case Aqua.workspace(socket.assigns.context, id) do
+      case Aqua.workspace(ctx, id) do
         {:ok, record} -> record
         {:error, :not_found} -> :gone
-        {:error, _unread} -> Map.get(socket.assigns.works, id, :gone)
+        {:error, _unread} -> Map.get(works, id, :gone)
       end
 
-    assign(socket, :works, Map.put(socket.assigns.works, id, work))
+    Map.put(works, id, work)
   end
 
   # Each workspace thread `ids` names read again, and its cards drawn again

@@ -1335,13 +1335,15 @@ async function stepAppOverCanvas(page, name) {
 // the line finds the canvas's frame, a press there reaches the canvas's
 // page, the panel stays closed, and the line is gone 8 seconds after it
 // came; in the hand the lines stand on the shelf, none over it. The
-// canvas is `measure`'s, whose page acts on no press.
+// canvas is `written`'s, working since `written_canvas`, whose page acts
+// on no press; `measure` is the measurement's, which needs its first
+// version unopened.
 const FLOAT_MS = 8000;
 
 async function stepAquaAfloat(page, name, viewport) {
-  await makeThread("afloat", "t:local.measure");
+  await makeThread("afloat", "t:local.written");
   const shown = await showCanvas(page, "afloat");
-  await until(shown.frame, rootText, (t) => t.length > 0, "the measure canvas drawn");
+  await until(shown.frame, rootText, (t) => t.startsWith("written"), "the written canvas drawn");
   await shown.frame.evaluate(() => {
     window.__presses = [];
     for (const type of ["pointerdown", "pointerup"]) {

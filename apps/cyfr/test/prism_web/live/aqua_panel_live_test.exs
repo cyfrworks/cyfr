@@ -2640,6 +2640,63 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+
+    test "the line that makes today's thread floats, though the list announces the thread before the line lands",
+         %{conn: conn, me: me} do
+      # A zone where the suite's day has no thread yet.
+      :ok =
+        Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{
+          "time_zone" => "Etc/GMT+12"
+        })
+
+      panel = child!(desktop!(conn), "aqua-panel")
+      _ = render(panel)
+      today = today!(me)
+      first = fire!(me, today, "Morning brief")
+      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end, 5_000, "counted")
+      second = fire!(me, today, "Evening brief")
+      wait_until(fn -> has_element?(panel, afloat(second)) end, 5_000, "the second floating")
+      assert has_element?(panel, afloat(first)), "the first line of the day did not float"
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "after the day turns, a closed panel that showed the day before floats the new day's lines, as its next open shows that day",
+         %{conn: conn, me: me} do
+      :ok =
+        Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{
+          "time_zone" => "Etc/GMT+12"
+        })
+
+      west = today!(me)
+      view = desktop!(conn)
+      {panel, _html} = open_panel(view)
+      on_thread!(child!(panel, "aqua-panel-pane"), west.id)
+      panel |> element("#aqua-panel-close") |> render_click()
+
+      # The person's day turns: a zone a day or two ahead.
+      :ok =
+        Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{
+          "time_zone" => "Pacific/Kiritimati"
+        })
+
+      next = today!(me)
+      assert Date.after?(next.day, west.day)
+      first = fire!(me, next, "Morning brief")
+      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end, 5_000, "counted")
+      second = fire!(me, next, "Evening brief")
+      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "3") end, 5_000, "counted twice")
+
+      wait_until(
+        fn -> has_element?(panel, afloat(second)) end,
+        5_000,
+        "the new day's second line floating"
+      )
+
+      assert has_element?(panel, afloat(first))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 
   # At any instant these two zones are on different dates, the eastern

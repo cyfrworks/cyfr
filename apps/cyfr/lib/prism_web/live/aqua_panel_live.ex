@@ -128,10 +128,12 @@ defmodule PrismWeb.AquaPanelLive do
   closes it, Escape from inside closes it, and a click elsewhere leaves it
   open.
 
-  Closed, the panel follows the thread it showed last, today's when it
-  showed none, and its new lines float over the page (`AquaFloat`): on the
-  desk where the panel stands, in the hand at the screen's foot above the
-  shelf. Each row is drawn by the pane's own rule
+  Closed, the panel follows the thread its next open shows, the workspace
+  thread on screen or today's, and its new lines float over the page
+  (`AquaFloat`): on the desk where the panel stands, in the hand at the
+  screen's foot above the shelf. Today's thread heard of from the person's
+  list, the day's first line making it or the day turning to it, is read
+  once, so the lines that made it float too. Each row is drawn by the pane's own rule
   (`PrismWeb.ThreadPaneLive.line/1`) and the text being written by its
   `writing/1`; the floating layer is inert, so the page under it takes
   every press, and it reads, sends and marks nothing: a line that only
@@ -479,13 +481,12 @@ defmodule PrismWeb.AquaPanelLive do
     |> switch_pane(thread)
   end
 
-  # After each render the panel follows one thread's events: the thread it
-  # shows, today's when it shows none. Open, a workspace thread's steps are
-  # read again on them; closed, its new lines float (`afloat/3`). Another
-  # thread's stop being followed, and nothing of it is being written here.
+  # After each render the panel follows one thread's events (`follows/1`):
+  # open, a workspace thread's steps are read again on them; closed, its
+  # new lines float (`afloat/3`). Another thread's stop being followed,
+  # and nothing of it is being written here.
   defp follow(%{assigns: %{phase: :ready} = assigns} = socket) do
-    thread = assigns.thread || assigns.today
-    id = thread && thread.id
+    id = follows(assigns)
 
     if id == assigns.followed do
       socket
@@ -499,6 +500,36 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp follow(socket), do: socket
 
+  # The thread followed: open, the thread shown; closed, the thread the
+  # next open shows (`show_screen/1`), the workspace thread on screen or
+  # today's.
+  defp follows(%{open: true, thread: thread}), do: thread && thread.id
+
+  defp follows(%{screen: screen, today: today}) do
+    if screen == "daily" or shared?(screen), do: today && today.id, else: screen
+  end
+
+  # Today's thread, heard of from the person's list while the panel is
+  # closed on it: the list announces a row's thread before the row lands
+  # (`Aqua.Tape.accept/3`), so the row that made the thread, or turned the
+  # day to it, landed before the panel could hear it. The thread is
+  # followed from here, then its rows past the person's read mark are read
+  # once and float as they would have.
+  defp catch_up(%{assigns: %{open: false} = assigns} = socket, %{id: id} = today) do
+    if follows(assigns) == id and assigns.followed != id do
+      socket = follow(socket)
+
+      case Threads.messages(actor(socket), id, after_seq: today.read_seq) do
+        rows when is_list(rows) -> Enum.reduce(rows, socket, &afloat(&2, :message, &1))
+        {:error, _unread} -> socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp catch_up(socket, _today), do: socket
+
   # A row of the followed thread arriving while the panel is closed floats,
   # drawn by the pane's own rule (`ThreadPaneLive.line/1`): a post it
   # draws, a request with nothing yet filed under it, and a reply on its
@@ -508,23 +539,24 @@ defmodule PrismWeb.AquaPanelLive do
     if ThreadPaneLive.drawn?(row), do: put_afloat(socket, row), else: socket
   end
 
-  defp afloat(socket, :request, row),
-    do: put_afloat(socket, Map.merge(row, %{replies: [], outcome: nil}))
-
-  defp afloat(socket, :reply, row), do: put_afloat(socket, row)
+  defp afloat(socket, kind, row) when kind in [:request, :reply], do: put_afloat(socket, row)
   defp afloat(socket, _kind, _data), do: socket
 
-  defp put_afloat(socket, %{workspace_id: id} = row) when is_binary(id) do
-    work =
-      case Aqua.workspace(socket.assigns.context, id) do
-        {:ok, work} -> work
-        {:error, _unread} -> :gone
-      end
+  defp put_afloat(socket, row) do
+    row = if Aqua.request?(row), do: Map.merge(row, %{replies: [], outcome: nil}), else: row
 
-    socket |> update(:afloat_works, &Map.put(&1, id, work)) |> stream_insert(:afloat, row)
+    socket =
+      if ThreadPaneLive.card?(row),
+        do:
+          update(
+            socket,
+            :afloat_works,
+            &ThreadPaneLive.read_work(&1, socket.assigns.context, row.workspace_id)
+          ),
+        else: socket
+
+    stream_insert(socket, :afloat, row)
   end
-
-  defp put_afloat(socket, row), do: stream_insert(socket, :afloat, row)
 
   # Closed, the panel floats only what arrives from then on.
   defp sink(socket) do
@@ -1492,7 +1524,7 @@ defmodule PrismWeb.AquaPanelLive do
       %{day: held} ->
         case own_thread(socket, id) do
           %{kind: "daily", day: ^day} = thread ->
-            assign(socket, day: day, today: thread, unread: unread || 0)
+            socket |> assign(day: day, today: thread, unread: unread || 0) |> catch_up(thread)
 
           _another_day when held == day ->
             socket
