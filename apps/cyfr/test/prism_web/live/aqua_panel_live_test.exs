@@ -2874,6 +2874,28 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "with the panel closed, a pick of an External row opens the panel on that thread's chat, which is read; closed again with it picked, its row opens it again",
+         %{conn: conn, user: user, team: team} do
+      panel = child!(desktop!(conn), "aqua-panel")
+      refute has_element?(panel, "#aqua-panel-sheet")
+      assert %{unread: 1} = listed_row(user, team)
+
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+      assert has_element?(panel, ~s(#aqua-panel-to-chat[aria-selected="true"]))
+      assert has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"]))
+      wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
+
+      panel |> element("#aqua-panel-button") |> render_click()
+      refute has_element?(panel, "#aqua-panel-sheet")
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+      external!(panel, team)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "the search finds a pair by the other's name and an archived thread, whose pick shows its pane; the foot shows earlier days and archived threads; No thread found. where none is",
          %{conn: conn, me: me, user: user, other: other} do
       actor = Sanctum.Context.actor(me)
@@ -3016,18 +3038,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
       view = desktop!(conn)
       panel = child!(view, "aqua-panel")
 
-      # Picked with the panel closed: the list marks it, and the panel opens
-      # on it next.
+      # Picked with the panel closed, the panel opens on it and its pane
+      # mounts on that room; the second pick follows at once.
       panel |> element("#shared-thread-#{team.id} button") |> render_click()
 
       wait_until(
-        fn -> has_element?(panel, ~s(#shared-thread-#{team.id} button[aria-current="true"])) end,
+        fn -> render(panel) && has_element?(panel, "#aqua-panel-sheet") end,
         5_000,
-        "the pick marked"
+        "the panel open on the pick"
       )
 
-      # Opened, its pane mounts on that room; the second pick follows at once.
-      panel |> element("#aqua-panel-button") |> render_click()
       panel |> element("#shared-thread-#{second.id} button") |> render_click()
       external!(panel, second)
       panel |> element("#aqua-panel-to-aqua") |> render_click()
@@ -3095,6 +3115,41 @@ defmodule PrismWeb.AquaPanelLiveTest do
       wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
       refute read_seq(me, today) == later.seq
 
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a line posted while the chat tab is in sight is read as it lands and the button counts none; with the panel closed a line counts again",
+         %{conn: conn, user: user, other: other, team: team} do
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
+      wait_until(fn -> render(panel) && not has_element?(panel, "#aqua-panel-unread") end)
+
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "are you there?")
+      chat = child!(panel, "chat-thread-" <> team.id)
+      wait_until(fn -> render(chat) =~ "are you there?" end, 5_000, "the line in the chat")
+
+      wait_until(
+        fn -> match?(%{unread: 0}, listed_row(user, team)) end,
+        5_000,
+        "the line read as it landed"
+      )
+
+      render(panel)
+      refute has_element?(panel, "#aqua-panel-unread")
+      refute has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread]))
+
+      panel |> element("#aqua-panel-button") |> render_click()
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "still there?")
+
+      wait_until(
+        fn -> render(panel) && has_element?(panel, "#aqua-panel-unread", "1") end,
+        5_000,
+        "the closed panel's count"
+      )
+
+      assert %{unread: 1} = listed_row(user, team)
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3201,6 +3256,35 @@ defmodule PrismWeb.AquaPanelLiveTest do
       )
 
       wait_until(fn -> not has_element?(panel, "#shared-thread-#{team.id}") end)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the chat's ask still open when the chat goes, its person taken out of the thread, goes with it",
+         %{conn: conn, user: user, other: other, team: team} do
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      chat = child!(panel, "chat-thread-" <> team.id)
+
+      chat |> element(~s([phx-click="ask_leave"])) |> render_click()
+      render(panel)
+      assert %{label: _leave} = ask_card(panel, "system-layer-panel")
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, team.id, user_id: user.user_id)
+
+      wait_until(
+        fn -> render(panel) =~ "You are no longer in that thread." end,
+        5_000,
+        "the thread the person was taken out of said"
+      )
+
+      wait_until(
+        fn -> render(panel) && ask_card(panel, "system-layer-panel") == nil end,
+        5_000,
+        "the chat's ask gone with the chat"
+      )
+
       Cyfr.Test.Sandbox.end_views()
     end
 

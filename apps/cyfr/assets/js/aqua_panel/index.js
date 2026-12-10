@@ -46,7 +46,11 @@
 // sends `toggle` on Ctrl+J while no modal prompt is open, and takes the
 // server's `aqua:list`: in the hand it sends `back`, so the sheet shows
 // the list; on the desk, where the list always stands, it puts the focus
-// in the list's search.
+// in the list's search. In the hand, while the open panel shows the list
+// (the root's `data-showing`), the list is the sheet: it takes the focus
+// when it comes in, from the way back, which goes with the sheet's
+// header; and Escape from inside it closes the panel and gives the focus
+// back to the button, as the list's × and the sheet's Escape do.
 
 import {area, dockResized, moved, opened, parseKept, pinned, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
 
@@ -362,13 +366,20 @@ export const AquaPanel = {
 
 export const AquaPanelKeys = {
   mounted() {
+    this.showing = this.el.dataset?.showing
     this.onKey = (event) => {
+      if (this.listEscape(event)) {
+        event.preventDefault()
+        focusButton()
+        return this.pushEvent("close", {})
+      }
       if (!isToggle(event) || modalOpen()) return
       event.preventDefault()
       const sheet = this.el.querySelector("#aqua-panel-sheet")
       // Closing from inside the panel gives focus back to its button, as
       // Escape does; a close from the page leaves focus where it was.
-      if (sheet && sheet.contains(document.activeElement)) focusButton()
+      const active = typeof document !== "undefined" ? document.activeElement : null
+      if ((sheet && sheet.contains(active)) || this.inListSheet(active)) focusButton()
       this.pushEvent("toggle", {})
     }
     window.addEventListener("keydown", this.onKey)
@@ -379,8 +390,37 @@ export const AquaPanelKeys = {
     })
   },
 
+  // The way back pressed in the hand hides itself with the sheet's
+  // header; the list it brings in takes the focus.
+  updated() {
+    const showing = this.el.dataset?.showing
+    if (showing !== this.showing && this.listIsSheet() && typeof document !== "undefined") {
+      document.getElementById(LIST)?.focus()
+    }
+    this.showing = showing
+  },
+
   destroyed() {
     window.removeEventListener("keydown", this.onKey)
+  },
+
+  // The open panel shows the list, in the hand, as its sheet.
+  listIsSheet() {
+    return (
+      this.el.dataset?.showing === "list" &&
+      postureFor(window.innerWidth) === "hand" &&
+      this.el.querySelector("#aqua-panel-sheet") !== null
+    )
+  },
+
+  inListSheet(target) {
+    return Boolean(target?.closest?.(`#${LIST}`)) && this.listIsSheet()
+  },
+
+  // Escape from inside the list while it is the sheet, unless something
+  // inside took it.
+  listEscape(event) {
+    return event.key === "Escape" && !event.defaultPrevented && !event.isComposing && this.inListSheet(event.target)
   }
 }
 

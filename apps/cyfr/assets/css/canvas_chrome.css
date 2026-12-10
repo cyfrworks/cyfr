@@ -189,7 +189,7 @@
 
 /* The shelf: along the bottom, under the apps' area, which ends at its top
  * edge. Its left end is the shell's chips' room, its right end the room of
- * the gear, the chat and Aqua (#shelf-end). */
+ * the gear and Aqua's one button (#shelf-end). */
 .canvas-shelf {
   position: absolute;
   inset: auto 0 0 0;
@@ -210,14 +210,15 @@
 .canvas-shelf-chips { width: 11rem; flex-shrink: 0; }
 
 /* The shelf's right end, the shell's own and outside the shelf, whose
- * backdrop filter would otherwise be the containing block of the overlays'
- * fixed panels: the gear, the chat with its unread count and Aqua, in that
- * order, centred in the shelf's height. It sets no z-index, so the panels
- * inside it stack with the page; its buttons stand above the shelf. Its
- * room is one number at each width (a phone's below), wide enough for both
- * counts at two digits: the shelf ends before it, and so does the
- * fallback's line. */
-:root { --canvas-shelf-end: 17.5rem; }
+ * backdrop filter would otherwise be the containing block of the panel's
+ * fixed boxes: the gear and Aqua's one button, which names whom its box
+ * sends to and counts what is new, in that order, centred in the shelf's
+ * height. It sets no z-index, so the panel inside it stacks with the page;
+ * its buttons stand above the shelf. Its room is one number at each width
+ * (a phone's below), wide enough for the gear and the button with its
+ * name at its widest (.shelf-end-name) and its count at two digits: the
+ * shelf ends before it, and so does the fallback's line. */
+:root { --canvas-shelf-end: 15.5rem; }
 .shelf-end {
   position: absolute;
   right: 8px;
@@ -245,6 +246,14 @@
   cursor: pointer;
 }
 #shelf-gear { padding: 0; }
+/* The one button's name, a thread's title on its chat tab: one line, cut
+ * short at the width the right end's room is sized for. */
+.shelf-end-name {
+  max-width: 7.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .shelf-end-button:hover { background: var(--color-surface-overlay); color: var(--chrome-ink, var(--color-text-primary)); }
 .shelf-end-button[aria-expanded="true"] {
   border-color: color-mix(in srgb, var(--chrome-accent, var(--color-accent-hover)) 45%, transparent);
@@ -355,7 +364,7 @@
  * and label, and the right end narrows to its icons: Aqua shows its orb
  * and count, its word kept as the button's name. */
 @media (width < 768px) {
-  :root { --canvas-shelf-end: 13rem; }
+  :root { --canvas-shelf-end: 7.5rem; }
   #aqua-panel-button { font-size: 0; gap: 0; }
   #aqua-panel-button .shelf-end-count { margin-left: 6px; }
   .canvas-shelf { gap: 6px; }

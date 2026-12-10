@@ -104,7 +104,7 @@ defmodule PrismWeb.CanvasLive do
   (`data-canvas-shelf-app`, the active one marked, a minimised one dimmed;
   a click raises it, `frame_raise`, or restores it, `app_restore`), and
   the browser view and the playground window while minimised; and
-  room at the right end for the shell's gear, chat and Aqua
+  room at the right end for the shell's gear and Aqua's one button
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
   reads a horizontal swipe on the shelf as a move to the next or the
   previous thread. The shelf lists the apps the shell holds and the ones
@@ -589,7 +589,7 @@ defmodule PrismWeb.CanvasLive do
 
       <%!-- The shelf is Prism's: no canvas draws or reaches it. Its left
            end leaves room for the shell's own chips, its right end for the
-           gear, the chat and Aqua, which the shell draws. --%>
+           gear and Aqua's one button, which the shell draws. --%>
       <nav
         :if={@shelf}
         id="canvas-shelf"

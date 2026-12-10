@@ -4,9 +4,12 @@
  * The Aqua panel (PrismWeb.AquaPanelLive): the list of the person's
  * threads and the one panel. On the desk the list (`#aqua-panel-list`)
  * stands at the screen's left edge from the top bar down, whether or not
- * the panel is open, its width the one custom property --thread-list (0 in
- * the hand); the desktop's area, a Dashboard page, the shelf and the
- * fallback's line begin after it (canvas_chrome.css). The panel
+ * the panel is open, its width the one custom property --thread-list, set
+ * only where the list is drawn (none before the panel connects, none for a
+ * person whose panel has no athanor of their own, none in the hand); the
+ * desktop's area, a Dashboard page, the shelf and the fallback's line
+ * begin after it (canvas_chrome.css), and so does the room the panel's
+ * hook gives a docked panel, read from the list's own box. The panel
  * (`#aqua-panel-sheet`), floating, is an overlay over the page that takes
  * no room from it; standing docked (`data-aqua-pinned`, which the
  * `AquaPanel` hook sets), the desktop's area, a Dashboard page and what
@@ -16,13 +19,16 @@
  * sized from its left edge alone; in the hand it is a sheet from the
  * bottom, with a handle and no edges or dock control, that shows the list
  * while the panel's root says `data-showing="list"` and the thread picked
- * otherwise, the way back to the list (`back`) drawn only there. The
+ * otherwise, the way back to the list (`back`) and the list's own ×
+ * drawn only there. The
  * panel wears Aqua's colour on its Aqua tab and the people's on its chat
  * tab (`data-to`). The hand starts under 768 CSS pixels, the width
  * js/canvas/geometry.js names. */
 
-/* The list's column on the desk. */
-:root { --thread-list: 15rem; }
+/* The list's column on the desk, wherever the list is drawn. */
+@media (width >= 768px) {
+  :root:has(#aqua-panel-list) { --thread-list: 15rem; }
+}
 
 #aqua-panel-list {
   position: fixed;
@@ -39,8 +45,10 @@
   color: var(--color-text-primary);
 }
 
-/* The way back to the list: the hand's alone. */
-#aqua-panel-root [phx-click="back"] { display: none; }
+/* The way back to the list, and the list's own close: the hand's alone,
+ * where the list is the sheet's and hides the sheet's ×. */
+#aqua-panel-root [phx-click="back"],
+#aqua-panel-list-close { display: none; }
 
 .aqua-panel {
   --panel-tint: var(--color-accent-hover);
@@ -202,8 +210,6 @@
 .aqua-panel-handle { display: none; }
 
 @media (width < 768px) {
-  :root { --thread-list: 0px; }
-
   /* The list is the sheet's while the panel is open and its root says
    * `list`, filling the screen as the sheet does at full height; the thread
    * picked is the sheet's otherwise. */
@@ -215,7 +221,8 @@
     border-right-width: 0;
   }
   #aqua-panel-root[data-showing="list"] #aqua-panel-sheet { visibility: hidden; }
-  #aqua-panel-root [phx-click="back"] { display: grid; }
+  #aqua-panel-root [phx-click="back"],
+  #aqua-panel-list-close { display: grid; }
 
   .aqua-panel {
     --aqua-w: 100vw;

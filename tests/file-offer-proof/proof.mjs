@@ -447,7 +447,10 @@ async function checkThreadScroll(sender, recipient) {
 // chat_escape: Escape pressed with the focus inside the panel's chat tab
 // closes the panel and gives the focus back to its one button, as its ×
 // does: from the chat's write box and from the ×. With the focus outside
-// the panel, on that button, Escape leaves it open.
+// the panel, on that button, Escape leaves it open. In the hand, where the
+// list is the open panel's sheet while it shows, the way back brings the
+// list in with the focus, and Escape there or the list's own × closes the
+// panel, the focus back on the one button.
 async function checkChatEscape({ page }) {
   const becomes = (selector, want, what, timeoutMs = 5_000) =>
     waitFor(async () => ((await present(page, selector)) === want ? true : null), { what, timeoutMs }).then(() => true, () => false);
@@ -471,11 +474,29 @@ async function checkChatEscape({ page }) {
     open_after: !(await becomes("#aqua-panel-sheet", false, "the panel closed by Escape from outside it", 2_000)),
   };
   await page.locator("#aqua-panel-close").click();
+  await becomes("#aqua-panel-sheet", false, "the panel closed by its ×");
+
+  const hand = viewport.width < 768;
+  const listed = [];
+  for (const by of hand ? ["Escape", "#aqua-panel-list-close"] : []) {
+    await page.locator("#aqua-panel-button").click();
+    await page.waitForSelector("#aqua-panel-sheet");
+    await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
+    await page.locator("#aqua-panel-list").waitFor({ state: "visible" });
+    const listFocused = await waitFor(async () => ((await focused()) === "aqua-panel-list" ? true : null),
+      { what: "the focus in the list the way back brought in", timeoutMs: 5_000 }).then(() => true, () => false);
+    if (by === "Escape") await page.keyboard.press("Escape");
+    else await page.locator(by).click();
+    const closed = await becomes("#aqua-panel-sheet", false, `the panel closed by ${by} from the list`);
+    listed.push({ by, list_focused: listFocused, closed, focus_after: await focused() });
+  }
 
   row("chat_escape",
-    inside.every((i) => i.closed && i.focus_after === "aqua-panel-button") && outside.open_after,
-    "Escape with the focus inside the panel's chat tab, or on its ×, closes the panel, the focus back on its one button; outside the panel it leaves it open",
-    { inside, outside });
+    inside.every((i) => i.closed && i.focus_after === "aqua-panel-button") && outside.open_after &&
+      listed.length === (hand ? 2 : 0) &&
+      listed.every((l) => l.list_focused && l.closed && l.focus_after === "aqua-panel-button"),
+    "Escape with the focus inside the panel's chat tab, or on its ×, closes the panel, the focus back on its one button; outside the panel it leaves it open; in the hand the list the way back brings in takes the focus, and Escape there or its × closes the panel, the focus back on the one button",
+    { inside, outside, listed });
 }
 
 // tabs: one draft typed in each of the panel's tabs, the tabs turned, one

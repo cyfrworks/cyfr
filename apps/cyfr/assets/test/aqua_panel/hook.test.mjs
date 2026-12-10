@@ -548,3 +548,84 @@ describe("the server's aqua:list", () => {
     k.hook.destroyed()
   })
 })
+
+describe("the list in the hand, as the open panel's sheet", () => {
+  // The panel's root as the server renders it, showing `showing`, open
+  // (the sheet drawn) or closed; the list and the one button, each
+  // taking the focus.
+  function root({showing, open = true}) {
+    const pushed = []
+    const sheet = {contains: () => false}
+    const focused = []
+    const list = {id: "aqua-panel-list", focus: () => focused.push("list")}
+    const button = {focus: () => focused.push("button")}
+    globalThis.document = {
+      activeElement: null,
+      querySelector: () => null,
+      getElementById: (id) => ({"aqua-panel-list": list, "aqua-panel-button": button})[id] ?? null
+    }
+    const el = {dataset: {showing}, querySelector: (selector) => (selector === "#aqua-panel-sheet" && open ? sheet : null)}
+    const hook = Object.create(AquaPanelKeys)
+    Object.assign(hook, {el, pushEvent: (event, payload) => pushed.push({event, payload}), handleEvent() {}})
+    hook.mounted()
+    return {hook, el, pushed, focused}
+  }
+
+  const IN_LIST = {closest: (selector) => (selector === "#aqua-panel-list" ? {} : null)}
+  const escape = (event) => windowListeners.keydown({key: "Escape", target: IN_LIST, preventDefault() {}, ...event})
+
+  afterEach(() => delete globalThis.document)
+
+  test("Escape from inside it closes the panel and gives the focus to the one button, unless something inside took it", () => {
+    screen(390, 800)
+    const r = root({showing: "list"})
+    let prevented = false
+    escape({defaultPrevented: true})
+    escape({isComposing: true})
+    escape({target: OUTSIDE})
+    assert.deepEqual(r.pushed, [])
+    escape({preventDefault: () => (prevented = true)})
+    assert.equal(prevented, true)
+    assert.deepEqual(r.pushed, [{event: "close", payload: {}}])
+    assert.deepEqual(r.focused, ["button"])
+    r.hook.destroyed()
+  })
+
+  test("Escape in the list is nothing of the panel's on the desk, while the sheet shows the thread, or closed", () => {
+    for (const [width, showing, open] of [[1280, "list", true], [390, "thread", true], [390, "list", false]]) {
+      screen(width, 800)
+      const r = root({showing, open})
+      escape({})
+      assert.deepEqual(r.pushed, [], `${width} ${showing} ${open}`)
+      r.hook.destroyed()
+    }
+  })
+
+  test("the way back brings it in with the focus, the way back gone with the sheet's header; on the desk the focus stays", () => {
+    screen(390, 800)
+    const r = root({showing: "thread"})
+    r.el.dataset.showing = "list"
+    r.hook.updated()
+    assert.deepEqual(r.focused, ["list"])
+    r.hook.updated()
+    assert.deepEqual(r.focused, ["list"], "only as it comes in")
+    r.hook.destroyed()
+
+    screen(1280, 800)
+    const desk = root({showing: "thread"})
+    desk.el.dataset.showing = "list"
+    desk.hook.updated()
+    assert.deepEqual(desk.focused, [])
+    desk.hook.destroyed()
+  })
+
+  test("Ctrl+J from inside it closes the panel with the focus on the one button", () => {
+    screen(390, 800)
+    const r = root({showing: "list"})
+    globalThis.document.activeElement = IN_LIST
+    windowListeners.keydown({ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, key: "j", preventDefault() {}})
+    assert.deepEqual(r.pushed, [{event: "toggle", payload: {}}])
+    assert.deepEqual(r.focused, ["button"])
+    r.hook.destroyed()
+  })
+})

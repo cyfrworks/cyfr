@@ -203,11 +203,11 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:externals, nil)
       |> assign(:people, [])
       # The External thread picked, `%{id, kind, label}`; the tab it shows,
-      # "chat" or "aqua"; the tab a pick waiting on the shell asks for; and
-      # the one picked last, first among the pane's choices to paste into.
+      # "chat" or "aqua"; a pick waiting on the shell, `{id, tab}`; and the
+      # one picked last, first among the pane's choices to paste into.
       |> assign(:external, nil)
       |> assign(:to, "aqua")
-      |> assign(:pending_to, nil)
+      |> assign(:pending, nil)
       |> assign(:last_external, nil)
       # What the hand's sheet shows, the list or the pick.
       |> assign(:showing, "thread")
@@ -221,6 +221,8 @@ defmodule PrismWeb.AquaPanelLive do
       # What the pane was last told, `{room, paste_to}` and in sight.
       |> assign(:told_room, nil)
       |> assign(:told_sight, nil)
+      # The asks each chat placed on the layer, by the chat's process.
+      |> assign(:chat_asks, %{})
 
     if connected?(socket) do
       if is_binary(aqua_ask), do: Cyfr.Bus.subscribe_page(aqua_ask)
@@ -703,17 +705,17 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # An External thread picked, on the tab `to`: read under the seat, then
-  # asked of the shell, the panel turning when the shell shows it; already
-  # on screen, an open panel turns at once.
+  # asked of the shell, the panel opening on it when the shell shows it;
+  # already on screen, the panel turns to it at once, opening if closed.
   defp pick_external(socket, id, to) do
     case read_shared(socket, id) do
       {:ok, _thread} ->
-        socket = socket |> assign(:pending_to, to) |> assign(:unadded, [])
+        socket = socket |> assign(:pending, {id, to}) |> assign(:unadded, [])
 
         cond do
           socket.assigns.screen != id -> ask_screen(socket, id)
           socket.assigns.open -> turn_external(socket, id)
-          true -> socket
+          true -> socket |> open_on(nil) |> remember()
         end
 
       {:error, sentence} ->
@@ -729,8 +731,8 @@ defmodule PrismWeb.AquaPanelLive do
       {:ok, thread} ->
         socket
         |> assign(:external, %{id: thread.id, kind: thread.kind, label: shared_label(thread)})
-        |> assign(:to, socket.assigns.pending_to || "chat")
-        |> assign(:pending_to, nil)
+        |> assign(:to, pending_tab(socket.assigns, "chat"))
+        |> assign(:pending, nil)
         |> assign(:showing, "thread")
         |> assign(:error, nil)
         |> assign(:last_external, thread.id)
@@ -738,12 +740,29 @@ defmodule PrismWeb.AquaPanelLive do
         |> mark_read()
 
       {:error, sentence} ->
-        socket |> assign(:pending_to, nil) |> assign(:error, sentence)
+        socket |> assign(:pending, nil) |> assign(:error, sentence)
+    end
+  end
+
+  # A chat's ask placed on the layer, its process watched once.
+  defp hold_ask(socket, pid, prompt) do
+    case SystemLayer.Prompt.id_of(prompt) do
+      nil ->
+        socket
+
+      id ->
+        asks = socket.assigns.chat_asks
+        unless Map.has_key?(asks, pid), do: Process.monitor(pid)
+        assign(socket, :chat_asks, Map.update(asks, pid, [id], &[id | &1]))
     end
   end
 
   defp drop_external(socket),
-    do: socket |> assign(:external, nil) |> assign(:to, "aqua") |> assign(:pending_to, nil)
+    do: socket |> assign(:external, nil) |> assign(:to, "aqua") |> assign(:pending, nil)
+
+  # The tab a pick waiting on the shell asks for, else `default`.
+  defp pending_tab(%{pending: {_id, to}}, _default), do: to
+  defp pending_tab(_assigns, default), do: default
 
   # The person has the chat in front of them: everything in it is read. A
   # mark that cannot move is left for the next showing; the count stays as
@@ -1212,9 +1231,17 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_info({:pane, _pane, _message}, socket), do: {:noreply, socket}
 
   # The chat's yes or no (Remove, Archive, Leave): asked on the same layer,
-  # the outcome going back to the chat.
+  # the outcome going back to the chat. The chat's process is watched, so
+  # an ask still open when the chat goes (another thread picked, the seat
+  # ended, the thread archived) goes with it: its yes would reach no one.
   def handle_info({:prompt, pid, prompt}, socket) when is_pid(pid) do
-    {:noreply, SystemLayer.relay(socket, pid, prompt, layer_id())}
+    {:noreply, socket |> SystemLayer.relay(pid, prompt, layer_id()) |> hold_ask(pid, prompt)}
+  end
+
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, %{assigns: %{chat_asks: asks}} = socket)
+      when is_map_key(asks, pid) do
+    for id <- Map.fetch!(asks, pid), do: send_update(SystemLayer, id: layer_id(), withdraw: id)
+    {:noreply, assign(socket, :chat_asks, Map.delete(asks, pid))}
   end
 
   # The chat added someone: a refusal of that name there is answered.
@@ -1223,7 +1250,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The screen shows another subject: the list marks it, and an open panel
   # turns to it unless the thread it shows belongs there; a closed one
-  # opens on it next.
+  # opens on the External thread it picked, and on any other subject next.
   def handle_info({:shown, subject}, socket) when is_binary(subject) do
     socket = assign(socket, :screen, subject)
     socket = if shared?(subject), do: assign(socket, :last_external, subject), else: socket
@@ -1231,6 +1258,9 @@ defmodule PrismWeb.AquaPanelLive do
     case socket.assigns do
       %{phase: :ready, open: true} = assigns ->
         {:noreply, turn_to_screen(socket, assigns, subject)}
+
+      %{phase: :ready, pending: {^subject, _to}} ->
+        {:noreply, socket |> open_on(nil) |> remember()}
 
       %{external: %{id: ^subject}} ->
         {:noreply, socket}
@@ -1328,8 +1358,8 @@ defmodule PrismWeb.AquaPanelLive do
     cond do
       shared?(subject) and match?(%{id: ^subject}, assigns.external) ->
         socket
-        |> assign(:to, assigns.pending_to || assigns.to)
-        |> assign(:pending_to, nil)
+        |> assign(:to, pending_tab(assigns, assigns.to))
+        |> assign(:pending, nil)
         |> assign(:showing, "thread")
         |> mark_read()
 
@@ -1446,7 +1476,7 @@ defmodule PrismWeb.AquaPanelLive do
         class="shelf-end-button"
       >
         <span class="aqua-panel-orb" aria-hidden="true"></span>
-        {sends_to(@external, @to)}
+        <span class="shelf-end-name">{sends_to(@external, @to)}</span>
         <span
           :if={@count > 0}
           id="aqua-panel-unread"
@@ -1457,43 +1487,59 @@ defmodule PrismWeb.AquaPanelLive do
         </span>
       </button>
 
+      <%!-- In the hand, the sheet's while it shows the list: the focus
+            comes here from the way back, and its × and Escape close the
+            panel, giving the focus to the one button (the root's hook). --%>
       <nav
         :if={@phase == :ready}
         id="aqua-panel-list"
         aria-label="Your threads"
-        class="aqua-panel-list flex flex-col text-text-primary"
+        tabindex="-1"
+        class="aqua-panel-list flex flex-col text-text-primary focus:outline-none"
       >
-        <form
-          id="aqua-panel-threads-search"
-          phx-change="search_threads"
-          phx-submit="search_threads"
-          class="flex shrink-0 items-center gap-1.5 px-3 py-1.5"
-        >
-          <input
-            id="aqua-panel-search"
-            type="search"
-            name="title"
-            maxlength="100"
-            value={@all && @all.title}
-            placeholder="Find a thread"
-            aria-label="Find a thread by its name"
-            autocomplete="off"
-            phx-debounce="200"
-            class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:border-border-focus focus-visible:outline-none"
-          />
-          <%!-- The tag pressed, and its way out. --%>
-          <button
-            :if={@all && @all.tag}
-            id="aqua-panel-threads-tag"
-            type="button"
-            phx-click="untag_threads"
-            aria-label={"Clear " <> @all.tag}
-            class="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-[7px] border border-border-focus px-1.5 py-0.5 text-xs text-text-primary"
+        <div class="flex shrink-0 items-center pr-2">
+          <form
+            id="aqua-panel-threads-search"
+            phx-change="search_threads"
+            phx-submit="search_threads"
+            class="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5"
           >
-            <span class="min-w-0 truncate">{@all.tag}</span>
-            <span aria-hidden="true">×</span>
+            <input
+              id="aqua-panel-search"
+              type="search"
+              name="title"
+              maxlength="100"
+              value={@all && @all.title}
+              placeholder="Find a thread"
+              aria-label="Find a thread by its name"
+              autocomplete="off"
+              phx-debounce="200"
+              class="min-w-0 flex-1 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:border-border-focus focus-visible:outline-none"
+            />
+            <%!-- The tag pressed, and its way out. --%>
+            <button
+              :if={@all && @all.tag}
+              id="aqua-panel-threads-tag"
+              type="button"
+              phx-click="untag_threads"
+              aria-label={"Clear " <> @all.tag}
+              class="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-[7px] border border-border-focus px-1.5 py-0.5 text-xs text-text-primary"
+            >
+              <span class="min-w-0 truncate">{@all.tag}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          </form>
+          <button
+            id="aqua-panel-list-close"
+            type="button"
+            phx-click={close_and_return()}
+            aria-label="Close"
+            title="Close (Esc)"
+            class="aqua-panel-ghost text-sm"
+          >
+            ×
           </button>
-        </form>
+        </div>
 
         <p
           :if={@error || @unadded != []}

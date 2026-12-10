@@ -5,8 +5,8 @@ defmodule PrismWeb.OneModeTest do
   @moduledoc """
   One screen: sign-in lands on the desktop, every Dashboard page draws over
   it as an overlay, the desktop is rendered beside the page by the session's
-  root layout rather than routed, the gear, the chat and Aqua stand at the
-  shelf's right end, and no mode switch remains.
+  root layout rather than routed, the gear and Aqua's one button stand at
+  the shelf's right end, and no mode switch remains.
   """
 
   use PrismWeb.ConnCase, async: false
