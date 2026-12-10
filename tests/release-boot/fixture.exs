@@ -513,7 +513,7 @@ fn args ->
     # copying the shipped units into `entries/`; while a unit's move is
     # pending, every read of the entries projection behind
     # `Compendium.ProjectionReconciler.await/2` answers
-    # `:projection_unavailable`, and the `/t/` route answers 503. The fill
+    # `:projection_unavailable`, and a tincture's files (`/_s/`) answer 503. The fill
     # ends in a write to the athanor's row, which announces `:athanor_changed`
     # (`Sanctum.Provisioning.mark_filled/1`, `record_failure/4`), so the wait
     # is on that announcement, attached before the status is read, under one

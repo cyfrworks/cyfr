@@ -458,7 +458,7 @@ defmodule Cyfr.ReleaseFixtureTest do
     File.write!(Path.join(tincture, "index.html"), "<p>probe</p>")
 
     assert_raise RuntimeError, ~r/the fill of #{first["athanor_id"]} failed/, fn ->
-      fixture.(["tincture", first["user_id"], tincture, "fill-probe", "private"])
+      fixture.(["tincture", first["user_id"], tincture, "fill-probe"])
     end
   end
 
