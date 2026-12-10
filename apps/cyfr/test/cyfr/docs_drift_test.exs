@@ -1617,10 +1617,6 @@ defmodule Cyfr.DocsDriftTest do
     assert_action_table("### Cards (`card` tool)", "card")
   end
 
-  test "the guide's consent-walk table is the profile tool's operations" do
-    assert_action_table("### The consent walk (`profile` tool)", "profile")
-  end
-
   test "the guide's canvas table is the canvas tool's operations, its write row naming every " <>
          "argument write takes" do
     heading = "### Canvases (`canvas` tool)"
@@ -1809,9 +1805,11 @@ defmodule Cyfr.DocsDriftTest do
   # integration-guide's typed-errors table and the paragraph under it
   #
   # The typed errors are the consent signals, `Prima.ConsentSignal`'s tags,
-  # each with the payload `Sanctum.Consent` types for it. The table names
-  # each once with those keys; the paragraph under it names each tag's MCP
-  # code and the HTTP status `confirmation_required` answers.
+  # each with the payload `Sanctum.Consent` types for it: a fresh
+  # confirmation's `confirmation_required` alone, since no run waits on a
+  # grant. The table names each once with those keys; the paragraph under
+  # it names each tag's MCP code and the HTTP status
+  # `confirmation_required` answers.
   # ==========================================================================
 
   # The keys of `Sanctum.Consent`'s `@type <tag> :: %{…}`, in order, read
@@ -1829,7 +1827,7 @@ defmodule Cyfr.DocsDriftTest do
 
   test "the guide's typed-errors table is the consent signals, each with its payload" do
     tags = Enum.map(Prima.ConsentSignal.tags(), &Atom.to_string/1)
-    assert length(tags) == 4
+    assert tags == ["confirmation_required"]
 
     documented =
       for [error, payload | _] <- guide_table("### Readiness and typed errors") do

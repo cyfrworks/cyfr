@@ -61,19 +61,19 @@ data/athanors/{athanor_id}/entries/local/r/my-api/0.1.0/
                 └── host.wit
 ```
 
-**References**: `kind:publisher.name` (versionless, preferred) or `kind:publisher.name:version` (pinned). The kind is one letter and the only spelling: `r` for a reagent, `t` for a tincture; `s` is kept for scrolls and refused until scrolls are entries. Examples: `r:local.openai`, `r:alice.weather:1.2.0`, `t:local.canvas`. The publisher is split from the name at the last dot, so a publisher may be a domain (`r:example.com.weather`) and a name has no dot. A reagent and a tincture may share a name: `t:alice.weather` and `r:alice.weather` are two entries, a page and its backend. A versionless reference resolves to the newest installed version and is preferred for runs and grants — a versionless consent covers every release of the line. Use a pinned reference for `cyfr build compile` and when you need reproducibility. The publisher must match the directory under `data/athanors/{athanor}/entries/`.
+**References**: `kind:publisher.name` (versionless, preferred) or `kind:publisher.name:version` (pinned). The kind is one letter and the only spelling: `r` for a reagent, `t` for a tincture; `s` is kept for scrolls and refused until scrolls are entries. Examples: `r:local.openai`, `r:alice.weather:1.2.0`, `t:local.canvas`. The publisher is split from the name at the last dot, so a publisher may be a domain (`r:example.com.weather`) and a name has no dot. A reagent and a tincture may share a name: `t:alice.weather` and `r:alice.weather` are two entries, a page and its backend. A versionless reference resolves to the newest installed version and is preferred for runs — a person's answers cover every release of the line. Use a pinned reference for `cyfr build compile` and when you need reproducibility. The publisher must match the directory under `data/athanors/{athanor}/entries/`.
 
 ---
 
 ## What a Reagent Is
 
-There is one kind of WebAssembly unit, the reagent. What it may do is decided by its grant, never by a kind: a reagent that calls the web, holds a key, stores files, asks its person, runs other reagents and calls CYFR's tools is the same kind as one that only computes. The world `cyfr:host/reagent@1.0.0` holds everything CYFR offers, and a reagent's own world includes it; only the functions it uses become its imports.
+There is one kind of WebAssembly unit, the reagent. What it may do is decided by its manifest and its person's answers, never by a kind: a reagent that calls the web, holds a key, stores files, asks its person, runs other reagents and calls CYFR's tools is the same kind as one that only computes. The world `cyfr:host/reagent@1.0.0` holds everything CYFR offers, and a reagent's own world includes it; only the functions it uses become its imports.
 
 | Interface | What it offers | Shown in |
 |---|---|---|
-| `cyfr:host/http` | HTTP requests under the grant, a credential attached by CYFR | [`cyfr:host/http`](#cyfrhosthttp--send) |
-| `cyfr:host/storage` | Files under the granted paths | [`cyfr:host/storage`](#cyfrhoststorage--files) |
-| `cyfr:host/secrets` | A credential's field, or an OAuth token, the grant discloses | [`cyfr:host/secrets`](#cyfrhostsecrets--get-and-token) |
+| `cyfr:host/http` | HTTP requests to the hosts its manifest declares, a credential attached by CYFR | [`cyfr:host/http`](#cyfrhosthttp--send) |
+| `cyfr:host/storage` | Files under the paths its manifest declares | [`cyfr:host/storage`](#cyfrhoststorage--files) |
+| `cyfr:host/secrets` | A credential's field, or an OAuth token, of an entry that discloses it | [`cyfr:host/secrets`](#cyfrhostsecrets--get-and-token) |
 | `cyfr:host/events` | Events on the run's stream | [`cyfr:host/events`](#cyfrhostevents--emit) |
 | `cyfr:host/ask` | Asking a person before an action that cannot be undone | [`cyfr:host/ask`](#cyfrhostask--asking-before-an-action) |
 | `cyfr:host/invoke` | Other reagents, and CYFR's catalog tools | [`cyfr:host/invoke`](#cyfrhostinvoke--children-and-tools) |
@@ -143,7 +143,7 @@ world reagent {
 }
 ```
 
-It runs once you grant it, with **Grant access** on the Compendium page: `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` then answers `"Hello, world!"`.
+It runs at once: `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
 
 You can also set up the directory by hand — the sections below describe each file.
 
@@ -328,11 +328,11 @@ async fn compare(city: &str) -> Vec<Result<String, String>> {
 }
 ```
 
-To take the first of several answers, race them with `futures::future::select`: the call it drops stops its child. A child runs under the grant's edge to it, and each child and tool call holds a place in the root run's budget (`max_concurrent_tasks`) until it ends.
+To take the first of several answers, race them with `futures::future::select`: the call it drops stops its child. A child runs under its own manifest, reached only through a dependency its parent declares, and each child and tool call holds a place in the root run's budget (`max_concurrent_tasks`) until it ends.
 
 ### Build
 
-The recommended way to compile is `cyfr build compile`, which reads the source, compiles it, saves `reagent.wasm` and the crate's `wit/` folder, and registers the version, in one step; a published dependency the version names and this CYFR lacks is pulled by `cyfr pull` or `cyfr register`:
+The recommended way to compile is `cyfr build compile`, which reads the source, compiles it, saves `reagent.wasm` and the crate's `wit/` folder, and registers the version, in one step; a published dependency the version names and this CYFR lacks is pulled by `cyfr pull`:
 
 ```bash
 cyfr build compile r:local.my-api:0.1.0
@@ -344,7 +344,7 @@ A build answers `reagent.wasm`, at most its `Cargo.lock`, and the crate's `wit/*
 cyfr build compile --resolve r:local.my-api:0.1.0
 ```
 
-**Manual build**: `cargo build --release --target wasm32-wasip2` from the `src/` directory, then `cp target/wasm32-wasip2/release/*.wasm ../reagent.wasm`, copy `src/wit/` to `../wit/`, `cargo clean`, and `cyfr register`.
+**Manual build**: `cargo build --release --target wasm32-wasip2` from the `src/` directory, then `cp target/wasm32-wasip2/release/*.wasm ../reagent.wasm`, copy `src/wit/` to `../wit/` and `cargo clean`; the version registers as its files land under `entries/`, as every change there does.
 
 **Registration** checks the binary and its WIT together. `wasm-tools component wit` reads both; the binary decides which functions exist, and the folder's world whose exports have the binary's names must match it function by function. A version with no `wit/` folder, or one whose world does not describe the component, is refused (`wit_mismatch`); a folder wasm-tools cannot read is refused (`wit_invalid`); a component whose names do not read whole is refused (`reagent_unreadable`). The version's `wit/` is the build's output: a hand edit there is refused, so edit `src/wit/` and build again.
 
@@ -352,7 +352,7 @@ cyfr build compile --resolve r:local.my-api:0.1.0
 
 ## Manifest (`cyfr-manifest.json`)
 
-The manifest is the entry's machine-readable contract. Its kind comes from its blocks: a `tincture` block makes it a tincture, and a manifest without one is a reagent's. `needs` and `caps` are the reagent's *ask* — rendered on the consent sheet when an operator grants it (on the Compendium page, a page of the dev view: Settings, Preferences, Mode, open it and choose **Grant access**). A name-level `<ref>` grants what the newest installed version asks for; one pinned to an installed version, what that version asks for. What the reagent exports is in its WIT, never in its manifest.
+The manifest is the entry's machine-readable contract. Its kind comes from its blocks: a `tincture` block makes it a tincture, and a manifest without one is a reagent's. `needs` and `caps` are the reagent's ceiling: a run reaches what its version's manifest declares and nothing else, and at each guarded call within it the host asks the person ([Questions at a guarded call](#questions-at-a-guarded-call)). What the reagent exports is in its WIT, never in its manifest.
 
 ### Field Reference
 
@@ -362,9 +362,9 @@ The manifest is the entry's machine-readable contract. Its kind comes from its b
 | `version` | string | Yes | Semver version — must match the version directory |
 | `publisher` | string | No | Publisher identifier — defaults to `"local"`; when present it must MATCH the directory the entry lives under (a disagreeing manifest is refused) |
 | `description` | string | Yes | Human-readable summary |
-| `needs` | object | If it uses credentials or runs another reagent | Named roles the operator satisfies with vault entries, or reagents it runs (see below) |
+| `needs` | object | If it uses credentials or runs another reagent | Named roles the person's vault entries serve, or reagents it runs (see below) |
 | `caps` | object | If it reaches anything | The declared capability ask: egress, storage, tools, limits (see below) |
-| `tincture` | object | Tinctures | Frontend config: `entry`, `icon`, `tagline`, `public`, `build`, `frame`, `streams`, `actions`, `connect`, `media`. A manifest with this block is a tincture's |
+| `tincture` | object | Tinctures | Frontend config: `entry`, `icon`, `tagline`, `build`, `frame`, `streams`, `actions`, `media`. A manifest with this block is a tincture's |
 | `examples` | object | Recommended | Copy-pasteable calls, keyed by canonical function name (see below) |
 | `defaults` | object | Optional | Vendor-recommended defaults baked into the manifest (see below) |
 | `dependencies` | object | If it runs other reagents | Static and dynamic dependency declarations |
@@ -373,27 +373,26 @@ The manifest is the entry's machine-readable contract. Its kind comes from its b
 | `tags` | array | Optional | Free-form discovery tags shown in search |
 | `category` | string | Optional | Registry category for browsing |
 | `forked_from` | string | Optional | The reference this entry was forked from (`entry.fork` stamps it) |
-| `agent` | object | Agents | An Aqua agent's projected consent shape: its `brain` (a reagent's reference at its name) and `model`; its tools, and the provider's own search as `native_search`, are in `caps.tools`. A manifest with this block and a `tincture` block is refused |
-| `provides` | object | Optional | Public configuration for a need of a dependency: keyed by a `dependencies.static` reference, then the dependency's need name, each a `destination` and string `values` (at most 4 KiB). The consent shows that need as satisfied by the publisher |
-| `results` | object | Optional | The shape of what each function answers, keyed by its canonical name (at most 64), in the shape grammar: `string`, `number`, `integer`, `boolean`, `time`, `enum`, `list`, `object` and `json`, any of them `nullable`. `results[function]` describes the function's result in its JSON form, and a feed accepts only a result that matches. A feed's binding copies the shape when it is bound; it decides nothing a consent covers and is not part of the release digest |
-| `asks` | object[] | Optional | The actions the reagent asks its person about before doing them, each exactly a `name` (lowercase letters, digits and underscores, starting with a letter, at most 64 characters, once in the list) and a `title` that finishes the card's "… is trying to use <reagent> to …" and the page's "<reagent> wants to …" (Unicode letters, digits, spaces and hyphens, not blank, at most 80 characters); at most 16. Valid on a reagent only, even when empty. The consent shows them as what the developer says the reagent asks before doing: nothing checks that it does |
+| `agent` | object | Agents | An Aqua agent's declared shape: its `brain` (a reagent's reference at its name) and `model`; its tools, and the provider's own search as `native_search`, are in `caps.tools`. A manifest with this block and a `tincture` block is refused |
+| `results` | object | Optional | The shape of what each function answers, keyed by its canonical name (at most 64), in the shape grammar: `string`, `number`, `integer`, `boolean`, `time`, `enum`, `list`, `object` and `json`, any of them `nullable`. `results[function]` describes the function's result in its JSON form, and a feed accepts only a result that matches. A feed's binding copies the shape when it is bound; it bounds no call and is not part of the release digest |
+| `asks` | object[] | Optional | The actions the reagent asks its person about before doing them, each exactly a `name` (lowercase letters, digits and underscores, starting with a letter, at most 64 characters, once in the list) and a `title` that finishes the card's "… is trying to use <reagent> to …" and the page's "<reagent> wants to …" (Unicode letters, digits, spaces and hyphens, not blank, at most 80 characters); at most 16. Valid on a reagent only, even when empty. The reagent's page shows them as what the developer says the reagent asks before doing: nothing checks that it does |
 
 Every key is in this table, and an unknown key is refused where the manifest is registered or published.
 
 ### `needs` Section
 
-Named roles the reagent asks the operator to satisfy with **vault entries**. Two vocabularies meet only at consent: the developer names *roles* (`api_key`, `google`, `source`, `dest`), the operator names *credentials*, and the consent maps them — a reagent never writes or learns a vault entry name.
+Named roles the reagent's calls use **vault entries** for. Two vocabularies meet only on the person's card: the developer names *roles* (`api_key`, `google`, `source`, `dest`), the person names *credentials*, and the person's answer picks the entry a role uses — a reagent never writes or learns a vault entry name.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| (key) | string | Yes | The need name — the slot the operator binds a vault entry to. Lowercase, matching `^[a-z][a-z0-9_-]{0,31}$` |
+| (key) | string | Yes | The need name — the role a credential line names (`credential <need> <host>`, `secret <need>`). Lowercase, matching `^[a-z][a-z0-9_-]{0,31}$` |
 | `type` | string | Yes | `kind:qualifier` — kind is a credential kind (`api_key`, `oauth`, `bundle`) or `reagent` for a need that names a reagent the reagent runs |
-| `reason` | string | Yes | Prose the operator sees on the consent sheet instead of your key names |
-| `fields` | string[] | No | The names your reagent reads the credential under: exactly one for an attached API key or bundle, which CYFR attaches; for a disclosed need, the names your binary passes to `cyfr:host/secrets.get`. The person's entry need not use these names: the grant maps each to one of the entry's fields, by itself when the names are equal or both sides hold one field, otherwise as the person chooses |
-| `scopes` | string[] | OAuth only | OAuth scopes the grant must cover. Only valid on `oauth:*` types |
-| `required` | bool | No | Default `true`. Optional needs may be left unbound |
+| `reason` | string | Yes | Prose the person sees beside your need's name |
+| `fields` | string[] | No | The names your reagent reads the credential under: exactly one for an attached API key or bundle, which CYFR attaches; for a disclosed need, the names your binary passes to `cyfr:host/secrets.get`. An entry serves the need when it holds every one of these names, or when the need reads one field and the entry holds one, which is read under the need's name |
+| `scopes` | string[] | OAuth only | OAuth scopes the entry must hold, exactly these. Only valid on `oauth:*` types |
+| `required` | bool | No | Default `true`. A need is asked for only at a call that uses it |
 | `attach` | object | No | How CYFR attaches the value: `in` (`header` or `query`), `name`, and `template` with `{value}` exactly once. An OAuth rule without a template uses `Authorization: Bearer {value}` |
-| `hosts` | string[] | Credential needs | The hosts the credential is sent to, exact or `*.` plus a hostname, within `caps.egress.domains`. Required on an `api_key`, `oauth` or `bundle` need. They decide which vault entries are offered for the need: an entry of its kind whose destination covers every host (and every path the need declares), whatever its name or label. They also prefill a new entry's destination |
+| `hosts` | string[] | Credential needs | The hosts the credential is sent to, exact or `*.` plus a hostname, within `caps.egress.domains`. Required on an `api_key`, `oauth` or `bundle` need. They decide which vault entries a card offers for the need: an entry of its kind whose destination covers every host (and every path the need declares), whatever its name; its provider label only ranks it, but decides for an OAuth need and a `secret` line. They also prefill a new entry's destination |
 | `paths` | string[] | No | Destination path prefixes beginning with `/`. An entry is offered when each falls under one of its paths; they also prefill a new entry's destination |
 | `disclose` | bool | No | Default `false`; `true` asks to read the material as well. A need without `attach` is disclose-only and takes a disclosed entry alone |
 
@@ -410,21 +409,21 @@ Named roles the reagent asks the operator to satisfy with **vault entries**. Two
 }
 ```
 
-An OAuth need declares the provider, its scopes and the hosts the token is sent to (`"type": "oauth:google"`, `"scopes": [...]`, `"hosts": [...]`, no `fields`) — provider endpoints and OAuth client credentials are operator-side. See [Needs & the Vault](#needs--the-vault).
+An OAuth need declares the provider, its scopes and the hosts the token is sent to (`"type": "oauth:google"`, `"scopes": [...]`, `"hosts": [...]`, no `fields`) — provider endpoints live on the person's vault entry, and OAuth client credentials are the administrator's. See [Needs & the Vault](#needs--the-vault).
 
 ### `caps` Section
 
-The declared capability **ask**. `caps` is never applied by itself — it is rendered on the consent sheet and becomes effective capability only when a human commits a consent (`effective = ask ∩ operator choices ∩ platform ceiling`). Declaring more here widens what the operator is *asked* for, never what the reagent *gets*.
+The run's ceiling, under the platform's: a run reaches what `caps` declares and nothing beyond it, and within it the host asks the person before each request to a host, each storage act and each credential it uses ([Questions at a guarded call](#questions-at-a-guarded-call)). Declaring more here widens what the person may be *asked*, never what a run *gets* unasked.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `egress.domains` | string[] | Domains reachable via HTTP — exact (`"api.stripe.com"`) or wildcard (`"*.stripe.com"`) |
 | `egress.methods` | string[] | HTTP methods (e.g. `["GET", "POST"]`) |
-| `egress.schemes` | string[] | URL schemes. Omitted = `["https"]` at consent |
+| `egress.schemes` | string[] | URL schemes. Omitted = `["https"]` |
 | `egress.private_ips` | string[] | Private IPs/CIDRs to reach (SSRF exception; `169.254.0.0/16` always blocked) |
-| `storage.paths` | string[] | Storage paths for `cyfr:host/storage`. `"data/"` is the reagent-private scope and the default choice; `"entries/"` reaches the athanor's real entry trees (a write edits a file of an existing version directory in place, in its current revision, against the storage cap; a version directory is made by scaffold, pull, fork or publish, never by a write) — grant it only when the reagent genuinely manages entries. Writes land only under `local/`: pulled publishers are fork-to-modify, refused at the boundary. A `local/` write grant is code-mutation power — a rewrite re-registers on the next scan and runs at the same version |
+| `storage.paths` | string[] | Storage paths for `cyfr:host/storage`. `"data/"` is the reagent-private scope; `"entries/"` reaches the athanor's real entry trees (a write edits a file of an existing version directory in place, in its current revision, against the storage cap; a version directory is made by scaffold, pull, fork or publish, never by a write) — declare it only when the reagent genuinely manages entries. Writes land only under `local/`: pulled publishers are fork-to-modify, refused at the boundary. A `local/` write is code-mutation power — a rewrite re-registers on the next scan and runs at the same version |
 | `storage.actions` | string[] | Storage actions (`read`, `write`, `append`, `list`, `delete`, `exists`) |
-| `tools` | string[] | Catalog tool patterns a reagent calls through `cyfr:host/invoke.tool`: `"*"`, exact (`"execution.run"`), or prefix glob (`"entry.*"`). `feed.bind`, `feed.remove`, `layout.arrange`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, by exact name: a reagent's manifest naming one is refused, and no pattern grants them |
+| `tools` | string[] | Catalog tool patterns a reagent calls through `cyfr:host/invoke.tool`: `"*"`, exact (`"execution.run"`), or prefix glob (`"entry.*"`). `feed.bind`, `feed.remove`, `layout.arrange`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, by exact name: a reagent's manifest naming one is refused, and no pattern reaches them |
 | `limits.timeout` | string | A duration like `"30s"`, `"3m"` |
 | `limits.max_memory_bytes`, `.max_request_size`, `.max_response_size`, `.max_concurrent_tasks` | int | Positive integers |
 | `limits.rate_limit` | object | `{"requests": N, "window": "1m"}` |
@@ -436,7 +435,7 @@ The declared capability **ask**. `caps` is never applied by itself — it is ren
 }
 ```
 
-Everything is optional and the vocabulary is closed — unknown keys are rejected at registration. Limits are suggestions under the platform ceiling; the operator can adjust them at commit. See [Capability Reference](#capability-reference) for semantics.
+Everything is optional and the vocabulary is closed — unknown keys are rejected at registration. Limits hold under the platform ceiling, which clamps each. See [Capability Reference](#capability-reference) for semantics.
 
 ### `examples` Section
 
@@ -471,17 +470,17 @@ Vendor-recommended default values baked into the manifest. Code reads these at r
 | `optional` | bool | No | Default `false`. If `true`, pull warns but doesn't fail |
 | `reason` | string | No | Why this dependency is needed |
 
-Behavior: `cyfr pull` fetches missing published dependencies. `cyfr run` blocks if required dependencies are missing. `cyfr register` indexes them, pulls missing published ones, and warns about missing local ones. `dependencies.dynamic` names no dependency: a reagent it reaches holds no authority and is neither pulled nor consented. A reagent runs a child by the reference its `dependencies.static` names, through the grant's edge to it.
+Behavior: `cyfr pull` fetches missing published dependencies. `cyfr run` blocks if required dependencies are missing. `dependencies.dynamic` names no dependency: a reagent it reaches holds no authority and is never pulled. A reagent runs a child by the reference its `dependencies.static` names, through the edge its manifest declares to it.
 
 **Versioning guidance:**
 
-- **Unpinned references** (`r:ns.name`) are the default. They resolve to the newest version and grants carry over across upgrades.
+- **Unpinned references** (`r:ns.name`) are the default. They resolve to the newest version, and the person's answers carry over across upgrades.
 - **Pinned references** (`r:ns.name:version`) are opt-in for reproducibility — use them in CI pipelines, audits, or when a specific compatible version is required.
 - A pinned reference fetches that exact version; an unpinned one resolves to the newest at pull or registration.
 
 ### `embeds` Section
 
-A reagent may build up to two libraries into itself: reagents of your own athanor that it calls through their typed interfaces, composed into its one file when it is built, so it runs with no child run, no consent edge and no call through CYFR. `embeds` pins each one by reference and digest:
+A reagent may build up to two libraries into itself: reagents of your own athanor that it calls through their typed interfaces, composed into its one file when it is built, so it runs with no child run, no edge and no call through CYFR. `embeds` pins each one by reference and digest:
 
 ```json
 "embeds": [
@@ -490,7 +489,7 @@ A reagent may build up to two libraries into itself: reagents of your own athano
 ]
 ```
 
-**What may be embedded.** A library is a reagent that asks for nothing: its manifest, when it has one, declares no `needs`, `caps`, `asks`, static `dependencies`, `provides` or `embeds`, and everything it imports is WASI 0.2 (`wasi:…@0.2.N`), nothing of `cyfr:host`. Its calls become your reagent's own, under your reagent's grant, so a library that asked for something would hold it through you. `cyfr list --embeddable` and `cyfr search <words> --embeddable` (the entry tool's `embeddable` filter) list the reagents of your athanor that may be embedded, each by its reference, and `cyfr inspect <reference>` prints a library's digest, the one `embeds` pins, on its `digest` line.
+**What may be embedded.** A library is a reagent that asks for nothing: its manifest, when it has one, declares no `needs`, `caps`, `asks`, static `dependencies` or `embeds`, and everything it imports is WASI 0.2 (`wasi:…@0.2.N`), nothing of `cyfr:host`. Its calls become your reagent's own, under your reagent's manifest, so a library that asked for something would hold it through you. `cyfr list --embeddable` and `cyfr search <words> --embeddable` (the entry tool's `embeddable` filter) list the reagents of your athanor that may be embedded, each by its reference, and `cyfr inspect <reference>` prints a library's digest, the one `embeds` pins, on its `digest` line.
 
 **How it is built.** `cyfr build compile` reads `embeds`, finds each library in your own athanor's Compendium, checks that its bytes are the digest pinned and that it may be embedded, and sends its bytes and its own package's WIT, the `.wit` files at the top of its `wit/` folder, to the builder with your sources. The builder lays each library's WIT at `wit/deps/embeds-1/`, `wit/deps/embeds-2/` in the order `embeds` names them, builds your crate, and composes the libraries into it (`wac plug`). Your world imports each library's interface by its own package name, and `generate_all` generates its bindings:
 
@@ -514,7 +513,7 @@ The library's interface is gone from the outside of the built file: callers see 
 
 **Limits.**
 
-- At most two libraries. A run holds one memory for your reagent and one for each library, under one total: the consented `max_memory_bytes` bounds all of them together, as it bounds one memory alone (see [Limits](#limits-capslimits)).
+- At most two libraries. A run holds one memory for your reagent and one for each library, under one total: the declared `max_memory_bytes` bounds all of them together, as it bounds one memory alone (see [Limits](#limits-capslimits)).
 - The sources and the libraries are the build's inputs together, at most 1,048,576 bytes (1 MiB): your sources, and each library's bytes and its WIT together. A library of a few tens of KiB leaves room; a large one may not (the shipped http reagent alone is 762 KiB).
 - A library's package is sent as at most 64 WIT files. The build refuses a library with more before anything is sent: write its package in fewer files.
 - A library's own package is sent alone, without the packages under its `wit/deps/`. Your crate's WIT resolves against `cyfr:host`, which the build lays at `wit/deps/cyfr-host/` when your sources hold no such folder, and against your own `wit/deps/`, so every other package a library's WIT names must be in your `wit/deps/`, at the version it names. A library whose interface uses `wasi:clocks/wall-clock@0.2.0` needs the `wasi:clocks@0.2.0` package in your `wit/deps/` (at `wit/deps/clocks/`, say); without it the build fails naming the package: `package 'wasi:clocks@0.2.0' not found`.
@@ -573,7 +572,7 @@ The library's interface is gone from the outside of the built file: callers see 
 
 Shapes nest at most 8 deep, and a manifest whose `results` does not hold this grammar is refused where it is registered or published. A function that returns a `result` answers `{"ok": …}` or `{"err": …}` in its JSON form, so its shape describes that object.
 
-**Binding a feed.** A reagent never binds a feed, and no manifest declares one: `feed.bind`, `feed.remove`, `layout.arrange`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, named exactly in its `caps.tools`, a reagent's manifest naming one is refused, and no pattern (`*`, `feed.*`, `layout.*`, `schedule.*`) grants them. A feed is bound with the `feed` tool's `bind` (see the [Integration Guide](integration-guide.md)), by the person or by the assistant. It names an installed reagent, one of its functions, fixed arguments, an interval and labelled actions. Binding pins the installed version and copies its `results[function]` into the binding, and a function that declares no shape cannot be bound; the binding keeps that copy, so a changed `results` reaches a feed only when it is bound again. Each fire runs the function under the bound profile with the fixed arguments. Its result, as the run answered it, is held to the copied shape and to 64 KiB of JSON; a result that does not fit, or a run that failed, changes nothing. An accepted result is what a canvas that declares the feed by name reads.
+**Binding a feed.** A reagent never binds a feed, and no manifest declares one: `feed.bind`, `feed.remove`, `layout.arrange`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, named exactly in its `caps.tools`, a reagent's manifest naming one is refused, and no pattern (`*`, `feed.*`, `layout.*`, `schedule.*`) reaches them. A feed is bound with the `feed` tool's `bind` (see the [Integration Guide](integration-guide.md)), by the person or by the assistant. It names an installed reagent, one of its functions, fixed arguments, an interval and labelled actions. Binding pins the installed version and copies its `results[function]` into the binding, and a function that declares no shape cannot be bound; the binding keeps that copy, so a changed `results` reaches a feed only when it is bound again. Each fire runs the function as the feed's creator with the fixed arguments, and its questions go to them. Its result, as the run answered it, is held to the copied shape and to 64 KiB of JSON; a result that does not fit, or a run that failed, changes nothing. An accepted result is what a canvas that declares the feed by name reads.
 
 ### Example Manifest
 
@@ -654,7 +653,7 @@ variant error {
 }
 ```
 
-`kind` is a name from the tables below, `message` a sentence for a person, and `remediation`, where CYFR knows one, what would let the call succeed. `uncertain` names the operation that was asked; read before repeating anything it may have done. Every refusal CYFR makes is decided under the run's grant, while the run still holds its slot.
+`kind` is a name from the tables below, `message` a sentence for a person, and `remediation`, where CYFR knows one, what would let the call succeed. `uncertain` names the operation that was asked; read before repeating anything it may have done. Every refusal CYFR makes is decided under the run's manifest, while the run still holds its slot.
 
 The runner refuses some calls itself, before CYFR is asked:
 
@@ -688,14 +687,17 @@ send: async func(request: request) -> result<response, error>;
 
 `send` answers once the response's head arrives; the body is a `stream<u8>` the reagent reads as it arrives, and `end` says how it ended: whole, or why not. Dropping the body ends the reagent's reading; the request may still drain, and it keeps its place among the run's four requests until it ends. Headers are name and value pairs, in order, and a name may repeat. A body is bytes: send base64 or multipart by building those bytes yourself.
 
-Host enforces: domain allowlist, rate limits, SSRF prevention, private IP blocking, size limits.
+Host enforces: the manifest's domains, methods and schemes, rate limits, SSRF prevention, private IP blocking, size limits; then it asks the request's line, `http <host>` (or `credential <need> <host>` for a request naming a `connection`), unless an answer of the person's covers it, and a no reaches the reagent as `line_denied`.
 
-The engine resolves no name: CYFR resolves each request's host and pins the address it connects to under the run's consent, deciding every request again as it is sent, and a pin it refuses reaches the reagent as `domain_blocked` (a host outside the consent's domains, refused before it is resolved), `private_ip_blocked` (a metadata address, or a private one the consent does not grant) or `redirect_credentials`, each as `refused`; a host that resolves to nothing fails as `dns_error`, the network's failure. The host follows no redirect: a `3xx` answer is the reagent's, and its next request to the `location` is the redirect's next hop, pinned from the request it came from; a run keeps its latest 8 redirects. A hop to another scheme or host is refused as `redirect_credentials`, since it would carry the request's credentials to another origin, and the engine never sends `Authorization` or `Cookie` across origins.
+The engine resolves no name: CYFR resolves each request's host and pins the address it connects to under the run's manifest, deciding every request again as it is sent, and a pin it refuses reaches the reagent as `domain_blocked` (a host outside the manifest's domains, refused before it is resolved), `private_ip_blocked` (a metadata address, or a private one the manifest does not declare) or `redirect_credentials`, each as `refused`; a host that resolves to nothing fails as `dns_error`, the network's failure. The host follows no redirect: a `3xx` answer is the reagent's, and its next request to the `location` is the redirect's next hop, pinned from the request it came from; a run keeps its latest 8 redirects. A hop to another scheme or host is refused as `redirect_credentials`, since it would carry the request's credentials to another origin, and the engine never sends `Authorization` or `Cookie` across origins.
 
-`connection` optionally names a need the running reagent's consent binds.
-CYFR performs that request in the host, attaches the bound value within
-its destination and the reagent's egress, follows no redirect and masks
-the value from the answer. An attached request carries no credential
+`connection` optionally names a need the reagent's manifest declares
+with an `attach` rule; any other name is refused `connection_not_granted`.
+The host asks the request's `credential <need> <host>` line, whose answer
+picks the entry ([Questions at a guarded call](#questions-at-a-guarded-call)),
+performs the request itself, attaches the entry's value within its
+destination and the manifest's egress, follows no redirect and masks the
+value from the answer. An attached request carries no credential
 header of its own. Without `connection`, the request is an ordinary pinned
 fetch with the headers the reagent supplied, which may carry a value built
 from a credential disclosed to it. Either way the host sets the
@@ -706,21 +708,22 @@ the other method or target overrides) is refused as `invalid_request`,
 naming it, and the request goes to the pinned host with that host and port
 as its `Host`.
 
-**Refusal kinds:** `invalid_request|credential_header_refused|domain_blocked|method_blocked|scheme_blocked|rate_limited|timeout|private_ip_blocked|dns_error|redirect_credentials|request_too_large|response_too_large|request_failed|http_error`
+**Refusal kinds:** `invalid_request|credential_header_refused|domain_blocked|method_blocked|scheme_blocked|rate_limited|timeout|private_ip_blocked|dns_error|redirect_credentials|request_too_large|response_too_large|request_failed|http_error|line_denied`
 
 | `kind` | Cause |
 |--------|-------|
 | `invalid_request` | The request is malformed, or sets a header the host sets |
 | `credential_header_refused` | A request naming a `connection` carries a credential header of its own |
-| `domain_blocked`, `method_blocked`, `scheme_blocked` | The host, method or scheme is outside the grant |
-| `private_ip_blocked` | A metadata address, or a private one the grant does not allow |
+| `domain_blocked`, `method_blocked`, `scheme_blocked` | The host, method or scheme is outside the manifest's `caps.egress` |
+| `private_ip_blocked` | A metadata address, or a private one the manifest does not declare |
 | `dns_error` | Failed: the host resolves to nothing. Refused: the host's pinned address could not be taken or kept |
 | `redirect_credentials` | A redirect's next hop goes to another scheme or host |
-| `rate_limited` | Past the grant's `rate_limit` |
+| `rate_limited` | Past the manifest's `rate_limit` |
 | `timeout` | No answer, or no more of it, within the run's time |
 | `request_too_large`, `response_too_large` | Past `max_request_size`, or past `max_response_size` |
 | `request_failed` | The request could not be sent: refused, TLS, the run's relay full |
 | `http_error` | A transport failure after the request was sent, or CYFR's own failure of an attached request's upstream |
+| `line_denied` | The person answered no to the request's line |
 
 **Reading a stream.** A body read with a timer beside it is how the shipped model reagents batch the deltas they stream: one read stays pending across a flush, since a dropped read may already have taken bytes, and a `clock.sleep` ends a batch held through a quiet interval. A stream read is not `Unpin`, so box the pending read to keep it across turns of the loop:
 
@@ -766,14 +769,15 @@ delete: async func(path: string) -> result<bool, error>;
 exists: async func(path: string) -> result<bool, error>;
 ```
 
-`write` and `append` answer the bytes written; `list` the paths directly under `prefix`; `delete` whether there was a file to delete. A directory's path ends in `/`. Host enforces: the granted storage paths and actions, path safety (canonical paths only: no empty, `.` or `..` segment), scoped to `data/` or `entries/`.
+`write` and `append` answer the bytes written; `list` the paths directly under `prefix`; `delete` whether there was a file to delete. A directory's path ends in `/`. Host enforces: the manifest's storage paths and actions, path safety (canonical paths only: no empty, `.` or `..` segment), scoped to `data/` or `entries/`; then it asks the act's line, `storage <act> <declared path>`, unless an answer of the person's covers it.
 
 | `kind` | What it means |
 |---|---|
-| `storage_path_denied` | The path is outside the granted scopes, or not a path at all; or a write names a version directory that does not exist yet: "Nothing is here to write into yet: an entry is created by scaffold, pull, fork or publish, and a role, the soul or a scroll by writing its own file first" |
-| `action_denied` | The action is not one this reagent was granted |
+| `storage_path_denied` | The path is outside the declared paths, or not a path at all; or a write names a version directory that does not exist yet: "Nothing is here to write into yet: an entry is created by scaffold, pull, fork or publish, and a role, the soul or a scroll by writing its own file first" |
+| `action_denied` | The action is not one this reagent's manifest declares |
+| `line_denied` | The person answered no to the act's line |
 | `request_too_large` / `response_too_large` | The request, or what a read would answer, is past the reagent's size limits |
-| `storage_quota_exceeded` | The athanor's storage cap, or the public profile's quota, would be passed |
+| `storage_quota_exceeded` | The athanor's storage cap would be passed |
 | `storage_unavailable` | The scope's or the athanor's storage usage could not be read, so the write was refused; asking again later is safe |
 | `not_found` | Nothing is at the path |
 | `storage_conflict` | The write met concurrent writers to the same path and gave up; nothing was written, and asking again is safe |
@@ -794,11 +798,11 @@ get: async func(name: string) -> result<string, error>;
 token: async func(provider: string) -> result<string, error>;
 ```
 
-`get` answers a field of the bound credential. It requires a granted profile whose projection includes `name`, from an entry that permits disclosure, projected to the `fields` the need declared: each name answers the value of the entry field the grant maps it to. An attach-only entry refuses the read as `disclosure_refused`, and a field outside the projection is refused as `secret_denied`; each refusal is recorded first. Public `provides` values are also readable through `get` without a vault entry.
+`get` answers a field of a credential the reagent reads itself. `name` is a field of a need the manifest declares without an `attach` rule, or with `disclose: true`: a field no declared need holds is refused `secret_denied`, and one of a need CYFR only attaches `disclosure_refused`, each recorded first. Every `get` asks its line, `secret <need>`, unless an answer of the person's covers it; the answer picks the entry, which must disclose its value and hold the field (by its own name, or the entry's one field for a need of one), and a no is `line_denied`. The host adds the value to the run's masked set and marks the run as holding a credential before it answers.
 
-`token` answers a current OAuth access token for `provider`. It requires an explicitly disclosed OAuth binding. The host manages client credentials, token exchange and refresh; the reagent receives only the short-lived token, masked in output. An attach-only binding instead names its connection on the request and receives no token. A bound entry with no live grant is refused as `authorization_required` (the operator re-authorizes it from the console's Vault page), and a provider the binding does not hold is refused: a consent for one provider never dispenses another's token.
+`token` answers a current OAuth access token for `provider`, the need the manifest declares of type `oauth:<provider>`. It asks the line `credential <need> <provider>`, and the entry the answer picks must disclose its value, be labelled with that provider and hold exactly the need's scopes. The host manages client credentials, token exchange and refresh; the reagent receives only the short-lived token, masked in output. An attach-only entry instead serves a request naming its need as `connection`, and the reagent receives no token. An entry whose OAuth authorization lapsed is refused as `authorization_required` (the person re-authorizes it from the Vault page).
 
-**Requirements**: a manifest need of type `oauth:<provider>` with the required `scopes`, and an OAuth vault entry bound to it at grant time.
+**Requirements**: a manifest need of type `oauth:<provider>` with the required `scopes`, and a disclosed OAuth vault entry of that provider holding them.
 
 ```rust
 let token = cyfr::host::secrets::token("google".into()).await?;
@@ -875,7 +879,7 @@ interface ask {
 ]
 ```
 
-`name` is the action's stable name; `title` finishes "… is trying to use <your reagent> to …" on the card and "<your reagent> wants to …" on your reagent's page, so it is a lower-case phrase that starts with a verb ("delete a table"). It is published with the version: it cannot change under it. The consent sheet and your reagent's page list these as what you, the developer, say the reagent asks before doing.
+`name` is the action's stable name; `title` finishes "… is trying to use <your reagent> to …" on the card and "<your reagent> wants to …" on your reagent's page, so it is a lower-case phrase that starts with a verb ("delete a table"). It is published with the version: it cannot change under it. Your reagent's page lists these as what you, the developer, say the reagent asks before doing.
 
 **How to write the words.** The `summary` finishes the card's sentence after "and it will": a lower-case phrase that starts with a verb and names the thing and where it is, with no full stop of its own (the card adds one), in one line of at most 200 characters: "drop the table users in the project acme". CYFR shows it as you wrote it and rewrites nothing, so read the whole sentence aloud: "You are trying to use supabase to delete a table and it will drop the table users in the project acme." The `operation` is the exact statement or request, whole; it keeps its line breaks and tabs. Both are written at run time, and neither ever carries a secret: CYFR masks only the credentials it dispensed to the run (the card says when it did), not anything else you put there. A control or format character (a direction override, a zero-width character) in either refuses the request, `none(invalid)`.
 
@@ -899,7 +903,7 @@ interface ask {
 
 **Who can ask.** Any reagent that declares the action under `asks`.
 
-**What CYFR does not do.** It cannot see inside your reagent: it does not check that it asks, or that the words it shows match what it does. A permission adds no reach; the grant still bounds everything the reagent can do. For a hard "never", narrow the reagent's `caps`.
+**What CYFR does not do.** It cannot see inside your reagent: it does not check that it asks, or that the words it shows match what it does. A permission adds no reach; the manifest still bounds everything the reagent can do. For a hard "never", narrow the reagent's `caps`.
 
 **A worked example.** The test reagent CYFR runs its own checks with (`tests/wasm/question_probe`). It reads a statement only when it is exactly one of two shapes, each one action, asks under that action, and runs the statement only when it is allowed; any other statement, two joined into one among them, it declines without asking.
 
@@ -1068,9 +1072,9 @@ run: async func(child: child) -> result<json, error>;
 tool: async func(name: string, action: string, args: json) -> result<json, error>;
 ```
 
-`run` runs a child and waits for its result, the JSON form of what its function returned, an `err` case included. `error` is CYFR's alone: the child was refused, or its run broke. Dropping the call stops the child. A child's events go on its own stream; its parent sees only its result. No credential travels in `args`: the child reads its own, under its own grant.
+`run` runs a child and waits for its result, the JSON form of what its function returned, an `err` case included. `error` is CYFR's alone: the child was refused, or its run broke. Dropping the call stops the child. A child's events go on its own stream; its parent sees only its result. No credential travels in `args`: the child's own calls ask its own lines, answered by the person the root's run asks. `connection` names one of the person's own vault entries, by name, for the child's run to use where a credential need of its fits; a name that is none of them is refused `connection_not_granted`.
 
-`tool` calls a catalog tool the grant names (`caps.tools`), as `name` and `action`, with `args` a JSON object, and answers the tool's result. Each child and tool call takes a place in the root run's budget (`max_concurrent_tasks`) until it ends; past it, the next is refused as `resource_limit`.
+`tool` calls a catalog tool the manifest names (`caps.tools`), as `name` and `action`, with `args` a JSON object, and answers the tool's result. Each child and tool call takes a place in the root run's budget (`max_concurrent_tasks`) until it ends; past it, the next is refused as `resource_limit`.
 
 When a parent's run ends — completed, failed, cancelled or lapsed — every descendant still live under it ends with it and gives its place back.
 
@@ -1083,19 +1087,19 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 | `invalid_request` | The call is malformed: no such function, arguments that do not fit its types (with the path), a reference that does not parse |
 | `request_too_large` | The call is past what the run's `max_request_size` allows |
 | `setup_required` | A need with no live vault entry bound — includes `remediation` field |
-| `connection_not_granted` | The call named an account (`connection`) that the reagent's edge to the dependency does not bind; the default is never used in its place. Granting that account on the edge is the fix |
+| `connection_not_granted` | The call named an entry (`connection`) that is none of the person's own live vault entries; no other entry is used in its place |
 | `credential_holder` | The reagent can read its credential (disclosed to it at attach, or a token dispensed since), so it calls no reagent, itself included, and no tool |
 | `dispatch_error` | The dispatched call itself failed (a bad reference, refused by the host) |
 | `child_failed` | The child's run broke: a trap, a timeout, a bound, a refusal by CYFR. Its sentence is the child's error |
 | `resource_limit` | The root run's `max_concurrent_tasks` children and tool calls are all live, or the emit size or rate was exceeded |
-| `tool_denied` | The tool is not covered by the granted tool patterns |
+| `tool_denied` | The tool is not covered by the manifest's tool patterns |
 | `encoding_error` | A tool's result could not be encoded as JSON |
 
 | Case | Cause |
 |------------|-------|
 | `uncertain` | The call may have taken effect and no result says whether it did: its handler stopped once it may have acted (it crashed, exited, timed out or was cancelled), a child it ran was stopped with its work possibly still running, or the host call's answer was lost. The case names only the operation that was asked; CYFR's sentence for why goes to its log. Check before repeating it |
 
-`setup_required` refusals carry a `remediation` with machine-readable fix actions (naming the unbound need, with a `fix` pointing at `profile.plan`). A reagent can surface it to its person through `emit` or in its result.
+`setup_required` refusals carry a `remediation` with machine-readable fix actions. A reagent can surface it to its person through `emit` or in its result.
 
 ### `cyfr:host/clock` — `sleep`
 
@@ -1107,7 +1111,7 @@ Wait so many milliseconds. A run has one sleep at a time: a second while one is 
 
 ### Catalog Tools
 
-A reagent calls CYFR's catalog tools through `cyfr:host/invoke.tool`, under the consent's granted tool patterns (the `caps.tools` ask, deny-by-default). Discover the tools you may call:
+A reagent calls CYFR's catalog tools through `cyfr:host/invoke.tool`, under its manifest's tool patterns (`caps.tools`, deny-by-default). Discover the tools you may call:
 
 ```rust
 let tools = invoke::tool("tools".into(), "list".into(), "{}".into()).await?;
@@ -1130,13 +1134,11 @@ Every CLI command has a tool equivalent that a reagent, an agent or an HTTP clie
 | `cyfr search` | `entry` | `search` | `query`, `kind`, `embeddable`, `category`, `tags`, `source`, `limit` |
 | `cyfr inspect` | `entry` | `inspect` | `reference` |
 | `cyfr list` | `entry` | `list` | `kind`, `embeddable` |
-| — | `entry` | `setup_plan` | `reference` (shows the entry's needs and whether each is bound + live) |
-| — | `tools` | `list` | `entry_ref` (optional — filters to the reagent's consented tool allowlist) |
+| — | `tools` | `list` | `entry_ref` (optional — the tools as that reagent sees them) |
 | `cyfr schedule list` | `schedule` | `list` | `limit` |
 | `cyfr schedule pause` | `schedule` | `pause` | `schedule_id` |
 | `cyfr schedule resume` | `schedule` | `resume` | `schedule_id` |
 | `cyfr schedule delete` | `schedule` | `delete` | `schedule_id` |
-| `cyfr profile list` | `profile` | `list` | `ref` |
 | — | `vault` | `list` / `create` / `rotate` / `rebind` / `authorize` / `revoke` / `delete` | `id`, `name`, `kind`, `fields`, `destination`, `disclose` |
 | — | `oauth` | `set_client` | `provider`, `client_id`, `client_secret` |
 | `cyfr log list` | `mcp_log` | `list` | `tool`, `status`, `limit`, `since` |
@@ -1145,8 +1147,7 @@ Every CLI command has a tool equivalent that a reagent, an agent or an HTTP clie
 
 **Notes:**
 - `build.compile` registers the reagent — no separate register step is needed.
-- Access is gated by the granted tool patterns (see [Capability Reference](#capability-reference)). The `vault` and `profile` verbs are operator surfaces — a reagent can never call them.
-- Use `entry.setup_plan` to check whether a dependency has every need bound before running it.
+- Access is gated by the manifest's tool patterns (see [Capability Reference](#capability-reference)). The `vault` and `question` verbs are the person's own — a reagent can never call them.
 
 ---
 
@@ -1154,7 +1155,7 @@ Every CLI command has a tool equivalent that a reagent, an agent or an HTTP clie
 
 Aqua's brains are the two model reagents that ship with every installation: `r:local.openai`, for OpenAI's API, and `r:local.openrouter`, for OpenRouter's. Aqua holds them in a fixed list and offers no other reagent as a brain. Both export one interface, `model:chat/chat@1.0.0`, which is theirs, not CYFR's: its WIT lives in the openai entry's crate (`seed/entries/local/r/openai/2.0.2/src/wit/chat.wit`) and is published in that entry's WIT folder, and CYFR's runtime, registry and publish checks read none of it. Aqua calls it by its qualified names, as any caller would, through the same JSON boundary, and so may your own reagent or agent. A reagent of yours that exports `model:chat` is an ordinary reagent: copy `chat.wit` to speak it too.
 
-The two are one crate with two builds: a Cargo feature picks the provider, and each build is its own entry and its own `reagent.wasm`. Each makes the HTTP call itself, and the key stays in the host: the reagent names its `api_key` connection on the request, and CYFR attaches the key bound on its profile. OpenAI's own models are reached with an OpenAI key; Anthropic's, Google's and xAI's through OpenRouter.
+The two are one crate with two builds: a Cargo feature picks the provider, and each build is its own entry and its own `reagent.wasm`. Each makes the HTTP call itself, and the key stays in the host: the reagent names its `api_key` connection on the request, and CYFR attaches the key the person's answer to its credential line picks. OpenAI's own models are reached with an OpenAI key; Anthropic's, Google's and xAI's through OpenRouter.
 
 The interface's three functions:
 
@@ -1192,7 +1193,7 @@ answers:
 ]}
 ```
 
-`context-window` and `max-output-tokens` are given where the provider reports them. Aqua's model picker is this function over each listed brain, each run with the key its own profile binds.
+`context-window` and `max-output-tokens` are given where the provider reports them. Aqua's model picker is this function over each listed brain, each run asking for its key as any run does.
 
 **`chat`** — one model turn. The call's arguments:
 
@@ -1268,50 +1269,70 @@ Deltas are batched: a batch goes out when it reaches 256 bytes, when it has been
 
 **Testing a model reagent.** `tests/fixtures/model_chat.json` holds the calls Aqua sends and the results it expects, in their JSON form. Aqua's tests read it, and so does the model crate's `cargo test --lib`, run once for each of its features: every call is accepted and answered against a scripted host, and every result reads back to the same document.
 
+## Questions at a guarded call
+
+A run reaches what its version's manifest declares and nothing else: a call outside it, to a host, method, path, act, tool, credential, field or child the manifest does not declare, is refused at once, with no question. Within it, the host asks the run's person before each guarded call, one numbered call at a time, and the call waits for the answer:
+
+| Line | Asked before |
+|---|---|
+| `http <host>` | a request to a host |
+| `credential <need> <host or provider>` | a request that names a need as its `connection`, or an OAuth token |
+| `storage <act> <declared path>` | a storage act under a path the manifest declares |
+| `secret <need>` | each read of a field the reagent reads itself |
+| `ask <action>` | an action the reagent declares and asks about itself ([`cyfr:host/ask`](#cyfrhostask--asking-before-an-action)) |
+
+**The card.** CYFR draws the question as a card wherever the person is, naming who started the run, your reagent and the line: the host, the entry and its host, the act with the actual path and the declared path it falls under, or the secret. It offers three answers: *this time only*, *always for this caller* and *no*. "Always" lets the same caller's next call on that line through with no card; it is tied to your reagent's publisher and name, the line and that exact caller (the person, their Aqua, a tincture, a key, a schedule or a webhook), never the version, and no card offers it for every caller. An always for a storage line covers its declared path, the most specific of several, for that act. A no reaches your reagent as `line_denied`, and its next call asks again. A declared `ask` keeps its own choices ([`cyfr:host/ask`](#cyfrhostask--asking-before-an-action)). The person lists, sets and removes their answers on your reagent's page, or with the `question` tool.
+
+**Which entry a credential line uses.** A run may name one of the person's own vault entries as its `connection` (`execution.run`, `cyfr run --connection`, a child call's `connection`); a name that is none of the person's own live entries is refused before anything runs, `connection_not_granted`. The name applies at a line whose need its entry fits; elsewhere the run is unnamed. A named entry the person allowed is used, and one not allowed raises the card for it. Unnamed, the one allowed entry is used; several allowed raise the card with the allowed first, and the choice covers this call; none allowed raises the card with every entry that fits, ranked by the need's provider label, an exact destination before a wildcard, the person's own before a key shared with them, then the name, the athanor's default for the provider marked as a suggestion. An entry fits when its kind and destination serve the need and it holds the need's fields; for an OAuth need it also carries the need's provider label and exactly its scopes, and for a `secret` line the provider label. An always for a credential line allows one entry or shared key, and several may be allowed; it covers a call only when the run uses that entry.
+
+**Who is asked.** The run's person; for a schedule's or a feed's run, its creator; for a webhook's, the webhook's creator. Only they answer, from their own session or paired device.
+
+**A run nobody watches.** A run started from the screen (origin `interactive`: Prism, a paired device, a tincture's frame), and its children, wait on the card until the run's deadline. Any other run, started by a key over MCP or the API, by a schedule or by a webhook, is one nobody watches: at a line no answer covers, a declared `ask` included, the run ends there, failed with the reason `asked`, and its card stays, `left`, for the person; a line in a child of such a run ends the root so. A watched run whose deadline passes leaves its card too. A left card takes *always* or *no* alone, waits on the person's screens past the run's end, and closes when answered or covered; the next run is answered by what they chose.
+
+**Secrets.** Only the host hands a secret to a run, after the person's answer and the entry's checks, adding the value to the run's masked set and marking the run as holding a credential before it answers. A run that read a credential, or was dispensed a token, calls no reagent, itself included, and no tool (`credential_holder`).
+
 ## Needs & the Vault
 
-A **vault entry** is a credential the operator owns — an API key, an OAuth grant, or a credential bundle, encrypted at rest and bound to a destination. A manifest `needs` block names *roles*; the operator names *credentials*; a **consent revision** maps them. The operator creates vault entries on the Vault page and binds them in the reagent's grant sheet (on the Compendium page, open it and choose **Grant access**). A reagent never writes or learns a vault entry's name.
+A **vault entry** is a credential the person owns: an API key, an OAuth grant, or a credential bundle, encrypted at rest and bound to a destination. A manifest `needs` block names *roles*; the person names *credentials* on the Vault page; at a call that uses a role, the person's answer to its line picks the entry ([Questions at a guarded call](#questions-at-a-guarded-call)). A reagent never writes or learns a vault entry's name.
 
-For attachment, declare `attach` and the destination `hosts` (and optionally `paths`). An API key or bundle names the one field to attach in `fields`; an OAuth need names its token's `scopes`. Name the need as the request's `connection` with no credential header of your own. CYFR pins the request once under the reagent's egress, attaches the value in the host within the vault entry's destination, and masks it from the answer. The reagent, runner and worker service receive no attached credential. The need's hosts must also fit its egress ask; the vault entry's destination and the granted egress are independent bounds.
+For attachment, declare `attach` and the destination `hosts` (and optionally `paths`). An API key or bundle names the one field to attach in `fields`; an OAuth need names its token's `scopes`. Name the need as the request's `connection` with no credential header of your own. CYFR pins the request once under the manifest's egress, attaches the value in the host within the vault entry's destination, and masks it from the answer. The reagent, runner and worker service receive no attached credential. The need's hosts must also fit its egress; the vault entry's destination and the manifest's egress are independent bounds.
 
-A need without `attach`, or with `disclose: true`, asks to read the material itself: `cyfr:host/secrets.get("OPENAI_API_KEY")` returns only the `fields` its consent maps, each from the vault entry's field the grant names for it, and only from a vault entry created or rebound with `disclose: true`. A need may both attach and disclose. An attach-only vault entry refuses a read as `disclosure_refused`. A key another person shares is always attach-only, so it never meets a disclosed need. Code that reads a field reads it under an explicitly disclosed grant.
+A need without `attach`, or with `disclose: true`, asks to read the material itself: `cyfr:host/secrets.get("OPENAI_API_KEY")` returns a field the need declares, read from the entry the person's answer picks, and only an entry created or rebound with `disclose: true` serves it. A need may both attach and disclose. A key another person shares is always attach-only, so it never serves a read.
 
-A reagent may supply a dependency's public configuration in `provides`, keyed by the exact `dependencies.static` reference and then its need name. The dependency must declare a credential need with an `attach` rule. Each provided value contains a `destination` and a string `values` map. Its value names and string values together span at most 4 KiB; the destination is validated separately. The preview shows the destination and that the publisher supplies it; no vault entry is picked. Provided values are public, attached and read alike, and changing their values or destination changes the consent's shape.
+**A key stays with the reagent it is for.** When a reagent runs another as a child, the child's own requests ask their own credential lines, and the person's answer picks the entry: the parent's key never travels to the child. A parent may name one of the person's entries for the child's run as the call's `connection`.
 
-**A key stays with the reagent it is for.** When a reagent runs another as a child, CYFR attaches the key bound on the child's *own* profile to each request that names its `api_key` connection — the parent's consent edge to it **selects** that profile (by label, `default` unless the person picked another) rather than carrying a copy. Bind the OpenAI key once on `r:local.openai`; Aqua, and every reagent whose consent selects that profile, runs it with that key; revoke or rebind it there and every one of them follows at its next turn. A person's own reagent picks the lender on its consent sheet: the `dependency_needs` rows of `profile plan` list each dependency that needs a credential and the profiles of it that bind one, and a `selections` decision (`from` defaulting to the source, `dep`, `label`) records the choice under the commit digest. The child reads under the lending profile's own field map. The plan lists one row per dependency edge, so two roles can run one reagent with two keys under one consent. A selection that no longer resolves — the lender revoked, rebound to a differently shaped credential, or holding no key yet — refuses the child run as `setup_required` rather than lending anything else.
+**The credential rule**: use attachment for a private credential a request needs, and explicit disclosure only when the reagent must hold it. A reagent that can read its credential runs no other reagent, itself included, and calls no tool (`credential_holder`). Public-by-design configuration (URLs, anon keys) may travel in call arguments; owning both ends does not make a private key public.
 
-**The credential rule**: use attachment for a private credential a request needs, and explicit disclosure only when the reagent must hold it. A reagent that can read its credential runs no other reagent, itself included, and calls no tool (`credential_holder`). Public-by-design configuration (URLs, anon keys) may travel in call arguments or a dependency's `provides`; owning both ends does not make a private key public.
-
-**OAuth**: declare a need of type `oauth:<provider>` plus the `scopes` your functions require. Add `attach` and `hosts` to have CYFR attach the token; a need without `attach` asks to receive the token under explicit disclosure. Provider endpoints live on the vault entry (operator side; `google` is a built-in preset), and the OAuth app's client credentials are operator configuration via the `oauth.set_client` action. Grants start from the operator surface — `vault.authorize` opens the browser consent and the callback completes it into a vault entry; there is no reagent-keyed flow. An attached OAuth need names its connection on the request and CYFR attaches the token. Code that calls `cyfr:host/secrets.token("<provider>")` takes an explicitly disclosed vault entry and receives short-lived access tokens. A projection narrower than the vault entry's scopes is refused.
+**OAuth**: declare a need of type `oauth:<provider>` plus the `scopes` your functions require. Add `attach` and `hosts` to have CYFR attach the token; a need without `attach` asks to receive the token under explicit disclosure. Provider endpoints live on the vault entry (`google` is a built-in preset), and the OAuth app's client credentials are the administrator's configuration via the `oauth.set_client` action. An OAuth entry starts on the Vault page: `vault.authorize` opens the provider's sign-in in the browser and the callback completes it into a vault entry; there is no reagent-keyed flow. An attached OAuth need names its connection on the request and CYFR attaches the token. Code that calls `cyfr:host/secrets.token("<provider>")` takes an explicitly disclosed vault entry and receives short-lived access tokens. An entry serves the need only when it holds exactly the need's scopes.
 
 **When to use which need type:**
-- `api_key:*` — service accounts / API keys (e.g. OpenAI, Stripe). The operator pastes the value once into a vault entry.
-- `oauth:*` — user-scoped APIs that require browser consent (e.g. Gmail, Google Calendar, Slack). Host handles refresh automatically.
-- `reagent:*` — a reagent this one runs, bound through its edge.
+- `api_key:*` — service accounts / API keys (e.g. OpenAI, Stripe). The person pastes the value once into a vault entry.
+- `oauth:*` — user-scoped APIs that sign in through the provider's browser page (e.g. Gmail, Google Calendar, Slack). Host handles refresh automatically.
+- `reagent:*` — a reagent this one runs, through the edge its manifest declares.
 
-**What the typed refusals mean to you as an author:**
-- `setup_required` — a declared need has no live vault entry bound. The payload names the need (`{profile_id, node_ref, need, reason}`); surfaces render your `reason` prose and prompt the operator to grant. Nothing to fix in code — it's the operator's move.
-- `consent_required` — the reagent's declared shape (needs + caps) changed since the operator's last approval; the payload carries the shape diff. Publishing a version that asks for more never widens an existing grant — it asks again.
+**What the line refusals mean to you as an author:**
+- `line_denied` — the person answered no to the call's line. Do nothing and say so in your result; the next call asks again unless they answered always.
+- A run nobody watches that meets a line no answer covers ends there, failed `asked`, before your code sees an answer: nothing to fix in code, the person's card waits.
 
-**Anti-exfiltration**: An attached credential stays in the host and is sent only within both its destination and the reagent's granted egress. CYFR connects to the pinned address, follows no redirect with the credential and masks its value from responses and run output. Explicit disclosure hands the named fields to the reagent; its egress and storage grants then bound where it can send them. Private-address checks prevent ungranted private egress, rate limits bound requests, and output masking protects against accidental disclosure; they do not make a disclosed value invisible to the code that received it.
+**Anti-exfiltration**: An attached credential stays in the host and is sent only within both its destination and the manifest's egress. CYFR connects to the pinned address, follows no redirect with the credential and masks its value from responses and run output. Explicit disclosure hands the named fields to the reagent; its manifest's egress and storage then bound where it can send them. Private-address checks prevent undeclared private egress, rate limits bound requests, and output masking protects against accidental disclosure; they do not make a disclosed value invisible to the code that received it.
 
 ---
 
 ## Capability Reference
 
-What a reagent may do at runtime comes from its consent, not from stored policy:
+What a reagent may do at runtime comes from its manifest, not from stored policy:
 
 ```
-effective capability = manifest ask (caps) ∩ operator choices ∩ platform ceiling
+effective capability = manifest (caps, needs, dependencies) ∩ platform ceiling
 ```
 
-All three are frozen at consent time. Nothing applies the manifest's `caps` by itself — it is rendered on the consent sheet and a human commits every widening.
+Within it, the host asks the person at each guarded call ([Questions at a guarded call](#questions-at-a-guarded-call)). Nothing widens it but a new version's manifest.
 
 ### Egress (`caps.egress`)
 
 - `domains` — exact (`"api.stripe.com"`) or wildcard (`"*.stripe.com"`). Deny-by-default.
 - `methods` — HTTP methods the reagent may use.
-- `schemes` — omitted means `["https"]` at consent; declare `["https", "http"]` only if you genuinely need plain HTTP.
+- `schemes` — omitted means `["https"]`; declare `["https", "http"]` only if you genuinely need plain HTTP.
 - `private_ips` — individual IPs or CIDR ranges (SSRF exception for on-prem services). `169.254.0.0/16` (link-local / cloud metadata) is always blocked.
 
 ### Storage (`caps.storage`)
@@ -1321,20 +1342,20 @@ All three are frozen at consent time. Nothing applies the manifest's `caps` by i
 
 ### Tools (`caps.tools`)
 
-Patterns are `"*"`, exact (`"execution.run"`), or prefix globs (`"entry.*"`). Patterns expand to the concrete action list **at consent time** — a tool action added to the platform later never widens an existing consent; the operator re-grants to pick it up.
+Patterns are `"*"`, exact (`"execution.run"`), or prefix globs (`"entry.*"`). Patterns expand to the concrete action list when a run is admitted, against the tools the platform has then.
 
 > **Restricted tools** — permanently blocked for reagents even with `"tools": ["*"]`:
-> `session.*`, `key.*`, `vault.*`, `profile.*`,
+> `session.*`, `key.*`, `vault.*`, `question.*`,
 > `mcp_log.*`, `policy_log.*`, `retention.*`, `record.*` except `record.payload`, `entry.push/delete`,
-> registry identity mutation, webhook/schedule mutation, `profile.publish`,
+> registry identity mutation, webhook/schedule mutation,
 > `system.notify`, and MCP-server management.
-> A reagent cannot touch auth, credentials, or the consent plane.
+> A reagent cannot touch auth, credentials, or the person's answers.
 
 ### Limits (`caps.limits`)
 
-`timeout` (a duration like `"30s"`, `"3m"`), `max_memory_bytes`, `max_request_size`, `max_response_size`, `max_concurrent_tasks` (integers), and `rate_limit` (`{"requests": N, "window": "1m"}`). These are *suggestions under the platform ceiling* — the operator can adjust them at commit, and nothing can exceed the ceiling. The timeout when unasked is `"3m"`. `max_concurrent_tasks` is the root run's budget: how many children and tool calls may be live under one root at once, the root's own included in its tree.
+`timeout` (a duration like `"30s"`, `"3m"`), `max_memory_bytes`, `max_request_size`, `max_response_size`, `max_concurrent_tasks` (integers), and `rate_limit` (`{"requests": N, "window": "1m"}`). The platform ceiling clamps each; nothing exceeds it. The timeout when unasked is `"3m"`. `max_concurrent_tasks` is the root run's budget: how many children and tool calls may be live under one root at once, the root's own included in its tree.
 
-**Memory and tables.** The engine gives a run one linear memory, and one more for each library composed into the reagent as CYFR verified it at registration (see [`embeds`](#embeds-section)); together they grow no further than the consented `max_memory_bytes` (64 MiB when unasked, at most the platform ceiling's 256 MiB). It gives at most ten tables of 20,000 elements each, in at most ten instances. A reagent whose instantiation would make more memories than its libraries allow (each memory of each module it instantiates, once per instantiation) is refused before it is instantiated: its run fails with `The reagent <ref> holds <n> memories, and the <c> libraries CYFR verified in it allow at most <c+1>.` A reagent holding fewer runs: the count is a ceiling. A reagent that instantiates a module it imports cannot be counted beforehand and is refused before it is instantiated: its run fails with `The reagent <ref> instantiates a module it imports, so the memories it would hold cannot be counted before it runs; build it with every module it instantiates inside it.` One that makes more tables or instances, or a memory or table larger than that, is refused when it is instantiated: its run fails with `Reagent instantiation failed: ` and the engine's own words. A `memory.grow` (or `table.grow`) past the bound is refused as WebAssembly specifies: the instruction answers the guest `-1` and the run goes on, so an allocator that cannot grow fails the way its language reports an allocation failure, usually a trap (Rust's reaches `unreachable`). Such a run reads `Reagent call failed for <function>: `, the trap's words, and then: `Before the trap, the reagent asked for more memory than its 64 MiB limit and was refused, so it most likely ran out of memory.`, with the consented limit (in MiB when it is a whole number of them, in bytes otherwise). A trap with no memory growth refused at that limit, such as a panic, reads with the trap's words alone. The runner knows of the refusal, not why the reagent trapped: one that handled the `-1` and later trapped for another reason reads with that sentence too. A growth refused only by a memory's own declared maximum is the reagent's limit, not the consent's, and adds nothing.
+**Memory and tables.** The engine gives a run one linear memory, and one more for each library composed into the reagent as CYFR verified it at registration (see [`embeds`](#embeds-section)); together they grow no further than the declared `max_memory_bytes` (64 MiB when unasked, at most the platform ceiling's 256 MiB). It gives at most ten tables of 20,000 elements each, in at most ten instances. A reagent whose instantiation would make more memories than its libraries allow (each memory of each module it instantiates, once per instantiation) is refused before it is instantiated: its run fails with `The reagent <ref> holds <n> memories, and the <c> libraries CYFR verified in it allow at most <c+1>.` A reagent holding fewer runs: the count is a ceiling. A reagent that instantiates a module it imports cannot be counted beforehand and is refused before it is instantiated: its run fails with `The reagent <ref> instantiates a module it imports, so the memories it would hold cannot be counted before it runs; build it with every module it instantiates inside it.` One that makes more tables or instances, or a memory or table larger than that, is refused when it is instantiated: its run fails with `Reagent instantiation failed: ` and the engine's own words. A `memory.grow` (or `table.grow`) past the bound is refused as WebAssembly specifies: the instruction answers the guest `-1` and the run goes on, so an allocator that cannot grow fails the way its language reports an allocation failure, usually a trap (Rust's reaches `unreachable`). Such a run reads `Reagent call failed for <function>: `, the trap's words, and then: `Before the trap, the reagent asked for more memory than its 64 MiB limit and was refused, so it most likely ran out of memory.`, with the declared limit (in MiB when it is a whole number of them, in bytes otherwise). A trap with no memory growth refused at that limit, such as a panic, reads with the trap's words alone. The runner knows of the refusal, not why the reagent trapped: one that handled the `-1` and later trapped for another reason reads with that sentence too. A growth refused only by a memory's own declared maximum is the reagent's own limit, not the manifest's, and adds nothing.
 
 ### The run's host budget
 
@@ -1349,9 +1370,9 @@ Beside its own memory, a run holds what crosses between it and CYFR in the runne
 
 **Refused features.** A reagent may not use the Component Model's async extensions (`cm-async-stackful`, `cm-more-async-builtins`, `cm-error-context`, `cm-threading`), its map type and `implements` annotation (`cm-map`, `cm-implements`), GC or its reference types (`gc`, `gc-types`), exception handling (`exceptions`, `legacy-exceptions`), threads (atomic instructions and shared memories), 64-bit memories (`memory64`) or compact import sections (`compact-imports`). The Component Model's base async (`cm-async`), which every reagent's imports use, is admitted. Each refused feature is refused when the reagent is published, registered or built, and again when the runner compiles it, whose engine has every one of them off, with one sentence naming the reagent's digest (`reagent_feature_refused`). A GC heap would sit outside the one linear memory above, and an atomic wait would park the guest's thread where its budget cannot end it. Check yours with `wasm-tools validate --features=-cm-async-stackful,-cm-more-async-builtins,-cm-error-context,-cm-threading,-cm-map,-cm-implements,-gc,-gc-types,-exceptions,-legacy-exceptions,-threads,-memory64,-compact-imports reagent.wasm`.
 
-### Versionless by default
+### Answers across versions
 
-A consent covers every release of the reagent's line unless the operator pins a version. This is safe because the resolved capability is an allowlist: a newer release can only receive less than the consent names, never more. A release that asks for *more* triggers `consent_required` with the shape diff — the operator approves a new revision or the reagent doesn't run.
+A person's answers are tied to the reagent's publisher and name, the line and the exact caller, never the version: a new release keeps them and reaches only what its own manifest declares. An allow for an `ask` line is tied to its action's name and title as well, so a reworded title asks again.
 
 ---
 
@@ -1359,8 +1380,8 @@ A consent covers every release of the reagent's line unless the operator pins a 
 
 The entries the server ships (`seed/entries/`) are the default every
 athanor starts from: provisioning copies each shipped version into the
-athanor's own `entries/` tree, registers it and mints its baseline
-consent. From then on the copy is the athanor's — served from its tree,
+athanor's own `entries/` tree and registers it, and it runs at once
+like any entry. From then on the copy is the athanor's — served from its tree,
 counted in its storage. The shipped reagents are `r:local.openai` and
 `r:local.openrouter` 2.0.2 (the [model reagents](#the-model-reagents-modelchat)),
 `r:local.http` 2.0.4 (reading the web: a page as Markdown, a raw request,
@@ -1405,7 +1426,7 @@ rather than a desktop's disk: you see the athanor's folders and nothing of
 the server's, and each folder is one of four tiers.
 
 - **Open** — `data/`. Upload, download, edit, rename, move and delete
-  anything, and make folders. Every reagent with a `data/` grant reads
+  anything, and make folders. Every reagent that declares `data/` reads
   and writes the same space. A picture (PNG, JPEG, GIF or WebP) opens on
   the page; anything else that is not text is downloaded. A new folder
   stays on the page until a file lands in it, since storage keeps no empty
@@ -1466,12 +1487,11 @@ be delivered and asks the sender to send it again.
 1. Scaffold    cyfr new reagent <name>                       (once — creates the crate)
 2. Edit        src/wit/world.wit and src/src/lib.rs
 3. Compile     cyfr build compile r:local.<name>:<version>   (versioned — targets one version)
-4. Grant       on Compendium, open r:local.<name> and choose Grant access  (versionless — first time only, covers later versions)
-5. Run         cyfr run r:local.<name> api#<function> --args '{...}'     (versionless — runs the newest version)
-6. Iterate     Edit → compile → run (a versionless consent persists across version bumps)
+4. Run         cyfr run r:local.<name> api#<function> --args '{...}'     (versionless — runs the newest version)
+5. Iterate     Edit → compile → run (your answers to its questions carry across version bumps)
 ```
 
-The core loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. Each compile validates, saves `reagent.wasm` and its WIT, and registers the version. A versionless consent persists across version bumps (until a release asks for more) — use versionless references for everything except `build compile`. `cyfr inspect <ref>` lists the functions with their arguments' schemas, which `--args` must hold to.
+The core loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. Each compile validates, saves `reagent.wasm` and its WIT, and registers the version. A run asks the person at each guarded call, and an answer of always carries across version bumps: use versionless references for everything except `build compile`. `cyfr inspect <ref>` lists the functions with their arguments' schemas, which `--args` must hold to.
 
 For the tincture development loop, see the [Tincture Reference](tincture-guide.md).
 
@@ -1498,11 +1518,11 @@ For the tincture development loop, see the [Tincture Reference](tincture-guide.m
 | `reference` | The reagent that ran, pinned to its version |
 | `policy_applied` | Effective policy used for this run |
 
-> **`cyfr build compile` registers** — if you build by hand with `cargo build`, run `cyfr register` afterwards. The registry stores a SHA-256 digest and you'll get a `corrupt` refusal if the binary on disk doesn't match.
+> **`cyfr build compile` registers** — a version built by hand with `cargo build` registers as its files land under `entries/`. The registry stores a SHA-256 digest and you'll get a `corrupt` refusal if the binary on disk doesn't match.
 
 **Debugging**: `println!`/`eprintln!` reach nothing — a guest inherits neither stdout nor stderr, so what a reagent wants to say it says through [`emit`](#cyfrhostevents--emit), which is bounded, masked and sequenced onto the run's event stream. The console shows each run as it runs at `/a/<athanor>/executions`.
 
-**`register` vs `push`**: `register` indexes local entries (unsigned, overwritable). `push` signs a local entry and uploads it to the registry as a signed, immutable entry, its binary, functions and WIT folder together.
+**Registering vs pushing**: a local version registers as it is built or written (unsigned, overwritable). `push` signs a local entry and uploads it to the registry as a signed, immutable entry, its binary, functions and WIT folder together.
 
 **Testing**: write your reagent's logic over a small trait of what it needs from CYFR (the shipped http and files reagents do), and run it with `cargo test --lib` on the host target against a stand-in.
 
@@ -1525,12 +1545,12 @@ For the full tincture reference (architecture, manifest, SDK, sandbox constraint
 | `wit_mismatch` | The version has no `wit/` folder, or no world of it describes the binary's exports function by function | Register the `wit/` folder the build read, beside `reagent.wasm` |
 | `wit_invalid` | wasm-tools cannot read the `wit/` folder | `wasm-tools component wit wit/` names the fault |
 | `reagent_unreadable` | The binary's names do not read whole | Build it again with the pinned toolchain |
-| `consent_required` | The reagent has no granted capabilities | Grant it: on Compendium, open the reagent and choose **Grant access** |
-| `domain_blocked` | HTTP to a domain outside the consent | Declare it in `caps.egress.domains` and re-grant |
-| `rate_limited` | Too many requests in window | Wait for reset, or re-grant with a higher `limits.rate_limit` |
-| `secret_denied` | Name outside the vault entry's projection (its field map) | Declare the name in the need's `fields`; operator re-grants |
-| `authorization_required` | OAuth vault entry has no live grant | Re-authorize it (console Vault page) |
-| `corrupt` | The binary changed since it was registered | `cyfr register` then re-run |
+| `domain_blocked` | HTTP to a domain outside the manifest | Declare it in `caps.egress.domains` and build a new version |
+| `rate_limited` | Too many requests in window | Wait for reset, or declare a higher `limits.rate_limit` in a new version |
+| `secret_denied` | A field no declared need holds | Declare the name in the need's `fields` |
+| `line_denied` | The person answered no to the call's line | Say so in the result; the next call asks again |
+| `authorization_required` | The OAuth vault entry's authorization lapsed | Re-authorize it (Vault page) |
+| `corrupt` | The binary changed since it was registered | Build it again with `cyfr build compile` |
 | `invalid_argument` (reserved path) | A `file` write or delete named `entries/.staging/` or `aqua/.staging/`, the server's store of unit revisions: "This folder holds the server's stored unit revisions and only the server changes it — edit or remove a unit at its own path, one unit at a time" | Edit the unit's own file, or remove the unit at its own path (`cyfr remove <ref>`, the Aqua page) |
 
 For tincture-specific errors, see the [Tincture Reference](tincture-guide.md#error-reference). The refusals a reagent's own calls meet are under [Host Functions](#host-functions).
@@ -1542,9 +1562,9 @@ For tincture-specific errors, see the [Tincture Reference](tincture-guide.md#err
 - [ ] `wasm-tools validate` passes with the refused features off
 - [ ] `src/wit/world.wit` includes `cyfr:host/reagent@1.0.0` and documents every exported function, its parameters' defaults included
 - [ ] `cyfr-manifest.json` complete: `name`, `version`, `publisher`, `description`, `needs`, `caps`, and `examples` keyed by canonical function name
-- [ ] For an attached key or bundle, `needs.fields` names exactly one field and requests name the need as `connection`; for a disclosed need, the fields match the names the binary passes to `cyfr:host/secrets.get`. The person's vault entry may name its fields otherwise; the grant maps them
+- [ ] For an attached key or bundle, `needs.fields` names exactly one field and requests name the need as `connection`; for a disclosed need, the fields match the names the binary passes to `cyfr:host/secrets.get`. A vault entry serves the need when it holds those names, or one field for a need of one
 - [ ] Tested with `cargo test --lib` and with `cyfr run` on representative arguments
-- [ ] Every egress domain declared in `caps.egress.domains`, the reagent granted (on Compendium, open `r:<ref>` and choose **Grant access**)
+- [ ] Every egress domain declared in `caps.egress.domains`, and the reagent run once from the screen, answering its cards
 - [ ] OAuth: a need of type `oauth:<provider>` declares every scope your functions use
 - [ ] `cargo clean` run (`target/` is ~500MB+ per crate)
 - [ ] Every failure is a case of the function's own result type — never a panic
