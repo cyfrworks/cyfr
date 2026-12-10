@@ -357,8 +357,8 @@ defmodule Cyfr.StorageReserveTest do
       )
 
       {:ok, device} = Cyfr.StorageReserve.Disk.device(dir)
-      %{readings: readings} = :sys.get_state(Cyfr.StorageReserve.Readings)
-      assert Enum.any?(Map.keys(readings), &match?({_interval, {:device, ^device}}, &1))
+      kept = :ets.tab2list(Cyfr.StorageReserve.Readings)
+      assert Enum.any?(kept, &match?({{_interval, ^device}, {:ok, _free}}, &1))
     end
   end
 
@@ -963,14 +963,44 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
   defmodule CountedDisk do
     @moduledoc false
     # The test's Disk, counting every free-space reading made of it, whose
-    # filesystems the test may make unknown.
-    def start_link, do: Agent.start_link(fn -> %{reads: 0, known: true} end, name: __MODULE__)
+    # filesystems the test may make unknown, and whose next readings of a
+    # path the test may make fail, raise or take their time.
+    def start_link,
+      do: Agent.start_link(fn -> %{reads: 0, known: true, faults: %{}} end, name: __MODULE__)
+
     def reads, do: Agent.get(__MODULE__, & &1.reads)
     def unknown!, do: Agent.update(__MODULE__, &%{&1 | known: false})
 
+    def fault(path, faults),
+      do: Agent.update(__MODULE__, &%{&1 | faults: Map.put(&1.faults, path, faults)})
+
     def free_bytes(path) do
-      Agent.update(__MODULE__, &%{&1 | reads: &1.reads + 1})
-      Disk.free_bytes(path)
+      fault =
+        Agent.get_and_update(__MODULE__, fn state ->
+          {fault, rest} =
+            case Map.get(state.faults, path, []) do
+              [fault | rest] -> {fault, rest}
+              [] -> {nil, []}
+            end
+
+          {fault, %{state | reads: state.reads + 1, faults: Map.put(state.faults, path, rest)}}
+        end)
+
+      case fault do
+        nil ->
+          Disk.free_bytes(path)
+
+        :fail ->
+          {:error, :unread}
+
+        :raise ->
+          raise "a reading that raises"
+
+        {:slow, ms} ->
+          # sleep-ok: a reading that takes its time, as on a hung filesystem, is what the test is about
+          Process.sleep(ms)
+          Disk.free_bytes(path)
+      end
     end
 
     def device(path) do
@@ -982,47 +1012,64 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
 
   defmodule SharedDisk do
     @moduledoc false
-    # The monitors' filesystem through the machine's readings the test starts.
-    def server, do: Cyfr.StorageReserveTwoCyfrsTest.Readings
-    def free_bytes(path), do: Cyfr.StorageReserve.Readings.free_bytes(server(), path)
-    defdelegate device(path), to: Disk
-    defdelegate allocate(file, bytes), to: Disk
+    # The monitors' filesystem through the readings' table the test starts,
+    # in the interval the test's clock names.
+    def table, do: Cyfr.StorageReserveTwoCyfrsTest.Readings
+
+    def free_bytes(path) do
+      Cyfr.StorageReserve.Readings.free_bytes(path,
+        table: table(),
+        disk: CountedDisk,
+        interval: fn -> Agent.get(Cyfr.StorageReserveTwoCyfrsTest.Clock, & &1) end
+      )
+    end
+
+    defdelegate device(path), to: CountedDisk
+    defdelegate allocate(file, bytes), to: CountedDisk
   end
 
   describe "the machine's readings" do
     # The readings over the counted Disk, in an interval the test moves.
     setup do
       start_supervised!(%{id: CountedDisk, start: {CountedDisk, :start_link, []}})
-      clock = start_supervised!(Supervisor.child_spec({Agent, fn -> 0 end}, id: :interval))
 
-      start_supervised!(
-        {Cyfr.StorageReserve.Readings,
-         name: SharedDisk.server(), disk: CountedDisk, interval: fn -> Agent.get(clock, & &1) end}
-      )
+      start_supervised!(%{
+        id: :interval,
+        start: {Agent, :start_link, [fn -> 0 end, [name: __MODULE__.Clock]]}
+      })
 
-      %{clock: clock}
+      start_supervised!({Cyfr.StorageReserve.Readings, name: SharedDisk.table()})
+      :ok
     end
 
-    # `instance`'s monitor over its own root, through the machine's readings.
-    defp shared!(instance, root) do
+    # `instance`'s monitor over its own root, through the readings' table,
+    # with the reserve directory when given; `n` tells two of one CYFR apart.
+    defp shared!(instance, root, directory \\ nil, n \\ 0) do
       start_supervised!(
         Supervisor.child_spec(
           {Cyfr.StorageReserve,
            instance: instance,
-           name: {:global, {__MODULE__, :shared, instance.id}},
+           name: {:global, {__MODULE__, :shared, instance.id, n}},
            bytes: @bytes,
-           directory: nil,
+           directory: directory,
            roots: [root],
            disk: SharedDisk,
            interval: :infinity},
-          id: {:shared, instance.id}
+          id: {:shared, instance.id, n}
         )
       )
     end
 
-    defp next!(clock), do: Agent.update(clock, &(&1 + 1))
+    defp next!, do: Agent.update(__MODULE__.Clock, &(&1 + 1))
 
-    test "a filesystem under both CYFRs is read once an interval", %{a: a, b: b, clock: clock} do
+    defp held?(dir),
+      do: match?({:ok, %File.Stat{size: @bytes}}, File.stat(Cyfr.StorageReserve.file(dir)))
+
+    # `reads` readings made: a claimant's reading is counted as it begins.
+    defp reading!(reads),
+      do: Prima.Test.Wait.wait_until(fn -> CountedDisk.reads() == reads end, 5_000)
+
+    test "a filesystem under both CYFRs is read once an interval", %{a: a, b: b} do
       Disk.set_free(10 * @bytes)
       by_a = shared!(a, "/fs/a")
       by_b = shared!(b, "/fs/b")
@@ -1030,32 +1077,96 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
       # Both boots and both polls in one interval: one reading.
       assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 1}
 
-      next!(clock)
+      next!()
 
       assert {poll_both(by_a, by_b), poll_both(by_a, by_b), CountedDisk.reads()} ==
                {{:ok, :ok}, {:ok, :ok}, 2}
     end
 
-    test "two filesystems are each read once an interval", %{a: a, b: b, clock: clock} do
+    test "two filesystems are each read once an interval", %{a: a, b: b} do
       Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes})
       by_a = shared!(a, "/fs/a")
       by_b = shared!(b, "/fs/b")
       assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 2}
 
-      next!(clock)
+      next!()
       assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 4}
     end
 
-    test "a reading that fails is answered for its interval, and both gates close",
-         %{a: a, b: b, clock: clock} do
-      # No free space set: every reading of the one filesystem fails.
+    # The first monitor's reading of the reserve directory fails: its own
+    # gate closes, the file stays, and the other reads for itself.
+    test "a failed reading is its reader's alone: the other CYFR reads for itself and the file stays",
+         %{a: a, b: b, dir: dir} do
+      Disk.set_free(10 * @bytes)
+      by_a = shared!(a, "/fs/a", dir)
+      by_b = shared!(b, "/fs/b", dir)
+      assert held?(dir)
+
+      next!()
+      CountedDisk.fault(dir, [:fail])
+      polled = {Cyfr.StorageReserve.poll(by_a), Cyfr.StorageReserve.poll(by_b), held?(dir)}
+      assert polled == {:depleted, :ok, true}
+
+      # The next interval's readings are shared again.
+      next!()
+      reads = CountedDisk.reads()
+      assert {poll_both(by_a, by_b), CountedDisk.reads() - reads, held?(dir)} == {{:ok, :ok}, 1, true}
+    end
+
+    test "a reading that raises is its reader's alone: that monitor lives, the other reads for itself",
+         %{a: a, b: b} do
+      Disk.set_free(10 * @bytes)
       by_a = shared!(a, "/fs/a")
       by_b = shared!(b, "/fs/b")
+      table = Process.whereis(SharedDisk.table())
 
-      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:depleted, :depleted}, 1}
+      next!()
+      CountedDisk.fault("/fs/a", [:raise])
+      assert Cyfr.StorageReserve.poll(by_a) == :depleted
 
-      next!(clock)
-      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:depleted, :depleted}, 2}
+      # B does not wait for a reading A's raise left claimed.
+      began = System.monotonic_time(:millisecond)
+      assert Cyfr.StorageReserve.poll(by_b) == :ok
+      assert System.monotonic_time(:millisecond) - began < 1_000
+      assert {Process.alive?(by_a), Process.whereis(SharedDisk.table())} == {true, table}
+    end
+
+    test "without the table each monitor reads for itself", %{a: a, b: b} do
+      Disk.set_free(10 * @bytes)
+      by_a = shared!(a, "/fs/a")
+      by_b = shared!(b, "/fs/b")
+      stop_supervised!(Cyfr.StorageReserve.Readings)
+
+      next!()
+      reads = CountedDisk.reads()
+      assert {poll_both(by_a, by_b), CountedDisk.reads() - reads} == {{:ok, :ok}, 2}
+    end
+
+    # A's two monitors on a filesystem whose first reading takes longer
+    # than a reading's bound, B's on another.
+    test "a slow filesystem delays only the monitors on it, each for at most a reading's bound",
+         %{a: a, b: b} do
+      Disk.set_free(%{"/fs/slow" => 10 * @bytes, "/fs/other" => 10 * @bytes})
+      claimant = shared!(a, "/fs/slow", nil, 1)
+      waiter = shared!(a, "/fs/slow", nil, 2)
+      by_b = shared!(b, "/fs/other")
+
+      next!()
+      reads = CountedDisk.reads()
+      CountedDisk.fault("/fs/slow", [{:slow, 3_000}])
+      claimed = Task.async(fn -> Cyfr.StorageReserve.poll(claimant) end)
+      reading!(reads + 1)
+      waited = Task.async(fn -> Cyfr.StorageReserve.poll(waiter) end)
+
+      began = System.monotonic_time(:millisecond)
+      assert Cyfr.StorageReserve.poll(by_b) == :ok
+      assert System.monotonic_time(:millisecond) - began < 1_000
+
+      # The waiter gives up on the claimant at the bound and reads for itself.
+      assert Task.await(waited, 5_000) == :ok
+      assert System.monotonic_time(:millisecond) - began < 3_000
+      assert Task.await(claimed, 5_000) == :ok
+      assert CountedDisk.reads() - reads == 3
     end
 
     test "a path whose filesystem cannot be told is read on its own", %{a: a, b: b} do
@@ -1063,33 +1174,34 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
       CountedDisk.unknown!()
       by_a = shared!(a, "/fs/a")
       by_b = shared!(b, "/fs/b")
+      reads = CountedDisk.reads()
 
-      assert {poll_both(by_a, by_b), CountedDisk.reads()} == {{:ok, :ok}, 2}
+      assert {poll_both(by_a, by_b), CountedDisk.reads() - reads} == {{:ok, :ok}, 2}
     end
 
-    test "only the interval's readings are kept", %{a: a, b: b, clock: clock} do
+    test "only the interval's readings are kept", %{a: a, b: b} do
       Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes})
       by_a = shared!(a, "/fs/a")
       by_b = shared!(b, "/fs/b")
 
       for _interval <- 1..3 do
-        next!(clock)
+        next!()
         poll_both(by_a, by_b)
       end
 
-      assert %{readings: readings} = :sys.get_state(SharedDisk.server())
-      assert readings |> Map.keys() |> Enum.map(&elem(&1, 0)) == [3, 3]
+      kept = :ets.tab2list(SharedDisk.table())
+      assert Enum.map(kept, fn {{interval, _filesystem}, _reading} -> interval end) == [3, 3]
     end
 
     test "below the reserve each CYFR's gate closes, and above it opens again",
-         %{a: a, b: b, clock: clock} do
+         %{a: a, b: b} do
       Disk.set_free(10 * @bytes)
       by_a = shared!(a, "/fs/a")
       by_b = shared!(b, "/fs/b")
       path = ["notes", "reserve.md"]
 
       Disk.set_free(@bytes - 1)
-      next!(clock)
+      next!()
       assert poll_both(by_a, by_b) == {:depleted, :depleted}
 
       for instance <- [a, b] do
@@ -1098,7 +1210,7 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
       end
 
       Disk.set_free(2 * @bytes + 1)
-      next!(clock)
+      next!()
       assert poll_both(by_a, by_b) == {:ok, :ok}
 
       for instance <- [a, b] do
@@ -1106,16 +1218,33 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
       end
     end
 
-    test "A's full filesystem closes A's gate alone", %{a: a, b: b, clock: clock} do
+    test "A's full filesystem closes A's gate alone", %{a: a, b: b} do
       Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes})
       by_a = shared!(a, "/fs/a")
       by_b = shared!(b, "/fs/b")
 
       Disk.set_free(%{"/fs/a" => @bytes - 1, "/fs/b" => 10 * @bytes})
-      next!(clock)
+      next!()
       assert poll_both(by_a, by_b) == {:depleted, :ok}
       assert {Arca.StorageReserve.state(a), Arca.StorageReserve.state(b)} == {:depleted, :ok}
     end
+  end
+
+  # The machine's table of readings starts after the openings: its end
+  # and restart leave every CYFR open.
+  test "the readings' table ending leaves every opening open", %{b: b} do
+    table = Process.whereis(Cyfr.StorageReserve.Readings)
+    {:ok, owner, _value} = Cyfr.Instances.Registry.lookup({:owner, b.id})
+
+    Process.exit(table, :kill)
+
+    Prima.Test.Wait.wait_until(
+      fn -> Process.whereis(Cyfr.StorageReserve.Readings) not in [nil, table] end,
+      5_000
+    )
+
+    assert {:ok, ^owner, _value} = Cyfr.Instances.Registry.lookup({:owner, b.id})
+    assert Cyfr.Instances.Gate.state(b) == :open
   end
 
   defmodule TimedDisk do

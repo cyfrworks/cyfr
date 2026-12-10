@@ -9,7 +9,8 @@ defmodule Opus.MemoryTwoCyfrsTest do
   (`Prima.Instance.Wire`) and none of the other's, and each file's cursor
   moves past the whole report. One poll asks an endpoint once for the
   CYFRs at one cursor, each file keeping its own counters of that one
-  answer, and asks nothing for a CYFR that is closing. A's final read (`Opus.Memory.read_now/2`)
+  answer, each endpoint asked for its own and after each cursor the
+  CYFRs are at, page by page, and asks nothing for a CYFR that is closing. A's final read (`Opus.Memory.read_now/2`)
   reads every report to its end at A's cursor and stores it whole, a
   counter the keeper evicted before it simply absent, or stores nothing
   and moves no cursor of A's.
@@ -194,6 +195,89 @@ defmodule Opus.MemoryTwoCyfrsTest do
     :ok = Instances.close!(c.id)
     assert Instances.sql!(description.database, "SELECT count(*) FROM memory_endpoints") == [[0]]
     assert Instances.sql!(description.database, "SELECT count(*) FROM memory_counters") == [[0]]
+  end
+
+  test "one poll asks each endpoint once, and each file stores each answer under its endpoint",
+       %{a: a, b: b} do
+    [first, second] = for _n <- 1..2, do: "wrk_each_#{System.unique_integer([:positive])}"
+    one = counted(keeper([counter(1, a, 40), counter(2, b, 900)]))
+    other = counted(keeper([counter(1, a, 10), counter(2, b, 20)]))
+
+    _poller =
+      poller([
+        %{name: first, service: :runtime, ask: one.ask},
+        %{name: second, service: :runtime, ask: other.ask}
+      ])
+
+    assert {one.revs.(), other.revs.()} == {[0], [0]}
+    assert {stored(a, first), stored(a, second)} |> bytes() == {[40], [10]}
+    assert {stored(b, first), stored(b, second)} |> bytes() == {[900], [20]}
+  end
+
+  # A's file already past rev 2, B's at 0: each is asked after its own
+  # cursor and keeps what it would have heard alone.
+  test "one poll asks once after each cursor its CYFRs are at", %{a: a, b: b} do
+    name = "wrk_cursors_#{System.unique_integer([:positive])}"
+    keeper = keeper([counter(1, a, 40), counter(2, b, 900)])
+
+    {:ok, claim} = JobClaims.claim(a, "memory", JobClaims.instance_key(), "boot_test", 60_000)
+    assert %{^name => {:ok, 2}} = Opus.Memory.poll(a, [endpoint(name, keeper)], claim, :none)
+    :ok = JobClaims.release(a, claim)
+
+    Agent.update(keeper, fn _pages ->
+      pages([
+        counter(1, a, 40),
+        counter(2, b, 900),
+        counter(3, b, 950, "build"),
+        counter(4, a, 70, "build")
+      ])
+    end)
+
+    asked = counted(keeper)
+    _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    assert Enum.sort(asked.revs.()) == [0, 2]
+    assert [%{rev: 4, kind: "build", bytes: 70}, %{rev: 1, kind: "run", bytes: 40}] = stored(a, name)
+
+    assert [%{rev: 3, kind: "build", bytes: 950}, %{rev: 2, kind: "run", bytes: 900}] =
+             stored(b, name)
+
+    assert {cursors(a)[name], cursors(b)[name]} == {4, 4}
+  end
+
+  test "an answer of several pages is asked once a page for both CYFRs", %{a: a, b: b} do
+    name = "wrk_pages_#{System.unique_integer([:positive])}"
+
+    counters = [
+      counter(1, a, 40),
+      counter(2, b, 900),
+      counter(3, a, 60, "build"),
+      counter(4, b, 950, "build")
+    ]
+
+    keeper =
+      start_supervised!(
+        Supervisor.child_spec({Agent, fn -> paged(counters, 2) end}, id: {:paged, name})
+      )
+
+    asked = counted(keeper)
+    _poller = poller([%{name: name, service: :runtime, ask: asked.ask}])
+
+    assert asked.revs.() == [0, 2]
+    assert [%{rev: 3, kind: "build"}, %{rev: 1, kind: "run"}] = stored(a, name)
+    assert [%{rev: 4, kind: "build"}, %{rev: 2, kind: "run"}] = stored(b, name)
+    assert {cursors(a)[name], cursors(b)[name]} == {4, 4}
+  end
+
+  defp bytes({one, other}), do: {Enum.map(one, & &1.bytes), Enum.map(other, & &1.bytes)}
+
+  # A keeper answering at most `size` counters after the rev asked, saying
+  # more follow while they do.
+  defp paged(counters, size) do
+    fn after_rev ->
+      {page, rest} = counters |> Enum.filter(&(&1.rev > after_rev)) |> Enum.split(size)
+      {:ok, %{report(page) | next: if(rest == [], do: nil, else: List.last(page).rev)}}
+    end
   end
 
   # An endpoint asking `keeper` (or answering as a function does) that

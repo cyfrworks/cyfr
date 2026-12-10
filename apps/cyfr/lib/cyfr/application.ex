@@ -608,11 +608,7 @@ defmodule Cyfr.Application do
       # The host's telemetry-to-bus bridge, attached before the gate
       # announces a revocation, so the announcement reaches mounted views.
       # 5 s: its stop, which holds no work in flight.
-      Supervisor.child_spec(Cyfr.TelemetryBridge, shutdown: 5_000),
-      # The free-space readings every opening's storage reserve monitor
-      # reads, one a filesystem an interval, before the first opening's
-      # boot reads them. 5 s: its stop, which holds no work in flight.
-      Supervisor.child_spec(Cyfr.StorageReserve.Readings, shutdown: 5_000)
+      Supervisor.child_spec(Cyfr.TelemetryBridge, shutdown: 5_000)
     ]
   end
 
@@ -748,6 +744,12 @@ defmodule Cyfr.Application do
       Supervisor.child_spec(Prism.TinctureRegistry, shutdown: 5_000),
       Supervisor.child_spec(Cyfr.Requests, shutdown: 5_000),
       Supervisor.child_spec({Task.Supervisor, name: Prism.TaskSupervisor}, shutdown: 30_000),
+      # The table of free-space readings the openings' storage reserve
+      # monitors share (`Cyfr.StorageReserve.Readings`). Each monitor reads
+      # alone without it, so it starts after the CYFRs open, and its
+      # restart restarts only the release channel. 5 s: its stop, which
+      # holds no work in flight.
+      Supervisor.child_spec(Cyfr.StorageReserve.Readings, shutdown: 5_000),
       # The release channel `cyfr update` reads, asked by the status a
       # canvas reads; it never reads in the test env. Last, so its restart
       # restarts nothing that admits work. 5 s: its stop, which holds no

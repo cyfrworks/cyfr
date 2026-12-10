@@ -17,10 +17,11 @@ defmodule Cyfr.StorageReserve do
   `storage_reserve_bytes` long, and derives the latch
   (`Arca.StorageReserve`); then every 5 s, on the interval's boundaries,
   it reads the free space of that directory's filesystem and of each
-  local storage root. The readings are the machine's
-  (`Cyfr.StorageReserve.Readings`): every monitor polls at the start of
-  the same interval, and each filesystem is read once in it, however
-  many CYFRs sit on it. While the latch
+  local storage root. Every monitor polls at the start of the same
+  interval, and while readings succeed each filesystem is read once in
+  it, however many CYFRs sit on it (`Cyfr.StorageReserve.Readings`); a
+  failed or late reading is the monitor's own, as is every reading of
+  the interval after it. While the latch
   reads `depleted`, Arca refuses new bytes in an athanor's tree, the
   decision log writes nothing, and the gate admits only reads, the
   operations declared `reduces_authority` and their confirmations.

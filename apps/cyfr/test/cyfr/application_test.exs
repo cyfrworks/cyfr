@@ -24,7 +24,6 @@ defmodule Cyfr.ApplicationTest do
     Arca.AuditHandler => 5_000,
     Cyfr.StandingWatch => 5_000,
     Cyfr.TelemetryBridge => 5_000,
-    Cyfr.StorageReserve.Readings => 5_000,
     Cyfr.Instances.Opener => 5_000,
     Cyfr.RetentionScheduler => 5_000,
     Sanctum.RunningTasks => 5_000,
@@ -60,6 +59,7 @@ defmodule Cyfr.ApplicationTest do
     Cyfr.Requests => 5_000,
     Prism.TaskSupervisor => 30_000,
     Cyfr.ReleaseChannel => 5_000,
+    Cyfr.StorageReserve.Readings => 5_000,
     Emissary.Web.TaskSupervisor => 30_000,
     Cyfr.SeedOffer => 5_000
   }

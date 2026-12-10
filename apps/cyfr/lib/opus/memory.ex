@@ -552,15 +552,15 @@ defmodule Opus.Memory do
   defp tick(state) do
     endpoints = Enum.map(state.endpoints, &asked_once/1)
 
-    try do
+    state =
       Enum.reduce(
         Cyfr.Instances.open_instances(),
         %{state | claims: %{}},
         &tick(&2, &1, endpoints)
       )
-    after
-      Process.delete(@asked)
-    end
+
+    _asked = Process.delete(@asked)
+    state
   end
 
   defp tick(state, instance, endpoints) do

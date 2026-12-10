@@ -58,7 +58,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Phoenix.PubSub.Supervisor,
     Cyfr.StandingWatch,
     Cyfr.TelemetryBridge,
-    Cyfr.StorageReserve.Readings,
     Cyfr.Instances.Registry,
     Cyfr.Instances.Supervisor,
     Cyfr.Instances.Opener
@@ -135,6 +134,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     # the gate, beside the console's other children.
     Cyfr.Requests,
     Prism.TaskSupervisor,
+    Cyfr.StorageReserve.Readings,
     Cyfr.ReleaseChannel,
     Cyfr.SeedOffer
   ]
@@ -171,6 +171,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Emissary.Web.TaskSupervisor,
     Cyfr.SeedOffer,
     Cyfr.ReleaseChannel,
+    Cyfr.StorageReserve.Readings,
     Prism.TaskSupervisor,
     Cyfr.Requests,
     Prism.TinctureRegistry,
@@ -226,7 +227,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Cyfr.Instances.Opener,
     Cyfr.Instances.Supervisor,
     Cyfr.Instances.Registry,
-    Cyfr.StorageReserve.Readings,
     Cyfr.TelemetryBridge,
     Cyfr.StandingWatch,
     Phoenix.PubSub.Supervisor,
