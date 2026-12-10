@@ -52,6 +52,8 @@ defmodule Prima.LocusPoolTest do
     assert machine["per_gib"] ==
              LocusPool.machine_bytes(1024 * 1024 * 1024) - LocusPool.machine_bytes(0)
 
+    assert machine["guest_ceiling"] == LocusPool.guest_bytes(machine["guest_ceiling"] + 1)
+
     for [guest, bytes] <- machine["cases"],
         do: assert(LocusPool.machine_bytes(guest) == bytes, "a guest of #{guest} bytes")
 
@@ -87,6 +89,9 @@ defmodule Prima.LocusPoolTest do
     assert LocusPool.floor_bytes() == 40 * mib
     assert LocusPool.floor_bytes() == 41_943_040
     assert LocusPool.machine_bytes(8 * 1024 * mib) == 500 * mib
+    # A person's VM's guest is the pool's rest, at most 8 GiB.
+    assert LocusPool.guest_bytes(4792 * mib) == 4792 * mib
+    assert LocusPool.guest_bytes(59_322 * mib) == 8 * 1024 * mib
     assert LocusPool.allowance_bytes(:runner) == LocusPool.floor_bytes()
 
     assert {LocusPool.allowance_bytes(:build), LocusPool.allowance_bytes(:session)} ==

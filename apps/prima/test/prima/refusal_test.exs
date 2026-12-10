@@ -473,7 +473,7 @@ defmodule Prima.RefusalTest do
     {{:memory, "Aqua", :cap}, :unavailable,
      "Aqua stopped: it needed more memory than one piece of work may use on this machine."},
     {{:memory, "Aqua", :machine}, :unavailable,
-     "Aqua stopped: CYFR ran out of memory for what it runs."},
+     "Aqua stopped: the memory it shares with other work ran out."},
     {{:memory, "Aqua", :either}, :unavailable,
      "Aqua stopped: it ran out of memory, and CYFR could not tell whether its own cap or a " <>
        "limit above it did it."},

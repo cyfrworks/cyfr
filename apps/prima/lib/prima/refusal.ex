@@ -945,16 +945,19 @@ defmodule Prima.Refusal do
          lower_first(Prima.LocusPool.refusal_sentence(held, names))}
 
   # Work the machine ended for memory, by the cause the kernel's counts
-  # gave (plan 2.2): its own cap, a limit above it, or one of the two
-  # where the counts cannot say which. `what` is the work as the person
-  # knows it, a sentence's subject.
+  # gave: its own cap, a limit above it, or one of the two where the
+  # counts cannot say which. A limit above it is the memory it shares: all
+  # of CYFR's work, or a person's computer, whose programs share at most
+  # Prima.LocusPool.guest_bytes/1 on a machine with room for more, so its
+  # sentence names neither. `what` is the work as the person knows it, a
+  # sentence's subject.
   defp row({:memory, what, :cap}) when is_binary(what),
     do:
       {:unavailable,
        "#{what} stopped: it needed more memory than one piece of work may use on this machine."}
 
   defp row({:memory, what, :machine}) when is_binary(what),
-    do: {:unavailable, "#{what} stopped: CYFR ran out of memory for what it runs."}
+    do: {:unavailable, "#{what} stopped: the memory it shares with other work ran out."}
 
   defp row({:memory, what, :either}) when is_binary(what),
     do:

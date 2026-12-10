@@ -5071,7 +5071,7 @@ defmodule Aqua.ProgramTest do
 
     for {cause, words} <- [
           cap: "it needed more memory than one piece of work may use on this machine.",
-          machine: "CYFR ran out of memory for what it runs.",
+          machine: "the memory it shares with other work ran out.",
           either:
             "it ran out of memory, and CYFR could not tell whether its own cap or a limit " <>
               "above it did it."
@@ -5108,7 +5108,7 @@ defmodule Aqua.ProgramTest do
 
       # The start is written and not yet answered when memory ends it.
       Scripted.end_sessions_for_memory(fake, row.id, :machine)
-      line = "#{@title} stopped: CYFR ran out of memory for what it runs."
+      line = "#{@title} stopped: the memory it shares with other work ran out."
 
       assert {:failed, ^line} = Task.await(loop, 30_000)
       assert system_lines(ctx, thread, turn) == [line]

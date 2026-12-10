@@ -947,7 +947,7 @@ defmodule Opus.BrowserTest do
       Scripted.end_sessions_for_memory(fake, row_id, :machine)
 
       assert refusal(Task.await(task, 10_000)) ==
-               "Aqua's browser stopped: CYFR ran out of memory for what it runs."
+               "Aqua's browser stopped: the memory it shares with other work ran out."
 
       assert_receive %Cyfr.Bus.Program{
                        kind: :ended,

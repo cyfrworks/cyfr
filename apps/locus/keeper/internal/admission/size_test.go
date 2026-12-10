@@ -24,9 +24,10 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 		FloorBytes   uint64 `json:"floor_bytes"`
 		FloorRunners int    `json:"floor_runners"`
 		MachineBytes struct {
-			Base   uint64      `json:"base"`
-			PerGiB uint64      `json:"per_gib"`
-			Cases  [][2]uint64 `json:"cases"`
+			Base         uint64      `json:"base"`
+			PerGiB       uint64      `json:"per_gib"`
+			GuestCeiling uint64      `json:"guest_ceiling"`
+			Cases        [][2]uint64 `json:"cases"`
 		} `json:"machine_bytes"`
 		RoomWaitMs     int64             `json:"room_wait_ms"`
 		AllowanceMs    int64             `json:"allowance_ms"`
@@ -54,7 +55,7 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 	names := map[string]Class{"runner": Runner, "build": Build, "session": Session}
 	ms := func(d time.Duration) int64 { return d.Milliseconds() }
 	if v.FloorBytes != FloorBytes || v.FloorRunners != FloorRunners || v.MachineBytes.Base != MachineBaseBytes ||
-		v.MachineBytes.PerGiB != MachinePerGiBBytes || v.RoomWaitMs != ms(RoomWait) ||
+		v.MachineBytes.PerGiB != MachinePerGiBBytes || v.MachineBytes.GuestCeiling != GuestCeilingBytes || v.RoomWaitMs != ms(RoomWait) ||
 		v.AllowanceMs != ms(AllowanceFor) || v.StaleMs != ms(StaleAfter) {
 		t.Fatalf("the vector's numbers %+v differ from the keeper's", v)
 	}

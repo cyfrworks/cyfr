@@ -1857,7 +1857,7 @@ defmodule Opus.ProgramsTest do
 
     for {cause, words} <- [
           cap: "it needed more memory than one piece of work may use on this machine.",
-          machine: "CYFR ran out of memory for what it runs.",
+          machine: "the memory it shares with other work ran out.",
           either:
             "it ran out of memory, and CYFR could not tell whether its own cap or a limit " <>
               "above it did it."

@@ -229,15 +229,15 @@ defmodule PrismWeb.MemoryWords do
   @doc """
   How often a day's work was ended for memory, by cause, in the words a
   person read where it ended: what needed more memory than one piece of
-  work may use, what CYFR ran out of memory for, and what ran out of memory where
-  CYFR could not tell why.
+  work may use, what the memory it shared with other work ran out for,
+  and what ran out of memory where CYFR could not tell why.
   """
   @spec ended(%{cap: non_neg_integer(), machine: non_neg_integer(), either: non_neg_integer()}) ::
           [String.t()]
   def ended(ended) do
     for {cause, words} <- [
           cap: "needed more memory than one piece of work may use",
-          machine: "CYFR ran out of memory",
+          machine: "the memory it shared with other work ran out",
           either: "ran out of memory, and CYFR could not tell why"
         ],
         count = Map.fetch!(ended, cause),
