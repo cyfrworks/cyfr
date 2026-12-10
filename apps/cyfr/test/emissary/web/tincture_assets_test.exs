@@ -286,7 +286,6 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
       manifest = %{
         "tincture" => %{
-          "connect" => ["api.example.com", "evil.com\n", "https://x.com"],
           "frame" => %{"capabilities" => ["pointer_lock", "fullscreen"]}
         }
       }
@@ -306,9 +305,9 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
       assert csp(conn) == policy(manifest, nonce)
 
-      # Every directive is one the rules derive or the sandbox; none names
-      # a connect entry the grammar refuses, and the sandbox opens scripts
-      # and pointer lock, never the origin, navigation, popups or forms.
+      # Every directive is one the rules derive or the sandbox, and the
+      # sandbox opens scripts and pointer lock, never the origin,
+      # navigation, popups or forms.
       directives = csp(conn) |> String.split("; ") |> Enum.map(&hd(String.split(&1, " ")))
 
       assert directives ==
@@ -316,16 +315,14 @@ defmodule Emissary.Web.TinctureAssetsTest do
                   connect-src object-src base-uri frame-ancestors form-action sandbox)
 
       # The wire's routes, the stream connection over the endpoint's
-      # WebSocket origin (`ws` for `http`, `wss` for `https`), the
-      # version's files, then the declared domain.
+      # WebSocket origin (`ws` for `http`, `wss` for `https`) and the
+      # version's files: CYFR alone.
       "http" <> rest = endpoint_origin()
 
       assert csp(conn) =~
                "connect-src #{endpoint_origin()}/_f/v1/action #{endpoint_origin()}/_f/v1/invoke " <>
-                 "ws#{rest}/_f/v1/socket #{endpoint_origin()}#{@files} https://api.example.com;"
+                 "ws#{rest}/_f/v1/socket #{endpoint_origin()}#{@files};"
 
-      refute csp(conn) =~ "evil.com"
-      refute csp(conn) =~ "x.com;"
       assert csp(conn) =~ "; sandbox allow-scripts allow-pointer-lock"
 
       for token <- ~w(allow-same-origin allow-top-navigation allow-popups allow-forms),
