@@ -1529,7 +1529,7 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   # ==========================================================================
-  # integration-guide's scope, preset, vault and consent-walk tables
+  # integration-guide's scope, preset and tool tables
   # ==========================================================================
 
   # The rows of the first table under `heading` in `path` (the integration
@@ -1809,24 +1809,28 @@ defmodule Cyfr.DocsDriftTest do
   # integration-guide's typed-errors table and the paragraph under it
   #
   # The typed errors are the consent signals, `Prima.ConsentSignal`'s tags,
-  # each with the payload `Sanctum.Consent` types for it: a fresh
+  # each with the payload `Prima.ConsentSignal.data/1` carries for it: a fresh
   # confirmation's `confirmation_required` alone, since no run waits on a
   # grant. The table names each once with those keys; the paragraph under
   # it names each tag's MCP code and the HTTP status
   # `confirmation_required` answers.
   # ==========================================================================
 
-  # The keys of `Sanctum.Consent`'s `@type <tag> :: %{…}`, in order, read
-  # inside that type up to its own closing brace, so a key of another type
-  # cannot stand in for a missing one.
+  # The keys `Prima.ConsentSignal.data/1` carries in `tag`'s payload, sorted,
+  # read from a payload that names a field beyond them, so a key the wire
+  # drops cannot stand in for one it carries.
   defp consent_payload_keys(tag) do
-    consent = SourceTree.read(Path.join(@repo_root, "apps/sanctum/lib/sanctum/consent.ex"))
+    payload = %{
+      id: "cnf_drift",
+      operation: "vault.create",
+      expires_at: "2026-12-11T00:00:00Z",
+      unread: "dropped"
+    }
 
-    [body] =
-      Regex.run(~r/^  @type #{tag} :: %\{\n(.*?)\n\s*\}$/ms, consent, capture: :all_but_first) ||
-        flunk("Sanctum.Consent declares no map type #{tag}")
+    %{"payload" => carried} =
+      Prima.ConsentSignal.data({String.to_existing_atom(tag), payload})
 
-    ~r/^\s*(\w+):/m |> Regex.scan(body, capture: :all_but_first) |> List.flatten()
+    carried |> Map.keys() |> Enum.sort()
   end
 
   test "the guide's typed-errors table is the consent signals, each with its payload" do
@@ -1845,9 +1849,9 @@ defmodule Cyfr.DocsDriftTest do
              "are not the consent signals #{inspect(tags)}, each once"
 
     for {tag, keys} <- documented do
-      assert keys == consent_payload_keys(tag),
+      assert Enum.sort(keys) == consent_payload_keys(tag),
              "integration-guide.md documents #{tag}'s payload as #{inspect(keys)}; " <>
-               "Sanctum.Consent types it #{inspect(consent_payload_keys(tag))}"
+               "Prima.ConsentSignal carries #{inspect(consent_payload_keys(tag))}"
     end
 
     [_, section] =

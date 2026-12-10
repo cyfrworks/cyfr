@@ -4,8 +4,6 @@
 defmodule Emissary.Web.WebhookControllerTest do
   use CyfrWeb.ConnCase, async: false
 
-  require Arca.Repo.Errors
-
   alias Cyfr.Test.ScriptedWorkerListener
   alias Sanctum.Webhook
 

@@ -98,8 +98,6 @@ defmodule Cyfr.TelemetryBridgeTest do
          {Entries, %{kind: :removed, name: "c"}}},
         {[:cyfr, :compendium, :entry, :push], tenant, Bus.entries(actor()),
          {Entries, %{kind: :pushed}}},
-        {[:cyfr, :sanctum, :consent, :changed], Map.put(tenant, :source_ref, "t:local.board"),
-         Bus.entries(actor()), {Entries, %{kind: :changed, ref: "t:local.board", name: "board"}}},
         {[:cyfr, :opus, :tincture, :invoke, :start], Map.put(tenant, :request_id, "r1"),
          Bus.tinctures(actor()), {Tinctures, %{kind: :invoke_started, request_id: "r1"}}},
         {[:cyfr, :opus, :tincture, :invoke, :stop], Map.put(tenant, :status, :error),

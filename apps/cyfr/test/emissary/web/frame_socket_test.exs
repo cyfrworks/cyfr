@@ -1204,7 +1204,7 @@ defmodule Emissary.Web.FrameSocketTest do
     mine = frame!(source, name, app!(source, name, [any | streams]))
 
     # The bystander holds the same declaration in their own athanor, under
-    # a name of its own, as a grant's profile id is its name's.
+    # a name of its own.
     other = person!("sock-holder")
     their_name = "sock-their-confirm-#{System.unique_integer([:positive])}"
     theirs = frame!(other, their_name, app!(other, their_name, streams))
