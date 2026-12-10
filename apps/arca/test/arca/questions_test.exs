@@ -615,7 +615,7 @@ defmodule Arca.QuestionsTest do
       assert {:ok, ended} = end!(run)
 
       assert ended.closed_questions == [
-               %{ref: asked.ref, user_id: @person, deadline: asked.deadline}
+               %{ref: asked.ref, user_id: @person, deadline: asked.deadline, state: "ended"}
              ]
 
       # The child is settled with its parent's end, and its question with it,
@@ -711,6 +711,44 @@ defmodule Arca.QuestionsTest do
       assert {:ok, %{closed_questions: [%{ref: closed}]}} = end!(run)
       assert closed == asked.ref
       assert state(left.ref) == "left"
+    end
+
+    # A watched run whose deadline passes leaves its card as an unwatched
+    # run's: left, taking always or no for the next run, never ended.
+    test "an end past a question's deadline leaves it left and says so; one still to come it ends" do
+      run = run!()
+      lapsed = admit!(run)
+      waiting = admit!(run, %{ask_no: 2})
+
+      past = DateTime.add(DateTime.utc_now(), -60, :second)
+
+      {1, _} =
+        Arca.Repo.update_all(from(q in Question, where: q.ref == ^lapsed.ref),
+          set: [deadline: past]
+        )
+
+      assert {:ok, %{closed_questions: closed}} = end!(run)
+
+      assert Enum.sort_by(closed, & &1.ref) ==
+               Enum.sort_by(
+                 [
+                   %{ref: lapsed.ref, user_id: @person, deadline: past, state: "left"},
+                   %{
+                     ref: waiting.ref,
+                     user_id: @person,
+                     deadline: waiting.deadline,
+                     state: "ended"
+                   }
+                 ],
+                 & &1.ref
+               )
+
+      assert %{state: "left", decided_at: nil} = Arca.Repo.get!(Question, lapsed.ref)
+      assert state(waiting.ref) == "ended"
+
+      # The left card still takes always, the answer the next run reads.
+      assert {:ok, %{state: "allowed"}} =
+               Questions.answer(actor(), lapsed.ref, "allowed", nil, verify: &ok/0)
     end
   end
 

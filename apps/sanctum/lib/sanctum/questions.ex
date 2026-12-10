@@ -425,6 +425,38 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
+  Announce the questions a run-ending write left (`closed`, each its
+  `ref`, `user_id` and `deadline`), their run's deadline passed, after
+  that write committed: each one's wait `:expired`, and it is `:opened`
+  again as a left card, read from its row for its label, so its
+  recipient's screens draw it taking always or no. A row the store cannot
+  give is announced expired alone.
+  """
+  @spec left(Prima.Instance.t(), String.t(), [Store.closed()]) :: :ok
+  def left(instance, athanor_id, closed)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(closed) do
+    for %{ref: ref, user_id: user_id, deadline: deadline} <- closed do
+      Telemetry.question(instance, :expired, athanor_id, user_id, %{
+        ref: ref,
+        expires_at: deadline
+      })
+
+      actor = %{Prima.Actor.in_athanor(instance, athanor_id) | user_id: user_id}
+
+      with {:ok, %{state: "left"} = row} <- Store.get(actor, ref) do
+        Telemetry.question(instance, :opened, athanor_id, user_id, %{
+          ref: ref,
+          expires_at: row.deadline,
+          opened_at: row.opened_at,
+          label: label(row)
+        })
+      end
+    end
+
+    :ok
+  end
+
+  @doc """
   The own entries and shares the context's recipient's standing answers
   allow the asker `asker_ref` (a reagent, or the soul) to use for the
   caller `caller` (its text), by line: `{:ok, %{line => [entry]}}`, each
