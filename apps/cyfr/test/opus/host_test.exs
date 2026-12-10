@@ -28,9 +28,10 @@ defmodule Opus.HostTest do
   written as the vector writes answers: the wire's version first, and the
   vector's answer or one of the refusals it lists. Its connection cases are
   sent in order by one reagent's attempt and answered as the vector answers
-  them: a child naming no account is admitted on its edge's default, its
+  them: a child naming no entry is admitted on its declared edge, its
   answer's input the bytes of its call document (`Prima.Call.encode/1`),
-  one naming an account the edge lacks is refused, and a child key
+  one naming one of the person's own live entries is admitted too, one
+  naming a name that is none of theirs is refused, and a child key
   repeated naming another connection than its child's is refused
   `invalid_request`. A completed run's result stands whatever it holds:
   one carrying `err` or `error` completes the run with that output.
@@ -524,7 +525,7 @@ defmodule Opus.HostTest do
   end
 
   describe "rates and tokens" do
-    test "take_rate counts the node's consented rate, only under its own bucket" do
+    test "take_rate counts the node's declared rate, only under its own bucket" do
       limits = %{Prima.Limits.defaults() | rate_limit: %{requests: 1, window: "1m"}}
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
       bucket = "http:" <> fixture.entry_ref
@@ -1530,13 +1531,13 @@ defmodule Opus.HostTest do
     end
 
     # Each case is sent as the vector writes its args, by a reagent whose
-    # edge to the vectors' reagent binds no named account, and answered as
-    # the vector answers it: the admitted child's input is the bytes of the
-    # call document the vector's function and args make, which its
-    # assignment binds.
+    # manifest declares the vectors' reagent, and answered as the vector
+    # answers it: the admitted child's input is the bytes of the call
+    # document the vector's function and args make, which its assignment
+    # binds.
     @tag :capture_log
-    test "the default is admitted, an account the edge lacks is refused, and the key repeated " <>
-           "naming an account is invalid_request",
+    test "a child naming no entry or the person's own is admitted, a name that is none of " <>
+           "theirs is refused, and the key repeated naming another is invalid_request",
          %{ctx: ctx} do
       caller = "r:local.connection-caller"
       target = "r:local.vector"
@@ -1554,17 +1555,15 @@ defmodule Opus.HostTest do
       {:ok, authority} =
         Prima.Authority.root(
           %{
-            profile_id: "prof-connection",
-            consent_id: "consent-connection",
             source_ref: caller,
-            kind: :owner,
-            invoke_mode: :open_inert,
             activation: %{caller => Prima.Digest.sha256("connection-caller")}
           },
           blob,
           ceiling: Prima.Test.AuthorityFixtures.ceiling()
         )
 
+      # The entry the vector's `entry` case names, the person's own.
+      _personal = entry!(ctx, "Personal")
       fixture = connection_caller!(ctx, authority, caller)
       cases = Map.new(@vectors["connection_cases"], &{&1["name"], &1})
 
@@ -1590,8 +1589,8 @@ defmodule Opus.HostTest do
         assert play.(name) == Jason.decode!(cases[name]["answer"]), name
       end
 
-      # An account the edge lacks is a grant to make, in Prima.Refusal's
-      # own sentence: setup required, never a denial.
+      # A name that is none of the person's entries is refused in
+      # Prima.Refusal's own sentence: setup required, never a denial.
       assert %{
                "error" => "guest_error",
                "type" => "connection_not_granted",
@@ -1608,22 +1607,29 @@ defmodule Opus.HostTest do
       assert %{"ok" => %{"assignment" => again, "input" => ^input}} = play.("omitted")
       assert {:ok, %{execution_id: id}} = Assignment.read(again)
       assert id == admitted.execution_id
-      assert [^id] = children_of(fixture)
+
+      # The person's own entry, by name, admits its child on the same edge.
+      assert %{"v" => 4, "ok" => %{"assignment" => named, "input" => ^input}} = play.("entry")
+      {:ok, named} = Assignment.read(named)
+      {:ok, child} = Prima.Authority.from_wire(named.authority)
+      assert child.cursor == {:bound, target}
+      assert Enum.sort(children_of(fixture)) == Enum.sort([id, named.execution_id])
     end
 
     @tag :capture_log
-    test "a child admitted naming an account is answered again under its key naming it, and " <>
-           "refused naming none",
+    test "a child admitted naming the person's own entry is answered again under its key " <>
+           "naming it, and refused naming none",
          %{ctx: ctx} do
-      %{root: root, target: target} = named = named_accounts!(ctx)
-      fixture = connection_caller!(ctx, named.authority, root)
+      %{root: root, target: target} = declared = declared_edge!(ctx)
+      _work = entry!(ctx, "Work")
+      fixture = connection_caller!(ctx, declared.authority, root)
 
       args = %{
         "reference" => target <> ":0.1.0",
         "function" => "api#run",
         "args" => %{},
         "need" => nil,
-        "child_key" => "ck_named_account",
+        "child_key" => "ck_named_entry",
         "connection" => "Work"
       }
 
@@ -1632,93 +1638,33 @@ defmodule Opus.HostTest do
 
       {:ok, admitted} = Assignment.read(token)
       {:ok, child} = Prima.Authority.from_wire(admitted.authority)
-      assert child.resources.vault.entry_id == "vlt_work"
-      assert child.resources.vault.binding_key == Blob.binding_key(root, target, "Work")
+      assert child.cursor == {:bound, target}
 
-      # The same account under the key is the same child.
+      # The same entry under the key is the same child.
       assert %{"ok" => %{"assignment" => again}} =
                AttemptFixtures.call(fixture, "admit_child", args)
 
       assert {:ok, %{execution_id: id}} = Assignment.read(again)
       assert id == admitted.execution_id
 
-      # Naming none under it asks for the edge's default, which is not the
-      # account the child holds.
+      # Naming none under it is another connection than the one the
+      # child was admitted with.
       assert %{"error" => "guest_error", "type" => "invalid_request", "message" => message} =
                AttemptFixtures.call(fixture, "admit_child", Map.delete(args, "connection"))
 
       assert message =~ "child_key"
       assert [^id] = children_of(fixture)
 
-      # The default is asked for by leaving the member out: a null, or a
-      # name no account carries, names no account, and admits nothing.
-      for connection <- [nil, "Work|Home"] do
-        refused = %{args | "connection" => connection, "child_key" => "ck_no_account"}
+      # No entry is named by leaving the member out: a null, or a name the
+      # vault's name rule refuses, names none, and admits nothing.
+      for connection <- [nil, "line\nbreak"] do
+        refused = %{args | "connection" => connection, "child_key" => "ck_no_entry"}
 
         assert %{"error" => "guest_error", "type" => "invalid_request", "message" => message} =
                  AttemptFixtures.call(fixture, "admit_child", refused)
 
-        assert message == "Invalid connection: not an account name", inspect(connection)
+        assert message == "Invalid connection: not an entry's name", inspect(connection)
       end
-
-      assert [^id] = children_of(fixture)
-    end
-
-    @tag :capture_log
-    test "a self-call names no account, so its retry under its key is answered though its " <>
-           "caller holds a named one",
-         %{ctx: ctx} do
-      %{root: root, target: target} = named = named_accounts!(ctx)
-
-      # The caller is the edge's child holding the account Work.
-      {:child, caller} =
-        Prima.Authority.Transition.step(
-          named.authority,
-          :call,
-          {:invoke,
-           %{
-             reference: target,
-             need: nil,
-             activation_digest: named.digests[target],
-             declared_needs: [],
-             connection: "Work"
-           }}
-        )
-
-      assert caller.resources.vault.binding_key == Blob.binding_key(root, target, "Work")
-      fixture = connection_caller!(ctx, caller, target)
-
-      args = %{
-        "reference" => target <> ":0.1.0",
-        "function" => "api#run",
-        "args" => %{},
-        "need" => nil,
-        "child_key" => "ck_self_call"
-      }
-
-      # The self-child holds its caller's own binding, the account Work.
-      assert %{"ok" => %{"assignment" => token}} =
-               AttemptFixtures.call(fixture, "admit_child", args)
-
-      {:ok, admitted} = Assignment.read(token)
-      {:ok, self_child} = Prima.Authority.from_wire(admitted.authority)
-      assert self_child.cursor == caller.cursor
-      assert self_child.resources.vault.binding_key == caller.resources.vault.binding_key
-
-      # A lost answer's retry names nothing, as the call did, and is answered.
-      assert %{"ok" => %{"assignment" => again}} =
-               AttemptFixtures.call(fixture, "admit_child", args)
-
-      assert {:ok, %{execution_id: id}} = Assignment.read(again)
-      assert id == admitted.execution_id
-
-      # A self-call crosses no edge, so naming an account picks none.
-      assert %{"error" => "guest_error", "type" => "connection_not_granted"} =
-               AttemptFixtures.call(
-                 fixture,
-                 "admit_child",
-                 Map.merge(args, %{"child_key" => "ck_self_named", "connection" => "Work"})
-               )
 
       assert [^id] = children_of(fixture)
     end
@@ -1751,16 +1697,11 @@ defmodule Opus.HostTest do
     |> Enum.map(&AttemptFixtures.wire(fixture, &1))
   end
 
-  # A root authority at `r:local.connection-root`, pinned to a live
-  # profile's head, whose edge to `r:local.connection-caller` binds a
-  # default and, beside it, the account Work. Both name only scopes, so a
-  # child holding either is claimed without reading an entry.
-  defp named_accounts!(ctx) do
+  # A root authority at `r:local.connection-root` whose manifest declares
+  # `r:local.connection-caller`, each node at its own release.
+  defp declared_edge!(ctx) do
     root = "r:local.connection-root"
     target = "r:local.connection-caller"
-
-    {pinned, _entry} =
-      AttemptFixtures.vault_authority!(ctx, %{kind: "api_key", fields: %{"KEY" => "k"}})
 
     digests =
       Map.new([root, target], fn node ->
@@ -1769,47 +1710,36 @@ defmodule Opus.HostTest do
       end)
 
     refute digests[root] == digests[target]
-
-    bound = fn entry_id, opts ->
-      Prima.Test.AuthorityFixtures.bound_vault(
-        root,
-        target,
-        entry_id,
-        "sha256:bind-" <> entry_id,
-        [projection: %{"fields" => %{}, "scopes" => ["fixture.scope"]}] ++ opts
-      )
-    end
-
-    vault = bound.("vlt_default", named: %{"Work" => bound.("vlt_work", name: "Work")})
     limits = Prima.Test.AuthorityFixtures.limits_map()
 
     {:ok, blob} =
       Blob.parse(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          root => %{
-            "limits" => limits,
-            "edges" => %{"@ingress" => %{}, target => %{"vault" => vault}}
-          },
+          root => %{"limits" => limits, "edges" => %{"@ingress" => %{}, target => %{}}},
           target => %{"limits" => limits, "edges" => %{}}
         }
       })
 
     {:ok, authority} =
-      Prima.Authority.root(
-        %{
-          profile_id: pinned.profile_id,
-          consent_id: pinned.consent_id,
-          source_ref: root,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: digests
-        },
-        blob,
+      Prima.Authority.root(%{source_ref: root, activation: digests}, blob,
         ceiling: Prima.Test.AuthorityFixtures.ceiling()
       )
 
-    %{authority: authority, root: root, target: target, digests: digests}
+    %{authority: authority, root: root, target: target}
+  end
+
+  # The person's own entry `name`, which a connection names.
+  defp entry!(ctx, name) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: name,
+        kind: "api_key",
+        fields: %{"KEY" => "sk-connection"},
+        destination: %{"hosts" => ["api.example.com"], "scheme" => "https"}
+      })
+
+    entry
   end
 
   # An attached attempt of the reagent `node` under `authority`, whose
@@ -1824,9 +1754,6 @@ defmodule Opus.HostTest do
     )
   end
 
-  # A live attempt for the vector of `op`: attached, and holding what the
-  # vector's answer needs where that is cheap to hold (its vault field, a
-  # rate of one request).
   # The terminal row a vector's close writes: what varies is the time it
   # closed at, and its duration is that time less the row's start.
   defp terminal_row(op, outcome, stored) do
@@ -1862,6 +1789,9 @@ defmodule Opus.HostTest do
     end
   end
 
+  # A live attempt for the vector of `op`: attached, and holding what the
+  # vector's answer needs where that is cheap to hold (a rate of one
+  # request, an answered line).
   defp vector_fixture("attach"),
     do: AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
 

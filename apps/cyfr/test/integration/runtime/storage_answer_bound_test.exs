@@ -14,8 +14,9 @@ defmodule Cyfr.StorageAnswerBoundTest do
   the wire and is answered.
 
   The reagent is `r:local.files`, installed from the repository's seed
-  and granted by the bootstrap as a fill grants it, run by the runtime in
-  a runner over the suite's wire (`Cyfr.Test.TwoServices`). Its
+  and run on its manifest by the runtime in a runner over the suite's
+  wire (`Cyfr.Test.TwoServices`). The run is nobody's to watch, so the
+  person stands answered "always" for its storage read line. Its
   `api#read-text` reads the whole file through `cyfr:host/storage` and
   answers a few of its bytes beside its size, so the run's own result
   stays far inside what a close carries.
@@ -24,7 +25,6 @@ defmodule Cyfr.StorageAnswerBoundTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.{SeedBundle, TwoServices}
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000
 
@@ -48,7 +48,8 @@ defmodule Cyfr.StorageAnswerBoundTest do
     # The real tracked bundle, served in place through the seed overlay.
     Prima.Test.Env.put_app_env(:arca, :seed_path, @seed_root)
 
-    ctx = Sanctum.TestContext.local(:api)
+    # A person signed in, whose own runs over the API nobody watches.
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     on_exit(fn ->
@@ -66,8 +67,18 @@ defmodule Cyfr.StorageAnswerBoundTest do
     unit = Compendium.EntryPath.version_dir("r", "local", files.name, files.version)
     :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
     {:ok, _entry} = Compendium.Registry.register_from_arca(ctx, unit)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @files in minted
+
+    line = "storage read data/"
+
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        "files",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: :person}
+      )
 
     {:ok, ctx: ctx}
   end
@@ -79,9 +90,9 @@ defmodule Cyfr.StorageAnswerBoundTest do
     n = largest(0, room, &(answer_text(@at, &1) <= room))
     assert answer_text(@up, n + 1) > room
 
-    # The grant allows both reads: what refuses the longer is the answer's
-    # room, not the node's response limit.
-    {:ok, authority} = Opus.authority_for(ctx, :default, @files)
+    # The manifest allows both reads: what refuses the longer is the
+    # answer's room, not the node's response limit.
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @files)
     assert n + 1 <= Prima.Authority.limits(authority).max_response_size
 
     actor = Sanctum.Context.actor(ctx)

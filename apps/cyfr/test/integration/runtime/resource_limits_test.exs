@@ -40,8 +40,8 @@ defmodule Cyfr.ResourceLimitsTest do
     {:ok, ctx: ctx, test_path: test_path, ref: @test_ref}
   end
 
-  # Limits are the blob's node limits, frozen at consent time — the
-  # authority carries them, the executor enforces them.
+  # Limits are the blob's node limits, read from the manifest when its
+  # root is built — the authority carries them, the executor enforces them.
   defp authority_with_limits(max_memory_bytes) do
     blob_map = %{
       "canonical" => "jcs-1",
@@ -62,17 +62,12 @@ defmodule Cyfr.ResourceLimitsTest do
 
     {:ok, blob} = Blob.parse(blob_map)
 
-    profile = %{
-      profile_id: "prof-limits",
-      consent_id: "consent-limits",
-      source_ref: @test_node,
-      kind: :owner,
-      invoke_mode: :open_inert,
-      activation: %{@test_node => "sha256:act-limits"}
-    }
-
     {:ok, auth} =
-      Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+      Authority.root(
+        %{source_ref: @test_node, activation: %{@test_node => "sha256:act-limits"}},
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
 
     auth
   end

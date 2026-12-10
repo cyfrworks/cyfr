@@ -11,7 +11,7 @@ end
 defmodule Opus.GuestStorageTest do
   @moduledoc """
   What a guest's storage operation may reach is decided on CYFR: the
-  athanor it runs in, the actions and paths its consent edge grants, the
+  athanor it runs in, the actions and paths its manifest declares, the
   guest scopes of the athanor's tree (`data/` and `entries/`) and never
   the host's, the unit grammar and publisher of an entry write, path
   safety, the node's size limits and the room one host answer carries
@@ -24,7 +24,6 @@ defmodule Opus.GuestStorageTest do
 
   import ExUnit.CaptureLog, only: [capture_log: 1]
 
-  alias Prima.Authority
   alias Prima.Authority.Blob.Edge
   alias Opus.GuestStorage
   alias Opus.GuestStorageTest.UnreadableUsageAdapter
@@ -311,7 +310,7 @@ defmodule Opus.GuestStorageTest do
     end
   end
 
-  describe "the consent edge" do
+  describe "the declared storage" do
     test "an action the edge does not name is denied; actions match case-insensitively", %{
       ctx: ctx
     } do

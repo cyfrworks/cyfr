@@ -38,7 +38,6 @@ defmodule Opus.AttemptSlotWaitTest do
   alias Prima.Slots
   alias Cyfr.Test.{AttemptFixtures, ScriptedWorker, ScriptedWorkerListener}
   alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   @moduletag :capture_log
 
@@ -146,7 +145,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, entry} =
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -158,7 +157,7 @@ defmodule Opus.AttemptSlotWaitTest do
     # sandbox's: every run of these tests draws on them.
     ScriptedWorker.fresh_limits!(ctx, [@ref])
 
-    {:ok, ctx: ctx, entry: entry}
+    {:ok, ctx: ctx}
   end
 
   # ---------------------------------------------------------------------------
@@ -519,9 +518,8 @@ defmodule Opus.AttemptSlotWaitTest do
   # ---------------------------------------------------------------------------
 
   describe "a background root queued under its athanor's full share" do
-    setup %{ctx: ctx, entry: entry} do
+    setup do
       serve!([{:output, %{"ran" => true}}])
-      consent!(ctx, entry)
       :ok
     end
 
@@ -621,47 +619,6 @@ defmodule Opus.AttemptSlotWaitTest do
       execution_id: id,
       class: :background
     )
-  end
-
-  # An owner profile whose consent admits the node at ingress.
-  defp consent!(ctx, entry) do
-    profile = %{
-      id: "prof-slot-wait",
-      kind: :owner,
-      source_ref: @node,
-      label: "default",
-      status: :active
-    }
-
-    :ok =
-      ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-slot-wait",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-slot-wait",
-        commit_digest: "sha256:commit-slot-wait",
-        resolved_policy:
-          Jason.encode!(%{
-            "canonical" => "jcs-1",
-            "nodes" => %{
-              @node => %{
-                "limits" => %{
-                  "timeout" => "1m",
-                  "max_memory_bytes" => 67_108_864,
-                  "max_request_size" => 1_048_576,
-                  "max_response_size" => 5_242_880,
-                  "rate_limit" => %{"requests" => 100, "window" => "1m"},
-                  "max_concurrent_tasks" => 5
-                },
-                "edges" => %{"@ingress" => %{}}
-              }
-            }
-          }),
-        activation: %{@node => entry.release_digest},
-        vault_refs: []
-      })
   end
 
   # ---------------------------------------------------------------------------

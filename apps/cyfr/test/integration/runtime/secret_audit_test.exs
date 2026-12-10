@@ -7,16 +7,17 @@ defmodule Cyfr.SecretAuditTest do
   in the control plane: a runner is an OS process of its own, and nothing
   it emits reaches this VM.
 
-  Host audits what it hands over: at the attach that claims a run's
-  attempt, one `[:cyfr, :opus, :secret, :dispensed]` entry per field of the
-  consented projection, by name, under the identity the attempt was
-  admitted with, never a field the runner sent. An attach its runner
-  retries after the answer was lost audits nothing again. A guest's read
-  of a field outside the projection is refused in the runner and reported
-  (`record_denial`, `secret_denied`), and Host audits it as
+  A run is handed no credential at attach, and an attach its runner
+  retries after the answer was lost hands nothing again. A guest's get of
+  a field (`secret_get`) is a guarded call of its own: the field of a need
+  its manifest declares, once its line `secret <need>` is answered, is
+  audited as one `[:cyfr, :opus, :secret, :dispensed]` entry, by name,
+  under the identity the attempt was admitted with. A get of a field no
+  declared need holds is refused by CYFR before any card and audited as
   `[:cyfr, :opus, :secret, :denied]` for the attempt whose call key signed
-  the report; a name past its bound or carrying a control byte is audited
-  by no one. No credential value is audited, logged, stored or published.
+  it; a name past its bound or carrying a control byte is refused unasked
+  and audited by no one. No credential value is audited, logged, stored
+  or published.
 
   A field CYFR attaches to a guest's request naming a connection, never
   handing it to the runner, is audited once per request as
@@ -29,41 +30,50 @@ defmodule Cyfr.SecretAuditTest do
   runtime in a runner over the suite's wire (`Cyfr.Test.TwoServices`):
   its `test:probe/api@0.1.0#sizes` reads four field names from its vault
   at once and answers each answer's size, never a value. Its vault entry
-  holds three fields, and its projection grants two. The audit trail is read the way a
-  deployment's own reads it: by attaching to `[:cyfr, :audit, :recorded]`,
-  the one event `Arca.AuditHandler` emits per entry, already sanitized.
+  holds three fields, and the need its manifest declares reads two. The
+  audit trail is read the way a deployment's own reads it: by attaching
+  to `[:cyfr, :audit, :recorded]`, the one event `Arca.AuditHandler`
+  emits per entry, already sanitized.
   """
 
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
 
-  alias Prima.Authority
-  alias Prima.Authority.Blob
-  alias Prima.Authority.Blob.Edge
   alias Cyfr.Test.{AttemptFixtures, ChatFixture, RuntimeService, TwoServices}
-  alias Sanctum.Consent.{Commit, Plan}
 
   @moduletag timeout: 120_000
 
   @probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
   @probe_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
-  @node "r:local.vault-probe"
   @ref "r:local.vault-probe:0.1.0"
 
   @canary "sk-canary-3b9e61f0d2a74c58"
   @second "sk-second-a18c5e27f94b0d36"
   @hidden "sk-hidden-5d0f2c8b7e19a643"
   @fields %{"PROBE_KEY" => @canary, "PROBE_SECOND" => @second, "PROBE_HIDDEN" => @hidden}
-  @projected ["PROBE_KEY", "PROBE_SECOND"]
+  @declared ["PROBE_KEY", "PROBE_SECOND"]
+
+  # The probe's one need: two of the entry's three fields, disclosed to
+  # the reagent, which reads them itself.
+  @line "secret probe"
+  @needs %{
+    "probe" => %{
+      "type" => "api_key:probe.test",
+      "reason" => "to read two fields of your key",
+      "fields" => @declared,
+      "hosts" => ["probe.test"],
+      "disclose" => true
+    }
+  }
 
   @dispensed [:cyfr, :opus, :secret, :dispensed]
   @denied [:cyfr, :opus, :secret, :denied]
 
-  # The probe's reads, in order: the field the projection grants, a field
-  # of the same entry it leaves out, a name past the 256-byte bound on a
-  # field name, and a name carrying a control byte. Each is answered by
-  # its size alone: the probe never answers a value.
+  # The probe's reads, in order: a field its need declares, a field of the
+  # same entry it leaves out, a name past the 256-byte bound on a field
+  # name, and a name carrying a control byte. Each is answered by its size
+  # alone: the probe never answers a value.
   @reads %{
     "function" => "test:probe/api@0.1.0#sizes",
     "args" => %{
@@ -117,7 +127,8 @@ defmodule Cyfr.SecretAuditTest do
 
     on_exit(fn -> :telemetry.detach(attach_id) end)
 
-    ctx = Sanctum.TestContext.local(:api)
+    # A person signed in, running over the API: a run nobody watches.
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     on_exit(fn ->
@@ -145,7 +156,14 @@ defmodule Cyfr.SecretAuditTest do
         %{
           name: "vault-probe",
           version: "0.1.0",
-          description: "Reads four field names from its vault"
+          description: "Reads four field names from its vault",
+          manifest:
+            Jason.encode!(%{
+              "name" => "vault-probe",
+              "version" => "0.1.0",
+              "needs" => @needs,
+              "caps" => %{"egress" => %{"domains" => ["probe.test"]}}
+            })
         },
         unit_files: probe_wit()
       )
@@ -161,61 +179,44 @@ defmodule Cyfr.SecretAuditTest do
     end
   end
 
-  # The probe's authority: its node's own limits, and an edge whose vault
-  # resource projects two of the entry's three fields, pinned to an active
-  # profile at its head consent so attach unseals it.
-  defp authority(ctx) do
-    {:ok, blob} =
-      Blob.parse(%{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          @node => %{
-            "limits" => %{
-              "timeout" => "1m",
-              "max_memory_bytes" => 67_108_864,
-              "max_request_size" => 1_048_576,
-              "max_response_size" => 5_242_880,
-              "rate_limit" => %{"requests" => 100, "window" => "1m"},
-              "max_concurrent_tasks" => 1
-            },
-            "edges" => %{"@ingress" => %{}}
-          }
-        }
+  # The person's disclosed entry of the probe's provider, holding three
+  # fields, and their standing always for the need's line, naming it: each
+  # get of a declared field passes unasked.
+  defp allowed!(ctx) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "probe key #{System.unique_integer([:positive])}",
+        kind: "api_key",
+        provider_hint: "probe.test",
+        fields: @fields,
+        disclose: true,
+        destination: %{"hosts" => ["probe.test"], "scheme" => "https"}
       })
 
-    profile = %{
-      profile_id: "prof-vault-probe",
-      consent_id: "consent-vault-probe",
-      source_ref: @node,
-      kind: :owner,
-      invoke_mode: :open_inert,
-      activation: %{@node => "sha256:act-vault-probe"}
-    }
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               ctx,
+               "local",
+               "vault-probe",
+               @line,
+               Sanctum.Questions.line_digest(@line),
+               %Prima.Question.Standing{effect: :allow, caller: :person},
+               %{vault_entry_id: entry.id}
+             )
 
-    {:ok, root} =
-      Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
-
-    {%Authority{resources: %Edge{vault: vault}} = authority, _entry} =
-      AttemptFixtures.vault_authority!(ctx, %{kind: "api_key", fields: @fields}, root)
-
-    fields = Map.new(@projected, &{&1, &1})
-    projected = %{vault | projection: %{fields: fields, scopes: []}}
-    %{authority | resources: %Edge{vault: projected}}
+    entry
   end
 
-  # Run the probe with the runtime, watching the execution's events,
-  # and answer its result, its id, what its stream and the executions topic
-  # carried, and the log.
-  defp probe!(ctx, authority) do
+  # Run the probe with the runtime under the authority its manifest
+  # grants, watching the execution's events, and answer its result, its
+  # id, what its stream and the executions topic carried, and the log.
+  defp probe!(ctx) do
     id = Prima.UUID7.execution_id()
     :ok = Opus.subscribe_events(id, ctx)
     actor = Sanctum.Context.actor(ctx)
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
 
-    {result, log} =
-      with_log(fn ->
-        Opus.Dispatch.run(ctx, @ref, @reads, authority: authority, execution_id: id)
-      end)
+    {result, log} = with_log(fn -> Opus.run_root(ctx, @ref, @reads, execution_id: id) end)
 
     TwoServices.settled!()
     %{result: result, id: id, bus: drain(), log: log}
@@ -241,12 +242,17 @@ defmodule Cyfr.SecretAuditTest do
     end
   end
 
+  # The entries of `event` for the run `execution_id`: a dispense names the
+  # attempt's execution, and a refused get the root it runs under.
   defp of(entries, event, execution_id),
-    do: Enum.filter(entries, &(&1.name == event and &1.metadata[:execution_id] == execution_id))
+    do: Enum.filter(entries, &(&1.name == event and run?(&1, execution_id)))
+
+  defp run?(entry, execution_id),
+    do: execution_id in [entry.metadata[:execution_id], entry.metadata[:root_execution_id]]
 
   # The identity every entry of the run carries: the attempt the host
   # verified, as its row and the assignment it signed name it.
-  defp identity(ctx, id, authority) do
+  defp identity(ctx, id) do
     row = Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
     [%{args: %{"assignment" => token}} | _] = TwoServices.calls(:attach, id)
     {:ok, assignment} = Prima.Assignment.read(token)
@@ -258,7 +264,6 @@ defmodule Cyfr.SecretAuditTest do
       attempt: row.attempt,
       fence: row.fence,
       entry_ref: assignment.reagent.ref,
-      consent_id: authority.consent_id,
       runner: row.claimed_by,
       service: RuntimeService.service()
     }
@@ -266,47 +271,67 @@ defmodule Cyfr.SecretAuditTest do
 
   defp values, do: Map.values(@fields)
 
-  # The probe's answer to `@reads`: the granted field's size, and the
-  # refusal of each other name, none of them a value.
+  # The probe's answer to `@reads`: the declared field's size, CYFR's
+  # refusal of the field no declared need holds, and the runner's of each
+  # name no field carries, none of them a value.
   defp assert_sizes!(output) do
     assert [%{"ok" => size}, %{"err" => hidden}, %{"err" => long}, %{"err" => control}] = output
     assert size == byte_size(@canary)
+    assert %{"refused" => %{"kind" => "secret_denied"}} = hidden
 
-    for refusal <- [hidden, long, control],
-        do: assert(%{"refused" => %{"kind" => "secret_denied"}} = refusal)
+    for refusal <- [long, control],
+        do: assert(%{"refused" => %{"kind" => "invalid_request"}} = refusal)
   end
 
   describe "through a runner" do
-    test "the fields dispensed and the one refused are audited under the attempt's identity, and no value shows anywhere",
+    setup %{ctx: ctx} do
+      {:ok, entry: allowed!(ctx)}
+    end
+
+    test "the field got and the one refused are audited under the attempt's identity, and no value shows anywhere",
          %{ctx: ctx} do
-      authority = authority(ctx)
-      played = probe!(ctx, authority)
+      played = probe!(ctx)
 
       assert {:ok, %{status: :completed, output: output}} = played.result
       assert_sizes!(output)
-      mine = Enum.filter(audited(), &(&1.metadata[:execution_id] == played.id))
-      identity = identity(ctx, played.id, authority)
+      mine = Enum.filter(audited(), &run?(&1, played.id))
+      identity = identity(ctx, played.id)
 
-      # One entry per projected field, by name, as Host handed them over at
-      # attach; the field the projection leaves out is never dispensed.
+      # One entry for the one declared field the guest got, by name, as
+      # CYFR handed it over; the declared field it never asked for is
+      # never dispensed.
       dispensed = of(mine, @dispensed, played.id)
-      assert Enum.map(dispensed, & &1.metadata.field) == @projected
+      assert Enum.map(dispensed, & &1.metadata.field) == ["PROBE_KEY"]
 
       for entry <- dispensed do
         assert Map.delete(entry.metadata, :field) == identity
         assert entry.athanor_id == ctx.athanor_id and entry.user_id == ctx.user_id
       end
 
-      # The guest's read of the left-out field was refused in its runner and
-      # reported; the names past the bound were reported to no one.
+      # The guest's get of the left-out field was refused by CYFR, which
+      # audited it for the run; the names past the bound were refused in
+      # the runner and reached no one.
       assert [denied] = of(mine, @denied, played.id)
-      assert denied.metadata == Map.put(identity, :field, "PROBE_HIDDEN")
 
-      assert [%{args: %{"type" => "secret_denied", "message" => "PROBE_HIDDEN"}}] =
-               TwoServices.calls(:record_denial, played.id)
+      assert denied.metadata == %{
+               athanor_id: ctx.athanor_id,
+               user_id: ctx.user_id,
+               entry_ref: identity.entry_ref,
+               root_execution_id: played.id,
+               field: "PROBE_HIDDEN",
+               reason: "secret_denied"
+             }
+
+      # The probe reads at once, so its gets cross in any order.
+      assert :secret_get
+             |> TwoServices.calls(played.id)
+             |> Enum.map(& &1.args["field"])
+             |> Enum.sort() == ["PROBE_HIDDEN", "PROBE_KEY"]
+
+      assert TwoServices.calls(:record_denial, played.id) == []
 
       # Beside the run's own lifecycle entries, nothing else about a secret.
-      assert Enum.count(mine, &match?([:cyfr, :opus, :secret | _], &1.name)) == 3
+      assert Enum.count(mine, &match?([:cyfr, :opus, :secret | _], &1.name)) == 2
 
       # No value was audited, logged, stored, written or published.
       for value <- values() do
@@ -315,95 +340,71 @@ defmodule Cyfr.SecretAuditTest do
       end
 
       # The scan finds what is there: a field name in the trail.
-      assert {:term, :audit} in ChatFixture.leaks("PROBE_SECOND", audit: mine)
+      assert {:term, :audit} in ChatFixture.leaks("PROBE_KEY", audit: mine)
     end
 
-    test "an attach its runner retries after the answer was lost audits each field once",
+    test "an attach its runner retries after the answer was lost hands nothing, and the field got is audited once",
          %{ctx: ctx} do
-      authority = authority(ctx)
       :ok = TwoServices.plan!(:attach, [:forward_then_drop])
 
-      played = probe!(ctx, authority)
+      played = probe!(ctx)
 
       assert {:ok, %{status: :completed, output: output}} = played.result
       assert_sizes!(output)
 
       # The first attach was answered and the answer lost on the wire; the
-      # runner attached again and was answered the same fields.
-      assert [%{action: :forward_then_drop}, %{action: :forward, answer: %{"ok" => fields}}] =
+      # runner attached again and was answered the same nothing.
+      assert [%{action: :forward_then_drop}, %{action: :forward, answer: %{"ok" => handed}}] =
                TwoServices.calls(:attach, played.id)
 
-      assert fields |> Map.keys() |> Enum.sort() == @projected
+      assert handed == %{}
 
       dispensed = of(audited(), @dispensed, played.id)
-      assert Enum.map(dispensed, & &1.metadata.field) == @projected
+      assert Enum.map(dispensed, & &1.metadata.field) == ["PROBE_KEY"]
     end
   end
 
   describe "at the host" do
+    # Two attempts whose authority declares no need: every field a get
+    # names is refused before any card.
     setup %{ctx: ctx} do
-      {authority, _entry} =
-        AttemptFixtures.vault_authority!(ctx, %{kind: "api_key", fields: %{"KEY" => @canary}})
-
-      mine = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), authority: authority)
-      other = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
-      {:ok, mine: mine, other: other}
+      {:ok, mine: AttemptFixtures.attached!(ctx: ctx), other: AttemptFixtures.attached!(ctx: ctx)}
     end
 
-    defp deny(fixture, name, opts \\ []) do
-      AttemptFixtures.call(
-        fixture,
-        "record_denial",
-        %{"type" => "secret_denied", "message" => name},
-        opts
-      )
+    defp get(fixture, ask_no, name, opts \\ []) do
+      AttemptFixtures.call(fixture, "secret_get", %{"ask_no" => ask_no, "field" => name}, opts)
     end
 
-    test "an attach audits each field once, and a repeat or another runner's attach audits nothing",
-         %{mine: mine, other: other} do
-      entries = audited()
-      assert [entry] = of(entries, @dispensed, mine.execution_id)
-      assert entry.metadata.field == "KEY"
-      assert entry.metadata.runner == mine.runner
-      assert entry.metadata.attempt == mine.attempt
-
-      # An attempt whose edge projects nothing is handed nothing to audit.
-      assert of(entries, @dispensed, other.execution_id) == []
-
-      assert %{"ok" => %{"KEY" => @canary}} =
-               AttemptFixtures.call(mine, "attach", %{"assignment" => mine.assignment})
-
-      assert %{"error" => "replayed"} =
-               AttemptFixtures.call(mine, "attach", %{"assignment" => mine.assignment},
-                 runner: "runner_other"
-               )
-
-      assert of(audited(), @dispensed, mine.execution_id) == []
-    end
-
-    test "a denial is attributed to the attempt the call key signed for, whatever its body says",
+    test "a refused get is audited for the attempt the call key signed for, and a body naming another is lost",
          %{mine: mine, other: other} do
       body =
         Jason.encode!(%{
           "v" => 4,
-          "op" => "record_denial",
+          "op" => "secret_get",
           "args" => %{
-            "type" => "secret_denied",
-            "message" => "NOT_GRANTED",
+            "ask_no" => 1,
+            "field" => "NOT_GRANTED",
             "execution_id" => other.execution_id,
             "athanor_id" => "ath_forged",
             "entry_ref" => other.entry_ref
           }
         })
 
-      assert %{"ok" => true} = AttemptFixtures.call(mine, "record_denial", %{}, body: body)
+      assert %{"error" => "lost"} = AttemptFixtures.call(mine, "secret_get", %{}, body: body)
+      assert %{"error" => "guest_error", "type" => "secret_denied"} = get(mine, 1, "NOT_GRANTED")
 
       entries = audited()
       assert [entry] = of(entries, @denied, mine.execution_id)
-      assert entry.metadata.field == "NOT_GRANTED"
-      assert entry.metadata.athanor_id == mine.athanor_id
-      assert entry.metadata.entry_ref == mine.entry_ref
-      assert entry.metadata.attempt == mine.attempt
+
+      assert entry.metadata == %{
+               athanor_id: mine.athanor_id,
+               user_id: mine.ctx.user_id,
+               entry_ref: mine.entry_ref,
+               root_execution_id: mine.execution_id,
+               field: "NOT_GRANTED",
+               reason: "secret_denied"
+             }
+
       assert of(entries, @denied, other.execution_id) == []
     end
 
@@ -412,13 +413,13 @@ defmodule Cyfr.SecretAuditTest do
          %{mine: mine, other: other} do
       # A header naming `other`, signed with `mine`'s call key, verifies as
       # neither.
-      assert %{"error" => "lost"} = deny(other, "FORGED", call_key: mine.call_key)
+      assert %{"error" => "lost"} = get(other, 1, "FORGED", call_key: mine.call_key)
       entries = audited()
       assert of(entries, @denied, other.execution_id) == []
       assert of(entries, @denied, mine.execution_id) == []
 
-      # Its own attempt it can still report for.
-      assert %{"ok" => true} = deny(mine, "OWN")
+      # Its own attempt's get is still audited.
+      assert %{"error" => "guest_error", "type" => "secret_denied"} = get(mine, 1, "OWN")
       assert [%{metadata: %{field: "OWN"}}] = of(audited(), @denied, mine.execution_id)
     end
 
@@ -426,13 +427,15 @@ defmodule Cyfr.SecretAuditTest do
     test "a name past its bound or carrying a control byte is refused and audits nothing",
          %{mine: mine} do
       for name <- [String.duplicate("N", 257), "PROBE\nKEY", "nul\0byte", "del\x7F", ""] do
-        assert %{"error" => "lost"} = deny(mine, name), inspect(name)
+        assert %{"error" => "lost"} = get(mine, 1, name), inspect(name)
       end
 
       assert of(audited(), @denied, mine.execution_id) == []
 
       # The attempt is untouched: a well-formed name is still audited.
-      assert %{"ok" => true} = deny(mine, String.duplicate("N", 256))
+      assert %{"error" => "guest_error", "type" => "secret_denied"} =
+               get(mine, 1, String.duplicate("N", 256))
+
       assert [_entry] = of(audited(), @denied, mine.execution_id)
     end
   end
@@ -457,7 +460,7 @@ defmodule Cyfr.SecretAuditTest do
           destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => port}
         })
 
-      consent_id = consent!(person, probe, [%{need: "api_key", entry_id: entry.id}])
+      always!(person, probe, entry)
 
       id = Prima.UUID7.execution_id()
       :ok = Opus.subscribe_events(id, person)
@@ -503,7 +506,6 @@ defmodule Cyfr.SecretAuditTest do
                attempt: row.attempt,
                fence: row.fence,
                entry_ref: assignment.reagent.ref,
-               consent_id: consent_id,
                runner: row.claimed_by,
                service: RuntimeService.service(),
                connection: "api_key",
@@ -585,23 +587,20 @@ defmodule Cyfr.SecretAuditTest do
     "r:local." <> name
   end
 
-  # `ref`'s owner consent binding `bindings`, through the consent walk;
-  # answers the consent it committed.
-  defp consent!(ctx, ref, bindings) do
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = %{ref: ref, bindings: bindings}
-    {:ok, preview} = Commit.preview(ctx, decisions)
+  # The person's standing always for the line of `probe`'s need at the
+  # loopback upstream, for their own runs, naming `entry`.
+  defp always!(ctx, "r:local." <> name, entry) do
+    line = "credential api_key 127.0.0.1"
 
-    {:ok, %{profile_id: profile_id}} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    {:ok, head} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile_id)
-    head.id
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               ctx,
+               "local",
+               name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: :person},
+               %{vault_entry_id: entry.id}
+             )
   end
 end

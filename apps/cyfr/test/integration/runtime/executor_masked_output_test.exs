@@ -27,8 +27,8 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
   attached, before its guest starts, as a guest's `cyfr:host/secrets`
   `token` call dispenses one (`Cyfr.Test.TwoServices.arm!/3`). A run is
   held on the suite's wire where a case needs it at a known point. The
-  parent is the `nested-probe` reagent, whose consent's edge to the stub
-  selects the stub's profile, as a shipped reagent runs another.
+  parent is the `nested-probe` reagent, whose manifest declares the stub
+  as a dependency, as a shipped reagent runs another.
   """
 
   use ExUnit.Case, async: false
@@ -37,13 +37,11 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
   alias Cyfr.Test.TwoServices
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000
 
   @stub "r:local.step-stub"
   @brief "r:local.step-stub-brief"
-  @probe_node "r:local.nested-probe"
   @chat "model:chat/chat@1.0.0#chat"
   @version "0.1.0"
   @key_field "STUB_API_KEY"
@@ -82,10 +80,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
     :ok = Probe.publish_probe!(ctx, isolate: false, dependencies: ["#{@stub}:#{@version}"])
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @stub in minted and @brief in minted
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    assert @probe_node in minted
 
     {:ok, ctx: ctx}
   end

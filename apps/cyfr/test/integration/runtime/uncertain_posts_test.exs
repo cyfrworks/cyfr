@@ -42,7 +42,6 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     ]
 
   alias Cyfr.Test.TwoServices
-  alias Sanctum.Consent.{Commit, Plan}
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
@@ -529,8 +528,6 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     %{"function" => @in_turn, "args" => %{"ops" => ops}}
   end
 
-  # The probe, published as a reagent of the person's own that asks for
-  # `caps`, under the person's consent.
   # The person's standing always for the probe's `line`, for the runs
   # they start: its fetch's pin runs unasked.
   defp always!(ctx, ref, line) do
@@ -547,6 +544,8 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
       )
   end
 
+  # The probe, published as a reagent of the person's own that asks for
+  # `caps`.
   defp publish_probe!(ctx, caps) do
     name = "uncertain-probe-#{System.unique_integer([:positive])}"
     manifest = %{"name" => name, "version" => "1.0.0", "caps" => caps}
@@ -559,21 +558,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
         unit_files: probe_wit()
       )
 
-    ref = "r:local." <> name
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = %{ref: ref, bindings: %{}}
-    {:ok, preview} = Commit.preview(ctx, decisions)
-
-    {:ok, _committed} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    ref
+    "r:local." <> name
   end
 
   # The probe's WIT folder as registration reads it beside the component.

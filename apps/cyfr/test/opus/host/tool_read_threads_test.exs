@@ -5,14 +5,14 @@ defmodule Opus.Host.ToolReadThreadsTest do
   @moduledoc """
   A guest's tool calls and the run's read threads.
 
-  A tool server's call is decided by the grant alone, whatever the run
-  has read, and its answer joins no thread. A catalog action whose answer
-  carries a thread's posts names those threads (`Prima.Operation`'s
-  `threads`), and the run and every ancestor hold them before the answer
-  reaches the guest; an answer whose threads cannot be joined is refused.
-  A call's record, read through `execution.logs`, carries the call's
-  read threads. A child's read is its parent's before the read returns,
-  and outlives the child.
+  A tool server's call is decided by the edge's declared tools alone,
+  whatever the run has read, and its answer joins no thread. A catalog
+  action whose answer carries a thread's posts names those threads
+  (`Prima.Operation`'s `threads`), and the run and every ancestor hold
+  them before the answer reaches the guest; an answer whose threads
+  cannot be joined is refused. A call's record, read through
+  `execution.logs`, carries the call's read threads. A child's read is
+  its parent's before the read returns, and outlives the child.
   """
 
   use ExUnit.Case, async: false
@@ -111,7 +111,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
       Path.join(System.tmp_dir!(), "tool_read_threads_#{System.unique_integer([:positive])}")
 
     previous = Application.get_env(:arca, :test_storage)
-    ctx = Sanctum.TestContext.local(:api)
+    {ctx, _person} = :api |> Sanctum.TestContext.local() |> Sanctum.TestContext.person!()
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
@@ -209,11 +209,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-tool-flow",
-          consent_id: "consent-tool-flow",
           source_ref: @caller,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{@caller => Prima.Digest.sha256("tool-flow-caller")}
         },
         blob,
@@ -224,14 +220,44 @@ defmodule Opus.Host.ToolReadThreadsTest do
   end
 
   defp caller!(ctx, authority) do
+    {:ok, entry} = Compendium.inspect_entry(ctx, "#{@caller}:1.0.0")
+
     AttemptFixtures.attached!(
       ctx: ctx,
       authority: authority,
       entry_ref: "#{@caller}:1.0.0",
+      release_digest: entry["release_digest"],
       worker: ScriptedWorker.endpoint(),
       reservation: true
     )
   end
+
+  # The person's standing always for the reagent `name`'s line `storage
+  # read data/` under the root's caller, so a declared read of data/ by
+  # that reagent in this unwatched run goes unasked.
+  defp always_read!(root, name) do
+    line = "storage read data/"
+    {:ok, caller} = Opus.Record.caller(root.record)
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               root.ctx,
+               "local",
+               name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: caller}
+             )
+  end
+
+  # A storage read is its own guarded call, with a number of its own.
+  defp read(fixture, path),
+    do:
+      AttemptFixtures.call(fixture, "storage", %{
+        "action" => "read",
+        "path" => path,
+        "ask_no" => System.unique_integer([:positive])
+      })
 
   defp tool(fixture, name, args),
     do: AttemptFixtures.call(fixture, "tool_call", %{"name" => name, "args" => args})
@@ -278,17 +304,14 @@ defmodule Opus.Host.ToolReadThreadsTest do
        %{ctx: ctx, server: server} do
     stub!(ctx, server, {:ok, %{"content" => []}})
     fixture = caller!(ctx, authority(server))
+    always_read!(fixture, "tool-flow-caller")
 
     :ok =
       Arca.put(Sanctum.Context.actor(fixture.ctx), ["data", "secret.txt"], "restricted",
         threads: ["thr_secret"]
       )
 
-    assert %{"ok" => _} =
-             AttemptFixtures.call(fixture, "storage", %{
-               "action" => "read",
-               "path" => "data/secret.txt"
-             })
+    assert %{"ok" => _} = read(fixture, "data/secret.txt")
 
     assert read_threads(fixture) == ["thr_secret"]
     assert %{"ok" => _} = tool(fixture, @tool, %{"q" => "restricted"})
@@ -389,6 +412,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
        %{ctx: ctx, server: server} do
     fixture = caller!(ctx, authority(server))
     child = admit_child!(fixture)
+    always_read!(fixture, "tool-flow-target")
 
     :ok =
       Arca.put(Sanctum.Context.actor(fixture.ctx), ["data", "secret.txt"], "restricted",
@@ -397,11 +421,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
     assert read_threads(fixture) == []
 
-    assert %{"ok" => %{"content" => _}} =
-             AttemptFixtures.call(child, "storage", %{
-               "action" => "read",
-               "path" => "data/secret.txt"
-             })
+    assert %{"ok" => %{"content" => _}} = read(child, "data/secret.txt")
 
     # The parent holds it now, before the child has handed it anything.
     assert read_threads(fixture) == ["thr_secret"]

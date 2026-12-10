@@ -3,13 +3,13 @@
 
 defmodule Cyfr.SharedLimitsTest do
   @moduledoc """
-  One consent's limits hold across two worker services. The step stub's
-  consent allows 10 invocations a minute and 2 concurrent tasks, and its
+  One manifest's limits hold across two worker services. The step stub's
+  manifest allows 10 invocations a minute and 2 concurrent tasks, and its
   runs are split between the runtime, which runs the stub for real,
   and the scripted service, each reached over HTTP: ten invocations are
   admitted between them and the eleventh is refused whichever service it
-  was headed for, and two tasks held open, one on each, are the consent's
-  two, a third refused on either.
+  was headed for, and two tasks held open, one on each, are the
+  manifest's two, a third refused on either.
 
   Each limit has one authority, on the host: the rate is admission's
   (`Opus.Rates`), the task cap is the root's budget
@@ -20,8 +20,8 @@ defmodule Cyfr.SharedLimitsTest do
   cancelled, or its waiter is killed, while it waits for a slot, each at
   that moment and with no slot taken; when the service running it dies;
   and when its completion, its cancel and its runner's exit report are each
-  delivered twice. After each, the tasks the consent still admits are
-  counted: neither one short nor one over.
+  delivered twice. After each, the tasks the root's budget still admits
+  are counted: neither one short nor one over.
   """
 
   use ExUnit.Case, async: false
@@ -35,7 +35,6 @@ defmodule Cyfr.SharedLimitsTest do
   alias Cyfr.Test.{RuntimeService, ScriptedWorker}
   alias Cyfr.Test.TwoServices.Wire
   alias Prima.{WorkerAuth, WorkerWire}
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
@@ -75,7 +74,7 @@ defmodule Cyfr.SharedLimitsTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    # The consent: what the stub's manifest asks for is what is minted.
+    # The limits: what the stub's manifest asks for is what a run holds.
     seed =
       lay_seed!(Path.join(run_dir, "seed"),
         limits: %{
@@ -88,11 +87,9 @@ defmodule Cyfr.SharedLimitsTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @stub in minted
     arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
 
-    {:ok, authority} = Opus.authority_for(ctx, :default, @stub)
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @stub)
     assert %{rate_limit: @rate, max_concurrent_tasks: @tasks} = Authority.limits(authority)
     assert authority.budget.cap == @tasks
 
@@ -150,7 +147,7 @@ defmodule Cyfr.SharedLimitsTest do
   # The task cap
   # ---------------------------------------------------------------------------
 
-  test "two tasks held open, one on each service, are the consent's two: a third is refused on either",
+  test "two tasks held open, one on each service, are the manifest's two: a third is refused on either",
        %{ctx: ctx, authority: authority} do
     start_supervised!({ScriptedWorker, ref: @stub, script: [:hang]})
     before = Slots.status(@slots).child_active
@@ -454,7 +451,7 @@ defmodule Cyfr.SharedLimitsTest do
     }
   end
 
-  # One invocation of the consented node, as an external caller makes it.
+  # One invocation of the stub, as an external caller makes it.
   defp invoke(ctx, id),
     do: Opus.run_root(ctx, @stub, chat(), execution_id: id)
 

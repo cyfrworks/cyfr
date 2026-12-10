@@ -4,14 +4,19 @@
 defmodule Cyfr.OAuthTokenCallTest do
   @moduledoc """
   What CYFR answers a guest's token request, the `oauth_token` host call
-  of its execution's attached attempt: a dispensed token is the answer,
-  and every refusal by the edge's vault state as it stands when the token
-  is asked for, or by a tampered payload, is a guest error whose message is
-  a bounded sentence naming the shape of the failure, never the material
-  involved. An attempt that is no longer open is answered no token.
-  Every request is a `[:cyfr, :opus, :oauth, :token_request]` event naming
-  the attempt's reagent (`entry_ref`), the provider asked for and how the
-  request ended.
+  of its execution's attached attempt, posted to the host API as a
+  runner's worker service posts it. The call asks the line `credential
+  <need> <provider>` of the need its reagent's manifest declares for the
+  provider; once a standing answer allows an entry for it, the token
+  that entry holds is the answer. Every refusal is a guest error whose
+  message is a bounded sentence naming the shape of the failure, never
+  the material involved: a provider no declared need names, a need that
+  reads no OAuth scopes, a tampered payload. An entry revoked or
+  relabelled since the answer no longer fits, and the line is asked
+  again. An attempt that is no longer open is answered no token. Every
+  dispense the attempt tries is a `[:cyfr, :opus, :oauth, :token_request]`
+  event naming the attempt's reagent (`entry_ref`), the provider asked
+  for and how it ended.
   """
   use ExUnit.Case, async: false
 
@@ -22,36 +27,147 @@ defmodule Cyfr.OAuthTokenCallTest do
   @token "tok-live"
   @token_request [:cyfr, :opus, :oauth, :token_request]
 
+  @needs %{
+    "calendar" => %{
+      "type" => "oauth:google",
+      "reason" => "to read your calendar",
+      "scopes" => ["fixture.scope"],
+      "hosts" => ["www.googleapis.com"],
+      "disclose" => true
+    },
+    "hub" => %{
+      "type" => "api_key:github",
+      "reason" => "to call GitHub with your key",
+      "fields" => ["KEY"],
+      "hosts" => ["api.github.com"],
+      "disclose" => true
+    }
+  }
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
-    {:ok, ctx: Sanctum.TestContext.local(:api)}
+    Cyfr.Test.QuestionFixtures.isolate!()
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    {:ok, ctx: ctx}
   end
 
-  # The token request of a guest whose attempt is attached with `opts`
-  # (`Cyfr.Test.AttemptFixtures.attached!/1`), and that attempt.
-  defp token_fn(opts) do
-    attempt =
-      AttemptFixtures.attached!(Keyword.put_new(opts, :ctx, Sanctum.TestContext.local(:api)))
+  # A reagent declaring `@needs`, shipped into the person's athanor, and an
+  # attached attempt of it under the authority its manifest grants: each
+  # need unbound, with its provider, fields, scopes and attach rule.
+  defp run!(ctx) do
+    name = "oauth-#{System.unique_integer([:positive])}"
 
-    {fun_of(attempt), attempt}
-  end
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "caps" => %{
+        "egress" => %{
+          "domains" => ["www.googleapis.com", "api.github.com"],
+          "methods" => ["GET"],
+          "schemes" => ["https"]
+        }
+      },
+      "needs" => @needs
+    }
 
-  # CYFR's answer to the attempt's `oauth_token` for a provider: the token,
-  # or the message of the guest error it refused with.
-  defp fun_of(attempt) do
-    fn provider ->
-      case HostCaller.call(attempt, RuntimeService.host_url(), :oauth_token, %{
-             "provider" => provider
-           }) do
-        {:ok, token} -> {:ok, token}
-        {:error, "guest_error", %{"message" => message}} -> {:error, message}
-        other -> other
+    {:ok, reagent} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
+        manifest: manifest
+      )
+
+    needs =
+      for need <- Prima.Manifest.Needs.from_manifest(manifest), into: %{} do
+        {need.name,
+         %{
+           provider: need.qualifier,
+           fields: need.fields,
+           scopes: need.scopes,
+           attach: need.attach
+         }}
       end
+
+    ctx
+    |> then(
+      &AttemptFixtures.attached!(
+        ctx: &1,
+        authority: %{Prima.Authority.zero() | resources: %Prima.Authority.Blob.Edge{needs: needs}},
+        entry_ref: Prima.EntryRef.build("r", "local", name, "1.0.0"),
+        release_digest: reagent.release_digest
+      )
+    )
+    |> Map.put(:reagent, reagent)
+  end
+
+  # The person's own disclosed OAuth entry fitting the need `calendar`.
+  defp oauth_entry!(ctx) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "calendar #{System.unique_integer([:positive])}",
+        kind: "oauth",
+        provider_hint: "google",
+        oauth: %{"access_token" => @token},
+        oauth_scopes: ["fixture.scope"],
+        disclose: true,
+        destination: %{"hosts" => ["www.googleapis.com"], "scheme" => "https"}
+      })
+
+    entry
+  end
+
+  # The person's own disclosed key fitting the need `hub`.
+  defp key_entry!(ctx) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "github key #{System.unique_integer([:positive])}",
+        kind: "api_key",
+        provider_hint: "github",
+        fields: %{"KEY" => "k"},
+        disclose: true,
+        destination: %{"hosts" => ["api.github.com"], "scheme" => "https"}
+      })
+
+    entry
+  end
+
+  # The person's standing always for `line` and the run's caller, naming
+  # `entry`.
+  defp always!(fixture, line, entry) do
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               fixture.ctx,
+               "local",
+               fixture.reagent.name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: caller},
+               %{vault_entry_id: entry.id}
+             )
+  end
+
+  # A run whose `calendar` line its person allows for an OAuth entry: the
+  # run and the entry.
+  defp allowed!(ctx) do
+    fixture = run!(ctx)
+    entry = oauth_entry!(ctx)
+    always!(fixture, "credential calendar google", entry)
+    {fixture, entry}
+  end
+
+  # CYFR's answer to the attempt's `oauth_token` for a provider, under a
+  # number of its own: the token, the message of the guest error it
+  # refused with, or the wire's other answer.
+  defp token(attempt, provider) do
+    args = %{"ask_no" => System.unique_integer([:positive]), "provider" => provider}
+
+    case HostCaller.call(attempt, RuntimeService.host_url(), :oauth_token, args) do
+      {:ok, token} -> {:ok, token}
+      {:error, "guest_error", %{"message" => message}} -> {:error, message}
+      other -> other
     end
   end
-
-  defp oauth(attrs \\ %{}),
-    do: Map.merge(%{kind: "oauth", oauth: %{"access_token" => @token}}, attrs)
 
   defp set_entry!(entry, fields) do
     {1, _} =
@@ -67,25 +183,29 @@ defmodule Cyfr.OAuthTokenCallTest do
   def forward(_event, measurements, metadata, test),
     do: send(test, {:token_request, measurements, metadata})
 
-  test "a dispensed token crosses as the token" do
-    {fun, _attempt} = token_fn(vault: oauth())
-    assert {:ok, @token} = fun.("google")
+  test "a dispensed token crosses as the token", %{ctx: ctx} do
+    {fixture, _entry} = allowed!(ctx)
+    assert {:ok, @token} = token(fixture, "google")
   end
 
-  test "each request is an event naming the attempt's reagent, its provider and how it ended" do
+  test "each request is an event naming the attempt's reagent, its provider and how it ended",
+       %{ctx: ctx} do
     id = "token-request-#{System.unique_integer([:positive])}"
     :ok = :telemetry.attach(id, @token_request, &__MODULE__.forward/4, self())
     on_exit(fn -> :telemetry.detach(id) end)
 
-    {dispensed, %{entry_ref: dispensed_ref}} = token_fn(vault: oauth())
-    assert {:ok, @token} = dispensed.("google")
+    {dispensed, _entry} = allowed!(ctx)
+    dispensed_ref = dispensed.entry_ref
+    assert {:ok, @token} = token(dispensed, "google")
 
     assert_receive {:token_request, %{duration_ms: ms}, %{entry_ref: ^dispensed_ref} = metadata}
     assert is_integer(ms)
     assert metadata == %{entry_ref: dispensed_ref, provider: "google", status: :ok}
 
-    {refused, %{entry_ref: refused_ref}} = token_fn([])
-    assert {:error, "no vault resource granted on this edge"} = refused.("github")
+    refused = run!(ctx)
+    refused_ref = refused.entry_ref
+    always!(refused, "credential hub github", key_entry!(ctx))
+    assert {:error, "this credential carries no OAuth material"} = token(refused, "github")
 
     assert_receive {:token_request, _measured, %{entry_ref: ^refused_ref} = metadata}
 
@@ -93,74 +213,58 @@ defmodule Cyfr.OAuthTokenCallTest do
              entry_ref: refused_ref,
              provider: "github",
              status: :error,
-             reason: "no vault resource granted on this edge"
+             reason: "this credential carries no OAuth material"
            }
   end
 
-  test "every refusal crosses as a string", %{ctx: ctx} do
-    {no_edge, _} = token_fn([])
-    assert {:error, "no vault resource granted on this edge"} = no_edge.("github")
-
-    {google, _} = token_fn(vault: oauth(%{provider_hint: "google"}))
-    assert {:error, "this credential is not for github"} = google.("github")
-
-    {api_key, _} = token_fn(vault: %{kind: "api_key", fields: %{"KEY" => "k"}})
-    assert {:error, "this credential carries no OAuth material"} = api_key.("github")
-
-    {rebound, %{entry: rebound_entry}} = token_fn(vault: oauth())
-    :ok = set_entry!(rebound_entry, provider_hint: "rebound")
-    assert {:error, "the credential no longer matches its consent"} = rebound.("github")
-
-    {revoked, %{entry: revoked_entry}} = token_fn(vault: oauth())
-    {:ok, _} = Sanctum.Vault.revoke(ctx, revoked_entry.id)
-    assert {:error, "the credential is revoked"} = revoked.("github")
-  end
-
-  test "an anonymous caller's attempt is refused at attach, before any token is asked for", %{
+  test "every refusal crosses as a string, and an entry that no longer fits asks again", %{
     ctx: ctx
   } do
-    {authority, _entry} = AttemptFixtures.vault_authority!(ctx, oauth())
+    {fixture, entry} = allowed!(ctx)
+    assert {:error, "no credential need for this provider is declared"} = token(fixture, "gitlab")
 
-    attempt =
-      AttemptFixtures.attached!(
-        ctx: %{ctx | anonymous: true},
-        authority: authority,
-        attach: false
-      )
+    always!(fixture, "credential hub github", key_entry!(ctx))
+    assert {:error, "this credential carries no OAuth material"} = token(fixture, "github")
 
-    assert %{"error" => "setup_required", "payload" => %{"reason" => "anonymous_denied"}} =
-             AttemptFixtures.call(attempt, "attach", %{"assignment" => attempt.assignment})
+    # Relabelled for another provider, the allowed entry no longer fits
+    # its need, and the line is asked again; so is it once revoked.
+    :ok = set_entry!(entry, provider_hint: "rebound")
+    assert {:error, "asked", %{"ask_no" => _}} = token(fixture, "google")
+
+    {revoked, revoked_entry} = allowed!(ctx)
+    {:ok, _} = Sanctum.Vault.revoke(ctx, revoked_entry.id)
+    assert {:error, "asked", %{"ask_no" => _}} = token(revoked, "google")
   end
 
   test "a refusal does not carry the payload it refused", %{ctx: ctx} do
     # The reason names the material it could not decode; the guest gets the
     # shape of the failure, not its contents.
-    {fun, %{entry: entry}} = token_fn(vault: oauth())
-    aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, entry.id, entry.provider_hint)
+    {fixture, entry} = allowed!(ctx)
+    aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, entry.id, "google")
 
     {:ok, sealed} =
       Sanctum.Cipher.encrypt(ctx.instance, ~s({"v":3,"fields":{},"cyfr_live_leak":1}), aad)
 
     :ok = set_entry!(entry, sealed_payload: sealed)
 
-    assert {:error, message} = fun.("google")
+    assert {:error, message} = token(fixture, "google")
     assert is_binary(message)
     refute message =~ "cyfr_live_leak"
   end
 
-  test "the guest-supplied provider name is bounded" do
-    {fun, _attempt} = token_fn(vault: oauth(%{provider_hint: "google"}))
+  test "the guest-supplied provider name is bounded", %{ctx: ctx} do
+    {fixture, _entry} = allowed!(ctx)
 
-    assert {:error, message} = fun.(String.duplicate("x", 10_000))
+    assert {:error, message} = token(fixture, String.duplicate("x", 10_000))
     assert byte_size(message) < 1_000
   end
 
-  test "an attempt that is no longer open is answered no token" do
-    {fun, attempt} = token_fn(vault: oauth())
-    ref = Process.monitor(attempt.pid)
-    Process.exit(attempt.pid, :kill)
+  test "an attempt that is no longer open is answered no token", %{ctx: ctx} do
+    {fixture, _entry} = allowed!(ctx)
+    ref = Process.monitor(fixture.pid)
+    Process.exit(fixture.pid, :kill)
     assert_receive {:DOWN, ^ref, :process, _, :killed}
 
-    assert {:error, "lost", _fields} = fun.("google")
+    assert {:error, "lost", _fields} = token(fixture, "google")
   end
 end

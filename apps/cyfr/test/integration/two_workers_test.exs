@@ -60,7 +60,7 @@ defmodule Cyfr.TwoWorkersTest do
   alias Cyfr.Test.TwoServices.Wire
   alias Prima.{WorkerAuth, WorkerWire}
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
+  alias Prima.Test.AuthorityFixtures, as: Graph
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
@@ -112,8 +112,6 @@ defmodule Cyfr.TwoWorkersTest do
       :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
       {:ok, _} = Aqua.Files.Index.sync(ctx)
-      {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      assert @stub in minted
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(
@@ -314,12 +312,16 @@ defmodule Cyfr.TwoWorkersTest do
       assert [%{event_type: "domain_blocked", decision_reason: "refused by the test"}] =
                denials(fixture)
 
-      # The parent holds no grant: one that discloses a readable credential,
-      # as the stub's own does, runs no children
-      # (`Prima.Authority.credential_holder?/2`). Its child is the reagent
-      # the setup published, which needs nothing, admitted inert.
+      # The parent holds no readable credential: a run that does, as the
+      # stub's own does, runs no children
+      # (`Prima.Authority.credential_holder?/1`). Its child is the reagent
+      # the setup published, which needs nothing, an edge of its manifest.
       parent =
-        CallerHost.attached!(ctx: ctx, entry_ref: "r:local.two-workers-parent:0.1.0")
+        CallerHost.attached!(
+          ctx: ctx,
+          entry_ref: "r:local.two-workers-parent:0.1.0",
+          authority: parent_authority("r:local.two-workers-parent", "r:local.two-workers")
+        )
 
       Wire.plan(wire, WorkerWire.host_route(:admit_child), [:forward_then_drop])
       run = %{"function" => "api#run", "args" => %{}}
@@ -423,9 +425,6 @@ defmodule Cyfr.TwoWorkersTest do
   describe "with the nested probe on the runtime" do
     setup %{ctx: ctx} do
       :ok = Probe.publish_probe!(ctx)
-      {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      assert "r:local.nested-probe" in minted
-      :ok
     end
 
     test "cancelling a reagent's run over the wire ends its children with it", %{ctx: ctx} do
@@ -540,6 +539,26 @@ defmodule Cyfr.TwoWorkersTest do
       )
 
     Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
+  end
+
+  # A root authority bound at `parent`, whose manifest declares `child`, a
+  # reagent that needs nothing, and nothing else.
+  defp parent_authority(parent, child) do
+    nodes = %{
+      parent => %{"limits" => Graph.limits_map(), "edges" => %{"@ingress" => %{}, child => %{}}},
+      child => %{"limits" => Graph.limits_map(), "edges" => %{}}
+    }
+
+    {:ok, blob} = Prima.Authority.Blob.parse(%{"canonical" => "jcs-1", "nodes" => nodes})
+
+    {:ok, authority} =
+      Prima.Authority.root(
+        %{source_ref: parent, activation: %{parent => Prima.Digest.sha256(parent)}},
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
+
+    authority
   end
 
   defp attached!(ctx) do

@@ -1148,7 +1148,7 @@ defmodule Opus.RecordTest do
     key = %{ctx | auth_method: :api_key, api_key_id: "key_rec"}
     device = %{ctx | auth_method: :device, client_id: "cli_rec"}
     system = %{ctx | auth_method: :system}
-    launch = %{read_threads: [], consent_id: nil, agent: "aqua"}
+    launch = %{read_threads: [], agent: "aqua"}
     page = %{publisher: "local", name: "page"}
 
     # A frame's context, as its credential's verification builds it.
@@ -1161,7 +1161,6 @@ defmodule Opus.RecordTest do
             frame_id: "frm_rec",
             reference: Map.put(page, :version, version),
             version_digest: "sha256:rec",
-            grant_revision: 1,
             mode: :live
           }
       }
@@ -1195,10 +1194,9 @@ defmodule Opus.RecordTest do
       {"tincture:local.page", ctx, [caller: {:tincture, page}]},
       {"tincture:local.page", %{framed.("1.0.0") | api_key_id: "key_rec"}, []},
       {"webhook:wh_rec", key, [caller: {:webhook, "wh_rec"}]},
-      # The server's own context, a person's context that is anonymous,
-      # and one no sign-in proved name no starter.
+      # The server's own context and one no sign-in proved name no
+      # starter.
       {"unknown", system, []},
-      {"unknown", %{ctx | anonymous: true}, []},
       {"unknown", %{ctx | authenticated: false}, []}
     ]
   end

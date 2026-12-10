@@ -19,7 +19,6 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
   import Cyfr.Test.TwoServices, only: [arm!: 2, lay_seed!: 1, plan!: 2, seen: 1, settled!: 0]
 
   alias Cyfr.Test.TwoServices
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
@@ -55,8 +54,6 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @stub in minted
 
     {:ok, ctx: ctx}
   end

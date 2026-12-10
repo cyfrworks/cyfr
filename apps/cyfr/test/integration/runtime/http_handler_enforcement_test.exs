@@ -10,8 +10,8 @@ defmodule Cyfr.EgressDenialTest do
   nothing for a refusal that is no policy decision, such as a request's
   shape, or for an attempt another write has ended, which is answered
   `ended`. Since the engine resolves nothing, the pin CYFR refuses for a
-  name that does not resolve is its own denial of the attempt, naming the
-  host.
+  name that does not resolve, once its line is answered, is its own denial
+  of the attempt, naming the host.
   """
 
   use ExUnit.Case, async: false
@@ -37,6 +37,43 @@ defmodule Cyfr.EgressDenialTest do
         | resources: %Prima.Authority.Blob.Edge{egress: egress}
       }
     )
+  end
+
+  # A real attached attempt of a reagent shipped into a signed-in person's
+  # athanor, run over the API, whose line `http <host>` stands answered
+  # always for its caller: a pin to that host crosses the line to its
+  # resolution.
+  defp answered(host) do
+    Cyfr.Test.QuestionFixtures.isolate!()
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
+    reagent = Cyfr.Test.QuestionFixtures.reagent!(ctx, "audited-dns")
+    egress = %{domains: ["*"], methods: [], schemes: [], private_ips: []}
+
+    attempt =
+      AttemptFixtures.attached!(
+        ctx: ctx,
+        entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
+        release_digest: reagent.release_digest,
+        authority: %{
+          Prima.Authority.zero()
+          | resources: %Prima.Authority.Blob.Edge{egress: egress}
+        }
+      )
+
+    {:ok, caller} = Opus.Record.caller(attempt.record)
+    line = "http " <> host
+
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        reagent.name,
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: caller}
+      )
+
+    attempt
   end
 
   defp call(attempt, op, args), do: HostCaller.call(attempt, RuntimeService.host_url(), op, args)
@@ -88,7 +125,7 @@ defmodule Cyfr.EgressDenialTest do
   end
 
   test "a name the control plane cannot pin is its denial, naming the host" do
-    attempt = attached("r:local.audited-dns:1.0.0")
+    attempt = answered("nonexistent.test")
 
     # `.test` is reserved and never resolves (RFC 6761): the pin the engine
     # asks the control plane for is refused as a resolution failure, which
@@ -96,7 +133,8 @@ defmodule Cyfr.EgressDenialTest do
     assert {:error, "resolution", _fields} =
              call(attempt, :egress_pin, %{
                "url" => "https://nonexistent.test/data",
-               "purpose" => "fetch"
+               "purpose" => "fetch",
+               "ask_no" => 1
              })
 
     assert [row] = rows_for(attempt)

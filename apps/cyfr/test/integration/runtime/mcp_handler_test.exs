@@ -9,9 +9,9 @@ defmodule Cyfr.ReagentCatalogCallsTest do
 
   Every dispatch is a host call of the reagent's attempt (`tool_call`),
   decided by CYFR under the authority it holds for that attempt: a catalog
-  tool goes through `Sanctum.Gate.call_in_chain/5`, where the grant is the
-  consented edge's tool list — exact `tool.action` entries,
-  deny-by-default.
+  tool goes through `Sanctum.Gate.call_in_chain/5`, where what it may call
+  is its edge's tool list, the tools its manifest declares — exact
+  `tool.action` entries, deny-by-default.
   """
   use ExUnit.Case, async: false
 
@@ -45,7 +45,7 @@ defmodule Cyfr.ReagentCatalogCallsTest do
     {:ok, ctx: ctx, test_dir: test_dir}
   end
 
-  defp authority(opts \\ []) do
+  defp authority(opts) do
     tools = Keyword.get(opts, :tools, [])
 
     blob_map = %{
@@ -67,17 +67,12 @@ defmodule Cyfr.ReagentCatalogCallsTest do
 
     {:ok, blob} = Blob.parse(blob_map)
 
-    profile = %{
-      profile_id: "prof-mcp",
-      consent_id: "consent-mcp",
-      source_ref: @mcp_node,
-      kind: :owner,
-      invoke_mode: :open_inert,
-      activation: %{@mcp_node => "sha256:act-mcp"}
-    }
-
     {:ok, auth} =
-      Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+      Authority.root(
+        %{source_ref: @mcp_node, activation: %{@mcp_node => "sha256:act-mcp"}},
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
 
     auth
   end
@@ -92,7 +87,7 @@ defmodule Cyfr.ReagentCatalogCallsTest do
     do: CallerHost.tool_call(host!(ctx, auth), tool, action, args)
 
   # ============================================================================
-  # Tool grants — the consented edge's tool list
+  # Tools — the edge's tool list
   # ============================================================================
 
   describe "tool grant enforcement" do
@@ -183,21 +178,6 @@ defmodule Cyfr.ReagentCatalogCallsTest do
                )
 
       assert message =~ "Unknown tool"
-    end
-  end
-
-  # ============================================================================
-  # A child's admission
-  # ============================================================================
-
-  describe "a child's admission" do
-    test "an off-edge child under open_inert gets past the transition decision", %{ctx: ctx} do
-      # This fails at the executor level (no such reagent), but the
-      # invoke must get past the transition decision — never a denial.
-      assert {:error, "guest_error", %{"type" => type}} =
-               CallerHost.admit_child(host!(ctx, authority()), "r:test.nonexistent:0.1.0")
-
-      refute type == "tool_denied"
     end
   end
 end

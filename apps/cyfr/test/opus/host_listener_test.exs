@@ -843,11 +843,7 @@ defmodule Opus.HostListenerTest do
     {:ok, authority} =
       Prima.Authority.root(
         %{
-          profile_id: "prof-ended",
-          consent_id: "consent-ended",
           source_ref: caller,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{caller => Prima.Digest.sha256("ended-caller")}
         },
         blob,

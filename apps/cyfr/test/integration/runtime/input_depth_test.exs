@@ -46,7 +46,6 @@ defmodule Opus.InputDepthTest do
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    {:ok, _bootstrapped} = Sanctum.Consent.Bootstrap.run(ctx)
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, ctx: ctx}
   end

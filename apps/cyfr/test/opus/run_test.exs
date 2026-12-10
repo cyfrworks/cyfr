@@ -4,17 +4,16 @@
 defmodule Opus.RunTest do
   @moduledoc """
   A root run through `Opus` on the runtime's worker service, and the
-  records it leaves: a run that fails is recorded failed, an unconsented or
-  empty reference runs nothing, and a finished run cannot be cancelled.
+  records it leaves: a run that fails is recorded failed, a reference the
+  registry does not hold or an empty one runs nothing, and a finished run
+  cannot be cancelled.
   """
 
   use ExUnit.Case, async: false
 
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
 
   @test_ref "r:local.test-math:0.1.0"
-  @test_node "r:local.test-math"
   @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
@@ -42,54 +41,15 @@ defmodule Opus.RunTest do
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
-    # Register the test reagent in Compendium so string references resolve
-    {:ok, entry} =
+    # Register the test reagent in Compendium so string references resolve;
+    # its run is admitted from its manifest.
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
         %{name: "test-math", version: "0.1.0", description: "Test math reagent"},
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-
-    # Every execution roots under a consent: seed the in-memory source
-    # with an owner profile whose blob is the policy for the test node.
-    profile = %{
-      id: "prof-runtime-test",
-      kind: :owner,
-      source_ref: @test_node,
-      label: "default",
-      status: :active
-    }
-
-    :ok =
-      ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-runtime-test",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-runtime-test",
-        commit_digest: "sha256:commit-runtime-test",
-        resolved_policy:
-          Jason.encode!(%{
-            "canonical" => "jcs-1",
-            "nodes" => %{
-              @test_node => %{
-                "limits" => %{
-                  "timeout" => "1m",
-                  "max_memory_bytes" => 67_108_864,
-                  "max_request_size" => 1_048_576,
-                  "max_response_size" => 5_242_880,
-                  "rate_limit" => %{"requests" => 100, "window" => "1m"},
-                  "max_concurrent_tasks" => 5
-                },
-                "edges" => %{"@ingress" => %{}}
-              }
-            }
-          }),
-        activation: %{@test_node => entry.release_digest},
-        vault_refs: []
-      })
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -102,16 +62,16 @@ defmodule Opus.RunTest do
     {:ok, ctx: ctx, ref: @test_ref}
   end
 
-  defp run_consented(ctx, call) do
+  defp run(ctx, call) do
     Opus.run_root(ctx, @test_ref, call, [])
   end
 
   defp trap, do: %{"function" => "api#run", "args" => %{"trap" => true}}
 
-  describe "run_root/5" do
+  describe "run_root/4" do
     test "a run that fails as it runs answers its error and is recorded failed", %{ctx: ctx} do
       # The guest traps on this call.
-      {:error, error_msg} = run_consented(ctx, trap())
+      {:error, error_msg} = run(ctx, trap())
 
       assert error_msg =~ "Reagent call failed"
 
@@ -151,7 +111,7 @@ defmodule Opus.RunTest do
     end
 
     test "retrieves execution after run", %{ctx: ctx} do
-      {:ok, %{metadata: %{execution_id: id}}} = run_consented(ctx, @call)
+      {:ok, %{metadata: %{execution_id: id}}} = run(ctx, @call)
 
       {:ok, fetched} = Opus.get(ctx, id)
       assert fetched.id == id
@@ -167,7 +127,7 @@ defmodule Opus.RunTest do
 
     test "returns :not_cancellable for failed execution", %{ctx: ctx} do
       # The guest traps on this call.
-      {:error, _} = run_consented(ctx, trap())
+      {:error, _} = run(ctx, trap())
 
       # Find the failed record via list
       {:ok, records} = Opus.Record.list(ctx)
