@@ -2257,7 +2257,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :idempotency_key_header, :string
       add :previous_secret_encrypted, :binary
       add :previous_secret_expires_at, :utc_datetime_usec
-      add :profile_id, :string, null: false
+      add :profile_id, :string
       # Held by a declared restore until the person re-enables the webhook;
       # a suspended webhook releases no signing secret.
       add :suspended, :boolean, null: false, default: false
