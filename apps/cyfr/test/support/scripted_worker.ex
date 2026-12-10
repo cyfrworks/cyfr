@@ -30,7 +30,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   version (`Prima.WorkerWire.read_answer/1`), so every scripted run
   crosses the listener's checks before the body, the seal and the
   versioned bodies. The runner attaches with the signed assignment (the
-  claim, and the unseal of the run's vault edge), records the call with
+  claim; nothing is handed over at attach), records the call with
   the authority its assignment carries, pushes the script's events
   (`push_deltas`, masked by the attempt) and closes the run (`complete` or
   `fail`). A runner that exits leaving its attempt open is reported

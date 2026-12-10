@@ -16,7 +16,7 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
 
   use ExUnit.Case, async: false
 
-  import Cyfr.Test.TwoServices, only: [arm!: 2, lay_seed!: 1, plan!: 2, seen: 1, settled!: 0]
+  import Cyfr.Test.TwoServices, only: [lay_seed!: 1, plan!: 2, seen: 1, settled!: 0]
 
   alias Cyfr.Test.TwoServices
 
@@ -60,7 +60,6 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
 
   test "an accepted emit whose acknowledgement is lost is on the stream once and charged once",
        %{ctx: ctx} do
-    _secrets = arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
     plan!(:push_deltas, [:forward_then_drop])
 
     id = Prima.UUID7.execution_id()

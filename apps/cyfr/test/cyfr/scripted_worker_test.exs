@@ -115,6 +115,39 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     {:ok, ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, charge: charge}
   end
 
+  # A newer version of the reagent declaring a disclose-only key `key`, and
+  # the authority its manifest grants (`Opus.Admission.root/3`).
+  defp key_authority!(ctx) do
+    reference = "#{@scripted}:1.0.1"
+
+    manifest = %{
+      "name" => "ta",
+      "version" => "1.0.1",
+      "publisher" => "local",
+      "needs" => %{
+        "key" => %{
+          "type" => "api_key:upstream.test",
+          "reason" => "to sign the upstream's requests",
+          "fields" => ["KEY"],
+          "hosts" => ["upstream.test"],
+          "disclose" => true
+        }
+      },
+      "caps" => %{"egress" => %{"domains" => ["upstream.test"]}}
+    }
+
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "ta", version: "1.0.1", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
+
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, reference)
+    {reference, authority}
+  end
+
   # The hold's admission window has passed.
   defp expire_hold(athanor_id, charge_id) do
     import Ecto.Query, only: [from: 2]
@@ -313,18 +346,43 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert ScriptedWorker.calls() == []
   end
 
-  test "what the runner emits and answers is masked with the key its attempt unsealed", %{
+  test "what the runner emits and answers is masked with the key its attempt handed it", %{
     ctx: ctx
   } do
     secret = "sk-scripted-secret"
 
-    {authority, _entry} =
-      AttemptFixtures.vault_authority!(ctx, %{kind: "api_key", fields: %{"KEY" => secret}})
+    # The person signed in, whose line the key's is: the reagent declares
+    # a disclose-only key, their entry fits it, and they allow its line
+    # always with that entry.
+    {ctx, _user} = Sanctum.TestContext.person!(ctx)
+    {reference, authority} = key_authority!(ctx)
+
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "scripted key",
+        kind: "api_key",
+        provider_hint: "upstream.test",
+        fields: %{"KEY" => secret},
+        disclose: true,
+        destination: %{"hosts" => ["upstream.test"], "scheme" => "https"}
+      })
+
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        "ta",
+        "secret key",
+        Sanctum.Questions.line_digest("secret key"),
+        %Prima.Question.Standing{effect: :allow, caller: :person},
+        %{vault_entry_id: entry.id}
+      )
 
     start_supervised!(
       {ScriptedWorker,
        ref: @scripted,
        script: [
+         {:hold, self()},
          {:emit, [%{"type" => "text.delta", "text" => "the key is #{secret}"}]},
          %{"echo" => secret}
        ]}
@@ -332,11 +390,21 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     id = Prima.UUID7.execution_id()
 
-    assert {:ok, %{output: %{"echo" => "[REDACTED]"}}} =
-             Dispatch.run(ctx, "#{@scripted}:1.0.0", @call,
-               authority: authority,
-               execution_id: id
-             )
+    run =
+      Task.async(fn ->
+        Dispatch.run(ctx, reference, @call, authority: authority, execution_id: id)
+      end)
+
+    # Held once its runner attached: its attempt hands it the key, under a
+    # call number of its own, as a guest's `secret_get` is handed it.
+    assert_receive {:scripted_probe, player, ^id}, 10_000
+    attempt = AttemptFixtures.current!(ctx.athanor_id, id)
+
+    assert %{"ok" => ^secret} =
+             AttemptFixtures.call(attempt, "secret_get", %{"ask_no" => 1, "field" => "KEY"})
+
+    send(player, :continue)
+    assert {:ok, %{output: %{"echo" => "[REDACTED]"}}} = Task.await(run, 10_000)
 
     emitted =
       for %{type: "emit", data: data} <-

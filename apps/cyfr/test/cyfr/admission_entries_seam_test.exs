@@ -358,7 +358,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   # Drivers: the tincture routes
   # ==========================================================================
 
-  # A data request with no frame credential and no public tincture: the
+  # A data request with no frame credential: the
   # wire's own refusal, whose class the row carries.
   defp tincture_data_no_frame(conn, kind, fields) do
     conn =
@@ -402,14 +402,27 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     socket_no_upgrade(conn, Prima.TinctureWire.socket_path("frm_seam_" <> unique("canvas")))
   end
 
+  # The data routes' per-address back-stop: a second request in the
+  # window is refused before the controller reads it, in the wire's shape.
   def tincture_rate_limited(conn, _ctx) do
     Application.put_env(:cyfr, :tincture_rate_limit_max, 1)
     Prima.Test.RateLimiter.reset!()
-    path = "/t/@test/local/" <> unique("no-such-tincture")
+    fields = %{ref: "r:local.echo", function: "api#run", args: %{}}
 
-    _first = get(conn, path)
-    second = conn |> recycle() |> get(path)
+    post_invoke = fn conn ->
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("origin", "null")
+      |> post(Prima.TinctureWire.route(:invoke), Prima.TinctureWire.request(:invoke, fields))
+    end
+
+    _first = post_invoke.(conn)
+    second = conn |> recycle() |> post_invoke.()
     assert second.status == 429
+
+    assert {:refused, %{class: "rate_limited", stage: "admission"}} =
+             Prima.TinctureWire.decode_answer(:invoke, Jason.decode!(second.resp_body))
+
     {request_id_of(second), refused("rate_limited", :none)}
   end
 
