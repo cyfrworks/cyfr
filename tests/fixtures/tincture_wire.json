@@ -937,7 +937,6 @@
             "name": "digest",
             "cron_expression": "0 8 * * *",
             "reference": "r:local.digest:0.2.0",
-            "profile_id": "prof-default",
             "input": {}
           },
           "call": 4
