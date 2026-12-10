@@ -15,7 +15,7 @@ defmodule Prism.CanvasValidationTest do
   restored is not trialled again until a newer one is installed; a
   trial's verbs other than `ready` and `failed`, its `open` and `press`
   among them, are dropped; two glasses trialling one version publish one
-  activation; a grant that waits for the person is asked for.
+  activation.
 
   Takes a slot through `Arca.ControlPlane` in the ownership case, which
   writes the process-wide standing record; that case saves and restores it.
@@ -91,7 +91,6 @@ defmodule Prism.CanvasValidationTest do
         updated_at: now
       })
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
@@ -376,59 +375,6 @@ defmodule Prism.CanvasValidationTest do
       assert stored(ctx) == %{document: Arca.CanvasVersions.empty(), revision: 0}
       assert assigns(view).fallbacks == %{}
       assert %{state: :refused, refusal: :unavailable} = live_canvas(view)
-    end
-
-    test "a grant that waits for the person is asked for; dismissed, the canvas shows its refusal",
-         %{conn: conn, ctx: ctx} do
-      view = shell!(conn)
-      trial = trial(view)
-
-      # The canvas's owner profile came to wait for the person after the
-      # trial opened.
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          ctx,
-          %{
-            id: "prof_markets",
-            kind: :owner,
-            source_ref: "t:local.markets",
-            label: "owner",
-            status: :needs_consent
-          },
-          %{
-            id: "cons_markets",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: "sha256:shape",
-            commit_digest: "sha256:commit",
-            blob_digest: Prima.Digest.sha256("{}"),
-            resolved_policy: "{}",
-            activation: %{}
-          }
-        )
-
-      verb!(view, trial.id, :ready)
-
-      torn_down!(view, trial)
-      assert stored(ctx).revision == 0
-      html = render(view)
-      assert html =~ ~s(data-kind="grant")
-      assert html =~ "Grant markets"
-
-      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
-      |> render_click()
-
-      _ = render(view)
-
-      assert %{state: :refused, refusal: :ungranted} = live_canvas(view)
-      assert trial(view) == nil
-      assert assigns(view).fallbacks == %{}
     end
   end
 

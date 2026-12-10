@@ -103,9 +103,6 @@ defmodule PrismWeb.ShellCanvasTest do
 
     acknowledged!(ctx)
 
-    if Keyword.get(opts, :granted, true),
-      do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:#{publisher}.#{name}")
-
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
@@ -143,8 +140,7 @@ defmodule PrismWeb.ShellCanvasTest do
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
-  # A canvas version, granted as the person would grant it unless
-  # `granted: false` leaves the grant as it was.
+  # A canvas version.
   defp canvas!(
          ctx,
          name,
@@ -574,6 +570,11 @@ defmodule PrismWeb.ShellCanvasTest do
   # The layout published, as the bus tells this shell.
   defp published!(view, ctx, user),
     do: send(view.pid, Cyfr.Bus.LayoutPublished.new(Sanctum.Context.actor(ctx), user.user_id, 9))
+
+  # A publication the view holds taken: it asks the canvas to read the
+  # layout again, the canvas reads it and hands the read to the shell, each
+  # a message of the view's own, so the third render follows the read.
+  defp read_back!(view), do: for(_ <- 1..3, do: render(view))
 
   defp layout_notes(view),
     do: length(Regex.scan(~r/data-canvas-layout="unavailable"/, render(view)))
@@ -1142,32 +1143,6 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :live, reference: %{version: "1.0.0"}} = canvas(view)
       refute has_element?(view, "[data-canvas-trial]")
       assert render(view) =~ "markets 1.1.0 did not start; showing markets 1.0.0"
-    end
-
-    test "a trial that does not start, with the working version refused for its grant, says the trial did not start and what is asked, never that the working version shows",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets", "1.0.0")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      canvas!(ctx, "markets", "1.1.0")
-      layout!(user, athanor, "t:local.markets")
-      view = shell!(conn)
-      assert %{reference: %{version: "1.1.0"}} = trial = validation(view)
-
-      # The grant is taken back while the trial runs: the working version
-      # is refused for it as it opens.
-      owner_head!(ctx, :needs_consent)
-      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
-
-      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
-               canvas(view)
-
-      assert render(view) =~ ~s(data-kind="grant")
-      html = render(view)
-
-      assert html =~
-               "markets 1.1.0 did not start. markets 1.0.0 asks for what you have not granted it yet."
-
-      refute html =~ "did not start; showing"
     end
 
     test "a trial that does not start with no working version falls back: its words name the trial alone, and the line says what shows",
@@ -1819,38 +1794,6 @@ defmodule PrismWeb.ShellCanvasTest do
       refute_push_event(view, "frame_bearer", %{frame: ^main_id})
     end
 
-    test "a canvas hidden past its deadline whose grant moved is resumed, and its streams are refused as for any frame whose grant moved",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      deadline_setting!(2)
-      work = two_canvases!(ctx, user, athanor)
-      view = shell!(conn)
-      main_id = canvas(view).id
-      handshake!(view, main_id)
-      socket = canvas_socket(main_id)
-
-      render_hook(view, "switch_canvas", %{"canvas" => work})
-      assert row(main_id).state == "suspended"
-
-      wait_until(
-        fn -> past?(row(main_id).deadline) end,
-        5_000,
-        "the hidden canvas's deadline to pass"
-      )
-
-      deadline_setting!(900)
-      Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.markets", 2)
-      _ = frame_pushes(view, main_id)
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
-
-      assert [{"frame_bearer", %{credential: new}}, {"frame_state", %{state: "live"}}] =
-               frame_pushes(view, main_id)
-
-      assert %{"type" => "ended", "error" => %{"class" => "forbidden", "message" => message}} =
-               canvas_stream(socket, 1, new, "runs.changes")
-
-      assert message =~ "changed since its frame opened"
-    end
-
     test "a shown canvas's credential is renewed before its deadline and its new bearer pushed for its wire; hidden, it is renewed no more",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       work = two_canvases!(ctx, user, athanor)
@@ -1965,668 +1908,6 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(again.id).state == "revoked"
       assert %{state: :live, reference: %{name: "notes-canvas"}} = canvas(view)
       assert %{working: nil, kept: nil, failed: nil} = versions(ctx, "markets")
-    end
-  end
-
-  describe "a validation's grant prompt" do
-    # A canvas tincture's owner profile, markets' unless named: `status`
-    # :needs_consent while its grant waits for the person, :active once the
-    # person granted it its newest version's shape.
-    defp owner_head!(ctx, name \\ "markets", status) do
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          ctx,
-          %{
-            id: "prof_#{String.replace(name, "-", "_")}",
-            kind: :owner,
-            source_ref: "t:local.#{name}",
-            label: "owner",
-            status: status
-          },
-          %{
-            id: "cons_#{String.replace(name, "-", "_")}",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: :live,
-            commit_digest: "sha256:commit",
-            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy("t:local.#{name}"),
-            activation: %{"t:local.#{name}" => "sha256:act"}
-          }
-        )
-    end
-
-    test "a version that reads a stream its grant does not name is refused at its trial's open and asks again; confirmed, it is validated under the grant that names it",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-
-      canvas!(
-        ctx,
-        "markets",
-        "1.0.1",
-        %{"data" => ["runs.changes", "mcp_servers.changes"]},
-        granted: false
-      )
-
-      layout!(user, athanor, "t:local.markets")
-      view = shell!(conn)
-
-      # The grant names 1.0.0's streams: 1.0.1's trial opens nothing and
-      # the grant is asked for again.
-      settle!(view, fn -> assigns(view).grant_prompts != %{} end)
-      assert validation(view) == nil
-      refute Enum.any?(rows(), &(&1.version == "1.0.1"))
-      assert render(view) =~ "Grant markets"
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-
-      settle!(view, fn -> match?(%{state: :live}, validation(view)) end)
-      assert %{reference: %{name: "markets", version: "1.0.1"}} = trial = validation(view)
-      assert row(trial.id).state == "active"
-    end
-
-    test "after a wider version's trial fails, the working version asks for its own grant and, granted, opens with no prompt again",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-
-      canvas!(
-        ctx,
-        "markets",
-        "1.0.1",
-        %{"data" => ["runs.changes", "mcp_servers.changes"]},
-        granted: false
-      )
-
-      layout!(user, athanor, "t:local.markets")
-      view = shell!(conn)
-
-      # 1.0.1's trial asks for 1.0.1's grant; granted, it is trialled, and
-      # it fails.
-      settle!(view, fn -> assigns(view).grant_prompts != %{} end)
-      assert render(view) =~ "Grant markets"
-      assert render(view) =~ "t:local.markets:1.0.1"
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-      settle!(view, fn -> match?(%{state: :live}, validation(view)) end)
-      trial = validation(view)
-      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
-
-      # The grant now names 1.0.1, so the working 1.0.0 asks for its own.
-      settle!(view, fn -> assigns(view).grant_prompts != %{} end)
-      assert validation(view) == nil
-      assert %{working: "1.0.0", failed: %{version: "1.0.1"}} = versions(ctx, "markets")
-      assert render(view) =~ "Grant markets"
-      assert render(view) =~ "t:local.markets:1.0.0"
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(
-        fn -> assigns(view).grant_prompts == %{} end,
-        5_000,
-        "the working version's grant"
-      )
-
-      # Granted, 1.0.0 opens, and showing it again asks nothing more.
-      settle!(view, fn -> match?(%{state: :live}, canvas(view)) end)
-      assert %{reference: %{version: "1.0.0"}} = canvas(view)
-
-      layout!(user, athanor, "t:local.no-canvas")
-      settle!(view, fn -> canvas(view) == nil end)
-      layout!(user, athanor, "t:local.markets")
-      settle!(view, fn -> match?(%{state: :live}, canvas(view)) end)
-      assert %{reference: %{version: "1.0.0"}} = canvas(view)
-      assert assigns(view).grant_prompts == %{}
-      refute render(view) =~ ~s(data-kind="grant")
-    end
-
-    test "a trial refused at its open for want of the grant is torn down at once and asks for it; dismissed, the canvas shows its refusal; confirmed, it is validated again",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-
-      # Refused at its open, the trial minted nothing and is not held; the
-      # prompt is asked as activation's consent_required asks it.
-      assert validation(view) == nil
-      assert rows() == []
-      assert render(view) =~ ~s(data-kind="grant")
-
-      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      # Dismissed, with no working version: the canvas shows its refusal.
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
-      |> render_click()
-
-      _ = render(view)
-
-      assert assigns(view).grant_prompts == %{}
-      assert %{state: :refused, refusal: :ungranted} = canvas(view)
-      assert validation(view) == nil
-      assert assigns(view).fallbacks == %{}
-      assert rows() == []
-
-      # Shown anew, it is refused at its open and asks again; confirmed,
-      # the canvas is validated again under the grant now held.
-      layout!(user, athanor, "t:local.no-canvas")
-      settle!(view, fn -> canvas(view) == nil end)
-      layout!(user, athanor, "t:local.markets")
-      settle!(view, fn -> assigns(view).grant_prompts != %{} end)
-      assert validation(view) == nil
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-
-      assert %{state: :live, reference: %{name: "markets"}} = trial = validation(view)
-      assert row(trial.id).state == "active"
-      assert assigns(view).fallbacks == %{}
-    end
-
-    for asked_at <- ["activation", "open"] do
-      @tag asked_at: asked_at
-      test "asked at its #{asked_at}, withdrawn once a newer trial of its canvas is held, it tears down nothing and shows nothing",
-           %{conn: conn, ctx: ctx, user: user, athanor: athanor, asked_at: asked_at} do
-        canvas!(ctx, "markets")
-        canvas!(ctx, "notes-canvas")
-        versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-
-        layout!(user, athanor, "t:local.markets", workspace: "t:local.notes-canvas")
-
-        # The grant waits for the person: before the trial opens, so its
-        # open is refused, or once it is underway, so its ready answers
-        # consent_required. Either way the prompt is asked with no trial held.
-        if asked_at == "open", do: owner_head!(ctx, :needs_consent)
-        view = shell!(conn)
-        first = validation(view)
-
-        if asked_at == "activation" do
-          assert %{state: :live} = first
-          owner_head!(ctx, :needs_consent)
-          canvas_verb!(view, first.id, :ready)
-          assert row(first.id).state == "revoked"
-        end
-
-        assert validation(view) == nil
-        assert render(view) =~ ~s(data-kind="grant")
-
-        assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-                 Map.to_list(assigns(view).grant_prompts)
-
-        # The person granted it another way, and the layout published
-        # again decides the canvas, still shown, anew: a newer trial starts,
-        # and the first prompt, which that decision does not ask for, is
-        # withdrawn.
-        owner_head!(ctx, :active)
-
-        layout!(user, athanor, "t:local.markets", workspace: "t:local.notes-canvas")
-
-        settle!(view, fn -> match?(%{state: :live}, validation(view)) end)
-        assert %{state: :live} = newer = validation(view)
-        if first, do: refute(first.id == newer.id)
-
-        assert assigns(view).grant_prompts == %{}
-        refute render(view) =~ ~s(data-kind="grant")
-        newer_id = newer.id
-        assert %{id: ^newer_id, state: :live} = validation(view)
-        assert row(newer_id).state == "active"
-        assert canvas(view) == nil
-        assert assigns(view).fallbacks == %{}
-        assert %{working: nil, kept: nil, failed: nil} = versions(ctx, "markets")
-      end
-    end
-  end
-
-  describe "a grant prompt answered once its canvas was decided again" do
-    # The first trial's activation finds the grant waiting, and asks; the
-    # grant is then met another way, and a newer trial, started by the
-    # layout published again, is refused activation for the slot this
-    # member lost.
-    # Answers the view, the first prompt and the refusal the canvas shows.
-    defp decided_since!(conn, ctx, user, athanor) do
-      canvas!(ctx, "markets", "1.0.0")
-      canvas!(ctx, "markets", "1.0.1")
-      canvas!(ctx, "notes-canvas")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-
-      layout!(user, athanor, "t:local.markets", workspace: "t:local.notes-canvas")
-
-      slot = claimant!()
-      view = shell!(conn)
-
-      assert %{state: :live, reference: %{version: "1.0.1"}} = first = validation(view)
-      owner_head!(ctx, :needs_consent)
-      canvas_verb!(view, first.id, :ready)
-      assert validation(view) == nil
-
-      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      owner_head!(ctx, :active)
-
-      layout!(user, athanor, "t:local.markets", workspace: "t:local.notes-canvas")
-
-      settle!(view, fn -> match?(%{state: :live}, validation(view)) end)
-      assert %{state: :live} = newer = validation(view)
-      take_over!(slot)
-      canvas_verb!(view, newer.id, :ready)
-
-      assert validation(view) == nil
-      assert %{state: :refused, refusal: :unavailable} = refused = canvas(view)
-      assert assigns(view).fallbacks == %{}
-      {view, prompt, refused}
-    end
-
-    test "withdrawn by the decision that started the newer trial, which ended in not_owner, it leaves the canvas's refusal: no fallback, nothing opened",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      {view, _prompt, refused} = decided_since!(conn, ctx, user, athanor)
-      held = opened(view)
-      minted = rows()
-
-      refute render(view) =~ ~s(data-kind="grant")
-
-      assert assigns(view).grant_prompts == %{}
-      assert assigns(view).fallbacks == %{}
-      assert canvas(view) == refused
-      assert validation(view) == nil
-      assert opened(view) == held
-      assert rows() == minted
-    end
-
-    test "confirmed after a newer trial ended in not_owner, it starts nothing, and the canvas keeps its refusal",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      {view, prompt, refused} = decided_since!(conn, ctx, user, athanor)
-      held = opened(view)
-      minted = rows()
-
-      # The system layer's report of the confirmed grant, as it sends it
-      # once its commit lands.
-      send(view.pid, {:system_layer, prompt, :confirmed})
-      _ = render(view)
-
-      assert assigns(view).grant_prompts == %{}
-      assert assigns(view).fallbacks == %{}
-      assert canvas(view) == refused
-      assert validation(view) == nil
-      assert opened(view) == held
-      assert rows() == minted
-    end
-  end
-
-  describe "the live canvas's grant" do
-    test "a working version whose grant waits shows its refusal and one grant prompt, no fallback; decided again while it is open, nothing more is asked; dismissed, the refusal stays, and a layout change decides it again",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-
-      assert assigns(view).fallbacks == %{}
-
-      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
-               first = canvas(view)
-
-      assert validation(view) == nil
-      assert rows() == []
-      assert render(view) =~ ~s(data-kind="grant")
-
-      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      # A layout change while the prompt is open decides the canvas again,
-      # refused again, and asks nothing more: the open prompt stands.
-      first_id = first.id
-      layout!(user, athanor, "t:local.markets")
-
-      settle!(view, fn ->
-        case canvas(view) do
-          %{state: :refused, id: id} -> id != first_id
-          _deciding -> false
-        end
-      end)
-
-      assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
-
-      assert [{^prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      # Dismissed, the refusal stays, and nothing is asked again.
-      dismiss!(view)
-
-      assert assigns(view).grant_prompts == %{}
-      assert canvas(view) == refused
-      refute render(view) =~ ~s(data-kind="grant")
-      assert assigns(view).fallbacks == %{}
-
-      # A layout change decides the canvas again: refused, it asks once more.
-      layout!(user, athanor, "t:local.markets")
-      settle!(view, fn -> assigns(view).grant_prompts != %{} end)
-
-      assert %{state: :refused, refusal: :ungranted} = again = canvas(view)
-      refute again.id == refused.id
-
-      assert [{another, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      refute another == prompt
-    end
-
-    test "dismissed, the refusal says the canvas is not shown, and See what it asks opens its sheet again",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-      assert %{state: :refused, refusal: :ungranted} = canvas(view)
-      dismiss!(view)
-
-      assert assigns(view).grant_prompts == %{}
-
-      assert render(view) =~
-               "This canvas asks for what you have not granted it yet, so it is not shown."
-
-      view |> element("button", "See what it asks") |> render_click()
-
-      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      assert render(view) =~ ~s(data-kind="grant")
-    end
-
-    test "See what it asks offers the grant of the version whose refusal shows, never a newer one decided again; pressed again while that sheet is open, it opens nothing new",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets", "1.0.0")
-      canvas!(ctx, "markets", "1.0.1")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-
-      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      # Dismissed, the working version's refusal shows.
-      dismiss!(view)
-
-      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
-               refused = canvas(view)
-
-      assert assigns(view).grant_prompts == %{}
-
-      view |> element("button", "See what it asks") |> render_click()
-
-      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      assert render(view) =~ ~s(data-kind="grant")
-      assert canvas(view) == refused
-      assert validation(view) == nil
-
-      render_hook(view, "grant_again", %{"frame" => refused.id})
-
-      assert [{^prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-    end
-
-    test "dismissing a validation's grant prompt when the working version's grant also waits shows the refusal, with no second prompt; a switch back decides it again",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets", "1.0.0")
-      canvas!(ctx, "markets", "1.0.1")
-      canvas!(ctx, "notes-canvas")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-      owner_head!(ctx, :needs_consent)
-
-      layout!(user, athanor, "t:local.markets", workspace: "t:local.notes-canvas")
-      work = thread!(ctx, "Work")
-
-      view = shell!(conn)
-
-      # The newer version's trial is refused at its open, and asks.
-      assert validation(view) == nil
-      assert canvas(view) == nil
-
-      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      # Dismissed, the working version opens and is refused for want of the
-      # same grant: its refusal shows, and nothing is asked again.
-      dismiss!(view)
-
-      assert %{state: :refused, refusal: :ungranted, reference: %{version: "1.0.0"}} =
-               canvas(view)
-
-      assert assigns(view).grant_prompts == %{}
-      refute render(view) =~ ~s(data-kind="grant")
-      assert assigns(view).fallbacks == %{}
-      assert rows() == []
-
-      # A switch back decides the canvas again: its trial is refused and asks once more.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
-
-      assert canvas(view) == nil
-      assert validation(view) == nil
-
-      assert [{_prompt, {{:activation, "daily"}, "t:local.markets:1.0.1"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-    end
-
-    test "decided again while its prompt is open, the prompt stands for the newer decision, and confirming it opens the working version live",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-      assert %{state: :refused, refusal: :ungranted} = first = canvas(view)
-
-      assert [{prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      first_id = first.id
-      layout!(user, athanor, "t:local.markets")
-
-      settle!(view, fn ->
-        case canvas(view) do
-          %{state: :refused, id: id} -> id != first_id
-          _deciding -> false
-        end
-      end)
-
-      assert [{^prompt, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-
-      assert %{state: :live, reference: %{version: "1.0.0"}} = live = canvas(view)
-      assert row(live.id).state == "active"
-      assert assigns(view).fallbacks == %{}
-    end
-
-    test "confirming a working version's grant prompt opens the working version live",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-      assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-
-      assert %{state: :live, reference: %{version: "1.0.0"}} = live = canvas(view)
-      refute live.id == refused.id
-      assert row(live.id).state == "active"
-      assert validation(view) == nil
-      assert assigns(view).fallbacks == %{}
-    end
-
-    test "a prompt open for one tincture is withdrawn when the layout gives the canvas another tincture whose grant waits: that tincture is asked for its own grant, and its prompt is the one drawn",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      canvas!(ctx, "notes-canvas")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-      owner_head!(ctx, "markets", :needs_consent)
-      owner_head!(ctx, "notes-canvas", :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-      assert %{state: :refused, refusal: :ungranted, reference: %{name: "markets"}} = canvas(view)
-
-      assert [{markets, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      assert render(view) =~ "Grant markets"
-
-      layout!(user, athanor, "t:local.notes-canvas")
-      settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
-
-      assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
-
-      # notes-canvas is asked for once, under a prompt of its own; markets'
-      # prompt is gone from the shell and from the system layer, and
-      # notes-canvas's is the one drawn.
-      assert [{notes, {{:activation, "daily"}, "t:local.notes-canvas:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      refute notes == markets
-      refute Map.has_key?(assigns(view).grant_decisions, markets)
-      html = render(view)
-      assert html =~ ~s(data-prompt-id="#{notes}")
-      refute html =~ ~s(data-prompt-id="#{markets}")
-      assert html =~ "Grant notes-canvas"
-      refute html =~ "Grant markets"
-
-      # Dismissing the prompt drawn answers notes-canvas's own: the canvas
-      # keeps its refusal, and nothing more is asked.
-      dismiss!(view)
-
-      assert canvas(view) == refused
-      assert assigns(view).grant_prompts == %{}
-      refute render(view) =~ ~s(data-kind="grant")
-      assert assigns(view).fallbacks == %{}
-    end
-
-    test "a prompt open for one tincture is withdrawn when the layout gives the canvas another tincture that opens live",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
-      canvas!(ctx, "notes-canvas")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-      owner_head!(ctx, "markets", :needs_consent)
-      layout!(user, athanor, "t:local.markets")
-
-      view = shell!(conn)
-      assert %{state: :refused, reference: %{name: "markets"}} = canvas(view)
-
-      assert [{markets, {{:activation, "daily"}, "t:local.markets:1.0.0"}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      layout!(user, athanor, "t:local.notes-canvas")
-      settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
-
-      assert %{state: :live} = canvas(view)
-      assert assigns(view).grant_prompts == %{}
-      refute Map.has_key?(assigns(view).grant_decisions, markets)
-      html = render(view)
-      refute html =~ ~s(data-prompt-id="#{markets}")
-      refute html =~ ~s(data-kind="grant")
-      assert assigns(view).fallbacks == %{}
-    end
-  end
-
-  describe "a grant prompt whose canvas left the screen" do
-    for leaves_by <- ["a switch", "its thread leaving the list"] do
-      @tag leaves_by: leaves_by
-      test "is withdrawn when its canvas leaves by #{leaves_by}, and showing the canvas again asks anew",
-           %{conn: conn, ctx: ctx, user: user, athanor: athanor, leaves_by: leaves_by} do
-        canvas!(ctx, "markets")
-        canvas!(ctx, "notes-canvas")
-        versions!(ctx, "markets", %{working: "1.0.0"})
-        versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-        layout!(user, athanor, "t:local.notes-canvas", workspace: "t:local.markets")
-        work = thread!(ctx, "Work")
-        owner_head!(ctx, "markets", :needs_consent)
-
-        view = shell!(conn)
-        render_hook(view, "switch_canvas", %{"canvas" => work})
-        assert %{state: :refused, refusal: :ungranted} = canvas(view, work)
-
-        assert [{markets, {{:activation, ^work}, "t:local.markets:1.0.0"}}] =
-                 Map.to_list(assigns(view).grant_prompts)
-
-        assert render(view) =~ ~s(data-prompt-id="#{markets}")
-
-        case leaves_by do
-          "a switch" ->
-            render_hook(view, "switch_canvas", %{"canvas" => "daily"})
-
-          "its thread leaving the list" ->
-            archive!(view, ctx, work)
-            settle!(view, fn -> Frames.visible_canvas(frames(view)) == "daily" end)
-        end
-
-        assert %{state: :live} = canvas(view)
-        assert assigns(view).grant_prompts == %{}
-        refute Map.has_key?(assigns(view).grant_decisions, markets)
-        html = render(view)
-        refute html =~ ~s(data-prompt-id="#{markets}")
-        refute html =~ ~s(data-kind="grant")
-
-        # Shown again, markets is decided again and asks under a new prompt:
-        # the thread taken out of the archive, as new work there takes it,
-        # is shown by its id.
-        if leaves_by == "its thread leaving the list" do
-          {1, _} =
-            Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^work),
-              set: [archived_at: nil]
-            )
-        end
-
-        render_hook(view, "switch_canvas", %{"canvas" => work})
-
-        assert [{again, {{:activation, ^work}, "t:local.markets:1.0.0"}}] =
-                 Map.to_list(assigns(view).grant_prompts)
-
-        refute again == markets
-        assert render(view) =~ ~s(data-prompt-id="#{again}")
-      end
     end
   end
 
@@ -2862,26 +2143,6 @@ defmodule PrismWeb.ShellCanvasTest do
       assert launched(view, "app-dash") == nil
     end
 
-    test "an app not granted yet is refused and asks for its grant, as a Launch of it does",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      lay!(
-        ctx,
-        "app-dash",
-        "1.0.0",
-        %{"entry" => "index.html"},
-        [{"index.html", "<html><head></head><body>app-dash</body></html>"}],
-        granted: false
-      )
-
-      two_canvases!(ctx, user, athanor)
-      view = shell!(conn)
-
-      named!(view, "app-dash")
-
-      assert %{state: :refused, refusal: :ungranted} = launched(view, "app-dash")
-      settle!(view, fn -> assigns(view).grant_prompts != %{} end)
-    end
-
     # The named address is used once: the answer names the desktop's plain
     # address, which the hook puts in its place, whatever the shell did.
     test "is answered with the desktop's plain address, opened or not",
@@ -2925,10 +2186,9 @@ defmodule PrismWeb.ShellCanvasTest do
   end
 
   describe "an app's request for a grant" do
-    # A reagent installed in the athanor, which no frame opens, with no
-    # grant of the person's yet, and `manifest`'s declarations. Answers its
+    # A reagent installed in the athanor, which no frame opens. Answers its
     # versionless reference.
-    defp reagent!(ctx, manifest \\ %{}) do
+    defp reagent!(ctx) do
       name = "app-grant-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
@@ -2939,7 +2199,7 @@ defmodule PrismWeb.ShellCanvasTest do
             name: name,
             version: "0.1.0",
             description: "A reagent an app asks a grant for",
-            manifest: Jason.encode!(manifest)
+            manifest: Jason.encode!(%{})
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -2947,30 +2207,11 @@ defmodule PrismWeb.ShellCanvasTest do
       "r:local.#{name}"
     end
 
-    # A connection the reagent needs, which a grant binds to an entry.
-    @needs_account %{
-      "needs" => %{
-        "api_key" => %{
-          "type" => "api_key:example.com",
-          "reason" => "to call the example API",
-          "required" => true,
-          "fields" => ["KEY"],
-          "hosts" => ["api.example.com"],
-          "attach" => %{
-            "in" => "header",
-            "name" => "Authorization",
-            "template" => "Bearer {value}"
-          }
-        }
-      },
-      "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
-    }
-
     setup %{ctx: ctx, user: user, athanor: athanor} do
       tincture!(ctx, "asker")
       placed = posture([app("t:local.asker", "window")])
-      work = two_canvases!(ctx, user, athanor, %{"desk" => placed, "hand" => placed})
-      {:ok, reagent: reagent!(ctx), work: work}
+      two_canvases!(ctx, user, athanor, %{"desk" => placed, "hand" => placed})
+      {:ok, reagent: reagent!(ctx)}
     end
 
     # The request the app placed on the daily thread, a frame the person
@@ -2987,223 +2228,28 @@ defmodule PrismWeb.ShellCanvasTest do
       asker
     end
 
-    test "a grant whose account binding has passed its until is offered again, to renew it",
-         %{conn: conn, ctx: ctx} do
-      reagent = reagent!(ctx, @needs_account)
-      view = shell!(conn)
-      person = person_of(view)
-
-      {:ok, entry} =
-        Sanctum.TestContext.create_vault(person, %{
-          name: "expiring-canvas-key",
-          kind: "api_key",
-          provider_hint: "example.com",
-          fields: %{"KEY" => "test-value"},
-          destination: %{"hosts" => ["api.example.com"]}
-        })
-
-      ahead = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.truncate(:second)
-
-      decisions = %{
-        ref: reagent,
-        bindings: [
-          %{
-            need: "api_key",
-            entry_id: entry.id,
-            lifetime: %{kind: "until", until: DateTime.to_iso8601(ahead)}
-          }
-        ]
-      }
-
-      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: reagent})
-      {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(person, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
-
-      {:ok, [profile]} = Sanctum.Consent.profiles(person, reagent)
-      {:ok, head} = Sanctum.Consent.head_consent(person, profile.id)
-      [binding] = head.vault_refs
-      resource = %{binding_key: binding.binding_key}
-      use = %{profile_id: profile.id, consent_id: head.id}
-      assert :ok = Sanctum.Attach.lifetime(person, resource, use)
-
-      {1, _} =
-        Arca.Repo.update_all(
-          from(r in Arca.Schemas.ConsentVaultRef,
-            where:
-              r.athanor_id == ^person.athanor_id and r.consent_id == ^head.id and
-                r.vault_entry_id == ^entry.id
-          ),
-          set: [expires_at: DateTime.add(DateTime.utc_now(), -60)]
-        )
-
-      # Its attach refuses it, and its setup plan says it is not ready.
-      assert {:error, :grant_expired} = Sanctum.Attach.lifetime(person, resource, use)
-
-      assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Entry.setup_plan(person, reagent)
-
-      asker = grant!(view, reagent, 1)
-      assert %{"call" => 1} = answer!(view, asker, "requested")
-      assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-      assert dropped(view) == 0
-    end
-
-    test "confirmed, the grant is made and no frame opens, even after a switch of thread",
-         %{conn: conn, reagent: reagent, work: work} do
-      view = shell!(conn)
-      grant!(view, reagent, 2)
-      render_hook(view, "switch_canvas", %{"canvas" => work})
-      before = Enum.map(opened(view), & &1.id)
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      settle!(view, fn -> assigns(view).grant_prompts == %{} end)
-
-      assert Enum.map(opened(view), & &1.id) == before
-
-      assert {:ok, %{consent: %{ready: true}}} =
-               Compendium.Entry.setup_plan(person_of(view), reagent)
-
-      assert dropped(view) == 0
-    end
-
-    test "an offer open for an app the canvas opened is the one offer: a request for its grant is cancelled busy",
-         %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "grant-app")
-      owner_head!(ctx, "grant-app", :needs_consent)
-      view = shell!(conn)
-      main = canvas(view).id
-
-      canvas_verb!(view, main, :open, %{"ref" => "t:local.grant-app"})
-      assert map_size(assigns(view).grant_prompts) == 1
-      assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-
-      asker = grant!(view, "t:local.grant-app", 5)
-
-      assert answer!(view, asker, "decided") ==
-               %{"call" => 5, "outcome" => "cancelled", "reason" => "busy"}
-
-      assert map_size(assigns(view).grant_prompts) == 1
-
-      # Dismissed, no second offer stands behind it.
-      dismiss!(view)
-      refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-    end
-
-    test "for an installed reagent with no frame, the system layer offers the grant, and its outcome opens no frame",
+    # D9: there is nothing to grant, so an installed entry's grant asks the
+    # person nothing and is refused as one with nothing to ask.
+    test "is refused conflict for an installed entry and not_found for one not installed, and asks the person nothing",
          %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       before = Enum.map(opened(view), & &1.id)
 
-      asker = grant!(view, reagent, 6)
-      assert %{"call" => 6} = answer!(view, asker, "requested")
-
-      assert [{_prompt, {{:entry, ^reagent}, nil}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-      assert render(view) =~ reagent
-      assert dropped(view) == 0
-
-      # Dismissed, nothing opens and the canvas stays live; asked again at
-      # an installed version, the same reagent is offered.
-      dismiss!(view)
-      assert assigns(view).grant_prompts == %{}
-      assert Enum.map(opened(view), & &1.id) == before
-      assert %{state: :live} = canvas(view)
-
-      grant!(view, reagent <> ":0.1.0", 7)
-      assert %{"call" => 7} = answer!(view, asker, "requested")
-
-      assert [{_prompt, {{:entry, ^reagent}, nil}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      assert dropped(view) == 0
-    end
-
-    test "asked again while its offer is open, nothing more is offered", %{
-      conn: conn,
-      reagent: reagent
-    } do
-      view = shell!(conn)
-      asker = grant!(view, reagent, 8)
-      assert %{"call" => 8} = answer!(view, asker, "requested")
-      grant!(view, reagent <> ":0.1.0", 9)
-
-      assert answer!(view, asker, "decided") ==
-               %{"call" => 9, "outcome" => "cancelled", "reason" => "busy"}
-
-      assert map_size(assigns(view).grant_prompts) == 1
-    end
-
-    test "a reference that names nothing installed, or a reagent granted with nothing its grant needs missing, is refused and offers nothing",
-         %{conn: conn, reagent: reagent} do
-      view = shell!(conn)
-
-      for {ref, call} <- [{"r:local.nobody", 10}, {reagent <> ":9.9.9", 11}] do
+      for {ref, call, reason} <- [
+            {reagent, 1, "conflict"},
+            {reagent <> ":0.1.0", 2, "conflict"},
+            {"r:local.nobody", 3, "not_found"},
+            {reagent <> ":9.9.9", 4, "not_found"}
+          ] do
         asker = grant!(view, ref, call)
 
         assert answer!(view, asker, "decided") ==
-                 %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
+                 %{"call" => call, "outcome" => "refused", "reason" => reason}
       end
 
-      # Granted through the walk, and needing nothing more: its setup plan
-      # reads ready, as its run stands on the grant.
-      person = person_of(view)
-      decisions = %{ref: reagent}
-      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: reagent})
-      {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(person, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
-
-      assert {:ok, %{consent: %{ready: true}}} = Compendium.Entry.setup_plan(person, reagent)
-      assert {:ok, _authority} = Opus.Admission.authority_for(person, :default, reagent)
-
-      asker = grant!(view, reagent, 12)
-
-      assert answer!(view, asker, "decided") ==
-               %{"call" => 12, "outcome" => "refused", "reason" => "conflict"}
-
-      assert assigns(view).grant_prompts == %{}
-      refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-    end
-
-    test "a reagent granted with the account it needs missing is offered again, the sheet asking for the account",
-         %{conn: conn, ctx: ctx} do
-      reagent = reagent!(ctx, @needs_account)
-      _profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, reagent)
-
-      view = shell!(conn)
-
-      # Granted, its connection unbound: its setup plan does not read ready.
-      assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Entry.setup_plan(person_of(view), reagent)
-
-      asker = grant!(view, reagent, 13)
-      assert %{"call" => 13} = answer!(view, asker, "requested")
-
-      assert [{_prompt, {{:entry, ^reagent}, nil}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-      assert render(view) =~ "api_key"
+      assert assigns(view).requests == %{}
+      refute has_element?(view, "#system-layer-desktop-dialog [data-kind]")
+      assert Enum.map(opened(view), & &1.id) == before
       assert dropped(view) == 0
     end
   end
@@ -3679,7 +2725,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(view, "#system-layer-desktop-notice")
     end
 
-    test "a working version refused at its open for anything but its grant falls back", %{
+    test "a working version refused at its open falls back", %{
       conn: conn,
       ctx: ctx,
       user: user,
@@ -3697,7 +2743,6 @@ defmodule PrismWeb.ShellCanvasTest do
 
       assert %{reason: :not_ready} = fallback(view)
       assert rows() == []
-      assert assigns(view).grant_prompts == %{}
       assert has_element?(view, "#system-layer-desktop-notice")
     end
 
@@ -3875,92 +2920,22 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
-  describe "the shipped canvas's grant" do
-    # The fallback's shipped canvas, shown while its own grant waits for the
-    # person. Answers the view, the layout's revision and the refusal shown.
-    defp shipped_ungranted!(conn, ctx, user, athanor) do
-      shipped_seed!()
-      shipped!(ctx)
-      canvas!(ctx, "markets")
-      versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, "t:local.markets")
-      {:ok, %{revision: revision}} = Compendium.layout(person(user, athanor), "desk")
-
-      view = shell!(conn)
-      assert %{state: :live, reference: %{name: "markets"}} = markets = canvas(view)
-      owner_head!(ctx, "canvas", :needs_consent)
-      render_hook(view, "frame_gone", %{"frame" => markets.id})
-      settle!(view, fn -> canvas(view) != nil end)
-
-      assert %{reference: %{name: "canvas"}, state: :refused, refusal: :ungranted} =
-               refused = canvas(view)
-
-      {view, revision, refused}
-    end
-
-    test "refused for want of its grant, it asks for t:local.canvas's grant; confirmed, the shipped canvas opens live and nothing is written",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      {view, revision, refused} = shipped_ungranted!(conn, ctx, user, athanor)
-
-      html = render(view)
-      assert html =~ "Grant canvas"
-      refute html =~ "Grant markets"
-
-      shipped_ref = "t:local.canvas:" <> seed_manifest()["version"]
-
-      assert [{_prompt, {{:activation, "daily"}, ^shipped_ref}}] =
-               Map.to_list(assigns(view).grant_prompts)
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-
-      assert %{reference: %{name: "canvas"}, state: :live} = live = canvas(view)
-      refute live.id == refused.id
-      assert row(live.id).state == "active"
-      assert Map.has_key?(assigns(view).fallbacks, "daily")
-      assert {:ok, %{revision: ^revision}} = Compendium.layout(person(user, athanor), "desk")
-
-      assert {:error, :not_found} =
-               Arca.CanvasVersions.get(
-                 Sanctum.Context.actor(ctx),
-                 Prima.EntryRef.canvas_key("local", "canvas")
-               )
-
-      assert %{working: "1.0.0"} = versions(ctx, "markets")
-    end
-
-    test "dismissed, the shipped canvas's refusal stays", %{
-      conn: conn,
-      ctx: ctx,
-      user: user,
-      athanor: athanor
-    } do
-      {view, _revision, refused} = shipped_ungranted!(conn, ctx, user, athanor)
-
-      dismiss!(view)
-
-      assert assigns(view).grant_prompts == %{}
-      assert canvas(view) == refused
-      assert Map.has_key?(assigns(view).fallbacks, "daily")
-      refute render(view) =~ ~s(data-kind="grant")
-    end
-  end
-
   describe "a layout change whose read fails" do
+    # The canvas's refusal: a trial of its newer version that this member,
+    # its slot lost, activates nothing for.
     test "keeps the canvas's refusal, and draws the layout note once",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      canvas!(ctx, "markets")
+      canvas!(ctx, "markets", "1.0.0")
+      canvas!(ctx, "markets", "1.0.1")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      owner_head!(ctx, :needs_consent)
       layout!(user, athanor, "t:local.markets")
 
+      slot = claimant!()
       view = shell!(conn)
-      assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
-      dismiss!(view)
-      assert canvas(view) == refused
+      assert %{state: :live, reference: %{version: "1.0.1"}} = trial = validation(view)
+      take_over!(slot)
+      canvas_verb!(view, trial.id, :ready)
+      assert %{state: :refused, refusal: :unavailable} = refused = canvas(view)
 
       break_layout!(ctx, user, athanor)
       published!(view, ctx, user)
@@ -3969,7 +2944,6 @@ defmodule PrismWeb.ShellCanvasTest do
       assert canvas(view) == refused
       assert render(view) =~ ~s(data-tincture-state=)
       assert assigns(view).fallbacks == %{}
-      assert assigns(view).grant_prompts == %{}
       refute render(view) =~ ~s(id="shell-picker")
     end
 
@@ -4138,7 +3112,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert assigns(view).layout_base.revision == 2
 
       # Its own announcement read back changes nothing it holds.
-      settle!(view, fn -> assigns(view).layout_changed == false end)
+      read_back!(view)
       assert identity(app_frame(view, "app-dash")) == identity(dash)
       assert row(dash.id).state == "active"
 
@@ -4642,15 +3616,6 @@ defmodule PrismWeb.ShellCanvasTest do
 
   defp person_of(view), do: assigns(view).context
 
-  # The system layer's dismissal of the prompt in front.
-  defp dismiss!(view) do
-    view
-    |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
-    |> render_click()
-
-    _ = render(view)
-  end
-
   describe "the playground" do
     @declared %{"x" => 6000, "y" => 500, "w" => 3500, "h" => 6000}
     @page ~s(<!doctype html><p id="made">Aqua made this</p>)
@@ -4771,7 +3736,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # The layout read again, and a page closing over the canvas: the pick
       # stays, the daily thread's canvas drawn under it.
       published!(view, ctx, user)
-      settle!(view, fn -> assigns(view).layout_changed == false end)
+      read_back!(view)
       assert assigns(view).shown == team.id
       refute render(view) =~ ~s(id="canvas-playground")
 
