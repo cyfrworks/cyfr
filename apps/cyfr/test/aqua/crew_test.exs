@@ -1307,7 +1307,9 @@ defmodule Aqua.CrewTest do
     [opening, context] = String.split(params["system"], @context, parts: 2)
     assert opening == briefing(Aqua.Reader.mark(Instances.a(), child.id))
     assert context =~ scroll_list(ctx)
-    refute params["system"] =~ "folder"
+    # CYFR tells a model's brain nothing of a folder; the scroll list is the
+    # athanor's scrolls' own descriptions.
+    refute String.replace(params["system"], scroll_list(ctx), "") =~ "folder"
     refute params["system"] =~ "plan the move"
 
     assert [%{"role" => "user", "content" => content}] = params["messages"]
