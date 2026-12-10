@@ -300,10 +300,6 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   defp serve_github! do
     lookup = :inet_db.res_option(:lookup)
     address = {140, 82, 121, 10}
-    :inet_db.set_lookup([:file | lookup])
-    :inet_db.add_host(address, [~c"codeload.github.com"])
-    Req.default_options(plug: {Req.Test, :pack_offer})
-    Req.Test.set_req_test_to_shared()
 
     on_exit(fn ->
       Req.Test.set_req_test_to_private()
@@ -311,6 +307,11 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
       :inet_db.del_host(address)
       :inet_db.set_lookup(lookup)
     end)
+
+    :inet_db.set_lookup([:file | lookup])
+    :inet_db.add_host(address, [~c"codeload.github.com"])
+    Req.default_options(plug: {Req.Test, :pack_offer})
+    Req.Test.set_req_test_to_shared()
 
     archive =
       PackArchive.tar_gz([

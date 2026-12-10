@@ -2366,10 +2366,16 @@ defmodule Aqua.Files.Packs do
       |> String.trim_leading("-")
       |> String.trim_leading("_")
 
+  # The author's version as the sheet, the record and the list name it:
+  # version characters, at most 64 bytes, else none. It reaches a model in
+  # `aqua.skill_list`'s answer, so no more of the author's words than that.
+  @version_format ~r/\A[0-9A-Za-z.+_-]{1,64}\z/
+
   defp version_of(read) do
     Enum.find_value(@manifests ++ ["plugin.json"], fn manifest ->
       with bytes when is_binary(bytes) <- read.(manifest),
-           {:ok, %{"version" => version}} when is_binary(version) <- Jason.decode(bytes) do
+           {:ok, %{"version" => version}} when is_binary(version) <- Jason.decode(bytes),
+           true <- Regex.match?(@version_format, version) do
         version
       else
         _none -> nil
@@ -2759,8 +2765,9 @@ defmodule Aqua.Files.Packs do
   else the refusal. A redirect is not followed and any other status is
   refused. The whole request is held to one deadline, `opts[:deadline]`
   milliseconds, 120 s unless the caller gives another: it runs in a task
-  killed when that passes, which releases its connection. The other
-  options pass to the transport.
+  linked to its caller and killed when that passes, which releases its
+  connection, so a caller that dies first ends it too. The other options
+  pass to the transport.
   """
   @spec fetch(String.t(), keyword()) ::
           {:ok, binary()} | {:error, {:invalid_argument, String.t()}}
@@ -2769,7 +2776,7 @@ defmodule Aqua.Files.Packs do
     opts = Keyword.put(opts, :max_response_bytes, PackArchive.max_input())
 
     task =
-      Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn ->
+      Task.Supervisor.async(Aqua.TaskSupervisor, fn ->
         Sanctum.Egress.pinned_request(:get, address, [], nil, opts)
       end)
 
@@ -2784,7 +2791,7 @@ defmodule Aqua.Files.Packs do
         )
 
       {:ok, {:error, {:response_too_large, _size, max}}} ->
-        refuse("The archive is larger than #{max} bytes")
+        refuse("The archive is larger than #{div(max, 1024 * 1024)} MiB")
 
       {:ok, {:error, {:refused, _type, sentence}}} ->
         refuse("The archive could not be fetched: #{sentence}")

@@ -372,12 +372,14 @@ defmodule Aqua.Files.PackOfferTest do
     assert {:error, :not_found} = Packs.pack(ctx, "pstack")
   end
 
-  test "the fetch is held to one deadline: a server that trickles its body is cut off and its connection closed" do
+  # A loopback server that answers its one request with headers, then one
+  # byte every 100 ms until the client goes, telling the test when it has
+  # read the request and when the client has closed.
+  defp trickling(run) do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
     {:ok, {_, port}} = :inet.sockname(listener)
     test = self()
 
-    # Headers, then one byte every 100 ms until the client goes.
     trickle = fn trickle, socket ->
       with :ok <- :gen_tcp.send(socket, "x"),
            {:error, :timeout} <- :gen_tcp.recv(socket, 0, 100) do
@@ -391,22 +393,64 @@ defmodule Aqua.Files.PackOfferTest do
       Task.async(fn ->
         {:ok, socket} = :gen_tcp.accept(listener, 5_000)
         {:ok, _request} = :gen_tcp.recv(socket, 0, 5_000)
+        send(test, :requested)
         :ok = :gen_tcp.send(socket, "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
         trickle.(trickle, socket)
       end)
 
     try do
+      run.("http://127.0.0.1:#{port}/a/b/tar.gz/main")
+    after
+      Task.shutdown(server, :brutal_kill)
+      :gen_tcp.close(listener)
+    end
+  end
+
+  test "the fetch is held to one deadline: a server that trickles its body is cut off and its connection closed" do
+    trickling(fn address ->
       {elapsed, answer} =
-        :timer.tc(fn ->
-          Packs.fetch("http://127.0.0.1:#{port}/a/b/tar.gz/main",
-            deadline: 300,
-            private_policy: :allow_all
-          )
-        end)
+        :timer.tc(fn -> Packs.fetch(address, deadline: 300, private_policy: :allow_all) end)
 
       assert answer == {:error, {:invalid_argument, "The archive did not come in time"}}
       assert elapsed < 1_000_000, "answered after #{div(elapsed, 1000)} ms"
       assert_receive :closed, 2_000
+    end)
+  end
+
+  # The page that started a fetch closes mid-fetch: the request ends with
+  # its caller, long before its own deadline.
+  test "a fetch whose caller dies ends with it, and its connection is closed" do
+    trickling(fn address ->
+      caller =
+        spawn(fn -> Packs.fetch(address, deadline: 60_000, private_policy: :allow_all) end)
+
+      assert_receive :requested, 2_000
+      Process.exit(caller, :kill)
+      assert_receive :closed, 2_000
+    end)
+  end
+
+  test "a 200 past 64 MiB is refused as it streams, in the words a person reads" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, {_, port}} = :inet.sockname(listener)
+    size = Aqua.Files.PackArchive.max_input() + 1
+
+    server =
+      Task.async(fn ->
+        {:ok, socket} = :gen_tcp.accept(listener, 5_000)
+        {:ok, _request} = :gen_tcp.recv(socket, 0, 5_000)
+        _sent = :gen_tcp.send(socket, "HTTP/1.1 200 OK\r\nContent-Length: #{size}\r\n\r\n")
+        chunk = :binary.copy(<<0>>, 1024 * 1024)
+        Enum.each(1..64, fn _ -> :gen_tcp.send(socket, chunk) end)
+        _sent = :gen_tcp.send(socket, <<0>>)
+        :gen_tcp.close(socket)
+      end)
+
+    try do
+      assert Packs.fetch("http://127.0.0.1:#{port}/a/b/tar.gz/main",
+               deadline: 30_000,
+               private_policy: :allow_all
+             ) == {:error, {:invalid_argument, "The archive is larger than 64 MiB"}}
     after
       Task.shutdown(server, :brutal_kill)
       :gen_tcp.close(listener)
