@@ -513,15 +513,16 @@ defmodule Arca.SharedThreadMembersTest do
         rows |> Enum.map(&{&1.thread_id, &1.user_id, &1.unread}) |> Enum.sort()
       end
 
-      assert unread.(user_id: who) == Enum.sort([{thread.id, who, 0}, {other.id, who, 0}])
+      assert unread.(thread_id: thread.id) == Enum.sort([{thread.id, by, 0}, {thread.id, who, 0}])
+      assert unread.(thread_id: other.id) == [{other.id, who, 0}]
 
       posted!(thread, by)
       posted!(thread, who)
       seq = posted!(thread, by)
       posted!(other, who)
 
-      assert unread.(user_id: who) == Enum.sort([{thread.id, who, 2}, {other.id, who, 0}])
       assert unread.(thread_id: thread.id) == Enum.sort([{thread.id, by, 1}, {thread.id, who, 2}])
+      assert unread.(thread_id: other.id) == [{other.id, who, 0}]
 
       {:ok, :moved} = SharedThreadMembers.mark_read(server(), thread.id, who, seq)
       posted!(thread, who)
@@ -530,10 +531,11 @@ defmodule Arca.SharedThreadMembersTest do
       posted!(thread, by)
       assert unread.(thread_id: thread.id) == Enum.sort([{thread.id, by, 2}, {thread.id, who, 1}])
 
-      # An invitation is no seat and has nothing unread; a stranger sits nowhere.
+      # An invitation is no seat and has nothing unread; a thread that is
+      # not there has no seat.
       {:ok, _} = SharedThreadMembers.invite(server(), thread.id, identifier(), by)
       assert length(unread.(thread_id: thread.id)) == 2
-      assert unread.(user_id: person()) == []
+      assert unread.(thread_id: "sth_nobody") == []
     end
   end
 
@@ -567,7 +569,7 @@ defmodule Arca.SharedThreadMembersTest do
           fn -> SharedThreadMembers.people_with(actor, by) end,
           fn -> SharedThreadMembers.list(actor, thread.id) end,
           fn -> SharedThreadMembers.mark_read(actor, thread.id, by, 1) end,
-          fn -> SharedThreadMembers.unread(actor, user_id: by) end
+          fn -> SharedThreadMembers.unread(actor, thread_id: thread.id) end
         ] do
       assert {:error, :cross_tenant} = call.()
     end

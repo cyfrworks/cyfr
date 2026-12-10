@@ -35,9 +35,8 @@ defmodule Arca.SeatSeamTest do
   `exists(subquery(...))` whose subquery holds one. Otherwise a row of
   `@roster` names it: its function, its class, the reason with its bound,
   and each statement it covers by the table the statement reads first and
-  the fields its conditions name, a field named at run time
-  (`field(b, ^name)`) read as `dynamic`. A statement covered by a row
-  names every field the row lists, so one that loses a field of its bound
+  the fields its conditions name. A statement covered by a row names
+  every field the row lists, so one that loses a field of its bound
   matches no row; each of a row's statements pairs with one of the
   function's own, and every one of the function's that holds no seat with
   one of the row's, so a statement the function gains matches none
@@ -161,8 +160,8 @@ defmodule Arca.SeatSeamTest do
        [thread_members: [:thread_id]]},
     "Arca.SharedThreadMembers.unread/2" =>
       {:announcement,
-       "each seat's unread count, by the thread or the person the field named at run " <>
-         "time selects; bound: that one thread or person", [thread_members: [:dynamic, :status]]},
+       "what each seat of the thread has unread, to tell them; bound: the one thread the " <>
+         "change named", [thread_members: [:thread_id, :status]]},
     "Arca.SharedThreads.creator/1" =>
       {:creator, "the thread's creator by its id; bound: the one thread, its creator alone",
        [threads: [:id, :athanor_id]]},
@@ -1159,9 +1158,6 @@ defmodule Arca.SeatSeamTest do
         {{:., _, [{binding, _, ctx}, field]}, _, []} = node, acc
         when is_atom(binding) and is_atom(ctx) and is_atom(field) ->
           {node, [Atom.to_string(field) | acc]}
-
-        {:field, _, [_binding, {:^, _, _}]} = node, acc ->
-          {node, ["dynamic" | acc]}
 
         {:field, _, [_binding, field]} = node, acc when is_atom(field) ->
           {node, [Atom.to_string(field) | acc]}

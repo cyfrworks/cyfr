@@ -585,20 +585,18 @@ defmodule Arca.SharedThreadMembers do
   def mark_read(%Prima.Actor{}, _thread_id, _user_id, _seq), do: {:error, :cross_tenant}
 
   @doc """
-  What is unread at each active seat `seats` names, in one query: every
-  thread the person sits in (`user_id:`), or every person seated in the
-  thread (`thread_id:`), as `%{thread_id, user_id, unread}`. `unread` is
-  the number of the thread's lines past the seat's read mark that
-  someone else wrote: a person's own line is never unread to them. By
-  `thread_id:` it is an announcement's read, after a change already
-  committed under its caller's seat (the moduledoc).
+  What is unread at each active seat of the thread `thread_id:` names, in
+  one query, as `%{thread_id, user_id, unread}`: the number of the
+  thread's lines past the seat's read mark that someone else wrote, a
+  person's own line never unread to them. An announcement's read, after a
+  change already committed under its caller's seat (the moduledoc).
   """
-  @spec unread(Prima.Actor.t(), [user_id: String.t()] | [thread_id: String.t()]) ::
+  @spec unread(Prima.Actor.t(), thread_id: String.t()) ::
           {:ok, [%{thread_id: String.t(), user_id: String.t(), unread: non_neg_integer()}]}
           | {:error, :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok a shared thread is no athanor's; seats are read by their person or their thread.
-  def unread(%Prima.Actor{scope: :platform} = actor, [{by, id}])
-      when by in [:user_id, :thread_id] and is_binary(id) do
+  # arca:unscoped-ok an announcement's read: a shared thread's seats are read by its id.
+  def unread(%Prima.Actor{scope: :platform} = actor, thread_id: thread_id)
+      when is_binary(thread_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.unread", fn ->
       {:ok,
        Arca.Repo.all(
@@ -607,7 +605,7 @@ defmodule Arca.SharedThreadMembers do
            on:
              s.thread_id == m.thread_id and s.kind == "text" and s.seq > m.read_seq and
                s.author != m.user_id,
-           where: field(m, ^by) == ^id and m.status == "active",
+           where: m.thread_id == ^thread_id and m.status == "active",
            group_by: [m.thread_id, m.user_id],
            select: %{thread_id: m.thread_id, user_id: m.user_id, unread: count(s.id)}
          )
@@ -615,7 +613,7 @@ defmodule Arca.SharedThreadMembers do
     end)
   end
 
-  def unread(%Prima.Actor{}, _seats), do: {:error, :cross_tenant}
+  def unread(%Prima.Actor{}, _thread), do: {:error, :cross_tenant}
 
   @doc """
   The thread's seats and invitations, oldest first, read through

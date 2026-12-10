@@ -265,7 +265,10 @@ defmodule Arca.SharedMessagesTest do
 
       assert Enum.map(tail, & &1.content) == ~w(b c)
       assert {:ok, [%{unread: 3}]} = SharedThreads.list_for(server(), by)
-      assert {:ok, [%{unread: 3}]} = SharedThreadMembers.unread(server(), user_id: by)
+      assert {:ok, seats} = SharedThreadMembers.unread(server(), thread_id: thread.id)
+
+      assert Enum.sort(Enum.map(seats, &{&1.user_id, &1.unread})) ==
+               Enum.sort([{by, 3}, {other, 0}])
     end
   end
 

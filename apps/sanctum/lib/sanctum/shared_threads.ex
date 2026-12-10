@@ -195,7 +195,7 @@ defmodule Sanctum.SharedThreads do
   def listings(instance, thread_id, user_ids) when is_binary(thread_id) and is_list(user_ids) do
     with {:ok, thread} <- listed_thread(instance, thread_id),
          {:ok, rows} <- rows(instance, thread_id),
-         {:ok, unread} <- unread(instance, [thread_id: thread_id], :user_id) do
+         {:ok, unread} <- unread(instance, thread_id) do
       seated = seated(rows)
       listed? = match?(%{archived_at: nil}, thread)
 
@@ -957,10 +957,10 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  # What is unread at each seat `seats` names, keyed by `key`.
-  defp unread(instance, seats, key) do
-    case Arca.SharedThreadMembers.unread(server(instance), seats) do
-      {:ok, rows} -> {:ok, Map.new(rows, &{Map.fetch!(&1, key), &1.unread})}
+  # What is unread at each seat of the thread, by the person seated.
+  defp unread(instance, thread_id) do
+    case Arca.SharedThreadMembers.unread(server(instance), thread_id: thread_id) do
+      {:ok, rows} -> {:ok, Map.new(rows, &{&1.user_id, &1.unread})}
       {:error, reason} -> unavailable(reason)
     end
   end
