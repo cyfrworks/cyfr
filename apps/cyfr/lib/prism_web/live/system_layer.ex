@@ -2293,7 +2293,7 @@ defmodule PrismWeb.SystemLayer do
     once_only? = match?(%Prima.Refusal{reason: :removed}, reason)
 
     update_prompt(socket, id, fn prompt ->
-      said = if once_only?, do: Question.once_only_words(), else: Ops.error_message(reason)
+      said = if once_only?, do: Question.once_only_words(prompt), else: Ops.error_message(reason)
       prompt = Map.put(prompt, :said, said)
 
       if once_only?,

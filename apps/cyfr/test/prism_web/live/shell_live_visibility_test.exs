@@ -106,13 +106,33 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     flash = render_click(view, "open_report", %{"tincture" => "t:local.none"})
     assert flash =~ "Tincture not found; refresh and try again."
 
+    # The refresh reads the tinctures again and calls no entry operation:
+    # registering them is gone, so the gate is asked nothing of `entry`.
+    test = self()
+    handler = "refresh-entry-calls-#{System.unique_integer([:positive])}"
+
+    :ok =
+      :telemetry.attach_many(
+        handler,
+        [
+          [:cyfr, :sanctum, :decision, :admitted],
+          [:cyfr, :sanctum, :decision, :refused],
+          [:cyfr, :sanctum, :decision, :lost]
+        ],
+        fn event, _measurements, meta, _config ->
+          if meta[:tool] == "entry",
+            do: send(test, {:entry_call, List.last(event), meta[:action]})
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
     assert render_click(view, "refresh_tinctures", %{}) =~ "Refreshing tinctures…"
 
-    wait_until(
-      fn -> render(view) =~ "Tinctures registered and refreshed" end,
-      10_000,
-      "the refresh"
-    )
+    wait_until(fn -> render(view) =~ "Tinctures refreshed" end, 10_000, "the refresh")
+    refute render(view) =~ "registered"
+    refute_received {:entry_call, _decision, _action}
 
     # A tincture's Launch opens it at once: it holds no grant and asks for
     # none.

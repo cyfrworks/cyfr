@@ -447,16 +447,18 @@ defmodule PrismWeb.VaultLiveTest do
       other = entry!(ctx, "Spare xAI key")
       allow!(ctx, grok, "r:local.grok")
       allow!(ctx, grok, "r:local.grok", "person")
+      allow!(ctx, grok, "r:local.grok", "agent:aqua")
       allow!(ctx, grok, "r:local.chat")
       allow!(ctx, other, "r:local.gone", "any", DateTime.add(DateTime.utc_now(), -60, :second))
 
       {view, _html} = mount_athanor(conn, "/vault")
 
-      # By asker, then caller.
+      # By asker, then caller; a caller named as a question's card names it.
       assert texts(view, row(grok) <> ~s( [data-test="entry-use"])) == [
                "Used by chat",
+               "Used by grok (the assistant aqua)",
                "Used by grok",
-               "Used by grok (person)"
+               "Used by grok (you)"
              ]
 
       refute has_element?(view, row(grok) <> ~s( [data-test="entry-unused"]))

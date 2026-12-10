@@ -38,7 +38,10 @@ defmodule PrismWeb.SystemLayer.Question do
   sentence shortens: who started it by its kind and publisher
   (`caller_words/1`), the reagent with its publisher, so a reagent named
   like CYFR is seen for what it is, and until when it waits, in the
-  person's own time.
+  person's own time. A question its run left (`left`) waits for no
+  deadline: its card draws neither the time left nor until when, and
+  says instead that its run stopped there and the question waits for an
+  answer.
 
   A `credential` or `secret` line's card lists the entries that fit its
   need as the question's owner ranks them (`Sanctum.Questions`): the ones
@@ -59,7 +62,7 @@ defmodule PrismWeb.SystemLayer.Question do
   lasts is refused because no installed version of the reagent stands
   for it, the card offers only "This time only" (`once_only`, kept on
   the shown prompt by the layer, so it ends with the prompt) and says so
-  (`once_only_words/0`). The card's "Don't allow" is no, once
+  (`once_only_words/1`). The card's "Don't allow" is no, once
   (`dismissal/0`); its × or Escape puts it away, deciding nothing
   (`PrismWeb.SystemLayer`).
 
@@ -170,13 +173,19 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The card's sentence once an answer that lasts is refused because no
   installed version of the reagent stands for it: what the card then
-  offers, by what is on it.
+  offers, by what is on it. A question its run left takes no answer given
+  once, so its card is left with no alone.
   """
-  @spec once_only_words() :: String.t()
-  def once_only_words,
-    do:
-      "No installed version asks for this permission in these words, so this answer " <>
-        "cannot be kept: you can still allow it this time only, or not allow it."
+  @spec once_only_words(map()) :: String.t()
+  def once_only_words(%{subject: subject}) do
+    if left?(subject),
+      do:
+        "No installed version asks for this permission in these words, so this answer " <>
+          "cannot be kept, and its run has stopped: you can only not allow it.",
+      else:
+        "No installed version asks for this permission in these words, so this answer " <>
+          "cannot be kept: you can still allow it this time only, or not allow it."
+  end
 
   @doc "The line a card asks about, read from its text; nil for a text that is no line."
   @spec line(map()) :: Line.t() | nil
@@ -387,10 +396,11 @@ defmodule PrismWeb.SystemLayer.Question do
   attr :prompt, :map, required: true
 
   @doc """
-  The card's body: a secret's warning, Details, holding the exact
-  operation of this one call and the frame's line (who started it, the
-  reagent with its publisher and until when it waits, in the person's
-  own time), and beside it the time left.
+  The card's body: a secret's warning, a left question's line, Details,
+  holding the exact operation of this one call and the frame's line (who
+  started it, the reagent with its publisher and, unless left, until when
+  it waits, in the person's own time), and beside it, unless left, the
+  time left.
   """
   def card(assigns) do
     assigns =
@@ -414,6 +424,10 @@ defmodule PrismWeb.SystemLayer.Question do
         requests it attaches it to: the reagent can send it anywhere its manifest reaches. After it
         reads the secret, this run starts no other reagent and calls no tool, and its output is
         masked of the value. Allow it only for a reagent you trust with this secret.
+      </p>
+      <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
+        Nobody was watching this run, so it stopped here. This waits for your answer: Always lets
+        its next run through.
       </p>
       <div class="relative">
         <%!-- Closed as each card opens: a new question is a new element (its
@@ -470,15 +484,17 @@ defmodule PrismWeb.SystemLayer.Question do
               <dd class="[overflow-wrap:anywhere]" data-test="question-reagent">
                 {@subject.publisher}.{@subject.name}
               </dd>
-              <dt class="text-gray-400">Waits until</dt>
-              <dd>
-                <.local_time
-                  at={@subject.deadline}
-                  clock
-                  data-test="question-deadline"
-                  class="whitespace-nowrap"
-                />
-              </dd>
+              <%= unless left?(@subject) do %>
+                <dt class="text-gray-400">Waits until</dt>
+                <dd>
+                  <.local_time
+                    at={@subject.deadline}
+                    clock
+                    data-test="question-deadline"
+                    class="whitespace-nowrap"
+                  />
+                </dd>
+              <% end %>
             </dl>
             <p
               :if={match?({:ok, {:tincture, _}}, Caller.decode(@subject.caller))}
@@ -491,8 +507,10 @@ defmodule PrismWeb.SystemLayer.Question do
         </details>
         <%!-- How long it still waits, which the layer's script counts down
           each second; plain text, read once where a screen reader reaches
-          it, never announced as it changes. --%>
+          it, never announced as it changes. A question its run left waits
+          for no deadline: it says so instead, above. --%>
         <time
+          :if={not left?(@subject)}
           datetime={DateTime.to_iso8601(@subject.deadline)}
           data-countdown
           data-test="question-countdown"

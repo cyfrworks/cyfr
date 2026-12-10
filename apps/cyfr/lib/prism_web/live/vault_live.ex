@@ -51,9 +51,10 @@ defmodule PrismWeb.VaultLive do
   read succeeds. Each
   row names what uses it, `Used by <reagent>` for each standing allow
   that names it (`vault.list`'s `used_by`), with the caller it was given
-  for when it is not every caller, or `Nothing uses it yet.`; when those
-  answers cannot be read the page says so once above the rows and says
-  neither. The programs and tool servers that read an entry by its name
+  for when it is not every caller, named as a question's card names it
+  (`PrismWeb.SystemLayer.Question.caller_words/1`), or `Nothing uses it
+  yet.`; when those answers cannot be read the page says so once above
+  the rows and says neither. The programs and tool servers that read an entry by its name
   (a `vault:` header or environment value) are named on its row too, each
   as the Programs page names its kind.
 
@@ -1742,7 +1743,8 @@ defmodule PrismWeb.VaultLive do
   end
 
   # A standing allow that names an entry: the reagent it was given to, by
-  # name, and its caller when it is not every caller.
+  # name, and its caller when it is not every caller, in the words a
+  # question's card names a caller by.
   defp use_words(use) do
     named =
       case Prima.EntryRef.parse(use[:asker] || "") do
@@ -1752,7 +1754,7 @@ defmodule PrismWeb.VaultLive do
 
     if use[:caller] in [nil, Prima.Question.Caller.any()],
       do: named,
-      else: "#{named} (#{use[:caller]})"
+      else: "#{named} (#{SystemLayer.Question.caller_words(use[:caller])})"
   end
 
   # Grants that could not be read leave every entry's `used_by` nil.
