@@ -119,6 +119,16 @@ defmodule Cyfr.DocsDriftTest do
     refute run =~ "run at once", "README says a key's first run runs straight through"
   end
 
+  # What a client of a key's stopped run receives, its answer and its
+  # stream's terminal event, is that one sentence: the integration guide
+  # quotes it once and points there from every other mention.
+  test "the integration guide quotes once the sentence a key's stopped run answers" do
+    guide = SourceTree.read(Path.join(@repo_root, "integration-guide.md"))
+    quotes = length(String.split(guide, "> " <> Opus.Close.stopped_at_line())) - 1
+
+    assert quotes == 1, "integration-guide.md quotes the stopped run's sentence #{quotes} times"
+  end
+
   test "README's glossary names every part, and its prefix column is the environment roster" do
     {header, rows} = glossary()
 
@@ -1819,11 +1829,12 @@ defmodule Cyfr.DocsDriftTest do
            "the canvas page policy's documentation does not say style-src bounds @import"
   end
 
-  # No grant, consent ceremony, `tincture.connect` or public tincture
-  # stands, so no word a person, a builder or Aqua reads says one does: the
-  # guides, Aqua's scrolls, the templates a new tincture copies, the SDK,
-  # and what the pages, the key tool and the command line say a key, a
-  # webhook or a shared key runs under.
+  # No grant, profile, consent ceremony, registration step,
+  # `tincture.connect` or public tincture stands, so no word a person, a
+  # builder or Aqua reads says one does: the guides, Aqua's scrolls, the
+  # templates a new tincture copies, the SDK, what the pages say, every
+  # command of the command line and its generated catalog, and what every
+  # tool declares, as `tools/list` hands it to Aqua and every MCP client.
   test "no shipped word says a grant, a public tincture or a connect list stands" do
     claims = [
       "tincture.connect",
@@ -1845,7 +1856,13 @@ defmodule Cyfr.DocsDriftTest do
       "Closing the card refuses",
       "Using what was granted",
       "reagents run at once",
-      "each runs at once"
+      "each runs at once",
+      "grant to their own reagents",
+      "bind the profile",
+      "Register or pull it",
+      "no API key can",
+      "failed `asked`",
+      "reason `asked`"
     ]
 
     guides =
@@ -1861,31 +1878,72 @@ defmodule Cyfr.DocsDriftTest do
           "apps/cyfr/lib/prism_web/live/vault_live.ex",
           "apps/cyfr/lib/prism_web/live/api_keys_live.ex",
           "apps/sanctum/lib/sanctum/providers/key.ex",
-          "apps/codex/cmd/key.go",
-          "apps/codex/cmd/status.go",
-          "apps/codex/cmd/webhook.go",
           "apps/codex/internal/prompt/form.go",
+          "apps/codex/internal/ops/catalog_gen.go",
+          "apps/cyfr/lib/opus/schedules/provider.ex",
+          "apps/sanctum/lib/sanctum/webhook.ex",
           "apps/prima/lib/prima/tincture_wire.ex",
           "apps/cyfr/lib/aqua/providers/browser.ex",
           "apps/sanctum/lib/sanctum/request_log.ex",
           "apps/cyfr/lib/prism_web/display_helpers.ex"
         ]
 
+    commands =
+      for path <- SourceTree.files!(Path.join(@repo_root, "apps/codex/cmd/*.go")),
+          not String.ends_with?(path, "_test.go"),
+          do: Path.relative_to(path, @repo_root)
+
     assert length(guides) > 10, "the scrolls' glob read #{length(guides)} files"
 
+    assert "apps/codex/cmd/schedule.go" in commands,
+           "the commands' glob read #{inspect(commands)}"
+
+    # Read as prose: line breaks, and a comment's leader, are spaces.
+    read =
+      for file <- files ++ commands,
+          do:
+            {file,
+             Path.join(@repo_root, file)
+             |> SourceTree.read()
+             |> String.replace(~r/[ \t]*\n[ \t]*((\*|#|\/\/)[ \t]+)?/, " ")}
+
+    declared =
+      for provider <- Sanctum.Catalog.configured_providers(),
+          tool <- provider.tools(),
+          do: {"the #{tool.name} tool's declaration", tool |> declared_words() |> Enum.join(" ")}
+
+    assert Enum.any?(declared, fn {_tool, words} -> words =~ "Keys shared between people" end),
+           "the declarations read hold no tool's description"
+
     said =
-      for file <- files,
-          # Read as prose: line breaks, and a comment's leader, are spaces.
-          text =
-            Path.join(@repo_root, file)
-            |> SourceTree.read()
-            |> String.replace(~r/[ \t]*\n[ \t]*((\*|#|\/\/)[ \t]+)?/, " "),
+      for {where, text} <- read ++ declared,
           claim <- claims,
           String.contains?(text, claim),
-          do: {file, claim}
+          do: {where, claim}
 
-    assert said == [], "these files still say what no longer stands: #{inspect(said)}"
+    assert said == [], "these still say what no longer stands: #{inspect(said)}"
   end
+
+  # The words a tool declares: its description and title, each action's
+  # description and its words (title, sentence, labels), and each
+  # argument's description, nested ones included.
+  defp declared_words(%_{} = struct), do: struct |> Map.from_struct() |> declared_words()
+
+  defp declared_words(map) when is_map(map) do
+    Enum.flat_map(map, fn
+      {key, text} when key in [:description, :title, :sentence] and is_binary(text) -> [text]
+      {:labels, labels} when is_map(labels) -> Map.values(labels)
+      {:input_schema, _derived} -> []
+      {_key, value} -> declared_words(value)
+    end)
+  end
+
+  defp declared_words(list) when is_list(list), do: Enum.flat_map(list, &declared_words/1)
+
+  defp declared_words(tuple) when is_tuple(tuple),
+    do: tuple |> Tuple.to_list() |> declared_words()
+
+  defp declared_words(_other), do: []
 
   # ==========================================================================
   # integration-guide's typed-errors table and the paragraph under it
