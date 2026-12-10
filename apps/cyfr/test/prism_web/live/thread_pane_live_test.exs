@@ -149,7 +149,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   defp panel_pane(conn, thread) do
     {desktop, _html} = mount_desktop(conn)
     panel = child!(desktop, "aqua-panel")
-    send(panel.pid, {:open, thread.id})
+    send(panel.pid, {:open, :aqua, thread.id})
     render(panel)
     {panel, on_thread!(child!(panel, "aqua-panel-pane"), thread.id)}
   end
@@ -406,7 +406,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     [pointer] = Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
     {desktop, _html} = mount_desktop(conn)
     panel = child!(desktop, "aqua-panel")
-    send(panel.pid, {:open, thread.id})
+    send(panel.pid, {:open, :aqua, thread.id})
     render(panel)
     pane = on_thread!(child!(panel, "aqua-panel-pane"), thread.id)
 
@@ -1283,7 +1283,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     {desktop, _html} = mount_desktop(conn)
     panel = child!(desktop, "aqua-panel")
-    send(panel.pid, {:open, thread.id})
+    send(panel.pid, {:open, :aqua, thread.id})
     render(panel)
     pane = on_thread!(child!(panel, "aqua-panel-pane"), thread.id)
 
