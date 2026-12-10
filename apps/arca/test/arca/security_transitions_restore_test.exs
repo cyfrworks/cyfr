@@ -531,7 +531,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     thread = thread!(own.id, alice.id)
     open_turn = turn!(own.id, thread, "running")
     {open_execution, open_attempt} = run!(own.id, alice.id, "running", "running")
-    {paused_execution, paused_attempt} = run!(bob_own.id, bob.id, "paused", "paused")
+    {bob_execution, bob_attempt} = run!(bob_own.id, bob.id, "running", "running")
     {done_execution, done_attempt} = run!(own.id, alice.id, "completed", "completed")
     paired = paired!(own.id, alice.id, "active")
 
@@ -584,8 +584,8 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       open_execution: open_execution,
       open_attempt: open_attempt,
       intent: intent!(own.id, open_execution, open_attempt),
-      paused_execution: paused_execution,
-      paused_attempt: paused_attempt,
+      bob_execution: bob_execution,
+      bob_attempt: bob_attempt,
       done_execution: done_execution,
       done_attempt: done_attempt
     }
@@ -753,14 +753,14 @@ defmodule Arca.SecurityTransitionsRestoreTest do
 
       # Open runs end terminal; a finished one is untouched.
       assert get(Schemas.Execution, fixture.open_execution).status == "failed"
-      assert get(Schemas.Execution, fixture.paused_execution).status == "failed"
+      assert get(Schemas.Execution, fixture.bob_execution).status == "failed"
       assert get(Schemas.Execution, fixture.done_execution).status == "completed"
 
       assert %{state: "lapsed", outcome: "uncertain"} =
                get(Schemas.ExecutionAttempt, fixture.open_attempt)
 
       assert %{state: "lapsed", outcome: "uncertain"} =
-               get(Schemas.ExecutionAttempt, fixture.paused_attempt)
+               get(Schemas.ExecutionAttempt, fixture.bob_attempt)
 
       assert get(Schemas.ExecutionAttempt, fixture.done_attempt).state == "completed"
 
@@ -832,7 +832,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       # The stamp each lapsed attempt carries no longer stands, so the
       # check refuses its claim.
       assert {:error, :not_standing} = claim(fixture.own.id, fixture.open_attempt)
-      assert {:error, :not_standing} = claim(fixture.bob_own.id, fixture.paused_attempt)
+      assert {:error, :not_standing} = claim(fixture.bob_own.id, fixture.bob_attempt)
       assert get(Schemas.Execution, fixture.open_execution).status == "failed"
 
       # No pre-restore attempt is left open for the sweep's scan to cancel.

@@ -79,7 +79,7 @@ defmodule Opus.Record do
           reference_digest: String.t() | nil,
           input: json(),
           output: json(),
-          status: :running | :paused | :completed | :failed | :cancelled,
+          status: :running | :completed | :failed | :cancelled,
           started_at: DateTime.t(),
           completed_at: DateTime.t() | nil,
           duration_ms: non_neg_integer() | nil,
@@ -636,8 +636,7 @@ defmodule Opus.Record do
 
   `{:ok, until}` is the new expiry the attempt now carries. `:lost` means
   the store answered and the attempt no longer owns its execution — it
-  finished, was cancelled, paused, lapsed, or a successor took the row —
-  or its grant no longer stands (its athanor was archived), and the runner
+  finished, was cancelled or lapsed — or its grant no longer stands (its athanor was archived), and the runner
   stops authorized work at once. `:unavailable` means the store could not
   answer; the runner keeps working only while the lease it last held
   still holds.

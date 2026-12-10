@@ -662,7 +662,7 @@ defmodule Arca.TurnTransitionContractTest do
       {1, _} =
         Arca.Repo.update_all(
           from(a in ExecutionAttempt, where: a.attempt == ^root.attempt.attempt),
-          set: [state: "paused"]
+          set: [state: "lapsed"]
         )
 
       assert {:error, :parent_ended} = child.()

@@ -175,7 +175,7 @@ defmodule PrismWeb.AquaLive do
   @grant_gone "That grant is no longer there: reload the page to see your grants as they stand."
 
   # The button pressed says what its grant is for: a source's own (the
-  # banner's Grant again, Aqua's grant line) sends `source`, a brain's
+  # banner's Grant again) sends `source`, a brain's
   # (its setup step, its key) does not. An entry can be both, so the
   # ref alone cannot tell.
   #

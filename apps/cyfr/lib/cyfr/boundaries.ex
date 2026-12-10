@@ -390,12 +390,13 @@ defmodule Cyfr.Boundaries do
         "`Sanctum.Provisioning` is `Aqua.AgentConfig`'s in-process agent read " <>
           "alone — the first-need hook: a turn reads its athanor's tree in-process " <>
           "rather than through the `aqua` tool, and the bundle an unfilled athanor " <>
-          "is filled with on first read has to be there before the turn roots an " <>
-          "authority in it — and the athanor's claim Aqua's own seed holds " <>
+          "is filled with on first read has to be there before a turn's runs root " <>
+          "in it — and the athanor's claim Aqua's own seed holds " <>
           "(`Aqua.Files.Seed`). `Sanctum`'s root is the system context the shipped " <>
           "soul is read under (`Aqua.Files.Template`). `Sanctum.Decisions` records the " <>
-          "decision of a schedule's fire Aqua runs. `Sanctum.ExecutionStanding` is `Aqua.Tape`'s check over " <>
-          "the grant a turn's root attempt stores, handed to the turn's writes. " <>
+          "decision of a schedule's fire Aqua runs. `Sanctum.ExecutionStanding` is the " <>
+          "athanor standing a turn starts under (`Aqua.Loop`) and `Aqua.Tape`'s check " <>
+          "over the stamp the turn stores, handed to the turn's writes. " <>
           "`Sanctum.Consent` is the assistant's two reads of consent: what a source " <>
           "declares, through consent's own derivation (`Aqua.ConsentStatus`), and which " <>
           "named accounts an app's own ingress binds (`Sanctum.Consent.Accounts`); the " <>
@@ -812,7 +813,8 @@ defmodule Cyfr.Boundaries do
       allow: ~w(Opus Opus.Brain Opus.Browser Opus.Packs),
       reason:
         "the assistant runs what it runs through the execution domain's root facade " <>
-          "alone: a turn claims, pauses, resumes and releases its root there, and a " <>
+          "alone: a turn's runs root there, each under its own grant, and are cancelled " <>
+          "and settled there, and a " <>
           "model listing or a consent status derives an authority there, and a consent " <>
           "status reads what a grant leaves out there (`Opus.held_diff/3`); nothing of " <>
           "admission, dispatch or the attempt's rows is the assistant's to name. " <>

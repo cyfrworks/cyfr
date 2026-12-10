@@ -1190,7 +1190,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # spelled as literal lists so this file stays the frozen text its
     # fingerprint hashes.
     execution_status =
-      known("executions_status_known", "status", ~w(running paused completed failed cancelled))
+      known("executions_status_known", "status", ~w(running completed failed cancelled))
 
     # The refusal classes (`Prima.Refusal.classes/0`) a failed run's error
     # is kept under.
@@ -1314,7 +1314,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       known(
         "execution_attempts_state_known",
         "state",
-        ~w(running paused completed failed cancelled lapsed)
+        ~w(running completed failed cancelled lapsed)
       )
 
     # Null while the attempt is open, which the check admits: a check

@@ -58,7 +58,7 @@ defmodule Opus.Schedules.Provider do
   one, turns a schedule into one or out of one, or changes its line or its
   time (`cron_expression`, `at`): in their own signed-in session
   (`aqua_writer/1`), or through a turn of theirs, the soul's or a crew
-  member's alike, under Aqua's grant (`writer/2`). A key's call, a
+  member's alike, named by the call's turn lineage (`writer/2`). A key's call, a
   tincture's and any other caller is refused `:aqua_line_by_person`, and
   the store holds the same rule in its write's transaction
   (`Arca.CronSchedule.update/4`). Its name is a label, which the fire does

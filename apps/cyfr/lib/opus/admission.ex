@@ -357,7 +357,7 @@ defmodule Opus.Admission do
   only its ingress hands in: `Opus.Record.new/4`), `:activation_stamp`,
   `:activation_digest`, `:dep_ref`, `:need`, `:client_ip`, the barriers
   `:charge`, `:step` (`%{id, generation}`, the loop step a child or a
-  turn's root is bound to), `:occurrence_id` and `:parent_attempt` (the attempt
+  turn's run is bound to), `:occurrence_id` and `:parent_attempt` (the attempt
   of `:parent_execution_id` a child is admitted under), `:step_spans`,
   and what the attempt is opened with
   (`Opus.Attempt.open/1`): `:service_id` and `:boot_id` (the

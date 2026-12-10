@@ -2272,10 +2272,7 @@ defmodule Prima.Refusal do
 
   defp start_failed(_member, _unknown), do: nil
 
-  # What a turn refused for the crew's grant says to do where it is read.
-  # A person's message is asked for the grant in its thread when that is
-  # open (`Aqua.Loop`), and the line says so without saying it is asked
-  # only elsewhere.
+  # A grant's action as the Aqua page offers it (`grant_action/1`).
   defp on_aqua_page(grant), do: String.capitalize(grant) <> " on your Aqua page."
 
   defp again(_member, :message), do: " Send a message to try again."

@@ -46,7 +46,7 @@ defmodule Aqua.Runner.RecoveryTable do
   @moved [:superseded, :not_open, :not_running]
 
   @doc """
-  The action for every open root turn of the thread, oldest first.
+  The action for every open turn of the thread, oldest first.
   A store that cannot answer refuses: no plan is not an empty plan. A
   take that finds this opening's slot lost refuses
   `{:error, :control_plane_lost}`.
@@ -55,7 +55,7 @@ defmodule Aqua.Runner.RecoveryTable do
   def plan(%Context{} = ctx, thread_id), do: plan_turns(ctx, thread_id, fn _turn -> true end)
 
   @doc """
-  `plan/2` for the one root turn `turn_id` of the thread, read again: no
+  `plan/2` for the one turn `turn_id` of the thread, read again: no
   action once it is over.
   """
   @spec plan_turn(Context.t(), String.t(), String.t()) :: {:ok, [action()]} | {:error, term()}

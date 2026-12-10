@@ -254,7 +254,7 @@ defmodule Opus.Providers.Feed do
   cancel's as `cancelled`, and the sentence itself is never handed on; its
   `started_at` and `ended_at` are the record's, and so are who started it
   (`origin`) and whether retry's rule runs it again (`retryable`,
-  `Opus.Record.retryable?/1`). A running or paused run reads as `started`.
+  `Opus.Record.retryable?/1`). A running run reads as `started`.
   The subject is none.
   """
   @spec recent_runs(Context.t(), nil) :: {:ok, [Cyfr.Bus.Execution.t()]} | {:error, term()}
@@ -317,7 +317,7 @@ defmodule Opus.Providers.Feed do
   defp run_error(%Opus.Record{error: error, error_class: class}),
     do: Cyfr.Bus.Execution.error(error, class)
 
-  defp change_kind(status) when status in [:running, :paused], do: :started
+  defp change_kind(:running), do: :started
   defp change_kind(status) when status in [:completed, :failed, :cancelled], do: status
 
   defp feed_results_shape do

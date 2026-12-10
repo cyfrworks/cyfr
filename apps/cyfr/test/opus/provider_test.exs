@@ -1465,17 +1465,17 @@ defmodule Opus.ProviderTest do
       assert running_result.count == 0
     end
 
-    test "paused is a filter the gate admits, answering only the athanor's paused rows" do
+    test "cancelled is a filter the gate admits, answering only the athanor's cancelled rows" do
       ctx = Sanctum.TestContext.local() |> Sanctum.TestContext.via(:api)
       now = NaiveDateTime.utc_now()
-      [paused, running, foreign] = for _ <- 1..3, do: Prima.UUID7.execution_id()
+      [cancelled, running, foreign] = for _ <- 1..3, do: Prima.UUID7.execution_id()
 
       reference = "r:local.filter:1.0.0"
 
       for {id, status, athanor} <- [
-            {paused, "paused", ctx.athanor_id},
+            {cancelled, "cancelled", ctx.athanor_id},
             {running, "running", ctx.athanor_id},
-            {foreign, "paused", ctx.athanor_id <> "_other"}
+            {foreign, "cancelled", ctx.athanor_id <> "_other"}
           ] do
         {1, _} =
           Arca.Repo.insert_all("executions", [
@@ -1491,10 +1491,10 @@ defmodule Opus.ProviderTest do
           ])
       end
 
-      assert {:ok, %{count: 1, executions: [%{execution_id: ^paused, status: "paused"}]}} =
+      assert {:ok, %{count: 1, executions: [%{execution_id: ^cancelled, status: "cancelled"}]}} =
                Sanctum.Gate.call_external("execution", ctx, %{
                  "action" => "list",
-                 "status" => "paused"
+                 "status" => "cancelled"
                })
     end
 

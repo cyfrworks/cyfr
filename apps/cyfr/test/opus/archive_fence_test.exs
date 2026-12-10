@@ -599,7 +599,9 @@ defmodule Opus.ArchiveFenceTest do
   defp open_count(ctx) do
     Arca.Repo.aggregate(
       from(a in Arca.Schemas.ExecutionAttempt,
-        where: a.athanor_id == ^ctx.athanor_id and a.state in ["running", "paused"]
+        where:
+          a.athanor_id == ^ctx.athanor_id and
+            a.state in ^Prima.ExecutionState.open_attempt_states()
       ),
       :count
     )
