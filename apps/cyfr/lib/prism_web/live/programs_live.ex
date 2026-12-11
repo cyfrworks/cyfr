@@ -155,7 +155,7 @@ defmodule PrismWeb.ProgramsLive do
   @behaviour PrismWeb.TerminalComponent
   on_mount PrismWeb.TerminalComponent
 
-  alias PrismWeb.{MemoryWords, SetUpComponent, SystemLayer, TerminalComponent}
+  alias PrismWeb.{McpServersLive, MemoryWords, SetUpComponent, SystemLayer, TerminalComponent}
 
   @mib 1_048_576
 
@@ -273,7 +273,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("fill_program", params, socket) do
     typed =
       params
-      |> Map.take(~w(name command talk home disk_mib env))
+      |> Map.take(~w(name command talk home disk_mib env console tool_patterns timeout_ms))
       |> Map.put("hosts", host_list(params))
 
     {:noreply, assign(socket, :prefill, Map.merge(socket.assigns.prefill, typed))}
@@ -307,12 +307,14 @@ defmodule PrismWeb.ProgramsLive do
     name = form_name(socket, params)
 
     with {:filled, true} <- {:filled, name != "" and trimmed(params, "command") != ""},
-         {:ok, program} <- program_config(params) do
+         {:ok, program} <- program_config(params),
+         {:ok, reach} <- reach(form_talk(socket, params), params) do
       config =
         socket.assigns.editing
         |> edited_base()
         |> Map.merge(program)
         |> Map.put("command", trimmed(params, "command"))
+        |> with_reach(reach)
         |> talk(socket.assigns.editing, params)
 
       save(socket, name, config)
@@ -795,8 +797,8 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # What an edit keeps of the definition it replaces: every member the
-  # program form does not show (the timeout, the tool patterns, console
-  # reach), exactly as read. The members it shows are its own, a blank one
+  # program form does not show (for a program whose talk is not mcp, the
+  # timeout, the tool patterns and console reach), exactly as read. The members it shows are its own, a blank one
   # clearing its member; its talk is never sent again.
   @shown ~w(command env talk home home_max_bytes hosts)
 
@@ -810,15 +812,33 @@ defmodule PrismWeb.ProgramsLive do
   # What the program form holds for an edit: the row's settings, and its
   # talk, which it shows and does not send.
   defp edit_prefill(config, talk) do
-    %{
+    config
+    |> McpServersLive.reach_prefill()
+    |> Map.merge(%{
       "command" => config["command"],
       "env" => Enum.map_join(Enum.sort(config["env"] || %{}), "\n", fn {k, v} -> "#{k}=#{v}" end),
       "talk" => talk,
       "home" => config["home"],
       "disk_mib" => mib_text(config["home_max_bytes"]),
       "hosts" => config["hosts"]
-    }
+    })
   end
+
+  # The talk the form's program has: an edit's as it was read, a new one's
+  # as chosen, mcp unless one of the four.
+  defp form_talk(%{assigns: %{editing: %{}, prefill: prefill}}, _params), do: prefill["talk"]
+
+  defp form_talk(_socket, params),
+    do: if(params["talk"] in @talks, do: params["talk"], else: "mcp")
+
+  # How a program whose talk is mcp is reached (`McpServersLive.reach/1`),
+  # which the form offers for it alone; nil for another talk, whose
+  # stored reach an edit keeps.
+  defp reach("mcp", params), do: McpServersLive.reach(params)
+  defp reach(_talk, _params), do: {:ok, nil}
+
+  defp with_reach(config, nil), do: config
+  defp with_reach(config, reach), do: McpServersLive.with_reach(config, reach)
 
   # A new program's talk, one of the four, mcp unless chosen; an edit's
   # config carries none.
@@ -1796,6 +1816,7 @@ defmodule PrismWeb.ProgramsLive do
         </select>
       </div>
       <.program_fields prefill={@prefill} />
+      <McpServersLive.reach_fields :if={@prefill["talk"] in [nil, "mcp"]} prefill={@prefill} />
       <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
       <.button type="submit" disabled={@working != nil}>
         {if @editing, do: "Save program", else: "Add program"}

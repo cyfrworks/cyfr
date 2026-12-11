@@ -1589,6 +1589,39 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s(form#add-program input[name="name"][value="relay"]))
   end
 
+  test "the program form sets how a program whose talk is mcp is reached, and offers it for " <>
+         "no other talk",
+       %{conn: conn, athanor: athanor, user: user} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    add_form!(view, "own-program")
+    assert has_element?(view, ~s(form#add-program [name="tool_patterns"]))
+
+    view |> form("form#add-program", %{"talk" => "terminal"}) |> render_change()
+    refute has_element?(view, ~s(form#add-program [name="tool_patterns"]))
+
+    view |> form("form#add-program", %{"talk" => "mcp"}) |> render_change()
+
+    view
+    |> form("form#add-program", %{
+      "name" => "fetch",
+      "talk" => "mcp",
+      "command" => "npx -y @modelcontextprotocol/server-fetch",
+      "console" => "true",
+      "tool_patterns" => "fetch",
+      "timeout_ms" => "60000"
+    })
+    |> render_submit()
+
+    answered(view)
+    confirm!(view, user, athanor, "programs.create")
+
+    assert {:ok, row} = Arca.ProgramStorage.get(ctx(athanor), "fetch")
+
+    assert {row.talk, row.console, row.tool_patterns, row.timeout_ms} ==
+             {"mcp", true, ["fetch"], 60_000}
+  end
+
   test "the program form adds a kept brain program with its bounds once its definition is " <>
          "confirmed",
        %{conn: conn, athanor: athanor, user: user} do

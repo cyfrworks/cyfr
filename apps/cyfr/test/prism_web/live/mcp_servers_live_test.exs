@@ -602,4 +602,167 @@ defmodule PrismWeb.McpServersLiveTest do
     {:ok, saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
     assert saved.headers == %{"X-Hub" => "hub-literal-0123", "X-Short" => "seven77"}
   end
+
+  test "a connection's Edit sets whether it may be called from the command line, the tools it " <>
+         "offers and its timeout, and leaves what it does not touch as stored",
+       %{conn: conn, athanor: athanor, user: user} do
+    relay!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    edit!(view, "relay")
+
+    # The stored reach, as a person reads it.
+    assert has_element?(
+             view,
+             ~s(#edit-connection input[type="checkbox"][name="console"][checked])
+           )
+
+    assert view |> element("#edit-connection textarea[name=tool_patterns]") |> render() =~
+             "search"
+
+    assert has_element?(view, ~s(#edit-connection input[name="timeout_ms"][value="45000"]))
+
+    view
+    |> form("#edit-connection", %{
+      "console" => "false",
+      "tool_patterns" => "search\nfetch_*",
+      "timeout_ms" => ""
+    })
+    |> render_submit()
+
+    answered(view)
+
+    assert {:ok, saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+
+    assert {saved.console, saved.tool_patterns, saved.timeout_ms, saved.headers} ==
+             {false, ["search", "fetch_*"], nil,
+              %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"}}
+
+    # A timeout that is not a whole number is refused in the form.
+    view |> element(~s(button[data-test="edit"])) |> render_click()
+    view |> form("#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
+
+    assert view |> element("form#edit-connection div.text-red-400") |> render() =~
+             "Timeout is a whole number of milliseconds"
+
+    assert {:ok, ^saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+  end
+
+  test "an HTTP scheme in capitals adds a connection", %{conn: conn, athanor: athanor} do
+    stop_on_exit(athanor, ["remote"])
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    add!(view, "remote", "HTTPS://127.0.0.1:9/McP")
+    answered(view)
+
+    assert {:ok, %{url: "HTTPS://127.0.0.1:9/McP"}} =
+             Arca.ConnectionStorage.get(ctx(athanor), "remote")
+
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "remote")
+  end
+
+  test "a change to another row leaves an open edit of a disabled connection open",
+       %{conn: conn, user: user, athanor: athanor} do
+    relay!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    edit!(view, "relay")
+    actor = ctx(athanor)
+
+    {:ok, _} =
+      Arca.ProgramStorage.insert(actor, %{
+        cap: 0,
+        name: "notes",
+        talk: "terminal",
+        command: "notes"
+      })
+
+    send(view.pid, Cyfr.Bus.ProgramRows.new(actor, :changed))
+    render(view)
+
+    assert has_element?(view, "#edit-connection"), "a change to another row closed the open edit"
+  end
+
+  test "an add that answers after another row was opened leaves that row's details as they are",
+       %{conn: conn, athanor: athanor} do
+    actor = ctx(athanor)
+
+    for name <- ["first", "second"] do
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: name,
+          url: "http://127.0.0.1:9/#{name}",
+          enabled: false
+        })
+    end
+
+    stub = HTTPStub.open()
+    owner = self()
+    seen = :counters.new(1, [])
+
+    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      request = Jason.decode!(body)
+      :counters.add(seen, 1, 1)
+
+      if :counters.get(seen, 1) == 1 do
+        send(owner, {:held, self()})
+
+        receive do
+          :release -> :ok
+        end
+      end
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{
+          "jsonrpc" => "2.0",
+          "id" => request["id"],
+          "error" => %{"code" => -32001, "message" => "finished"}
+        })
+      )
+    end)
+
+    stop_on_exit(athanor, ["slow"])
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    settings!(view, "first")
+    add!(view, "slow", "http://127.0.0.1:#{stub.port}/mcp")
+    assert_receive {:held, held}, @answered_ms
+
+    try do
+      settings!(view, "second")
+    after
+      send(held, :release)
+    end
+
+    answered(view)
+    assert %{name: "second"} = :sys.get_state(view.pid).socket.assigns.detail
+
+    view |> element(~s([data-settings="second"] [data-test="edit"])) |> render_click()
+
+    assert has_element?(view, ~s([data-settings="second"] #edit-connection)),
+           "Edit refused the row open on screen: #{inspect(flash(view, "error"))}"
+  end
+
+  test "a list that could not be read says so, never that there are no MCP servers",
+       %{conn: conn, athanor: athanor, user: user} do
+    relay!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    assert has_element?(view, ~s(tr[data-name="relay"]))
+
+    {_html, _log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        Arca.Repo.query!("ALTER TABLE connections RENAME TO connections_unavailable")
+
+        try do
+          send(view.pid, :load)
+          render(view)
+        after
+          Arca.Repo.query!("ALTER TABLE connections_unavailable RENAME TO connections")
+        end
+      end)
+
+    assert has_element?(view, ~s([data-test="unread"]), "could not all be read")
+    refute render(view) =~ "No MCP servers yet"
+  end
 end
