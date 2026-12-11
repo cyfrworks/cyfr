@@ -22,13 +22,15 @@ defmodule PrismWeb.SystemLayer.Prompt do
       prompt's form. A frame's own ask names `asker`, that frame
       (`asker?/1`), which the prompt's title and sentence name;
     * `:share` — the sharing sheet (`PrismWeb.SystemLayer.Share`), under
-      the action `:credential_sharing`: `entry_id` and `name`, the
-      person's own vault entry it shares, and `threads`, the shared
+      the action `:credential_sharing`: exactly one source, `entry_id`,
+      the person's own vault entry it shares, or `tincture`, the
+      reference (`t:<publisher>.<name>`, no version) of their tincture,
+      with its `name`, and `threads`, the shared
       threads the person sits in, each `%{id, name}` with the name the
       person reads (a pair's is the other person's), which the sheet offers
       beside everyone as the share's audience, and optionally `preset`,
-      one of `Share.presets/0` (the administrator's setup's), which only
-      starts the sheet's choice. It creates the share through
+      one `Share.preset?/1` admits (the administrator's setup's, or a
+      thread's), which only starts the sheet's choice. It creates the share through
       `share.create`. While it is shown the layer keeps the
       sheet's choice on it as `choice` (`Share.choice/2`); an arriving
       prompt carrying one is refused, so a choice ends with its prompt;
@@ -306,15 +308,15 @@ defmodule PrismWeb.SystemLayer.Prompt do
        else: {:error, :invalid_prompt}
   end
 
-  defp subject(:share, %{entry_id: entry_id, name: name, threads: threads} = subject)
-       when is_binary(entry_id) and entry_id != "" and is_binary(name) and name != "" and
-              is_list(threads) do
-    preset = Map.drop(subject, [:entry_id, :name, :threads])
+  defp subject(:share, %{name: name, threads: threads} = subject)
+       when is_binary(name) and name != "" and is_list(threads) do
+    {source, rest} = Map.split(subject, [:entry_id, :tincture])
+    preset = Map.drop(rest, [:name, :threads])
 
-    if Enum.all?(threads, &thread?/1) and
+    if share_source?(source) and Enum.all?(threads, &thread?/1) and
          (preset == %{} or
             (map_size(preset) == 1 and
-               Map.get(preset, :preset) in PrismWeb.SystemLayer.Share.presets())),
+               PrismWeb.SystemLayer.Share.preset?(Map.get(preset, :preset)))),
        do: {:ok, subject},
        else: {:error, :invalid_prompt}
   end
@@ -378,6 +380,17 @@ defmodule PrismWeb.SystemLayer.Prompt do
   end
 
   defp subject(_kind, _subject), do: {:error, :invalid_prompt}
+
+  # A share's one source: a vault entry's id, or a tincture's reference
+  # with no version (a share is of the tincture, every version).
+  defp share_source?(%{entry_id: id} = source) when map_size(source) == 1, do: ref?(id)
+
+  defp share_source?(%{tincture: reference} = source)
+       when map_size(source) == 1 and is_binary(reference),
+       do:
+         match?({:ok, %Prima.EntryRef{kind: "t", version: nil}}, Prima.EntryRef.parse(reference))
+
+  defp share_source?(_source), do: false
 
   defp reply_to?(pid) when is_pid(pid), do: true
   defp reply_to?({pid, %Phoenix.LiveComponent.CID{}}) when is_pid(pid), do: true

@@ -127,8 +127,8 @@ defmodule PrismWeb.SystemLayer do
       and disclosure is off until the person turns it on. A value left
       undisclosed is never handed to the app: CYFR attaches it to the requests bound for the
       entry's destination;
-    * a share — `share.create` of the entry the sharing sheet names
-      (`PrismWeb.SystemLayer.Share`), with the audience and the caps
+    * a share — `share.create` of the entry or tincture the sharing sheet
+      names (`PrismWeb.SystemLayer.Share`), with the audience and the caps
       chosen there, a sensitive change the layer confirms like any other
       (`credential_sharing`); the prompt reports `:confirmed` once the
       share is made, and shows a refusal's sentence and stays open
@@ -3433,6 +3433,11 @@ defmodule PrismWeb.SystemLayer do
     do:
       "The value goes straight to your vault, sealed at rest. No tincture sees it, and it is " <>
         "never shown again."
+
+  defp description(%{kind: :share, subject: %{tincture: _reference}}),
+    do:
+      "Offer this tincture to everyone on this CYFR or to one of your threads, to visit as " <>
+        "a website. Confirming it here is a fresh confirmation."
 
   defp description(%{kind: :share}),
     do:
