@@ -217,18 +217,18 @@ defmodule Opus.Tincture do
     duration_ms =
       System.convert_time_unit(System.monotonic_time() - started, :native, :millisecond)
 
-    finish(outcome, meta, duration_ms)
+    finish(answered(outcome), meta, duration_ms)
   end
+
+  # A visit whose share no longer admits its visitor at admission is
+  # answered as a missing tincture, as every refusal of a visit is.
+  defp answered({:error, :share_not_admitted}), do: {:error, :not_found}
+  defp answered(outcome), do: outcome
 
   defp finish({:ok, %{output: output}}, meta, duration_ms) do
     :telemetry.execute(@stop, %{duration_ms: duration_ms}, Map.put(meta, :status, :ok))
     {:ok, output}
   end
-
-  # A visit whose share no longer admits its visitor at admission is
-  # answered as a missing tincture, as every refusal of a visit is.
-  defp finish({:error, :share_not_admitted}, meta, duration_ms),
-    do: finish({:error, :not_found}, meta, duration_ms)
 
   defp finish({:error, reason}, meta, duration_ms) do
     # Sanitized before `inspect/1`, which would erase the field boundaries
