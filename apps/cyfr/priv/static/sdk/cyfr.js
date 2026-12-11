@@ -1185,7 +1185,9 @@
        * Sent over the frame's stream connection, which must carry its open
        * `frame.state` stream. `base` is the key's revision the edit began on,
        * as the page read it, 0 for a key never there: the SDK never fills it
-       * in. `send` marks the put as a send to the others of a shared thread.
+       * in. `send: true` makes the put a canvas change Aqua is told about: the
+       * person's own Aqua in their own thread, and in a shared thread each
+       * member's whose "Tell my Aqua about canvas changes" covers it.
        * Answers `{outcome: "saved", revision}`; `{outcome: "refused", reason}`,
        * a `stale` one with the key's `revision` and, when the key stands, its
        * `value`, to edit again from; or `{outcome: "unknown"}` when the
