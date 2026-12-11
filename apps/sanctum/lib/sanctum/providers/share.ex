@@ -122,8 +122,10 @@ defmodule Sanctum.Providers.Share do
           ],
           [
             kind: :write,
+            # A key's share and a tincture's alike: the name after the
+            # title says which, here and on the sharing sheet's heading.
             words: %{
-              title: "Share the key",
+              title: "Share",
               sentence:
                 "Those you share it with act as you when they use it, within its daily caps.",
               labels:
@@ -153,7 +155,7 @@ defmodule Sanctum.Providers.Share do
           [
             kind: :write,
             words: %{
-              title: "Let more people use the key",
+              title: "Let more people use",
               sentence: "More people may use it, each acting as you within its daily caps.",
               labels: Map.put(card_labels(), "warnings", "Before you share")
             }

@@ -3364,7 +3364,11 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :credential_entry, subject: %{name: name}}),
     do: "Enter a credential for #{name}"
 
-  defp title(%{kind: :share, subject: %{name: name}}), do: "Share #{name}"
+  # The sheet is headed in the words its share's confirmation is, which
+  # another screen shows (`confirmation_title/2`): one declaration.
+  defp title(%{kind: :share, subject: %{name: name}}),
+    do: "#{Sanctum.Catalog.words("share.create").title} #{name}"
+
   defp title(%{kind: :pairing}), do: "Your devices"
   defp title(%{kind: :ask, subject: %{title: title}}), do: title
 

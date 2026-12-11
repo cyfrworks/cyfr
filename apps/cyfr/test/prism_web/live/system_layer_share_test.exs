@@ -441,7 +441,47 @@ defmodule PrismWeb.SystemLayerShareTest do
       {:ok, market} = Sanctum.SharedThreads.create(ctx.instance, user.user_id, "Market")
       {:ok, view, _html} = live_isolated(conn, Host, session: view_session(%{"test" => self()}))
       threads = [%{id: plans.id, name: "Plans"}, %{id: market.id, name: "Market"}]
-      {:ok, ctx: ctx, view: view, plans: plans, market: market, threads: threads}
+      {:ok, conn: conn, ctx: ctx, view: view, plans: plans, market: market, threads: threads}
+    end
+
+    test "a share's confirmation is headed in one set of words on the screen that asked it " <>
+           "and on another, naming the tincture or the key shared and no other kind",
+         %{conn: conn, ctx: ctx, view: view, plans: plans, threads: threads} do
+      reference = tincture!(ctx, "atlas")
+      key = key!(ctx)
+      sheet = ~s(#system-layer-dialog [data-kind="share"] form#system-layer-share)
+
+      for {source, name, audience} <- [
+            {%{tincture: reference, name: "atlas"}, "atlas", "shared_thread:#{plans.id}"},
+            {%{id: key.id, name: key.name}, "weather key", "everyone"}
+          ] do
+        show!(view, Share.prompt(source, threads))
+        wait_until(fn -> has_element?(view, sheet) end, 2_000, "the sheet for #{name}")
+        chosen = %{"audience" => audience, "person_daily" => "", "total_daily" => ""}
+        view |> form(sheet, chosen) |> render_submit()
+        assert {:ok, [%{ref: ref}]} = pending(ctx)
+
+        other = elsewhere!(conn, ref)
+        assert {title(view), title(other)} == {"Share #{name}", "Share #{name}?"}
+
+        Sanctum.TestContext.prove!(ctx, ref)
+        wait_until(fn -> pending(ctx) == {:ok, []} end, 2_000, "the share made")
+      end
+
+      [share] = for share <- shares(ctx), share.tincture == reference, do: share
+
+      widen = %{
+        "action" => "set_audience",
+        "share_id" => share.id,
+        "audience" => "everyone",
+        "expected" => %{"audience" => "thread", "thread_id" => plans.id}
+      }
+
+      assert {:error, {:confirmation_required, _}} =
+               Sanctum.Gate.call_external("share", ctx, widen)
+
+      assert {:ok, [%{ref: ref, operation: "share.set_audience"}]} = pending(ctx)
+      assert title(elsewhere!(conn, ref)) == "Let more people use atlas?"
     end
 
     test "the owner's sheet shares a tincture with a chat: its card shows the audience, " <>
@@ -549,6 +589,17 @@ defmodule PrismWeb.SystemLayerShareTest do
         id: "system-layer",
         prompt: prompt
       )
+
+  # Another screen of the same person, showing the open confirmation `ref`.
+  defp elsewhere!(conn, ref) do
+    {:ok, other, _html} = live_isolated(conn, Host, session: view_session(%{"test" => self()}))
+    preview = ~s([data-test="confirmation"][data-ref="#{ref}"] [data-test="confirmation-preview"])
+    wait_until(fn -> has_element?(other, preview) end, 2_000, "the other screen's confirmation")
+    other
+  end
+
+  defp title(view),
+    do: view |> element("#system-layer-title") |> render() |> LazyHTML.from_fragment() |> clean()
 
   defp person(user, athanor) do
     Sanctum.Context.build(
