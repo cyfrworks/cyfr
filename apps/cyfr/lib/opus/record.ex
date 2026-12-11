@@ -476,7 +476,10 @@ defmodule Opus.Record do
   passes through (`:charge`, `:step`, and `:parent_attempt`, the attempt of
   its parent it is admitted under), a scheduled run's `:occurrence_id`, a
   visit's root's `:share_use` (the use of its share it counts, refused
-  when the share no longer admits its visitor), a root's `:reservation` (`%{budget_id, cap}`, minted with the row), and
+  unless the frame's credential row is still live, the visitor's and
+  naming that share, and the share still admits its visitor:
+  `Arca.Execution.admit/3`), a root's `:reservation`
+  (`%{budget_id, cap}`, minted with the row), and
   the worker side holding the attempt: `:service_id`, the worker service it
   is dispatched to (absent when this control plane holds it), and
   `:boot_id`, the worker service's boot holding it. Absent, the attempt is
