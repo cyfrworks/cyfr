@@ -171,6 +171,7 @@ defmodule Compendium.Providers.CanvasTest do
 
       person = ~S"\Ausr_[A-Za-z0-9_-]{1,128}\z"
       feed = ~S"\A[a-z0-9][a-z0-9-]{0,47}\z"
+      scope = ~S"\A[A-Za-z0-9_:-]{1,160}\z"
 
       # Each with its delivery: the field an item is keyed by, the kind it
       # leaves as, the kinds answered with a fresh picture, and the seconds
@@ -186,6 +187,8 @@ defmodule Compendium.Providers.CanvasTest do
                     {"ref", "removed", ~w(installed pushed changed), 900}},
                    {"feed.results", feed, "feed", {"binding", nil, [], 900}},
                    {"files.changes", nil, nil, {"id", "removed", ["removed"], 900}},
+                   {"frame.state", scope, nil, {"key", "removed", [], 900}},
+                   {"frame.told", scope, nil, {nil, nil, [], 900}},
                    {"runs.changes", nil, nil, {"execution_id", nil, [], 900}},
                    {"schedule_runs.changes", nil, nil, {"occurrence_id", nil, [], 900}},
                    {"schedules.changes", nil, nil, {"schedule_id", "removed", [], 900}},
@@ -198,7 +201,8 @@ defmodule Compendium.Providers.CanvasTest do
                    subject: subject,
                    shape: shape.(name),
                    filter: filter,
-                   refresh: true,
+                   # A tell is never stored: its stream has no picture to read.
+                   refresh: name != "frame.told",
                    key: key,
                    removal: removal,
                    reread: reread,

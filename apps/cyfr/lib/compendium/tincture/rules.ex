@@ -148,10 +148,12 @@ defmodule Compendium.Tincture.Rules do
   @lockfile "package-lock.json"
 
   # The system actions no tincture declares: every tool only an agent asks
-  # for (`Prima.Manifest.Caps.agent_only_tools/0`) and a feed's press,
-  # which the person makes.
+  # for (`Prima.Manifest.Caps.agent_only_tools/0`), a feed's press, which
+  # the person makes, and a put of a frame's state, which a frame makes
+  # through its stream connection alone (`Cyfr.Providers.FrameState`).
   @feed_press "feed.press"
-  @persons_actions Enum.uniq(Caps.agent_only_tools() ++ [@feed_press])
+  @state_put "state.put"
+  @persons_actions Enum.uniq(Caps.agent_only_tools() ++ [@feed_press, @state_put])
 
   # The one operation on a card a frame reaches, and only through
   # `cyfr.card`, which the shell checks against the canvas's declared
@@ -698,7 +700,7 @@ defmodule Compendium.Tincture.Rules do
   end
 
   defp subject_taken?(%Prima.Provider.Stream{bind: bind}, subject)
-       when bind in [:holder, :thread],
+       when bind in [:holder, :thread, :frame],
        do: is_nil(subject)
 
   defp subject_taken?(%Prima.Provider.Stream{subject: nil}, subject), do: is_nil(subject)
@@ -1124,6 +1126,12 @@ defmodule Compendium.Tincture.Rules do
 
       "schedule." <> _ = action ->
         refuse("tincture.actions names #{action}: a tincture never creates or changes a schedule")
+
+      @state_put ->
+        refuse(
+          "tincture.actions names #{@state_put}: a frame puts its state through its stream " <>
+            "connection alone"
+        )
 
       action ->
         refuse("tincture.actions names #{action}: only an agent asks for it")

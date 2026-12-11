@@ -1194,6 +1194,7 @@ defmodule Compendium.CanvasTest do
       # person, by their own id, the cards of the thread its frame draws,
       # the athanor's entries, a feed's results,
       # by the feed's name, the athanor's recent files and waiting offers,
+      # its frame's state and what its scope's other screens tell it,
       # its runs, its schedules and its schedules' runs, how its CYFR
       # stands, its person's own list of threads, by their own id, and the
       # athanor's vault entries; every other stream declares no shape.
@@ -1239,6 +1240,20 @@ defmodule Compendium.CanvasTest do
                  shape: %{"type" => "object", "fields" => file_fields},
                  filter: nil,
                  refresh: true
+               },
+               %{
+                 name: "frame.state",
+                 subject: ~S"\A[A-Za-z0-9_:-]{1,160}\z",
+                 shape: %{"type" => "object", "fields" => state_fields},
+                 filter: nil,
+                 refresh: true
+               },
+               %{
+                 name: "frame.told",
+                 subject: ~S"\A[A-Za-z0-9_:-]{1,160}\z",
+                 shape: %{"type" => "object", "fields" => told_fields},
+                 filter: nil,
+                 refresh: false
                },
                %{
                  name: "runs.changes",
@@ -1288,6 +1303,9 @@ defmodule Compendium.CanvasTest do
                ~w(at icon kind name ref revision update_available version)
 
       assert Enum.sort(Map.keys(vault_fields)) == ~w(at kind name revision status type)
+
+      assert Enum.sort(Map.keys(state_fields)) == ~w(at by by_kind key kind revision value)
+      assert Enum.sort(Map.keys(told_fields)) == ~w(at from revision value)
 
       assert Enum.sort(Map.keys(file_fields)) == ~w(at changed_at from id kind name revision type)
 
