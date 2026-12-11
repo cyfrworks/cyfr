@@ -1,0 +1,101 @@
+{
+  "about": "Links in prose, as Prima.Links.places/1 (Elixir) and the tincture SDK's cyfr.links (JavaScript) each find them: every link of `text`, in order, as `url`, the link as the text spells it once its word's surrounding punctuation is stripped, and its place, `start` and `end`, counted in UTF-16 code units from the text's start, the end exclusive, so the text's slice from start to end is the url. A text is split into words at Unicode's White_Space characters; a word loses a leading run of ( [ < \" ' and a trailing run of . , ; : ! ? ) ] > \" '; what remains is a link when it begins http:// or https:// in any case, names a host, and holds no userinfo and no backslash. apps/prima/test/prima/links_test.exs and apps/cyfr/assets/test/sdk/client.test.mjs each answer every row.",
+  "texts": [
+    {
+      "why": "an address inside an earlier word stays text; the link is the one that stands alone",
+      "text": "label=https://example.org then https://example.org",
+      "links": [
+        {
+          "url": "https://example.org",
+          "start": 31,
+          "end": 50
+        }
+      ]
+    },
+    {
+      "why": "an address found again inside a longer one before it",
+      "text": "see https://example.org/a and https://example.org",
+      "links": [
+        {
+          "url": "https://example.org/a",
+          "start": 4,
+          "end": 25
+        },
+        {
+          "url": "https://example.org",
+          "start": 30,
+          "end": 49
+        }
+      ]
+    },
+    {
+      "why": "an address inside a word before it",
+      "text": "xhttps://example.org then https://example.org",
+      "links": [
+        {
+          "url": "https://example.org",
+          "start": 26,
+          "end": 45
+        }
+      ]
+    },
+    {
+      "why": "a repeated link at each place, its punctuation stripped, after a wide character",
+      "text": "(https://a.example), é \"https://a.example\" https://a.example.",
+      "links": [
+        {
+          "url": "https://a.example",
+          "start": 1,
+          "end": 18
+        },
+        {
+          "url": "https://a.example",
+          "start": 24,
+          "end": 41
+        },
+        {
+          "url": "https://a.example",
+          "start": 43,
+          "end": 60
+        }
+      ]
+    },
+    {
+      "why": "a character outside the basic plane counts two; any Unicode white space splits words; the scheme in any case",
+      "text": "🙂 https://a.example　HTTPS://B.example/x",
+      "links": [
+        {
+          "url": "https://a.example",
+          "start": 3,
+          "end": 20
+        },
+        {
+          "url": "HTTPS://B.example/x",
+          "start": 21,
+          "end": 40
+        }
+      ]
+    },
+    {
+      "why": "no userinfo and no other scheme",
+      "text": "Book it (https://example.com/plan?week=12), not javascript:alert(1) or https://a@b.example.",
+      "links": [
+        {
+          "url": "https://example.com/plan?week=12",
+          "start": 9,
+          "end": 41
+        }
+      ]
+    },
+    {
+      "why": "no host, and no backslash",
+      "text": "https:// https:///x https://a.example\\b",
+      "links": []
+    },
+    {
+      "why": "an empty text has none",
+      "text": "",
+      "links": []
+    }
+  ]
+}

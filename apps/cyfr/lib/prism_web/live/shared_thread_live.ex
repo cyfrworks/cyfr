@@ -635,17 +635,25 @@ defmodule PrismWeb.SharedThreadLive do
     """
   end
 
-  # A line's words in order, each link as `Prima.Links.kind/2` reads it: a
+  # A line's words in order, each link drawn at the place
+  # `Prima.Links.places/1` found it and as `Prima.Links.kind/2` reads it: a
   # visit with its path, a web address, or text, as is every other word.
+  # The places count UTF-16 code units, so the line is cut in that form.
   defp words(text, addresses) do
-    {parts, rest} =
-      Enum.reduce(Prima.Links.of(text), {[], text}, fn link, {parts, rest} ->
-        [before, rest] = :binary.split(rest, link)
-        {[link_part(link, addresses), {:text, before} | parts], rest}
+    units = :unicode.characters_to_binary(text, :utf8, :utf16)
+
+    {parts, from} =
+      Enum.reduce(Prima.Links.places(text), {[], 0}, fn place, {parts, from} ->
+        before = {:text, cut(units, from, place.start)}
+        {[link_part(place.url, addresses), before | parts], place.end}
       end)
 
-    Enum.reverse([{:text, rest} | parts])
+    Enum.reverse([{:text, cut(units, from, div(byte_size(units), 2))} | parts])
   end
+
+  # The text between two places of a UTF-16 text, as UTF-8.
+  defp cut(units, from, to),
+    do: :unicode.characters_to_binary(binary_part(units, from * 2, (to - from) * 2), :utf16)
 
   defp link_part(link, addresses) do
     case Prima.Links.kind(link, addresses) do

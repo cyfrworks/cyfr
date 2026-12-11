@@ -25,6 +25,8 @@ const jsonForm = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/
 // How Aqua's browser hands a page its run's events, which its driver's
 // tests read too.
 const frames = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/browser_frames.json", import.meta.url), "utf8"))
+// Links in prose and their places, which Prima.Links.places/1 answers too.
+const proseLinks = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/prose_links.json", import.meta.url), "utf8"))
 
 const FRAME = "frm_01a09fee2e4f"
 const CREDENTIAL_VALUE = credentialOf(fixture.requests[0].headers.authorization)
@@ -632,6 +634,9 @@ describe("shell verbs go over the port", () => {
       {url: "https://example.org/a", start: 4, end: 25},
       {url: "https://example.org", start: 30, end: 49}
     ])
+    for (const {text, links} of proseLinks.texts) {
+      assert.deepEqual(api.links(text), links, text)
+    }
   })
 
   test("a card's link is found in its text and opened by the card, its revision and the link", async () => {
