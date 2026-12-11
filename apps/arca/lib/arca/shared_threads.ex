@@ -513,7 +513,6 @@ defmodule Arca.SharedThreads do
              | :missing_grant
              | {:storage, term()}}
           | refusal()
-  # arca:unscoped-ok a shared thread is no athanor's; its page is written under its lock and the placer's seat.
   def set_page(
         %Prima.Actor{scope: :platform} = actor,
         id,
@@ -551,7 +550,6 @@ defmodule Arca.SharedThreads do
              | :archived
              | {:storage, term()}}
           | refusal()
-  # arca:unscoped-ok a shared thread is no athanor's; its first page is written under its lock and its maker's seat.
   def place_starter_page(
         %Prima.Actor{scope: :platform} = actor,
         id,
@@ -576,6 +574,7 @@ defmodule Arca.SharedThreads do
   # One placement, in one transaction under the thread's lock: `held`
   # locks the thread and answers it, or the refusal; then the copy, the
   # row and the revocations, and once that committed the clearing.
+  # arca:unscoped-ok a shared thread is no athanor's; its page is written under its lock and the placer's seat.
   defp place(actor, name, id, by, %{reference: reference, digest: digest} = page, held) do
     with {:ok, dir} <- digest_dir(digest),
          {:ok, placed} <-
