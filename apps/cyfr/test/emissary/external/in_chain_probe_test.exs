@@ -9,8 +9,9 @@ defmodule Emissary.External.InChainProbeTest do
   a root execution admitted under the grant its athanor stands at, an mcp
   server's tool called in-chain under the root's lineage, the root closed
   with the call's outcome, and the execution rows and payloads read back.
-  The server process is a stub that answers as the
-  backends service does once it has masked the backend's credential; the
+  The program runs on the scripted backends service
+  (`Cyfr.Test.ScriptedBackends`), which answers as the backends service
+  does once it has masked the backend's credential; the
   masking itself is the backends image suite's to prove
   (`tests/locus-backends-image/e2e.py`). A call that names no parent has no
   grant to inherit and is refused.
@@ -23,47 +24,10 @@ defmodule Emissary.External.InChainProbeTest do
   @tool "leak:echo_env"
   @arguments %{"name" => "PROBE_SECRET", "stderr" => true}
 
-  # The client an mcp program's calls reach, registered where
-  # `Opus.Programs.Mcp.started/2` finds one: under the row's registration.
-  # It answers every call with the backends service's masked `echo_env`
-  # and tells the test.
-  defmodule BackendStub do
-    use GenServer
-
-    def start(ctx, program, test) do
-      registration =
-        Opus.Programs.Mcp.registration(
-          id: program.id,
-          name: program.name,
-          epoch: program.epoch,
-          command: program.command,
-          env: program.env || %{},
-          home_id: if(program.home == "kept", do: program.id),
-          timeout_ms: program.timeout_ms || Opus.Programs.Mcp.default_timeout_ms(),
-          instance: ctx.instance,
-          athanor_id: ctx.athanor_id
-        )
-
-      GenServer.start(
-        __MODULE__,
-        {Opus.Programs.Mcp.key(ctx.instance, program.name, ctx.athanor_id), registration, test}
-      )
-    end
-
-    @impl true
-    def init({key, registration, test}) do
-      {:ok, _} = Registry.register(Opus.Programs.Mcp.Registry, key, registration)
-
-      {:ok, test}
-    end
-
-    @impl true
-    def handle_call({:call, {:tool, tool, args}}, _from, test) do
-      send(test, {:called, tool, args})
-      text = Jason.encode!(%{"value" => "[REDACTED]"})
-      {:reply, {:ok, %{"content" => [%{"type" => "text", "text" => text}]}}, test}
-    end
-  end
+  # The backends service the program runs on, answering every call of its
+  # tool with the backends service's masked `echo_env` and telling the test.
+  @root :crypto.strong_rand_bytes(32)
+  @masked %{"content" => [%{"type" => "text", "text" => ~s({"value":"[REDACTED]"})}]}
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -79,6 +43,17 @@ defmodule Emissary.External.InChainProbeTest do
         address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
       )
 
+    # The entry the program's env names, disclosed, as the service's sync
+    # resolves it.
+    {:ok, _entry} =
+      Sanctum.TestContext.create_vault(issuer, %{
+        name: "probe-canary",
+        kind: "api_key",
+        fields: %{"token" => "probe-canary-0123456789"},
+        destination: %{"hosts" => ["api.example.com"]},
+        disclose: true
+      })
+
     {:ok, program} =
       Arca.ProgramStorage.insert(Sanctum.Context.actor(issuer), %{
         cap: 0,
@@ -89,8 +64,22 @@ defmodule Emissary.External.InChainProbeTest do
         env: %{"PROBE_SECRET" => "vault:probe-canary"}
       })
 
-    {:ok, stub} = BackendStub.start(issuer, program, self())
-    on_exit(fn -> Process.exit(stub, :kill) end)
+    fake = Cyfr.Test.ScriptedBackends.start(self(), @root)
+
+    on_exit(fn ->
+      Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+    end)
+
+    Cyfr.Test.ScriptedBackends.supervise_controller(
+      url: fake.url,
+      root: @root,
+      tick_ms: 3_600_000
+    )
+
+    assert_receive {:control, "hello", %{"g" => 1}, _fields}, 2_000
+    Cyfr.Test.ScriptedBackends.set(fake, :tools, %{program.id => ["echo_env"]})
+    Cyfr.Test.ScriptedBackends.set(fake, :calls, %{program.id => {:ok, @masked}})
     {:ok, token: session.token}
   end
 

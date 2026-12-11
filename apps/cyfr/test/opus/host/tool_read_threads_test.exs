@@ -76,35 +76,10 @@ defmodule Opus.Host.ToolReadThreadsTest do
     def read_threads(_actor, _answer), do: []
   end
 
-  # The MCP client the row's calls reach, registered where
-  # `Opus.Programs.Mcp.started/2` finds one: under the registration of
-  # what the row runs. Each call tells the test it was made, then answers
-  # as the test scripted.
-  defmodule ServerStub do
-    use GenServer
-
-    alias Opus.Programs.Mcp
-
-    def start(ctx, server, test, answer) do
-      registration = Mcp.registration(Mcp.config(server, ctx))
-
-      key = Mcp.key(ctx.instance, server.name, ctx.athanor_id)
-      GenServer.start(__MODULE__, {key, ctx.athanor_id, registration, test, answer})
-    end
-
-    @impl true
-    def init({key, athanor_id, registration, test, answer}) do
-      {:ok, _} = Registry.register(Mcp.Registry, key, registration)
-
-      {:ok, %{athanor_id: athanor_id, test: test, answer: answer}}
-    end
-
-    @impl true
-    def handle_call({:call, {:tool, tool, args}}, _from, state) do
-      send(state.test, {:called, tool, args})
-      {:reply, state.answer, state}
-    end
-  end
+  # The backends service the row's program runs on: each call of its tool
+  # tells the test it was made, then answers as the test scripts it
+  # (`answers!/3`).
+  @root :crypto.strong_rand_bytes(32)
 
   setup tags do
     Arca.Cache.init()
@@ -150,19 +125,34 @@ defmodule Opus.Host.ToolReadThreadsTest do
         env: %{}
       })
 
+    fake = Cyfr.Test.ScriptedBackends.start(self(), @root)
+
+    on_exit(fn ->
+      Arca.ControlPlane.forget_generation(instance())
+      Arca.ControlPlane.record(instance(), :unclaimed)
+    end)
+
+    Cyfr.Test.ScriptedBackends.supervise_controller(
+      url: fake.url,
+      root: @root,
+      tick_ms: 3_600_000
+    )
+
+    assert_receive {:control, "hello", %{"g" => 1}, _fields}, 2_000
+    Cyfr.Test.ScriptedBackends.set(fake, :tools, %{server.id => ["echo"]})
+
     Cyfr.Test.Sandbox.stop_work_on_exit()
     start_supervised!({ScriptedWorker, ref: "r:local.unscripted", script: []})
 
-    {:ok, ctx: ctx, server: server}
+    {:ok, ctx: ctx, server: server, fake: fake}
   end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  defp stub!(ctx, server, answer) do
-    {:ok, stub} = ServerStub.start(ctx, server, self(), answer)
-    on_exit(fn -> Process.exit(stub, :kill) end)
-    stub
-  end
+  # What the program answers a call of its tool, the JSON-RPC result or
+  # error as its stdio carries it.
+  defp answers!(fake, server, answer),
+    do: Cyfr.Test.ScriptedBackends.set(fake, :calls, %{server.id => answer})
 
   # The edge a run calls the server and reads executions under: the
   # server's tool, `execution.logs`, the thread probe, data/ storage and
@@ -297,8 +287,8 @@ defmodule Opus.Host.ToolReadThreadsTest do
   end
 
   test "a run that read a thread calls the server, nothing of what it read is checked, and the server's answer joins nothing",
-       %{ctx: ctx, server: server} do
-    stub!(ctx, server, {:ok, %{"content" => []}})
+       %{ctx: ctx, server: server, fake: fake} do
+    answers!(fake, server, {:ok, %{"content" => []}})
     fixture = caller!(ctx, authority(server))
     always_read!(fixture, "tool-flow-caller")
 
@@ -317,8 +307,13 @@ defmodule Opus.Host.ToolReadThreadsTest do
   end
 
   test "a server call's record carries the call's read threads to the one that reads it",
-       %{ctx: ctx, server: server} do
-    stub!(ctx, server, {:error, "upstream says sentinel-9d2e"})
+       %{ctx: ctx, server: server, fake: fake} do
+    answers!(
+      fake,
+      server,
+      {:error, %{"code" => -32_000, "message" => "upstream says sentinel-9d2e"}}
+    )
+
     fixture = caller!(ctx, authority(server))
 
     # The reader is admitted before the caller reads a thread, so it
