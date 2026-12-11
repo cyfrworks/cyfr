@@ -84,6 +84,46 @@ defmodule Arca.Cards do
   `Arca.TurnStorage.accept_message/3`'s `:batch`, which names itself as
   `carried_by` on the rows it tells and records the rest of the batch.
 
+  ## A shared thread's cards
+
+  A shared thread or a pair, which no athanor holds, keeps its cards as
+  card rows of no athanor, written by its one insert
+  (`Arca.SharedMessages.insert!/3`) under the thread's lock
+  (`Arca.SharedThreads.lock!/1`). Its side of `put/3`, `send/3` and
+  `read/3` takes the platform actor and names its person, as
+  `Arca.SharedMessages` does: Aqua's put the athanor whose turn writes,
+  whose owner is the person; an act the person who sent it; a read its
+  reader. Every statement over the thread's rows reads through that
+  person's active seat; its card statements hold `athanor_id IS NULL`,
+  which the card indexes take as their first column. A thread without
+  the seat answers as a thread that is not there, and an athanor's actor
+  reaches no shared thread at all.
+
+  Each row names its member: an act's row `by` beside its `canvas`, an
+  Aqua's row `by` beside its `set`, so the fold reads who set each field
+  and whether by an act or by an Aqua (`Prima.Card`'s `field_by`). A
+  shared thread's card rows keep no standing on their first row and its
+  cards have no jobs and no files. Its writes are announced with the
+  thread and no athanor.
+
+  An act there is admitted by its frame's credential, read live in the
+  act's transaction after the thread's lock, bound to the thread and to
+  the seat's person (`:revoked` otherwise), so an act admitted before the
+  credential was revoked that commits after writes nothing. Each act
+  there takes one request of its seat's allowance before its transaction
+  (`{:frame_seat, instance, thread, person}`, at the frame's invocation
+  rate). An act Aqua is told of there marks the seats a toggle covers
+  (`Arca.SharedThreadMembers.mark!/3`) and stamps the state's `sent_at`
+  (`Arca.FrameState.sent!/2`), and records no `card_send`.
+
+  ## A change names its base
+
+  A `change` act carries `base`, the card's revision its page read: one
+  without it is refused `:invalid_act`, and one on another revision than
+  the card's `{:stale, revision}` with the card's current revision, in
+  every thread. Aqua's edit of a shared thread's card names `base` the
+  same way.
+
   Every function takes the scoped actor first and binds to its CYFR
   before its first query; a step of a caller's transaction asserts its
   caller's binding instead (`Arca.Repo.Errors.bound!/1`).
@@ -92,7 +132,7 @@ defmodule Arca.Cards do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.Repo
-  alias Arca.Schemas.{Message, Thread}
+  alias Arca.Schemas.{Athanor, FrameCredential, FrameState, Message, SharedThreadMember, Thread}
   alias Arca.ThreadStorage
 
   @agent Prima.Author.agent()
@@ -110,7 +150,7 @@ defmodule Arca.Cards do
   # The keys of an entry of `card.act` beside its act's own fields. The
   # acts are `Prima.Card.acts/0`.
   @entry_keys ~w(card act)
-  @act_fields %{"answer" => ~w(question picked words), "change" => ~w(set)}
+  @act_fields %{"answer" => ~w(question picked words), "change" => ~w(set base)}
 
   @typedoc "Why one entry of a call was refused: an atom, or a field and why."
   @type reason :: atom() | Prima.Card.refusal() | {String.t(), atom()}
@@ -187,6 +227,18 @@ defmodule Arca.Cards do
   with the whole call and every card of the thread's reach; and a
   field's own refusal (`Prima.Card.check_put/2`).
 
+  A shared thread's side takes the platform actor, and in `attrs` the
+  shared thread (`:thread`) and the athanor whose turn writes
+  (`:athanor_id`): the rows land there as Aqua's for that athanor's
+  person (`by`), checked at the commit, after the turn is held under its
+  fence in the person's own thread, under the shared thread's lock: the
+  person's seat (`{:error, :thread_not_found}` otherwise, as for any id
+  that is no shared thread) and the thread open (`{:error, :archived}`).
+  An entry that names a card there carries `base`, the revision Aqua
+  read (`{"base", :invalid}` without it, and `{:stale, revision}` on
+  another), and one that makes a card carries none. An athanor's actor
+  naming a `:thread` is `{:error, :thread_not_found}`.
+
   Answers each entry's card: its first row's `id`, its `key` as named
   from this thread, how it `stands` and its `revision`. The change is
   announced after the commit (`[:cyfr, :arca, :card, :changed]`).
@@ -203,33 +255,36 @@ defmodule Arca.Cards do
     |> Arca.Data.project()
   end
 
+  def put(
+        %Prima.Actor{scope: :platform} = actor,
+        turn_id,
+        %{cards: entries, thread: thread_id, athanor_id: athanor_id} = attrs
+      )
+      when is_binary(turn_id) and is_list(entries) and is_binary(thread_id) and
+             is_binary(athanor_id) and athanor_id != "" do
+    Repo.Errors.on_file(actor, "Arca.Cards.put", fn ->
+      Repo.locking_transaction(fn ->
+        put_shared!(actor, Prima.Actor.in_athanor(actor.instance, athanor_id), turn_id, attrs)
+      end)
+    end)
+    |> Arca.Data.project()
+  end
+
   def put(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
 
   # arca:db-raise-ok inside the caller's transaction
   defp put!(actor, turn_id, attrs, entries) do
     turn = Arca.TurnStorage.held!(actor, turn_id, attrs)
+    if Map.has_key?(attrs, :thread), do: Repo.rollback(:thread_not_found)
+    put_own!(actor, turn, entries)
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp put_own!(actor, turn, entries) do
     thread = room!(actor, turn.thread_id)
     scope = scope!(actor, thread)
     now = DateTime.utc_now()
-
-    planned =
-      entries
-      |> Enum.with_index()
-      |> Enum.reduce(%{rows: scope.rows, as: %{}, plan: []}, fn {entry, index}, acc ->
-        case plan_put(entry, acc, scope, thread, now) do
-          {:ok, step} ->
-            %{
-              acc
-              | rows: acc.rows ++ [step.row],
-                as: if(step.as, do: Map.put(acc.as, step.as, step.card), else: acc.as),
-                plan: acc.plan ++ [Map.put(step, :index, index)]
-            }
-
-          {:error, reason} ->
-            Repo.rollback({:entry, index, reason})
-        end
-      end)
-
+    planned = plan_entries!(entries, scope, thread, now)
     standing_relations!(planned)
 
     written =
@@ -271,16 +326,81 @@ defmodule Arca.Cards do
     end)
   end
 
+  # Aqua's rows in a shared thread, for the person whose athanor's turn
+  # writes them, the turn held under its fence first, then under the
+  # thread's lock and through their seat, the thread open.
+  # arca:db-raise-ok inside the caller's transaction
+  defp put_shared!(actor, athanor, turn_id, %{thread: thread_id, cards: entries} = attrs) do
+    turn = Arca.TurnStorage.held!(athanor, turn_id, attrs)
+    person = owner(athanor.athanor_id) || Repo.rollback(:thread_not_found)
+    {thread, scope} = seated!(thread_id, person)
+    now = DateTime.utc_now()
+    planned = plan_entries!(entries, scope, thread, now)
+    standing_relations!(planned)
+
+    seqs =
+      Map.new(planned.plan, fn step ->
+        row =
+          shared_row!(thread.id, step.row, now, %{
+            author: @agent,
+            sent_by: turn.agent,
+            content: content(step.set),
+            payload: %{"set" => step.set, "by" => person}
+          })
+
+        {row.id, row.seq}
+      end)
+
+    shared_note(actor, thread.id)
+    scope = %{scope | seqs: Map.merge(scope.seqs, seqs)}
+    cards = fold!(planned.rows)
+
+    Enum.map(planned.plan, fn step ->
+      card = Map.fetch!(cards, step.card)
+
+      %{
+        id: step.card,
+        key: key(scope, thread, %{card | seq: card.seq || seqs[step.card]}),
+        stands: card.stands,
+        revision: step.row.card_rev
+      }
+    end)
+  end
+
+  # Each entry of a put planned in the list's order against the cards as
+  # the call has them so far; the first refused rolls the call back.
+  # arca:db-raise-ok inside the caller's transaction
+  defp plan_entries!(entries, scope, thread, now) do
+    entries
+    |> Enum.with_index()
+    |> Enum.reduce(%{rows: scope.rows, as: %{}, plan: []}, fn {entry, index}, acc ->
+      case plan_put(entry, acc, scope, thread, now) do
+        {:ok, step} ->
+          %{
+            acc
+            | rows: acc.rows ++ [step.row],
+              as: if(step.as, do: Map.put(acc.as, step.as, step.card), else: acc.as),
+              plan: acc.plan ++ [Map.put(step, :index, index)]
+          }
+
+        {:error, reason} ->
+          Repo.rollback({:entry, index, reason})
+      end
+    end)
+  end
+
   # One entry of a put: the card it names or makes, its `as`, its fields
   # with their relations resolved, held to the grammar and to the card as
   # the call has it so far, and the row it adds.
   defp plan_put(entry, acc, scope, thread, now) when is_map(entry) do
     with {:ok, card_id} <- target(entry["card"], scope, thread),
          {:ok, as} <- as_name(entry, acc.as),
+         {:ok, base, entry} <- aqua_base(entry, card_id, thread),
          set = Map.drop(entry, ["card", "as"]),
          {:ok, set} <- relations(set, acc.as, scope, thread, acc.rows),
          current = card_id && fold_card(acc.rows, card_id),
          :ok <- if(current && current.stands == "dismissed", do: {:error, :dismissed}, else: :ok),
+         :ok <- if(base == :none, do: :ok, else: base(base, current)),
          :ok <- not_inside_dismissed(set, acc.rows),
          {:ok, set} <- Prima.Card.check_put(set, current) do
       id = Prima.UUID7.generate_id("msg")
@@ -301,6 +421,19 @@ defmodule Arca.Cards do
   end
 
   defp plan_put(_entry, _acc, _scope, _thread, _now), do: {:error, :invalid}
+
+  # Aqua's edit of a shared thread's card names the revision it read, and
+  # its making names none; an own thread's entries take no `base`, which
+  # the grammar refuses as a field.
+  defp aqua_base(entry, card_id, %Thread{kind: kind}) when kind in ["shared", "pair"] do
+    case {card_id, Map.pop(entry, "base", :none)} do
+      {nil, {:none, entry}} -> {:ok, :none, entry}
+      {id, {base, entry}} when is_binary(id) and is_integer(base) -> {:ok, base, entry}
+      _missing_or_stray -> {:error, {"base", :invalid}}
+    end
+  end
+
+  defp aqua_base(entry, _card_id, _thread), do: {:ok, :none, entry}
 
   # The card a key names in the thread's reach, or none for a new card.
   defp target(nil, _scope, _thread), do: {:ok, nil}
@@ -443,10 +576,10 @@ defmodule Arca.Cards do
 
   defp body("dismiss", _entry, _card), do: {:ok, %{"act" => "dismiss"}}
 
-  defp body("change", entry, _card) do
-    case Prima.Card.check_set(Map.get(entry, "set"), :person) do
-      {:ok, set} -> {:ok, %{"act" => "change", "set" => set}}
-      {:error, refusal} -> {:error, refusal}
+  defp body("change", entry, card) do
+    with :ok <- base(Map.get(entry, "base", :none), card),
+         {:ok, set} <- Prima.Card.check_set(Map.get(entry, "set"), :person) do
+      {:ok, %{"act" => "change", "set" => set}}
     end
   end
 
@@ -469,6 +602,13 @@ defmodule Arca.Cards do
        |> then(fn body -> if words, do: Map.put(body, "words", words), else: body end)}
     end
   end
+
+  # A change names the revision its page read: none is refused, another
+  # than the card's is stale with the card's current revision.
+  defp base(base, %Prima.Card{revision: revision}) when is_integer(base) and base >= 0,
+    do: if(base == revision, do: :ok, else: {:error, {:stale, revision}})
+
+  defp base(_none_or_malformed, _card), do: {:error, :invalid_act}
 
   # An answer names its question by `question` and holds `picked`,
   # `words` or both, whose types are judged with its shape, after its
@@ -539,6 +679,17 @@ defmodule Arca.Cards do
   revision the send's instant (`recorded: true`); a send of params
   changes alone records none. Answers the rows written; the change is
   announced after the commit.
+
+  A shared thread's side takes the platform actor, its person
+  `:person_id`, and its frame bound to that thread: it names the
+  person's frame's credential in `:frame_credential` (`{:error,
+  :revoked}` unless it is read live, bound to the thread and the person,
+  in the send's transaction after the thread's lock), takes one request of their seat's allowance before its
+  transaction (`{:error, {:rate_limited, seconds}}`), lands through
+  their seat (`{:error, :thread_not_found}` otherwise) in the open thread
+  (`{:error, :archived}`), each row naming them in `by`, and records
+  nothing: an act Aqua is told of marks the seats its toggles cover and
+  stamps the state's `sent_at` (`recorded: false` always).
   """
   @spec send(Prima.Actor.t(), String.t(), map()) ::
           {:ok, %{rows: [map()], recorded: boolean()}} | {:error, term()}
@@ -561,7 +712,72 @@ defmodule Arca.Cards do
     end
   end
 
+  # A send into a shared thread: its frame bound to it, its credential
+  # named, its seat's allowance taken before the transaction.
+  def send(
+        %Prima.Actor{scope: :platform} = actor,
+        thread_id,
+        %{acts: acts, person_id: person} = attrs
+      )
+      when is_binary(thread_id) and is_list(acts) and is_binary(person) and person != "" do
+    with :ok <- if(acts == [], do: {:error, :no_acts}, else: :ok),
+         :ok <- if(Map.get(attrs, :frame) == thread_id, do: :ok, else: {:error, :frame_mismatch}),
+         {:ok, credential} <- frame_credential(attrs),
+         :ok <- charge(actor, thread_id, person) do
+      Repo.Errors.on_file(actor, "Arca.Cards.send", fn ->
+        Repo.locking_transaction(fn -> send_shared!(actor, thread_id, credential, attrs) end)
+      end)
+      |> Arca.Data.project()
+    end
+  end
+
   def send(%Prima.Actor{}, _thread_id, _attrs), do: {:error, :no_athanor}
+
+  defp frame_credential(%{frame_credential: id}) when is_binary(id) and id != "", do: {:ok, id}
+  defp frame_credential(_attrs), do: {:error, :revoked}
+
+  # One request of the seat's allowance, which every frame of the seat
+  # shares, at the frame's invocation rate.
+  defp charge(%Prima.Actor{instance: instance}, thread_id, person) when is_binary(person) do
+    {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
+    {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
+
+    case Prima.RateLimiter.check({:frame_seat, instance.id, thread_id, person}, max, window) do
+      :ok -> :ok
+      {:deny, retry_after} -> {:error, {:rate_limited, retry_after}}
+    end
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp send_shared!(actor, thread_id, credential, %{person_id: person} = attrs) do
+    {thread, scope} = seated!(thread_id, person)
+    live!(credential, thread.id, person)
+    now = DateTime.utc_now()
+    sent = plan_acts!(attrs, scope, thread, now, person)
+    rows = Enum.reverse(sent.written)
+
+    marks =
+      if told?(rows),
+        do: %{seq: newest_seq(thread.id, person), revision: head_revision(thread.id, person)}
+
+    written =
+      Enum.map(rows, fn row ->
+        shared_row!(thread.id, row, now, %{
+          author: @system,
+          sent_by: @system,
+          content: content(row.payload["card"]["set"]),
+          payload: row.payload
+        })
+      end)
+
+    if marks do
+      Arca.SharedThreadMembers.mark!(thread.id, person, marks)
+      Arca.FrameState.sent!(actor, thread.id)
+    end
+
+    shared_note(actor, thread.id)
+    %{rows: written, recorded: false}
+  end
 
   # arca:db-raise-ok inside the caller's transaction
   defp send!(actor, thread_id, frame, attrs) do
@@ -571,25 +787,7 @@ defmodule Arca.Cards do
       do: Repo.rollback(:frame_mismatch)
 
     scope = scope!(actor, thread)
-    now = DateTime.utc_now()
-    canvas = Map.get(attrs, :canvas)
-
-    sending = %{
-      cards: fold!(scope.rows),
-      rows: Enum.group_by(scope.rows, &(&1.card_id || &1.id)),
-      written: []
-    }
-
-    sent =
-      attrs.acts
-      |> Enum.with_index()
-      |> Enum.reduce(sending, fn {act, index}, sending ->
-        case plan_send(act, sending, canvas, now, thread) do
-          {:ok, sending} -> sending
-          {:error, reason} -> Repo.rollback({:entry, index, reason})
-        end
-      end)
-
+    sent = plan_acts!(attrs, scope, thread, DateTime.utc_now(), nil)
     rows = Enum.reverse(sent.written)
 
     written =
@@ -619,6 +817,26 @@ defmodule Arca.Cards do
     %{rows: written, recorded: recorded}
   end
 
+  # Each act of a send planned in order against the cards as the send's
+  # earlier acts leave them; the first refused rolls the send back.
+  # arca:db-raise-ok inside the caller's transaction
+  defp plan_acts!(attrs, scope, thread, now, by) do
+    sending = %{
+      cards: fold!(scope.rows),
+      rows: Enum.group_by(scope.rows, &(&1.card_id || &1.id)),
+      written: []
+    }
+
+    attrs.acts
+    |> Enum.with_index()
+    |> Enum.reduce(sending, fn {act, index}, sending ->
+      case plan_send(act, sending, %{canvas: Map.get(attrs, :canvas), by: by}, now, thread) do
+        {:ok, sending} -> sending
+        {:error, reason} -> Repo.rollback({:entry, index, reason})
+      end
+    end)
+  end
+
   # One act of a send, checked against the cards as the send's earlier
   # acts leave them: the frame's reach, the card named once, then the
   # act's own checks (`check_act/2`); its row, folded with its card's own rows, is held to the
@@ -627,7 +845,7 @@ defmodule Arca.Cards do
   # stood, as no act sets a relation (`Prima.Card`'s fields a person
   # sets), and a dismissal hides the cards inside its card, the one way
   # an act moves another card.
-  defp plan_send(act, sending, canvas, now, thread) when is_map(act) do
+  defp plan_send(act, sending, sender, now, thread) when is_map(act) do
     card_id = act["card"]
 
     with :ok <-
@@ -647,7 +865,7 @@ defmodule Arca.Cards do
            kind: "card",
            card_id: card_id,
            card_rev: current.revision + 1,
-           payload: %{"card" => Map.put(body, "canvas", canvas)},
+           payload: %{"card" => act_body(body, sender)},
            inserted_at: now,
            thread_id: thread.id,
            seq: nil
@@ -677,7 +895,14 @@ defmodule Arca.Cards do
     end
   end
 
-  defp plan_send(_act, _sending, _canvas, _now, _thread), do: {:error, :invalid_act}
+  defp plan_send(_act, _sending, _sender, _now, _thread), do: {:error, :invalid_act}
+
+  # An act as its row keeps it: the canvas that sent it, and in a shared
+  # thread the member whose screen did.
+  defp act_body(body, %{canvas: canvas, by: nil}), do: Map.put(body, "canvas", canvas)
+
+  defp act_body(body, %{canvas: canvas, by: by}),
+    do: Map.merge(body, %{"canvas" => canvas, "by" => by})
 
   # A card's own fields with the relations the reach's fold stood.
   defp stood(fields, current),
@@ -987,9 +1212,22 @@ defmodule Arca.Cards do
   committed meanwhile is seen whole or not at all. A thread the actor's
   athanor does not hold, a crew thread, or a key that names no card is
   `{:error, :not_found}`.
+
+  A shared thread's side takes the platform actor and its reader in
+  `:user`, and reads its cards through the reader's seat, the seat, the
+  thread open and its card rows in one statement:
+  each card with no jobs and no files, its `threads` that thread alone,
+  no `jobs`, and beside them the `thread` read (its row). A thread
+  without the seat, or closed, is `{:error, :not_found}`.
   """
   @spec read(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, %{cards: [entry()], jobs: [job()], jobs_more: non_neg_integer()}}
+          {:ok,
+           %{
+             required(:cards) => [entry()],
+             required(:jobs) => [job()],
+             required(:jobs_more) => non_neg_integer(),
+             optional(:thread) => map()
+           }}
           | {:error, term()}
   def read(actor, thread_id, opts \\ [])
 
@@ -1001,7 +1239,50 @@ defmodule Arca.Cards do
     |> Arca.Data.project()
   end
 
+  def read(%Prima.Actor{scope: :platform} = actor, thread_id, opts)
+      when is_binary(thread_id) and is_list(opts) do
+    case Keyword.get(opts, :user) do
+      person when is_binary(person) and person != "" ->
+        Repo.Errors.on_file(actor, "Arca.Cards.read", fn ->
+          Repo.read_transaction(fn -> Repo.committed(read_shared!(thread_id, person, opts)) end)
+        end)
+        |> Arca.Data.project()
+
+      _no_reader ->
+        {:error, :not_found}
+    end
+  end
+
   def read(%Prima.Actor{}, _thread_id, _opts), do: {:error, :no_athanor}
+
+  defp read_shared!(thread_id, person, opts) do
+    with {%Thread{} = thread, rows} <- seat_rows(thread_id, person, :open),
+         scope = shared_scope(rows),
+         {:ok, cards} <- Prima.Card.fold_set(scope.rows),
+         {:ok, ids} <- chosen(Keyword.get(opts, :card), cards, scope, thread) do
+      entries =
+        cards
+        |> Map.take(ids)
+        |> Map.values()
+        |> Enum.sort_by(& &1.seq)
+        |> Enum.map(fn card ->
+          %{
+            card: card,
+            key: key(scope, thread, card),
+            jobs: [],
+            jobs_more: 0,
+            files: [],
+            files_more: 0,
+            threads: [thread.id]
+          }
+        end)
+
+      {:ok, %{cards: entries, jobs: [], jobs_more: 0, thread: thread}}
+    else
+      {:error, {_kind, _id, _reason} = unreadable} -> {:error, {:unreadable_card, unreadable}}
+      _no_seat_or_closed -> {:error, :not_found}
+    end
+  end
 
   # arca:db-raise-ok inside the caller's transaction
   defp read!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, opts) do
@@ -1508,6 +1789,137 @@ defmodule Arca.Cards do
       :error ->
         nil
     end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A shared thread's side
+  # ---------------------------------------------------------------------------
+
+  # The person an athanor is: its owner, for whom its Aqua writes.
+  defp owner(athanor_id) do
+    Repo.one(from(a in Athanor, where: a.id == ^athanor_id, select: a.owner_user_id))
+  end
+
+  # A write's shared thread: locked, then the person's seat and the
+  # thread's card rows read in one statement, the thread open. Answers
+  # the thread and the reach of its cards.
+  # arca:db-raise-ok inside the caller's transaction
+  defp seated!(thread_id, person) do
+    with %Thread{} <- Arca.SharedThreads.lock!(thread_id),
+         {%Thread{} = thread, rows} <- seat_rows(thread_id, person, :any) do
+      if thread.archived_at, do: Repo.rollback(:archived)
+      {thread, shared_scope(rows)}
+    else
+      _none -> Repo.rollback(:thread_not_found)
+    end
+  end
+
+  # The thread, read from `person`'s active seat in it, with its card rows,
+  # in one statement; nil without the seat, or closed when `:open`.
+  # arca:unscoped-ok a shared thread is no athanor's; its card rows are read through the reader's own seat.
+  defp seat_rows(thread_id, person, which) do
+    query =
+      from(m in SharedThreadMember,
+        join: t in Thread,
+        on: t.id == m.thread_id and is_nil(t.athanor_id),
+        left_join: c in Message,
+        on: c.thread_id == m.thread_id and is_nil(c.athanor_id) and c.kind == "card",
+        where: m.thread_id == ^thread_id and m.user_id == ^person and m.status == "active",
+        select: {t, c}
+      )
+
+    query =
+      if which == :open, do: from([_m, t] in query, where: is_nil(t.archived_at)), else: query
+
+    case Repo.all(query) do
+      [] -> nil
+      [{thread, _} | _] = rows -> {thread, for({_, %Message{} = row} <- rows, do: row)}
+    end
+  end
+
+  # A shared thread's reach: its own cards alone, named by plain keys.
+  defp shared_scope(rows) do
+    firsts = Enum.filter(rows, &is_nil(&1.card_id))
+
+    %{
+      rows: Enum.map(rows, &fold_row/1),
+      firsts: Map.new(firsts, &{&1.id, &1}),
+      seqs: Map.new(firsts, &{&1.id, &1.seq}),
+      days: %{}
+    }
+  end
+
+  # The act's frame credential, read live in the act's transaction after
+  # the thread's lock: the person's, bound to the thread, active, live and
+  # not past its deadline. Every end of a frame's right revokes it, so
+  # this one read stands for each.
+  # arca:unscoped-ok a shared thread's frame credential is read by its id, bound to the thread and its person.
+  # arca:db-raise-ok inside the caller's transaction
+  defp live!(id, thread_id, person) do
+    now = DateTime.utc_now()
+
+    live =
+      from(f in FrameCredential,
+        where: f.id == ^id,
+        where: f.thread == ^thread_id and f.user_id == ^person,
+        where: f.state == "active" and f.purpose == "live" and f.deadline > ^now
+      )
+      |> Repo.exists?()
+
+    unless live, do: Repo.rollback(:revoked)
+  end
+
+  # The thread's newest row's `seq`, through the person's seat.
+  # arca:unscoped-ok a shared thread is no athanor's; its rows are read through the sender's own seat.
+  defp newest_seq(thread_id, person) do
+    from(s in Message,
+      join: m in SharedThreadMember,
+      on: m.thread_id == s.thread_id and m.user_id == ^person and m.status == "active",
+      where: s.thread_id == ^thread_id and is_nil(s.athanor_id),
+      select: max(s.seq)
+    )
+    |> Repo.one()
+    |> Kernel.||(0)
+  end
+
+  # The thread's state head revision, 0 while it has none, through the
+  # person's seat.
+  # arca:unscoped-ok a shared thread's state is no athanor's; its head is read through the sender's own seat.
+  defp head_revision(thread_id, person) do
+    from(f in FrameState,
+      join: m in SharedThreadMember,
+      on: m.thread_id == f.scope and m.user_id == ^person and m.status == "active",
+      where: f.scope == ^thread_id and f.key == "" and is_nil(f.athanor_id),
+      select: f.revision
+    )
+    |> Repo.one()
+    |> Kernel.||(0)
+  end
+
+  # A card row of a shared thread through its one insert, under the lock
+  # the caller holds.
+  # arca:db-raise-ok inside the caller's transaction
+  defp shared_row!(thread_id, row, now, fields) do
+    fields =
+      Map.merge(fields, %{
+        id: row.id,
+        kind: "card",
+        card_id: row.card_id,
+        card_rev: row.card_rev,
+        payload: Jason.encode!(fields.payload)
+      })
+
+    case Arca.SharedMessages.insert!(thread_id, fields, now) do
+      {:ok, %Message{} = written} -> written
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  # A shared thread's write, announced after the outermost transaction
+  # commits with its thread and no athanor.
+  defp shared_note(%Prima.Actor{instance: instance}, thread_id) do
+    noted = {instance, nil, thread_id}
+    Repo.after_commit({@event, noted}, fn -> announce(noted) end)
   end
 
   # What a card row's `content` holds: the title and text it sets, so

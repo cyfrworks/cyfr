@@ -587,7 +587,14 @@ defmodule Cyfr.Providers.CardsTest do
       end
 
       before = at.()
-      act!(actor, ws, %{"card" => task.id, "act" => "change", "set" => %{"title" => "New words"}})
+
+      act!(actor, ws, %{
+        "card" => task.id,
+        "act" => "change",
+        "set" => %{"title" => "New words"},
+        "base" => 1
+      })
+
       assert resets() == [ws.id, "daily"]
       assert %{"title" => "New words"} = card(picture(ctx, ws.id), task.id)
       # The canvas's row is the thread's newest activity.
@@ -942,6 +949,44 @@ defmodule Cyfr.Providers.CardsTest do
 
       # `picture/2` holds every item to the declared shape.
       assert %{"title" => nil, "card" => nil} = card(picture(ctx, ws.id), job)
+    end
+  end
+
+  describe "a shared thread's binding" do
+    test "reads its cards through the seat for a member with nothing installed, with no job and no file; the daily binding reads none of them",
+         %{ctx: ctx, actor: actor} do
+      friend = person!("friend")
+      friend_actor = Context.actor(friend.ctx)
+      platform = Arca.Test.Actor.platform()
+
+      {:ok, thread} =
+        Arca.SharedThreads.create(platform, %{title: "Trip", created_by: friend.user.id})
+
+      {:ok, _} = Arca.SharedThreadMembers.seat(platform, thread.id, actor.user_id, friend.user.id)
+
+      today = day!(friend_actor, Date.utc_today())
+      turn = turn!(friend_actor, today)
+
+      {:ok, [%{id: id}]} =
+        Cards.put(platform, turn.id, %{
+          fence: turn.fence,
+          cards: [%{"title" => "Tickets", "kind" => "task"}],
+          thread: thread.id,
+          athanor_id: friend_actor.athanor_id
+        })
+
+      cancel!(friend_actor, turn)
+
+      items = picture(ctx, thread.id)
+      assert Enum.sort(Enum.uniq(Enum.map(items, & &1["kind"]))) == ["card", "thread"]
+      assert %{"title" => "Tickets", "card_key" => "C1"} = card(items, id)
+      assert %{"title" => "Trip", "at_work" => [], "of" => 1} = own(items, thread.id)
+
+      refute Enum.any?(picture(ctx, "daily"), &(&1["id"] == id))
+      refute Enum.any?(picture(friend.ctx, "daily"), &(&1["id"] == id))
+
+      stranger = person!("stranger")
+      assert {:error, :not_found} = Provider.picture(stranger.ctx, thread.id)
     end
   end
 

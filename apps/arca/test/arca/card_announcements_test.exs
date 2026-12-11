@@ -241,7 +241,9 @@ defmodule Arca.CardAnnouncementsTest do
       assert_told(ref, actor, day)
 
       {:ok, _} =
-        canvas(actor, day, [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}}])
+        canvas(actor, day, [
+          %{"card" => id, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}
+        ])
 
       assert_told(ref, actor, day)
 

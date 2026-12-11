@@ -272,6 +272,62 @@ defmodule Arca.SharedMessagesTest do
     end
   end
 
+  describe "with a thread's cards between its lines" do
+    test "two lines with forty card rows between are the tail of two, a page after a cursor its lines, and a card's move counts nothing unread",
+         %{by: by, thread: thread} do
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      {:ok, one} = SharedMessages.append(server(), thread.id, %{author: other, content: "one"})
+      card = card_row!(thread, nil, 1)
+      for rev <- 2..40, do: card_row!(thread, card.id, rev)
+      {:ok, two} = SharedMessages.append(server(), thread.id, %{author: other, content: "two"})
+      assert two.seq == one.seq + 41
+
+      assert {:ok, tail} = SharedMessages.latest(server(), thread.id, by, 2)
+      assert Enum.map(tail, & &1.content) == ~w(one two)
+
+      assert {:ok, %{unread: 2, messages: read}} =
+               SharedMessages.read_tail(server(), thread.id, by, 2)
+
+      assert Enum.map(read, & &1.content) == ~w(one two)
+
+      {:ok, three} =
+        SharedMessages.append(server(), thread.id, %{author: other, content: "three"})
+
+      assert {:ok, page} =
+               SharedMessages.list(server(), thread.id, by, after_seq: one.seq, limit: 2)
+
+      assert Enum.map(page, & &1.seq) == [two.seq, three.seq]
+
+      # A card's move writes a card row and no line: the count stands.
+      card_row!(thread, card.id, 41)
+      assert {:ok, %{unread: 3}} = SharedMessages.read_tail(server(), thread.id, by, 2)
+      assert {:ok, [%{unread: 3}]} = SharedThreads.list_for(server(), by)
+    end
+  end
+
+  # A card row of the thread through its one insert, as Aqua writes one.
+  defp card_row!(thread, card_id, rev) do
+    {:ok, {:ok, row}} =
+      Arca.Repo.transaction(fn ->
+        SharedMessages.insert!(
+          thread.id,
+          %{
+            author: "aqua",
+            sent_by: "aqua",
+            kind: "card",
+            card_id: card_id,
+            card_rev: rev,
+            content: "",
+            payload: Jason.encode!(%{"set" => %{"params" => %{"n" => rev}}})
+          },
+          DateTime.utc_now()
+        )
+      end)
+
+    row
+  end
+
   describe "read_tail/4" do
     # Lines written straight into the table, `seq` dense from the next
     # one: as many as a case needs without a page of appends.
