@@ -76,7 +76,8 @@ defmodule Arca.SharedThreads do
   (`place_starter_page/4`). A page is replaced, never removed. Each transition that ends a frame's right to
   the thread revokes those frames in its own transaction and answers
   their owners (`revoke_frames!/2`): a close every frame bound to the
-  thread, a page replaced every frame of the page before.
+  thread, with every seat's marks (`closed!/1`), a page replaced every
+  frame of the page before.
 
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
   `:archived` (a placement in a closed thread),
@@ -388,8 +389,9 @@ defmodule Arca.SharedThreads do
 
   @doc """
   Close the thread `id`, as `by`, who sits in it: its `archived_at`, and
-  every frame bound to the thread revoked in the same transaction, its
-  members left seated, so the thread reopens with no frame of before.
+  in the same transaction every frame bound to the thread revoked and
+  every seat's marks dropped, its members left seated, so the thread
+  reopens with no frame and no pending nudge of before.
   Answers the thread and the frames it revoked, `{user_id, id}` each. One
   closed already answers as it stands, revoking nothing.
   """
@@ -406,7 +408,7 @@ defmodule Arca.SharedThreads do
                %Thread{archived_at: %DateTime{}} = thread -> {:ok, {:stood, thread}}
              end) do
           {:ok, {:stood, thread}} -> {:ok, %{thread: thread, revoked: []}}
-          {:ok, thread} -> {:ok, %{thread: thread, revoked: revoke_frames!(id, [])}}
+          {:ok, thread} -> {:ok, %{thread: thread, revoked: closed!(id)}}
           refused -> refused
         end
       end)
@@ -717,6 +719,18 @@ defmodule Arca.SharedThreads do
         {:error, _} = refused -> {:halt, refused}
       end
     end)
+  end
+
+  @doc false
+  # A close of the thread `thread_id`, inside the caller's transaction
+  # under the thread's lock: every seat's marks go, so a closed thread is
+  # no pending work for the crew and a reopened one begins with none, and
+  # every frame bound to it is revoked; answers the frames' owners.
+  @spec closed!(String.t()) :: [{String.t(), String.t()}]
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def closed!(thread_id) when is_binary(thread_id) do
+    :ok = SharedThreadMembers.unmark!(thread_id)
+    revoke_frames!(thread_id, [])
   end
 
   @doc false
