@@ -1996,7 +1996,7 @@ defmodule Arca.CardsTest do
                shared_act(actor, thread, [change(id, %{"text" => "x"}, 1)], credential)
 
       assert [_] = rows(thread.id)
-      assert {:error, :not_found} = Cards.read(actor, thread.id)
+      assert {:error, :not_found} = shared_read(actor, thread)
     end
 
     test "two frames of one seat share one allowance there, and an own thread charges none",
@@ -2059,17 +2059,20 @@ defmodule Arca.CardsTest do
       [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
 
       assert {:ok, %{cards: [entry], jobs: [], jobs_more: 0, thread: %{id: thread_id}}} =
-               Cards.read(actor, thread.id)
+               shared_read(actor, thread)
 
       assert thread_id == thread.id
       assert %{key: "C1", jobs: [], files: [], threads: [^thread_id], card: %{id: ^id}} = entry
 
       stranger = Arca.Test.Actor.local(athanor_id: "ath_b", user_id: owner_of("ath_b"))
       Arca.Test.Actor.athanor!("ath_b")
-      assert {:error, :not_found} = Cards.read(stranger, thread.id)
+      assert {:error, :not_found} = shared_read(stranger, thread)
+
+      # An athanor's own side answers the thread as one it may not see.
+      assert {:error, :not_found} = Cards.read(actor, thread.id)
 
       {:ok, _} = Arca.SharedThreads.archive(Arca.Test.Actor.platform(), thread.id, mine)
-      assert {:error, :not_found} = Cards.read(actor, thread.id)
+      assert {:error, :not_found} = shared_read(actor, thread)
     end
 
     test "the daily binding reads none of a shared thread's cards", %{
@@ -2115,8 +2118,18 @@ defmodule Arca.CardsTest do
 
   defp change(id, set, base), do: %{"card" => id, "act" => "change", "set" => set, "base" => base}
 
-  defp shared_put(actor, turn, thread, entries),
-    do: Cards.put(actor, turn.id, %{fence: turn.fence, cards: entries, thread: thread.id})
+  # A shared thread's side is the platform's, naming the person or the
+  # athanor whose turn writes.
+  defp platform, do: Arca.Test.Actor.platform()
+
+  defp shared_put(actor, turn, thread, entries) do
+    Cards.put(platform(), turn.id, %{
+      fence: turn.fence,
+      cards: entries,
+      thread: thread.id,
+      athanor_id: actor.athanor_id
+    })
+  end
 
   defp shared_aqua(actor, thread, entries) do
     turn = turn!(actor, day!(actor))
@@ -2152,7 +2165,7 @@ defmodule Arca.CardsTest do
   defp shared_act(actor, thread, acts, credential \\ nil) do
     credential = credential || credential!(actor, thread)
 
-    Cards.send(actor, thread.id, %{
+    Cards.send(platform(), thread.id, %{
       frame: thread.id,
       canvas: @canvas,
       acts: acts,
@@ -2162,8 +2175,10 @@ defmodule Arca.CardsTest do
     })
   end
 
+  defp shared_read(actor, thread), do: Cards.read(platform(), thread.id, user: actor.user_id)
+
   defp shared_card(actor, thread, id) do
-    {:ok, %{cards: cards}} = Cards.read(actor, thread.id)
+    {:ok, %{cards: cards}} = shared_read(actor, thread)
     Enum.find_value(cards, fn %{card: card} -> card.id == id && card end)
   end
 

@@ -205,10 +205,14 @@ defmodule Cyfr.Providers.Cards do
     end
   end
 
-  # A shared thread's binding: its cards read through the person's seat,
-  # the thread beside them; any other id is not found.
+  # A shared thread's binding: its cards read on the platform's side
+  # through the frame's person's seat, the thread beside them; any other
+  # id is not found.
   defp shared_items(actor, subject, today) do
-    with {:ok, %{thread: thread} = read} <- Arca.Cards.read(actor, subject, @read),
+    platform = Prima.Actor.system(actor.instance)
+
+    with {:ok, %{thread: thread} = read} <-
+           Arca.Cards.read(platform, subject, [user: actor.user_id] ++ @read),
          do: {:ok, built(thread, read, today, %{})}
   end
 

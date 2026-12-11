@@ -968,10 +968,11 @@ defmodule Cyfr.Providers.CardsTest do
       turn = turn!(friend_actor, today)
 
       {:ok, [%{id: id}]} =
-        Cards.put(friend_actor, turn.id, %{
+        Cards.put(platform, turn.id, %{
           fence: turn.fence,
           cards: [%{"title" => "Tickets", "kind" => "task"}],
-          thread: thread.id
+          thread: thread.id,
+          athanor_id: friend_actor.athanor_id
         })
 
       cancel!(friend_actor, turn)
