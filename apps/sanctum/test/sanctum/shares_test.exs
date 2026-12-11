@@ -1464,6 +1464,58 @@ defmodule Sanctum.SharesTest do
       end
     end
 
+    test "the store takes a share's id of its own form alone, refuses a line with no id and " <>
+           "an id a share already holds, each with nothing written",
+         %{terry: terry, alice: alice} do
+      traders = thread!(terry, [alice])
+      actor = Context.actor(terry)
+      "t:local." <> first = tincture!(terry)
+      "t:local." <> second = tincture!(terry)
+      before = lines(traders)
+      ok = fn -> :ok end
+
+      to_traders = fn name ->
+        %{publisher: "local", name: name, audience: "thread", thread_id: traders.id}
+      end
+
+      # An id not of the share's form.
+      for bad <- [Prima.UUID7.generate_id("vlt"), "shr_not-an-id", 7] do
+        assert {:error, {:invalid, %{id: _}}} =
+                 Arca.Shares.create(actor, Map.put(to_traders.(first), :id, bad),
+                   verify: ok,
+                   line: "words"
+                 ),
+               inspect(bad)
+      end
+
+      # A line with no id handed in names no share.
+      assert {:error, {:invalid, %{id: _}}} =
+               Arca.Shares.create(actor, to_traders.(first), verify: ok, line: "words")
+
+      assert {:ok, []} = Shares.list(terry)
+      assert lines(traders) == before
+
+      # The primary key refuses a second use of one id.
+      id = Prima.UUID7.generate_id("shr")
+
+      assert {:ok, %{id: ^id, line_thread: thread_id}} =
+               Arca.Shares.create(actor, Map.put(to_traders.(first), :id, id),
+                 verify: ok,
+                 line: "first"
+               )
+
+      assert thread_id == traders.id
+
+      assert {:error, {:invalid, %{id: ["is already a share's"]}}} =
+               Arca.Shares.create(actor, Map.put(to_traders.(second), :id, id),
+                 verify: ok,
+                 line: "second"
+               )
+
+      assert {:ok, [%{id: ^id}]} = Shares.list(terry)
+      assert lines(traders) == before ++ [{terry.user_id, "text", "first", nil}]
+    end
+
     test "its card lists the reagents its manifest names and the owner's standing answers " <>
            "for them by kind, never a value, and says what a visit spends and opens",
          %{terry: terry, alice: alice} do

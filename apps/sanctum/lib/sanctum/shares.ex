@@ -162,14 +162,17 @@ defmodule Sanctum.Shares do
          {:ok, source} <- source_param(params),
          {:ok, shown} <- shareable(ctx, source),
          :ok <- not_shared(ctx, source, audience) do
+      # The share's id is drawn here, with the store's generator, so its
+      # line's words name it; the store writes both in one transaction.
+      id = Prima.UUID7.generate_id("shr")
       attrs = source |> source_attrs() |> Map.merge(audience) |> Map.merge(caps)
       change = sharing_change("share.create", attrs, shown, audience, caps)
 
       with :ok <- Authz.check(ctx, :credential_sharing, change),
            {:ok, share} <-
-             Store.create(Context.actor(ctx), attrs,
+             Store.create(Context.actor(ctx), Map.put(attrs, :id, id),
                verify: fn -> Authz.consume(ctx, {:credential_sharing, change}) end,
-               line: line_words(ctx.instance, source)
+               line: line_words(ctx.instance, source, id)
              ) do
         Authz.consumed(ctx)
         announce(ctx.instance, ctx, :created, share.id)
@@ -276,7 +279,7 @@ defmodule Sanctum.Shares do
   defp write_audience(ctx, share, expected, audience) do
     with {:ok, moved} <-
            Store.set_audience(Context.actor(ctx), share.id, expected, audience,
-             line: line_words(ctx.instance, share_source(share))
+             line: line_words(ctx.instance, share_source(share), share.id)
            ) do
       announce(ctx.instance, ctx, :audience, share.id)
       frames_revoked(ctx.instance, moved.frames)
@@ -1035,12 +1038,12 @@ defmodule Sanctum.Shares do
     }
   end
 
-  # The words of a tincture share's line in a chat, as a function of the
-  # share's id; a key's share writes none.
-  defp line_words(instance, {:tincture, _publisher, name}),
-    do: fn share_id -> name <> " is shared with this chat: " <> link(instance, share_id) end
+  # The words of a tincture share's line in a chat, naming the share by its
+  # visit address; a key's share writes none.
+  defp line_words(instance, {:tincture, _publisher, name}, share_id),
+    do: name <> " is shared with this chat: " <> link(instance, share_id)
 
-  defp line_words(_instance, {:entry, _id}), do: nil
+  defp line_words(_instance, {:entry, _id}, _share_id), do: nil
 
   @doc """
   The visit address of the share `share_id`: the CYFR's shared address

@@ -42,9 +42,9 @@ defmodule Arca.Shares do
   moving a tincture share onto a thread it did not name, insert it through
   `Arca.SharedMessages.insert!/3` after the creator's seat there was read
   under the thread's lock, so a refused share writes no line and no line
-  lands without its share. The line's words are the caller's (`line:`, a
-  function of the share's id); each answer names the thread a line went
-  into as `line_thread`, or nil. The line is history: a revoke, a
+  lands without its share. The line's words are the caller's, plain text
+  (`line:`), and name the share by the id the caller drew and handed in;
+  each answer names the thread a line went into as `line_thread`, or nil. The line is history: a revoke, a
   narrowing or a seat's end leaves it.
 
   ## A share's visits
@@ -133,6 +133,46 @@ defmodule Arca.Shares do
           status: String.t()
         }
 
+  @typedoc "A share as `create/3` answers it: its row, and the thread its line went into or nil."
+  @type created :: %{
+          id: String.t(),
+          athanor_id: String.t(),
+          vault_entry_id: String.t() | nil,
+          publisher: String.t() | nil,
+          name: String.t() | nil,
+          audience: String.t(),
+          thread_id: String.t() | nil,
+          person_daily: non_neg_integer() | nil,
+          total_daily: non_neg_integer() | nil,
+          status: String.t(),
+          created_by: String.t(),
+          inserted_at: DateTime.t() | nil,
+          updated_at: DateTime.t() | nil,
+          line_thread: String.t() | nil
+        }
+
+  @typedoc """
+  A share as `set_audience/5` answers it: `created/0`, and the visits the
+  move revoked, each `{user_id, id}`.
+  """
+  @type moved :: %{
+          id: String.t(),
+          athanor_id: String.t(),
+          vault_entry_id: String.t() | nil,
+          publisher: String.t() | nil,
+          name: String.t() | nil,
+          audience: String.t(),
+          thread_id: String.t() | nil,
+          person_daily: non_neg_integer() | nil,
+          total_daily: non_neg_integer() | nil,
+          status: String.t(),
+          created_by: String.t(),
+          inserted_at: DateTime.t() | nil,
+          updated_at: DateTime.t() | nil,
+          line_thread: String.t() | nil,
+          frames: [{String.t(), String.t()}]
+        }
+
   @typedoc """
   A share with its source entry, nil for a tincture share, and the person
   who owns its athanor.
@@ -190,10 +230,14 @@ defmodule Arca.Shares do
   `attrs.name`, of the actor's athanor with `attrs.audience` (`"everyone"`,
   or `"thread"` with `attrs.thread_id`), with the optional caps
   `attrs.person_daily` and `attrs.total_daily` (absent for no limit). The
-  actor names the creator (`user_id`).
+  actor names the creator (`user_id`). `attrs.id` is the share's id when
+  the caller drew it, of the share's own form (`shr_`), drawn here when
+  absent.
 
   Refusals, each with nothing written, are the module doc's. A row outside
-  the share's rules is `{:error, {:invalid, errors}}` before any query.
+  the share's rules, an id not of the share's form, and a line with no id
+  handed in are `{:error, {:invalid, errors}}` before any query; an id a
+  share already holds is refused by the primary key, the same way.
 
   `opts[:verify]` (required) is the caller's check, run once every lock is held and
   before the insert: `:ok`, or `{:error, reason}`, which rolls the
@@ -201,12 +245,12 @@ defmodule Arca.Shares do
   proof and the share commit together. The rows carry no standing: a
   person and their own athanor read active after a leave that retires
   them, so `verify:` is also where the caller establishes that the
-  creator stands. `opts[:line]`, a function of the share's id answering
-  the line's words, is read when a tincture is shared to a thread (the
-  module doc); the answer's `line_thread` names that thread, nil otherwise.
+  creator stands. `opts[:line]`, the line's words naming `attrs.id`, is
+  written when a tincture is shared to a thread (the module doc); the
+  answer's `line_thread` names that thread, nil otherwise.
   """
   @spec create(Prima.Actor.t(), map(), keyword()) ::
-          {:ok, share()}
+          {:ok, created()}
           | {:error,
              :not_own_athanor
              | :not_member
@@ -225,9 +269,28 @@ defmodule Arca.Shares do
              is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
+    with {:ok, id} <- share_id(attrs, opts) do
+      create(actor, id, attrs, verify, opts)
+    end
+  end
+
+  def create(%Prima.Actor{athanor_id: athanor_id}, attrs, opts)
+      when resolved(athanor_id) and is_map(attrs) and is_list(opts),
+      do: {:error, :no_person}
+
+  def create(%Prima.Actor{}, attrs, opts) when is_map(attrs) and is_list(opts),
+    do: {:error, :no_athanor}
+
+  defp create(
+         %Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor,
+         id,
+         attrs,
+         verify,
+         opts
+       ) do
     changeset =
       Share.changeset(%{
-        id: Prima.UUID7.generate_id("shr"),
+        id: id,
         athanor_id: athanor_id,
         vault_entry_id: Map.get(attrs, :entry_id),
         publisher: Map.get(attrs, :publisher),
@@ -257,12 +320,24 @@ defmodule Arca.Shares do
     end
   end
 
-  def create(%Prima.Actor{athanor_id: athanor_id}, attrs, opts)
-      when resolved(athanor_id) and is_map(attrs) and is_list(opts),
-      do: {:error, :no_person}
+  # The share's id: the caller's, of the share's own form, when it hands
+  # one (it drew it to write the id into a line's words), drawn here
+  # otherwise. A line names its share, so a line with no id is refused;
+  # the primary key refuses an id a share already holds.
+  defp share_id(%{id: id}, _opts) when is_binary(id) do
+    if Prima.UUID7.id?(id, "shr"),
+      do: {:ok, id},
+      else: {:error, {:invalid, %{id: ["is a share's id (shr_…)"]}}}
+  end
 
-  def create(%Prima.Actor{}, attrs, opts) when is_map(attrs) and is_list(opts),
-    do: {:error, :no_athanor}
+  defp share_id(%{id: other}, _opts) when not is_nil(other),
+    do: {:error, {:invalid, %{id: ["is a share's id (shr_…)"]}}}
+
+  defp share_id(_attrs, opts) do
+    if is_nil(Keyword.get(opts, :line)),
+      do: {:ok, Prima.UUID7.generate_id("shr")},
+      else: {:error, {:invalid, %{id: ["is the caller's when a line names the share"]}}}
+  end
 
   # The creator's person row: people first, as every standing transition
   # takes them. A denial and a creation serialize on the transaction's
@@ -368,7 +443,7 @@ defmodule Arca.Shares do
          opts
        )
        when is_binary(publisher) and thread_id != named do
-    words = Keyword.fetch!(opts, :line).(share.id)
+    words = Keyword.fetch!(opts, :line)
     fields = %{author: share.created_by, content: words, kind: "text", sent_by: "person"}
 
     case Arca.SharedMessages.insert!(thread_id, fields, Arca.ServerMetaStorage.now!()) do
@@ -429,15 +504,23 @@ defmodule Arca.Shares do
 
   def destination_complete?(_none), do: false
 
-  # The natural keys' indexes, an entry's and a tincture's, by the names
-  # ecto_sqlite3 reads from SQLite's error text.
+  # The natural keys' indexes, an entry's and a tincture's, and the id's
+  # (the primary key, and the athanor's key the composite references
+  # name), by the names ecto_sqlite3 reads from SQLite's error text.
   defp insert(changeset) do
     changeset
     |> natural_keys()
+    |> Ecto.Changeset.unique_constraint(:id, name: :shares_id_index)
+    |> Ecto.Changeset.unique_constraint(:id, name: :shares_athanor_id_id_index)
     |> Arca.Repo.insert()
     |> case do
-      {:ok, share} -> {:ok, view(share)}
-      {:error, %Ecto.Changeset{}} -> {:error, :already_shared}
+      {:ok, share} ->
+        {:ok, view(share)}
+
+      {:error, %Ecto.Changeset{errors: errors}} ->
+        if Keyword.has_key?(errors, :id),
+          do: {:error, {:invalid, %{id: ["is already a share's"]}}},
+          else: {:error, :already_shared}
     end
   end
 
@@ -488,13 +571,13 @@ defmodule Arca.Shares do
   written.
 
   A tincture share moved onto a thread it did not name writes its line
-  there (the module doc), its words `opts[:line]`'s; and the move revokes
+  there (the module doc), its words `opts[:line]`, plain text; and the move revokes
   the visits of every person the new audience leaves out, in the same
   transaction. The answer names the line's thread as `line_thread` (or
   nil) and the revoked visits as `frames`.
   """
   @spec set_audience(Prima.Actor.t(), String.t(), audience(), audience(), keyword()) ::
-          {:ok, share()}
+          {:ok, moved()}
           | {:error,
              :conflict
              | :not_found
