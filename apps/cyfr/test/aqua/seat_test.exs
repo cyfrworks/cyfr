@@ -398,14 +398,13 @@ defmodule Aqua.SeatTest do
          "tool added to its list asking nothing",
        %{ctx: ctx} do
     {:ok, _row} =
-      Arca.McpServerStorage.insert(actor(ctx), %{
+      Arca.ProgramStorage.insert(actor(ctx), %{
         cap: 0,
         name: "claude",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     on_program = [%{"name" => "aqua", "program" => "claude"}]

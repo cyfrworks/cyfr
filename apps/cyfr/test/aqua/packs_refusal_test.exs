@@ -38,18 +38,13 @@ defmodule Aqua.PacksRefusalTest do
 
   defp brain_row!(ctx, name) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json:
-          Jason.encode!(%{
-            "command" => Opus.Programs.Definition.brain(name).command,
-            "env" => %{}
-          })
+        command: Opus.Programs.Definition.brain(name).command,
+        env: %{}
       })
 
     row

@@ -33,10 +33,10 @@ defmodule Aqua.Files.Agent do
   at, which the soul reads when it hands a job; `avoid`, what to hand it
   never; the brain its turns run on, named once, as a reagent at its name
   (`brain_ref`) or as a program (`program`, the name of the athanor's
-  program row it runs in, unique in the athanor, so a shipped file names
-  the same row in every athanor), and `model`, the model it asks for
-  (for a program, one its harness lists); `options`, the brain
-  options its every request sets (a flat map of strings, integers and
+  program it runs in, one whose talk is brain, unique in the athanor, so
+  a shipped file names the same row in every athanor), and `model`, the
+  model it asks for (for a program, one its harness lists); `options`,
+  the brain options its every request sets (a flat map of strings, integers and
   booleans, which the brain's `describe` declares; for a program, its
   `effort`, one of those its model takes, and its `access`, one of the
   access choices the program's driver lists,

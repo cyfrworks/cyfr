@@ -2103,14 +2103,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       {:ok, _} = Aqua.Files.Index.sync(here)
 
       {:ok, _row} =
-        Arca.McpServerStorage.insert(actor, %{
+        Arca.ProgramStorage.insert(actor, %{
           cap: 0,
           name: "claude",
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "brain",
           home: "kept",
-          config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+          command: "cyfr-claude-code claude",
+          env: %{}
         })
 
       pane = empty_pane(conn, athanor)
@@ -2151,22 +2150,21 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       row! = fn command, enabled ->
         {:ok, _row} =
-          Arca.McpServerStorage.insert(actor, %{
+          Arca.ProgramStorage.insert(actor, %{
             cap: 0,
             name: "claude",
-            transport: "program",
-            mark: "driven",
-            url: nil,
+            talk: "brain",
             home: "kept",
             enabled: enabled,
-            config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+            command: command,
+            env: %{}
           })
       end
 
       missing = said.()
       _off = row!.("cyfr-claude-code claude", false)
       disabled = said.()
-      {:ok, _} = Arca.McpServerStorage.delete(actor, "claude")
+      {:ok, _} = Arca.ProgramStorage.delete(actor, "claude")
       _bare = row!.("npx -y claude", true)
       unfit = said.()
 
@@ -2785,7 +2783,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       held!(mine, row, "session-mine")
       held!(other, row, "session-other")
       {:ok, other_before} = Threads.get(actor, other.id)
-      {:ok, row_before} = Arca.McpServerStorage.get(actor, row.name)
+      {:ok, row_before} = Arca.ProgramStorage.get(actor, row.name)
       {:ok, mine_before} = Threads.get(actor, mine.id)
       pane = open_pane(conn, athanor, mine)
 
@@ -2807,7 +2805,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                })
 
       assert {:ok, ^other_before} = Threads.get(actor, other.id)
-      assert {:ok, ^row_before} = Arca.McpServerStorage.get(actor, row.name)
+      assert {:ok, ^row_before} = Arca.ProgramStorage.get(actor, row.name)
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2835,18 +2833,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # A program row a brain runs on, driven in a kept folder.
   defp program_row!(actor) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: "claude-code",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json:
-          Jason.encode!(%{
-            "command" => "cyfr-claude-code claude",
-            "env" => %{}
-          })
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row

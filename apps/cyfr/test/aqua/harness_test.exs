@@ -329,18 +329,13 @@ defmodule Aqua.HarnessTest do
 
   defp brain_row!(ctx) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "claude-code",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json:
-          Jason.encode!(%{
-            "command" => "cyfr-claude-code claude",
-            "env" => %{}
-          })
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row

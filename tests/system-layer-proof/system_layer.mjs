@@ -27,7 +27,7 @@ const PAGE = `<!doctype html>
   <div id="system-layer" data-open="false" style="display: contents">
     <dialog id="system-layer-dialog">
       <h2>Add a program</h2>
-      <p>Change mcp_servers.create</p>
+      <p>Change programs.create</p>
       <button type="button" id="confirm">Confirm on this device</button>
       <button type="button" id="close">Close</button>
     </dialog>

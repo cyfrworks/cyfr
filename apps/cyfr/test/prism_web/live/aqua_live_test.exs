@@ -656,7 +656,7 @@ defmodule PrismWeb.AquaLiveTest do
         say(fake, row, %{
           "t" => "hello",
           "v" => Opus.Brain.Wire.version(),
-          "driver" => Arca.McpServerStorage.driver(row),
+          "driver" => Arca.ProgramStorage.driver(row),
           "boot" => "b#{System.unique_integer([:positive])}"
         }),
       else: hello!(fake, row)
@@ -1007,7 +1007,7 @@ defmodule PrismWeb.AquaLiveTest do
         say(fake, row, %{
           "t" => "hello",
           "v" => Opus.Brain.Wire.version(),
-          "driver" => Arca.McpServerStorage.driver(row),
+          "driver" => Arca.ProgramStorage.driver(row),
           "boot" => "b#{System.unique_integer([:positive])}"
         })
       end
@@ -1110,7 +1110,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute_received {:control, "sync", _message, _fields}
       assert Cyfr.Instances.Gate.tickets(instance) == out
 
-      {:ok, decisions} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "mcp_servers")
+      {:ok, decisions} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "programs")
       refute Enum.any?(decisions, &(&1.action == "open"))
 
       Cyfr.Test.Sandbox.end_views()
@@ -1362,15 +1362,14 @@ defmodule PrismWeb.AquaLiveTest do
     test "a program member whose row of that name stands disabled or unfit says so and offers no install",
          %{conn: conn, ctx: ctx} do
       {:ok, _idle} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "idle-claude",
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "brain",
           home: "kept",
           enabled: false,
-          config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+          command: "cyfr-claude-code claude",
+          env: %{}
         })
 
       _bare = program_row!(ctx, "bare-claude", "npx -y @anthropic-ai/claude-code")
@@ -3770,7 +3769,7 @@ defmodule PrismWeb.AquaLiveTest do
         fake = backends!()
         from_row = brain_row!(ctx, from)
         to_row = brain_row!(ctx, to)
-        [from_access] = driver_access(Arca.McpServerStorage.driver(from_row))
+        [from_access] = driver_access(Arca.ProgramStorage.driver(from_row))
 
         {:ok, _} =
           Cyfr.Test.AquaTool.call(ctx, %{
@@ -4782,7 +4781,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#set-up-window", "Set up Claude Code")
 
       view |> element(~s([data-test="set-up-install"])) |> render_click()
-      confirmed!(ctx, "mcp_servers.create")
+      confirmed!(ctx, "programs.create")
       assert [row] = rows(ctx, "claude-code")
 
       installed = fn ->
@@ -5140,7 +5139,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert drawn_device == [device]
       assert line["code"] == pasted
 
-      {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "mcp_servers")
+      {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
       {:ok, decisions} = Sanctum.Decisions.list(ctx, [])
 
       for canary <- [page, pasted, device, sent_device] do
@@ -5613,7 +5612,7 @@ defmodule PrismWeb.AquaLiveTest do
       settled(fn -> has_element?(view, docs <> ~s([data-state="answered"])) end, "answered")
 
       {:ok, _} =
-        Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "docs", %{enabled: false})
+        Arca.ConnectionStorage.update(Sanctum.Context.actor(ctx), "docs", %{enabled: false})
 
       send(view.pid, {:refresh, :agents})
       settled(fn -> has_element?(view, docs <> ~s([data-state="off"])) end, "turned off")
@@ -5672,9 +5671,9 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   # `name`, an MCP server of the athanor's over HTTP that declares tools,
-  # resources and prompts and lists `tools` by name, its configuration
-  # `:config`. Silent, it answers nothing, and its client gives up on it
-  # after half a second. Held, while the Agent `:hold` holds true, each
+  # resources and prompts and lists `tools` by name: a connection. Silent,
+  # it answers nothing, and its client gives up on it after half a second.
+  # Held, while the Agent `:hold` holds true, each
   # request tells the test `{:holding, name, pid}` and waits for `:go`.
   defp offering_server!(ctx, name, tools, opts \\ []) do
     stub = Cyfr.Test.HTTPStub.open()
@@ -5725,18 +5724,13 @@ defmodule PrismWeb.AquaLiveTest do
     end)
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: name,
-        url: "http://127.0.0.1:#{stub.port}/#{name}",
-        config_json:
-          Jason.encode!(
-            Map.merge(
-              if(silent?, do: %{"timeout_ms" => 500}, else: %{}),
-              Keyword.get(opts, :config, %{})
-            )
-          )
-      })
+      Arca.ConnectionStorage.insert(
+        Sanctum.Context.actor(ctx),
+        Map.merge(
+          %{cap: 0, name: name, url: "http://127.0.0.1:#{stub.port}/#{name}"},
+          if(silent?, do: %{timeout_ms: 500}, else: %{})
+        )
+      )
 
     on_exit(fn ->
       Emissary.External.ServerSupervisor.stop(
@@ -5940,7 +5934,7 @@ defmodule PrismWeb.AquaLiveTest do
     say(fake, row, %{
       "t" => "hello",
       "v" => Opus.Brain.Wire.version(),
-      "driver" => Arca.McpServerStorage.driver(row),
+      "driver" => Arca.ProgramStorage.driver(row),
       "boot" => "b#{System.unique_integer([:positive])}"
     })
 
@@ -6197,7 +6191,7 @@ defmodule PrismWeb.AquaLiveTest do
               say(fake, row, %{
                 "t" => "hello",
                 "v" => Opus.Brain.Wire.version(),
-                "driver" => Arca.McpServerStorage.driver(row),
+                "driver" => Arca.ProgramStorage.driver(row),
                 "boot" => "b#{System.unique_integer([:positive])}"
               })
             end
@@ -6241,7 +6235,7 @@ defmodule PrismWeb.AquaLiveTest do
             say(fake, row, %{
               "t" => "hello",
               "v" => Opus.Brain.Wire.version(),
-              "driver" => Arca.McpServerStorage.driver(row),
+              "driver" => Arca.ProgramStorage.driver(row),
               "boot" => "b#{System.unique_integer([:positive])}"
             })
 
@@ -6288,7 +6282,7 @@ defmodule PrismWeb.AquaLiveTest do
             say(fake, row, %{
               "t" => "hello",
               "v" => Opus.Brain.Wire.version(),
-              "driver" => Arca.McpServerStorage.driver(row),
+              "driver" => Arca.ProgramStorage.driver(row),
               "boot" => "b#{System.unique_integer([:positive])}"
             })
 
@@ -6328,7 +6322,7 @@ defmodule PrismWeb.AquaLiveTest do
             say(fake, row, %{
               "t" => "hello",
               "v" => Opus.Brain.Wire.version(),
-              "driver" => Arca.McpServerStorage.driver(row),
+              "driver" => Arca.ProgramStorage.driver(row),
               "boot" => "b#{System.unique_integer([:positive])}"
             })
 
@@ -6450,7 +6444,7 @@ defmodule PrismWeb.AquaLiveTest do
   # OpenCode's driver names no account, since OpenCode answers a session
   # with nothing signed in (apps/locus/keeper/cmd/cyfr-acp).
   defp listed(id, models, row) do
-    driver = Arca.McpServerStorage.driver(row)
+    driver = Arca.ProgramStorage.driver(row)
     answer = %{"t" => "models", "id" => id, "models" => models, "access" => driver_access(driver)}
     if driver == "cyfr-opencode", do: answer, else: Map.put(answer, "account", "signed_in")
   end
@@ -6509,14 +6503,13 @@ defmodule PrismWeb.AquaLiveTest do
   # on the Programs page leaves it.
   defp program_row!(ctx, name, command) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+        command: command,
+        env: %{}
       })
 
     row
@@ -6538,7 +6531,7 @@ defmodule PrismWeb.AquaLiveTest do
 
   # The athanor's program rows of `name`.
   defp rows(ctx, name) do
-    {:ok, rows} = Arca.McpServerStorage.list(Sanctum.Context.actor(ctx))
+    {:ok, rows} = Arca.ProgramStorage.list(Sanctum.Context.actor(ctx))
     Enum.filter(rows, &(&1.name == name))
   end
 

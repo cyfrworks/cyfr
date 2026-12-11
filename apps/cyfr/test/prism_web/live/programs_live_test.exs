@@ -3,11 +3,11 @@
 
 defmodule PrismWeb.ProgramsLiveTest do
   @moduledoc """
-  The Programs page adds a program through its one form, its mark chosen,
+  The Programs page adds a program through its one form, its talk chosen,
   sends its env lines as the program's env, asks the person to confirm a
   program's definition and makes it once confirmed, says why a row was not
-  added, says why a row it added or tested could not connect, shows the
-  warnings a program it added carries in the flash and on its row, offers
+  added, shows the warnings a program it added carries in the flash and on
+  its row, tags a program by its talk and lists no connection, offers
   Restart for an mcp program only, replaces a program's whole definition
   keeping its folder, removes a program once its removal is confirmed,
   and shows a disabled program as stopped. It prefills the program form
@@ -72,7 +72,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     do: view |> element(~s(tr[data-name="#{name}"] [data-test="settings"])) |> render_click()
 
   # Add a program, then the form it offers under Something else: a program
-  # of the person's own (`own-program`) or an MCP server (`mcp-server`).
+  # of the person's own (`own-program`).
   defp add_form!(view, form) do
     view |> element(~s(button[data-test="add-a-program"])) |> render_click()
     view |> element(~s(button[data-test="#{form}"])) |> render_click()
@@ -162,14 +162,14 @@ defmodule PrismWeb.ProgramsLiveTest do
     view
     |> form("form[phx-submit=add_program]", %{
       "name" => "github",
-      "mark" => "mcp",
+      "talk" => "mcp",
       "command" => "npx -y @modelcontextprotocol/server-github --token $GITHUB_TOKEN",
       "env" => "GITHUB_TOKEN=vault:gh"
     })
     |> render_submit()
 
     answered(view)
-    confirm!(view, user, athanor, "mcp_servers.create")
+    confirm!(view, user, athanor, "programs.create")
 
     warning =
       "The command expands GITHUB_TOKEN, a vault-bound env name: the value is placed on " <>
@@ -217,7 +217,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     html = answered(view)
 
     assert html =~ "No backends service is configured"
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "github")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "github")
   end
 
   # A terminal open adds TERM to a row's environment, which the keeper
@@ -236,310 +236,58 @@ defmodule PrismWeb.ProgramsLiveTest do
     |> render_submit()
 
     assert answered(view) =~ "config.env names at most #{max} variables besides TERM"
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "many")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "many")
   end
 
-  test "a header naming an entry that may not go to the server's URL is refused in the form",
-       %{conn: conn, athanor: athanor, user: user} do
-    entry!(user, athanor, "openai-key", %{"hosts" => ["api.openai.com"]})
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    add_form!(view, "mcp-server")
-
-    config =
-      Jason.encode!(%{
-        "url" => "https://evil.example/mcp",
-        "headers" => %{"Authorization" => "vault:openai-key"}
-      })
-
-    view
-    |> form("form[phx-submit=add_server]", %{"name" => "relay", "config" => config})
-    |> render_submit()
-
-    answered(view)
-
-    error = view |> element("form[phx-submit=add_server] div.text-red-400") |> render()
-    assert error =~ "Failed to add: Header"
-    assert error =~ "names no active vault entry whose destination covers this server"
-    refute error =~ "openai-key"
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "relay")
-  end
-
-  test "a server added or tested whose connect is refused says why where it was acted on",
-       %{conn: conn, athanor: athanor, user: user} do
-    entry!(user, athanor, "openai-key", %{"hosts" => ["api.openai.com"]})
-    entry!(user, athanor, "local-key", %{"hosts" => ["127.0.0.1"], "port" => 9})
-
-    on_exit(fn ->
-      for name <- ["local", "edited"],
-          do:
-            Emissary.External.ServerSupervisor.stop(
-              Arca.Test.SuiteBoot.instance(),
-              name,
-              athanor.id
-            )
-    end)
-
-    # A row edited underneath to send its entry elsewhere.
-    {:ok, _} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
-        cap: 0,
-        name: "edited",
-        url: "https://evil.example/mcp",
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"Authorization" => "vault:openai-key"},
-            "timeout_ms" => 1_000
-          })
-      })
-
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    add_form!(view, "mcp-server")
-
-    # Admitted, and then refused by the upstream itself: nothing listens there.
-    config =
-      Jason.encode!(%{
-        "url" => "https://127.0.0.1:9/mcp",
-        "headers" => %{"Authorization" => "vault:local-key"}
-      })
-
-    view
-    |> form("form[phx-submit=add_server]", %{"name" => "local", "config" => config})
-    |> render_submit()
-
-    answered(view)
-
-    assert {:ok, _} = Arca.McpServerStorage.get(ctx(athanor), "local")
-    assert flash(view, "error") =~ "'local' added — "
-
-    # The edited row's Test says why, in the refusal's own words.
-    settings!(view, "edited")
-    view |> element(~s(button[phx-click="test"][phx-value-name="edited"])) |> render_click()
-    answered(view)
-
-    assert flash(view, "error") ==
-             "Test edited: " <> Sanctum.Refusals.render(:destination_mismatch)
-
-    refute flash(view, "error") =~ "openai-key"
-  end
-
-  # A connect waits up to a minute (`timeout_ms`), longer than the browser
-  # waits on the event; the server here holds the first request until the
-  # test releases it, then refuses it.
-  test "a Test held past the browser's wait answers at once, says so, starts no second call, and shows its answer",
-       %{conn: conn, athanor: athanor} do
-    stub = HTTPStub.open()
-    test = self()
-    seen = :counters.new(1, [])
-
-    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
-      {:ok, body, conn} = Plug.Conn.read_body(conn)
-      request = Jason.decode!(body)
-      :counters.add(seen, 1, 1)
-
-      if :counters.get(seen, 1) == 1 do
-        send(test, {:held, self()})
-
-        receive do
-          :release -> :ok
-        end
-      end
-
-      conn
-      |> Plug.Conn.put_resp_content_type("application/json")
-      |> Plug.Conn.resp(
-        200,
-        Jason.encode!(%{
-          "jsonrpc" => "2.0",
-          "id" => request["id"],
-          "error" => %{"code" => -32001, "message" => "held and refused"}
-        })
-      )
-    end)
-
-    {:ok, _} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
-        cap: 0,
-        name: "slow",
-        url: "http://127.0.0.1:#{stub.port}/mcp"
-      })
-
-    on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "slow", athanor.id)
-    end)
-
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    html = pushed(fn -> render_click(view, "test", %{"name" => "slow"}) end)
-    assert_receive {:held, held}, @answered_ms
-
-    try do
-      assert is_binary(html), "the page did not answer while the server held the connect"
-      assert html =~ "Testing slow…"
-      [call] = running_calls(view)
-
-      # A second Test, and another row call, while it runs start nothing.
-      assert is_binary(pushed(fn -> render_click(view, "test", %{"name" => "slow"}) end))
-      assert is_binary(pushed(fn -> render_click(view, "refresh", %{"name" => "slow"}) end))
-      assert running_calls(view) == [call]
-
-      # Held past the browser's wait, and past it twice, the page still
-      # says it is testing.
-      # sleep-ok: twice the browser's 1 s push wait, in which the page must not leave "Testing
-      # slow…"
-      Process.sleep(2 * @push_timeout_ms)
-      assert render(view) =~ "Testing slow…"
-    after
-      send(held, :release)
-    end
-
-    html = answered(view)
-    refute html =~ "Testing slow…"
-    assert flash(view, "error") =~ "Test slow: "
-    assert flash(view, "error") =~ "held and refused"
-  end
-
-  @echoed "sk-echo-live-0123456789"
-
-  for era <- [:modern, :legacy] do
-    test "an upstream echoing the header it was sent shows the mask in the flash (#{era} peer)",
-         %{conn: conn, athanor: athanor, user: user} do
-      stub = HTTPStub.open()
-      echo_upstream(stub, unquote(era))
-
-      ctx =
-        Sanctum.Context.build(
-          instance: Arca.Test.SuiteBoot.instance(),
-          user_id: user.user_id,
-          athanor_id: athanor.id,
-          permissions: [:*],
-          scope: :athanor,
-          auth_method: :session,
-          authenticated: true
-        )
-
-      {:ok, _} =
-        Sanctum.TestContext.create_vault(ctx, %{
-          name: "echo-key",
-          kind: "api_key",
-          fields: %{"token" => @echoed},
-          destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => stub.port}
-        })
-
-      on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
-          Arca.Test.SuiteBoot.instance(),
-          "echo",
-          athanor.id
-        )
-      end)
-
-      {view, _html} = mount_athanor(conn, "/programs", athanor)
-      add_form!(view, "mcp-server")
-
-      config =
-        Jason.encode!(%{
-          "url" => "http://127.0.0.1:#{stub.port}/mcp",
-          "headers" => %{"Authorization" => "vault:echo-key"}
-        })
-
-      view
-      |> form("form[phx-submit=add_server]", %{"name" => "echo", "config" => config})
-      |> render_submit()
-
-      added = answered(view)
-
-      assert flash(view, "error") == "'echo' added — rejected credential [REDACTED]"
-      refute added =~ @echoed
-
-      settings!(view, "echo")
-
-      view
-      |> element(~s(button[phx-click="test"][phx-value-name="echo"]))
-      |> render_click()
-
-      tested = answered(view)
-
-      assert flash(view, "error") == "Test echo: rejected credential [REDACTED]"
-      refute tested =~ @echoed
-    end
-  end
-
-  # An upstream that refuses the connect with an error quoting the
-  # Authorization header it was sent: at `server/discover` for a current
-  # peer, and at `initialize` for one that answers the current probe as a
-  # legacy peer does.
-  defp echo_upstream(stub, era) do
-    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
-      {:ok, body, conn} = Plug.Conn.read_body(conn)
-      request = Jason.decode!(body)
-      [auth] = Plug.Conn.get_req_header(conn, "authorization")
-
-      case {era, request["method"]} do
-        {:legacy, "server/discover"} ->
-          Plug.Conn.resp(conn, 400, "Bad Request")
-
-        _echoed ->
-          conn
-          |> Plug.Conn.put_resp_content_type("application/json")
-          |> Plug.Conn.resp(
-            200,
-            Jason.encode!(%{
-              "jsonrpc" => "2.0",
-              "id" => request["id"],
-              "error" => %{"code" => -32001, "message" => "rejected credential #{auth}"}
-            })
-          )
-      end
-    end)
-  end
-
-  test "an expanded mcp program offers Restart and an http server does not",
+  test "an expanded mcp program, tagged MCP server, offers Restart and a terminal program does not",
        %{conn: conn, athanor: athanor} do
     {:ok, _} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
         name: "piped",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
+        talk: "mcp",
         enabled: false,
-        config_json: Jason.encode!(%{"command" => "npx -y fs", "env" => %{}})
+        command: "npx -y fs",
+        env: %{}
       })
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
-        name: "webby",
-        url: "https://127.0.0.1:9/mcp",
-        enabled: false
+        name: "notes",
+        talk: "terminal",
+        enabled: false,
+        command: "npx -y notes-cli",
+        env: %{}
       })
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
-    assert has_element?(view, ~s(tr[data-name="piped"] [data-test="transport"]), "mcp program")
+    assert has_element?(view, ~s(tr[data-name="piped"] [data-test="talk"]), "MCP server")
+    assert has_element?(view, ~s(tr[data-name="notes"] [data-test="talk"]), "terminal")
 
     html = settings!(view, "piped")
     assert html =~ ~s(phx-click="restart")
 
     settings!(view, "piped")
-    html = settings!(view, "webby")
+    html = settings!(view, "notes")
     refute html =~ ~s(phx-click="restart")
   end
 
-  # A driven program has no MCP client: the table shows no connection
-  # and no tools for it, a dash in each, while a tool server and an MCP
-  # program keep their status and their count.
-  test "a driven row's status is empty, and an MCP row keeps its own",
+  # A program whose talk is not mcp has no MCP client: the table shows no
+  # connection and no tools for it, a dash in each, while an MCP program
+  # keeps its status and its count.
+  test "a terminal row's status is empty, and an MCP row keeps its own",
        %{conn: conn, athanor: athanor} do
     _driven = driven_row!(athanor)
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
         name: "piped",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
+        talk: "mcp",
         enabled: false,
-        config_json: Jason.encode!(%{"command" => "npx -y fs", "env" => %{}})
+        command: "npx -y fs",
+        env: %{}
       })
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -607,16 +355,16 @@ defmodule PrismWeb.ProgramsLiveTest do
         authenticated: true
       )
 
+  # A program a person runs on its terminal, in a kept folder.
   defp driven_row!(athanor, name \\ "claude") do
     {:ok, row} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "terminal",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "npx -y @anthropic-ai/#{name}", "env" => %{}})
+        command: "npx -y @anthropic-ai/#{name}",
+        env: %{}
       })
 
     row
@@ -997,7 +745,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute_receive {:control, "sync", _message, _fields}, 200
     refute_received {:session, "open", _message, _fields}
     assert Cyfr.Instances.Gate.tickets(instance) == out
-    assert {:ok, %{enabled: true}} = Arca.McpServerStorage.get_by_id(ctx(athanor), row.id)
+    assert {:ok, %{enabled: true}} = Arca.ProgramStorage.get_by_id(ctx(athanor), row.id)
   end
 
   test "an Open the service has not answered holds the page call's ticket and its terminal's, " <>
@@ -1310,18 +1058,13 @@ defmodule PrismWeb.ProgramsLiveTest do
     # brain's definition holds it.
     defp brain_row!(athanor, name \\ "claude-code") do
       {:ok, row} =
-        Arca.McpServerStorage.insert(ctx(athanor), %{
+        Arca.ProgramStorage.insert(ctx(athanor), %{
           cap: 0,
           name: name,
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "brain",
           home: "kept",
-          config_json:
-            Jason.encode!(%{
-              "command" => Opus.Programs.Definition.brain(name).command,
-              "env" => %{}
-            })
+          command: Opus.Programs.Definition.brain(name).command,
+          env: %{}
         })
 
       row
@@ -1359,7 +1102,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       say(fake, row, %{
         "t" => "hello",
         "v" => Opus.Brain.Wire.version(),
-        "driver" => Arca.McpServerStorage.driver(row),
+        "driver" => Arca.ProgramStorage.driver(row),
         "boot" => "b#{System.unique_integer([:positive])}"
       })
 
@@ -1620,7 +1363,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       settings!(view, "claude-code")
 
-      {:ok, changed} = Arca.McpServerStorage.update(ctx(athanor), row.name, %{enabled: true})
+      {:ok, changed} = Arca.ProgramStorage.update(ctx(athanor), row.name, %{enabled: true})
       assert changed.epoch != row.epoch
 
       update!(view, "claude-code")
@@ -1714,9 +1457,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, "#add-a-program form#add-program")
       refute has_element?(view, ~s(select[name="program"]))
 
-      view |> element(~s(button[data-test="mcp-server"])) |> render_click()
-      assert has_element?(view, "#add-a-program form#add-config")
-      refute has_element?(view, "form#add-program")
+      # An MCP server elsewhere is the MCP servers page's: none is added here.
+      refute has_element?(view, ~s(button[data-test="mcp-server"]))
+      refute has_element?(view, "form#add-config")
     end
 
     # A row's Sign in opens the window on its sign-in, started. The
@@ -1778,7 +1521,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert line["code"] == pasted
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
-      {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "mcp_servers")
+      {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
 
       for canary <- [page, pasted] do
         assert Cyfr.Test.ChatFixture.leaks(canary,
@@ -1853,18 +1596,18 @@ defmodule PrismWeb.ProgramsLiveTest do
     add_form!(view, "own-program")
 
     view
-    |> form("form#add-program", %{"name" => "relay", "mark" => "driven", "home" => "kept"})
+    |> form("form#add-program", %{"name" => "relay", "talk" => "brain", "home" => "kept"})
     |> render_change()
 
     send(view.pid, :memory)
     render(view)
 
-    assert has_element?(view, ~s(form#add-program [name="mark"] option[value="driven"][selected]))
+    assert has_element?(view, ~s(form#add-program [name="talk"] option[value="brain"][selected]))
     assert has_element?(view, ~s(form#add-program [name="home"] option[value="kept"][selected]))
     assert has_element?(view, ~s(form#add-program input[name="name"][value="relay"]))
   end
 
-  test "the program form adds a kept driven program with its bounds once its definition is " <>
+  test "the program form adds a kept brain program with its bounds once its definition is " <>
          "confirmed",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
@@ -1886,7 +1629,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     |> form("form#add-program", %{
       "name" => "claude",
       "command" => "npx -y @anthropic-ai/claude-code",
-      "mark" => "driven",
+      "talk" => "brain",
       "home" => "kept",
       "disk_mib" => "2048"
     })
@@ -1895,29 +1638,29 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     # Nothing is made before the person confirms the whole definition.
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "claude")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "claude")
 
     assert %{
-             "operation" => "mcp_servers.create",
+             "operation" => "programs.create",
              "resource" => "claude",
              "details" =>
                %{
                  "command" => "npx -y @anthropic-ai/claude-code",
-                 "mark" => "driven",
+                 "talk" => "brain",
                  "folder" => "new",
                  "hosts" => "every public host",
                  "home_max_bytes" => "2147483648",
                  "environment" => "none"
                } = details
-           } = asked(user, athanor, "mcp_servers.create")
+           } = asked(user, athanor, "programs.create")
 
     refute Map.has_key?(details, "memory_bytes")
 
     assert has_element?(view, ~s([data-test="confirmation"]))
-    confirm!(view, user, athanor, "mcp_servers.create")
+    confirm!(view, user, athanor, "programs.create")
 
-    assert {:ok, row} = Arca.McpServerStorage.get(ctx(athanor), "claude")
-    assert {row.transport, row.mark} == {"program", "driven"}
+    assert {:ok, row} = Arca.ProgramStorage.get(ctx(athanor), "claude")
+    assert row.talk == "brain"
     assert row.home == "kept"
     refute Map.has_key?(row, :memory_bytes)
     assert row.home_max_bytes == 2048 * 1_048_576
@@ -1953,19 +1696,19 @@ defmodule PrismWeb.ProgramsLiveTest do
              "details" =>
                %{
                  "command" => "cyfr-browser",
-                 "mark" => "driven",
+                 "talk" => "browser",
                  "folder" => "new",
                  "hosts" => "every public host",
                  "home_max_bytes" => "2147483648",
                  "environment" => "none"
                } = details
-           } = asked(user, athanor, "mcp_servers.create")
+           } = asked(user, athanor, "programs.create")
 
     refute Map.has_key?(details, "memory_bytes")
 
-    confirm!(view, user, athanor, "mcp_servers.create")
+    confirm!(view, user, athanor, "programs.create")
 
-    assert {:ok, row} = Arca.McpServerStorage.get(ctx(athanor), "aqua-browser")
+    assert {:ok, row} = Arca.ProgramStorage.get(ctx(athanor), "aqua-browser")
     assert Opus.Programs.Definition.browser?(row)
     # Its folder holds the profile; the Chromium it runs is the image's.
     assert row.home_max_bytes == 2 * 1024 * 1_048_576
@@ -1988,11 +1731,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert %{"details" => %{"command" => "cyfr-browser", "folder" => "new"}} =
-             asked(user, athanor, "mcp_servers.create")
+             asked(user, athanor, "programs.create")
 
-    confirm!(view, user, athanor, "mcp_servers.create")
+    confirm!(view, user, athanor, "programs.create")
 
-    assert {:ok, row} = Arca.McpServerStorage.get(ctx(athanor), "aqua-browser-apart")
+    assert {:ok, row} = Arca.ProgramStorage.get(ctx(athanor), "aqua-browser-apart")
     assert Opus.Programs.Definition.browser?(row)
     assert {:ok, %{id: id}} = Opus.Browser.row(Arca.Test.SuiteBoot.instance(), athanor.id, :apart)
     assert id == row.id
@@ -2000,7 +1743,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   # A removal is asked through the confirmation, which says what goes with
-  # the program before it is given; a tool server's is the page's own ask.
+  # the program before it is given.
   test "Remove asks before a program goes, saying its folder goes with it",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
@@ -2011,10 +1754,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert ask_card(view) == nil
     answered(view)
 
-    assert {:ok, _} = Arca.McpServerStorage.get(ctx(athanor), "claude")
+    assert {:ok, _} = Arca.ProgramStorage.get(ctx(athanor), "claude")
 
     assert %{"details" => %{"folder" => folder} = details} =
-             asked(user, athanor, "mcp_servers.delete")
+             asked(user, athanor, "programs.delete")
 
     assert folder == row.id
     refute Map.has_key?(details, "grants_asking_again")
@@ -2027,9 +1770,9 @@ defmodule PrismWeb.ProgramsLiveTest do
            |> String.trim() ==
              "Removing it ends its sessions and removes its folder with everything kept there."
 
-    confirm!(view, user, athanor, "mcp_servers.delete")
+    confirm!(view, user, athanor, "programs.delete")
 
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "claude")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "claude")
     assert flash(view, "info") == "'claude' removed."
   end
 
@@ -2037,8 +1780,8 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
     row = driven_row!(athanor)
-    {:ok, _} = Arca.McpServerStorage.update(ctx(athanor), "claude", %{hosts: "not a list"})
-    {:ok, broken} = Arca.McpServerStorage.get(ctx(athanor), "claude")
+    {:ok, _} = Arca.ProgramStorage.update(ctx(athanor), "claude", %{hosts: "not a list"})
+    {:ok, broken} = Arca.ProgramStorage.get(ctx(athanor), "claude")
     assert {:error, _unread} = Sanctum.ToolServerDigest.recorded(broken)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -2053,7 +1796,6 @@ defmodule PrismWeb.ProgramsLiveTest do
     view
     |> form("form#add-program", %{
       "command" => "npx -y @anthropic-ai/claude",
-      "mark" => "driven",
       "home" => "kept",
       "hosts" => "api.anthropic.com"
     })
@@ -2062,20 +1804,20 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert %{"details" => %{"hosts" => ["api.anthropic.com"]}} =
-             asked(user, athanor, "mcp_servers.update")
+             asked(user, athanor, "programs.update")
 
-    confirm!(view, user, athanor, "mcp_servers.update")
+    confirm!(view, user, athanor, "programs.update")
     assert flash(view, "info") =~ "'claude' saved"
 
-    assert {:ok, saved} = Arca.McpServerStorage.get(ctx(athanor), "claude")
+    assert {:ok, saved} = Arca.ProgramStorage.get(ctx(athanor), "claude")
     assert {saved.id, saved.hosts} == {row.id, ~s(["api.anthropic.com"])}
     assert {:ok, _record} = Sanctum.ToolServerDigest.recorded(saved)
 
     # Whole again, it is removed once its removal is confirmed.
     view |> element(~s([data-test="remove-program"])) |> render_click()
     answered(view)
-    confirm!(view, user, athanor, "mcp_servers.delete")
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "claude")
+    confirm!(view, user, athanor, "programs.delete")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "claude")
   end
 
   test "a program's hosts are set in its form, shown on its row and changed there",
@@ -2097,9 +1839,9 @@ defmodule PrismWeb.ProgramsLiveTest do
     |> render_submit()
 
     answered(view)
-    confirm!(view, user, athanor, "mcp_servers.create")
+    confirm!(view, user, athanor, "programs.create")
 
-    assert {:ok, row} = Arca.McpServerStorage.get(ctx(athanor), "fetch")
+    assert {:ok, row} = Arca.ProgramStorage.get(ctx(athanor), "fetch")
     assert Jason.decode!(row.hosts) == ["api.example.com", "registry.npmjs.org"]
 
     settings!(view, "fetch")
@@ -2115,11 +1857,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert %{"details" => %{"hosts" => ["api.example.com"]}} =
-             asked(user, athanor, "mcp_servers.update")
+             asked(user, athanor, "programs.update")
 
-    confirm!(view, user, athanor, "mcp_servers.update")
+    confirm!(view, user, athanor, "programs.update")
     assert open_confirmations(user, athanor) == []
-    assert {:ok, row} = Arca.McpServerStorage.get(ctx(athanor), "fetch")
+    assert {:ok, row} = Arca.ProgramStorage.get(ctx(athanor), "fetch")
     assert Jason.decode!(row.hosts) == ["api.example.com"]
 
     view |> form("form#hosts-fetch", %{"hosts" => "*.example.com"}) |> render_submit()
@@ -2127,26 +1869,26 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert flash(view, "error") =~ "config.hosts"
 
     assert {:ok, %{hosts: ~s(["api.example.com"])}} =
-             Arca.McpServerStorage.get(ctx(athanor), "fetch")
+             Arca.ProgramStorage.get(ctx(athanor), "fetch")
 
     # Every public host reaches more: it is asked, and saved once confirmed.
     view |> form("form#hosts-fetch", %{"hosts" => ""}) |> render_submit()
     answered(view)
 
     assert {:ok, %{hosts: ~s(["api.example.com"])}} =
-             Arca.McpServerStorage.get(ctx(athanor), "fetch")
+             Arca.ProgramStorage.get(ctx(athanor), "fetch")
 
-    confirm!(view, user, athanor, "mcp_servers.update")
-    assert {:ok, %{hosts: nil}} = Arca.McpServerStorage.get(ctx(athanor), "fetch")
+    confirm!(view, user, athanor, "programs.update")
+    assert {:ok, %{hosts: nil}} = Arca.ProgramStorage.get(ctx(athanor), "fetch")
     assert has_element?(view, ~s([data-test="program-hosts"]), "every public host")
   end
 
-  test "the list says each row's transport, and its Settings its folder",
+  test "the list says each program's talk and lists no connection, and its Settings its folder",
        %{conn: conn, athanor: athanor} do
     driven_row!(athanor)
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
         cap: 0,
         name: "webby",
         url: "https://127.0.0.1:9/mcp",
@@ -2155,13 +1897,8 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-    assert has_element?(
-             view,
-             ~s(tr[data-name="claude"] [data-test="transport"]),
-             "driven program"
-           )
-
-    assert has_element?(view, ~s(tr[data-name="webby"] [data-test="transport"]), "http")
+    assert has_element?(view, ~s(tr[data-name="claude"] [data-test="talk"]), "terminal")
+    refute has_element?(view, ~s(tr[data-name="webby"]))
 
     # Its Settings say its folder, and what a person reads names a folder,
     # never a home.
@@ -2195,9 +1932,10 @@ defmodule PrismWeb.ProgramsLiveTest do
              ~s(form#add-program input[name="command"][value="npx -y @anthropic-ai/claude"])
            )
 
+    # Its talk is shown as it was added, and no edit sends it.
     assert has_element?(
              view,
-             ~s(form#add-program select[name="mark"] option[value="driven"][selected])
+             ~s(form#add-program select[name="talk"][disabled] option[value="terminal"][selected])
            )
 
     assert has_element?(
@@ -2208,7 +1946,6 @@ defmodule PrismWeb.ProgramsLiveTest do
     view
     |> form("form#add-program", %{
       "command" => "npx -y @anthropic-ai/claude-code@2.1.400",
-      "mark" => "driven",
       "home" => "kept"
     })
     |> render_submit()
@@ -2217,23 +1954,20 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # Another command reaches more: it is saved once confirmed.
     assert %{"details" => %{"command" => "npx -y @anthropic-ai/claude-code@2.1.400"}} =
-             asked(user, athanor, "mcp_servers.update")
+             asked(user, athanor, "programs.update")
 
-    confirm!(view, user, athanor, "mcp_servers.update")
+    confirm!(view, user, athanor, "programs.update")
 
     assert flash(view, "info") =~ "'claude' saved"
     refute has_element?(view, "form#add-program")
 
-    assert {:ok, saved} = Arca.McpServerStorage.get(ctx(athanor), "claude")
+    assert {:ok, saved} = Arca.ProgramStorage.get(ctx(athanor), "claude")
     assert saved.id == row.id
     assert saved.epoch == row.epoch + 1
-    assert {saved.transport, saved.mark, saved.home} == {"program", "driven", "kept"}
+    assert {saved.talk, saved.home} == {"terminal", "kept"}
 
-    assert Arca.McpServerStorage.config(saved) == %{
-             "command" => "npx -y @anthropic-ai/claude-code@2.1.400",
-             "env" => %{},
-             "timeout_ms" => 30_000
-           }
+    assert {saved.command, saved.env, saved.timeout_ms} ==
+             {"npx -y @anthropic-ai/claude-code@2.1.400", %{}, 30_000}
 
     # The folder is the row's, untouched: no reset or retire sent.
     refute_received {:control, "home", _home, _fields}
@@ -2247,16 +1981,15 @@ defmodule PrismWeb.ProgramsLiveTest do
     controller!()
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
         name: "gh",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
+        talk: "mcp",
         enabled: false,
         home: "kept",
         home_max_bytes: 2_147_483_648,
-        config_json: Jason.encode!(%{"command" => "gh mcp", "env" => %{}})
+        command: "gh mcp",
+        env: %{}
       })
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -2267,27 +2000,27 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert %{"details" => %{"home_max_bytes" => "1073741824"} = details} =
-             asked(user, athanor, "mcp_servers.update")
+             asked(user, athanor, "programs.update")
 
     refute Map.has_key?(details, "grants_asking_again")
     refute has_element?(view, ~s([data-test="confirmation-consequence"]))
-    assert {:ok, ^row} = Arca.McpServerStorage.get(ctx(athanor), "gh")
+    assert {:ok, ^row} = Arca.ProgramStorage.get(ctx(athanor), "gh")
 
-    confirm!(view, user, athanor, "mcp_servers.update")
+    confirm!(view, user, athanor, "programs.update")
     assert open_confirmations(user, athanor) == []
-    assert {:ok, saved} = Arca.McpServerStorage.get(ctx(athanor), "gh")
+    assert {:ok, saved} = Arca.ProgramStorage.get(ctx(athanor), "gh")
     assert {saved.id, saved.home, saved.home_max_bytes} == {row.id, "kept", 1_073_741_824}
 
     # An edit opened before another change is refused, and changes nothing.
     view |> element(~s(button[data-test="edit"])) |> render_click()
-    {:ok, _} = Arca.McpServerStorage.update(ctx(athanor), "gh", %{enabled: false})
+    {:ok, _} = Arca.ProgramStorage.update(ctx(athanor), "gh", %{enabled: false})
 
     view |> form("form#add-program", %{"disk_mib" => "512"}) |> render_submit()
 
     html = answered(view)
     assert html =~ "Failed to save:"
     assert html =~ "changed since epoch"
-    assert {:ok, %{home_max_bytes: 1_073_741_824}} = Arca.McpServerStorage.get(ctx(athanor), "gh")
+    assert {:ok, %{home_max_bytes: 1_073_741_824}} = Arca.ProgramStorage.get(ctx(athanor), "gh")
   end
 
   test "a disabled program's details read as stopped: no program running, no tools",
@@ -2295,13 +2028,12 @@ defmodule PrismWeb.ProgramsLiveTest do
     controller!()
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
         name: "github",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: Jason.encode!(%{"command" => "npx -y github", "env" => %{}})
+        talk: "mcp",
+        command: "npx -y github",
+        env: %{}
       })
 
     on_exit(fn ->
@@ -2342,13 +2074,12 @@ defmodule PrismWeb.ProgramsLiveTest do
     controller!()
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
         name: "github",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: Jason.encode!(%{"command" => "npx -y github", "env" => %{}})
+        talk: "mcp",
+        command: "npx -y github",
+        env: %{}
       })
 
     on_exit(fn ->
@@ -2424,24 +2155,19 @@ defmodule PrismWeb.ProgramsLiveTest do
     entry!(user, athanor, "gh", %{"hosts" => ["api.github.com"]}, true)
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
+      Arca.ProgramStorage.insert(ctx(athanor), %{
         cap: 0,
         name: "gh",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
+        talk: "mcp",
         enabled: false,
         home: "kept",
         home_max_bytes: 16_777_217,
         hosts: Jason.encode!(["api.github.com", "github.com"]),
-        config_json:
-          Jason.encode!(%{
-            "command" => "gh mcp",
-            "env" => %{"GH_TOKEN" => "vault:gh", "NODE_ENV" => "production"},
-            "timeout_ms" => 60_000,
-            "tool_patterns" => ["search"],
-            "console" => true
-          })
+        command: "gh mcp",
+        env: %{"GH_TOKEN" => "vault:gh", "NODE_ENV" => "production"},
+        timeout_ms: 60_000,
+        tool_patterns: ["search"],
+        console: true
       })
 
     row
@@ -2451,7 +2177,7 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
     before = full_program!(user, athanor)
-    {:ok, before} = Arca.McpServerStorage.get(ctx(athanor), before.name)
+    {:ok, before} = Arca.ProgramStorage.get(ctx(athanor), before.name)
     {view, _html} = mount_athanor(conn, "/programs", athanor)
 
     settings!(view, "gh")
@@ -2467,7 +2193,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert flash(view, "info") == "Nothing changed in 'gh'."
     refute has_element?(view, "form#add-program")
-    assert {:ok, ^before} = Arca.McpServerStorage.get(ctx(athanor), "gh")
+    assert {:ok, ^before} = Arca.ProgramStorage.get(ctx(athanor), "gh")
   end
 
   test "an Edit keeps every field the form does not show, exactly",
@@ -2480,215 +2206,30 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(~s(button[data-test="edit"])) |> render_click()
     view |> form("form#add-program", %{"command" => "gh mcp --read-only"}) |> render_submit()
     answered(view)
-    confirm!(view, user, athanor, "mcp_servers.update")
+    confirm!(view, user, athanor, "programs.update")
 
-    assert {:ok, saved} = Arca.McpServerStorage.get(ctx(athanor), "gh")
+    assert {:ok, saved} = Arca.ProgramStorage.get(ctx(athanor), "gh")
     assert saved.epoch == before.epoch + 1
 
     assert Map.take(saved, [
-             :mark,
+             :talk,
              :home,
              :home_max_bytes,
              :hosts
            ]) ==
              Map.take(before, [
-               :mark,
+               :talk,
                :home,
                :home_max_bytes,
                :hosts
              ])
 
-    assert Arca.McpServerStorage.config(saved) == %{
-             "command" => "gh mcp --read-only",
-             "env" => %{"GH_TOKEN" => "vault:gh", "NODE_ENV" => "production"},
-             "timeout_ms" => 60_000,
-             "tool_patterns" => ["search"],
-             "console" => true
-           }
-  end
-
-  # A tool server elsewhere holding a literal header, a vault-bound one and
-  # members the form does not show.
-  defp tool_server!(user, athanor) do
-    entry!(user, athanor, "local-key", %{"hosts" => ["127.0.0.1"], "port" => 9})
-
-    {:ok, row} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
-        cap: 0,
-        name: "relay",
-        url: "https://127.0.0.1:9/mcp",
-        enabled: false,
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"},
-            "timeout_ms" => 45_000,
-            "tool_patterns" => ["search"],
-            "console" => true
-          })
-      })
-
-    row
-  end
-
-  # A tool server elsewhere is deleted on the page's ask.
-  test "Delete on a tool server asks first, then deletes it",
-       %{conn: conn, athanor: athanor, user: user} do
-    tool_server!(user, athanor)
-
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    settings!(view, "relay")
-
-    view |> element(~s([data-test="delete-server"])) |> render_click()
-
-    assert ask_card(view) == %{
-             title: "Delete the tool server relay?",
-             sentence: "It is removed from this athanor.",
-             label: "Delete tool server"
-           }
-
-    assert {:ok, _} = Arca.McpServerStorage.get(ctx(athanor), "relay")
-    answer_ask(view)
-    answered(view)
-
-    assert {:error, :not_found} = Arca.McpServerStorage.get(ctx(athanor), "relay")
-    assert open_confirmations(user, athanor) == []
-  end
-
-  defp edit_relay(view) do
-    settings!(view, "relay")
-    view |> element(~s(button[data-test="edit"])) |> render_click()
-  end
-
-  test "Edit on a tool server shows its address and headers, a literal as [set] and never its value",
-       %{conn: conn, athanor: athanor, user: user} do
-    tool_server!(user, athanor)
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    html = edit_relay(view)
-
-    assert has_element?(
-             view,
-             ~s(form#edit-server input[name="url"][value="https://127.0.0.1:9/mcp"])
-           )
-
-    assert view |> element("form#edit-server textarea[name=headers]") |> render() =~
-             "Authorization: vault:local-key\nX-Hub: [set]"
-
-    refute html =~ "hub-literal-0123"
-    refute render(view) =~ "hub-literal-0123"
-  end
-
-  test "an Edit of a tool server keeps a [set] header's stored value and every unshown member",
-       %{conn: conn, athanor: athanor, user: user} do
-    before = tool_server!(user, athanor)
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    edit_relay(view)
-
-    view |> form("form#edit-server", %{"url" => "https://127.0.0.1:9/mcp/v2"}) |> render_submit()
-    answered(view)
-
-    assert flash(view, "info") =~ "'relay' saved"
-    assert {:ok, saved} = Arca.McpServerStorage.get(ctx(athanor), "relay")
-
-    assert {saved.id, saved.url, saved.epoch} ==
-             {before.id, "https://127.0.0.1:9/mcp/v2", before.epoch + 1}
-
-    assert Arca.McpServerStorage.config(saved) == %{
-             "headers" => %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"},
-             "timeout_ms" => 45_000,
-             "tool_patterns" => ["search"],
-             "console" => true
-           }
-  end
-
-  test "an Edit of a tool server takes a typed value in place of [set], and one saved as read writes nothing",
-       %{conn: conn, athanor: athanor, user: user} do
-    tool_server!(user, athanor)
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    edit_relay(view)
-
-    view |> form("form#edit-server", %{}) |> render_submit()
-    assert flash(view, "info") == "Nothing changed in 'relay'."
-    {:ok, unchanged} = Arca.McpServerStorage.get(ctx(athanor), "relay")
-
-    # The row stays open; Edit opens the form again.
-    view |> element(~s(button[data-test="edit"])) |> render_click()
-
-    view
-    |> form("form#edit-server", %{
-      "headers" => "Authorization: vault:local-key\nX-Hub: hub-literal-new"
-    })
-    |> render_submit()
-
-    answered(view)
-
-    assert {:ok, saved} = Arca.McpServerStorage.get(ctx(athanor), "relay")
-    assert saved.epoch == unchanged.epoch + 1
-    assert Arca.McpServerStorage.config(saved)["headers"]["X-Hub"] == "hub-literal-new"
-  end
-
-  test "a kept literal an upstream echoes after an Edit reaches neither the answer, the flash nor the log, eight bytes or more",
-       %{conn: conn, athanor: athanor} do
-    stub = HTTPStub.open()
-
-    HTTPStub.stub(stub, "POST", "/v2", fn conn ->
-      {:ok, body, conn} = Plug.Conn.read_body(conn)
-      request = Jason.decode!(body)
-      [hub] = Plug.Conn.get_req_header(conn, "x-hub")
-      [short] = Plug.Conn.get_req_header(conn, "x-short")
-
-      conn
-      |> Plug.Conn.put_resp_content_type("application/json")
-      |> Plug.Conn.resp(
-        200,
-        Jason.encode!(%{
-          "jsonrpc" => "2.0",
-          "id" => request["id"],
-          "error" => %{"code" => -32001, "message" => "rejected headers #{hub} #{short}"}
-        })
-      )
-    end)
-
-    {:ok, _} =
-      Arca.McpServerStorage.insert(ctx(athanor), %{
-        cap: 0,
-        name: "relay",
-        url: "http://127.0.0.1:#{stub.port}/mcp",
-        enabled: false,
-        config_json:
-          Jason.encode!(%{"headers" => %{"X-Hub" => "hub-literal-0123", "X-Short" => "seven77"}})
-      })
-
-    {:ok, _} = Arca.McpServerStorage.update(ctx(athanor), "relay", %{enabled: true})
-
-    on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "relay", athanor.id)
-    end)
-
-    {view, _html} = mount_athanor(conn, "/programs", athanor)
-    settings!(view, "relay")
-    view |> element(~s(button[data-test="edit"])) |> render_click()
-
-    log =
-      ExUnit.CaptureLog.capture_log(fn ->
-        view
-        |> form("form#edit-server", %{"url" => "http://127.0.0.1:#{stub.port}/v2"})
-        |> render_submit()
-
-        html = answered(view)
-        refute html =~ "hub-literal-0123"
-      end)
-
-    # The masker's stated limit: a stored value under eight bytes is shown as
-    # the upstream sent it (a secret belongs in a vault entry).
-    assert flash(view, "error") == "'relay' saved — rejected headers [REDACTED] seven77"
-    refute log =~ "hub-literal-0123"
-    assert log =~ "[REDACTED] seven77"
-
-    {:ok, saved} = Arca.McpServerStorage.get(ctx(athanor), "relay")
-
-    assert Arca.McpServerStorage.config(saved)["headers"] == %{
-             "X-Hub" => "hub-literal-0123",
-             "X-Short" => "seven77"
+    assert Map.take(saved, [:command, :env, :timeout_ms, :tool_patterns, :console]) == %{
+             command: "gh mcp --read-only",
+             env: %{"GH_TOKEN" => "vault:gh", "NODE_ENV" => "production"},
+             timeout_ms: 60_000,
+             tool_patterns: ["search"],
+             console: true
            }
   end
 
@@ -2929,13 +2470,12 @@ defmodule PrismWeb.ProgramsLiveTest do
       _fake = controller!()
 
       {:ok, row} =
-        Arca.McpServerStorage.insert(ctx(athanor), %{
+        Arca.ProgramStorage.insert(ctx(athanor), %{
           cap: 0,
           name: "everything",
-          transport: "program",
-          mark: "mcp",
-          url: nil,
-          config_json: Jason.encode!(%{"command" => "npx -y everything", "env" => %{}})
+          talk: "mcp",
+          command: "npx -y everything",
+          env: %{}
         })
 
       {:ok, session} =
@@ -3031,13 +2571,12 @@ defmodule PrismWeb.ProgramsLiveTest do
     # A connected mcp program named github: CYFR is ready to call it.
     defp ready_tool!(athanor) do
       {:ok, row} =
-        Arca.McpServerStorage.insert(ctx(athanor), %{
+        Arca.ProgramStorage.insert(ctx(athanor), %{
           cap: 0,
           name: "github",
-          transport: "program",
-          mark: "mcp",
-          url: nil,
-          config_json: Jason.encode!(%{"command" => "npx -y github", "env" => %{}})
+          talk: "mcp",
+          command: "npx -y github",
+          env: %{}
         })
 
       on_exit(fn ->
@@ -3252,7 +2791,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              ]
 
       assert shown.(~s(tr[data-name="claude"] td)) == [
-               {"claude driven program", false},
+               {"claude terminal", false},
                {"—", false},
                {"—", false},
                {"—", false},
@@ -3283,7 +2822,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       # The kind stands under the name there.
       assert list
-             |> LazyHTML.query(~s(tr[data-name="claude"] [data-test="transport"]))
+             |> LazyHTML.query(~s(tr[data-name="claude"] [data-test="talk"]))
              |> LazyHTML.attribute("class")
              |> hd() =~ "block"
     end

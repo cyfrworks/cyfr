@@ -87,7 +87,7 @@ defmodule PrismWeb.SettingsLive do
       each deny that names a person of this CYFR (`door.list`'s `person`):
       the removal of that person's disk, their files in /work, every
       program's folder and those programs' sign-ins, while their athanor
-      is archived (`mcp_servers.remove_disk`). It asks a fresh
+      is archived (`programs.remove_disk`). It asks a fresh
       confirmation through the system layer, whose sheet says what goes,
       that it cannot be undone and what a snapshot brings back; it runs
       off the event, since its answer can take minutes, one at a time, and
@@ -675,7 +675,7 @@ defmodule PrismWeb.SettingsLive do
 
         result =
           PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-            call_tool(ctx, "mcp_servers/remove_disk", args, repeat)
+            call_tool(ctx, "programs/remove_disk", args, repeat)
           end)
 
         send(page, {:disk_removal, tag, person, result})
@@ -697,7 +697,7 @@ defmodule PrismWeb.SettingsLive do
   # Done and still finishing are notices, an answer that did not come a
   # warning, never done and never failed, and any other refusal an error.
   defp disk_removed(socket, person, result) do
-    tool = "mcp_servers/remove_disk"
+    tool = "programs/remove_disk"
 
     case SystemLayer.answer(socket, {:remove_disk, person}, tool, %{"person" => person}, result) do
       {:ok, %{message: message}, socket} ->
@@ -1844,7 +1844,7 @@ defmodule PrismWeb.SettingsLive do
             <span data-test="mode-lite">
               <strong>lite</strong>
               shows the pages for everyday work: Aqua, Files, Vault, Schedules, Webhooks,
-              API Keys, Programs, Settings, Tips and Legal.
+              API Keys, Programs, MCP servers, Settings, Tips and Legal.
             </span>
             <span data-test="mode-dev">
               <strong>dev</strong>
