@@ -11,7 +11,10 @@
 // key on the revision it holds; and Wave tells the thread's other
 // screens a value no one keeps. What the page holds and hears is drawn as
 // data attributes the proof reads: `#spot` carries the value and its
-// revision (`none` once removed or never kept), `#heard` one item per
+// revision (`none` once removed or never kept) and, in `data-picture`,
+// whether what it draws is a whole picture the stream handed it
+// (`whole` from its `snapshot` until a `resync`, `pending` before), with
+// `data-pictures` counting the pictures it took; `#heard` one item per
 // tell heard, `#waved` the last wave this page told, and `#said` the
 // last put's answer.
 
@@ -19,7 +22,7 @@ const KEY = "spot"
 const root = document.getElementById("root")
 root.innerHTML = `
   <h1>state board</h1>
-  <p id="spot" data-value="none" data-revision="0">nothing kept</p>
+  <p id="spot" data-value="none" data-revision="0" data-picture="pending" data-pictures="0">nothing kept</p>
   <p>
     <button id="move" type="button">Move</button>
     <button id="clear" type="button">Clear</button>
@@ -61,7 +64,14 @@ function said(answer) {
 }
 
 function onState(event) {
-  if (event.event === "resync") held = { value: null, revision: 0 }
+  if (event.event === "resync") {
+    held = { value: null, revision: 0 }
+    spotEl.dataset.picture = "pending"
+  }
+  if (event.event === "snapshot") {
+    spotEl.dataset.picture = "whole"
+    spotEl.dataset.pictures = String(Number(spotEl.dataset.pictures) + 1)
+  }
   const item = event.data
   if (event.event !== "frame.state" || !item || item.key !== KEY) return draw()
   held = { value: item.kind === "removed" ? null : item.value, revision: item.revision }

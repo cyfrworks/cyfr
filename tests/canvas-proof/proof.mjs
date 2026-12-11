@@ -1658,6 +1658,8 @@ const boardState = (frame) =>
       ready: root.dataset.ready || null,
       value: spot.dataset.value,
       revision: Number(spot.dataset.revision),
+      picture: spot.dataset.picture,
+      pictures: Number(spot.dataset.pictures),
       said: document.getElementById("said").dataset.outcome,
       waved: document.getElementById("waved").dataset.wave,
       heard: [...document.querySelectorAll("#heard li")].map((li) => ({ wave: li.dataset.wave, from: li.dataset.from })),
@@ -1683,7 +1685,9 @@ async function stepStateBoard(page, name, viewport) {
   try {
     let mine = await showShared(page, board.thread);
     let theirs = await showShared(member, board.thread);
-    const ready = (s) => until(s.frame, boardState, (b) => b.ready === "true", "the state board's streams open", { timeoutMs: 15_000 });
+    // Ready once both streams are open and the board drew the whole picture
+    // its `frame.state` stream handed it, never on the acknowledgement alone.
+    const ready = (s) => until(s.frame, boardState, (b) => b.ready === "true" && b.picture === "whole", "the state board's picture drawn", { timeoutMs: 15_000 });
     await Promise.all([ready(mine), ready(theirs)]);
     const observed = { viewport: `${viewport.width}x${viewport.height}`, member_holds_board: memberHoldsBoard };
     const shows = (s, value, what) => until(s.frame, boardState, (b) => b.value === value, what, { timeoutMs: 10_000 }).catch(async () => null);
@@ -1698,8 +1702,7 @@ async function stepStateBoard(page, name, viewport) {
     await member.reload();
     await member.waitForSelector(".phx-connected", { timeout: 30_000 });
     theirs = await showShared(member, board.thread);
-    await ready(theirs);
-    observed.second_reloaded = await shows(theirs, "2", "the kept value after the second's reload");
+    observed.second_reloaded = await ready(theirs).then((b) => (b.value === "2" ? b : null), () => null);
 
     // Removed on the second screen, gone on both; the first's reload draws
     // it gone.
@@ -1708,8 +1711,7 @@ async function stepStateBoard(page, name, viewport) {
     await page.reload();
     await page.waitForSelector(".phx-connected", { timeout: 30_000 });
     mine = await showShared(page, board.thread);
-    await ready(mine);
-    observed.first_reloaded = await shows(mine, "none", "the removal after the first's reload");
+    observed.first_reloaded = await ready(mine).then((b) => (b.value === "none" ? b : null), () => null);
 
     // Kept again after the removal on the screen that removed it: a create,
     // on base 0, saved and shown on the first's reloaded screen.
