@@ -274,6 +274,49 @@ defmodule Opus.Programs.OperationsTest do
              Operations.handle("programs", ctx, %{"action" => "get", "name" => "quiet"})
   end
 
+  test "get answers the timeout the client waits, the default when none is stored",
+       %{ctx: ctx} do
+    insert!(ctx, Map.merge(@program_row, %{name: "unset", talk: "mcp", enabled: false}))
+
+    insert!(
+      ctx,
+      Map.merge(@program_row, %{name: "set", talk: "mcp", enabled: false, timeout_ms: 5_000})
+    )
+
+    assert {:ok, %{config: %{"timeout_ms" => 30_000}}} =
+             Operations.handle("programs", ctx, %{"action" => "get", "name" => "unset"})
+
+    assert {:ok, %{config: %{"timeout_ms" => 5_000}}} =
+             Operations.handle("programs", ctx, %{"action" => "get", "name" => "set"})
+  end
+
+  test "an add beyond the cap programs and connections share is refused as a limit reached",
+       %{ctx: ctx} do
+    _fake = backends!()
+    Cyfr.Test.Settings.put("max_external_servers_per_athanor", 2)
+    insert!(ctx, Map.merge(@program_row, %{name: "held", talk: "mcp"}))
+
+    {:ok, _connection} =
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "linked",
+        url: "https://api.github.com/mcp"
+      })
+
+    assert {:error, reason} =
+             Sanctum.TestContext.confirming(ctx, fn person ->
+               Operations.handle("programs", person, %{
+                 "action" => "create",
+                 "name" => "third",
+                 "config" => @program_config
+               })
+             end)
+
+    assert reason == {:limit_reached, :max_external_servers_per_athanor, 2}
+    assert %Prima.Refusal{class: :rate_limited} = Prima.Refusal.classify(reason)
+    assert {:error, :not_found} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "third")
+  end
+
   test "list names the talk and the vault entries the env reads", %{ctx: ctx} do
     insert!(ctx, Map.merge(@program_row, %{name: "listed", talk: "mcp"}))
 

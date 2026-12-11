@@ -52,6 +52,35 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
     end
   end
 
+  describe "programs management requires :admin" do
+    # A program's definition binds vault entries to its env, and its
+    # operating actions run it, sign it in, open it or reset its home.
+    # (`remove_disk` is the platform's, refused before any permission.)
+    test "every action of an athanor's program but the listing is denied for an execute-only context" do
+      ctx = execute_only_ctx()
+
+      for action <-
+            ~w(create update delete get test refresh enable disable restart open reset_home
+               upgrade sign_in sign_in_code) do
+        assert {:error, %Prima.Refusal{stage: :admission, reason: reason}} =
+                 Sanctum.Gate.call_external("programs", ctx, %{
+                   "action" => action,
+                   "name" => "some-program"
+                 })
+
+        assert reason == {:missing_permission, :admin},
+               "expected admin denial for #{action}, got: #{inspect(reason)}"
+      end
+    end
+
+    test "the listing stays open to authenticated callers" do
+      ctx = execute_only_ctx()
+
+      assert {:ok, %{programs: _}} =
+               Opus.Programs.Operations.handle("programs", ctx, %{"action" => "list"})
+    end
+  end
+
   describe "registry identity mutations require :entry_manage" do
     test "namespace/token/member mutations are denied for an execute-only context" do
       ctx = execute_only_ctx()

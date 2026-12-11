@@ -446,7 +446,7 @@ defmodule Opus.Programs.Operations do
           {:error, {:conflict, "'#{name}' already exists — change it with update"}}
 
         {:error, :server_cap} ->
-          {:error, "Maximum program and connection limit (#{cap}) reached"}
+          {:error, {:limit_reached, :max_external_servers_per_athanor, cap}}
 
         {:error, reason} ->
           Logger.warning(
@@ -1469,13 +1469,13 @@ defmodule Opus.Programs.Operations do
 
   # The definition as `get` shows it: its command and env as stored (env
   # values are vault templates or the non-secret literals
-  # `Opus.Programs.Definition` allows), the keys a connection's config
-  # shares when set, and its settings.
+  # `Opus.Programs.Definition` allows), the timeout its client waits, the
+  # keys a connection's config shares when set, and its settings.
   defp readable_config(row) do
     %{
       "command" => row.command,
       "env" => row.env || %{},
-      "timeout_ms" => row.timeout_ms,
+      "timeout_ms" => row.timeout_ms || Mcp.default_timeout_ms(),
       "tool_patterns" => row.tool_patterns,
       "console" => if(row.console, do: true)
     }

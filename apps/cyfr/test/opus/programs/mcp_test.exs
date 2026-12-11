@@ -347,6 +347,107 @@ defmodule Opus.Programs.McpTest do
 
   # A key narrowed to a program's tool names it as discovery lists it,
   # `<row>:<tool>`, compared as written (`Sanctum.ApiKey.admit_tool/2`).
+  describe "vault revisions" do
+    # A connect records the revision token of every vault entry the env
+    # names before the env is resolved, and the reconciler's pass stops a
+    # client whose recorded revision moved without an announcement.
+    defp env_row!(ctx, name, env) do
+      {:ok, row} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: name,
+          talk: "mcp",
+          command: "npx -y one",
+          env: env,
+          timeout_ms: 5_000
+        })
+
+      row
+    end
+
+    defp entry!(ctx, name, disclose) do
+      {:ok, entry} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: name,
+          kind: "api_key",
+          fields: %{"token" => "t-" <> name},
+          destination: %{"hosts" => ["api.example.com"]},
+          disclose: disclose
+        })
+
+      entry
+    end
+
+    test "a connect records every env reference, and no literal, before the env is resolved",
+         %{ctx: ctx} do
+      # The second entry is attach-only, so resolving the env is refused:
+      # what was recorded was recorded before anything was resolved.
+      entry!(ctx, "rev-attached", false)
+
+      row =
+        env_row!(ctx, "revs", %{
+          "TOKEN" => "vault:gh-token",
+          "KEY" => "Bearer vault:rev-attached",
+          "NODE_ENV" => "production"
+        })
+
+      assert {:ok, pid} = Mcp.started(row, ctx)
+      assert {:error, _refused} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
+
+      {:ok, expected} =
+        Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, ["gh-token", "rev-attached"])
+
+      assert :sys.get_state(pid).vault_revisions == expected
+      assert map_size(expected) == 2
+      assert Enum.all?(Map.values(expected), &match?({rev, _digest} when is_integer(rev), &1))
+    end
+
+    test "a client whose credential was rotated without an announcement is stopped",
+         %{ctx: ctx, fake: fake} do
+      entry = entry!(ctx, "rev-other", true)
+
+      row =
+        env_row!(ctx, "rotated", %{
+          "TOKEN" => "vault:gh-token",
+          "KEY" => "vault:rev-other",
+          "NODE_ENV" => "production"
+        })
+
+      Scripted.set(fake, :tools, %{row.id => @tools})
+      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
+      start_supervised!(Emissary.External.Reconciler)
+
+      assert {:ok, pid} = Mcp.started(row, ctx)
+      assert {:ok, _tools} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
+
+      {:ok, %{"rev-other" => {payload_rev, _digest}} = expected} =
+        Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, ["gh-token", "rev-other"])
+
+      assert Mcp.vault_revisions(pid) == {:ok, expected}
+      assert map_size(expected) == 2
+      watched = Process.monitor(pid)
+
+      # Nothing moved: the pass leaves it serving.
+      sweep!()
+      refute_received {:DOWN, ^watched, :process, ^pid, _}
+
+      # A rotation whose `vault_changed` never reached this member.
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, stored} = Arca.VaultStorage.get(actor, entry.id)
+      :ok = Arca.VaultStorage.rotate_payload(actor, entry.id, payload_rev, stored.sealed_payload)
+
+      sweep!()
+      assert_receive {:DOWN, ^watched, :process, ^pid, _}, 2_000
+      assert {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, "rotated")
+      assert epoch > row.epoch
+    end
+
+    defp sweep! do
+      send(Emissary.External.Reconciler, :sweep)
+      :sys.get_state(Emissary.External.Reconciler)
+    end
+  end
+
   describe "a key narrowed to a program's tool" do
     @not_named "This API key may run only the tools named when it was made, and this is " <>
                  "not one of them."

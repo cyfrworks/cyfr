@@ -72,10 +72,10 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # call code both kinds share, moved here from
     # `Emissary.External.Server`: none is new.
     "apps/cyfr/lib/opus/programs/mcp.ex" => 10,
-    # A program's twins of `Emissary.External.Provider`'s sentences, the
-    # cap both tables share, a refresh and an enable or disable that
-    # failed, each said once per family since the one tool became two.
-    "apps/cyfr/lib/opus/programs/operations.ex" => 3,
+    # A program's twins of `Emissary.External.Provider`'s sentences, a
+    # refresh and an enable or disable that failed, each said once per
+    # family since the one tool became two.
+    "apps/cyfr/lib/opus/programs/operations.ex" => 2,
     # What is wrong with the values offered (an empty field, a cron
     # expression, a reference that does not resolve) and the cap reached.
     "apps/cyfr/lib/opus/schedules/provider.ex" => 3,
