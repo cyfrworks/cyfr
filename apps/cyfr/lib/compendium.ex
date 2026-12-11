@@ -209,7 +209,7 @@ defmodule Compendium do
   (`Sanctum.SharedThreads.page/3`), whatever the person installed or
   removed. A visit's frame, bound to a share, reads the owner's release
   through the share at the version `reference` names, which must still
-  carry the binding's digest (`Sanctum.TinctureAuth.shared_page/3`), never
+  carry the binding's digest (`Sanctum.TinctureAccess.get_shared/3`), never
   the person's registry nor the owner's newest. Any other frame reads the
   registry: the version `reference` names must still carry the binding's
   digest (`inspect_entry/2`).
@@ -266,22 +266,22 @@ defmodule Compendium do
   # while the share admits the context's person: any refusal there is a
   # frame whose release moved.
   defp visit_release(
-         %Context{instance: instance, user_id: user_id, athanor_id: athanor_id},
+         %Context{} = ctx,
          share,
          %{publisher: publisher, name: name, version: version},
          digest
-       )
-       when is_binary(user_id) do
-    authority = %{user_id: user_id, athanor_id: athanor_id, share: share, version_digest: digest}
+       ) do
+    case Sanctum.TinctureAccess.get_shared(ctx, share, %{version: version, version_digest: digest}) do
+      {:ok, %{tincture: %{publisher: ^publisher, name: ^name, manifest: manifest}}} ->
+        {:ok, frame_manifest(manifest)}
 
-    case Sanctum.TinctureAuth.shared_page(instance, authority, [publisher, name, version]) do
-      {:ok, _owner, %{manifest: manifest}} -> {:ok, frame_manifest(manifest)}
-      {:error, :unavailable} -> {:error, Prima.Refusal.classify(:unavailable)}
-      {:error, _not_offered_or_moved} -> {:error, frame_moved()}
+      {:error, :unavailable} ->
+        {:error, Prima.Refusal.classify(:unavailable)}
+
+      _own_not_offered_another_or_moved ->
+        {:error, frame_moved()}
     end
   end
-
-  defp visit_release(%Context{}, _share, _reference, _digest), do: {:error, frame_moved()}
 
   defp frame_manifest(manifest) when is_map(manifest), do: manifest
 

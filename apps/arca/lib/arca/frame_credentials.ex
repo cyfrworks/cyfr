@@ -407,8 +407,8 @@ defmodule Arca.FrameCredentials do
     end
   end
 
-  # arca:unscoped-ok the share is another athanor's, read by its id for the
-  # row's own person (`Arca.Shares.admits?/2`).
+  # The share is another athanor's, read by its id for the row's own
+  # person (`Arca.Shares.admits?/2`, which carries the read's marker).
   defp visit_drawn(changeset, share_id) do
     if Arca.Shares.admits?(share_id, Ecto.Changeset.get_field(changeset, :user_id)),
       do: :ok,

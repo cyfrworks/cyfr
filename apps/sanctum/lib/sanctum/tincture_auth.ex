@@ -1116,15 +1116,15 @@ defmodule Sanctum.TinctureAuth do
       )
       when is_binary(share) and is_binary(user_id) and user_id != "" and is_binary(digest) do
     # The person the credential names, as the share's offer reads them
-    # (`Sanctum.Shares.visit/2`): its standing was read with the credential.
+    # (`Sanctum.Shares.visit/2`), whose standing was read with the
+    # credential: the server's own read for them, which holds no
+    # permission and runs nothing.
     visitor =
-      Context.build(
-        instance: instance,
+      Context.internal(instance,
         user_id: user_id,
         athanor_id: athanor_id,
         scope: :athanor,
-        auth_method: :tincture,
-        authenticated: true
+        permissions: []
       )
 
     case Sanctum.TinctureAccess.get_shared(visitor, share, %{
