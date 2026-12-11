@@ -95,7 +95,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # The entry rule's sentences, which the tincture validators return to
     # a publisher; the facade answers the same rule typed.
     "apps/cyfr/lib/compendium/tincture.ex" => 7,
-    "apps/cyfr/lib/emissary/external/provider.ex" => 4,
+    "apps/cyfr/lib/emissary/external/provider.ex" => 3,
     "apps/cyfr/lib/compendium/fork.ex" => 5,
     "apps/cyfr/lib/compendium/oci/reference.ex" => 5,
     "apps/prima/lib/prima/limits.ex" => 7,
