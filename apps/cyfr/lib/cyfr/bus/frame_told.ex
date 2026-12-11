@@ -4,7 +4,8 @@
 defmodule Cyfr.Bus.FrameTold do
   @moduledoc """
   A frame told the other open frames of its scope something: `value`,
-  from the person `from`. Never stored. An own thread's or the shelf's
+  from the person `from`, by the connection `sender`, which never hears
+  it back however late it arrives. Never stored. An own thread's or the shelf's
   scope rides the tenant `Cyfr.Bus.frame_told/2` topic; a shared thread's
   rides its instance row (`Cyfr.Bus.shared_thread_told/1`), whose payload
   names no athanor (`global/2`). The stream a page reads (`frame.told`)
@@ -17,10 +18,10 @@ defmodule Cyfr.Bus.FrameTold do
   alias Cyfr.Bus.Payload
 
   @kinds [:told]
-  @fields [:scope, :value, :from, :revision, :at]
+  @fields [:scope, :value, :from, :sender, :revision, :at]
 
   @enforce_keys [:athanor_id, :kind, :scope, :from]
-  defstruct [:instance, :athanor_id, :kind, :scope, :value, :from, :revision, :at]
+  defstruct [:instance, :athanor_id, :kind, :scope, :value, :from, :sender, :revision, :at]
 
   @type kind :: :told
 
@@ -31,6 +32,7 @@ defmodule Cyfr.Bus.FrameTold do
           scope: String.t(),
           value: term(),
           from: String.t(),
+          sender: pid() | nil,
           revision: non_neg_integer(),
           at: DateTime.t()
         }

@@ -302,6 +302,11 @@ defmodule Arca.SeatSeamTest do
        "a send's marks on the seats its toggles cover, in the sender's transaction after " <>
          "its seat was read under the thread's lock; bound: that one thread's seats",
        [thread_members: [:send_mine, :send_others, :status, :thread_id, :told_seq, :user_id]]},
+    "Arca.SharedThreadMembers.unmark!/1" =>
+      {:after_seat,
+       "a close's dropping of every seat's marks, in the closing transaction after the " <>
+         "closer's or leaver's seat was read under the thread's lock; bound: that one " <>
+         "thread's seats", [thread_members: [:thread_id, :told_seq]]},
     "Arca.SharedThreadMembers.marked/1" =>
       {:athanor_side,
        "the athanor's own owner's marked seats, read by the athanor it owns; bound: that one " <>

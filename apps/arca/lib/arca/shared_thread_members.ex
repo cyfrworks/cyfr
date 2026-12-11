@@ -51,7 +51,8 @@ defmodule Arca.SharedThreadMembers do
   crew's nudge takes (`take_marks!/2`) and a seat's end deletes with its
   row. Every end of a seat revokes its person's frames bound to the
   thread in its own transaction (`Arca.SharedThreads.revoke_frames!/2`),
-  and a thread a leave closes revokes every frame bound to it.
+  and a thread a leave closes drops every seat's marks and revokes every
+  frame bound to it (`Arca.SharedThreads.closed!/1`).
 
   ## Reads before a seat
 
@@ -405,7 +406,7 @@ defmodule Arca.SharedThreadMembers do
           with {:ok, seat} <- drop(seat_of(thread_id, user_id)) do
             theirs = SharedThreads.revoke_frames!(thread_id, user_id: user_id)
             ended = ended(thread)
-            all = if ended, do: SharedThreads.revoke_frames!(thread_id, []), else: []
+            all = if ended, do: SharedThreads.closed!(thread_id), else: []
             {:ok, %{seat: seat, ended: ended, revoked: Enum.sort(theirs ++ all)}}
           end
       end
@@ -830,6 +831,22 @@ defmodule Arca.SharedThreadMembers do
           ((m.user_id == ^sender and m.send_mine) or (m.user_id != ^sender and m.send_others))
     )
     |> Arca.Repo.update_all(set: [told_seq: seq, told_revision: revision])
+
+    :ok
+  end
+
+  @doc false
+  # A close's marks, inside the closing transaction under the thread's
+  # lock: every seat's go, so a closed thread holds no pending nudge for
+  # the crew to find, and a reopened one begins with none.
+  @spec unmark!(String.t()) :: :ok
+  # arca:unscoped-ok a close's marks: the seats of the one thread the caller locked.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def unmark!(thread_id) when is_binary(thread_id) do
+    Arca.Repo.Errors.bound!()
+
+    from(m in SharedThreadMember, where: m.thread_id == ^thread_id and not is_nil(m.told_seq))
+    |> Arca.Repo.update_all(set: [told_seq: nil, told_revision: nil])
 
     :ok
   end

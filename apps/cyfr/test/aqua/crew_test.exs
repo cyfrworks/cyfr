@@ -4304,6 +4304,34 @@ defmodule Aqua.CrewTest do
       assert Enum.map(nudges(ctx, today), & &1.id) == [message.id]
     end
 
+    test "a pair closed during the quiet, by either person or by the other's leave, drops " <>
+           "out of the crew's work and lands nothing",
+         %{ctx: ctx} do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      third = Cyfr.Test.ShareFixtures.person!("Cy")
+      _board = shared!([ctx.user_id, other.user.id, third.user.id], "Chores")
+      server = Prima.Actor.system(Instances.a())
+      today = today!(ctx)
+
+      for {person, close} <- [
+            {other,
+             fn pair -> {:ok, _} = Arca.SharedThreads.archive(server, pair.id, ctx.user_id) end},
+            {third, fn pair -> :ok = Cyfr.Test.ShareFixtures.leave!(pair, third) end}
+          ] do
+        {:ok, {:made, pair}} = Arca.SharedThreads.pair(server, ctx.user_id, person.user.id)
+        toggles!(pair, ctx.user_id, mine: true)
+        shared_sent!(ctx, pair, ctx.user_id, %{seq: 1, revision: 1})
+        assert {:ok, %{"pending" => 1}} = drain(ctx)
+
+        close.(pair)
+        quiet!(pair.id)
+
+        assert drain(ctx) == {:ok, %{}}
+        assert nudges(ctx, today) == []
+        assert turns(ctx, today) == []
+      end
+    end
+
     test "another member's canvas change reaches a person's Aqua only through their own " <>
            "toggle: with other people's changes off it marks nothing and lands nothing, and " <>
            "turned on after the change it brings in no earlier one",

@@ -245,10 +245,6 @@ defmodule Emissary.Web.FrameSocket do
   @max_told_bytes 3_072
   @tells_per_second 20
 
-  # How many of its own tells a connection remembers, to know each when it
-  # comes back on the topic: more than a second's worth.
-  @sent_kept 64
-
   # The store's refusals of a put, each its own answer to the frame.
   @store_refusals [:full, :too_big, :not_found, :archived]
 
@@ -322,7 +318,7 @@ defmodule Emissary.Web.FrameSocket do
         caller: nil,
         bound: nil,
         subs: %{},
-        told: %{revision: 0, sent: []},
+        told: %{revision: 0},
         ref: make_ref(),
         idle: nil,
         ticking: false
@@ -589,15 +585,23 @@ defmodule Emissary.Web.FrameSocket do
 
   # Published on the grant's row: the scope's tenant row for an own thread
   # or the shelf, the shared thread's instance row. Its revision is above
-  # the frame's last, so a receiver keeps its tells in order; the
-  # connection remembers it, to hand none back to its sender.
+  # the frame's last, so a receiver keeps its tells in order; it names
+  # this connection as its sender, which hears none of its own back.
   defp told(value, %StreamGrant{topic: topic, subject: scope}, %{caller: %{ctx: ctx}} = state) do
     now = DateTime.utc_now()
     revision = max(Prima.Provider.Stream.revision(now), state.told.revision + 1)
-    fields = %{scope: scope, value: value, from: ctx.user_id, revision: revision, at: now}
+
+    fields = %{
+      scope: scope,
+      value: value,
+      from: ctx.user_id,
+      sender: self(),
+      revision: revision,
+      at: now
+    }
+
     _published = publish_told(topic, ctx, scope, fields)
-    sent = Enum.take([{revision, ctx.user_id} | state.told.sent], @sent_kept)
-    %{state | told: %{revision: revision, sent: sent}}
+    %{state | told: %{revision: revision}}
   end
 
   defp publish_told(:frame_told, ctx, scope, fields) do
@@ -627,11 +631,11 @@ defmodule Emissary.Web.FrameSocket do
     end)
   end
 
-  # A fact the frame holds already: a tell it told itself, back on its
-  # topic, or a change of its scope's state at or below the revision of
-  # the picture it was handed, which holds it or something newer.
-  defp held_already?(%FrameTold{revision: revision, from: from}, _entry, %{told: %{sent: sent}}),
-    do: {revision, from} in sent
+  # A fact the frame holds already: a tell this connection told, back on
+  # its topic however late, or a change of its scope's state at or below
+  # the revision of the picture it was handed, which holds it or something
+  # newer.
+  defp held_already?(%FrameTold{sender: sender}, _entry, _state), do: sender == self()
 
   defp held_already?(%FrameState{revision: revision}, %{floor: floor}, _state)
        when is_integer(floor) and is_integer(revision),
