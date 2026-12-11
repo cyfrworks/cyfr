@@ -15,19 +15,21 @@ defmodule Arca.ShareUsage do
   caller.
 
   `claim/4` is one locking transaction (`Arca.Repo.locking_transaction/2`)
-  under the owner's actor, so a revoke and a claim serialize and a claim
-  after the revoke refuses; the audience the caller admitted the person
-  under is compared with the share row's, so a narrowing that landed
-  after the caller read the share refuses the claim rather than counting
-  a use outside the audience; both day rows are made present and read
-  in a fixed order (the share's total first, then the person's); and
-  both are raised by one. Each cap is the share's own, read from that
-  row: `nil` is
-  no limit and is never checked, `0` admits no use and `N` admits at most `N` that day, and the
-  claim is refused `{:error, {:connection_cap, reset_at}}` only under a
-  set cap that is reached. Two claims racing for the last request of a
-  day admit one. `reset_at` is the next UTC midnight after the claimed
-  day.
+  under the owner's actor, and `claim!/4` the same claim as a step of a
+  caller's, a run's admission (`Arca.Execution.admit/3`), so a revoke and
+  a claim serialize and a claim after the revoke refuses; the audience the
+  caller admitted the person under is compared with the share row's, so a
+  narrowing that landed after the caller read the share refuses the claim
+  rather than counting a use outside the audience, and so does an audience
+  that no longer holds the person, read by `Arca.Shares.admits?/2` (a seat
+  ended, the athanor no longer active); both day rows are made present and
+  read in a fixed order (the share's total first, then the person's); and
+  both are raised by one. Each cap is the share's own, read from that row:
+  `nil` is no limit and is never checked, `0` admits no use and `N` admits
+  at most `N` that day, and the claim is refused
+  `{:error, {:connection_cap, reset_at}}` only under a set cap that is
+  reached. Two claims racing for the last request of a day admit one.
+  `reset_at` is the next UTC midnight after the claimed day.
 
   `usage/3` is the owner's read and `used_today/3` one person's count of
   today; `sweep/1` deletes the rows of days older than thirty-five, in
@@ -56,7 +58,7 @@ defmodule Arca.ShareUsage do
   counted: `{:error, {:connection_cap, reset_at}}` when a set cap is
   reached; `{:error, {:share_unavailable, status}}` for a share no longer
   active; `{:error, :audience_changed}` for a share whose audience is no
-  longer `admitted`; and `{:error, :not_found}` for a share the athanor
+  longer `admitted` or no longer holds `user_id`; and `{:error, :not_found}` for a share the athanor
   does not hold. The caps were held to their rule where they were set
   (`Arca.Schemas.Share.changeset/1`, `Arca.Shares.set_caps/4`).
   """
@@ -73,24 +75,7 @@ defmodule Arca.ShareUsage do
       when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
     Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.claim", fn ->
       Arca.Repo.locking_transaction(fn ->
-        with {:ok, {person_cap, total_cap}} <- claimable(athanor_id, share_id, admitted) do
-          day = DateTime.to_date(Arca.ServerMetaStorage.now!())
-          now = now()
-
-          ensure_rows!(athanor_id, share_id, user_id, day, now)
-
-          total = locked_count!(athanor_id, share_id, @total, day)
-          person = locked_count!(athanor_id, share_id, user_id, day)
-
-          if reached?(total, total_cap) or reached?(person, person_cap) do
-            {:error, {:connection_cap, reset_at(day)}}
-          else
-            raise!(athanor_id, share_id, @total, day, total, now)
-            raise!(athanor_id, share_id, user_id, day, person, now)
-            {:ok, %{day: day, person: person + 1, total: total + 1}}
-          end
-        end
-        |> Arca.Repo.committed()
+        athanor_id |> claim!(share_id, user_id, admitted) |> Arca.Repo.committed()
       end)
     end)
   end
@@ -99,10 +84,49 @@ defmodule Arca.ShareUsage do
       when is_binary(share_id) and is_binary(user_id),
       do: {:error, :no_athanor}
 
+  @doc """
+  `claim/4` as a step of the caller's locking transaction, for the share
+  `share_id` of the athanor `athanor_id`: a run's admission
+  (`Arca.Execution.admit/3`) counts a visit's use in its own transaction,
+  so a run refused there counts nothing. Answers what `claim/4` answers;
+  a refusal writes nothing, and the caller rolls back on it.
+  """
+  @spec claim!(String.t(), String.t(), String.t(), Arca.Shares.audience()) ::
+          {:ok, %{day: Date.t(), person: pos_integer(), total: pos_integer()}}
+          | {:error,
+             {:connection_cap, DateTime.t()}
+             | {:share_unavailable, String.t()}
+             | :audience_changed
+             | :not_found}
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def claim!(athanor_id, share_id, user_id, %{} = admitted)
+      when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
+    Arca.Repo.Errors.bound!()
+
+    with {:ok, {person_cap, total_cap}} <- claimable(athanor_id, share_id, user_id, admitted) do
+      day = DateTime.to_date(Arca.ServerMetaStorage.now!())
+      now = now()
+
+      ensure_rows!(athanor_id, share_id, user_id, day, now)
+
+      total = locked_count!(athanor_id, share_id, @total, day)
+      person = locked_count!(athanor_id, share_id, user_id, day)
+
+      if reached?(total, total_cap) or reached?(person, person_cap) do
+        {:error, {:connection_cap, reset_at(day)}}
+      else
+        raise!(athanor_id, share_id, @total, day, total, now)
+        raise!(athanor_id, share_id, user_id, day, person, now)
+        {:ok, %{day: day, person: person + 1, total: total + 1}}
+      end
+    end
+  end
+
   # The share's row and its caps: a share revoked since admits nothing, an
-  # audience moved since admits nothing, and caps set since are the ones
-  # the claim is held to.
-  defp claimable(athanor_id, share_id, admitted) do
+  # audience moved since admits nothing, an audience that no longer holds
+  # the person (a seat ended, the athanor no longer active) admits nothing,
+  # and caps set since are the ones the claim is held to.
+  defp claimable(athanor_id, share_id, user_id, admitted) do
     from(s in Share,
       where: s.id == ^share_id,
       select: {s.status, s.audience, s.thread_id, s.person_daily, s.total_daily}
@@ -114,9 +138,10 @@ defmodule Arca.ShareUsage do
         {:error, :not_found}
 
       {"active", audience, thread_id, person_daily, total_daily} ->
-        if Arca.Shares.same_audience?(%{audience: audience, thread_id: thread_id}, admitted),
-          do: {:ok, {person_daily, total_daily}},
-          else: {:error, :audience_changed}
+        if Arca.Shares.same_audience?(%{audience: audience, thread_id: thread_id}, admitted) and
+             Arca.Shares.admits?(share_id, user_id),
+           do: {:ok, {person_daily, total_daily}},
+           else: {:error, :audience_changed}
 
       {status, _audience, _thread_id, _person_daily, _total_daily} ->
         {:error, {:share_unavailable, status}}

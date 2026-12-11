@@ -2203,7 +2203,7 @@ defmodule Cyfr.Boundaries do
       public_name: 2,
       put_prefs: 3
     ],
-    "Sanctum.TinctureAccess" => [get_private: 3],
+    "Sanctum.TinctureAccess" => [get_private: 3, get_shared: 3],
     "Sanctum.TinctureAuth" => [
       consume_validation: 3,
       frame_binding: 2,
