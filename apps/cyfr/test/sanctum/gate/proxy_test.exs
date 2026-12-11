@@ -248,5 +248,73 @@ defmodule Sanctum.Gate.ProxyTest do
       # program's MCP process holds one while it runs.
       Opus.Programs.Mcp.stop(ctx.instance, mcp.name, ctx.athanor_id)
     end
+
+    # The two tables are read one after the other: a connection replaced
+    # by a program of its name between the reads is in the first read and
+    # its successor in the second. The name lists one server, the one it
+    # resolves to, and the replaced connection's client is never started.
+    test "a name replaced between the two reads lists its one server and starts no other",
+         %{ctx: ctx, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+      stub = HTTPStub.open()
+      test = self()
+
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        send(test, :replaced_connection_asked)
+        Plug.Conn.resp(conn, 500, "")
+      end)
+
+      {:ok, _connection} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: "dup",
+          url: "http://127.0.0.1:#{stub.port}/mcp"
+        })
+
+      # Right after the connections are read, in the reading process.
+      handler = "proxy-test-replace-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measures, meta, _config ->
+          if meta.source == "connections" and Process.delete(:replace_armed) do
+            {:ok, _gone} = Arca.ConnectionStorage.delete(actor, "dup")
+
+            {:ok, program} =
+              Arca.ProgramStorage.insert(actor, %{
+                cap: 0,
+                name: "dup",
+                talk: "mcp",
+                command: "npx -y @modelcontextprotocol/server-github",
+                timeout_ms: 5_000
+              })
+
+            Scripted.tools(fake, program.id, ["search"])
+            Process.put(:replacement, program)
+          end
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      Process.put(:replace_armed, true)
+      listings = Emissary.External.Proxy.list_external_tools(ctx, ["dup"])
+      program = Process.get(:replacement)
+      assert %{id: _} = program
+
+      assert [%{server_name: "dup", tools: tools}] = listings
+      assert Enum.map(tools, & &1["name"]) == ["dup:search"]
+
+      refute_received :replaced_connection_asked
+
+      assert Registry.lookup(
+               Emissary.External.ServerRegistry,
+               Emissary.External.Server.key(ctx.instance, "dup", ctx.athanor_id)
+             ) == []
+
+      Opus.Programs.Mcp.stop(ctx.instance, "dup", ctx.athanor_id)
+    end
   end
 end
