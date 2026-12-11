@@ -887,7 +887,7 @@ defmodule Sanctum.Shares do
          {:ok, answers} <-
            standing(ctx, Caller.encode({:tincture, publisher <> "." <> name}), reagents),
          {:ok, shared?} <- ever_shared(ctx, {:tincture, publisher, name}) do
-      {:ok, {:tincture, name, card(ctx, reagents, answers, shared?)}}
+      {:ok, {:tincture, name, card(reagents, answers, shared?)}}
     end
   end
 
@@ -935,14 +935,13 @@ defmodule Sanctum.Shares do
     end
   end
 
-  # The owner's standing answers for those reagents that serve the
-  # tincture's runs: an answer for any caller, or for the tincture.
+  # The owner's standing answers for those reagents that a visit's run of
+  # the tincture would use now, read by the rule the run reads them by
+  # (`Sanctum.Questions.visit_uses/4`).
   defp standing(ctx, caller, reagents) do
-    callers = [Caller.any(), caller]
-
     collect(reagents, fn {_reference, publisher, name} ->
-      case Sanctum.Questions.answers(ctx, publisher, name) do
-        {:ok, %{answers: answers}} -> {:ok, Enum.filter(answers, &(&1.caller in callers))}
+      case Sanctum.Questions.visit_uses(ctx, publisher, name, caller) do
+        {:ok, uses} -> {:ok, uses}
         {:error, _unanswered} -> {:error, :unavailable}
       end
     end)
@@ -953,12 +952,12 @@ defmodule Sanctum.Shares do
   end
 
   # A tincture share's card: the reagents its manifest names, the owner's
-  # standing answers for them by kind, never a value, and what a visit
-  # spends and opens.
-  defp card(ctx, reagents, answers, shared?) do
+  # standing answers for them a visit's run would use now, by kind, never
+  # a value, and what a visit spends and opens.
+  defp card(reagents, answers, shared?) do
     by_kind =
       Enum.reduce(answers, %{}, fn answer, acc ->
-        case answer_item(ctx, answer) do
+        case answer_item(answer) do
           {kind, item} -> Map.update(acc, kind, [fitted(item)], &[fitted(item) | &1])
           nil -> acc
         end
@@ -1025,7 +1024,7 @@ defmodule Sanctum.Shares do
   # One standing answer as its card names it, by kind, never a value: an
   # address, a key by its entry's name, a storage act with its pattern, a
   # secret by name. An answer that refuses says so.
-  defp answer_item(ctx, %{line: line, effect: effect} = answer) do
+  defp answer_item(%{line: line, effect: effect} = answer) do
     refused = if effect == "deny", do: " (always refused)", else: ""
 
     case Prima.Question.Line.decode(line) do
@@ -1033,29 +1032,22 @@ defmodule Sanctum.Shares do
         {"addresses", host <> refused}
 
       {:ok, {:credential, {need, target}}} ->
-        {"keys", "#{need} for #{target}#{used(ctx, answer)}#{refused}"}
+        {"keys", "#{need} for #{target}#{used(answer)}#{refused}"}
 
       {:ok, {:storage, {act, path}}} ->
         {"storage", "#{act} #{path}#{refused}"}
 
       {:ok, {:secret, need}} ->
-        {"secrets", "#{need}#{used(ctx, answer)}#{refused}"}
+        {"secrets", "#{need}#{used(answer)}#{refused}"}
 
       _other_kind ->
         nil
     end
   end
 
-  # The entry an allow names, by the name its person sees it under.
-  defp used(ctx, %{vault_entry_id: id}) when is_binary(id) do
-    case entry_name(ctx, id) do
-      nil -> ""
-      name -> ": " <> name
-    end
-  end
-
-  defp used(_ctx, %{share_id: id}) when is_binary(id), do: ": a key shared with you"
-  defp used(_ctx, _answer), do: ""
+  # The entry an allow uses, by the name its person sees it under.
+  defp used(%{entry: %{name: name}}), do: ": " <> name
+  defp used(_deny), do: ""
 
   # The change a creation or a widening confirms: the source by its name,
   # the audience and caps, and for a tincture its card.
