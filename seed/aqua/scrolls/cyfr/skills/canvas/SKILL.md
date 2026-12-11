@@ -41,9 +41,9 @@ streams.
 - A change of a card sends `base`, the card's revision the page read
   when the edit began; refused `stale`, it carries the card's current
   revision, and the page redraws from it. The page reads its thread's
-  cards from `cards.changes`, draws the links in a card's text
-  (`cyfr.links(text)`) and opens one with
-  `cyfr.openLink(card, revision, url)`.
+  cards from `cards.changes`, draws the links in a card's text where
+  `cyfr.links(text)` places them (each `{url, start, end}`) and opens
+  one with `cyfr.openLink(card, revision, url)`.
 - The page keeps its own data in `frame.state` (declare it in `data`):
   `cyfr.put(key, value, {base})` writes one key on the revision the page
   heard for it, 0 for a new one, and `null` removes it; refused `stale`,
