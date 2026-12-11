@@ -767,7 +767,7 @@ defmodule Arca.FrameStateTest do
   # ---- a tincture's scope --------------------------------------------------
 
   # The tincture alice.board's scope in `owner`'s athanor (an owner!/0's).
-  defp board(%{athanor: athanor}), do: FrameState.tincture_scope(athanor.id, "alice", "board")
+  defp board(%{actor: actor}), do: FrameState.tincture_scope(actor, "alice", "board")
 
   # A share of `owner`'s tincture alice.board, to `audience`.
   defp board_share!(owner, audience \\ %{audience: "everyone"}) do
@@ -862,7 +862,7 @@ defmodule Arca.FrameStateTest do
                frame_put(
                  owner.actor,
                  window!(owner),
-                 FrameState.tincture_scope(owner.athanor.id, "alice", "chart"),
+                 FrameState.tincture_scope(owner.actor, "alice", "chart"),
                  "k",
                  1,
                  0

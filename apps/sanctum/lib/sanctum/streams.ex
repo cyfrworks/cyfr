@@ -320,7 +320,12 @@ defmodule Sanctum.Streams do
       nil ->
         {:ok,
          %{
-           scope: Arca.FrameState.tincture_scope(athanor_id, reference.publisher, reference.name),
+           scope:
+             Arca.FrameState.tincture_scope(
+               Context.actor(ctx),
+               reference.publisher,
+               reference.name
+             ),
            athanor_id: athanor_id,
            writer: writer
          }}
@@ -329,11 +334,11 @@ defmodule Sanctum.Streams do
         pin = %{version: reference.version, version_digest: frame.version_digest}
 
         case Sanctum.TinctureAccess.get_shared(ctx, share_id, pin) do
-          {:ok, %{owner: %Context{athanor_id: owner}, share: %{publisher: publisher, name: name}}} ->
+          {:ok, %{owner: %Context{} = owner, share: %{publisher: publisher, name: name}}} ->
             {:ok,
              %{
-               scope: Arca.FrameState.tincture_scope(owner, publisher, name),
-               athanor_id: owner,
+               scope: Arca.FrameState.tincture_scope(Context.actor(owner), publisher, name),
+               athanor_id: owner.athanor_id,
                writer: writer
              }}
 

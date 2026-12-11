@@ -616,7 +616,7 @@ defmodule Sanctum.Gate.StreamsTest do
       assert {:ok, %{scope: ^shared, athanor_id: nil, writer: ^writer}} =
                Sanctum.Streams.scope(bound(ctx, "any", shared))
 
-      tincture = Arca.FrameState.tincture_scope(athanor, "local", "any")
+      tincture = Arca.FrameState.tincture_scope(Context.actor(ctx), "local", "any")
 
       assert {:ok, %{scope: ^tincture, athanor_id: ^athanor, writer: ^writer}} =
                Sanctum.Streams.scope(bound(ctx, "any", :unbound))
@@ -633,7 +633,7 @@ defmodule Sanctum.Gate.StreamsTest do
          %{ctx: ctx} do
       app = app_row!(ctx, "state-app")
       caller = bound(ctx, app, :unbound)
-      scope = Arca.FrameState.tincture_scope(ctx.athanor_id, "local", app)
+      scope = Arca.FrameState.tincture_scope(Context.actor(ctx), "local", app)
 
       for {stream, row, base} <- [
             {"frame.state", :tincture_state, "tincture_state:"},
@@ -646,7 +646,7 @@ defmodule Sanctum.Gate.StreamsTest do
         assert String.ends_with?(topic, ":" <> base <> scope)
         refute topic =~ "tenant:"
 
-        for named <- [scope, Arca.FrameState.tincture_scope(ctx.athanor_id, "local", "other")] do
+        for named <- [scope, Arca.FrameState.tincture_scope(Context.actor(ctx), "local", "other")] do
           assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
                    Sanctum.Gate.open_stream(caller, stream, named)
 
@@ -663,7 +663,7 @@ defmodule Sanctum.Gate.StreamsTest do
            "owner's window's, with no subject, and refused with one" do
       %{owner: owner} = page = visit_page!()
       caller = visiting(page)
-      scope = Arca.FrameState.tincture_scope(owner.ctx.athanor_id, "local", @visited)
+      scope = Arca.FrameState.tincture_scope(Context.actor(owner.ctx), "local", @visited)
 
       assert {:ok, %{scope: ^scope, athanor_id: athanor}} = Sanctum.Streams.scope(caller)
       assert athanor == owner.ctx.athanor_id

@@ -114,15 +114,16 @@ defmodule Arca.FrameState do
   @record_kind "canvas_send"
 
   @doc """
-  The scope of the tincture `publisher`/`name` in the athanor
-  `athanor_id`: `t:<athanor_id>:<canvas_key>` (`Prima.EntryRef.canvas_key/2`).
-  A key names no version, so a new version keeps the state.
+  The scope of the tincture `publisher`/`name` in the actor's athanor,
+  its owner's: `t:<athanor_id>:<canvas_key>` (`Prima.EntryRef.canvas_key/2`).
+  A key names no version, so a new version keeps the state. A visit's is
+  its share's owner's, so the caller passes the owner's actor.
   """
-  @spec tincture_scope(String.t(), String.t(), String.t()) :: String.t()
-  def tincture_scope(athanor_id, publisher, name)
+  @spec tincture_scope(Prima.Actor.t(), String.t(), String.t()) :: String.t()
+  def tincture_scope(%Prima.Actor{athanor_id: athanor_id}, publisher, name)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(publisher) and
              is_binary(name),
-      do: @tincture <> athanor_id <> ":" <> Prima.EntryRef.canvas_key(publisher, name)
+      do: scope_in(athanor_id, publisher, name)
 
   @typedoc """
   Who writes: a frame by its credential row, or Aqua's turn under its
@@ -521,7 +522,7 @@ defmodule Arca.FrameState do
          scope,
          %FrameCredential{thread: nil, share_id: nil} = row
        ) do
-    if scope == tincture_scope(actor.athanor_id, row.publisher, row.name),
+    if scope == tincture_scope(actor, row.publisher, row.name),
       do: actor.athanor_id,
       else: Repo.rollback(:not_found)
   end
@@ -539,7 +540,7 @@ defmodule Arca.FrameState do
     case visited(share_id) do
       %{athanor_id: owner, publisher: publisher, name: name}
       when is_binary(publisher) and is_binary(name) ->
-        if scope == tincture_scope(owner, publisher, name) and
+        if scope == scope_in(owner, publisher, name) and
              Arca.Shares.admits?(share_id, user_id),
            do: owner,
            else: Repo.rollback(:not_found)
@@ -550,6 +551,11 @@ defmodule Arca.FrameState do
   end
 
   defp framed!(_actor, _kind, _thread, _scope, _credential), do: Repo.rollback(:not_found)
+
+  # The one spelling of a tincture's scope (`tincture_scope/3`): for a
+  # visit, the athanor is the share's, read from its row.
+  defp scope_in(athanor_id, publisher, name),
+    do: @tincture <> athanor_id <> ":" <> Prima.EntryRef.canvas_key(publisher, name)
 
   # The tincture a visit's share names and the athanor it is in, by the
   # share's id the visitor's credential row holds.

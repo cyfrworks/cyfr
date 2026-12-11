@@ -538,7 +538,7 @@ defmodule Cyfr.TelemetryBridgeTest do
            "owner's tenant row, and a rolled-back one nowhere" do
       owner = Arca.Test.Shares.owner!()
       actor = owner.actor
-      scope = Arca.FrameState.tincture_scope(owner.athanor.id, "alice", "board")
+      scope = Arca.FrameState.tincture_scope(owner.actor, "alice", "board")
       now = DateTime.utc_now()
 
       window =

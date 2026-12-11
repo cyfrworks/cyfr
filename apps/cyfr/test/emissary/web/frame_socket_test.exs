@@ -2362,7 +2362,7 @@ defmodule Emissary.Web.FrameSocketTest do
       assert from == visitor.user_id
 
       # The state is the owner's athanor's, under the tincture's scope.
-      scope = Arca.FrameState.tincture_scope(source.athanor_id, "local", name)
+      scope = Arca.FrameState.tincture_scope(Sanctum.Context.actor(source), "local", name)
 
       assert [%{athanor_id: athanor}] =
                Arca.Repo.all(
