@@ -21,7 +21,7 @@ defmodule Arca.SeatSeamTest do
   each SQL fragment that reads a table is a statement of its own.
 
   It reads every statement over `thread_members`, and every one over
-  `threads` or `messages` without the athanor's condition: that column
+  `threads`, `messages` or `frame_state` without the athanor's condition: that column
   equal to or among anything but `nil`, a conjunct of a `where` (a
   condition no row of no athanor meets), one of the scoping helpers
   (`where_tenant`, `where_athanor`, `stamp_tenant!`), or, for an insert,
@@ -93,7 +93,12 @@ defmodule Arca.SeatSeamTest do
     correlated:
       "a fragment read row by row of the seated row of the statement it sits in, " <>
         "by that row's thread",
-    athanor_side: "an athanor's own statement that holds no athanor's condition in itself"
+    athanor_side: "an athanor's own statement that holds no athanor's condition in itself",
+    frame_state:
+      "a shared thread's state, written or read after the frame's credential row was read " <>
+        "live and bound to the scope in the same transaction (under the thread's lock for a " <>
+        "put), or after the person's seat was read under the thread's lock",
+    marked: "the crew's one read across the CYFR of the athanors whose owner holds a marked seat"
   }
 
   @roster %{
@@ -264,7 +269,27 @@ defmodule Arca.SeatSeamTest do
     "Arca.TurnStorage.open_turn!/5" =>
       {:athanor_side,
        "the one thread the turn opens on, read under the actor's athanor, written by its id",
-       [threads: []]}
+       [threads: []]},
+    "Arca.FrameState.shared/3" =>
+      {:frame_state,
+       "a frame's put and refresh, and Aqua's after the seat: the head made or raised and " <>
+         "stamped, a key read, counted, written and removed, the head and the keys read, and " <>
+         "the thread's newest line for a send's marks; bound: the one scope's rows",
+       [
+         frame_state: [],
+         frame_state: [],
+         frame_state: [:scope, :key],
+         frame_state: [:scope, :key],
+         frame_state: [],
+         frame_state: [:scope, :key],
+         frame_state: [:scope, :key],
+         frame_state: [:scope, :key],
+         messages: [:thread_id]
+       ]},
+    "Arca.SharedThreadMembers.marked_athanors/1" =>
+      {:marked,
+       "the athanors whose owner holds a seat with marks; bound: marked active seats alone",
+       [athanors: [:status, :told_seq]]}
   }
 
   setup_all do
@@ -432,6 +457,50 @@ defmodule Arca.SeatSeamTest do
     assert problem =~ "Arca.DirectoryHeads.unheld_swept/2"
   end
 
+  # A shared thread's state is read by its scope alone only in the store's
+  # listed exception: a planted read by scope alone fails in the store and
+  # in another module, and inside the excepted function itself; the
+  # athanor's condition or a seat passes it.
+  test "a planted read of frame_state by scope alone fails, also inside its exception", context do
+    by_scope = "Arca.Repo.all(from(s in Arca.Schemas.FrameState, where: s.scope == ^id))"
+
+    for {path, module} <- [
+          {"apps/arca/lib/arca/frame_state.ex", "Arca.FrameState"},
+          {"apps/arca/lib/arca/planted.ex", "Arca.Planted"}
+        ] do
+      assert [problem] = problems(plant(context, path, module, by_scope))
+      assert problem =~ "#{module}.planted/2" and problem =~ "frame_state"
+    end
+
+    passing = [
+      "Arca.Repo.all(from(s in Arca.Schemas.FrameState, " <>
+        "where: s.scope == ^id and s.athanor_id == ^user_id))",
+      "Arca.Repo.all(from(s in Arca.Schemas.FrameState, where: s.scope == ^id and " <>
+        "s.scope in subquery(from(m in SharedThreadMember, where: m.user_id == ^user_id and " <>
+        "m.status == \"active\", select: m.thread_id))))"
+    ]
+
+    for statement <- passing do
+      planted = plant(context, "apps/arca/lib/arca/planted.ex", "Arca.Planted", statement)
+      assert problems(planted) == [], "a planted #{statement} was read as unscoped"
+    end
+
+    path = "apps/arca/lib/arca/frame_state.ex"
+    source = Prima.Test.SourceTree.read(Path.join(@root, path))
+    anchor = "      :seq ->\n"
+    assert String.contains?(source, anchor)
+
+    widened =
+      String.replace(
+        source,
+        anchor,
+        "      :every ->\n        Repo.all(from(s in Row, where: s.key == ^arg))\n\n" <> anchor
+      )
+
+    assert [problem] = problems(replace(context, path, widened))
+    assert problem =~ "Arca.FrameState.shared/3"
+  end
+
   # Positive controls: each way a statement is given its query is read,
   # so a "none" from the tree is the tree's and not the reading's.
   test "each way a statement is given its query is read", context do
@@ -524,7 +593,7 @@ defmodule Arca.SeatSeamTest do
 
   defp read?(%{tables: tables, athanor?: athanor?}) do
     "thread_members" in tables or
-      (not athanor? and Enum.any?(tables, &(&1 in ["threads", "messages"])))
+      (not athanor? and Enum.any?(tables, &(&1 in ["threads", "messages", "frame_state"])))
   end
 
   defp row_problems(fun, {class, reason, entries}, found) do

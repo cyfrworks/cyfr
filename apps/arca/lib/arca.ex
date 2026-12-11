@@ -171,6 +171,7 @@ defmodule Arca do
       FencedPublication,
       FencedPublication.Change,
       FrameCredentials,
+      FrameState,
       FileOffers,
       Files,
       Health,

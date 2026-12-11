@@ -622,15 +622,19 @@ defmodule Arca.ThreadStorage do
           _other -> Repo.rollback(:not_addressable)
         end
 
-        workspace
-        |> Ecto.Changeset.change(
-          Map.new(Map.take(attrs, [:canvas, :title, :tags]), fn
-            {:tags, tags} -> {:tags, kept_tags(tags)}
-            named -> named
-          end)
-        )
-        |> Repo.update!()
-        |> noted(actor)
+        named =
+          workspace
+          |> Ecto.Changeset.change(
+            Map.new(Map.take(attrs, [:canvas, :title, :tags]), fn
+              {:tags, tags} -> {:tags, kept_tags(tags)}
+              named -> named
+            end)
+          )
+          |> Repo.update!()
+
+        if Map.has_key?(attrs, :canvas), do: redrawn!(actor, named)
+
+        noted(named, actor)
       end)
     end)
     |> case do
@@ -645,6 +649,21 @@ defmodule Arca.ThreadStorage do
   end
 
   def name_workspace(%Prima.Actor{}, _turn_id, _workspace_id, _attrs), do: {:error, :no_athanor}
+
+  # A workspace thread's canvas named or cleared: the frames bound to it
+  # but those of the canvas its row now names (all, when it names none)
+  # are revoked in the naming's transaction, so a frame of the canvas
+  # that no longer draws it writes no state there (`Arca.FrameState`).
+  # arca:db-raise-ok inside the caller's transaction
+  defp redrawn!(%Prima.Actor{athanor_id: athanor_id}, %Thread{id: id, canvas: canvas}) do
+    bound =
+      from(f in Arca.Schemas.FrameCredential,
+        where: f.athanor_id == ^athanor_id and f.thread == ^id
+      )
+
+    _revoked = Arca.FrameCredentials.revoke_all(Arca.Layouts.not_drawn(bound, canvas))
+    :ok
+  end
 
   @doc """
   Write the workspace thread `id`'s tags, its whole new list in its
@@ -1440,6 +1459,9 @@ defmodule Arca.ThreadStorage do
 
       # The cards made here go whole, with their rows in other threads.
       :ok = Arca.Cards.forget!(actor, ids)
+
+      # A workspace thread's state goes with it (`Arca.FrameState`).
+      :ok = Arca.FrameState.forget!(actor, ids)
 
       # The questions of the turns that go, but the left ones, which wait
       # for their recipient until answered or their athanor goes.
