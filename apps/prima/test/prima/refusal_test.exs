@@ -655,6 +655,11 @@ defmodule Prima.RefusalTest do
       assert message =~ "read it again"
       assert Refusal.http_status(:stale) == 409
 
+      # The words name the revision that stands, the base a retry starts from.
+      for revision <- [17, 41] do
+        assert Refusal.message({:stale, revision}) =~ "revision #{revision}"
+      end
+
       # A turn's own `:stale` stays a conflict: its state moved on.
       assert %Refusal{class: :conflict} = Refusal.classify(:stale)
     end
