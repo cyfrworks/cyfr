@@ -593,25 +593,33 @@ defmodule Aqua.Providers.ThreadsTest do
     assert state_rows(thread.id) == []
   end
 
-  test "thread names a shared thread alone: another of the person's own threads is refused",
+  test "a named thread is a shared thread the person sits in: another of their own threads, the shelf and the turn's own are not found alike, for page, state, put and card.put",
        %{me: me, turn: turn} do
     {workspace, _workspace_turn} = workspace_turn!(me)
+    shelf = "daily:" <> me.athanor_id
 
-    for args <- [
-          %{"action" => "state", "thread" => workspace.id},
-          %{
-            "action" => "put",
-            "thread" => workspace.id,
-            "key" => "k",
-            "value" => "1",
-            "base" => 0
-          },
-          %{"action" => "page", "thread" => workspace.id, "canvas" => "t:local.kanban:1.0.0"}
-        ] do
-      assert {:error, {:invalid_argument, _}} = threads(me, args, turn)
+    for id <- [workspace.id, turn["thread_id"], shelf] do
+      for args <- [
+            %{"action" => "state", "thread" => id},
+            %{"action" => "put", "thread" => id, "key" => "k", "value" => "1", "base" => 0},
+            %{"action" => "page", "thread" => id, "canvas" => "t:local.kanban:1.0.0"}
+          ] do
+        assert threads(me, args, turn) == {:error, {:not_found, "Thread", id}},
+               inspect({id, args["action"]})
+      end
+
+      assert card(
+               me,
+               %{"action" => "put", "thread" => id, "cards" => [%{"title" => "Hall"}]},
+               turn
+             ) ==
+               {:error, {:not_found, "thread", id}},
+             id
+
+      assert state_rows(id) == []
     end
 
-    assert state_rows(workspace.id) == []
+    assert {:ok, %{cards: []}} = card(me, %{"action" => "read"}, turn)
   end
 
   test "state and put without thread reach the Daily shelf from a daily turn and the workspace thread from its own",
@@ -1008,12 +1016,11 @@ defmodule Aqua.Providers.ThreadsTest do
 
     {workspace, _} = workspace_turn!(me)
 
-    assert {:error, {:invalid_argument, _}} =
-             card(
-               me,
-               %{"action" => "put", "thread" => workspace.id, "cards" => [%{"title" => "Hall"}]},
-               turn
-             )
+    assert card(
+             me,
+             %{"action" => "put", "thread" => workspace.id, "cards" => [%{"title" => "Hall"}]},
+             turn
+           ) == {:error, {:not_found, "thread", workspace.id}}
   end
 
   test "in a closed group a standing turn's card.put is refused and its second card.read finds nothing",

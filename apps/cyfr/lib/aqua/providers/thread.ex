@@ -692,7 +692,7 @@ defmodule Aqua.Providers.Thread do
     thread =
       Arg.new("thread", :string,
         description:
-          "page, state, put: a shared thread's id, as threads.list names it; state and put without it act on this thread's own state, the Daily shelf's from a daily thread"
+          "page, state, put: the id of a shared thread the person sits in, as threads.list names it; state and put without it act on this thread's own state, the Daily shelf's from a daily thread; any other thread named, this one among them, is not found"
       )
 
     # In a chain only; page, state and put from the soul's own step alone.
@@ -1721,7 +1721,7 @@ defmodule Aqua.Providers.Thread do
   # the thread's lock, the turn held at its fence and the person's seat.
   defp place_page(ctx, id, %{"canvas" => canvas} = args) when is_binary(canvas) do
     with {:ok, turn} <- soul_turn(ctx, args),
-         :ok <- not_own(ctx, turn, id),
+         :ok <- seated(ctx, turn, id),
          {:ok, version} <- page_version(ctx, canvas),
          {:ok, _thread} <-
            Sanctum.SharedThreads.set_page(id, ctx, version, %{turn_id: turn.id, fence: turn.fence}) do
@@ -1838,8 +1838,7 @@ defmodule Aqua.Providers.Thread do
 
   # The state a call reaches: without `thread`, the turn's own thread's,
   # the Daily shelf from a daily turn, read for the athanor; with it, a
-  # shared thread's, read under the person's seat. Another of the person's
-  # own threads is no thread these reach.
+  # shared thread's the person sits in, read under their seat.
   defp state_scope(ctx, turn, nil) do
     case Arca.ThreadStorage.get(Context.actor(ctx), turn.thread_id) do
       {:ok, %{kind: "daily"}} -> {:ok, "daily:" <> ctx.athanor_id, :athanor}
@@ -1851,26 +1850,26 @@ defmodule Aqua.Providers.Thread do
   end
 
   defp state_scope(ctx, turn, id) when is_binary(id) do
-    with :ok <- not_own(ctx, turn, id), do: {:ok, id, {:seat, turn.requested_by}}
+    with :ok <- seated(ctx, turn, id), do: {:ok, id, {:seat, turn.requested_by}}
   end
 
   defp state_scope(_ctx, _turn, _id),
     do: {:error, {:invalid_argument, "thread is a shared thread's id"}}
 
-  # A thread of the person's athanor is no shared thread: these name a
-  # shared thread alone.
-  defp not_own(ctx, _turn, id) do
-    case Arca.ThreadStorage.get(Context.actor(ctx), id) do
-      {:error, :not_found} ->
-        :ok
-
-      {:ok, _own} ->
-        {:error,
-         {:invalid_argument,
-          "thread names a shared thread; this thread's own state is read and written without it"}}
-
-      {:error, _} = unread ->
-        unread
+  @doc """
+  The one rule for the `thread` that `threads.page`, `threads.state`,
+  `threads.put` and `card.put` name: a shared thread the turn's person
+  sits in (`Sanctum.SharedThreads.get/3`). Every other target, another of
+  the person's own threads, the Daily shelf and the turn's own thread
+  among them, is `{:not_found, "Thread", id}`, as a thread without their
+  seat is; the caller's omitted `thread` is the turn's own, never this.
+  """
+  @spec seated(Context.t(), %{requested_by: String.t()}, String.t()) :: :ok | {:error, term()}
+  def seated(%Context{} = ctx, %{requested_by: person}, id) when is_binary(id) do
+    case Sanctum.SharedThreads.get(ctx.instance, person, id) do
+      {:ok, _thread} -> :ok
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", id}}
+      {:error, _} = unread -> unread
     end
   end
 

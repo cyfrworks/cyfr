@@ -160,7 +160,7 @@ defmodule Aqua.Providers.Card do
     thread =
       Arg.new("thread", :string,
         description:
-          "a shared thread's id, as threads.list names it, for its cards; read also takes a workspace thread's id from a daily thread's turn; none is this thread's"
+          "the id of a shared thread the person sits in, as threads.list names it, for its cards; read also takes a workspace thread's id from a daily thread's turn; none is this thread's, and put refuses any other thread named, this one among them, as not found"
       )
 
     act =
@@ -307,23 +307,16 @@ defmodule Aqua.Providers.Card do
 
   defp put_answer({:error, reason}, _entries, refused), do: {:error, refused.(reason)}
 
-  # Where a put writes: the turn's own thread, or a shared thread `thread`
-  # names; another of the person's own threads is none a put reaches.
+  # Where a put writes: the turn's own thread without `thread`, else the
+  # shared thread it names, under `Aqua.Providers.Thread.seated/3`'s one
+  # rule; any other thread named, the turn's own among them, is not found.
   defp put_target(_ctx, _turn, nil), do: {:ok, :own}
-  defp put_target(_ctx, %{thread_id: own}, own), do: {:ok, :own}
 
-  defp put_target(ctx, _turn, id) when is_binary(id) do
-    case Arca.ThreadStorage.get(Context.actor(ctx), id) do
-      {:error, :not_found} ->
-        {:ok, {:shared, id}}
-
-      {:ok, _own} ->
-        {:error,
-         {:invalid_argument,
-          "card.put writes this thread's cards, or with thread a shared thread's"}}
-
-      {:error, reason} ->
-        {:error, turn_refusal(reason)}
+  defp put_target(ctx, turn, id) when is_binary(id) do
+    case Aqua.Providers.Thread.seated(ctx, turn, id) do
+      :ok -> {:ok, {:shared, id}}
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", id}}
+      {:error, reason} -> {:error, turn_refusal(reason)}
     end
   end
 
