@@ -3404,7 +3404,8 @@ defmodule PrismWeb.ShellLive do
     %{instance: instance, user_id: user_id} = socket.assigns.context
 
     case Sanctum.SharedThreads.get(instance, user_id, id) do
-      {:ok, %{status: "active", title: title}} ->
+      {:ok, %{status: "active"} = thread} ->
+        title = PrismWeb.SharedThreadLive.title(thread)
         {socket |> assign(:shared, %{id: id, title: title}) |> entries(), id}
 
       {:ok, _closed} ->

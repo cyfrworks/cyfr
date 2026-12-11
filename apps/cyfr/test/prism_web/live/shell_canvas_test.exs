@@ -2491,6 +2491,20 @@ defmodule PrismWeb.ShellCanvasTest do
       end
     end
 
+    test "a pair's page is headed with the name its chat's header shows, the other person's",
+         %{bob: bob, bob_conn: bob_conn, ada_person: ada} = context do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, pair} = Sanctum.SharedThreads.pair(instance, ada.user_id, bob.user_id)
+      place_page!(pair, ada, "1.0.0", context.release)
+      {:ok, %{with: %{name: name}}} = Sanctum.SharedThreads.get(instance, bob.user_id, pair.id)
+      assert is_binary(name) and name != ""
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, pair.id)
+
+      assert page.thread["title"] == name
+    end
+
     test "picking the thread draws its page and no playground window, and the shell stays up",
          %{conn: conn, thread: thread} do
       view = shell!(conn)

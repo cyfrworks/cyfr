@@ -517,9 +517,14 @@ defmodule PrismWeb.SharedThreadLive do
     end
   end
 
-  defp title(%{kind: "pair", with: %{name: name}}), do: name
-  defp title(%{title: title}) when is_binary(title), do: title
-  defp title(_thread), do: "Thread"
+  @doc """
+  The title a shared thread is shown under, as its header reads it: a
+  pair's, the other person's name; any other's, its own title.
+  """
+  @spec title(map()) :: String.t()
+  def title(%{kind: "pair", with: %{name: name}}), do: name
+  def title(%{title: title}) when is_binary(title), do: title
+  def title(_thread), do: "Thread"
 
   defp pair?(%{kind: "pair"}), do: true
   defp pair?(_thread), do: false
