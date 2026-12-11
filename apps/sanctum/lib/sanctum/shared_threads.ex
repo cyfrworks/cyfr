@@ -902,8 +902,10 @@ defmodule Sanctum.SharedThreads do
   Tell everyone a committed denial changed a thread for, from what it
   returned (`Arca.SecurityTransitions.deny_user/3`): the denied person
   and the people of each thread they left, and the owner of each frame
-  bound to a thread the denial closed, whose revocation is announced to
-  them.
+  the denial revoked as `revoked_thread_frames` names it (a frame bound
+  to a thread the denial closed, a visit through a share to such a
+  thread, and a visit through a share of the denied person's that the
+  denial revoked), whose revocation is announced to them.
   """
   @spec announce_denied(Prima.Instance.t(), String.t(), map()) :: :ok
   def announce_denied(
