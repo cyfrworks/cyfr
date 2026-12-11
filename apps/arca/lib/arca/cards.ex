@@ -1869,8 +1869,10 @@ defmodule Arca.Cards do
   # this one read stands for each.
   # arca:unscoped-ok a shared thread's frame credential is read by its id, bound to the thread and its person.
   # arca:db-raise-ok inside the caller's transaction
-  defp live!(id, thread_id, person),
-    do: standing_frame!(FrameCredential, id, thread_id, person)
+  defp live!(id, thread_id, person) do
+    unless Repo.exists?(standing_frame(FrameCredential, id, thread_id, person)),
+      do: Repo.rollback(:revoked)
+  end
 
   # An own thread's act's frame credential, read so in the actor's
   # athanor, bound to the frame's binding (`"daily"` or the workspace
@@ -1880,31 +1882,32 @@ defmodule Arca.Cards do
   # arca:db-raise-ok inside the caller's transaction
   defp own_live!(%Prima.Actor{athanor_id: athanor_id}, attrs, frame) do
     with {:ok, id} <- frame_credential(attrs),
-         person when is_binary(person) and person != "" <- Map.get(attrs, :person_id) do
-      standing_frame!(
-        from(f in FrameCredential, where: f.athanor_id == ^athanor_id),
-        id,
-        frame,
-        person
-      )
+         person when is_binary(person) and person != "" <- Map.get(attrs, :person_id),
+         true <-
+           Repo.exists?(
+             standing_frame(
+               from(f in FrameCredential, where: f.athanor_id == ^athanor_id),
+               id,
+               frame,
+               person
+             )
+           ) do
+      :ok
     else
       _none -> Repo.rollback(:revoked)
     end
   end
 
-  # arca:db-raise-ok inside the caller's transaction
-  defp standing_frame!(credentials, id, binding, person) do
+  # A frame's credential `id` among `credentials`: the person's, bound to
+  # `binding`, active, live and not past its deadline.
+  defp standing_frame(credentials, id, binding, person) do
     now = DateTime.utc_now()
 
-    live =
-      from(f in credentials,
-        where: f.id == ^id,
-        where: f.thread == ^binding and f.user_id == ^person,
-        where: f.state == "active" and f.purpose == "live" and f.deadline > ^now
-      )
-      |> Repo.exists?()
-
-    unless live, do: Repo.rollback(:revoked)
+    from(f in credentials,
+      where: f.id == ^id,
+      where: f.thread == ^binding and f.user_id == ^person,
+      where: f.state == "active" and f.purpose == "live" and f.deadline > ^now
+    )
   end
 
   # The thread's newest row's `seq`, through the person's seat.
