@@ -122,6 +122,26 @@ test("a content page opens the device's confirmations in a window of their own, 
   assert.equal(contentOpen("https://evil.example/", ready), "deny")
 })
 
+test("a web link the selected CYFR's own page opens goes to the person's browser, and no other address and no other page's", () => {
+  const page = home + "/threads/thr_1"
+  for (const state of [ready, linux]) {
+    assert.equal(contentOpen("https://example.org/a?b=c#d", state, page), "external")
+    assert.equal(contentOpen("http://example.org/", state, page), "external")
+  }
+  for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "blob:https://example.org/1", "about:blank",
+    "mailto:ada@example.org", "ftp://example.org/", "https://ada:secret@example.org/", "https://ada@example.org/",
+    home + "/", home + "/threads", account + "/", account + "/account/new#x", LOOPBACK + "/", LOOPBACK + "/unlock", "not an address"]) {
+    assert.notEqual(contentOpen(url, ready, page), "external", url)
+  }
+  for (const by of ["", LOOPBACK + "/bootstrap/#road=passkey", LOOPBACK + "/", account + "/account/sign#x",
+    "https://example.org/", "http://" + new URL(home).host + "/", "about:blank", "not an address"]) {
+    assert.equal(contentOpen("https://example.org/", ready, by), "deny", `from ${by}`)
+  }
+  assert.equal(contentOpen("https://example.org/", before, page), "deny", "with no CYFR kept to")
+  assert.equal(frame("https://example.org/", ready), "block", "a frame's navigation to it")
+  assert.equal(top("https://example.org/", ready, page), "block", "the top frame's own navigation to it")
+})
+
 const hop = (request) => `${account}/account/sign#${fragment(request)}`
 
 test("a hop carries a current sign-in or confirmation the selected CYFR issued for its own /login", () => {

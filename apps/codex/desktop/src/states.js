@@ -581,9 +581,15 @@ function advance(s, e) {
       }
       return {state: s, allow: false, do: []}
     }
+    // A window.open of the content's page (`by`, the document its top
+    // frame committed): the device's confirmation windows, a confirmation
+    // hop, or a web link of the CYFR open's own page, which the person's
+    // browser opens and the app never does. The box's screen has no
+    // browser of the person's.
     case "open-window": {
       if (["starting", "locking"].includes(s.name)) return {state: s, open: "deny", do: []}
-      const what = contentOpen(e.url, kept(s))
+      const what = contentOpen(e.url, kept(s), e.by)
+      if (what === "external") return {state: s, open: "deny", do: s.screen ? [] : [{external: {url: e.url}}]}
       return {state: s, open: what === "child" ? "child" : "deny", do: what === "hop" ? [{hop: {url: e.url, kind: "confirmation"}}] : []}
     }
     // A load in the account window: its top frame shows the ceremony or

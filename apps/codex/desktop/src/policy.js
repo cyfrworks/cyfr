@@ -163,17 +163,29 @@ function cyfrsOwn(u, prefix) {
 const ceremony = (u, state) => u.origin === state.account && ACCOUNT_PAGES.includes(u.pathname)
 
 /**
- * What a content page's window.open of `address` opens: "child" (the
+ * What a content page's window.open of `address` opens, asked while the
+ * content's top frame has committed the document at `by`: "child" (the
  * device's own confirmation and passkey pages, in a window of their own),
- * "hop" (a confirmation at the account service) or "deny".
+ * "hop" (a confirmation at the account service), "external" (a web link,
+ * which the person's browser opens) or "deny".
+ * A web link is an http or https address with no user name or password, of
+ * an origin none of the selected CYFR's, the device's loopback and the
+ * account service's, opened while the top frame shows a document of the
+ * selected CYFR's origin: a chat's line, a card or a post links out, and
+ * no other page, the chooser's above all, opens anything outside the app.
  */
-export function contentOpen(address, state) {
+export function contentOpen(address, state, by = "") {
   const u = parse(address)
   if (!u) return "deny"
   if (u.origin === LOOPBACK && (u.pathname === "/confirm" || u.pathname === "/passkey")) return "child"
   if (state.home && state.accountRoad && u.origin === state.account && u.pathname === "/account/sign") return "hop"
+  if (state.home && parse(by)?.origin === state.home && webLink(u, state)) return "external"
   return "deny"
 }
+
+// Whether u is an address of the web outside the app, for `state`'s CYFR.
+const webLink = (u, state) => (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password &&
+  ![state.home, LOOPBACK, state.account].includes(u.origin)
 
 // The request purpose each kind of hop carries: a sign-in hops the top
 // frame, a confirmation opens a window.
