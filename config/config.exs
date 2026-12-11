@@ -97,6 +97,9 @@ config :sanctum,
     # `cyfr`: the cards of the thread a canvas draws, the stream a canvas
     # reads; no tool (the cards are `Aqua.Providers.Card`'s).
     Cyfr.Providers.Cards,
+    # `cyfr`: a frame's state and tells, the streams a canvas reads, and
+    # `state.put`, which the frame socket alone calls.
+    Cyfr.Providers.FrameState,
     # `aqua`: how the person's CYFR stands, the stream a canvas reads; no tool.
     Aqua.Providers.Status
   ]

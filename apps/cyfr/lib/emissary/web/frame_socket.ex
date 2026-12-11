@@ -102,6 +102,39 @@ defmodule Emissary.Web.FrameSocket do
   the fixture of its shape (`Prima.Canvas.Shape.fixture/1`), and no event
   for a stream that declares none.
 
+  ## A frame's state and its tells
+
+  A `put` writes one key of the frame's scope (`Cyfr.Providers.FrameState`)
+  and a `tell` passes a value to the scope's other open frames, unstored.
+  Each is taken only on a connection bound to its frame (`subscribe` binds
+  it) that holds a live subscription to its stream, `frame.state` or
+  `frame.told`: a validation trial holds none. Before either, the frame's
+  context is established again once it is past the session-freshness
+  bound, so a frame whose right ended is refused within that bound.
+
+  A put is charged one request of the frame's invocation rate, which its
+  invokes share, and in a shared thread one of the seat's allowance
+  (`{:frame_seat, instance, thread, person}`, on the frame's settings),
+  then admitted through the gate as `state.put` under the frame's context
+  with `frame_socket` set, so each admitted put is one decision; the gate
+  is its one entry. It is answered by its `call`: `saved` with the key's
+  stored revision, or `refused` with the reason the gate's refusal names
+  (`Prima.TinctureWire.put_refusals/0`), a `stale` one with the key's
+  revision and value as they stand.
+
+  A tell's value is compact JSON of at most 3,072 bytes. It is published
+  on its grant's topic, the scope's, with the person who told it and a
+  revision higher than the frame's last; at most 20 a second leave a
+  frame, and the rest are dropped. A tell is never answered, stored or
+  recorded, and never handed back to the frame that told it: a refused
+  one is dropped too.
+
+  A thread's cards and a scope's state carry the revision stored with
+  each item, which a screen orders their changes by: it is never raised.
+  A picture of `frame.state` names the scope's head revision in its
+  `snapshot`, an empty picture's too, and a change at or below it that
+  arrives after the picture is in it already, or older, and is dropped.
+
   ## The grant, held
 
   The connection holds its frame's context, and every subscription to
@@ -145,7 +178,16 @@ defmodule Emissary.Web.FrameSocket do
 
   @behaviour WebSock
 
-  alias Cyfr.Bus.{AthanorArchived, CallerInvalidated, FrameCredential, Session}
+  alias Cyfr.Bus.{
+    AthanorArchived,
+    CallerInvalidated,
+    Cards,
+    FrameCredential,
+    FrameState,
+    FrameTold
+  }
+
+  alias Cyfr.Bus.Session
   alias Emissary.Web.{FrameAdmission, StreamForwarder}
   alias Prima.{StreamGrant, TinctureWire}
   alias Sanctum.Context
@@ -194,6 +236,21 @@ defmodule Emissary.Web.FrameSocket do
   # for it, so a message exactly at the bound arrives in one frame.
   @max_frame_header 14
   @max_message_bytes TinctureWire.max_message_bytes()
+
+  # A frame's state and its tells, by the streams that carry them.
+  @state_stream "frame.state"
+  @told_stream "frame.told"
+
+  # A tell's value, as compact JSON, and how many a frame tells a second.
+  @max_told_bytes 3_072
+  @tells_per_second 20
+
+  # How many of its own tells a connection remembers, to know each when it
+  # comes back on the topic: more than a second's worth.
+  @sent_kept 64
+
+  # The store's refusals of a put, each its own answer to the frame.
+  @store_refusals [:full, :too_big, :not_found, :archived]
 
   @doc """
   Hand `conn`, a WebSocket upgrade on `path` its caller has found to be
@@ -265,6 +322,7 @@ defmodule Emissary.Web.FrameSocket do
         caller: nil,
         bound: nil,
         subs: %{},
+        told: %{revision: 0, sent: []},
         ref: make_ref(),
         idle: nil,
         ticking: false
@@ -300,6 +358,7 @@ defmodule Emissary.Web.FrameSocket do
         cond do
           overflowing?() -> fell_behind(state)
           not selected?(entry, data) -> {:ok, state}
+          held_already?(message, entry, state) -> {:ok, state}
           rereads?(entry, data) -> {:ok, settle_reread(state, sub)}
           entry.read != nil -> {:ok, hold(state, sub, message, data)}
           true -> deliver(sub, message, data, state)
@@ -398,6 +457,8 @@ defmodule Emissary.Web.FrameSocket do
   def terminate(_reason, _state), do: :ok
 
   defp received({:ok, {:subscribe, fields}}, state), do: subscribe(fields, state)
+  defp received({:ok, {:put, fields}}, state), do: put(fields, state)
+  defp received({:ok, {:tell, value}}, state), do: tell(value, state)
 
   defp received({:ok, {:unsubscribe, sub}}, state),
     do: {:ok, state |> drop(sub) |> idle_if_empty()}
@@ -414,6 +475,169 @@ defmodule Emissary.Web.FrameSocket do
     record(state, refusal, state.caller && state.caller.ctx)
     {:stop, :normal, {TinctureWire.close_code(:unreadable), "unreadable"}, state}
   end
+
+  # ---------------------------------------------------------------------------
+  # A frame's state and its tells
+  # ---------------------------------------------------------------------------
+
+  # A put, answered by its call: only on a connection bound to its frame
+  # that holds a live `frame.state` subscription, under the frame's
+  # context established again when it is no longer fresh.
+  defp put(%{call: call} = fields, state) do
+    case held(state, @state_stream) do
+      nil ->
+        {:push, [text(TinctureWire.refused(call, "not_found"))], state}
+
+      _held ->
+        {frames, state} = fresh(state)
+
+        answer =
+          case held(state, @state_stream) do
+            nil -> TinctureWire.refused(call, "not_found")
+            %{grant: grant} -> put_answer(call, admitted_put(fields, grant, state.caller))
+          end
+
+        push(frames ++ [text(answer)], idle_if_empty(state))
+    end
+  end
+
+  # Charged as an invoke is, and in a shared thread to the seat, then the
+  # gate's: the value travels as compact JSON text, which the operation
+  # declares bulk, so the log holds its size and digest alone.
+  defp admitted_put(%{key: key, value: value, base: base, send: send}, grant, caller) do
+    with :ok <- FrameAdmission.charge(caller),
+         :ok <- seat_allowance(caller.ctx, grant) do
+      ctx = %{caller.ctx | frame_socket: true, request_id: Prima.UUID7.request_id(), call_id: nil}
+
+      Sanctum.Gate.call_external("state", ctx, %{
+        "action" => "put",
+        "key" => key,
+        "value" => Jason.encode!(value),
+        "base" => base,
+        "send" => send
+      })
+    end
+  end
+
+  # One request of the seat's allowance in a shared thread, whichever of
+  # its frames sends, on the frame's settings: a card's act takes one too.
+  defp seat_allowance(
+         %Context{instance: instance, user_id: user_id},
+         %StreamGrant{topic: :shared_thread_state, subject: thread}
+       ) do
+    {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
+    {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
+
+    case Prima.RateLimiter.check({:frame_seat, instance.id, thread, user_id}, max, window) do
+      :ok -> :ok
+      {:deny, retry_after} -> {:error, Prima.Refusal.classify({:rate_limited, retry_after})}
+    end
+  end
+
+  defp seat_allowance(%Context{}, %StreamGrant{}), do: :ok
+
+  defp put_answer(call, {:ok, %{revision: revision}}), do: TinctureWire.saved(call, revision)
+
+  defp put_answer(call, {:error, %Prima.Refusal{reason: {:stale, revision, value}}}),
+    do: TinctureWire.refused(call, {:stale, revision, value})
+
+  defp put_answer(call, {:error, %Prima.Refusal{reason: reason}}) when reason in @store_refusals,
+    do: TinctureWire.refused(call, Atom.to_string(reason))
+
+  defp put_answer(call, {:error, %Prima.Refusal{class: class}}),
+    do: TinctureWire.refused(call, put_refusal(class))
+
+  # A provider's reason the gate hands back as it was given.
+  defp put_answer(call, {:error, reason}),
+    do: put_answer(call, {:error, Prima.Refusal.classify(reason)})
+
+  # A refusal of the gate's own, by its class: the frame's right gone
+  # reads as `not_found`, as the store's does.
+  defp put_refusal(:invalid_argument), do: "invalid_argument"
+  defp put_refusal(:rate_limited), do: "rate_limited"
+
+  defp put_refusal(class) when class in [:not_found, :forbidden, :unauthenticated],
+    do: "not_found"
+
+  defp put_refusal(_class), do: "unavailable"
+
+  # A tell, never answered: only on a connection bound to its frame that
+  # holds a live `frame.told` subscription, at most 20 a second, of a value
+  # of at most 3,072 bytes, under the frame's context established again
+  # when it is no longer fresh. Anything else is dropped.
+  defp tell(value, state) do
+    with %{} <- held(state, @told_stream),
+         :ok <- tell_rate(state.caller),
+         true <- byte_size(Jason.encode!(value)) <= @max_told_bytes do
+      {frames, state} = fresh(state)
+
+      case held(state, @told_stream) do
+        nil -> push(frames, idle_if_empty(state))
+        %{grant: grant} -> push(frames, told(value, grant, state))
+      end
+    else
+      _dropped -> {:ok, state}
+    end
+  end
+
+  defp tell_rate(%{rate_key: key, ctx: %Context{instance: instance}}) do
+    case Prima.RateLimiter.check({:frame_tell, instance.id, key}, @tells_per_second, 1_000) do
+      :ok -> :ok
+      {:deny, _retry_after} -> :dropped
+    end
+  end
+
+  # Published on the grant's row: the scope's tenant row for an own thread
+  # or the shelf, the shared thread's instance row. Its revision is above
+  # the frame's last, so a receiver keeps its tells in order; the
+  # connection remembers it, to hand none back to its sender.
+  defp told(value, %StreamGrant{topic: topic, subject: scope}, %{caller: %{ctx: ctx}} = state) do
+    now = DateTime.utc_now()
+    revision = max(Prima.Provider.Stream.revision(now), state.told.revision + 1)
+    fields = %{scope: scope, value: value, from: ctx.user_id, revision: revision, at: now}
+    _published = publish_told(topic, ctx, scope, fields)
+    sent = Enum.take([{revision, ctx.user_id} | state.told.sent], @sent_kept)
+    %{state | told: %{revision: revision, sent: sent}}
+  end
+
+  defp publish_told(:frame_told, ctx, scope, fields) do
+    actor = Context.actor(ctx)
+
+    Cyfr.Bus.broadcast(
+      actor,
+      Cyfr.Bus.frame_told(actor, scope),
+      FrameTold.new(actor, :told, fields)
+    )
+  end
+
+  defp publish_told(:shared_thread_told, ctx, thread, fields),
+    do:
+      Cyfr.Bus.broadcast_global(
+        ctx.instance,
+        Cyfr.Bus.shared_thread_told(thread),
+        FrameTold.global(:told, fields)
+      )
+
+  # The live subscription to `stream` the connection holds, or nil: none
+  # before `subscribe` binds it, and none for a validation trial.
+  defp held(%{subs: subs}, stream) do
+    Enum.find_value(subs, fn
+      {_sub, %{stream: ^stream, grant: %StreamGrant{}} = entry} -> entry
+      _other -> nil
+    end)
+  end
+
+  # A fact the frame holds already: a tell it told itself, back on its
+  # topic, or a change of its scope's state at or below the revision of
+  # the picture it was handed, which holds it or something newer.
+  defp held_already?(%FrameTold{revision: revision, from: from}, _entry, %{told: %{sent: sent}}),
+    do: {revision, from} in sent
+
+  defp held_already?(%FrameState{revision: revision}, %{floor: floor}, _state)
+       when is_integer(floor) and is_integer(revision),
+       do: revision <= floor
+
+  defp held_already?(_message, _entry, _state), do: false
 
   # ---------------------------------------------------------------------------
   # A subscription's admission
@@ -604,7 +828,9 @@ defmodule Emissary.Web.FrameSocket do
           read: nil,
           held: [],
           again: false,
-          told: %{}
+          told: %{},
+          revisions: revisions(struct(payload_struct(grant))),
+          floor: nil
         }
 
         {frames, state} = state |> put_sub(sub, entry) |> start_read(sub, :first)
@@ -637,6 +863,15 @@ defmodule Emissary.Web.FrameSocket do
   # else the topic carries is not the stream's to deliver.
   defp payload_struct(%StreamGrant{topic: key}),
     do: Enum.find_value(Cyfr.Bus.topics(), fn row -> row.key == key && row.struct end)
+
+  # What a stream's revisions are: a thread's cards and a scope's state
+  # carry the one stored with each item, which a screen orders their
+  # changes by, so it is never raised; any other stream's is the time its
+  # change was told. Asked of the struct the grant's row carries
+  # (`struct/1`, which builds it bare).
+  defp revisions(%Cards{}), do: :stored
+  defp revisions(%FrameState{}), do: :stored
+  defp revisions(_payload), do: :told
 
   # What a canvas-readable stream delivers by (`Compendium.Canvas.catalog/1`):
   # the kinds answered with a fresh picture and how long a picture stands.
@@ -738,8 +973,8 @@ defmodule Emissary.Web.FrameSocket do
     %{read: %{why: why, began: began}} = entry = Map.fetch!(state.subs, sub)
     state = %{state | subs: Map.put(state.subs, sub, %{entry | read: nil})}
 
-    case answer do
-      {:ok, items} when is_list(items) ->
+    case read(answer) do
+      {:ok, items, revision} ->
         {frames, state} = fresh(state)
 
         case Map.get(state.subs, sub) do
@@ -747,7 +982,7 @@ defmodule Emissary.Web.FrameSocket do
             push(frames, idle_if_empty(state))
 
           entry ->
-            {handed, entry} = handed(sub, entry, items, began, why)
+            {handed, entry} = handed(sub, %{entry | floor: revision}, items, began, why)
             state = pictured(%{state | subs: Map.put(state.subs, sub, entry)}, sub, began)
             state = if entry.again, do: settle_reread(state, sub), else: state
             push(frames ++ handed, state)
@@ -763,6 +998,16 @@ defmodule Emissary.Web.FrameSocket do
         push(frames, settle_reread(state, sub, :retry, retry_ms(entry)))
     end
   end
+
+  # A refresh's answer: its items, and the picture's own revision where it
+  # carries one (`frame.state`'s, an empty picture's too).
+  defp read({:ok, items}) when is_list(items), do: {:ok, items, nil}
+
+  defp read({:ok, items, %{revision: revision}})
+       when is_list(items) and is_integer(revision) and revision >= 0,
+       do: {:ok, items, revision}
+
+  defp read(_unread), do: :unread
 
   # The picture's frames and the held facts after them, the entry they
   # leave, and its picture's timers armed again.
@@ -821,15 +1066,22 @@ defmodule Emissary.Web.FrameSocket do
       end)
 
     resync = if why == :first, do: [], else: [text(TinctureWire.resync(sub))]
-    snapshot = if entry.delivery, do: [text(TinctureWire.snapshot(sub, began))], else: []
+
+    snapshot =
+      if entry.delivery,
+        do: [text(TinctureWire.snapshot(sub, began, Map.get(entry, :floor)))],
+        else: []
+
     {resync ++ events ++ snapshot, entry}
   end
 
-  # The facts held while a read ran, as events after its picture.
+  # The facts held while a read ran, as events after its picture, but
+  # those the picture holds already.
   defp release(sub, %{held: held} = entry) do
     {events, entry} =
       held
       |> Enum.reverse()
+      |> Enum.reject(fn {message, _data} -> held_already?(message, entry, nil) end)
       |> Enum.map_reduce(entry, fn {message, data}, entry ->
         {data, entry} = revisioned(entry, data)
         {event(sub, entry, data, sequence(message)), entry}
@@ -858,6 +1110,8 @@ defmodule Emissary.Web.FrameSocket do
   # past it. An equal one is the same change heard again, and keeps it.
   # An item is named by the stream's key, the stream itself when it has
   # none.
+  defp revisioned(%{revisions: :stored} = entry, data), do: {data, entry}
+
   defp revisioned(%{delivery: %{key: key}, told: told} = entry, %{"revision" => revision} = data)
        when is_integer(revision) do
     item = if key, do: Map.get(data, key), else: :stream
@@ -891,7 +1145,15 @@ defmodule Emissary.Web.FrameSocket do
   defp validation(%{sub: sub, stream: name, subject: subject}, caller, state) do
     case fixtures(caller.ctx, name, subject) do
       {:ok, items} ->
-        entry = %{stream: name, subject: subject, delivery: delivery(declared(name)), told: %{}}
+        entry = %{
+          stream: name,
+          subject: subject,
+          delivery: delivery(declared(name)),
+          told: %{},
+          revisions: :told,
+          floor: nil
+        }
+
         {pictured, _entry} = picture(sub, entry, items, @fixture_at, :first)
 
         {:push,

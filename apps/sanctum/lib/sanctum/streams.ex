@@ -20,7 +20,9 @@ defmodule Sanctum.Streams do
   :thread`) takes the thread of the caller's frame opening as its subject
   (`Sanctum.Context`'s `frame_thread`), supplied and held alike; a caller
   whose frame is bound to no thread, or that came from no frame, is
-  refused it. A filtering stream (`filter`), whose
+  refused it. A frame-bound stream (`bind: :frame`) takes the scope of the
+  caller's frame (`scope/1`): supplied, and any subject the open names
+  refused. A filtering stream (`filter`), whose
   subject narrows one topic's payloads in the delivery a frame's data
   route runs, opens for a frame's context alone: any other caller is
   refused `forbidden` (`canvas_stream`).
@@ -45,6 +47,13 @@ defmodule Sanctum.Streams do
   delivery under that grant, not an operation: the events it delivers
   record no decision.
 
+  A frame bound to a shared thread (a group or a pair, owned by no
+  athanor) is admitted that thread's cards, state and tells alone
+  (`cards.changes`, `frame.state`, `frame.told`), each on the instance row
+  of its thread rather than the row the stream declares, which is a
+  tenant's: the grant's row is picked from the frame's credential row,
+  never from anything the frame sends.
+
   The grant names the stream's `Cyfr.Bus` roster key and its subject,
   never a concrete topic: the gate never names the bus. The delivery owner
   above it resolves the topic (`Cyfr.Bus.granted_topic/2`), subscribes,
@@ -60,6 +69,29 @@ defmodule Sanctum.Streams do
   alias Sanctum.Context
 
   @method "streams/open"
+
+  # A shared thread's canvas reads its thread alone: each stream it is
+  # admitted, by the row the stream declares, and the instance row of the
+  # thread it rides instead (`Cyfr.Bus`'s `granted: true` rows, keyed by
+  # the thread). The gate names no bus, so these are the roster's keys.
+  @shared_rows %{
+    cards: :shared_thread_cards,
+    frame_state: :shared_thread_state,
+    frame_told: :shared_thread_told
+  }
+
+  @daily "daily"
+
+  @typedoc """
+  A frame's scope, the one place its state and tells are kept and heard:
+  the scope, the athanor whose rows hold it (none for a shared thread's)
+  and the writer a put names.
+  """
+  @type scope :: %{
+          scope: String.t(),
+          athanor_id: String.t() | nil,
+          writer: {:frame, String.t()}
+        }
 
   @doc """
   Admit the open of stream `name` with `subject` (nil for a stream that
@@ -114,13 +146,14 @@ defmodule Sanctum.Streams do
          :ok <- filtered_for_frame(stream, ctx),
          :ok <- Catalog.authorize_stream(tool, ctx),
          :ok <- tenant(ctx),
+         :ok <- shared_thread_reads(stream, ctx),
          {:ok, subject} <- admitted_subject(stream, ctx, subject),
          bound = DateTime.add(now, stream.deadline_bound, :second),
          {:ok, deadline} <- deadline(bound, ctx, now),
          :ok <- shaped_for_canvas(stream, ctx) do
       {:ok,
        %Prima.StreamGrant{
-         topic: stream.topic,
+         topic: granted_row(stream, ctx),
          projection: stream.projection,
          subject: subject,
          deadline: deadline,
@@ -185,6 +218,67 @@ defmodule Sanctum.Streams do
         )
     end
   end
+
+  # A frame bound to a shared thread reads that thread's cards, state and
+  # tells, and nothing of the athanor of the person viewing it.
+  defp shared_thread_reads(%Prima.Provider.Stream{topic: topic, name: name}, ctx) do
+    if shared_frame?(ctx) and not Map.has_key?(@shared_rows, topic),
+      do:
+        canvas_stream_refusal(
+          "A shared thread's canvas reads its thread's cards, state and tells alone, " <>
+            "not #{name} (canvas_stream)"
+        ),
+      else: :ok
+  end
+
+  # The row a grant rides, picked from the frame's credential row: a
+  # shared thread's instance row for a frame bound to one, the row the
+  # stream declares for any other caller. Its subject is the thread for
+  # each of the three.
+  defp granted_row(%Prima.Provider.Stream{topic: topic}, ctx) do
+    if shared_frame?(ctx), do: Map.fetch!(@shared_rows, topic), else: topic
+  end
+
+  defp shared_frame?(%Context{frame: %{}, frame_thread: thread}), do: shared_thread?(thread)
+  defp shared_frame?(%Context{}), do: false
+
+  defp shared_thread?(thread), do: Prima.UUID7.id?(thread, "sth")
+
+  @doc """
+  The scope of `ctx`'s frame (`t:scope/0`), read from its credential row
+  as the context carries it (`frame_thread`, `frame_credential`), never
+  from anything the frame sends: an own workspace thread's id, the
+  person's Daily shelf (`daily:<athanor>`, one across every day), or a
+  shared or pair thread's id, which no athanor holds. A grant of
+  `frame.state` or `frame.told` and the put of a key each read it.
+  `{:error, :not_found}` for a caller of no frame, a validation trial's
+  frame and a frame bound to no thread.
+  """
+  @spec scope(Context.t()) :: {:ok, scope()} | {:error, :not_found}
+  def scope(
+        %Context{
+          frame: %{mode: :live},
+          frame_credential: credential,
+          frame_thread: thread,
+          athanor_id: athanor_id
+        } = ctx
+      )
+      when is_binary(credential) and is_binary(thread) and is_binary(athanor_id) do
+    writer = {:frame, credential}
+
+    cond do
+      shared_frame?(ctx) ->
+        {:ok, %{scope: thread, athanor_id: nil, writer: writer}}
+
+      thread == @daily ->
+        {:ok, %{scope: @daily <> ":" <> athanor_id, athanor_id: athanor_id, writer: writer}}
+
+      true ->
+        {:ok, %{scope: thread, athanor_id: athanor_id, writer: writer}}
+    end
+  end
+
+  def scope(%Context{}), do: {:error, :not_found}
 
   defp canvas_stream_refusal(message),
     do: {:error, %Prima.Refusal{class: :forbidden, reason: :canvas_stream, message: message}}
@@ -255,6 +349,25 @@ defmodule Sanctum.Streams do
         {:error, subject_refusal(stream)}
     end
   end
+
+  # A frame-bound stream's subject is its frame's scope, read from the
+  # credential's row: supplied, and any the open names refused, the
+  # frame's own among them, so no argument ever names a scope.
+  defp bound_subject(%Prima.Provider.Stream{bind: :frame} = stream, ctx, nil) do
+    case scope(ctx) do
+      {:ok, %{scope: scope}} ->
+        {:ok, scope}
+
+      {:error, :not_found} ->
+        {:error,
+         {:invalid_argument,
+          "The stream #{stream.name} is delivered to a frame bound to a thread, " <>
+            "and this caller's is bound to none"}}
+    end
+  end
+
+  defp bound_subject(%Prima.Provider.Stream{bind: :frame} = stream, _ctx, _subject),
+    do: {:error, subject_refusal(stream)}
 
   defp bound_subject(%Prima.Provider.Stream{}, _ctx, subject), do: {:ok, subject}
 

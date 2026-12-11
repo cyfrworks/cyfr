@@ -457,6 +457,142 @@ defmodule Sanctum.Gate.StreamsTest do
     end
   end
 
+  describe "a frame's state and tells" do
+    # A canvas reading a thread's cards, its state and its tells.
+    defp state_canvas!(ctx, name) do
+      tincture_row!(ctx, name, %{
+        "entry" => "index.html",
+        "canvas" => %{"data" => ["cards.changes", "frame.state", "frame.told"]}
+      })
+    end
+
+    # A canvas's frame bound to `thread`, its credential row `frc_streams`.
+    defp bound(ctx, name, thread),
+      do: %{framed(ctx, name) | frame_thread: thread, frame_credential: "frc_streams"}
+
+    test "take the frame's scope, admitted with no subject and refused with its own or another",
+         %{ctx: ctx} do
+      canvas = state_canvas!(ctx, "state-canvas")
+      athanor = ctx.athanor_id
+
+      for {thread, scope} <- [
+            {"thread_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70",
+             "thread_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70"},
+            {"daily", "daily:" <> athanor}
+          ],
+          {stream, topic} <- [{"frame.state", :frame_state}, {"frame.told", :frame_told}] do
+        caller = bound(ctx, canvas, thread)
+
+        assert {:ok, %{topic: ^topic, subject: ^scope}} =
+                 Sanctum.Gate.open_stream(caller, stream)
+
+        for named <- [scope, "thread_another"] do
+          assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
+                   Sanctum.Gate.open_stream(caller, stream, named)
+
+          assert message == "The stream #{stream} does not take that subject"
+        end
+      end
+    end
+
+    test "the scope is read from the credential row: a workspace thread, the shelf, a shared thread",
+         %{ctx: ctx} do
+      athanor = ctx.athanor_id
+      thread = "thread_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70"
+      shared = Prima.UUID7.generate_id("sth")
+      writer = {:frame, "frc_streams"}
+
+      assert {:ok, %{scope: ^thread, athanor_id: ^athanor, writer: ^writer}} =
+               Sanctum.Streams.scope(bound(ctx, "any", thread))
+
+      assert {:ok, %{scope: "daily:" <> ^athanor, athanor_id: ^athanor, writer: ^writer}} =
+               Sanctum.Streams.scope(bound(ctx, "any", "daily"))
+
+      assert {:ok, %{scope: ^shared, athanor_id: nil, writer: ^writer}} =
+               Sanctum.Streams.scope(bound(ctx, "any", shared))
+
+      validation = bound(ctx, "any", thread)
+      validation = %{validation | frame: %{validation.frame | mode: :validation}}
+
+      for caller <- [ctx, validation, bound(ctx, "any", :unbound)],
+          do: assert({:error, :not_found} = Sanctum.Streams.scope(caller))
+    end
+
+    test "a frame of no thread is refused them until a tincture keeps state", %{ctx: ctx} do
+      canvas = state_canvas!(ctx, "unbound-canvas")
+
+      for stream <- ["frame.state", "frame.told"] do
+        assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
+                 Sanctum.Gate.open_stream(bound(ctx, canvas, :unbound), stream)
+
+        assert message =~ "bound to none"
+      end
+    end
+
+    test "a shared thread's frame rides its thread's instance rows, never a tenant's",
+         %{ctx: ctx} do
+      canvas = state_canvas!(ctx, "shared-canvas")
+      shared = Prima.UUID7.generate_id("sth")
+      caller = bound(ctx, canvas, shared)
+
+      for {stream, row, base} <- [
+            {"cards.changes", :shared_thread_cards, "shared_thread:"},
+            {"frame.state", :shared_thread_state, "shared_thread_state:"},
+            {"frame.told", :shared_thread_told, "shared_thread_told:"}
+          ] do
+        assert {:ok, %Prima.StreamGrant{topic: ^row, subject: ^shared} = grant} =
+                 Sanctum.Gate.open_stream(caller, stream)
+
+        topic = Cyfr.Bus.granted_topic(Context.actor(caller), grant)
+        assert String.ends_with?(topic, ":" <> base <> shared)
+        refute topic =~ "tenant:"
+      end
+
+      # An own thread's frame keeps the row each stream declares.
+      own = bound(ctx, canvas, "thread_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70")
+
+      for {stream, row} <- [
+            {"cards.changes", :cards},
+            {"frame.state", :frame_state},
+            {"frame.told", :frame_told}
+          ],
+          do:
+            assert({:ok, %Prima.StreamGrant{topic: ^row}} = Sanctum.Gate.open_stream(own, stream))
+    end
+
+    test "a shared thread's frame reads nothing of the viewer's athanor", %{ctx: ctx} do
+      canvas =
+        tincture_row!(ctx, "nosy-canvas", %{
+          "entry" => "index.html",
+          "canvas" => %{"data" => ["cards.changes", "files.changes"]}
+        })
+
+      caller = bound(ctx, canvas, Prima.UUID7.generate_id("sth"))
+
+      for stream <- ["files.changes", "vault.changes"] do
+        assert {:error,
+                %Prima.Refusal{class: :forbidden, reason: :canvas_stream, message: message}} =
+                 Sanctum.Gate.open_stream(caller, stream)
+
+        assert message =~ "alone"
+      end
+
+      assert {:ok, %{topic: :shared_thread_cards}} =
+               Sanctum.Gate.open_stream(caller, "cards.changes")
+    end
+
+    test "a shared thread's frame is admitted from the thread's copy, whatever the viewer installed",
+         %{ctx: ctx} do
+      # The viewer holds no version of the page the thread shows: its
+      # declaration is the thread's copy's (`Compendium.frame_version/2`).
+      caller = bound(ctx, "not-installed-canvas", Prima.UUID7.generate_id("sth"))
+
+      for stream <- ["cards.changes", "frame.state", "frame.told"] do
+        assert {:ok, %Prima.StreamGrant{}} = Sanctum.Gate.open_stream(caller, stream)
+      end
+    end
+  end
+
   describe "a filtering stream" do
     test "opens for a canvas's frame, its subject on the grant and the feeds topic its key", %{
       ctx: ctx

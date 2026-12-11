@@ -41,7 +41,19 @@ defmodule Cyfr.TelemetryBridge do
   is read to tell it: each write the storage layer announces for a thread
   (`[:cyfr, :arca, :card, :changed]`) puts one on that thread's binding
   and one on the daily binding, which summarises every workspace thread,
-  and each frame reads its picture again (`Cyfr.Providers.Cards`).
+  and each frame reads its picture again (`Cyfr.Providers.Cards`). A
+  shared thread's cards are no athanor's: their write names the thread
+  and no athanor, and its reset goes on the thread's own row of its CYFR
+  (`Cyfr.Bus.shared_thread_cards/1`) alone, never on a tenant topic or
+  the daily binding.
+
+  A frame's state (`Cyfr.Bus.FrameState`) is told from the change each
+  committed put announces (`[:cyfr, :arca, :frame_state, :changed]`, once
+  for a frame's put and once for an Aqua's, none for a put rolled back),
+  on its scope's row: the athanor's tenant row for an own thread or the
+  shelf, the thread's row of its CYFR for a shared thread. The bridge is
+  its one publisher. Its key and value travel as the put wrote them: the
+  page reads them whole.
 
   The athanor's recent files and the offers waiting for its person
   (`Cyfr.Bus.FileListed`) are told on its files topic the same way: a
@@ -74,6 +86,7 @@ defmodule Cyfr.TelemetryBridge do
     FileListed,
     FileOffer,
     FrameCredential,
+    FrameState,
     Notify,
     PolicyDecision,
     Prompt,
@@ -451,6 +464,40 @@ defmodule Cyfr.TelemetryBridge do
               thread_id != "",
        do: [{:cards, athanor_id, thread_id}]
 
+  # A shared thread's cards name no athanor: a reset on the thread's row
+  # of its CYFR alone.
+  defp messages([:cyfr, :arca, :card, :changed], _measurements, %{thread_id: thread_id} = meta)
+       when is_binary(thread_id) and
+              (not is_map_key(meta, :athanor_id) or is_nil(:erlang.map_get(:athanor_id, meta))) do
+    if shared_thread?(thread_id),
+      do: [{:global, Bus.shared_thread_cards(thread_id), Cards.global(:reset, id: thread_id)}],
+      else: [:dropped]
+  end
+
+  # A committed put of a frame's state, on its scope's row: the athanor's
+  # for an own thread or the shelf, the thread's of its CYFR for a shared
+  # thread, which no athanor holds.
+  defp messages([:cyfr, :arca, :frame_state, :changed], _measurements, %{scope: scope} = meta)
+       when is_binary(scope) and scope != "" do
+    kind = Map.get(meta, :kind)
+    fields = Map.take(meta, [:scope, :key, :value, :revision, :by, :by_kind, :at])
+
+    case Map.get(meta, :athanor_id) do
+      athanor_id when is_binary(athanor_id) and athanor_id != "" ->
+        [
+          {:tenant, athanor_id, &Bus.frame_state(&1, scope), &FrameState.new(&1, kind, fields)}
+        ]
+
+      nil ->
+        if shared_thread?(scope),
+          do: [{:global, Bus.shared_thread_state(scope), FrameState.global(kind, fields)}],
+          else: [:dropped]
+
+      _no_athanor ->
+        [:dropped]
+    end
+  end
+
   defp messages([:cyfr, :sanctum, :athanor, :archived], _measurements, %{athanor_id: id})
        when is_binary(id) and id != "",
        do: [{:global, Bus.athanor_archived_global(), AthanorArchived.new(id)}]
@@ -495,6 +542,9 @@ defmodule Cyfr.TelemetryBridge do
 
   # An event the roster names whose metadata lacks what its message needs.
   defp messages(_event, _measurements, _meta), do: [:dropped]
+
+  # A shared thread, a group or a pair: no athanor's (`sth_<uuid v7>`).
+  defp shared_thread?(thread), do: Prima.UUID7.id?(thread, "sth")
 
   defp execution(meta) do
     %{
