@@ -276,6 +276,27 @@ describe("a visit's address", () => {
     )
   })
 
+  // A reconnect is a new shell with no window open: it is handed the
+  // visit once more, whichever comes first of the rejoin and the stop
+  // LiveView replays for it.
+  test("is handed once to the shell joining again at it, the replayed stop before or after", () => {
+    for (const replayedFirst of [false, true]) {
+      at("/visit/shr_04")
+      const {hook, pushed} = mount()
+      const replay = () =>
+        windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to: ORIGIN + "/visit/shr_04"}})
+      hook.disconnected()
+      pushed.length = 0
+      if (replayedFirst) replay()
+      hook.reconnected()
+      if (!replayedFirst) replay()
+      assert.deepEqual(
+        pushed.filter(({event}) => event === "open_visit").map(({payload}) => payload.share),
+        ["shr_04"]
+      )
+    }
+  })
+
   test("of another origin, or with any other path after /visit/, is not handed", () => {
     const {pushed} = mount()
     for (const to of [

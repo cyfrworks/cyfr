@@ -820,12 +820,13 @@ defmodule Cyfr.BoundariesTest do
     # retention cycle's usage sweep, which names no share and no person,
     # and for an opening's announcement of the shares a declared restore
     # revoked.
-    test "the host reaches the shares for the usage sweep, the restore's announcement and the " <>
-           "shell's list of the tinctures shared with the person alone" do
+    test "the host reaches the shares for the usage sweep, the restore's announcement, the " <>
+           "shell's list of the tinctures shared with the person and a card's visit link alone" do
       assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [
                announce_each: 4,
                offered: 1,
-               sweep_usage: 1
+               sweep_usage: 1,
+               visit_in: 3
              ]
 
       reached =
@@ -838,7 +839,8 @@ defmodule Cyfr.BoundariesTest do
       assert Enum.sort(reached) == [
                {"Cyfr.Instances.Owner", :announce_each, 4},
                {"Cyfr.RetentionScheduler", :sweep_usage, 1},
-               {"PrismWeb.ShellLive", :offered, 1}
+               {"PrismWeb.ShellLive", :offered, 1},
+               {"PrismWeb.ShellLive", :visit_in, 3}
              ]
 
       assert [cyfr, console] =
@@ -862,6 +864,9 @@ defmodule Cyfr.BoundariesTest do
 
       assert console.reason =~
                "the shell's list of the tinctures shared with the person (`offered/1`)"
+
+      assert console.reason =~
+               "visit link with the person's seat in the card's thread (`visit_in/3`)"
 
       access =
         for path <- beams(:cyfr),

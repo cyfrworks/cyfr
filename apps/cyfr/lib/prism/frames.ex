@@ -802,7 +802,10 @@ defmodule Prism.Frames do
   frame's credential pins and whose files its asset credential reads
   through the share. A visit's frame is held under `{:full, share_id}`,
   so it is apart from the person's own launch of a tincture of the same
-  name, and names the share (`share`).
+  name, and names the share (`share`). A visit refused at its opening,
+  the share withdrawn since its read among the causes, holds no frame and
+  changes nothing shown: `t` is answered as it was, and the caller tells
+  the person the refusal.
   """
   @spec visit(Context.t(), t(), String.t(), %{
           required(:tincture) => map(),
@@ -813,19 +816,18 @@ defmodule Prism.Frames do
       when is_binary(share_id) do
     key = {:full, share_id}
 
-    t =
-      if Map.has_key?(t.frames, key) do
-        t
-      else
-        frame = %{
-          open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id)
-          | share: share_id
-        }
+    if Map.has_key?(t.frames, key) do
+      settle(ctx, activate(t, key))
+    else
+      case open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id) do
+        %{state: :live} = frame ->
+          t = t |> hold(%{frame | share: share_id}) |> remember_mint(frame)
+          settle(ctx, activate(t, key))
 
-        t |> hold(frame) |> remember_mint(frame)
+        _refused ->
+          t
       end
-
-    settle(ctx, activate(t, key))
+    end
   end
 
   # The card a visit opens: the owner's release as the share's read
@@ -1008,8 +1010,9 @@ defmodule Prism.Frames do
     do: transition(t, key, &%{&1 | placement: placement, stack: stack, minimised: minimised})
 
   @doc """
-  Discard every frame whose tincture `cards` no longer lists, and settle
-  visibility.
+  Discard every frame whose tincture `cards`, the person's own, no longer
+  lists, and settle visibility. A visit's frame is the share's, never the
+  person's registry's: what ends it is the share's end.
   """
   @spec prune(Context.t(), t(), [card()]) :: t()
   def prune(%Context{} = ctx, %__MODULE__{} = t, cards) do
@@ -1017,7 +1020,7 @@ defmodule Prism.Frames do
 
     t
     |> list()
-    |> Enum.reject(&MapSet.member?(listed, &1.tincture_id))
+    |> Enum.reject(&(&1.share != nil or MapSet.member?(listed, &1.tincture_id)))
     |> Enum.reduce(t, &drop(ctx, &2, &1.key))
     |> then(&settle(ctx, &1))
   end

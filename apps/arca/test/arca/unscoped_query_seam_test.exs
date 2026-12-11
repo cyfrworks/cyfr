@@ -797,6 +797,8 @@ defmodule Arca.UnscopedQuerySeamTest do
       "the shared thread a thread audience names, locked by its id after the owner's athanor",
     {"apps/arca/lib/arca/shares.ex", "get_for_source"} =>
       "one share and its source entry, by the bare id a binding names",
+    {"apps/arca/lib/arca/shares.ex", "visit_in"} =>
+      "one share and the presser's seat in the thread a card is in, read in one statement",
     {"apps/arca/lib/arca/shares.ex", "admits?"} =>
       "one share and one person, by their ids, read in a caller's transaction",
     {"apps/arca/lib/arca/shares.ex", "revoke_all"} => "the declared restore revokes every share",

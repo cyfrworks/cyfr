@@ -929,6 +929,21 @@ defmodule Prism.FramesTest do
       assert {:error, :not_found} = TinctureAuth.frame_binding(owner, id)
     end
 
+    test "a refresh of the visitor's own tinctures keeps the visit open",
+         %{visitor: visitor, share: share, visit: visit} do
+      own = installed!(visitor, "clock", %{"entry" => "index.html"})
+      key = {:full, share.id}
+      t = Frames.launch(visitor, Frames.new(), own)
+      t = Frames.visit(visitor, t, share.id, visit)
+      %{credential_id: id} = Frames.get(t, key)
+
+      t = Frames.prune(visitor, t, [])
+
+      assert Enum.map(Frames.list(t), & &1.key) == [key]
+      assert %{state: :live, credential_id: ^id} = Frames.get(t, key)
+      assert {:ok, %{state: "active"}} = state(visitor, id)
+    end
+
     test "renews, suspends, resumes and closes under the visitor's own context",
          %{owner: owner, visitor: visitor, notes: notes, share: share, visit: visit} do
       own = installed!(visitor, "clock", %{"entry" => "index.html"})
@@ -958,17 +973,20 @@ defmodule Prism.FramesTest do
       assert notes.id == "t:local.notes"
     end
 
-    test "a share that no longer admits the visitor opens no frame", %{
+    test "a share withdrawn after its read opens no frame, and the window shown stays", %{
       owner: owner,
       visitor: visitor,
       share: share,
       visit: visit
     } do
+      own = installed!(visitor, "clock", %{"entry" => "index.html"})
+      t = Frames.launch(visitor, Frames.new(), own)
       {:ok, _} = Arca.Shares.revoke(Sanctum.Context.actor(owner), share.id)
-      t = Frames.visit(visitor, Frames.new(), share.id, visit)
+      t = Frames.visit(visitor, t, share.id, visit)
 
-      assert %{state: :refused, credential_id: nil, bearer: nil} =
-               Frames.get(t, {:full, share.id})
+      assert Frames.get(t, {:full, share.id}) == nil
+      assert Enum.map(Frames.list(t), & &1.key) == [{:full, own.id}]
+      assert Frames.active(t).key == {:full, own.id}
 
       assert Arca.Repo.aggregate(
                from(f in Arca.Schemas.FrameCredential, where: f.share_id == ^share.id),

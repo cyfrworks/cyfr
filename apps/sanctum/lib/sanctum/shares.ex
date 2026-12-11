@@ -426,6 +426,44 @@ defmodule Sanctum.Shares do
   end
 
   @doc """
+  The tincture share `share_id` as a card in the shared thread
+  `thread_id` may open it for the context's person, read in one statement
+  with their seat there (`Arca.Shares.visit_in/3`): `:visit` for a share
+  to that thread, the person seated in it and both they and the owner
+  standing; `:own` for the person's own share to that thread, they seated
+  in it; `{:error, :not_offered}` for every refusal alike, a share of
+  theirs to everyone or to another thread among them; `{:error,
+  :unavailable}` for a store that cannot answer.
+  """
+  @spec visit_in(Context.t(), String.t(), String.t()) ::
+          :visit | :own | {:error, :not_offered | :unavailable}
+  def visit_in(%Context{} = ctx, share_id, thread_id)
+      when is_binary(share_id) and is_binary(thread_id) do
+    with :ok <- person(ctx) do
+      case Store.visit_in(Context.actor(ctx), share_id, thread_id) do
+        {:ok, %{owner_user_id: owner}} when owner == ctx.user_id ->
+          :own
+
+        {:ok, offered} ->
+          with :ok <- recipient_stands(ctx),
+               :ok <- owner_stands(ctx.instance, offered),
+               do: :visit
+
+        {:error, :not_found} ->
+          {:error, :not_offered}
+
+        {:error, _unanswered} ->
+          {:error, :unavailable}
+      end
+    end
+    |> case do
+      result when result in [:visit, :own] -> result
+      {:error, :unavailable} -> {:error, :unavailable}
+      _refused -> {:error, :not_offered}
+    end
+  end
+
+  @doc """
   The shares of keys offered to the context's person, as `binding/2`
   answers each, newest first, each with the person's own count of its use
   today (`used_today`), as a claim counts it, and no other person's, and
