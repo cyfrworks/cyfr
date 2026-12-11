@@ -122,6 +122,36 @@ test("a content page opens the device's confirmations in a window of their own, 
   assert.equal(contentOpen("https://evil.example/", ready), "deny")
 })
 
+test("a web link the selected CYFR's own page opens goes to the person's browser, and no other address and no other page's", () => {
+  const page = home + "/threads/thr_1"
+  for (const state of [ready, linux]) {
+    assert.equal(contentOpen("https://example.org/a?b=c#d", state, page), "external")
+    assert.equal(contentOpen("http://example.org/", state, page), "external")
+  }
+  for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "blob:https://example.org/1", "about:blank",
+    "mailto:ada@example.org", "ftp://example.org/", "https://ada:secret@example.org/", "https://ada@example.org/",
+    home + "/", home + "/threads", account + "/", account + "/account/new#x", LOOPBACK + "/", LOOPBACK + "/unlock", "not an address"]) {
+    assert.notEqual(contentOpen(url, ready, page), "external", url)
+  }
+  for (const by of ["", LOOPBACK + "/bootstrap/#road=passkey", LOOPBACK + "/", account + "/account/sign#x",
+    "https://example.org/", "http://" + new URL(home).host + "/", "about:blank", "not an address"]) {
+    assert.equal(contentOpen("https://example.org/", ready, by), "deny", `from ${by}`)
+  }
+  assert.equal(contentOpen("https://example.org/", before, page), "deny", "with no CYFR kept to")
+  for (const url of ["http://localhost:7340/", "http://LOCALHOST./", "http://localhost:5432/", "http://a.localhost/",
+    "http://h-abcdefghijklmnop.localhost:4000/", "http://127.0.0.1:7341/", "http://127.0.0.1./", "https://127.255.255.254:8443/",
+    "http://127.1:7340/", "http://0x7f.0.0.1/", "http://0177.0.0.1/", "http://2130706433/", "http://[::1]:7340/",
+    "http://[0:0:0:0:0:0:0:1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7fff:ffff]/", "http://0/", "http://0.0.0.0:7340/",
+    "http://0x0/", "http://0.255.1.2/", "http://[::]/", "http://[0:0:0:0:0:0:0:0]:7340/", "http://[::ffff:0.0.0.0]/",
+    "http://[::ffff:0.255.1.2]/"]) {
+    assert.equal(contentOpen(url, ready, page), "deny", `this computer, at ${url}`)
+  }
+  assert.equal(contentOpen("https://128.0.0.1/", ready, page), "external", "an address beside loopback's")
+  assert.equal(contentOpen("https://localhost.example.org/", ready, page), "external", "a name that only begins as localhost's")
+  assert.equal(frame("https://example.org/", ready), "block", "a frame's navigation to it")
+  assert.equal(top("https://example.org/", ready, page), "block", "the top frame's own navigation to it")
+})
+
 const hop = (request) => `${account}/account/sign#${fragment(request)}`
 
 test("a hop carries a current sign-in or confirmation the selected CYFR issued for its own /login", () => {

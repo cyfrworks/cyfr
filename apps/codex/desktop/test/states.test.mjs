@@ -796,6 +796,34 @@ test("the chooser's address for another folder is no act: it asks nothing and ne
   }
 })
 
+test("a web link of the CYFR open's own page opens in the person's browser and no window; from anywhere else, nothing", () => {
+  const url = "https://example.org/post?x=1"
+  const page = HOME + "/threads/thr_1"
+  const asked = (s, over = {}) => step(s, {type: "open-window", url, by: page, ...over})
+  for (const road of [false, true]) {
+    const s = run(open, road).s
+    assert.deepEqual(asked(s), {state: s, open: "deny", do: [{external: {url}}]})
+    for (const [why, over] of [["from the chooser's page", {by: READY}], ["from the device's pages", {by: "http://127.0.0.1:7340/"}],
+      ["from another origin's page", {by: "https://example.org/"}], ["from no document", {by: ""}],
+      ["a file", {url: "file:///etc/passwd"}], ["a script", {url: "javascript:alert(1)"}],
+      ["an address with a credential", {url: "https://ada:secret@example.org/"}], ["the CYFR's own page", {url: HOME + "/threads"}],
+      ["the account service's page", {url: ACCOUNT + "/"}], ["the device's page", {url: "http://127.0.0.1:7340/unlock"}]]) {
+      assert.deepEqual(asked(s, over), {state: s, open: "deny", do: []}, why)
+    }
+  }
+  for (const [why, events, road] of [["at the chooser", [ready]], ["proposed", proposed], ["locking", [...open, signedOut], true]]) {
+    const s = run(events, road).s
+    assert.deepEqual(asked(s), {state: s, open: "deny", do: []}, why)
+  }
+  let onBox = initial(false, "/home/ana/cyfr")
+  for (const e of open) onBox = step(onBox, e).state
+  assert.equal(onBox.name, "open")
+  assert.deepEqual(asked(onBox), {state: onBox, open: "deny", do: []}, "on the box's screen")
+  assert.equal(step(onBox, navigate({url, showing: page})).allow, false, "the top frame's navigation to it")
+  assert.equal(step(run(open).s, navigate({url, showing: page, target: "frame", asker: "frame-inside", by: ""})).allow, false,
+    "a frame's navigation to it")
+})
+
 test("the chooser's links open in the person's browser: Docker's pages, as the vectors name them, and none other", () => {
   const vectors = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/desktop-process.json", import.meta.url)))
   assert.deepEqual(EXTERNAL, vectors["external_pages"])

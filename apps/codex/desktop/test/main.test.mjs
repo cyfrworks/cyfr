@@ -1876,6 +1876,8 @@ test("a confirmation window loads the address it was opened for, whatever frame 
   assert.equal(load(url, canvas), true, "its first load, of the address the handler opened it for")
   assert.equal(load("http://127.0.0.1:7340/passkey?ref=pk_1", canvas), false, "a later load a frame asks for")
   assert.equal(page.webContents.opens({url: "https://evil.example/"}).action, "deny")
+  await settled()
+  assert.deepEqual(world.opened, ["https://evil.example/"], "the signed-in page's web link, in the person's browser")
 })
 
 const ANSWER = HOME + "/login#answer"
@@ -2233,6 +2235,28 @@ test("Docker's page, linked from the chooser, opens in the person's browser and 
   assert.ok(redirected(content(), "https://docs.docker.com/engine/install/").prevented)
   await settled()
   assert.deepEqual(world.opened, [], "any other page, or a redirect, opens nothing")
+})
+
+test("a web link of the CYFR's own page opens in the person's browser and no window; the chooser's page opens nothing", async () => {
+  const url = "https://example.org/post?x=1"
+  for (const road of [false, true]) {
+    await signedIn(road)
+    const before = live().length
+    assert.equal(content().webContents.opens({url}).action, "deny", "no window of the app's")
+    await settled()
+    assert.deepEqual(world.opened, [url], "the person's browser, once, at that address")
+    assert.equal(live().length, before)
+    for (const other of ["file:///etc/passwd", "javascript:alert(1)", "https://ada:secret@example.org/", HOME + "/threads",
+      ACCOUNT + "/", "http://127.0.0.1:7340/unlock"]) {
+      assert.equal(content().webContents.opens({url: other}).action, "deny", other)
+    }
+    await settled()
+    assert.deepEqual(world.opened, [url], "nothing else")
+  }
+  await started(false)
+  assert.equal(content().webContents.opens({url}).action, "deny")
+  await settled()
+  assert.deepEqual(world.opened, [], "the chooser's page opens no web link")
 })
 
 const TOKEN = "cd".repeat(32)
