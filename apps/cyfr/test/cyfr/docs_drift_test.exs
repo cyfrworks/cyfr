@@ -2416,12 +2416,13 @@ defmodule Cyfr.DocsDriftTest do
     # `failed` is the SDK's own report of a page that fails before it is
     # ready and `key` its own forward of the person's key press, neither a
     # call; `on` hears what the shell sends a canvas; `links` finds a text's
-    # links for the page to draw, sending nothing.
+    # links for the page to draw, sending nothing; `put` and `tell` are the
+    # stream connection's own messages beside its subscriptions.
     wire =
       Enum.map(Prima.TinctureWire.kinds(), &elem(Map.fetch!(@sdk_requests, &1), 0)) ++
         [elem(@sdk_stream, 0)] ++
         Enum.map(Prima.TinctureWire.verbs() -- [:failed, :key], &Atom.to_string/1) ++
-        ["on", "links"]
+        ["on", "links", "put", "tell"]
 
     assert methods == Enum.sort(wire),
            "the SDK's calls #{inspect(methods)} are not the wire's #{inspect(Enum.sort(wire))}"

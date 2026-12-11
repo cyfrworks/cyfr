@@ -6,7 +6,8 @@
 // page's own. Its source's behaviour is the other tests' (client, wire);
 // these hold the bundle to it: `window.cyfr` is there once the script has
 // run, the shell's handshake and the page's uncaught errors reach it, and
-// its stream connection resolves against the page's base.
+// its stream connection resolves against the page's base, and what it
+// sends carries the `base` the page gave, never one it did not.
 
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
@@ -32,20 +33,20 @@ afterEach(() => {
 // whose parent is the shell's), a document whose base is the page's
 // `<base>`, and a WebSocket whose endpoint opens each subscription and
 // ends it.
-function page() {
+function page({
+  answer = ({type, sub}) =>
+    type === "subscribe"
+      ? [
+          {v: 1, type: "subscribed", sub},
+          {v: 1, type: "ended", sub}
+        ]
+      : []
+} = {}) {
   const win = new EventTarget()
   win.parent = {name: "shell"}
   win.location = {pathname: `/_c/v1/ast.v1.c2lnbmVkLWFzc2V0LWNyZWRlbnRpYWw/${CANVAS}`}
   win.fetch = async () => assert.fail("the page made no request")
-  const endpoint = stubSockets({
-    answer: ({type, sub}) =>
-      type === "subscribe"
-        ? [
-            {v: 1, type: "subscribed", sub},
-            {v: 1, type: "ended", sub}
-          ]
-        : []
-  })
+  const endpoint = stubSockets({answer})
   win.WebSocket = function WebSocket(url) {
     return endpoint.socketFn(url)
   }
@@ -66,7 +67,7 @@ function page() {
 // port on the window, then over it the canvas message, the credential and
 // its state. Answers the shell's end of the port and every message heard
 // on it.
-function handshake(win) {
+function handshake(win, block = OPEN.canvas) {
   const channel = new MessageChannel()
   ports.push(channel.port1)
   const heard = []
@@ -78,7 +79,7 @@ function handshake(win) {
       ports: [channel.port2]
     })
   )
-  channel.port1.postMessage(toFrameMessage("canvas", CANVAS, OPEN.canvas))
+  channel.port1.postMessage(toFrameMessage("canvas", CANVAS, block))
   channel.port1.postMessage({v: 1, type: CREDENTIAL, frame: CANVAS, credential: OPEN.credential})
   channel.port1.postMessage(toFrameMessage("state", CANVAS, {state: "live"}))
   return heard
@@ -128,5 +129,52 @@ describe("the built SDK in a canvas's page", () => {
     win.dispatchEvent(Object.assign(new Event("unhandledrejection"), {reason: new Error("no")}))
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.deepEqual(heard, [{v: 1, verb: "ready", frame: CANVAS, args: {}}])
+  })
+})
+
+describe("the built SDK on a shared thread's canvas", () => {
+  const SHARED = fixture.shared.handshake.valid[0].reply.canvas
+  const [PUT] = fixture.state.from_frame
+  const SAVED = fixture.state.to_frame.find((message) => message.type === "saved")
+  const STALE = fixture.state.to_frame.find((message) => message.reason === "stale" && "value" in message)
+  const CHANGE = {card: "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63", act: "change", set: {title: "Ship the beta"}, base: 6}
+
+  test("a put and a change carry the base the page gave, and a stale put the key's revision and value", async () => {
+    let puts = 0
+    const {win, sockets} = page({
+      answer: (message) => {
+        if (message.type === "subscribe") return [{v: 1, type: "subscribed", sub: message.sub}]
+        if (message.type !== "put") return []
+        puts += 1
+        return [{...(puts === 1 ? SAVED : STALE), call: message.call}]
+      }
+    })
+    const heard = handshake(win, SHARED)
+    for (const name of ["put", "tell", "openLink", "links"]) assert.equal(typeof win.cyfr[name], "function", name)
+
+    await win.cyfr.stream("frame.state", null, () => {})
+    // The page's realm is the bundle's: its answers are read as plain JSON here.
+    const plain = (answer) => JSON.parse(JSON.stringify(answer))
+    assert.deepEqual(plain(await win.cyfr.put(PUT.key, PUT.value, {base: PUT.base})), {outcome: "saved", revision: SAVED.revision})
+    assert.deepEqual(plain(await win.cyfr.put(PUT.key, PUT.value, {base: SAVED.revision, send: true})), {
+      outcome: "refused",
+      reason: "stale",
+      revision: STALE.revision,
+      value: STALE.value
+    })
+    assert.deepEqual(
+      sockets[0].sent.filter(({type}) => type === "put"),
+      [PUT, {...PUT, call: 2, base: SAVED.revision, send: true}]
+    )
+    await assert.rejects(win.cyfr.put(PUT.key, PUT.value, {}), {code: "invalid_argument"})
+
+    win.cyfr.card([CHANGE])
+    const {base: _base, ...baseless} = CHANGE
+    await assert.rejects(win.cyfr.card([baseless]), {code: "invalid_argument"})
+    await eventually(() => heard.some((message) => message.verb === "card"))
+    assert.deepEqual(
+      heard.filter((message) => message.verb === "card").map(({args}) => args.acts),
+      [[CHANGE]]
+    )
   })
 })

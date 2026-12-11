@@ -2352,3 +2352,246 @@ describe("a canvas reads its thread, shows a file and sends acts on cards", () =
     assert.deepEqual(received, [{v: 1, verb: "ready", frame: FRAME, args: {}}])
   })
 })
+
+// ---- a frame's scope: its kept keys and its tells ---------------------------------
+
+// The vector of a scope's state and tells: what a frame sends, and the
+// endpoint's answers to its puts (by their call) and its subscriptions (1
+// to `frame.state`, 2 to `frame.told`, 3 to an emptied `frame.state`).
+const STATE = fixture.state
+const SHARED = fixture.shared.handshake.valid[0].reply.canvas
+const [PUT_FIRST, PUT_STALE, PUT_GONE, TELL] = STATE.from_frame
+const stateOf = (sub) => STATE.to_frame.filter((message) => message.sub === sub)
+const putAnswer = (call) => STATE.to_frame.find((message) => message.call === call && !("sub" in message))
+const STATE_PICTURE = stateOf(1).slice(0, 4)
+const PICTURE_REVISION = STATE_PICTURE[3].revision
+
+// The endpoint of a scope: `frame.state` is answered `state`, `frame.told`
+// `told`, each under the number the frame gave it, and a put its vector
+// answer by its call, unless `puts` is false.
+function scopeEndpoint({state = stateOf(1), told = stateOf(2), puts = true} = {}) {
+  return (message) => {
+    if (message.type === "put") return puts ? [putAnswer(message.call)] : []
+    if (message.type !== "subscribe") return []
+    const replies = {"frame.state": state, "frame.told": told}[message.stream] || []
+    return replies.map((reply) => ({...reply, sub: message.sub}))
+  }
+}
+
+// A heard item of `frame.state`, as the handler hears it.
+const stateItem = ({data}) => ({id: null, event: "frame.state", data, revision: data.revision, at: data.at})
+const stateEvent = (kind, key, revision, value = 1) => ({
+  v: 1,
+  type: "event",
+  sub: 1,
+  stream: "frame.state",
+  subject: null,
+  id: null,
+  data: {kind, key, value, revision, by: "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70", by_kind: "person", at: "2026-12-10T09:40:00.000000Z"}
+})
+
+// A scope's streams are read alike on an app's frame and on a canvas's.
+const scopeFrames = {
+  "an app's frame": async (streams) => {
+    const client = await frameClient({streams})
+    client.handshake()
+    return client
+  },
+  "a canvas's frame": async (streams) => {
+    const client = await canvasClient({block: SHARED, streams})
+    client.open(SHOWN)
+    return client
+  }
+}
+
+describe("a frame keeps values of its scope and tells its other screens", () => {
+  test("a put carries the page's base and send, and settles with its answer by its call", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint()})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+
+    const saved = api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base})
+    const stale = api.put(PUT_STALE.key, PUT_STALE.value, {base: PUT_STALE.base, send: true})
+    const gone = api.put(PUT_GONE.key, PUT_GONE.value, {base: PUT_GONE.base})
+    assert.deepEqual({...(await saved)}, {outcome: "saved", revision: putAnswer(1).revision})
+    assert.deepEqual({...(await stale)}, {outcome: "refused", reason: "stale", revision: putAnswer(2).revision, value: putAnswer(2).value})
+    // A key absent at commit: revision 0 and no value.
+    assert.deepEqual({...(await gone)}, {outcome: "refused", reason: "stale", revision: 0})
+    assert.deepEqual(
+      sockets[0].sent.filter(({type}) => type === "put"),
+      [PUT_FIRST, PUT_STALE, PUT_GONE]
+    )
+
+    // Every other refusal is its reason alone: the vector answers calls 4 on
+    // with one each, in `put_refusals`' order.
+    for (const reason of STATE.put_refusals.filter((reason) => reason !== "stale")) {
+      assert.deepEqual({...(await api.put("k", 1, {base: 0}))}, {outcome: "refused", reason})
+    }
+  })
+
+  test("a put the page gives no base, or a wrong one, rejects invalid_argument and sends nothing", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint()})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+
+    for (const [why, args] of [
+      ["no base", ["draft", 1, {}]],
+      ["no options", ["draft", 1]],
+      ["a base below 0", ["draft", 1, {base: -1}]],
+      ["a base that is text", ["draft", 1, {base: "3"}]],
+      ["a base that is a fraction", ["draft", 1, {base: 1.5}]],
+      ["a send that is no boolean", ["draft", 1, {base: 0, send: "yes"}]],
+      ["no value", ["draft", undefined, {base: 0}]],
+      ["a key that is no string", [7, 1, {base: 0}]]
+    ]) {
+      await assert.rejects(api.put(...args), {code: "invalid_argument"}, why)
+    }
+    // The positive control: a put after them is sent, and it is the only one.
+    await api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base})
+    assert.deepEqual(
+      sockets[0].sent.filter(({type}) => type === "put"),
+      [PUT_FIRST]
+    )
+  })
+
+  test("a put whose connection is lost before its answer answers unknown and is never sent again", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint({state: STATE_PICTURE, puts: false})})
+    handshake()
+    const handle = await api.stream("frame.state", null, () => {})
+
+    const put = api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base})
+    await eventually(() => sockets[0].sent.some(({type}) => type === "put"))
+    sockets[0].drop()
+    assert.deepEqual({...(await put)}, {outcome: "unknown"})
+
+    // The stream opens again on a new connection, and the put is not on it.
+    await eventually(() => handle.state === "live" && sockets.length === 2, {tries: 40, stepMs: 50})
+    assert.deepEqual(
+      sockets.flatMap((socket) => socket.sent).filter(({type}) => type === "put"),
+      [PUT_FIRST]
+    )
+    handle.close()
+  })
+
+  test("a page that is no frame keeps and tells nothing", async () => {
+    const {api} = await frameClient({framed: false})
+    await assert.rejects(api.put("draft", 1, {base: 0}), {code: "no_frame"})
+    await assert.rejects(api.tell(1), {code: "no_frame"})
+  })
+
+  for (const [where, client] of Object.entries(scopeFrames)) {
+    test(`on ${where}, frame.state hears its picture with its revision, and drops an item at or below it or at or below the key's last`, async () => {
+      const later = [
+        // At or below the picture's revision: of a key it holds, and of one it lacks.
+        stateEvent("set", "budget", PICTURE_REVISION - 2),
+        stateEvent("set", "fresh", PICTURE_REVISION),
+        // Past it, but at or below the key's last.
+        stateEvent("set", "draft", STATE_PICTURE[3].revision + 1),
+        // Past both.
+        stateEvent("set", "fresh", PICTURE_REVISION + 10)
+      ]
+      const {api} = await client(scopeEndpoint({state: [...stateOf(1), ...later]}))
+      const heard = []
+      await api.stream("frame.state", null, (event) => heard.push(event))
+
+      const changes = stateOf(1).filter(({type}) => type === "event")
+      const expected = [
+        stateItem(changes[0]),
+        stateItem(changes[1]),
+        {id: null, event: "snapshot", data: null, revision: null, at: STATE_PICTURE[3].at},
+        stateItem(changes[2]),
+        stateItem(changes[3]),
+        stateItem(later[3])
+      ]
+      await eventually(() => heard.length === expected.length)
+      await tick()
+      assert.deepEqual(heard, expected)
+    })
+
+    test(`on ${where}, frame.state opens again after a lost connection, its fresh picture without a key removed meanwhile`, async () => {
+      // The second picture: `budget` was removed meanwhile, and `draft` moved on.
+      const [, draft, budget, snapshot] = STATE_PICTURE
+      const again = [{...draft, data: {...draft.data, revision: 18}}, {...snapshot, revision: 19}]
+      let opens = 0
+      const pictures = (message) => {
+        if (message.type !== "subscribe") return []
+        opens += 1
+        return [{v: 1, type: "subscribed", sub: message.sub}, ...(opens === 1 ? [draft, budget, snapshot] : again)].map((reply) => ({
+          ...reply,
+          sub: message.sub
+        }))
+      }
+      const {api, sockets} = await client(pictures)
+
+      const keys = new Map()
+      const events = []
+      const handle = await api.stream("frame.state", null, (event) => {
+        events.push(event.event)
+        if (event.event === "resync") keys.clear()
+        if (event.event === "frame.state" && event.data.kind === "set") keys.set(event.data.key, event.data.value)
+        if (event.event === "frame.state" && event.data.kind === "removed") keys.delete(event.data.key)
+      })
+      await eventually(() => events.length === 3)
+      assert.deepEqual([...keys.keys()].sort(), ["budget", "draft"])
+      sockets[sockets.length - 1].drop()
+
+      assert.equal(handle.state, "unavailable")
+      await eventually(() => events.length === 7, {tries: 40, stepMs: 50})
+      assert.deepEqual(events, ["frame.state", "frame.state", "snapshot", "unavailable", "resync", "frame.state", "snapshot"])
+      assert.deepEqual([...keys.keys()], ["draft"])
+      assert.equal(handle.state, "live")
+      handle.close()
+    })
+
+    test(`on ${where}, tell sends its value and frame.told's items are heard as told`, async () => {
+      const {api, sockets} = await client(scopeEndpoint())
+      const heard = []
+      await api.stream("frame.told", null, (event) => heard.push(event))
+      await api.tell(TELL.value)
+      await eventually(() => sockets[0].sent.some(({type}) => type === "tell") && heard.length === 2)
+
+      assert.deepEqual(
+        sockets[0].sent.filter(({type}) => type === "tell"),
+        [TELL]
+      )
+      const [, , {data}] = stateOf(2)
+      assert.deepEqual(heard, [
+        {id: null, event: "snapshot", data: null, revision: null, at: stateOf(2)[1].at},
+        {id: null, event: "told", data: {value: data.value, from: data.from, at: data.at}, revision: null, at: data.at}
+      ])
+      await assert.rejects(api.tell(undefined), {code: "invalid_argument"})
+    })
+  }
+})
+
+describe("a canvas's change names the base the page gave", () => {
+  const CHANGE = {card: "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63", act: "change", set: {title: "Ship the beta"}, base: 6}
+
+  test("a change is sent with its base, and a stale answer carries the card's revision", async () => {
+    const client = await canvasClient()
+    const port = client.open(SHOWN)
+    const {api, heard} = client
+
+    const answer = api.card([CHANGE])
+    await eventually(() => heard.some((message) => message.verb === "card"))
+    const {args} = heard.find((message) => message.verb === "card")
+    assert.deepEqual(args.acts, [CHANGE])
+
+    port.postMessage(toFrameMessage("card", CANVAS, {call: args.call, outcome: "refused", reason: "stale", at: 0, revision: 9}))
+    assert.deepEqual({...(await answer)}, {outcome: "refused", reason: "stale", at: 0, revision: 9})
+  })
+
+  test("a change with no base is refused before anything is sent: the SDK never fills it in", async () => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+    const {base: _base, ...baseless} = CHANGE
+
+    await assert.rejects(api.card([baseless]), {code: "invalid_argument"})
+    await settled(client)
+    assert.deepEqual(
+      heard.filter((message) => message.verb === "card"),
+      []
+    )
+  })
+})
