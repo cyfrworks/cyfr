@@ -289,7 +289,29 @@ defmodule Arca.SeatSeamTest do
     "Arca.SharedThreadMembers.marked_athanors/1" =>
       {:marked,
        "the athanors whose owner holds a seat with marks; bound: marked active seats alone",
-       [athanors: [:status, :told_seq]]}
+       [athanors: [:status, :told_seq]]},
+    "Arca.SharedThreads.set_page/5" =>
+      {:after_seat,
+       "a placement's page columns written and read back by the thread's id, after " <>
+         "placeable/2 read the placer's seat under the thread's lock; bound: that one thread",
+       [threads: [:athanor_id, :id], threads: [:athanor_id, :id]]},
+    "Arca.SharedThreadMembers.mark!/3" =>
+      {:after_seat,
+       "a send's marks on the seats its toggles cover, in the sender's transaction after " <>
+         "its seat was read under the thread's lock; bound: that one thread's seats",
+       [thread_members: [:send_mine, :send_others, :status, :thread_id, :told_seq, :user_id]]},
+    "Arca.SharedThreadMembers.marked/1" =>
+      {:athanor_side,
+       "the athanor's own owner's marked seats, read by the athanor it owns; bound: that one " <>
+         "person's seats", [thread_members: [:id, :owner_user_id, :status, :told_seq, :user_id]]},
+    "Arca.SharedThreadMembers.take_marks!/2" =>
+      {:athanor_side,
+       "the athanor's own owner's seat in one thread, its marks taken under the thread's lock " <>
+         "in the accepting transaction; bound: that one seat",
+       [
+         thread_members: [:id, :owner_user_id, :status, :thread_id, :user_id],
+         thread_members: [:id]
+       ]}
   }
 
   setup_all do

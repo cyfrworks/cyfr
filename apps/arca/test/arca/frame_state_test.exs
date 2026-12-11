@@ -148,6 +148,22 @@ defmodule Arca.FrameStateTest do
 
   defp server, do: Arca.Test.Actor.platform()
 
+  # A canvas version in `source`'s own athanor (an owner's actor) to place
+  # as a shared thread's page, its files staged where a placement copies
+  # them from.
+  defp placed!(source, digest \\ @other_digest) do
+    segments = ["data", "versions", String.slice(digest, -8, 8)]
+    :ok = Arca.put(source, segments ++ ["index.html"], "<p>board</p>")
+
+    %{
+      reference: "t:alice.board:1.3.0",
+      digest: digest,
+      manifest: %{"tincture" => %{"canvas" => %{}}},
+      source: source,
+      segments: segments
+    }
+  end
+
   defp put(actor, writer, scope, key, value, base, send \\ false),
     do: FrameState.put(actor, writer, scope, %{key: key, value: value, base: base, send: send})
 
@@ -589,7 +605,7 @@ defmodule Arca.FrameStateTest do
       assert Enum.all?(rows(thread.id), &is_nil(&1.athanor_id))
     end
 
-    test "is refused by its revoked credential, in a closed thread and after its page is replaced" do
+    test "the store's own checks: a revoked credential, another page, a closed thread" do
       [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
       thread = group!([a, b])
 
@@ -597,15 +613,61 @@ defmodule Arca.FrameStateTest do
       revoke!(a.actor, revoked)
       assert {:error, :not_found} = frame_put(a.actor, revoked, thread.id, "k", 1, 0)
 
-      frame = frame!(a.actor, thread.id)
-      page!(thread, @other_digest)
-      assert {:error, :not_found} = frame_put(a.actor, frame, thread.id, "k", 1, 0)
+      other_page = frame!(a.actor, thread.id, %{version_digest: @other_digest})
+      assert {:error, :not_found} = frame_put(a.actor, other_page, thread.id, "k", 1, 0)
 
-      page!(thread, @digest)
       {:ok, _} = Arca.SharedThreads.archive(server(), thread.id, a.user.id)
-      assert {:error, :archived} = frame_put(a.actor, frame, thread.id, "k", 1, 0)
+      # A credential minted after the close still finds the thread closed.
+      late = frame!(a.actor, thread.id)
+      assert {:error, :archived} = frame_put(a.actor, late, thread.id, "k", 1, 0)
 
       assert rows(thread.id) == []
+    end
+
+    test "a removed member's, a replaced page's and a closed thread's frames are refused by " <>
+           "their revoked credentials, and a send admitted before each writes, marks and " <>
+           "stamps nothing" do
+      [a, b, c] = [
+        Arca.Test.Shares.owner!(),
+        Arca.Test.Shares.owner!(),
+        Arca.Test.Shares.owner!()
+      ]
+
+      thread = group!([a, b, c])
+
+      {3, _} =
+        Arca.Repo.update_all(
+          from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id),
+          set: [send_mine: true, send_others: true]
+        )
+
+      # A seat's end.
+      removed = frame!(b.actor, thread.id)
+      {:ok, _} = Arca.SharedThreadMembers.remove(server(), thread.id, b.user.id, a.user.id)
+      assert {:error, :not_found} = frame_put(b.actor, removed, thread.id, "k", 1, 0, true)
+
+      # The page replaced.
+      replaced = frame!(a.actor, thread.id)
+
+      {:ok, %{revoked: revoked}} =
+        Arca.SharedThreads.set_page(server(), thread.id, a.user.id, placed!(a.actor), nil)
+
+      assert {a.user.id, replaced.id} in revoked
+      assert {:error, :not_found} = frame_put(a.actor, replaced, thread.id, "k", 1, 0, true)
+
+      # The close, of a frame of the new page.
+      closed = frame!(c.actor, thread.id, %{version_digest: @other_digest})
+      {:ok, _} = Arca.SharedThreads.archive(server(), thread.id, a.user.id)
+      assert %FrameCredential{state: "revoked"} = Arca.Repo.get!(FrameCredential, closed.id)
+      assert {:error, :not_found} = frame_put(c.actor, closed, thread.id, "k", 1, 0, true)
+
+      assert rows(thread.id) == []
+
+      assert Arca.Repo.all(
+               from(m in Arca.Schemas.SharedThreadMember,
+                 where: m.thread_id == ^thread.id and not is_nil(m.told_seq)
+               )
+             ) == []
     end
 
     test "a denied member's frame is refused by its revoked credential, and the keys they wrote " <>
