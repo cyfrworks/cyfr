@@ -253,7 +253,7 @@ defmodule Aqua.Providers.Card do
         )
       ],
       description:
-        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card, which Aqua is told, but a change of params alone, which Aqua reads with the card.",
+        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card. In the person's own thread Aqua is told of each, but of a change of params alone, which Aqua reads with the card; in a shared thread Aqua is told of a canvas's change only while the person's \"Tell my Aqua about canvas changes\" covers it: \"Mine\" for the person's own changes, \"Other people's\" for the rest, both off until the person turns them on.",
       title: "Cards"
     )
   end

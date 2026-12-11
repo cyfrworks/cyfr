@@ -510,6 +510,12 @@ defmodule Aqua.Providers.ThreadsTest do
     assert is_binary(version), example
   end
 
+  test "the card tool says what Aqua is told of a canvas's change in each kind of thread: in a shared one only under the person's switch" do
+    %{description: words} = Aqua.Providers.Card.definition()
+    assert words =~ "in a shared thread"
+    assert words =~ "Tell my Aqua about canvas changes"
+  end
+
   test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
     for {tool, action} <- [{"threads", "state"}, {"threads", "read"}, {"card", "read"}] do
       call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: tool, action: action, args: %{}}
