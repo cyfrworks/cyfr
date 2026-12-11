@@ -547,6 +547,28 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a press sets its own switch alone: a view that read an earlier opt-out does not undo it",
+       %{conn: conn, bob: bob, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    bob_id = bob.user_id
+    {:ok, _} = SharedThreads.toggles(instance, bob_id, thread.id, false, true)
+
+    # The chat open twice, each view reading "Other people's" on.
+    tab_a = open!(conn, bob, thread.id)
+    tab_b = open!(conn, bob, thread.id)
+    assert has_element?(tab_b, ~s(#shared-canvas-changes-others[aria-checked="true"]))
+
+    tab_a |> element("#shared-canvas-changes-others") |> render_click()
+    tab_b |> element("#shared-canvas-changes-mine") |> render_click()
+
+    {:ok, people} = SharedThreads.people(instance, bob_id, thread.id)
+
+    assert [%{send_mine: true, send_others: false}] =
+             for(%{user_id: ^bob_id} = p <- people, do: p)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the two switches set the person's own toggles for canvas changes, each its one",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()

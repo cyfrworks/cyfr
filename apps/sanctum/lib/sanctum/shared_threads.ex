@@ -1114,28 +1114,34 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
-  Set the person's own two toggles in the thread, whether their Aqua is
-  told of a change to the thread's canvas: their own changes
-  (`send_mine`) and other people's (`send_others`), under the thread's
-  lock and through their seat; a write that leaves both off clears the
-  seat's marks. Answers the two as they stand.
+  Set the person's own toggles in the thread, whether their Aqua is told
+  of a change to the thread's canvas: their own changes (`mine`,
+  `send_mine`) and other people's (`others`, `send_others`), under the
+  thread's lock and through their seat. Each toggle given is written and
+  one given as nil stays as stored, so a press of one switch never undoes
+  the other; at least one is given. A write that leaves both off clears
+  the seat's marks. Answers the two as they stand.
   """
-  @spec toggles(Prima.Instance.t(), String.t(), String.t(), boolean(), boolean()) ::
+  @spec toggles(Prima.Instance.t(), String.t(), String.t(), boolean() | nil, boolean() | nil) ::
           {:ok, %{send_mine: boolean(), send_others: boolean()}} | {:error, term()}
   def toggles(instance, user_id, thread_id, mine, others)
-      when is_binary(user_id) and is_binary(thread_id) and is_boolean(mine) and
-             is_boolean(others) do
-    case Arca.SharedThreadMembers.toggles(server(instance), thread_id, user_id, %{
-           send_mine: mine,
-           send_others: others
-         }) do
+      when is_binary(user_id) and is_binary(thread_id) and
+             (is_boolean(mine) or is_nil(mine)) and (is_boolean(others) or is_nil(others)) and
+             not (is_nil(mine) and is_nil(others)) do
+    given =
+      for {key, value} <- [send_mine: mine, send_others: others],
+          is_boolean(value),
+          into: %{},
+          do: {key, value}
+
+    case Arca.SharedThreadMembers.toggles(server(instance), thread_id, user_id, given) do
       {:ok, seat} -> {:ok, Map.take(seat, [:send_mine, :send_others])}
       {:error, reason} -> refused(reason, thread_id)
     end
   end
 
   def toggles(_instance, _user_id, _thread_id, _mine, _others),
-    do: {:error, {:invalid_argument, "Each toggle is true or false"}}
+    do: {:error, {:invalid_argument, "Give mine, others or both, each true or false"}}
 
   @doc """
   The athanors of `instance`'s CYFR whose owner holds a marked seat, in

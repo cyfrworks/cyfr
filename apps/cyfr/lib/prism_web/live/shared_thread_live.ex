@@ -244,14 +244,12 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("invite_form_changed", params, socket),
     do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name", "request"]))}
 
-  # The person's own two toggles, each switch setting its one and keeping
-  # the other as it stands.
+  # The person's own two toggles: a switch sends its own toggle alone, so
+  # the other stays as stored, whatever this view last read of it.
   def handle_event("canvas_changes", %{"which" => which}, socket)
       when which in ["mine", "others"] do
     %{send_mine: mine, send_others: others} = own_toggles(socket.assigns)
-    {mine, others} = if which == "mine", do: {not mine, others}, else: {mine, not others}
-
-    set = %{"mine" => mine, "others" => others}
+    set = if which == "mine", do: %{"mine" => not mine}, else: %{"others" => not others}
     tool(socket, "shared_thread/toggles", set, fn socket, _set -> load_people(socket) end)
   end
 

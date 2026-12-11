@@ -53,12 +53,12 @@ defmodule Sanctum.Providers.SharedThread do
           [
             thread(),
             Arg.new("mine", :boolean,
-              required: true,
-              description: "toggles: tell your Aqua when you change this thread's canvas"
+              description:
+                "toggles: tell your Aqua when you change this thread's canvas; left out, it stays as it is"
             ),
             Arg.new("others", :boolean,
-              required: true,
-              description: "toggles: tell your Aqua when other people change this thread's canvas"
+              description:
+                "toggles: tell your Aqua when other people change this thread's canvas; left out, it stays as it is"
             )
           ],
           :write
@@ -238,8 +238,8 @@ defmodule Sanctum.Providers.SharedThread do
          do: {:ok, %{thread: id, state: "left", ended: ended}}
   end
 
-  defp act(ctx, %{"action" => "toggles", "thread" => id, "mine" => mine, "others" => others}),
-    do: SharedThreads.toggles(ctx.instance, ctx.user_id, id, mine, others)
+  defp act(ctx, %{"action" => "toggles", "thread" => id} = args),
+    do: SharedThreads.toggles(ctx.instance, ctx.user_id, id, args["mine"], args["others"])
 
   defp act(ctx, %{"action" => "people", "thread" => id}) do
     with {:ok, people} <- SharedThreads.people(ctx.instance, ctx.user_id, id),
