@@ -169,8 +169,9 @@ defmodule Sanctum do
       not Enum.all?(own(addresses), &match?({:ok, _origin}, Prima.Links.origin(&1))) ->
         {:error,
          {:addresses,
-          "names an address a browser reads as another; " <>
-            "write it as a browser's address bar shows it"}}
+          "names an address a browser reads as another; write it in full: " <>
+            "a numeric address in its dotted form, such as 127.0.0.1, and a " <>
+            "name in non-ASCII letters in its xn-- form"}}
 
       true ->
         {:ok, addresses}
