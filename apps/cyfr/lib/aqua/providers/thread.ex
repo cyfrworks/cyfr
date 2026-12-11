@@ -726,7 +726,7 @@ defmodule Aqua.Providers.Thread do
             Arg.new("canvas", :string,
               required: true,
               description:
-                "page: one of the person's canvas versions, its reference with its version, like t:publisher/name@1.0.0"
+                "the canvas page places: one of the person's canvas versions, its reference with its version, like t:publisher.name:1.0.0"
             )
           ],
           kind: :write,

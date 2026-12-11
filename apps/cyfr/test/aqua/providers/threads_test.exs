@@ -500,6 +500,16 @@ defmodule Aqua.Providers.ThreadsTest do
 
   defp page_of(thread_id), do: Arca.Repo.get!(Arca.Schemas.Thread, thread_id).page_ref
 
+  test "threads.page's example canvas is a reference the operation takes: it parses with its version" do
+    %{operations: operations} = Aqua.Providers.Thread.threads_definition()
+    %{args: args} = Enum.find(operations, &(&1.action == "page"))
+    %{description: words} = Enum.find(args, &(&1.name == "canvas"))
+    [example] = Regex.run(~r/t:[^\s,;]+/, words)
+
+    assert {:ok, %Prima.EntryRef{kind: "t", version: version}} = Prima.EntryRef.parse(example)
+    assert is_binary(version), example
+  end
+
   test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
     for {tool, action} <- [{"threads", "state"}, {"threads", "read"}, {"card", "read"}] do
       call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: tool, action: action, args: %{}}
