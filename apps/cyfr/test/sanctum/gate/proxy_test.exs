@@ -244,6 +244,13 @@ defmodule Sanctum.Gate.ProxyTest do
       outside = for %{"name" => name} <- tools, String.contains?(name, ":"), do: name
       assert Enum.sort(outside) == ["gh:issues", "gh:search", "upstream:probe"]
 
+      # Discovery started no client for the terminal program: the listing
+      # alone cannot say, since the gate resolves every listed name again.
+      assert Registry.lookup(
+               Opus.Programs.Mcp.Registry,
+               Opus.Programs.Mcp.key(ctx.instance, terminal.name, ctx.athanor_id)
+             ) == []
+
       # The box's teardown waits for every owner to be released, and a
       # program's MCP process holds one while it runs.
       Opus.Programs.Mcp.stop(ctx.instance, mcp.name, ctx.athanor_id)
