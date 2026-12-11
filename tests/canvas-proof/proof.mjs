@@ -139,7 +139,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.10.1";
+const SHIPPED_CANVAS = "0.11.0";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -1677,7 +1677,9 @@ async function onShipped(shell, name, cards, drawn, body) {
 const onKanban = (shell, cards, body) => onShipped(shell, "kanban", cards, ".column .item", body);
 
 const KANBAN_LONG = "Checkthateverypicturepageandfeedoftheoldblogstillloadsatitsnewaddressbeforethemove";
-const kanbanCard = (id, order, fields) => ({ kind: "card", id, order, card_kind: "task", stands: "open", ...fields });
+// Each card's revision is its order plus 100, the stored revision a change
+// names as its base.
+const kanbanCard = (id, order, fields) => ({ kind: "card", id, order, card_kind: "task", stands: "open", revision: order + 100, ...fields });
 
 // kanban_layout: a column with none, one with many, a waiting question
 // with a long choice, a long unbroken title, a group with a card inside
@@ -1824,7 +1826,7 @@ async function stepKanbanMove(shell, name, viewport) {
     observed.pointer = { over: await dragCard(page, shown, "Walk at noon", "Next") };
     observed.pointer.sent = await sentSince(frame, from, 1);
     const pointerHeld = observed.pointer.over.join() === "Next" &&
-      JSON.stringify(observed.pointer.sent) === JSON.stringify([[{ card: "kb_walk", act: "change", set: { params: { streak: 4, column: "next" } } }]]);
+      JSON.stringify(observed.pointer.sent) === JSON.stringify([[{ card: "kb_walk", act: "change", set: { params: { streak: 4, column: "next" } }, base: 101 }]]);
 
     // Sideways: New's last card, dragged straight across to Next's track
     // below everything Next holds, lands in Next: a column stands the
@@ -1833,7 +1835,7 @@ async function stepKanbanMove(shell, name, viewport) {
     observed.sideways = await dragSideways(page, shown, "Tell the readers", "Next");
     observed.sideways.sent = await sentSince(frame, from, 1);
     const sidewaysHeld = observed.sideways.below_its_cards_by > 0 && observed.sideways.over.join() === "Next" &&
-      JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } } }]]);
+      JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } }, base: 120 }]]);
 
     // Done: a card let go over it is not moved, and says why.
     from = (await posts(frame)).length;
@@ -1854,7 +1856,7 @@ async function stepKanbanMove(shell, name, viewport) {
     await page.keyboard.press("Enter");
     observed.keyboard = { focused, sent: await sentSince(frame, from, 1) };
     const keyboardHeld = focused === "Next" &&
-      JSON.stringify(observed.keyboard.sent) === JSON.stringify([[{ card: "kb_note", act: "change", set: { params: { column: "next" } } }]]);
+      JSON.stringify(observed.keyboard.sent) === JSON.stringify([[{ card: "kb_note", act: "change", set: { params: { column: "next" } }, base: 102 }]]);
 
     // A finger, in the hand: a tap on Move opens the columns, and a tap on
     // one moves the card.
@@ -1865,7 +1867,7 @@ async function stepKanbanMove(shell, name, viewport) {
       const row = kanbanItem(frame, "Ship the site").locator('[role="group"][aria-label="Move to"]');
       await row.getByRole("button", { name: "To check" }).tap();
       observed.touch = { sent: await sentSince(frame, from, 1) };
-      touchHeld = JSON.stringify(observed.touch.sent) === JSON.stringify([[{ card: "kb_ship", act: "change", set: { params: { column: "to_check" } } }]]);
+      touchHeld = JSON.stringify(observed.touch.sent) === JSON.stringify([[{ card: "kb_ship", act: "change", set: { params: { column: "to_check" } }, base: 103 }]]);
     }
 
     // A finished card offers no Move.
