@@ -2145,9 +2145,8 @@ defmodule PrismWeb.ShellCanvasTest do
                |> LazyHTML.query("#shell-link a")
                |> Enum.to_list()
 
-      assert LazyHTML.attribute(anchor, "href") == ["https://example.com/plan"]
-      assert LazyHTML.attribute(anchor, "target") == ["_blank"]
-      assert LazyHTML.attribute(anchor, "rel") == ["noopener noreferrer"]
+      assert LazyHTML.text(anchor) =~ "https://example.com/plan"
+      assert LazyHTML.attribute(anchor, "href") == []
 
       render_click(view, "canvas_link_dismiss", %{})
       refute has_element?(view, "#shell-link")
@@ -2155,6 +2154,38 @@ defmodule PrismWeb.ShellCanvasTest do
       # A listed tincture opens as built beside it.
       canvas_verb!(view, main, :open, %{"ref" => "t:local.clock", "call" => 52})
       assert answer!(view, main, "opened") == %{"call" => 52, "outcome" => "opened"}
+    end
+
+    test "a drawn link opens only while its card still carries it: its press is checked again " <>
+           "as the canvas's open was, and a card changed since takes the link away",
+         %{conn: conn, user: user, athanor: athanor} do
+      person = person(user, athanor)
+      url = "https://example.com/plan"
+      %{thread: daily, ids: [card]} = cards!(person, ["See #{url}"])
+      view = shell!(conn)
+      main = canvas(view).id
+
+      link!(view, main, card, published_revision(person, card), url, 71)
+      assert answer!(view, main, "opened") == %{"call" => 71, "outcome" => "opened"}
+      assert_push_event(view, "canvas_link", %{frame: ^main, url: ^url})
+      render_hook(view, "canvas_link_draw", %{})
+
+      # The drawn link names no address the browser opens by itself: its
+      # press is the shell's, which opens it while the card carries it.
+      assert has_element?(view, "#shell-link a")
+      refute has_element?(view, "#shell-link a[href]")
+      view |> element("#shell-link a") |> render_click()
+      assert_push_event(view, "canvas_link", %{frame: ^main, url: ^url})
+      refute has_element?(view, "#shell-link")
+
+      # Drawn again, then the card edited on another screen: the press
+      # opens nothing, and the link goes.
+      render_hook(view, "canvas_link_draw", %{})
+      assert has_element?(view, "#shell-link a")
+      change!(person, daily, card, "See https://example.com/elsewhere")
+      view |> element("#shell-link a") |> render_click()
+      refute_push_event(view, "canvas_link", %{}, 100)
+      refute has_element?(view, "#shell-link")
     end
 
     test "a card not published now, a revision changed since, and an address not in its text, " <>
@@ -2580,6 +2611,23 @@ defmodule PrismWeb.ShellCanvasTest do
         frame: thread.id,
         canvas: "t:local.board:1.0.0",
         acts: [%{"card" => card, "act" => "dismiss"}],
+        person_id: actor.user_id,
+        origin: :interactive
+      })
+  end
+
+  # Card `card`'s text set to `text` on another screen, over the revision
+  # stored now.
+  defp change!(person, thread, card, text) do
+    actor = Sanctum.Context.actor(person)
+    {:ok, %{cards: cards}} = Arca.Cards.read(actor, thread.id)
+    %{card: %{revision: base}} = Enum.find(cards, &(&1.card.id == card))
+
+    {:ok, _} =
+      Arca.Cards.send(actor, thread.id, %{
+        frame: thread.id,
+        canvas: "t:local.board:1.0.0",
+        acts: [%{"card" => card, "act" => "change", "set" => %{"text" => text}, "base" => base}],
         person_id: actor.user_id,
         origin: :interactive
       })
