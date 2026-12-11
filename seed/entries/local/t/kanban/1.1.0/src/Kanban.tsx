@@ -19,6 +19,7 @@ import {
   endEdit,
   keepDraft,
   keepWords,
+  linkWords,
   moveCard,
   openLink,
   paramsKey,
@@ -33,6 +34,7 @@ import {
   type Draft,
   type Editing,
   type JobView,
+  type Missed,
   type Moving,
 } from "./model";
 
@@ -427,26 +429,21 @@ function CardItem({
 
 // A card's text, each link in it drawn as a link whose press asks CYFR to
 // open it at the card's revision drawn; what came of a press that opened
-// nothing is said after the text.
+// nothing is said after the text, read against the card as drawn now.
 function Prose({ card }: { card: CardView }) {
-  const [said, setSaid] = useState<string | null>(null);
-  // The card as the page holds it when a press's answer comes.
-  const latest = useRef(card);
-  useEffect(() => {
-    latest.current = card;
-  });
+  const [missed, setMissed] = useState<Missed | null>(null);
   return (
     <p className="text">
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(setSaid)}>
+          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link).then(setMissed)}>
             {piece.link}
           </button>
         ) : (
           piece.text
         ),
       )}
-      {said !== null && <span className="reason bad"> {said}</span>}
+      {missed !== null && <span className="reason bad"> {linkWords(missed, card)}</span>}
     </p>
   );
 }

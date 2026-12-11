@@ -502,9 +502,9 @@ describe("a card's links", () => {
     const {cyfr, calls, answers} = sdk()
     assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), null)
     answers.push({outcome: "refused", reason: "not_found"})
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), model.LINK_REFUSED)
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), model.LINK_REFUSED)
     answers.push({outcome: "cancelled"})
-    assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), LINK_NOT_OPENED)
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), note), LINK_NOT_OPENED)
     assert.deepEqual(calls.openLink, [
       ["kb_links", 7, "https://ferry.example/book?day=fri"],
       ["kb_links", 7, "https://cyfr.example/visit/shr_trip"],
@@ -513,7 +513,7 @@ describe("a card's links", () => {
     // The page draws an open card's text and a finished card's this way.
     const drawn = component("Prose")
     assert.match(drawn, /prose\(card\.text, cyfr\.links\(card\.text\)\)/)
-    assert.match(drawn, /<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)\.then\(setSaid\)\}>/)
+    assert.match(drawn, /<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(setMissed\)\}>/)
     assert.match(component("CardItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
     assert.match(component("ClosedItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
     assert.doesNotMatch(page(), /<p className="text">\{card\.text\}<\/p>/)
@@ -523,12 +523,29 @@ describe("a card's links", () => {
     const {cyfr, answers} = sdk()
     answers.push({outcome: "refused", reason: "not_found"}, {outcome: "refused", reason: "not_found"})
     // A visit address still on the card at the revision the page holds.
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision), model.LINK_REFUSED)
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), model.LINK_REFUSED)
     // A card the page holds newer by the time the answer came.
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision + 1), LINK_GONE)
+    const missed = await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip")
+    assert.equal(model.linkWords(missed, {...note, revision: note.revision + 1}), LINK_GONE)
     assert.equal(model.LINK_REFUSED, "This link can't be opened from a card")
     assert.equal(LINK_GONE, "This card just changed: press the link again if it is still there")
-    assert.match(component("Prose"), /openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)/)
+  })
+  test("a link refused before the card's newer picture is drawn says the card changed once that picture is drawn, with no second press", async () => {
+    const note = card(board(pictured([...workspace.picture, told("kb_links", 7, {title: "Ferry", text: TEXT})])), "Ferry")
+    const {cyfr, calls, answers} = sdk()
+    // A title-only change made revision 8; the page still draws 7 when CYFR's refusal comes.
+    answers.push({outcome: "refused", reason: "not_found"})
+    const missed = await openLink(cyfr, note, "https://ferry.example/book?day=fri")
+    assert.deepEqual(missed, {revision: 7, refused: true})
+    assert.equal(model.linkWords(missed, note), model.LINK_REFUSED)
+    // Revision 8 is drawn: the same press's line says the card changed.
+    const renamed = card(board(pictured([...workspace.picture, told("kb_links", 8, {title: "The ferry", text: TEXT})])), "The ferry")
+    assert.equal(model.linkWords(missed, renamed), LINK_GONE)
+    assert.equal(calls.openLink.length, 1)
+    // The page reads the line against the card it draws, not as the answer came.
+    const drawn = component("Prose")
+    assert.match(drawn, /\{missed !== null && <span className="reason bad"> \{linkWords\(missed, card\)\}<\/span>\}/)
+    assert.doesNotMatch(drawn, /latest/)
   })
   test("a link is drawn exactly where the SDK placed it, with no search of the text: each address once, where it is", () => {
     const TWO = "see https://example.org/a and https://example.org"
@@ -637,9 +654,9 @@ function reactTemplatePackages() {
 }
 
 describe("a press no answer came to", () => {
-  test("says it is not known whether it took, and to check the card before trying again", async () => {
+  test("says it is not known whether the change was saved, and to check the card before trying again", async () => {
     const {cyfr, answers} = sdk()
     answers.push({outcome: "refused", reason: "uncertain"})
-    assert.equal(await dismissCard(cyfr, card(board(pictured()), "Old addresses keep working")), "No answer came, so it is not known whether this took: check the card before trying again")
+    assert.equal(await dismissCard(cyfr, card(board(pictured()), "Old addresses keep working")), "No answer came, so it is not known whether your change was saved: check the card before trying again")
   })
 })

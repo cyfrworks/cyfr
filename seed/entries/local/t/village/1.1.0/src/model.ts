@@ -1001,7 +1001,7 @@ const CARD_REFUSED = new Map([
   ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
   ["rate_limited", "Too many at once: try again in a minute"],
-  ["uncertain", "No answer came, so it is not known whether this took: check the card before trying again"],
+  ["uncertain", "No answer came, so it is not known whether your change was saved: check the card before trying again"],
 ]);
 
 // `heard` hears the send's answer itself.
@@ -1192,19 +1192,30 @@ export const LINK_GONE = "This card just changed: press the link again if it is 
 export const LINK_REFUSED = "This link can't be opened from a card";
 export const LINK_NOT_OPENED = "Not opened";
 
+// A link's press that opened nothing: the card's revision it was pressed
+// at, and whether CYFR found no such link on the card there (`not_found`).
+export interface Missed {
+  revision: number;
+  refused: boolean;
+}
+
 // Asks CYFR to open a link of a card's text, at the revision drawn, for the
-// person's press on it. Answers null once it opened, or the words said:
-// `now` answers the card's revision the page holds when the answer comes.
-export async function openLink(
-  sdk: Sdk,
-  card: CardView,
-  url: string,
-  now: () => number = () => card.revision,
-): Promise<string | null> {
+// person's press on it. Answers null once it opened, or what opened nothing,
+// which `linkWords` says.
+export async function openLink(sdk: Sdk, card: CardView, url: string): Promise<Missed | null> {
   const answer = await sdk.openLink(card.id, card.revision, url);
   if (answer.outcome === "opened") return null;
-  if (answer.outcome !== "refused" || answer.reason !== "not_found") return LINK_NOT_OPENED;
-  return now() > card.revision ? LINK_GONE : LINK_REFUSED;
+  return { revision: card.revision, refused: answer.outcome === "refused" && answer.reason === "not_found" };
+}
+
+// What a press that opened nothing says, read against `card` as the page
+// draws it now, so the line turns to LINK_GONE once a picture newer than
+// the press is drawn. CYFR refuses a link at a revision the card has left
+// as it refuses one no card opens, so until that picture is drawn the line
+// cannot tell them apart.
+export function linkWords(missed: Missed, card: CardView): string {
+  if (!missed.refused) return LINK_NOT_OPENED;
+  return card.revision > missed.revision ? LINK_GONE : LINK_REFUSED;
 }
 
 // Every value is drawn as text: a string as itself, a finite number as its

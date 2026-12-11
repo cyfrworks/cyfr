@@ -15,6 +15,7 @@ import {
   emptyWords,
   keepDraft,
   layout,
+  linkWords,
   memberLabel,
   openEdit,
   openLink,
@@ -29,6 +30,7 @@ import {
   type Draft,
   type Edit,
   type Member,
+  type Missed,
   type Scene,
   type Spot,
   type Thing,
@@ -482,25 +484,28 @@ function Pop({
 
 // A card's text, each link in it drawn as a link whose press asks CYFR to
 // open it at the card's revision drawn; a press that opened nothing says
-// why where the card's acts are said.
-function Prose({ card, say }: { card: CardView; say: (words: string | null) => void }) {
-  // The card as the page holds it when a press's answer comes.
-  const latest = useRef(card);
-  useEffect(() => {
-    latest.current = card;
-  });
+// why under the text, read against the card as drawn now.
+function Prose({ card }: { card: CardView }) {
+  const [missed, setMissed] = useState<Missed | null>(null);
   return (
-    <p>
-      {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
-        "link" in piece ? (
-          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(say)}>
-            {piece.link}
-          </button>
-        ) : (
-          piece.text
-        ),
+    <>
+      <p>
+        {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
+          "link" in piece ? (
+            <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link).then(setMissed)}>
+              {piece.link}
+            </button>
+          ) : (
+            piece.text
+          ),
+        )}
+      </p>
+      {missed !== null && (
+        <p className="reason" role="status">
+          {linkWords(missed, card)}
+        </p>
       )}
-    </p>
+    </>
   );
 }
 
@@ -603,7 +608,7 @@ function CardBody({
       ) : (
         <>
           <div className="t">{card.title}</div>
-          {card.text && <Prose card={card} say={say} />}
+          {card.text && <Prose card={card} />}
         </>
       )}
       {card.workers.map((worker) => (

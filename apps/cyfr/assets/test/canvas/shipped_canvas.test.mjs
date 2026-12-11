@@ -690,9 +690,9 @@ describe("the installed tinctures", () => {
 
     // Every tap's answer on the page is said through it: the tile's, a
     // card's and a card's link's.
-    assert.match(page(), /const \[\{ say, stop \}\] = useState\(\(\) => sayer\(setSaid\)\);/)
+    assert.match(page(), /const \[\{ say, stop \}\] = useState\(\(\) => sayer<T>\(setSaid\)\);/)
     assert.match(page(), /useEffect\(\(\) => stop, \[stop\]\);/)
-    assert.equal([...page().matchAll(/= useSaid\(\)/g)].length, 3)
+    assert.equal([...page().matchAll(/= useSaid(?:<Missed>)?\(\)/g)].length, 3)
     assert.doesNotMatch(page(), /setTimeout/)
   })
 })
@@ -1350,7 +1350,7 @@ describe("the thread's cards", () => {
     assert.equal(await dismissCard(cyfr, question), "This card has changed")
     assert.equal(await answerCard(cyfr, question, picked), "This card has changed")
     assert.equal(await dismissCard(cyfr, question), "Nothing was sent")
-    assert.equal(await dismissCard(cyfr, question), "No answer came, so it is not known whether this took: check the card before trying again")
+    assert.equal(await dismissCard(cyfr, question), "No answer came, so it is not known whether your change was saved: check the card before trying again")
 
     assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, draft\)\.then\(say\)\}>\s*<b>Send<\/b>/)
     // Dismiss, with Edit, is drawn on an open card alone: a finished one
@@ -2115,8 +2115,8 @@ describe("a card's links", () => {
     const {cyfr, calls, answers} = shell()
     assert.equal(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), null)
     answers.openLink.push({outcome: "refused", reason: "not_found"}, {outcome: "cancelled"})
-    assert.equal(await openLink(cyfr, card, "https://cyfr.example/visit/shr_trip"), canvasModel.LINK_REFUSED)
-    assert.equal(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), LINK_NOT_OPENED)
+    assert.equal(canvasModel.linkWords(await openLink(cyfr, card, "https://cyfr.example/visit/shr_trip"), card), canvasModel.LINK_REFUSED)
+    assert.equal(canvasModel.linkWords(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), card), LINK_NOT_OPENED)
     assert.deepEqual(calls.openLink, [
       [item.id, 7, "https://ferry.example/book?day=fri"],
       [item.id, 7, "https://cyfr.example/visit/shr_trip"],
@@ -2124,7 +2124,7 @@ describe("a card's links", () => {
     ])
     const drawn = component("Prose")
     assert.match(drawn, /prose\(card\.text, cyfr\.links\(card\.text\)\)/)
-    assert.match(drawn, /<button key=\{index\} className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)\.then\(say\)\}>/)
+    assert.match(drawn, /<button key=\{index\} className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(say\)\}>/)
     assert.match(component("CardItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
     assert.doesNotMatch(page(), /<p className="text">\{card\.text\}<\/p>/)
   })
@@ -2134,12 +2134,31 @@ describe("a card's links", () => {
     const {cyfr, answers} = shell()
     answers.openLink.push({outcome: "refused", reason: "not_found"}, {outcome: "refused", reason: "not_found"})
     // A visit address still on the card at the revision the page holds.
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision), canvasModel.LINK_REFUSED)
+    assert.equal(canvasModel.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), canvasModel.LINK_REFUSED)
     // A card the page holds newer by the time the answer came.
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision + 1), LINK_GONE)
+    const missed = await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip")
+    assert.equal(canvasModel.linkWords(missed, {...note, revision: note.revision + 1}), LINK_GONE)
     assert.equal(canvasModel.LINK_REFUSED, "This link can't be opened from a card")
     assert.equal(LINK_GONE, "This card just changed: press the link again if it is still there")
-    assert.match(component("Prose"), /openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)/)
+  })
+  test("a link refused before the card's newer picture is drawn says the card changed once that picture is drawn, with no second press", async () => {
+    const item = {...workspace.picture.find((it) => it.kind === "card" && it.title === "Write the pages"), text: TEXT, revision: 7}
+    const at = (it) => titled(board(pictured(workspace, [...workspace.picture.filter((other) => other.id !== item.id), it])), it.title)
+    const note = at(item)
+    const {cyfr, calls, answers} = shell()
+    // A title-only change made revision 8; the page still draws 7 when CYFR's refusal comes.
+    answers.openLink.push({outcome: "refused", reason: "not_found"})
+    const missed = await openLink(cyfr, note, "https://ferry.example/book?day=fri")
+    assert.deepEqual(missed, {revision: 7, refused: true})
+    assert.equal(canvasModel.linkWords(missed, note), canvasModel.LINK_REFUSED)
+    // Revision 8 is drawn: the same press's line says the card changed.
+    assert.equal(canvasModel.linkWords(missed, at({...item, title: "Write the four pages", revision: 8})), LINK_GONE)
+    assert.equal(calls.openLink.length, 1)
+    // The page reads the line against the card it draws, not as the answer came.
+    const drawn = component("Prose")
+    assert.match(drawn, /const \[missed, say\] = useSaid<Missed>\(\);/)
+    assert.match(drawn, /\{missed !== null && <span className="reason bad"> \{linkWords\(missed, card\)\}<\/span>\}/)
+    assert.doesNotMatch(drawn, /latest/)
   })
   test("a link is drawn exactly where the SDK placed it, with no search of the text: each address once, where it is", () => {
     const TWO = "see https://example.org/a and https://example.org"

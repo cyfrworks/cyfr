@@ -17,6 +17,7 @@ import {
   endEdit,
   keepWords,
   standing,
+  linkWords,
   openLink,
   pick,
   prose,
@@ -50,6 +51,7 @@ import {
   type Editing,
   type InstalledTincture,
   type JobView,
+  type Missed,
   type RunRow,
   type ScheduleRow,
   type State,
@@ -419,26 +421,21 @@ function CardItem({ card }: { card: CardView }) {
 
 // A card's text, each link in it drawn as a link whose press asks CYFR to
 // open it at the card's revision drawn; a press that opened nothing says
-// why after the text, for a moment.
+// why after the text for a moment, read against the card as drawn now.
 function Prose({ card }: { card: CardView }) {
-  // The card as the page holds it when a press's answer comes.
-  const latest = useRef(card);
-  useEffect(() => {
-    latest.current = card;
-  });
-  const [said, say] = useSaid();
+  const [missed, say] = useSaid<Missed>();
   return (
     <p className="text">
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(say)}>
+          <button key={index} className="link" onClick={() => openLink(cyfr, card, piece.link).then(say)}>
             {piece.link}
           </button>
         ) : (
           piece.text
         ),
       )}
-      {said !== null && <span className="reason bad"> {said}</span>}
+      {missed !== null && <span className="reason bad"> {linkWords(missed, card)}</span>}
     </p>
   );
 }
@@ -832,9 +829,9 @@ function Section({
 
 // What a tap's answer says, held for a moment after the last answer and
 // then gone (`sayer`).
-function useSaid(): [string | null, (said: string | null) => void] {
-  const [said, setSaid] = useState<string | null>(null);
-  const [{ say, stop }] = useState(() => sayer(setSaid));
+function useSaid<T = string>(): [T | null, (said: T | null) => void] {
+  const [said, setSaid] = useState<T | null>(null);
+  const [{ say, stop }] = useState(() => sayer<T>(setSaid));
   useEffect(() => stop, [stop]);
   return [said, say];
 }
