@@ -4312,10 +4312,10 @@ func (args SharedThreadRenameArgs) MarshalJSON() ([]byte, error) {
 type SharedThreadTogglesArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// toggles: tell your Aqua when you change this thread's canvas
-	Mine bool `json:"mine"`
-	// toggles: tell your Aqua when other people change this thread's canvas
-	Others bool `json:"others"`
+	// toggles: tell your Aqua when you change this thread's canvas; left out, it stays as it is
+	Mine Field[bool] `json:"mine,omitzero"`
+	// toggles: tell your Aqua when other people change this thread's canvas; left out, it stays as it is
+	Others Field[bool] `json:"others,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
