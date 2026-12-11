@@ -28,13 +28,14 @@ defmodule Sanctum.Streams do
   refused `forbidden` (`canvas_stream`).
 
   A stream that declares a shape is what a canvas reads. A frame opens one
-  only when its version reads as a canvas: once every check above has
-  admitted the caller, the gate reads the frame's version from the
-  registry and what it is under today's frame rules, through the
-  entry-facts port (`Sanctum.Consent.Entries`), since the gate
-  names no domain. Only a desktop admits; an app, a declaration today's
-  rules refuse, a version the registry
-  does not hold and a read that fails each refuse `forbidden`
+  only when its release reads as a canvas: once every check above has
+  admitted the caller, the gate asks what the release the frame runs is
+  under today's frame rules, through the entry-facts port
+  (`Sanctum.Consent.Entries.frame_kind/1`), since the gate names no
+  domain; the Compendium reads that release from the frame's binding, a
+  shared thread's copy or the registry, and the gate never knows which.
+  Only a desktop admits; an app, a declaration today's rules refuse, a
+  release that moved and a read that fails each refuse `forbidden`
   (`canvas_stream`). A context without a frame is no frame's read: a
   session, an MCP key and a paired device open such a stream on the
   checks above alone.
@@ -194,23 +195,20 @@ defmodule Sanctum.Streams do
   end
 
   # A stream that declares a shape is a canvas's read. For a frame, the
-  # version it opened is read from the registry and what it is asked
-  # under today's frame rules, the verdict the public-profile refusal
-  # reads; only a desktop admits. A verdict that cannot be read is never
-  # taken for a canvas's: a refused declaration, a row the registry does
-  # not hold, an outage and any other answer refuse, so a version installed
-  # before a rules change opens nothing a canvas's frame alone may. One
-  # row read per open, made after every other check admitted the caller.
+  # release it runs is asked what it is under today's frame rules; only a
+  # desktop admits. A verdict that cannot be read is never taken for a
+  # canvas's: a refused declaration, a release that moved, an outage and
+  # any other answer refuse, so a version installed before a rules change
+  # opens nothing a canvas's frame alone may. One read per open, made
+  # after every other check admitted the caller.
   defp shaped_for_canvas(%Prima.Provider.Stream{shape: nil}, _ctx), do: :ok
   defp shaped_for_canvas(%Prima.Provider.Stream{}, %Context{frame: nil}), do: :ok
 
-  defp shaped_for_canvas(%Prima.Provider.Stream{name: name}, %Context{frame: frame} = ctx) do
-    %{publisher: publisher, name: tincture, version: version} = frame.reference
+  defp shaped_for_canvas(%Prima.Provider.Stream{name: name}, %Context{frame: %{}} = ctx) do
+    case Entries.frame_kind(ctx) do
+      {:ok, :desktop} ->
+        :ok
 
-    with {:ok, row} <- Entries.get_entry(ctx, tincture, version, publisher, "t"),
-         {:ok, :desktop} <- Entries.tincture_kind(ctx, row) do
-      :ok
-    else
       _not_a_canvas ->
         canvas_stream_refusal(
           "The stream #{name} declares a shape, and a frame opens it only when " <>

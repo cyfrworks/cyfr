@@ -8,8 +8,8 @@ defmodule Sanctum.Consent.Entries do
 
   Identity reads what the athanor holds in a few places: the registry row
   a ref names (a run's manifest and its dependencies, a webhook's target,
-  a question's reagent, a tincture an address serves) and whether a
-  tincture's declaration reads as a desktop or an app under the frame's
+  a question's reagent, a tincture an address serves) and whether the
+  release a frame runs reads as a desktop or an app under the frame's
   rules (a stream's admission). None of that is identity's to know, and
   all of it lives in the Compendium, so the contract is written here, in
   the domain that depends on it, and the Compendium implements it
@@ -90,13 +90,18 @@ defmodule Sanctum.Consent.Entries do
             ) :: {:ok, map()} | {:error, term()}
 
   @doc """
-  What a tincture row's declaration is under the frame's rules:
-  `{:ok, :desktop}` for one that declares the canvas block, `{:ok, :app}`
-  for any other, or `{:error, :refused}` when those rules refuse the
-  declaration. The rules are the Compendium's, so a stream's admission
-  asks for this verdict rather than reading the raw manifest.
+  What the release the frame of `ctx` runs is under the frame's rules,
+  read from the frame's binding (its thread, reference and release
+  digest, as the context carries them from the credential's row) by the
+  one function that decides a frame's release: a shared thread's copy
+  for a frame bound to one, the registry for any other. `{:ok, :desktop}`
+  for a release that declares the canvas block, `{:ok, :app}` for any
+  other, or `{:error, reason}`: the release moved, the rules refuse its
+  declaration, or it cannot be read. The rules are the Compendium's, so
+  a stream's admission asks for this verdict rather than reading a
+  manifest, and never which registry holds it.
   """
-  @callback tincture_kind(Context.t(), map()) :: {:ok, :desktop | :app} | {:error, term()}
+  @callback frame_kind(Context.t()) :: {:ok, :desktop | :app} | {:error, term()}
 
   @doc """
   Fill `athanor`, of the CYFR `instance`, with its entries, acting as
@@ -175,15 +180,14 @@ defmodule Sanctum.Consent.Entries do
     do: call(& &1.get_entry(ctx, name, version, publisher, type))
 
   @doc """
-  What a tincture row's declaration is under the frame's rules, a
-  desktop or an app, or `{:error, :refused}` when they refuse it.
+  What the release the frame of `ctx` runs is under the frame's rules
+  (`c:frame_kind/1`), a desktop or an app, or the refusal.
   `{:error, :entry_facts_unavailable}` when no implementation is
   installed: a verdict that cannot be asked is never read as one that
   was answered.
   """
-  @spec tincture_kind(Context.t(), map()) :: {:ok, :desktop | :app} | {:error, term()}
-  def tincture_kind(%Context{} = ctx, row) when is_map(row),
-    do: call(& &1.tincture_kind(ctx, row))
+  @spec frame_kind(Context.t()) :: {:ok, :desktop | :app} | {:error, term()}
+  def frame_kind(%Context{frame: %{}} = ctx), do: call(& &1.frame_kind(ctx))
 
   @doc """
   Fill `athanor`, as `c:fill/4` describes. Raises

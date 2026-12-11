@@ -9,9 +9,10 @@ defmodule Sanctum.Gate.StreamsTest do
   does not admit, a credential that has ended and every caller the gate
   refuses an operation are refused, each as one decision. A filtering
   stream opens for a frame alone, and a stream that declares a shape opens
-  for a frame only when the frame's version reads as a canvas: one
-  registry read through the entry-facts port, made after every check
-  of the caller, and any other answer refuses. The table the providers
+  for a frame only when the release it runs reads as a canvas: one read
+  of the frame's release through the entry-facts port, made after every
+  check of the caller, the thread's copy for a frame of a shared thread
+  whatever its person installed, and any other answer refuses. The table the providers
   declare is the only source, and the gate names no bus.
   """
 
@@ -25,8 +26,8 @@ defmodule Sanctum.Gate.StreamsTest do
   alias Sanctum.Consent.Entries
   alias Sanctum.Context
 
-  # The Compendium domain's facts, each registry row read reported to the
-  # process that made it.
+  # The Compendium domain's facts, each read of a frame's release reported
+  # to the process that made it.
   defmodule CountedFacts do
     @moduledoc false
     @behaviour Sanctum.Consent.Entries
@@ -36,13 +37,13 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate fill(instance, athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
-    def get_entry(ctx, name, version, publisher, kind) do
-      send(self(), {:row_read, {name, version, publisher, kind}})
-      Compendium.ConsentFacts.get_entry(ctx, name, version, publisher, kind)
-    end
+    defdelegate get_entry(ctx, name, version, publisher, kind), to: Compendium.ConsentFacts
 
     @impl true
-    defdelegate tincture_kind(ctx, row), to: Compendium.ConsentFacts
+    def frame_kind(%Context{frame: %{reference: reference}} = ctx) do
+      send(self(), {:release_read, reference.name})
+      Compendium.ConsentFacts.frame_kind(ctx)
+    end
   end
 
   # The Compendium domain's facts, but for a placement it cannot read.
@@ -58,7 +59,7 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate get_entry(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
 
     @impl true
-    def tincture_kind(_ctx, _row), do: {:error, :entry_facts_unavailable}
+    def frame_kind(_ctx), do: {:error, :entry_facts_unavailable}
   end
 
   defmodule Probe do
@@ -207,8 +208,15 @@ defmodule Sanctum.Gate.StreamsTest do
   end
 
   # A frame's context, as the frame-credential path establishes one, for
-  # the version `name` 1.0.0 of the local publisher.
+  # the version `name` 1.0.0 of the local publisher, at the release the
+  # athanor holds of it (any release where it holds none).
   defp framed(ctx, name) do
+    digest =
+      case Entries.get_entry(ctx, name, "1.0.0", "local", "t") do
+        {:ok, %{release_digest: release}} -> release
+        _none -> "sha256:" <> String.duplicate("a", 64)
+      end
+
     %{
       ctx
       | auth_method: :tincture,
@@ -217,7 +225,7 @@ defmodule Sanctum.Gate.StreamsTest do
           id: "frc_streams",
           frame_id: "frm_streams",
           reference: %{publisher: "local", name: name, version: "1.0.0"},
-          version_digest: "sha256:" <> String.duplicate("a", 64),
+          version_digest: digest,
           mode: :live
         }
     }
@@ -458,6 +466,8 @@ defmodule Sanctum.Gate.StreamsTest do
   end
 
   describe "a frame's state and tells" do
+    @shared_canvas "shared-canvas"
+
     # A canvas reading a thread's cards, its state and its tells.
     defp state_canvas!(ctx, name) do
       tincture_row!(ctx, name, %{
@@ -469,6 +479,59 @@ defmodule Sanctum.Gate.StreamsTest do
     # A canvas's frame bound to `thread`, its credential row `frc_streams`.
     defp bound(ctx, name, thread),
       do: %{framed(ctx, name) | frame_thread: thread, frame_credential: "frc_streams"}
+
+    # A person seated in a shared thread whose page is the shared canvas,
+    # as a placement leaves it: the row naming the release, and the
+    # thread's copy of its declaration where the thread keeps it. Nothing
+    # of it is installed in the person's athanor.
+    defp shared_page! do
+      base = Path.join(System.tmp_dir!(), "streams_page_#{System.unique_integer([:positive])}")
+      # The restore is registered before the change.
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
+      ExUnit.Callbacks.on_exit(fn -> File.rm_rf(base) end)
+
+      person = Cyfr.Test.ShareFixtures.person!("Viewer")
+      thread = Cyfr.Test.ShareFixtures.thread!([person.user.id], "Planners")
+
+      manifest = %{
+        "name" => @shared_canvas,
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "tincture" => %{
+          "entry" => "index.html",
+          "canvas" => %{"data" => ["cards.changes", "frame.state", "frame.told"]}
+        }
+      }
+
+      digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, "page"), case: :lower)
+      {:ok, release} = Compendium.ReleaseDigest.compute(digest, manifest)
+      {:ok, dir} = Arca.SharedThreads.page_dir(thread.id, release)
+
+      :ok =
+        Arca.put(
+          Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+          dir ++ ["manifest.json"],
+          Jason.encode!(manifest)
+        )
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+          set: [
+            page_ref: "t:local.#{@shared_canvas}:1.0.0",
+            page_digest: release,
+            page_by: person.user.id
+          ]
+        )
+
+      %{person: person, thread: thread, release: release}
+    end
+
+    # The person's frame of the shared canvas bound to `thread`, at `release`.
+    defp shared(person, thread, release) do
+      framed = bound(person.ctx, @shared_canvas, thread.id)
+      %{framed | frame: %{framed.frame | version_digest: release}}
+    end
 
     test "take the frame's scope, admitted with no subject and refused with its own or another",
          %{ctx: ctx} do
@@ -529,11 +592,10 @@ defmodule Sanctum.Gate.StreamsTest do
       end
     end
 
-    test "a shared thread's frame rides its thread's instance rows, never a tenant's",
-         %{ctx: ctx} do
-      canvas = state_canvas!(ctx, "shared-canvas")
-      shared = Prima.UUID7.generate_id("sth")
-      caller = bound(ctx, canvas, shared)
+    test "a shared thread's frame rides its thread's instance rows, never a tenant's" do
+      %{person: person, thread: thread, release: release} = shared_page!()
+      caller = shared(person, thread, release)
+      shared = thread.id
 
       for {stream, row, base} <- [
             {"cards.changes", :shared_thread_cards, "shared_thread:"},
@@ -547,8 +609,10 @@ defmodule Sanctum.Gate.StreamsTest do
         assert String.ends_with?(topic, ":" <> base <> shared)
         refute topic =~ "tenant:"
       end
+    end
 
-      # An own thread's frame keeps the row each stream declares.
+    test "an own thread's frame keeps the row each stream declares", %{ctx: ctx} do
+      canvas = state_canvas!(ctx, "own-canvas")
       own = bound(ctx, canvas, "thread_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70")
 
       for {stream, row} <- [
@@ -560,14 +624,9 @@ defmodule Sanctum.Gate.StreamsTest do
             assert({:ok, %Prima.StreamGrant{topic: ^row}} = Sanctum.Gate.open_stream(own, stream))
     end
 
-    test "a shared thread's frame reads nothing of the viewer's athanor", %{ctx: ctx} do
-      canvas =
-        tincture_row!(ctx, "nosy-canvas", %{
-          "entry" => "index.html",
-          "canvas" => %{"data" => ["cards.changes", "files.changes"]}
-        })
-
-      caller = bound(ctx, canvas, Prima.UUID7.generate_id("sth"))
+    test "a shared thread's frame reads nothing of the viewer's athanor" do
+      %{person: person, thread: thread, release: release} = shared_page!()
+      caller = shared(person, thread, release)
 
       for stream <- ["files.changes", "vault.changes"] do
         assert {:error,
@@ -581,14 +640,58 @@ defmodule Sanctum.Gate.StreamsTest do
                Sanctum.Gate.open_stream(caller, "cards.changes")
     end
 
-    test "a shared thread's frame is admitted from the thread's copy, whatever the viewer installed",
-         %{ctx: ctx} do
-      # The viewer holds no version of the page the thread shows: its
-      # declaration is the thread's copy's (`Compendium.frame_version/2`).
-      caller = bound(ctx, "not-installed-canvas", Prima.UUID7.generate_id("sth"))
+    test "a shared thread's frame is admitted from the thread's copy, with nothing installed" do
+      %{person: person, thread: thread, release: release} = shared_page!()
+      caller = shared(person, thread, release)
+
+      assert {:error, :not_found} =
+               Entries.get_entry(person.ctx, @shared_canvas, "1.0.0", "local", "t")
 
       for stream <- ["cards.changes", "frame.state", "frame.told"] do
         assert {:ok, %Prima.StreamGrant{}} = Sanctum.Gate.open_stream(caller, stream)
+      end
+    end
+
+    test "a shared thread's frame is admitted from the thread's copy, not the viewer's own install of another release" do
+      %{person: person, thread: thread, release: release} = shared_page!()
+
+      # The viewer installed the same tincture and version, an app at
+      # another release: their registry is never read for the frame.
+      mine =
+        tincture_row!(person.ctx, @shared_canvas, %{
+          "entry" => "index.html",
+          "streams" => [%{"name" => "runs.changes"}]
+        })
+
+      {:ok, %{release_digest: installed}} =
+        Entries.get_entry(person.ctx, mine, "1.0.0", "local", "t")
+
+      refute installed == release
+
+      for stream <- ["cards.changes", "frame.state", "frame.told"] do
+        assert {:ok, %Prima.StreamGrant{}} =
+                 Sanctum.Gate.open_stream(shared(person, thread, release), stream)
+      end
+
+      # A frame on the viewer's own release is not the thread's page.
+      assert {:error, %Prima.Refusal{class: :forbidden, reason: :canvas_stream}} =
+               Sanctum.Gate.open_stream(shared(person, thread, installed), "frame.state")
+    end
+
+    test "a shared thread's frame is refused once its page is no longer the thread's" do
+      %{person: person, thread: thread, release: release} = shared_page!()
+      caller = shared(person, thread, release)
+      assert {:ok, _grant} = Sanctum.Gate.open_stream(caller, "frame.state")
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+          set: [page_digest: "sha256:" <> String.duplicate("b", 64)]
+        )
+
+      for stream <- ["cards.changes", "frame.state", "frame.told"] do
+        assert {:error, %Prima.Refusal{class: :forbidden, reason: :canvas_stream}} =
+                 Sanctum.Gate.open_stream(caller, stream)
       end
     end
   end
@@ -651,26 +754,28 @@ defmodule Sanctum.Gate.StreamsTest do
         end
       end)
 
-      refute_received {:row_read, _}
+      refute_received {:release_read, _}
     end
   end
 
   describe "a stream that declares a shape" do
-    test "opens for a canvas's frame, both streams, with one registry read each", %{ctx: ctx} do
+    test "opens for a canvas's frame, both streams, with one read of its release each", %{
+      ctx: ctx
+    } do
       canvas = canvas_row!(ctx, "home-canvas")
 
       with_facts(CountedFacts, fn ->
         assert {:ok, %{topic: :feeds, subject: "btc"}} =
                  Sanctum.Gate.open_stream(framed(ctx, canvas), "feed.results", "btc")
 
-        assert_received {:row_read, {"home-canvas", "1.0.0", "local", "t"}}
-        refute_received {:row_read, _}
+        assert_received {:release_read, "home-canvas"}
+        refute_received {:release_read, _}
 
         assert {:ok, %{topic: :executions}} =
                  Sanctum.Gate.open_stream(framed(ctx, canvas), "runs.changes")
 
-        assert_received {:row_read, {"home-canvas", "1.0.0", "local", "t"}}
-        refute_received {:row_read, _}
+        assert_received {:release_read, "home-canvas"}
+        refute_received {:release_read, _}
       end)
 
       assert [%{admission: "admitted"}, %{admission: "admitted"}] = decisions(ctx)
@@ -690,9 +795,8 @@ defmodule Sanctum.Gate.StreamsTest do
           ]
         })
 
-      # Its placement reads, and is not a canvas.
-      {:ok, row} = Entries.get_entry(ctx, app, "1.0.0", "local", "t")
-      assert Entries.tincture_kind(ctx, row) == {:ok, :app}
+      # Its release reads, and is not a canvas.
+      assert Entries.frame_kind(framed(ctx, app)) == {:ok, :app}
 
       for {name, subject} <- [{"feed.results", "btc"}, {"runs.changes", nil}] do
         assert {:error,
@@ -732,8 +836,7 @@ defmodule Sanctum.Gate.StreamsTest do
           "streams" => [%{"name" => "runs.changes"}]
         })
 
-      {:ok, row} = Entries.get_entry(ctx, refused, "1.0.0", "local", "t")
-      assert Entries.tincture_kind(ctx, row) == {:error, :refused}
+      assert Entries.frame_kind(framed(ctx, refused)) == {:error, :refused}
 
       assert {:error, :not_found} =
                Entries.get_entry(ctx, "nobody-installed", "1.0.0", "local", "t")
@@ -793,7 +896,7 @@ defmodule Sanctum.Gate.StreamsTest do
         Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       end)
 
-      refute_received {:row_read, _}
+      refute_received {:release_read, _}
     end
   end
 

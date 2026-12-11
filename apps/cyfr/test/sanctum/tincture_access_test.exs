@@ -22,7 +22,7 @@ defmodule Sanctum.TinctureAccessTest do
     @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
-    def tincture_kind(_ctx, _row), do: failed()
+    def frame_kind(_ctx), do: failed()
 
     defp failed, do: {:error, %RuntimeError{message: @canary}}
   end
@@ -40,7 +40,7 @@ defmodule Sanctum.TinctureAccessTest do
     @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
-    def tincture_kind(_ctx, _row), do: failed()
+    def frame_kind(_ctx), do: failed()
 
     defp failed, do: {:error, %{__exception__: true, __struct__: RaisingFacts.canary()}}
   end
