@@ -235,7 +235,7 @@ defmodule Emissary.External.Provider do
           {:error, {:conflict, "Server '#{name}' already exists — change it with update"}}
 
         {:error, :server_cap} ->
-          {:error, "Maximum program and connection limit (#{cap}) reached"}
+          {:error, {:limit_reached, :max_external_servers_per_athanor, cap}}
 
         {:error, reason} ->
           Logger.warning(
