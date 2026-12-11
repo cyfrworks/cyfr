@@ -11,7 +11,7 @@ defmodule Compendium.AutoIndexer do
 
   A scan is triggered when an athanor is provisioned and at every boot sync
   (`Compendium.Provisioning`, once the shipped bundle is copied into the
-  athanor), by `entry.register`, and from the Compendium page.
+  athanor), and from the Compendium page.
 
   ## Security
 

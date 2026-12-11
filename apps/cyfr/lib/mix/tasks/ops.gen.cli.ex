@@ -11,7 +11,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   Each argument struct serializes its declared action discriminator.
 
   The file also carries the rosters the CLI validates and classifies by,
-  read from their owners: the need kinds a consent binds
+  read from their owners: the need kinds a vault entry answers
   (`Prima.Manifest.Needs.binding_kinds/0`) and the permissions a key
   made without any holds (`Sanctum.ApiKey.presets/0`'s first); each
   permission an API key may hold with what it lets the key do
@@ -90,7 +90,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   @spec rosters() :: [roster()]
   def rosters do
     [
-      {"BindingKinds", "every need kind a consent binds: the credential kinds",
+      {"BindingKinds", "every need kind a vault entry answers: the credential kinds",
        Prima.Manifest.Needs.binding_kinds()},
       {"KeyDefaultPermissions", "the permissions an API key made without any holds",
        Sanctum.ApiKey.presets() |> hd() |> elem(1)}

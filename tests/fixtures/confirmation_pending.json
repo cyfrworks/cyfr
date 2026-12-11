@@ -19,7 +19,7 @@
         "methods": ["device"],
         "words": {
           "title": "Add the credential",
-          "sentence": "It is sealed in your vault, and only what you grant it to may use it.",
+          "sentence": "It is sealed in your vault, and only what you allow when you are asked may use it.",
           "labels": {}
         }
       },

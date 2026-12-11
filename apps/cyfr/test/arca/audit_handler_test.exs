@@ -175,7 +175,6 @@ defmodule Arca.AuditHandlerTest do
         attempt: "att_1",
         fence: 1,
         entry_ref: "r:local.x:0.1.0",
-        consent_id: "cons_1",
         runner: "runner_1",
         service: "wrk_1",
         field: "API_KEY"

@@ -25,12 +25,13 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
     the steps end, and a dropped child is stopped. A nested run is a
     `run/2` whose call is steps of its own.
 
-    `allowed_tools` matters: a probe's catalog calls run under a
-    consent-rooted authority, and a tool outside the consented edge is
-    denied. `publish_probe!/2` plants the probe, its WIT folder with it,
-    in a private seed tree and registers it, with a manifest `caps.tools`
-    block that `Sanctum.Consent.Bootstrap` expands into the minted
-    consent's ingress edge.
+    `allowed_tools` matters: a probe's catalog calls run under the
+    authority its manifest builds (`Opus.Admission.root/3`), and a tool
+    outside its edge is denied. `publish_probe!/2` plants the probe, its
+    WIT folder with it, in a private seed tree and registers it, with a
+    manifest `caps.tools` block that becomes its ingress edge's tools
+    (`Sanctum.Authority.Manifest`). A child the probe runs is itself, or
+    a dependency its manifest declares: any other is refused.
     """
 
     @probe_ref "r:local.nested-probe:0.1.0"
@@ -85,7 +86,7 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
     def tool(name, action, args \\ %{}),
       do: %{"tool" => %{"name" => name, "action" => action, "args" => Jason.encode!(args)}}
 
-    @doc "The one catalog call `held_input/0` makes: `entry.search`, which the probe's consent grants."
+    @doc "The one catalog call `held_input/0` makes: `entry.search`, which the probe's manifest declares."
     def search, do: tool("entry", "search", %{"query" => "nested-probe"})
 
     @doc """
@@ -98,11 +99,10 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
     @doc """
     Plant the probe in a private seed tree and register it. Call from a
     setup block that has already pointed `:arca, :test_storage` at a temp
-    dir and checked out the SQL sandbox; run
-    `Sanctum.Consent.Bootstrap.run/1` afterwards to mint the consent
-    the probe executes under. Options: `:allowed_tools` (its `caps.tools`),
+    dir and checked out the SQL sandbox; the probe then runs at once on
+    its manifest. Options: `:allowed_tools` (its `caps.tools`),
     `:limits` (its `caps.limits`), `:dependencies` (the references its
-    manifest names as static dependencies, each an edge of its consent),
+    manifest names as static dependencies, each an edge of its authority),
     `:name` (default `nested-probe`: the same binary under another name),
     `:wasm` and `:unit_files` (another reagent's bytes and WIT folder, as
     `Cyfr.Test.Guests` answers them, in place of the probe's) and
@@ -154,14 +154,14 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
     end
 
     @doc """
-    Run the probe with `call`, its call document, through the
-    consent-rooted path (`Opus.run_root/5`, `opts` its own). Answers
+    Run the probe with `call`, its call document, as a root on its
+    manifest (`Opus.run_root/4`, `opts` its own). Answers
     `{:ok, output, result}`, `output` the run's result in its JSON form
-    and `result` what `Opus.run_root/5` answered, or its `{:error,
+    and `result` what `Opus.run_root/4` answered, or its `{:error,
     reason}`.
     """
     def run_probe(ctx, call, opts \\ []) do
-      case Opus.run_root(ctx, :default, @probe_ref, call, opts) do
+      case Opus.run_root(ctx, @probe_ref, call, opts) do
         {:ok, result} -> {:ok, result.output, result}
         other -> other
       end

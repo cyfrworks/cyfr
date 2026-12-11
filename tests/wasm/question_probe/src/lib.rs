@@ -68,9 +68,8 @@ async fn run_one(statement: &str) -> Outcome {
         Answer::Allowed => Outcome::Allowed,
         // Denied, by the person or by a permission of theirs: do nothing.
         Answer::Denied => Outcome::Denied,
-        // Nobody could be asked, the request or its action was wrong, or
-        // CYFR could not ask just now: do nothing, and say why.
-        Answer::None(Unanswered::Unattended) => Outcome::Unattended,
+        // The request or its action was wrong, or CYFR could not ask just
+        // now: do nothing, and say why.
         Answer::None(Unanswered::Invalid) => Outcome::Invalid,
         Answer::None(Unanswered::Unavailable) => Outcome::Unavailable,
     }

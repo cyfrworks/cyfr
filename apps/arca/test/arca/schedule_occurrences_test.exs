@@ -35,7 +35,6 @@ defmodule Arca.ScheduleOccurrencesTest do
             cron_expression: "0 * * * *",
             reference: "r:local.test:1.0.0",
             resolved_reference: "r:local.test:1.0.0",
-            profile_id: "prof_test",
             cap: 1_000
           },
           attrs
@@ -121,7 +120,6 @@ defmodule Arca.ScheduleOccurrencesTest do
       CronSchedule.create_feed(actor, %{
         binding: binding,
         resolved_reference: "r:local.markets:1.0.0",
-        profile_id: "prof_test",
         cap: 10
       })
 
@@ -984,7 +982,6 @@ defmodule Arca.ScheduleOccurrencesTest do
           cron_expression: "0 * * * *",
           reference: "r:local.test:1.0.0",
           resolved_reference: "r:local.test:1.0.0",
-          profile_id: "prof_test",
           status: "active",
           concurrency: "forbid",
           missed_runs: policy,
@@ -1348,7 +1345,6 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
         cron_expression: "0 * * * *",
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
-        profile_id: "prof_test",
         cap: 1_000
       })
 

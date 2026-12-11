@@ -4,12 +4,12 @@
 defmodule Sanctum.VirtualTools do
   @moduledoc """
   The one declaration of the assistant's virtual tools — `files`,
-  `storage`, `http` and `request_setup`.
+  `storage` and `http`.
 
   A virtual tool is dispatched by the assistant's hands (`Aqua.Hands`),
   not through the operation table, so its declaration lives here rather
   than in a provider. Per family: its title, its description and the
-  reagent it runs on (`nil` for `request_setup`, a UI event). Per action:
+  reagent it runs on. Per action:
 
     * **kind** — `:read`, `:write`, `:execute`, `:destructive` or `:external`;
     * **planes** — always `[:in_chain]`: no ingress reaches a virtual
@@ -121,12 +121,6 @@ defmodule Sanctum.VirtualTools do
         "post" => %{kind: :external, planes: [:in_chain]},
         "delete" => %{kind: :destructive, planes: [:in_chain]}
       }
-    },
-    "request_setup" => %{
-      title: "Setup form",
-      description: "Open the inline setup form for a reagent needing credentials.",
-      reagent: nil,
-      actions: %{"open" => %{kind: :write, planes: [:in_chain]}}
     }
   }
 

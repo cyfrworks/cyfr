@@ -3,9 +3,9 @@
 
 defmodule Compendium.Entry do
   @moduledoc """
-  Public API for an entry: inspection, a reagent's bytes, and its setup
-  plan — direct calls for internal callers (the runtime's admission among
-  them) and the `entry` tool's inspect and setup_plan alike.
+  Public API for an entry: inspection and a reagent's bytes — direct
+  calls for internal callers (the runtime's admission among them) and the
+  `entry` tool's inspect alike.
   """
 
   alias Sanctum.{Context, Refusals}
@@ -77,49 +77,6 @@ defmodule Compendium.Entry do
     # Typed reasons stay typed until a wire renders them — flattening to
     # prose here left internal callers nothing to branch on.
     Registry.get_blob(ctx, digest)
-  end
-
-  @doc """
-  Generate a setup plan for an entry.
-
-  Returns `entry_ref`, the entry's `kind` and `description`, its declared
-  needs, its dependencies, the consent section (when a profile exists),
-  and overall readiness.
-  """
-  @spec setup_plan(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def setup_plan(%Context{} = ctx, reference) when is_binary(reference) do
-    case resolve_entry(ctx, reference) do
-      {:ok, entry, ref} ->
-        canonical_ref = canonical_ref(ref)
-
-        with {:ok, manifest} <- decode_manifest(entry.manifest, canonical_ref),
-             do: setup_plan(ctx, entry, ref, canonical_ref, manifest)
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp setup_plan(ctx, entry, ref, canonical_ref, manifest) do
-    needs = declared_needs(manifest)
-    deps = extract_dependency_refs(manifest)
-
-    description = entry.description || manifest["description"]
-
-    # An entry answers "ready" from its consent, as a run would stand
-    # on it (`Compendium.ConsentSetupPlan`).
-    consent = Compendium.ConsentSetupPlan.section(ctx, canonical_ref, entry)
-
-    {:ok,
-     %{
-       entry_ref: canonical_ref,
-       description: description,
-       kind: ref.kind,
-       needs: needs,
-       dependencies: deps,
-       consent: consent,
-       ready: consent.ready
-     }}
   end
 
   # ============================================================================
@@ -294,28 +251,5 @@ defmodule Compendium.Entry do
         Logger.warning("[Compendium.Entry] manifest malformed: #{ref}")
         {:error, {:corrupt, {:manifest, ref}}}
     end
-  end
-
-  # ============================================================================
-  # Private — Setup Plan Helpers
-  # ============================================================================
-
-  defp declared_needs(manifest) do
-    Prima.Manifest.Needs.offered(manifest) || []
-  end
-
-  # The decoded manifest's `dependencies.static` entries: a ref string, or
-  # an object naming its ref (`Prima.Manifest`'s grammar).
-  defp extract_dependency_refs(manifest) do
-    manifest
-    |> get_in(["dependencies", "static"])
-    |> List.wrap()
-    |> Enum.map(fn
-      dep when is_binary(dep) ->
-        %{ref: dep, optional: false, reason: nil}
-
-      dep ->
-        %{ref: dep["ref"], optional: dep["optional"] || false, reason: dep["reason"]}
-    end)
   end
 end

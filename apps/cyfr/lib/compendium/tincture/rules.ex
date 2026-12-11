@@ -153,9 +153,6 @@ defmodule Compendium.Tincture.Rules do
   @feed_press "feed.press"
   @persons_actions Enum.uniq(Caps.agent_only_tools() ++ [@feed_press])
 
-  # The consent walk's own tool, whose operations a grant's prompt takes.
-  @consent_tool "profile."
-
   # The one operation on a card a frame reaches, and only through
   # `cyfr.card`, which the shell checks against the canvas's declared
   # acts and the stream of its thread's cards before it runs: no request
@@ -315,8 +312,9 @@ defmodule Compendium.Tincture.Rules do
   the network; `connect-src` the wire's routes on the endpoint
   (`Prima.TinctureWire.routes/0`), its stream connection on the
   endpoint's WebSocket origin (`ws` or `wss` as the endpoint is `http` or
-  `https`, `Prima.TinctureWire.socket_path/0`), `F`, and the manifest's
-  `tincture.connect` domains (over `https`); `base-uri` `F`;
+  `https`, `Prima.TinctureWire.socket_path/0`) and `F`, CYFR alone: a
+  page reaches another host only through a reagent's call, which the
+  host asks the person for; `base-uri` `F`;
   `frame-ancestors` the shell (the endpoint unless `shell:` says
   otherwise); and `form-action` is `'none'`. So no request of the frame
   reaches another path of the endpoint, where a browser may send the
@@ -354,7 +352,6 @@ defmodule Compendium.Tincture.Rules do
       Prima.TinctureWire.routes() |> Map.values() |> Enum.sort() |> Enum.map(&(endpoint <> &1))
 
     socket = socket_origin(endpoint) <> Prima.TinctureWire.socket_path()
-    connect = manifest |> connect_origins() |> Enum.map(&"https://#{&1}")
 
     [
       "default-src 'none'",
@@ -364,7 +361,7 @@ defmodule Compendium.Tincture.Rules do
       "img-src #{files} data: blob:",
       "font-src #{files}",
       "media-src #{files} blob:",
-      Enum.join(["connect-src" | routes] ++ [socket, files | connect], " "),
+      Enum.join(["connect-src" | routes] ++ [socket, files], " "),
       "object-src 'none'",
       "base-uri #{files}",
       "frame-ancestors #{shell}",
@@ -397,23 +394,6 @@ defmodule Compendium.Tincture.Rules do
 
     csp(manifest, opts) <> "; sandbox " <> Enum.join(tokens, " ")
   end
-
-  @doc """
-  The origins a frame's page may connect to beyond its endpoint: the
-  manifest's `tincture.connect` domains that hold to the connect grammar
-  (`Prima.Manifest.valid_connect_domain?/1`), spelled as declared, each
-  once, in declared order. `csp/2` admits exactly these, over `https`. A
-  manifest that declares none, a canvas always, has none.
-  """
-  @spec connect_origins(term()) :: [String.t()]
-  def connect_origins(%{"tincture" => %{"connect" => connect}}) do
-    connect
-    |> List.wrap()
-    |> Enum.filter(&Prima.Manifest.valid_connect_domain?/1)
-    |> Enum.uniq()
-  end
-
-  def connect_origins(_manifest), do: []
 
   # The endpoint's WebSocket origin, where a frame's stream connection is:
   # a host-source of `http` admits no `ws` URL, so it is named apart.
@@ -605,7 +585,7 @@ defmodule Compendium.Tincture.Rules do
   `tincture.build`, or `dist/index.html` with `tincture.build.tool`
   `vite`, whose version ships its lockfile (`lockfile_required?/1`). It
   reaches nothing of its own, and hidden it reads and acts on nothing: no
-  `tincture.connect` origin, no `caps.egress`, no dependency on an entry,
+  `caps.egress`, no dependency on an entry,
   static or dynamic, no frame capability, no background and no system
   action; it fills the screen, so it declares no size; and it is never
   opened with a subject, so it declares no `tincture.subjects`. One that
@@ -784,11 +764,10 @@ defmodule Compendium.Tincture.Rules do
   (`Prima.TinctureWire`'s `request`): one of the person's own acts, a tool
   only an agent asks for (`#{Enum.join(@persons_acts, "`, `")}`) or
   an operation that asks for the person's own confirmation, which is
-  neither a read, a step of a grant's consent walk, one no frame asks
-  for (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's nor
+  neither a read, one no frame asks for
+  (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's nor
   reachable only inside a run. Refused, naming which, otherwise, and
-  `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`. A
-  grant is asked for as `grant`, never by an operation of its walk.
+  `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`.
   """
   @spec request_operation(String.t()) :: :ok | {:error, refusal()}
   def request_operation(operation) when is_binary(operation) do
@@ -808,7 +787,7 @@ defmodule Compendium.Tincture.Rules do
             else:
               refuse(
                 "#{where} names an operation that is not the person's own act: an app asks " <>
-                  "for #{Enum.join(@persons_acts, ", ")}, a grant, or an operation that " <>
+                  "for #{Enum.join(@persons_acts, ", ")} or an operation that " <>
                   "asks for the person's confirmation"
               )
         end
@@ -816,20 +795,10 @@ defmodule Compendium.Tincture.Rules do
   end
 
   # What the person may be asked for at all: an operation of their own,
-  # outside a run, that changes something, not one of `@frames_refused`,
-  # and not a step of the walk a grant's own prompt takes. The consent
-  # tool's operations are that walk whatever their class: a grant is
-  # previewed as Sanctum's typed rows in the grant prompt, and a frame
-  # naming a grant's bindings would show the person less than the grant
-  # it makes.
+  # outside a run, that changes something and is not one of
+  # `@frames_refused`.
   defp askable(declared, operation, where) do
     cond do
-      declared.consent == :staging or String.starts_with?(operation, @consent_tool) ->
-        refuse(
-          "#{where}, a step of a grant's consent walk: an app requests the grant itself, " <>
-            "and the person grants in CYFR's grant prompt"
-        )
-
       operation in @frames_refused ->
         refuse(
           "#{where}, which no frame asks for: a reagent's questions and standing answers, " <>
@@ -1067,9 +1036,6 @@ defmodule Compendium.Tincture.Rules do
           "a canvas declares " <>
             Enum.map_join(@canvas_templates, ", or ", &canvas_template_sentence/1)
         )
-
-      present?(Map.get(tincture, "connect")) ->
-        desktop_refuse("a canvas declares no tincture.connect origin")
 
       Map.has_key?(section(manifest, "caps"), "egress") ->
         desktop_refuse("a canvas declares no caps.egress")

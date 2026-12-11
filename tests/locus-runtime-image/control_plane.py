@@ -43,9 +43,20 @@ the answer's header values and body, and the answer is streamed back as
 `application/vnd.cyfr.frames`, the `end` last. Its record names the
 connection and the URL, never the value.
 
+A guest's read of a credential field is a `secret_get` host call, decided
+as CYFR decides it (`Opus.Host`) under the attempt's authority, whose
+`needs` declare each need's fields and whether CYFR only attaches it: a
+field no need declares is refused `secret_denied`, and one of a need CYFR
+only attaches `disclosure_refused`, both before any question; a field a
+need discloses is answered the value `mint`'s `secrets` holds for it, as
+CYFR answers it once the person's standing answer covers the get. Each
+answer is the shape `tests/fixtures/host_api.json`'s guarded secret cases
+write (`secret_answer`). An attach discloses nothing: it is answered an
+empty object, as CYFR answers it.
+
 `mint` makes an attempt as CYFR would — its keys, a signed assignment, the
 keys sealed for the worker service, the artifact the runner fetches by the
-assignment's digest, the vault fields its attach answers and the
+assignment's digest, the field values its gets disclose and the
 connections its attached requests may name — and `start`,
 `kill` and `status` post `Prima.WorkerAPI` requests to the service signed
 with its dispatch key. `script` sets what an operation answers for one
@@ -99,7 +110,6 @@ ZERO_AUTHORITY = {
     "chain": [],
     "cursor": "unbound",
     "depth": 0,
-    "invoke_mode": "open_inert",
 }
 ACTOR = {"authenticated": True, "user_id": "usr_worker_image_test"}
 FRAMES_CONTENT_TYPE = "application/vnd.cyfr.frames"
@@ -107,15 +117,46 @@ MASK = "[REDACTED]"
 # A worker service's reports: plain under its dispatch key, a runner's exit
 # and its runners' operator events, each answered plain and recorded.
 REPORTS = ("runner_exited", "report_events")
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "host_api.json")) as _vectors:
+    HOST_VECTORS = json.load(_vectors)
 # The headers an attached request may not set beyond the credential roster:
 # those that route or frame it and those that override it, as
 # `tests/fixtures/host_api.json` lists them.
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "host_api.json")) as _vectors:
-    RESERVED_HEADERS = auth.header_rosters(json.load(_vectors))
+RESERVED_HEADERS = auth.header_rosters(HOST_VECTORS)
+
+
+def _secret_shapes(vectors):
+    """CYFR's answers to a `secret_get` that asks nobody, by what each says, from the guarded secret cases of
+    `vectors`: `disclosed`, a field's value, and each refusal's guest_error by its type, which names the field the
+    get asked for as its message."""
+    shapes = {}
+    for case in vectors["guarded_cases"]["secret"]:
+        field = json.loads(case["body"])["args"]["field"]
+        answer = json.loads(case["answer"])
+        if answer.get("error") == "guest_error":
+            assert answer["message"] == field, case["name"]
+            shapes[answer["type"]] = answer
+        elif "ok" in answer:
+            shapes.setdefault("disclosed", answer)
+    assert set(shapes) == {"disclosed", "secret_denied", "disclosure_refused"}, shapes
+    return shapes
+
+
+SECRET_SHAPES = _secret_shapes(HOST_VECTORS)
+
+
+def secret_answer(said, field, value=None):
+    """CYFR's answer to a `secret_get` of `field` that asks nobody, as the vectors write it: `disclosed` with the
+    field's `value`, or the refusal `said` (`secret_denied`, `disclosure_refused`) naming the field."""
+    shape = SECRET_SHAPES[said]
+    if said == "disclosed":
+        return {**shape, "ok": value}
+    return {**shape, "message": field}
+
 # The sentences CYFR refuses an attached request with (`Prima.Refusal`).
 ATTACHED_REFUSALS = {
     "credential_header_refused": "A request that names a connection carries no credential header.",
-    "connection_not_granted": "This account is not granted to the reagent; grant it first.",
+    "connection_not_granted": "This connection is none of your own vault entries the reagent can use; name one of them, or none.",
     "destination_mismatch": "The request goes outside the destination its credential is bound to.",
 }
 
@@ -148,7 +189,10 @@ class ControlPlane:
         self.requests = []
         self.scripts = {}
         self.artifacts = {}
+        # The field values a get may be disclosed, and the needs the
+        # attempt's authority declares, by execution.
         self.secrets = {}
+        self.needs = {}
         self.attached = {}
         self.connections = set()
         # What `egress_pin` answers, by (host, execution_id or None): an IP
@@ -396,7 +440,9 @@ class ControlPlane:
 
     def default(self, op, args, caller):
         if op == "attach":
-            return {"ok": self.secrets.get(caller["execution_id"], {})}
+            return {"ok": {}}
+        if op == "secret_get" and (answer := self.secret_get(args, caller)) is not None:
+            return answer
         if op == "renew":
             until = auth.now_ms() + LEASE_MS
             return {"ok": {attempt: {"lease_until": until} for attempt in args.get("attempts", [])}}
@@ -421,14 +467,30 @@ class ControlPlane:
             return {"ok": True}
         return {"error": "guest_error", "type": "dispatch_error", "message": "The scripted control plane has no answer for this call."}
 
+    def secret_get(self, args, caller):
+        """The `secret_get` answer for `args` from the calling attempt, as CYFR decides it (`Opus.Host`): the first
+        need, by name, of the attempt's authority that declares the field; none is `secret_denied`, one CYFR only
+        attaches `disclosure_refused`, and one it discloses the value minted for the field; None when none was."""
+        field = args.get("field")
+        execution_id = caller["execution_id"]
+        needs = self.needs.get(execution_id, {})
+        need = next((needs[name] for name in sorted(needs) if field in needs[name].get("fields", [])), None)
+        if need is None:
+            return secret_answer("secret_denied", field)
+        if need.get("attach") and not need.get("disclose"):
+            return secret_answer("disclosure_refused", field)
+        value = self.secrets.get(execution_id, {}).get(field)
+        return None if value is None else secret_answer("disclosed", field, value)
+
     def pin(self, args, caller):
         """The `egress_pin` answer for `args` from the calling attempt, as CYFR
         decides it: a redirect follows a pin this attempt was answered, to
-        the same scheme and host; then the table's answer for the host."""
+        the same scheme and host; then the table's answer for the host, a
+        pin naming the request's number."""
         request = auth.read_pin_request(args)
         if request is None:
             return {"error": "malformed"}
-        url, purpose, from_ = request
+        url, purpose, from_, ask_no, _recheck = request
         scheme, host, port = auth.parse_url(url)
         now = auth.now_ms()
         with self.lock:
@@ -440,6 +502,7 @@ class ControlPlane:
             if answer in auth.PIN_REFUSALS:
                 return {"error": answer}
             pin = {
+                "ask_no": ask_no,
                 "expires_at": now + auth.WINDOW_MS,
                 "family": auth.ipaddress.ip_address(answer).version,
                 "host": host,
@@ -588,7 +651,8 @@ class ControlPlane:
         (Prima.Call), whose bytes' digest the assignment signs. `libraries` is how many libraries are composed into
         the reagent, which the assignment carries only when there are some (Prima.Assignment).
         `attached` names the connections its attached requests may make: each a need's name to
-        `{"value", "attach": {"in", "name", "template"}, "hosts": [host]}`."""
+        `{"value", "attach": {"in", "name", "template"}, "hosts": [host]}`. `secrets` holds the value of each field a
+        need of `authority` discloses, which its get is answered (`secret_get`)."""
         now = auth.now_ms()
         execution_id = auth.new_id("exec")
         attempt_id = auth.new_id("att")
@@ -635,6 +699,7 @@ class ControlPlane:
         self.artifacts[artifact_digest] = wasm
         if secrets:
             self.secrets[execution_id] = dict(secrets)
+        self.needs[execution_id] = ((authority or ZERO_AUTHORITY).get("resources") or {}).get("needs") or {}
         if attached:
             self.attached[execution_id] = {name: dict(grant) for name, grant in attached.items()}
         return {
@@ -654,12 +719,13 @@ class ControlPlane:
         }
 
     def child_answer(self, child):
-        """The `admit_child` answer for a minted `child`: its assignment, its keys sealed with the parent's seal key, its input and no secrets."""
+        """The `admit_child` answer for a minted `child`: its assignment, its keys sealed with the parent's seal key and its
+        input, as `tests/fixtures/host_api.json`'s admitted connection cases answer one."""
 
         def answer(args, caller, entry):
             parent_seal = auth.attempt_seal_key(self.root, caller)
             sealed = auth.seal_attempt_keys(parent_seal, child, child["call_key"], child["seal_key"])
-            return {"ok": {"assignment": child["token"], "attempt_keys": sealed, "input": child["input"], "secrets": {}}}
+            return {"ok": {"assignment": child["token"], "attempt_keys": sealed, "input": child["input"]}}
 
         return answer
 

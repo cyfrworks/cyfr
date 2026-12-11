@@ -45,9 +45,14 @@ defmodule Cyfr.DialyzerIgnoreReasonsTest do
     text = File.read!(@ignore_file)
     [first | _] = entries(text)
     lines = String.split(text, "\n")
-    # The first entry's last line: the line before the next comment or entry.
+    # The first entry's last line: the line before the next comment or entry,
+    # or the list's close.
     last = first_entry_end(lines, first)
-    planted = List.insert_at(lines, last, ~s|  {"lib/planted.ex", :guard_fail},|)
+
+    planted =
+      lines
+      |> List.update_at(last - 1, &separated/1)
+      |> List.insert_at(last, ~s|  {"lib/planted.ex", :guard_fail},|)
 
     assert bare_entries(Enum.join(planted, "\n")) == [last + 1]
   end
@@ -68,7 +73,7 @@ defmodule Cyfr.DialyzerIgnoreReasonsTest do
 
     planted =
       lines
-      |> List.update_at(last - 1, &(&1 <> " # trailing"))
+      |> List.update_at(last - 1, &(separated(&1) <> " # trailing"))
       |> List.insert_at(last, ~s|  {"lib/planted.ex", :guard_fail},|)
 
     assert bare_entries(Enum.join(planted, "\n")) == [last + 1]
@@ -110,10 +115,14 @@ defmodule Cyfr.DialyzerIgnoreReasonsTest do
     {lines |> List.insert_at(open, entry) |> Enum.join("\n"), open + 1}
   end
 
+  # An entry's last line ending in the comma that separates it from one
+  # planted after it.
+  defp separated(line), do: if(String.ends_with?(line, ","), do: line, else: line <> ",")
+
   defp first_entry_end(lines, first) do
     lines
     |> Enum.drop(first)
-    |> Enum.find_index(&Regex.match?(~r/^\s*(#|\{|~r)/, &1))
+    |> Enum.find_index(&Regex.match?(~r/^\s*(#|\{|~r|\])/, &1))
     |> Kernel.+(first)
   end
 end

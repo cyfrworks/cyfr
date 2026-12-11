@@ -5,8 +5,8 @@ Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
 defmodule Cyfr.ExecutorMaskedOutputTest do
   @moduledoc """
-  A credential handed to a run never leaves it unmasked: a vault field the
-  run unsealed and an OAuth token dispensed to it are masked in the output,
+  A credential handed to a run never leaves it unmasked: a vault field
+  handed to it and an OAuth token dispensed to it are masked in the output,
   a failure message, a timeout error, the events the guest streams, what a
   parent is handed of its child, the kept result payload, the lifecycle
   events' data and the result the waiter receives. A run whose attempt ends
@@ -20,15 +20,16 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
   exports no function by that name". Each credential is text the run
   writes, so what it writes is what must come out masked — the key spans
   two deltas, and so does the token. The key is a field of a disclosed
-  vault entry, handed to the run when its runner attaches, which puts it
-  in the run's masking set. The entry also holds an OAuth bundle whose
-  access token is the token, and the token is dispensed by an
-  `oauth_token` host call on the run's attempt once its runner has
-  attached, before its guest starts, as a guest's `cyfr:host/secrets`
-  `token` call dispenses one (`Cyfr.Test.TwoServices.arm!/3`). A run is
+  vault entry of the person's, whose OAuth bundle's access token is the
+  token, and the person allows both lines always with that entry. Once a
+  run's runner has attached, before its guest starts, the key is handed
+  by a `secret_get` and the token dispensed by an `oauth_token` on the
+  run's attempt, as a guest's `cyfr:host/secrets` calls hand them over,
+  which puts both in the run's masking set
+  (`Cyfr.Test.TwoServices.arm!/3`). A run is
   held on the suite's wire where a case needs it at a known point. The
-  parent is the `nested-probe` reagent, whose consent's edge to the stub
-  selects the stub's profile, as a shipped reagent runs another.
+  parent is the `nested-probe` reagent, whose manifest declares the stub
+  as a dependency, as a shipped reagent runs another.
   """
 
   use ExUnit.Case, async: false
@@ -37,13 +38,11 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
   alias Cyfr.Test.TwoServices
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000
 
   @stub "r:local.step-stub"
   @brief "r:local.step-stub-brief"
-  @probe_node "r:local.nested-probe"
   @chat "model:chat/chat@1.0.0#chat"
   @version "0.1.0"
   @key_field "STUB_API_KEY"
@@ -59,7 +58,9 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Application.put_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
 
-    ctx = Sanctum.TestContext.local(:prism)
+    # The person signed in on their page: a run's lines are theirs to
+    # answer (`Cyfr.Test.TwoServices.arm!/3`).
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
@@ -82,10 +83,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
     :ok = Probe.publish_probe!(ctx, isolate: false, dependencies: ["#{@stub}:#{@version}"])
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @stub in minted and @brief in minted
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    assert @probe_node in minted
 
     {:ok, ctx: ctx}
   end
@@ -96,7 +94,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     :ok = Opus.subscribe_events(id, ctx)
 
     assert {:ok, result} =
-             Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+             Opus.run_root(ctx, @stub, chat(), execution_id: id)
 
     assert %{"ok" => %{"content" => [%{"text" => text}]}} = result.output
     assert text == "The #{@redacted} #{@redacted}."
@@ -130,9 +128,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     unknown = "model:chat/chat@1.0.0#summarize"
 
     assert {:error, message} =
-             Opus.run_root(ctx, :default, @stub, %{"function" => unknown, "args" => %{}},
-               execution_id: id
-             )
+             Opus.run_root(ctx, @stub, %{"function" => unknown, "args" => %{}}, execution_id: id)
 
     assert message == "function: #{@redacted} #{@redacted} by that name"
 
@@ -158,7 +154,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
     # Stopped at its budget, what the run did is not known.
     assert {:error, {:uncertain, message}} =
-             Opus.run_root(ctx, :default, @brief, chat(), execution_id: id)
+             Opus.run_root(ctx, @brief, chat(), execution_id: id)
 
     assert message =~ ~r/^#{Regex.escape(@redacted)} #{Regex.escape(@redacted)} \d+ms$/
 
@@ -180,7 +176,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     steps = Probe.steps([%{"call" => Probe.run(chat(), reference: "#{@stub}:#{@version}")}])
 
     assert {:ok, %{output: [%{"ok" => handed}]}} =
-             Opus.run_root(ctx, :default, Probe.probe_ref(), steps, execution_id: parent_id)
+             Opus.run_root(ctx, Probe.probe_ref(), steps, execution_id: parent_id)
 
     assert %{"ok" => %{"content" => [%{"text" => text}]}} = Jason.decode!(handed)
     assert text == "The #{@redacted} #{@redacted}."
@@ -207,7 +203,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
     run =
       Task.async(fn ->
-        Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+        Opus.run_root(ctx, @stub, chat(), execution_id: id)
       end)
 
     # Held at its first delta: its guest wrote both credentials, and
@@ -297,8 +293,8 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     File.write!(Path.join(unit, "cyfr-manifest.json"), Jason.encode!(manifest))
   end
 
-  # Bind `key` as `ref`'s vault field, in an entry whose OAuth bundle holds
-  # `token`, and dispense `token` to every run of it once its runner has
+  # Give the person an entry whose field is `key` and whose OAuth bundle
+  # holds `token`, and hand both to every run of `ref` once its runner has
   # attached. Answers both, the credentials to look for.
   defp arm!(ctx, ref, key: key, token: token),
     do: TwoServices.arm!(ctx, ref, key: key, token: token)

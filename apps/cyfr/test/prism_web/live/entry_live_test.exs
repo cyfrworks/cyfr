@@ -5,7 +5,7 @@ defmodule PrismWeb.EntryLiveTest do
   @moduledoc """
   The entry page renders what `entry/inspect` answers: the reagent's
   functions, a run of one, its dependencies as the tree the resolver
-  reads, and the actions it asks about.
+  reads, and the person's answers for the lines it asks about.
   """
   use PrismWeb.ConnCase, async: false
 
@@ -27,16 +27,6 @@ defmodule PrismWeb.EntryLiveTest do
     conn = log_in_user(conn, user)
     ctx = %{Sanctum.TestContext.local(:prism) | athanor_id: seated_athanor().id}
     %{conn: conn, ctx: ctx, user: user}
-  end
-
-  # The store made unable to read `table` for the rest of the test: the
-  # table renamed inside the test's sandbox transaction, which the sandbox
-  # rolls back on every exit of the test, the table's name with it. This
-  # file is synchronous (`async: false`) because the rename is seen by
-  # every process on the test's connection.
-  defp unreadable!(table) do
-    Arca.Repo.query!("ALTER TABLE #{table} RENAME TO #{table}_unreadable")
-    :ok
   end
 
   # The test guest (`api#run(trap: option<bool>) -> {ran: bool}`)
@@ -415,7 +405,6 @@ defmodule PrismWeb.EntryLiveTest do
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         })
 
-      {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
       :ok
     end
 
@@ -577,29 +566,6 @@ defmodule PrismWeb.EntryLiveTest do
       refute has_element?(view, "#run-result")
       assert runs(ctx) == before
     end
-
-    @tag :capture_log
-    test "a grant whose head the store cannot answer says so and offers to read it again",
-         %{conn: conn} do
-      {view, _html} = mount_athanor(conn, @page)
-      assert has_element?(view, "#grants li", "Granted · revision")
-
-      # One read of the grants once the heads cannot be read, the list's own.
-      :ok = unreadable!("consents")
-      view |> with_target("#grants") |> render_click("reload", %{})
-
-      assert has_element?(view, "#grants li", "Could not be read just now.")
-      assert has_element?(view, "#grants li button", "Try again")
-      refute has_element?(view, "#grants li", "Granted")
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    test "lists the reagent's grants, each with Revoke", %{conn: conn} do
-      {view, _html} = mount_athanor(conn, @page)
-
-      assert has_element?(view, "#grants li", "Your grant")
-      assert has_element?(view, "#grants li button", "Revoke")
-    end
   end
 
   describe "a run that asks its person" do
@@ -645,7 +611,6 @@ defmodule PrismWeb.EntryLiveTest do
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         })
 
-      {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
       :ok
     end
 
@@ -718,6 +683,10 @@ defmodule PrismWeb.EntryLiveTest do
       |> Enum.map(& &1["answer"])
     end
 
+    # A choice the card offers, or its Don't allow, which is no, once.
+    defp choose(view, "dismiss"),
+      do: view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
+
     defp choose(view, choice),
       do:
         view
@@ -740,7 +709,7 @@ defmodule PrismWeb.EntryLiveTest do
       )
     end
 
-    for {choice, answer} <- [allow_once: "allowed", deny_always_this_caller: "denied"] do
+    for {choice, answer} <- [allow_once: "allowed", dismiss: "denied"] do
       test "the page stays live while its run waits on the card, draws the card itself, and " <>
              "shows the run's result once it is #{answer}",
            %{conn: conn} do
@@ -932,7 +901,7 @@ defmodule PrismWeb.EntryLiveTest do
       assert answers(view, "delete_rows") == [{"deny", "any"}]
       assert render(view) =~ "Never allowed when anyone starts it"
 
-      assert [%{action: "delete_rows", caller: "any", effect: "deny", until: nil}] =
+      assert [%{line: "ask delete_rows", caller: "any", effect: "deny", until: nil}] =
                Q.standing(person)
 
       set!(view, "delete_rows", %{"effect" => "allow", "caller" => "any", "lasts" => "hour"})
@@ -1048,13 +1017,13 @@ defmodule PrismWeb.EntryLiveTest do
       end
 
       put.(%{
-        action: "delete_table",
+        line: "ask delete_table",
         declaration_digest:
           Prima.Manifest.Asks.digest(%{name: "delete_table", title: "drop a table"})
       })
 
       put.(%{
-        action: "drop_database",
+        line: "ask drop_database",
         declaration_digest:
           Prima.Manifest.Asks.digest(%{name: "drop_database", title: "drop a database"})
       })
@@ -1150,7 +1119,7 @@ defmodule PrismWeb.EntryLiveTest do
         "the card"
       )
 
-      view |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      view |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       assert [_answer] = Q.standing(person)
 
       Prima.Test.Wait.wait_until(
@@ -1196,7 +1165,7 @@ defmodule PrismWeb.EntryLiveTest do
       card!(view, ref)
       card!(other, ref)
 
-      other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      other |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       assert [_answer] = Q.standing(person)
 
       Prima.Test.Wait.wait_until(
@@ -1216,7 +1185,7 @@ defmodule PrismWeb.EntryLiveTest do
       :ok = :sys.suspend(view.pid)
       {_run, ref} = Q.open!(person, reagent)
       card!(other, ref)
-      other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      other |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       assert [_answer] = Q.standing(person)
       :ok = :sys.resume(view.pid)
 
@@ -1246,7 +1215,7 @@ defmodule PrismWeb.EntryLiveTest do
 
       assert answers(view, "delete_table") == []
       assert answers(view, "delete_rows") == [{"deny", "any"}]
-      assert [%{action: "delete_rows"}] = Q.standing(person)
+      assert [%{line: "ask delete_rows"}] = Q.standing(person)
     end
 
     test "an answer for another reagent's question leaves this page's list as it was", %{
@@ -1260,7 +1229,7 @@ defmodule PrismWeb.EntryLiveTest do
       {_run, ref} = Q.open!(person, other_reagent)
       card!(view, ref)
 
-      other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
+      other |> element(~s([data-choice="allow_always_this_caller"])) |> render_click()
       card_gone!(view, ref)
 
       assert [_answer] = Q.standing(person, "rows")
@@ -1378,7 +1347,7 @@ defmodule PrismWeb.EntryLiveTest do
               publisher: "local",
               kind: "r",
               name: "tables",
-              action: action,
+              line: "ask " <> action,
               declaration_digest:
                 Prima.Manifest.Asks.digest(%{name: action, title: "drop something"}),
               caller: "any",
@@ -1402,6 +1371,106 @@ defmodule PrismWeb.EntryLiveTest do
       assert Enum.any?(rows, &(&1 =~ "drop_database:"))
       assert Enum.any?(rows, &(&1 =~ "drop_schema:"))
       assert Enum.uniq(rows) == rows
+    end
+
+    # A standing answer for a host line, written as a question's answer
+    # leaves it: for the person, under the line's own digest.
+    defp put_line!(person, line, attrs \\ %{}) do
+      {:ok, row} =
+        Arca.Questions.put_standing(
+          Sanctum.Context.actor(person),
+          Map.merge(
+            %{
+              publisher: "local",
+              kind: "r",
+              name: "tables",
+              line: line,
+              declaration_digest: Sanctum.Questions.line_digest(line),
+              caller: "person",
+              effect: "allow",
+              until: nil
+            },
+            attrs
+          ),
+          verify: fn -> :ok end
+        )
+
+      row
+    end
+
+    defp key!(person, name) do
+      {:ok, entry} =
+        Sanctum.TestContext.create_vault(person, %{
+          name: name,
+          kind: "api_key",
+          provider_hint: "example.com",
+          fields: %{"KEY" => "k"},
+          destination: %{"hosts" => ["api.example.com"]}
+        })
+
+      entry
+    end
+
+    test "a host line's answers are listed by what it reaches, a credential's by the entry " <>
+           "it allows, each apart, and one is removed alone",
+         %{conn: conn, person: person} do
+      work = key!(person, "work key")
+      home = key!(person, "home key")
+      credential = "credential api_key api.example.com"
+
+      put_line!(person, "http api.example.com")
+      put_line!(person, "storage read data/", %{effect: "deny"})
+      put_line!(person, credential, %{vault_entry_id: work.id})
+      put_line!(person, credential, %{vault_entry_id: home.id})
+
+      {view, _html} = mount_athanor(conn, @page)
+      line = &~s([data-test="permission-line"][data-line="#{&1}"])
+
+      assert has_element?(
+               view,
+               line.("http api.example.com") <> " p",
+               "tables wants to reach api.example.com"
+             )
+
+      assert has_element?(
+               view,
+               line.("storage read data/") <> " p",
+               "tables wants to read under data/"
+             )
+
+      assert has_element?(view, line.("storage read data/"), "Never allowed when you start it")
+
+      assert has_element?(
+               view,
+               line.(credential) <> " p",
+               "tables wants to use its api_key at api.example.com"
+             )
+
+      for entry <- [work, home] do
+        assert has_element?(
+                 view,
+                 line.(credential) <>
+                   ~s( [data-entry="#{entry.id}"] [data-test="permission-entry"]),
+                 "with #{entry.name}"
+               )
+      end
+
+      # No line is listed as an action, nor apart.
+      refute has_element?(view, ~s([data-test="permissions-retired"]))
+
+      view
+      |> element(
+        line.(credential) <> ~s( [data-entry="#{work.id}"] [data-test="permission-forget"])
+      )
+      |> render_click()
+
+      refute has_element?(view, ~s([data-entry="#{work.id}"]))
+      assert has_element?(view, ~s([data-entry="#{home.id}"]))
+
+      assert [%{vault_entry_id: home_id}] =
+               for(%{line: ^credential} = row <- Q.standing(person), do: row)
+
+      assert home_id == home.id
     end
 
     test "a reagent that declares no action and keeps no answer lists no permissions", %{

@@ -3,53 +3,71 @@
 
 defmodule PrismWeb.SystemLayer.Question do
   @moduledoc """
-  A reagent's question as its card draws it, which only the system
-  layer does: a frame of CYFR's own around the reagent's words.
+  A question as its card draws it, which only the system layer does: a
+  frame of CYFR's own around the line a run asks to cross
+  (`Prima.Question.Line`) and the reagent's words.
 
   The frame is fixed in place. Its heading is one sentence of CYFR's
-  around the names and the developer's words (`headline/1`): who started
-  the run by its short name in italics (`name/1`), "is trying to use"
-  the reagent's name in bold, "to" the
-  action's title its manifest declares, the words an answer that lasts is
-  kept for, "and it will" this run's summary, and a full stop, so a person
-  reads first who asks and for what. The title and the summary are drawn
-  apart from CYFR's words, so a summary that reads like CYFR speaking is
-  still seen as the reagent's. Under it, Details, closed as each card
-  opens and left as the person sets it while the card is shown, and
+  around the names (`headline/1`), by the line's kind: who started the
+  run by its short name in italics (`name/1`), "wants" the reagent's name
+  in bold, then what it wants to do:
+
+    * `http`: "to reach" the host;
+    * `credential`: "to use" the need "at" the host or provider, with the
+      entries that fit it to choose from (`entries/1`);
+    * `storage`: the act, the actual path and "under" the declared path
+      an answer that lasts covers;
+    * `secret`: "to read the secret" the need "itself", in the strongest
+      words the layer has: the reagent holds the value, and its run then
+      starts no reagent and calls no tool;
+    * `tool`: a turn's tool, by its key, the person's Aqua asking;
+    * `ask`: "is trying to use" the reagent "to" its declared action, by
+      its title, "and it will" this run's summary, the developer's words
+      drawn apart from CYFR's, so a summary that reads like CYFR speaking
+      is still seen as the reagent's.
+
+  Every part is plain escaped text. Under it, Details, closed as each
+  card opens and left as the person sets it while the card is shown, and
   beside it the time the question still waits, which the browser counts
-  down each second from the deadline. Opened, Details shows the
-  reagent's block: its exact operation alone, as plain escaped text
-  with its line breaks kept, set apart by its own border, in a region of
-  a fixed height that scrolls on its own, named for a screen reader as
-  what the reagent says it will run, and breaks any line, so no length
-  of text moves the frame or the choices, and text that reads like a
-  button stays text inside the block. Masking is said. Then, each with
-  its label, the full names the sentence shortens: who started it by its
-  kind and publisher (`caller_words/1`), the reagent with its
-  publisher, so a reagent named like CYFR is seen for what it is, and
-  until when it waits, in the person's own time, with the date only when
-  it is not today.
+  down each second from the deadline. Opened, Details shows the exact
+  operation of this one call, as plain escaped text with its line breaks
+  kept, set apart by its own border, in a region of a fixed height that
+  scrolls on its own, so no length of text moves the frame or the
+  choices, and text that reads like a button stays text inside the
+  block. Masking is said. Then, each with its label, the full names the
+  sentence shortens: who started it by its kind and publisher
+  (`caller_words/1`), the reagent with its publisher, so a reagent named
+  like CYFR is seen for what it is, and until when it waits, in the
+  person's own time. A question its run left (`left`) waits for no
+  deadline: its card draws neither the time left nor until when, and
+  says instead that its run stopped there and the question waits for an
+  answer.
+
+  A `credential` or `secret` line's card lists the entries that fit its
+  need as the question's owner ranks them (`Sanctum.Questions`): the ones
+  this caller's answers already allow first, each marked, and the
+  athanor's default for the provider marked as a suggestion. One is
+  chosen as the card opens, the first allowed, else the suggestion, else
+  the first; a press chooses another. An allow names the chosen entry. A
+  card with no fitting entry says so and offers no allow.
 
   The choices (`offered/1`, each named for the answer it sends,
-  `answer/1`), under "Allow this?": a group named for the caller that
-  started the run ("For you", "For *q-asker*"), of Never, Just once, For an hour and
-  Always, the three that last covering that caller alone; and a group
-  "For everyone" of one button, Always, which covers every caller and
-  asks for the person's passkey, a fresh confirmation drawn inside the
-  card. A caller CYFR does not know cannot be named in an answer that
-  lasts, so its group offers Just once alone. Once an answer that lasts
-  is refused because no installed version asks for the permission in
-  these words, the card offers only Just once (`once_only`, kept on the
-  shown prompt by the layer, so it ends with the prompt) and says so
-  (`once_only_words/0`). The card's "Don't allow" is that answer, once
-  (`dismissal/0`); its × or Escape puts it away, answering nothing
+  `answer/1`), under "Allow this?", in a group named for the caller that
+  started the run ("For you", "For *q-asker*"): "This time only", which
+  lets this one call through and keeps nothing, and "Always", which
+  covers this caller alone. No card offers an answer for every caller. A
+  question its run left (`left`, nobody watching it) takes "Always"
+  alone. A caller CYFR does not know cannot be named in an answer that
+  lasts, so its card offers "This time only" alone. Once an answer that
+  lasts is refused because no installed version of the reagent stands
+  for it, the card offers only "This time only" (`once_only`, kept on
+  the shown prompt by the layer, so it ends with the prompt) and says so
+  (`once_only_words/1`). The card's "Don't allow" is no, once
+  (`dismissal/0`); its × or Escape puts it away, deciding nothing
   (`PrismWeb.SystemLayer`).
 
-  No button is drawn filled, so no answer, the one that lasts longest
-  least of all, looks like the card's default. The caller's four stand on
-  one line on a screen as wide as a small tablet's, and two by two, each
-  a finger's height, on a narrower one, where a group of one button is as
-  wide as the group.
+  No button is drawn filled, so no answer, the one that lasts least of
+  all, looks like the card's default.
   """
 
   use Phoenix.Component
@@ -57,112 +75,227 @@ defmodule PrismWeb.SystemLayer.Question do
   import PrismWeb.CoreComponents, only: [local_time: 1]
 
   alias Phoenix.LiveView.JS
-  alias Prima.Question.Caller
+  alias Prima.Question.{Caller, Line}
 
-  # How long "For an hour" lasts.
-  @hour_s 3600
+  @once "allow_once"
+  @always "allow_always_this_caller"
 
-  @caller_row ~w(deny_always_this_caller allow_once allow_hour_this_caller allow_always_this_caller)
-  @any_caller "allow_always_any_caller"
+  # The lines whose allow names an entry: the need's material crosses.
+  @with_entry [:credential, :secret]
 
   @doc """
-  The card's kept choice as it starts: every choice offered.
+  The card's kept choice: whether only an answer given once is left
+  (`once_only`), and the entry an allow names (`entry`, an own entry's
+  or a share's identity, nil on a line that names none). As the card
+  opens, the first allowed entry, else the suggested one, else the first.
   """
-  @spec choice(map()) :: %{once_only: boolean()}
-  def choice(prompt), do: Map.get(prompt, :choice, %{once_only: false})
+  @spec choice(map()) :: %{once_only: boolean(), entry: map() | nil}
+  def choice(%{choice: choice}), do: choice
+  def choice(%{subject: subject}), do: %{once_only: false, entry: first_entry(subject)}
+
+  defp first_entry(%{entries: [_ | _] = entries}) do
+    chosen =
+      Enum.find(entries, & &1.allowed) || Enum.find(entries, & &1.suggested) || hd(entries)
+
+    identity(chosen)
+  end
+
+  defp first_entry(_subject), do: nil
+
+  @doc "An offered entry's identity, as an allow names it."
+  @spec identity(map()) :: %{vault_entry_id: String.t()} | %{share_id: String.t()}
+  def identity(%{vault_entry_id: id}), do: %{vault_entry_id: id}
+  def identity(%{share_id: id}), do: %{share_id: id}
+
+  @doc "An entry's identity as the card's buttons carry it: `vault_entry_id:<id>` or `share_id:<id>`."
+  @spec entry_value(map()) :: String.t()
+  def entry_value(%{vault_entry_id: id}), do: "vault_entry_id:" <> id
+  def entry_value(%{share_id: id}), do: "share_id:" <> id
+
+  @doc """
+  The entry of the card's `value` (`entry_value/1`), when the card offers
+  it; `:error` otherwise.
+  """
+  @spec offered_entry(map(), term()) :: {:ok, map()} | :error
+  def offered_entry(%{subject: subject}, value) when is_binary(value) do
+    case Enum.find(Map.get(subject, :entries, []), &(entry_value(&1) == value)) do
+      nil -> :error
+      entry -> {:ok, identity(entry)}
+    end
+  end
+
+  def offered_entry(_prompt, _value), do: :error
 
   @doc """
   The choices the card offers, in their order, by the names its buttons
-  carry: the caller's row, then the answer for any caller. The layer
-  sends no other.
+  carry. The layer sends no other.
   """
   @spec offered(map()) :: [String.t()]
-  def offered(prompt) do
+  def offered(%{subject: subject} = prompt) do
     cond do
-      choice(prompt).once_only -> ["allow_once"]
-      known_caller?(prompt) -> @caller_row ++ [@any_caller]
-      true -> ["allow_once", @any_caller]
+      entry_line?(subject) and choice(prompt).entry == nil -> []
+      left?(subject) and (choice(prompt).once_only or not known_caller?(subject)) -> []
+      left?(subject) -> [@always]
+      choice(prompt).once_only -> [@once]
+      known_caller?(subject) -> [@once, @always]
+      true -> [@once]
     end
   end
 
   @doc """
   The `question.answer` JSON a choice `offered/1` names
-  (`Prima.Question.Answer`): `_this_caller` covers the asking run's caller
-  alone, `_any_caller` every caller.
+  (`Prima.Question.Answer`): this time only, or always for this caller.
   """
   @spec answer(String.t()) :: map()
-  def answer("allow_once"), do: %{"effect" => "allow", "lasts" => "once"}
-  def answer("deny_always_this_caller"), do: lasting("deny", "always", "this_caller")
-  def answer("allow_always_this_caller"), do: lasting("allow", "always", "this_caller")
-  def answer("allow_always_any_caller"), do: lasting("allow", "always", "any_caller")
+  def answer(@once), do: %{"effect" => "allow", "lasts" => "once"}
 
-  def answer("allow_hour_this_caller") do
-    until =
-      DateTime.utc_now()
-      |> DateTime.add(@hour_s, :second)
-      |> DateTime.truncate(:second)
-      |> DateTime.to_iso8601()
+  def answer(@always),
+    do: %{"effect" => "allow", "lasts" => "always", "covers" => "this_caller"}
 
-    lasting("allow", %{"until" => until}, "this_caller")
+  @doc """
+  The `entry` argument an allow of the card sends: the chosen entry's
+  identity, as `question.answer` takes it, on a line that names one; nil
+  on any other.
+  """
+  @spec entry_arg(map()) :: map() | nil
+  def entry_arg(%{subject: subject} = prompt) do
+    case entry_line?(subject) && choice(prompt).entry do
+      %{vault_entry_id: id} -> %{"vault_entry_id" => id}
+      %{share_id: id} -> %{"share_id" => id}
+      _none -> nil
+    end
   end
 
-  defp lasting(effect, lasts, covers),
-    do: %{"effect" => effect, "lasts" => lasts, "covers" => covers}
-
-  @doc "The answer the card's \"Don't allow\" gives: Don't allow, once."
+  @doc "The answer the card's \"Don't allow\" gives: no, once."
   @spec dismissal() :: map()
   def dismissal, do: %{"effect" => "deny", "lasts" => "once"}
 
   @doc """
   The card's sentence once an answer that lasts is refused because no
-  installed version asks for the permission in these words: what the card
-  then offers, by what is on it.
+  installed version of the reagent stands for it: what the card then
+  offers, by what is on it. A question its run left takes no answer given
+  once, so its card is left with no alone.
   """
-  @spec once_only_words() :: String.t()
-  def once_only_words,
-    do:
-      "No installed version asks for this permission in these words, so this answer " <>
-        "cannot be kept: you can still allow it just once, or not allow it."
+  @spec once_only_words(map()) :: String.t()
+  def once_only_words(%{subject: subject}) do
+    if left?(subject),
+      do:
+        "No installed version asks for this permission in these words, so this answer " <>
+          "cannot be kept, and its run has stopped: you can only not allow it.",
+      else:
+        "No installed version asks for this permission in these words, so this answer " <>
+          "cannot be kept: you can still allow it this time only, or not allow it."
+  end
+
+  @doc "The line a card asks about, read from its text; nil for a text that is no line."
+  @spec line(map()) :: Line.t() | nil
+  def line(%{line: text}) do
+    case Line.decode(text) do
+      {:ok, line} -> line
+      {:error, _unknown} -> nil
+    end
+  end
+
+  def line(_subject), do: nil
+
+  defp entry_line?(subject), do: match?({kind, _} when kind in @with_entry, line(subject))
+
+  defp left?(subject), do: Map.get(subject, :state) == "left"
 
   # How the developer's words inside CYFR's sentence are drawn.
   @developer "font-normal text-amber-100"
+  # How the names CYFR reads off the line are drawn.
+  @named "font-mono text-gray-100 [overflow-wrap:anywhere]"
 
   attr :subject, :map, required: true
 
   @doc """
-  The card's heading, one sentence of CYFR's around the names and the
-  developer's words: who started the run by its short name in italics
-  (`name/1`), "is trying to use" the reagent's name in bold, "to" the
-  action's declared title, the words an answer that lasts is kept for,
-  "and it will" this run's summary, and a full stop when the summary ends
-  with none. The person who started it reads "You are trying to use".
-  CYFR's own words are plain weight; the title and the summary are drawn
-  apart from them, in one way for both, so a summary that reads like
-  CYFR speaking is still seen as the reagent's. Every part is plain
+  The card's heading, one sentence of CYFR's around the names, by the
+  line's kind (the module doc). CYFR's own words are plain weight; a
+  reagent's own words are drawn apart from them. Every part is plain
   escaped text: nothing in a reagent's words is read as markup.
   """
   def headline(assigns) do
-    # The summary as drawn: no trailing white space before CYFR's stop.
-    summary = String.trim_trailing(assigns.subject.summary)
-    {caller, verb} = subject(name(assigns.subject.caller))
+    line = line(assigns.subject)
+    {caller, verb} = subject(name(assigns.subject.caller), line)
 
     assigns =
       assign(assigns,
         caller: caller,
         verb: verb,
-        summary: summary,
-        # CYFR's words between the title and the summary, when there is one.
-        joined: if(summary != "", do: " and it will "),
-        stop: if(ends_unstopped?(summary), do: "."),
-        developer: @developer
+        line: line,
+        kind: line && elem(line, 0),
+        developer: @developer,
+        named: @named
       )
 
     ~H"""
-    <em :if={@caller} class="italic" data-test="question-caller">{@caller}</em>{@verb} trying to use
-    <strong
-      class="font-bold"
-      data-test="question-reagent-name"
-    >{@subject.name}</strong>
+    <span data-test="question-headline">
+      <em :if={@caller} class="italic" data-test="question-caller">{@caller}</em>{@verb}
+      <%= case @line do %>
+        <% {:http, host} -> %>
+          <.reagent subject={@subject} />
+          to reach <span
+            class={@named}
+            data-test="question-host"
+          >{host}</span>.
+        <% {:credential, {need, target}} -> %>
+          <.reagent subject={@subject} /> to use
+          <span
+            class={@named}
+            data-test="question-need"
+          >{need}</span>
+          at <span class={@named} data-test="question-host">{target}</span>.
+        <% {:storage, {act, pattern}} -> %>
+          <.reagent subject={@subject} /> to
+          <span
+            class={@named}
+            data-test="question-act"
+          >{act}</span><span class={@named} data-test="question-path">{" " <> actual_path(@subject, act)}</span>, under <span
+            class={@named}
+            data-test="question-pattern"
+          >{pattern}</span>.
+        <% {:secret, need} -> %>
+          <.reagent subject={@subject} /> to read the secret
+          <span
+            class={@named}
+            data-test="question-need"
+          >{need}</span>
+          itself.
+        <% {:tool, key} -> %>
+          to use the tool <span class={@named} data-test="question-tool">{key}</span>.
+        <% _ask -> %>
+          trying to use <.ask_words subject={@subject} developer={@developer} />
+      <% end %>
+    </span>
+    """
+  end
+
+  attr :subject, :map, required: true
+
+  defp reagent(assigns) do
+    ~H"""
+    <strong class="font-bold" data-test="question-reagent-name">{@subject.name}</strong>
+    """
+  end
+
+  attr :subject, :map, required: true
+  attr :developer, :string, required: true
+
+  # A declared `ask`: the action's title and this run's summary, the
+  # developer's words.
+  defp ask_words(assigns) do
+    summary = String.trim_trailing(assigns.subject.summary)
+
+    assigns =
+      assign(assigns,
+        summary: summary,
+        joined: if(summary != "", do: " and it will "),
+        stop: if(ends_unstopped?(summary), do: ".")
+      )
+
+    ~H"""
+    <.reagent subject={@subject} />
     to <span
       class={@developer}
       data-test="question-title"
@@ -174,12 +307,24 @@ defmodule PrismWeb.SystemLayer.Question do
     """
   end
 
-  # The sentence's subject and its verb: "You are", or the caller's name,
-  # drawn apart, then " is". The card's own words for a caller start the
+  # The path a storage call acts on, from its operation (`<act> <path>`).
+  defp actual_path(%{operation: operation}, act) do
+    case String.split(operation, " ", parts: 2) do
+      [^act, path] -> path
+      _other -> operation
+    end
+  end
+
+  # The sentence's subject and its verb: "You want", or the caller's
+  # name, drawn apart, then " wants"; for a declared `ask`, "You are" or
+  # " is" (trying to use). The card's own words for a caller start the
   # sentence with a capital; a caller's own name is written as it is.
-  defp subject(:you), do: {nil, "You are"}
-  defp subject({:named, name}), do: {name, " is"}
-  defp subject({:words, words}), do: {capital(words), " is"}
+  defp subject(name, {:ask, _action}), do: subject(name, "are", "is")
+  defp subject(name, _line), do: subject(name, "want", "wants")
+
+  defp subject(:you, you, _them), do: {nil, "You " <> you}
+  defp subject({:named, name}, _you, them), do: {name, " " <> them}
+  defp subject({:words, words}, _you, them), do: {capital(words), " " <> them}
 
   @doc """
   Who started a run, by the name a person knows it by: `:you`; a tincture
@@ -246,21 +391,47 @@ defmodule PrismWeb.SystemLayer.Question do
     if String.length(id) > 8, do: "…" <> String.slice(id, -6, 6), else: id
   end
 
-  defp known_caller?(%{subject: %{caller: caller}}), do: caller != Caller.encode(:unknown)
+  defp known_caller?(%{caller: caller}), do: caller != Caller.encode(:unknown)
 
   attr :prompt, :map, required: true
 
   @doc """
-  Details, holding the reagent's block, the exact operation of this one
-  run, and the frame's line: who published the reagent and until when
-  it waits, in the person's own time, on one line that wraps at a word;
-  and beside it the time left.
+  The card's body: a secret's warning, a left question's line, Details,
+  holding the exact operation of this one call and the frame's line (who
+  started it, the reagent with its publisher and, unless left, until when
+  it waits, in the person's own time), and beside it, unless left, the
+  time left.
   """
   def card(assigns) do
-    assigns = assign(assigns, :subject, assigns.prompt.subject)
+    assigns =
+      assign(assigns,
+        subject: assigns.prompt.subject,
+        line: line(assigns.prompt.subject),
+        always: @always in offered(assigns.prompt)
+      )
 
     ~H"""
-    <section data-test="question" data-ref={@subject.ref}>
+    <section
+      data-test="question"
+      data-ref={@subject.ref}
+      data-line={@line && elem(@line, 0)}
+      data-state={@subject.state}
+    >
+      <%!-- The strongest words the layer has: the value leaves CYFR's
+        hands for the reagent's. --%>
+      <p
+        :if={match?({:secret, _need}, @line)}
+        class="mb-3 rounded-md border border-red-500 bg-red-950 p-3 text-sm text-red-100"
+        data-test="question-secret-warning"
+      >
+        {@subject.name} would hold this secret's value itself. CYFR could no longer keep it to the
+        requests it attaches it to: the reagent can send it anywhere its manifest reaches. After it
+        reads the secret, this run starts no other reagent and calls no tool, and its output is
+        masked of the value. Allow it only for a reagent you trust with this secret.
+      </p>
+      <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
+        {left_words(@always)}
+      </p>
       <div class="relative">
         <%!-- Closed as each card opens: a new question is a new element (its
           ref in its id), and once the person opens or closes it the
@@ -316,15 +487,17 @@ defmodule PrismWeb.SystemLayer.Question do
               <dd class="[overflow-wrap:anywhere]" data-test="question-reagent">
                 {@subject.publisher}.{@subject.name}
               </dd>
-              <dt class="text-gray-400">Waits until</dt>
-              <dd>
-                <.local_time
-                  at={@subject.deadline}
-                  clock
-                  data-test="question-deadline"
-                  class="whitespace-nowrap"
-                />
-              </dd>
+              <%= unless left?(@subject) do %>
+                <dt class="text-gray-400">Waits until</dt>
+                <dd>
+                  <.local_time
+                    at={@subject.deadline}
+                    clock
+                    data-test="question-deadline"
+                    class="whitespace-nowrap"
+                  />
+                </dd>
+              <% end %>
             </dl>
             <p
               :if={match?({:ok, {:tincture, _}}, Caller.decode(@subject.caller))}
@@ -337,8 +510,10 @@ defmodule PrismWeb.SystemLayer.Question do
         </details>
         <%!-- How long it still waits, which the layer's script counts down
           each second; plain text, read once where a screen reader reaches
-          it, never announced as it changes. --%>
+          it, never announced as it changes. A question its run left waits
+          for no deadline: it says so instead, above. --%>
         <time
+          :if={not left?(@subject)}
           datetime={DateTime.to_iso8601(@subject.deadline)}
           data-countdown
           data-test="question-countdown"
@@ -351,6 +526,74 @@ defmodule PrismWeb.SystemLayer.Question do
 
   attr :id, :string, required: true
   attr :prompt, :map, required: true
+  attr :myself, :any, required: true
+
+  @doc """
+  The entries a `credential` or `secret` line's card offers, each a
+  radio button that chooses it (`question_entry`), the chosen one
+  checked; the allowed marked, and the suggestion. None fitting is said.
+  Nothing on any other line.
+  """
+  def entries(assigns) do
+    subject = assigns.prompt.subject
+
+    assigns =
+      assign(assigns,
+        shown: entry_line?(subject),
+        entries: Map.get(subject, :entries, []),
+        chosen: choice(assigns.prompt).entry
+      )
+
+    ~H"""
+    <div :if={@shown} class="space-y-2">
+      <p
+        :if={@entries == []}
+        class="text-sm text-amber-200"
+        data-test="question-no-entries"
+      >
+        No entry in your vault fits what this asks for, so it can only be refused. Add one on the
+        Vault page, and the reagent's next call asks again.
+      </p>
+      <div
+        :if={@entries != []}
+        role="radiogroup"
+        aria-labelledby={"#{@id}-question-entries-label"}
+        class="space-y-2"
+        data-test="question-entries"
+      >
+        <p id={"#{@id}-question-entries-label"} class="text-sm text-gray-300">Which entry</p>
+        <button
+          :for={entry <- @entries}
+          type="button"
+          role="radio"
+          aria-checked={to_string(identity(entry) == @chosen)}
+          phx-click="question_entry"
+          phx-target={@myself}
+          phx-value-id={@prompt.id}
+          phx-value-entry={entry_value(entry)}
+          data-test="question-entry"
+          data-entry={entry_value(entry)}
+          data-allowed={entry.allowed}
+          data-suggested={entry.suggested}
+          class={[
+            "flex w-full min-h-11 items-center gap-2 rounded-md border px-3 py-2 text-left text-sm",
+            if(identity(entry) == @chosen,
+              do: "border-blue-400 text-white",
+              else: "border-gray-600 text-gray-200 hover:border-gray-400"
+            )
+          ]}
+        >
+          <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{entry.name}</span>
+          <span :if={entry.allowed} class="text-xs text-emerald-300">allowed</span>
+          <span :if={entry.suggested} class="text-xs text-gray-400">suggested</span>
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :prompt, :map, required: true
   attr :offered, :list, required: true
   attr :myself, :any, required: true
   attr :button_class, :any, required: true
@@ -358,19 +601,11 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The choices `offered` names (`offered/1`, as the layer draws them), each
   sending `question_answer` with its name, under the question "Allow
-  this?": the group for the caller that started the run, named for that
-  caller, and the group for everyone, each a group named by its heading,
-  so the two "Always" are told apart by their group.
+  this?", in a group named for the caller that started the run.
   """
   def choices(assigns) do
-    assigns =
-      assign(assigns,
-        row: Enum.filter(assigns.offered, &(&1 != @any_caller)),
-        any_caller: @any_caller in assigns.offered
-      )
-
     ~H"""
-    <div class="space-y-3" data-test="question-choices">
+    <div :if={@offered != []} class="space-y-3" data-test="question-choices">
       <p class="text-sm font-medium text-gray-100" data-test="question-ask">Allow this?</p>
 
       <fieldset class="min-w-0 border-0 p-0" data-test="question-caller-row">
@@ -379,7 +614,7 @@ defmodule PrismWeb.SystemLayer.Question do
         </legend>
         <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap">
           <.option
-            :for={name <- @row}
+            :for={name <- @offered}
             prompt={@prompt}
             myself={@myself}
             name={name}
@@ -389,26 +624,6 @@ defmodule PrismWeb.SystemLayer.Question do
           </.option>
         </div>
       </fieldset>
-
-      <div :if={@any_caller} class="border-t border-gray-700 pt-3">
-        <fieldset class="min-w-0 border-0 p-0" data-test="question-any-caller">
-          <legend class="mb-2 text-sm text-gray-300">For everyone</legend>
-          <div class="flex flex-wrap items-center gap-3">
-            <.option
-              prompt={@prompt}
-              myself={@myself}
-              name="allow_always_any_caller"
-              class={[@button_class.(false), "min-h-11"]}
-              describedby={"#{@id}-question-passkey"}
-            >
-              Always
-            </.option>
-            <span id={"#{@id}-question-passkey"} class="text-xs text-gray-400">
-              asks for your passkey
-            </span>
-          </div>
-        </fieldset>
-      </div>
     </div>
     """
   end
@@ -432,16 +647,21 @@ defmodule PrismWeb.SystemLayer.Question do
     """
   end
 
-  defp label("deny_always_this_caller"), do: "Never"
-  defp label("allow_once"), do: "Just once"
-  defp label("allow_hour_this_caller"), do: "For an hour"
-  defp label("allow_always_this_caller"), do: "Always"
+  # What a left card says of itself: Always only where the card offers it.
+  defp left_words(true = _always_offered),
+    do:
+      "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
+        "Always lets its next run through."
+
+  defp left_words(false), do: "Nobody was watching this run, so it stopped here."
+
+  defp label(@once), do: "This time only"
+  defp label(@always), do: "Always"
 
   attr :prompt, :map, required: true
   attr :myself, :any, required: true
   attr :name, :string, required: true
   attr :class, :any, required: true
-  attr :describedby, :string, default: nil
   slot :inner_block, required: true
 
   defp option(assigns) do
@@ -454,7 +674,6 @@ defmodule PrismWeb.SystemLayer.Question do
       phx-value-choice={@name}
       data-test="question-choice"
       data-choice={@name}
-      aria-describedby={@describedby}
       class={@class}
     >
       {render_slot(@inner_block)}

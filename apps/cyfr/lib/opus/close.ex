@@ -38,7 +38,7 @@ defmodule Opus.Close do
 
   require Logger
 
-  alias Opus.{Events, Record, StepSpans, Telemetry}
+  alias Opus.{Attempt, Record, StepSpans, Telemetry}
   alias Prima.SecretMasker
   alias Sanctum.Context
 
@@ -49,7 +49,6 @@ defmodule Opus.Close do
     :admission,
     :limits,
     :step_spans,
-    :setup_stream,
     signature_verified: false,
     started: false
   ]
@@ -57,8 +56,7 @@ defmodule Opus.Close do
   @typedoc """
   What closing a run needs. `record` is the row as admitted; `limits` the
   node's, set once policy was enforced; `step_spans` the caller's clock;
-  `setup_stream` the stream a setup refusal is announced on (the run's root,
-  else its parent); `signature_verified` the registry's attestation flag;
+  `signature_verified` the registry's attestation flag;
   `started` whether the row was admitted; `admission` what the run's
   admission settled, which every
   write of its row names (`Opus.Record.write_started/3`): its `:grant`,
@@ -71,7 +69,6 @@ defmodule Opus.Close do
           record: Record.t(),
           limits: Prima.Limits.t() | nil,
           step_spans: StepSpans.t() | nil,
-          setup_stream: String.t() | nil,
           signature_verified: boolean(),
           started: boolean(),
           admission: keyword()
@@ -176,27 +173,32 @@ defmodule Opus.Close do
   @doc """
   Close a run failed with `reason`, masked with `secrets`.
 
-  `reason` is a crafted sentence, a typed `{:setup_required, payload}` or
-  `{:consent_required, payload}` refusal, or an internal term. Each is
+  `reason` is a crafted sentence, `:asked`, or an internal term. Each is
   recorded with its refusal class (`Opus.Record.fail/3`): a sentence is
   `internal`, any other reason its own class (`Sanctum.Refusals.classify/1`).
-  A sentence is recorded as it is. A typed refusal records its readable message,
-  announces a `setup_required` event on the run's root or parent stream,
-  and answers `{:error, typed}` whole. Any other term is recorded as the
+  A sentence is recorded as it is. Any other term is recorded as the
   sentence `Sanctum.Refusals.render/1` gives it — an internal one as the
-  fixed sentence, logged by its shape. Answers `{:error, masked_message}`
-  otherwise.
+  fixed sentence, logged by its shape. Answers `{:error, masked_message}`.
+
+  `:asked` is a run that stopped at a line no answer covers, its question
+  left waiting on its recipient's screens (`Opus.Attempt`): it is recorded
+  as `stopped_at_line/0`'s sentence, `confirmation_required`, and a run
+  that answers its caller answers that sentence as any failed run answers
+  its error. A child that stopped so ends its root with the same sentence
+  as its own row closes: the root's attempt is released
+  (`Opus.Attempt.release/2`), whatever the root's guest does with the
+  refusal its invoke is answered, and the root's open descendants settle
+  as any run's end settles them.
   """
   @spec fail(t(), [String.t()], term()) :: {:error, term()}
   def fail(%__MODULE__{} = close, secrets, reason) when is_binary(reason) do
     close_failed(close, secrets, reason)
   end
 
-  def fail(%__MODULE__{} = close, secrets, {tag, payload} = typed)
-      when tag in [:setup_required, :consent_required] and is_map(payload) do
-    announce_setup(close, typed)
-    _ = close_failed(close, secrets, failure_message(typed), tag)
-    {:error, typed}
+  def fail(%__MODULE__{} = close, secrets, :asked) do
+    answer = close_failed(close, secrets, stopped_at_line(), :confirmation_required)
+    end_root(close.record)
+    answer
   end
 
   def fail(%__MODULE__{} = close, secrets, reason) do
@@ -316,6 +318,33 @@ defmodule Opus.Close do
   end
 
   @doc """
+  What a run that stopped at a line no answer covers says, on its row and
+  to its caller: the one sentence the command line and an MCP client print
+  as they print any refusal.
+  """
+  @spec stopped_at_line() :: String.t()
+  def stopped_at_line,
+    do:
+      "The run stopped at a question no answer covers: its card waits on your screens, " <>
+        "and \"always\" there lets the next run through."
+
+  # A child of the run's root, its own row closed, ends the root. The
+  # root's attempt is released by its id in this CYFR; one no longer open
+  # (it ended, or the root is this run) has nothing to end.
+  defp end_root(%Record{parent_execution_id: nil}), do: :ok
+
+  defp end_root(%Record{instance: instance, root_execution_id: root}) when is_binary(root) do
+    case Attempt.whereis(instance, root) do
+      nil -> :ok
+      pid -> _closed = Attempt.release(pid, stopped_at_line())
+    end
+
+    :ok
+  end
+
+  defp end_root(%Record{}), do: :ok
+
+  @doc """
   The failure message for an exception raised while admitting, running or
   closing a run. A `RuntimeError` or `ArgumentError` carries a sentence
   authored where it was raised; any other exception is logged with its
@@ -336,21 +365,6 @@ defmodule Opus.Close do
 
     "Execution error: the engine raised an internal error"
   end
-
-  @doc """
-  The sentence a vault setup refusal's reason is recorded as: a
-  JSON-encodable value, since the typed payload crosses the host wire.
-  A reason carrying detail is recorded by its shape alone — the vault
-  reader's details can quote the material that failed
-  (`{:invalid_payload, payload}`), and a row's message outlives the call.
-  """
-  @spec setup_reason(term()) :: atom() | String.t()
-  def setup_reason({:entry_unavailable, status}), do: "vault_entry_#{status}"
-  def setup_reason({:selection_unbound, _label}), do: "vault_selection_unbound"
-  def setup_reason(:consent_moved), do: "consent_moved"
-  def setup_reason(reason) when is_atom(reason), do: reason
-  def setup_reason(reason) when is_tuple(reason) and is_atom(elem(reason, 0)), do: elem(reason, 0)
-  def setup_reason(_reason), do: :vault_refused
 
   # The limits are set when policy is enforced; a close without them was
   # never admitted, and matching raises rather than substituting a ceiling.
@@ -513,42 +527,4 @@ defmodule Opus.Close do
 
     {:error, message}
   end
-
-  # A setup refusal is announced on the stream the caller watching the
-  # whole run subscribes to, so it is seen even where the parent's own
-  # dispatch does not surface it.
-  defp announce_setup(%__MODULE__{setup_stream: nil}, _typed), do: :ok
-
-  defp announce_setup(%__MODULE__{setup_stream: stream_id} = close, typed) do
-    case Prima.Remediation.analyze(typed) do
-      {:setup_required, remediation} ->
-        _ =
-          Events.push(
-            stream_id,
-            %{
-              "kind" => "setup_required",
-              "entry_ref" => remediation["entry_ref"],
-              "issues" => remediation["issues"],
-              "message" => failure_message(typed)
-            },
-            close.ctx,
-            origin: "host"
-          )
-
-        :ok
-
-      :not_setup_error ->
-        :ok
-    end
-  end
-
-  # The payload's reason is already the sentence `setup_reason/1` gave it.
-  defp failure_message({:setup_required, %{node_ref: node_ref, reason: reason}}),
-    do: "Setup required for #{node_ref}: #{reason}"
-
-  defp failure_message(reason), do: "Execution failed: #{client_reason(reason)}"
-
-  # A refusal gets its one sentence (`Sanctum.Refusals.render/1`); an
-  # internal term is never spelled into a message that outlives this call.
-  defp client_reason(reason), do: Sanctum.Refusals.render(reason)
 end

@@ -193,10 +193,6 @@ config :arca, ecto_repos: [Arca.Repo]
 # provider; no setting chooses a mode.
 config :cyfr, :instance_resolver, Cyfr.Instances.Configured
 
-# Recursive file and byte ceilings for public-profile guest writes.
-# Authenticated tenant storage uses CYFR_ATHANOR_STORAGE_BYTES.
-config :cyfr, :public_storage_quota, %{max_bytes: 26_214_400, max_files: 200}
-
 # The deadline, in milliseconds, for one provisioning attempt's required
 # dependency pulls: the closure of every entry the bundle cannot run
 # without, pulled when an athanor is first filled and at the seed sync

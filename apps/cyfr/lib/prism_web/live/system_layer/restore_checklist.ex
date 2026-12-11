@@ -10,9 +10,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
     * API keys and webhooks to re-enable, each under a fresh
       confirmation.
-    * Profiles to consent to again, each naming its entry and label,
-      with a link to the athanor's Compendium, which opens the
-      default profile's grant.
     * Vault entries to rotate at their destination and enter again: those
       of the person's athanor.
 
@@ -35,7 +32,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
     "webhook.reenable" => {"webhook/reenable", "webhook_id", :webhooks}
   }
 
-  @lists [:api_keys, :webhooks, :profiles, :vault_entries]
+  @lists [:api_keys, :webhooks, :vault_entries]
 
   @doc "The two re-enable operations the checklist offers."
   @spec operations() :: [String.t()]
@@ -69,8 +66,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
   @doc """
   The athanors the checklist's items sit in, each once, which the layer
-  reads to link to where an item is re-enabled, consented again or
-  rotated.
+  reads to link to where an item is re-enabled or rotated.
   """
   @spec athanor_ids(map()) :: [String.t()]
   def athanor_ids(%{} = checklist) do
@@ -153,41 +149,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 myself={@myself}
                 button_class={@button_class}
               />
-            </ul>
-          </section>
-
-          <section
-            :if={@checklist.profiles != []}
-            aria-labelledby={"#{@id}-profiles"}
-            class="space-y-1"
-          >
-            <h3 id={"#{@id}-profiles"} class="font-medium">Grants to consent to again</h3>
-            <p class="text-gray-300">
-              Each grant asks for your consent again before what it was given to runs.
-            </p>
-            <ul class="divide-y divide-gray-800">
-              <li
-                :for={profile <- @checklist.profiles}
-                class="space-y-1 py-2"
-                data-test="restore-checklist-profile"
-                data-id={profile.id}
-              >
-                <p class="font-mono">{profile.source_ref}</p>
-                <p class="text-xs text-gray-400">
-                  Its {profile.label} profile{in_place(@places, profile.athanor_id)}.
-                </p>
-                <.link
-                  :if={profile.label == "default" and @places[profile.athanor_id]}
-                  navigate={consent_path(@places[profile.athanor_id], profile.source_ref)}
-                  data-test="restore-checklist-consent"
-                  class="text-blue-300 underline"
-                >
-                  Consent again
-                </.link>
-                <p :if={profile.label != "default"} class="text-xs text-gray-300">
-                  It asks for consent to this profile again when it next uses it.
-                </p>
-              </li>
             </ul>
           </section>
 
@@ -296,15 +257,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       nil -> ""
     end
   end
-
-  # The Compendium opens the grant of an entry's default profile
-  # from this link (`?setup=true`).
-  defp consent_path(%{route: route}, source_ref),
-    do:
-      PrismWeb.Focus.path(
-        route,
-        "/compendium?" <> URI.encode_query(%{"ref" => source_ref, "setup" => "true"})
-      )
 
   defp present(text) when is_binary(text) and text != "", do: text
   defp present(_text), do: nil

@@ -178,7 +178,7 @@ var inspectCmd = &cobra.Command{
 		}
 		normalized, err := pickTarget(cmd.Context(), args, selector{
 			Title: "Select an entry to inspect",
-			Empty: "Nothing is installed. Register or pull an entry first.",
+			Empty: "Nothing is installed. Pull an entry first.",
 			Usage: "Usage: cyfr inspect <reference>",
 			Fetch: func(ctx context.Context) ([]prompt.Option, error) {
 				return prompt.FetchEntries(ctx, client, "")

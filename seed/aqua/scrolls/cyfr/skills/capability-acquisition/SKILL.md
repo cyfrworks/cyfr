@@ -1,6 +1,6 @@
 ---
 name: "capability-acquisition"
-description: "Find or build the reagent a task needs — installed first, then the registry, then building one by the builder scroll — and get it set up without ever asking for a secret in chat"
+description: "Find or build the reagent a task needs — installed first, then the registry, then building one by the builder scroll — and run it without ever asking for a secret in chat"
 ---
 
 # Capability Acquisition
@@ -8,15 +8,15 @@ description: "Find or build the reagent a task needs — installed first, then t
 **NEVER tell the user a service is unavailable without checking first.**
 **ALWAYS use tools to take action. NEVER instruct users to run CLI commands.**
 
-To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it." The first time you name the Compendium to them, say what it is: "The Compendium is the catalogue of everything you can run or open here."
+To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call." The first time you name the Compendium to them, say what it is: "The Compendium is the catalogue of everything you can run or open here."
 
 ### Steps
 
 1. `entry(action: "list", kind: "r")` — the reagents installed
-2. If a matching reagent is installed but needs setup: `request_setup(entry_ref: "...")`
-3. If not installed: `entry(action: "search", query: "...", kind: "r")` — each result carries its `entry_ref`
-4. If found: `entry(action: "pull", reference: "<entry_ref from search>")` then `request_setup(entry_ref: "<its reference without the version>")`
-5. If nothing found in the registry: build a new reagent by the `cyfr:builder` scroll (`aqua.skill_get(name: "cyfr:builder")`) — scaffold, compile, set up and verify it — or hand the build to a crew member good at coding, naming the `cyfr:builder` scroll in its task
+2. If not installed: `entry(action: "search", query: "...", kind: "r")` — each result carries its `entry_ref`
+3. If found: `entry(action: "pull", reference: "<entry_ref from search>")`
+4. Run it: `execution(action: "run", reference: "<its reference without the version>", function: "...", args: {...})`. What it needs that the person has not allowed — a key, a host — it asks them for on their screen as it runs
+5. If nothing found in the registry: build a new reagent by the `cyfr:builder` scroll (`aqua.skill_get(name: "cyfr:builder")`) — scaffold, compile and verify it — or hand the build to a crew member good at coding, naming the `cyfr:builder` scroll in its task
 
 ### What Can Be Installed
 
@@ -30,10 +30,10 @@ The first time you name an entry to the person, say what it is in this sentence:
 ### Reference Format
 
 A reference is `kind:publisher.name` (versionless, preferred) or `kind:publisher.name:version` (pinned), the kind one letter:
-- Preferred: `r:moonmoon69.airtable` (resolves to the newest; setup and policy persist across upgrades)
+- Preferred: `r:moonmoon69.airtable` (resolves to the newest; the person's answers persist across upgrades)
 - Pinned: `r:moonmoon69.airtable:0.1.0` (only for compile or when an exact version is needed)
 
-**Always use versionless references to run, set up and grant. Use a versioned one only from a search or pull result, to pull that exact version.**
+**Always use versionless references to run. Use a versioned one only from a search or pull result, to pull that exact version.**
 
 ### Worked Example: "check my Airtable data"
 
@@ -48,17 +48,14 @@ Step 2: entry(action: "search", query: "airtable", kind: "r")
 Step 3: entry(action: "pull", reference: "r:moonmoon69.airtable:0.1.0")
 → Pulled successfully (versioned reference from the search result)
 
-Step 4: request_setup(entry_ref: "r:moonmoon69.airtable")
-→ Setup form opened — versionless reference so setup persists across upgrades
-
-Step 5 (after setup completes, the task auto-resends):
-→ entry(action: "inspect", reference: "r:moonmoon69.airtable")
+Step 4: entry(action: "inspect", reference: "r:moonmoon69.airtable")
 → Its functions, each by canonical name with the schema of its arguments
-→ execution(action: "run", reference: "r:moonmoon69.airtable",
+Step 5: execution(action: "run", reference: "r:moonmoon69.airtable",
      function: "api#list-bases", args: {})
+→ It asks the person on their screen for the Airtable key it needs
 → Return results to user
 ```
 
-After calling `request_setup`: tell the user the setup form has appeared, and where to get credentials if needed. The task auto-resends once setup is complete.
+When a run asks the person for a key: tell them where to get one, and that they enter it on the Vault page and pick it on the run's card.
 
-**NEVER ask the user to paste credentials/secrets/tokens into the chat.** All secret handling goes through the setup form UI.
+**NEVER ask the user to paste credentials/secrets/tokens into the chat.** A key is entered on the Vault page, never in a reply.

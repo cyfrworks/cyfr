@@ -127,7 +127,7 @@ func (k Kind) Sender() Side { return kinds[k].sender }
 func Ops() []string {
 	return []string{"attach", "renew", "complete", "fail", "push_deltas", "oauth_token", "take_rate",
 		"fetch_artifact", "storage", "admit_child", "tool_call", "record_denial", "release_child", "egress_pin",
-		"question_ask", "question_wait"}
+		"question_ask", "question_wait", "secret_get"}
 }
 
 // Purposes are the purposes an attached fetch names
@@ -159,12 +159,13 @@ type Frame struct {
 	Status  int
 	Headers [][2]string
 
-	// Pin and Path are a pinned fetch's; CallID, Connection, Purpose and
-	// URL an attached fetch's; Method either's.
+	// Pin and Path are a pinned fetch's; CallID, AskNo, Connection,
+	// Purpose and URL an attached fetch's; Method either's.
 	Pin        string
 	Method     string
 	Path       string
 	CallID     string
+	AskNo      uint64
 	Connection string
 	Purpose    string
 	URL        string
@@ -220,6 +221,7 @@ const (
 	methodValue
 	pathValue
 	callIDValue
+	askNoValue
 	connectionValue
 	purposeValue
 	urlValue
@@ -256,9 +258,9 @@ var kinds = map[Kind]kindSpec{
 }
 
 // attachedFetch is a fetch's other shape, one naming a connection.
-var attachedFetch = []relayMember{{"call_id", callIDValue, false}, {"connection", connectionValue, false},
-	{"purpose", purposeValue, false}, {"method", methodValue, false}, {"url", urlValue, false},
-	{"headers", headersValue, false}, {"body", bodyValue, false}}
+var attachedFetch = []relayMember{{"call_id", callIDValue, false}, {"ask_no", askNoValue, false},
+	{"connection", connectionValue, false}, {"purpose", purposeValue, false}, {"method", methodValue, false},
+	{"url", urlValue, false}, {"headers", headersValue, false}, {"body", bodyValue, false}}
 
 // envelope are the members every frame carries before its kind's.
 var envelope = []relayMember{{"attempt", attemptValue, false}, {"seq", seqValue, false}}
@@ -318,6 +320,8 @@ func (f *Frame) field(name string) any {
 		return &f.Path
 	case "call_id":
 		return &f.CallID
+	case "ask_no":
+		return &f.AskNo
 	case "connection":
 		return &f.Connection
 	case "purpose":
@@ -631,6 +635,8 @@ func readRelay(m relayMember, v any) (any, error) {
 		return int(n), nil
 	case creditValue:
 		return readInteger(v, name, 1, MaxBodyBytes)
+	case askNoValue:
+		return readInteger(v, name, 1, wirejson.MaxSafeInteger)
 	case headersValue:
 		return readHeaders(v, name)
 	}
@@ -703,6 +709,8 @@ func writeRelay(m relayMember, v any) (any, bool) {
 			return v, v <= wirejson.MaxSafeInteger
 		case creditValue:
 			return v, v >= 1 && v <= MaxBodyBytes
+		case askNoValue:
+			return v, v >= 1 && v <= wirejson.MaxSafeInteger
 		}
 	case int:
 		if m.nullable && v == 0 {
@@ -933,7 +941,7 @@ func FetchEndCodes() []Code {
 	codes := []Code{
 		{"timeout", "the attempt's deadline or the node's timeout passed before the answer ended"},
 		{"connect_timeout", "the pinned address was not connected to in time"},
-		{"rate_limited", "the consented rate is exhausted"},
+		{"rate_limited", "the node's rate is exhausted"},
 		{"method_blocked", "the method is outside the edge's egress methods"},
 		{"scheme_blocked", "the scheme is outside the edge's egress schemes"},
 		{"domain_blocked", "the host is outside the edge's egress domains"},

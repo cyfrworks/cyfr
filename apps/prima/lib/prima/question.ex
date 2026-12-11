@@ -167,11 +167,12 @@ defmodule Prima.Question.Preview do
   @moduledoc """
   What a surface draws for a reagent's question, read from its owner
   under the reader's own session: the reagent's `publisher`, `name` and
-  `release_digest`; the `action`'s name and its declared `title`; the
-  reagent's own `summary` and `operation`; the `caller` (its text,
-  `Prima.Question.Caller`); the `deadline`; and whether a credential was
-  `masked` in the summary or the operation. It carries no sentence: the
-  words are the surface's, as `Prima.Confirmation.Preview`'s are.
+  `release_digest`; the `line` it asks to cross (`Prima.Question.Line`'s
+  text) and its `title`; the reagent's own `summary` and `operation`; the
+  `caller` (its text, `Prima.Question.Caller`); the `deadline`; and
+  whether a credential was `masked` in the summary or the operation. It
+  carries no sentence: the words are the surface's, as
+  `Prima.Confirmation.Preview`'s are.
   """
 
   alias Prima.Question.Time
@@ -180,7 +181,7 @@ defmodule Prima.Question.Preview do
     :publisher,
     :name,
     :release_digest,
-    :action,
+    :line,
     :title,
     :summary,
     :operation,
@@ -196,7 +197,7 @@ defmodule Prima.Question.Preview do
           publisher: String.t(),
           name: String.t(),
           release_digest: String.t(),
-          action: String.t(),
+          line: String.t(),
           title: String.t(),
           summary: String.t(),
           operation: String.t(),

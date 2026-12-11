@@ -30,7 +30,6 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
   alias Sanctum.{Context, DeviceCerts, Pairing, ProviderCredentials}
 
-  alias Sanctum.Consent.Authz
   alias Sanctum.Test.DirectoryServer, as: Directory
   alias Sanctum.Vault.OAuthGrant
 
@@ -93,11 +92,6 @@ defmodule Sanctum.DeviceWriteWindowTest do
         session_ctx
       )
 
-    profile_id =
-      Sanctum.Test.ConsentFixtures.bindable_profile(session_ctx, "r:local.handler",
-        profile_id: "prof-glass-#{n}"
-      )
-
     :ok =
       Sanctum.TestContext.put_provider_credentials(
         session_ctx,
@@ -106,7 +100,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
         "client-secret-1"
       )
 
-    {:ok, session_ctx: session_ctx, profile_id: profile_id, user: user}
+    {:ok, session_ctx: session_ctx, user: user}
   end
 
   # ---------------------------------------------------------------------------
@@ -292,14 +286,13 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
   describe "a webhook a device creates" do
     test "is refused by a revocation after its request was confirmed: none is written",
-         %{session_ctx: session_ctx, profile_id: profile_id} do
+         %{session_ctx: session_ctx} do
       {client_id, ctx} = paired!(session_ctx)
 
       opts = %{
         name: "glass-hook",
         target_ref: "r:local.handler",
         function: "api#on-push",
-        profile_id: profile_id,
         replay_protection: "none"
       }
 
@@ -319,7 +312,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
     end
 
     test "is refused through the webhook tool with the refusal's own sentence, logging nothing",
-         %{session_ctx: session_ctx, profile_id: profile_id} do
+         %{session_ctx: session_ctx} do
       {client_id, ctx} = paired!(session_ctx)
 
       args = %{
@@ -327,7 +320,6 @@ defmodule Sanctum.DeviceWriteWindowTest do
         "name" => "glass-tool-hook",
         "target_ref" => "r:local.handler",
         "function" => "api#on-push",
-        "profile_id" => profile_id,
         "replay_protection" => "none"
       }
 
@@ -343,17 +335,13 @@ defmodule Sanctum.DeviceWriteWindowTest do
       refute webhook?(ctx, "glass-tool-hook")
     end
 
-    test "is written while the device stands", %{
-      session_ctx: session_ctx,
-      profile_id: profile_id
-    } do
+    test "is written while the device stands", %{session_ctx: session_ctx} do
       {_client_id, ctx} = paired!(session_ctx)
 
       opts = %{
         name: "glass-hook-standing",
         target_ref: "r:local.handler",
         function: "api#on-push",
-        profile_id: profile_id,
         replay_protection: "none"
       }
 
@@ -474,9 +462,6 @@ defmodule Sanctum.DeviceWriteWindowTest do
                revoked_in_window(session_ctx, client_id, &confirmed_point/2, fn ->
                  ProviderCredentials.put(confirmed, @provider, args.client_id, args.client_secret)
                end)
-
-      assert {:error, :not_standing} =
-               Authz.authorize(ctx, %Authz.Request{commit_digest: "sha256:commit-one"})
 
       assert {:ok, %{"client_id" => "client-id-1", "client_secret" => "client-secret-1"}} =
                ProviderCredentials.fetch_for_oauth(ctx.instance, ctx.athanor_id, @provider)

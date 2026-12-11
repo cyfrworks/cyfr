@@ -82,7 +82,6 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {CyfrWeb.Plugs.MCPRateLimit, :call} => :mcp_rate_limited,
     {Emissary.Web.Plugs.MCPRequestMetadata, :call} => :missing_protocol_header,
     {CyfrWeb.Ingress, :call} => :slot_lost,
-    {Emissary.Web.TinctureController, :index} => :tincture_index_unknown,
     {CyfrWeb.Plugs.TinctureRateLimit, :call} => :tincture_rate_limited,
     {Emissary.Web.TinctureDataController, :invoke} => :tincture_data_invoke_no_frame,
     {Emissary.Web.TinctureDataController, :system_action} => :tincture_data_action_no_frame,
@@ -359,13 +358,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   # Drivers: the tincture routes
   # ==========================================================================
 
-  def tincture_index_unknown(conn, _ctx) do
-    conn = get(conn, "/t/@test/local/" <> unique("no-such-tincture"))
-    assert conn.status == 404
-    {request_id_of(conn), refused(api_class(conn), :none)}
-  end
-
-  # A data request with no frame credential and no public tincture: the
+  # A data request with no frame credential: the
   # wire's own refusal, whose class the row carries.
   defp tincture_data_no_frame(conn, kind, fields) do
     conn =
@@ -409,14 +402,27 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     socket_no_upgrade(conn, Prima.TinctureWire.socket_path("frm_seam_" <> unique("canvas")))
   end
 
+  # The data routes' per-address back-stop: a second request in the
+  # window is refused before the controller reads it, in the wire's shape.
   def tincture_rate_limited(conn, _ctx) do
     Application.put_env(:cyfr, :tincture_rate_limit_max, 1)
     Prima.Test.RateLimiter.reset!()
-    path = "/t/@test/local/" <> unique("no-such-tincture")
+    fields = %{ref: "r:local.echo", function: "api#run", args: %{}}
 
-    _first = get(conn, path)
-    second = conn |> recycle() |> get(path)
+    post_invoke = fn conn ->
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("origin", "null")
+      |> post(Prima.TinctureWire.route(:invoke), Prima.TinctureWire.request(:invoke, fields))
+    end
+
+    _first = post_invoke.(conn)
+    second = conn |> recycle() |> post_invoke.()
     assert second.status == 429
+
+    assert {:refused, %{class: "rate_limited", stage: "admission"}} =
+             Prima.TinctureWire.decode_answer(:invoke, Jason.decode!(second.resp_body))
+
     {request_id_of(second), refused("rate_limited", :none)}
   end
 
@@ -427,7 +433,6 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   defp hook!(ctx, opts) do
     name = unique("seam-target")
     Sanctum.Test.EntryHelpers.register_test_entry(name, "1.0.0", "r", %{}, ctx)
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{name}")
 
     {:ok, hook} =
       Sanctum.TestContext.create_webhook(
@@ -436,8 +441,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
           %{
             name: unique("seam"),
             target_ref: "r:local.#{name}",
-            function: "api#run",
-            profile_id: profile
+            function: "api#run"
           },
           opts
         )
@@ -583,7 +587,6 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
         reference: reference,
         input: ~s({"function":"api#run","args":{}}),
         resolved_reference: reference,
-        profile_id: "prof_seam",
         next_run_at: DateTime.add(DateTime.utc_now(), -5, :second),
         cap: 1_000
       })

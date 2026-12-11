@@ -611,11 +611,10 @@ defmodule Emissary.TwoCyfrsTest do
     {:ok, source} = Sanctum.Caller.establish(instance, token, entry: entry)
 
     digest = app!(source, "twin-frame")
-    Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.twin-frame")
     reference = %{publisher: "local", name: "twin-frame", version: "1.0.0"}
 
     {:ok, %{credential: bearer, id: id}} =
-      TinctureAuth.mint_frame_credential(source, reference, digest, 1, frame_id)
+      TinctureAuth.mint_frame_credential(source, reference, digest, frame_id)
 
     %{source: source, bearer: bearer, id: id}
   end

@@ -1353,7 +1353,7 @@ defmodule Arca.OneStoreFenceTest do
       i_owner!(ctx)
       entry = Arca.Test.Shares.entry!(a)
       shared = Arca.Test.Shares.share!(a, Arca.Test.Shares.entry!(a).id)
-      everyone = Arca.Test.Shares.everyone()
+      everyone = %{audience: "everyone", thread_id: nil}
       audience = &%{audience: "thread", thread_id: &1}
 
       i_fenced(

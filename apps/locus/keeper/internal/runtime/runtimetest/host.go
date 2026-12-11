@@ -183,7 +183,8 @@ func (h *Host) Pins(addresses map[string]string, ttl time.Duration) {
 	h.pinTTL = ttl
 }
 
-// pin is the pin of an egress_pin's URL.
+// pin is the pin of an egress_pin's URL, naming the number it was asked
+// under, as CYFR's pin does.
 func (h *Host) pin(args map[string]any) Answer {
 	url, _ := args["url"].(string)
 	u := network.ParseURI(url)
@@ -205,7 +206,7 @@ func (h *Host) pin(args map[string]any) Answer {
 		family = 6
 	}
 	return Ok(map[string]any{"id": id, "ip": ip, "family": family, "scheme": u.Scheme, "port": port,
-		"host": *u.Host, "expires_at": uint64(time.Now().Add(ttl).UnixMilli())})
+		"host": *u.Host, "expires_at": uint64(time.Now().Add(ttl).UnixMilli()), "ask_no": args["ask_no"]})
 }
 
 // Script sets what op answers.
@@ -557,7 +558,7 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 // are the zero limits but for maxRequestSize.
 func authorityOf(o AttemptOptions) map[string]any {
 	a := map[string]any{"activation": map[string]any{}, "budget": map[string]any{"id": "bgt_AAAAAAAAAAHKmY6r"},
-		"chain": []any{}, "cursor": "unbound", "depth": 0, "invoke_mode": "open_inert"}
+		"chain": []any{}, "cursor": "unbound", "depth": 0}
 	if o.MaxRequestSize == 0 && o.Limits == nil && o.Egress == nil {
 		return a
 	}
@@ -603,7 +604,7 @@ func Admitted(t testing.TB, parent, child Attempt) Answer {
 		t.Fatalf("the child's keys do not open under its parent's: %v", err)
 	}
 	return Ok(map[string]any{"assignment": child.Assignment.Token, "attempt_keys": sealed,
-		"input": string(child.Input), "secrets": map[string]any{}})
+		"input": string(child.Input)})
 }
 
 // Token is payload's assignment token: its JSON and a MAC of 32 bytes,

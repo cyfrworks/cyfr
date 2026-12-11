@@ -10,19 +10,18 @@ defmodule Emissary.External.Proxy do
   `notion:create_page`) and are reachable only `:in_chain` — see
   `Sanctum.Proxy`. An upstream catalogue is unbounded and
   changes without us, so it carries no compile-time annotation; what bounds
-  it instead is the consent a chain's authority holds, which
-  `consent_candidates/1` describes.
+  it instead is what a chain's authority holds.
 
   A server's resources and prompts, when it declares them, are two more
   names of it, its reserved names `server:@resources` and `server:@prompts`
   (`Prima.ToolPattern.reserved?/1`), granted only by naming them. What a
   server exposes now is one answer (`exposure/2`): the tools its
   configuration's patterns select and the reserved name of each offering it
-  declares, which a call's resolution, a consent candidate and a turn's
-  start all read. A turn's listing (`list_external_tools/2`) hands each as
-  a definition of CYFR's own, `method` its verb, and its call is the
-  server's read: what the server returns is its answer, each binary named
-  by its type and size and never inlined.
+  declares, which a call's resolution and a turn's start both read. A
+  turn's listing (`list_external_tools/2`) hands each as a definition of
+  CYFR's own, `method` its verb, and its call is the server's read: what
+  the server returns is its answer, each binary named by its type and size
+  and never inlined.
 
   This module is the one implementation of `Sanctum.Proxy`, the port the
   operation table asks about proxied tools through; `Cyfr.Application`
@@ -149,101 +148,6 @@ defmodule Emissary.External.Proxy do
   @spec server_tools(Context.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def server_tools(%Context{} = ctx, server_name) when is_binary(server_name),
     do: Emissary.External.Server.get_tools(ctx.instance, server_name, ctx.athanor_id)
-
-  @doc """
-  Returns each external server's name, consent digest, exposure patterns
-  and, when reachable, matched tool names and baseline descriptions.
-  Unreachable servers remain grantable without a catalog baseline.
-  """
-  @impl Sanctum.Proxy
-  @spec consent_candidates(Context.t()) :: [map()]
-  def consent_candidates(%Context{} = ctx) do
-    case Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
-      {:ok, servers} ->
-        servers
-        |> Task.async_stream(&describe_candidate(&1, ctx),
-          max_concurrency: 5,
-          timeout: 5_000,
-          on_timeout: :kill_task,
-          ordered: false
-        )
-        |> Enum.flat_map(fn
-          {:ok, candidate} ->
-            [candidate]
-
-          # A server that crashed or timed out describing itself. Said out
-          # loud, like the structurally identical exit further down this
-          # module — a tool that silently vanishes from the roster is worse
-          # than one that errors.
-          {:exit, reason} ->
-            Logger.warning(
-              "[Emissary.External.Proxy] a server failed to describe itself: #{Prima.LogFilter.inspect_reason(reason)}"
-            )
-
-            []
-        end)
-        |> Enum.sort_by(& &1.name)
-
-      {:error, _} ->
-        []
-    end
-  end
-
-  @doc "The single-server candidate, used at commit to resolve a decision."
-  @impl Sanctum.Proxy
-  @spec consent_candidate(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def consent_candidate(%Context{} = ctx, server_name) do
-    with {:ok, server} <- Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), server_name) do
-      {:ok, describe_candidate(server, ctx)}
-    end
-  end
-
-  defp describe_candidate(server, ctx) do
-    patterns = own_patterns(server)
-
-    digest =
-      case Sanctum.ToolServerDigest.from_server(server) do
-        {:ok, digest} -> digest
-        _ -> nil
-      end
-
-    record =
-      case Sanctum.ToolServerDigest.recorded(server) do
-        {:ok, record} -> record
-        _ -> nil
-      end
-
-    {tool_names, descriptions_digest, declared} =
-      case server.enabled && read_server(server, ctx) do
-        {:ok, %{tools: tools, declared: declared}} ->
-          matched =
-            Enum.filter(tools, fn tool ->
-              Enum.any?(patterns, &Prima.ToolPattern.matches?(&1, tool["name"] || ""))
-            end)
-
-          descriptions =
-            case Sanctum.ToolServerDigest.descriptions_digest(tools, patterns) do
-              {:ok, d} -> d
-              :unavailable -> nil
-            end
-
-          {Enum.map(matched, & &1["name"]) |> Enum.sort(), descriptions, declared}
-
-        _ ->
-          {[], nil, []}
-      end
-
-    %{
-      name: server.name,
-      url: server.url,
-      enabled: server.enabled,
-      server_digest: digest,
-      record: record,
-      tool_patterns: exposure(server, declared),
-      tool_names: tool_names,
-      descriptions_digest: descriptions_digest
-    }
-  end
 
   @doc """
   Invalidate the cached external tools list for the given tenant.

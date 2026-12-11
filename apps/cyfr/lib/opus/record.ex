@@ -92,7 +92,6 @@ defmodule Opus.Record do
           resolver_digest: String.t() | nil,
           activation_digest: String.t() | nil,
           activation_graph: String.t() | nil,
-          profile_id: String.t() | nil,
           attempt: String.t() | nil,
           kind: kind(),
           turn_id: String.t() | nil,
@@ -102,9 +101,9 @@ defmodule Opus.Record do
         }
 
   # One execution row, as its admission builds it and a read returns it.
-  # What admission alone needs to write the row (its grant, its consent
-  # revision, its reservation, its payloads' retention class and retained
-  # input) is admission's (`write_started/3`), not the row's.
+  # What admission alone needs to write the row (its grant, its
+  # reservation, its payloads' retention class and retained input) is
+  # admission's (`write_started/3`), not the row's.
   #
   # One execution row, field for field, and `instance`, the CYFR whose file
   # holds it: no field is merged to stay under the struct-size check.
@@ -142,7 +141,6 @@ defmodule Opus.Record do
     :resolver_digest,
     :activation_digest,
     :activation_graph,
-    :profile_id,
     # The attempt that owns the row (`Arca.ExecutionAttempts`): minted with
     # the record, opened at admission, named by every later write.
     :attempt,
@@ -177,6 +175,9 @@ defmodule Opus.Record do
   Options:
   - `:kind` - What the row is: `"reagent"`, the default.
   - `:turn_id` - The turn of Aqua's a root runs for.
+  - `:aqua` - `true` for a root Aqua starts outside any turn: a brain's
+    reads the console shows (`Aqua.Models`), whose caller is Aqua as a
+    turn's model call's is.
   - `:read_threads` - A turn's run's seed: the read threads its turn
     holds, which only a root naming its turn takes.
   - `:function` - The function a reagent's run calls, its canonical name
@@ -192,7 +193,7 @@ defmodule Opus.Record do
   (`:launch`, `%{read_threads}`, which `Opus.Admission` takes off the
   context `Aqua.Launch` builds alone), or, for a run a turn starts, the
   turn's read threads its host caller names with the turn
-  (`:read_threads` beside `:turn_id`, `Opus.run_root/5`); any other root
+  (`:read_threads` beside `:turn_id`, `Opus.run_root/4`); any other root
   starts with none until it reads. A child's are its parent's.
 
   A root's caller (`Prima.Question.Caller`) is derived here, once, from
@@ -205,8 +206,9 @@ defmodule Opus.Record do
   hands in (`:caller`, a `{:tincture, %{publisher, name}}` or
   `{:webhook, id}` alone, which `Opus.Tincture`, whose run's context is
   the tincture's own, and the webhook controller pass); Aqua, for a run
-  a turn starts (`:turn_id`), since toward CYFR the crew is one caller;
-  the agent a launch's stamp names; the schedule or feed it fired for
+  a turn starts (`:turn_id`) or that Aqua starts outside one (`:aqua`),
+  since toward CYFR the crew is one caller; the agent a launch's stamp
+  names; the schedule or feed it fired for
   (`:schedule_id`); the
   key, or the paired device after its proof, on the context; or a
   person's own sign-in, on a page or the HTTP API. Where several apply
@@ -242,10 +244,6 @@ defmodule Opus.Record do
       parent_execution_id: parent_execution_id,
       child_key: Keyword.get(opts, :child_key),
       root_execution_id: root_execution_id,
-      # Which consent rooted this run. The root's admission resolves the
-      # profile before anything executes and passes its id here, so the row
-      # records the authority rather than leaving it to be re-derived.
-      profile_id: Keyword.get(opts, :profile_id),
       attempt: Arca.ExecutionAttempts.generate_id(),
       kind: Keyword.get(opts, :kind, "reagent"),
       turn_id: Keyword.get(opts, :turn_id),
@@ -272,6 +270,7 @@ defmodule Opus.Record do
       frame(ctx),
       handed_caller(Keyword.get(opts, :caller)),
       turn_agent(Keyword.get(opts, :turn_id)),
+      aqua(Keyword.get(opts, :aqua)),
       launch_agent(Keyword.get(opts, :launch)),
       named(:schedule, Keyword.get(opts, :schedule_id)),
       named(:key, ctx.api_key_id),
@@ -315,6 +314,9 @@ defmodule Opus.Record do
   defp turn_agent(turn_id) when text?(turn_id), do: named(:agent, Prima.AgentRef.soul_name())
   defp turn_agent(_none), do: nil
 
+  defp aqua(true), do: named(:agent, Prima.AgentRef.soul_name())
+  defp aqua(_none), do: nil
+
   defp launch_agent(%{agent: name}), do: named(:agent, name)
   defp launch_agent(_none), do: nil
 
@@ -322,7 +324,7 @@ defmodule Opus.Record do
   defp device(%Context{}), do: nil
 
   # A person's own sign-in: a page's, or a session's on the HTTP API.
-  defp person(%Context{auth_method: :session, authenticated: true, anonymous: false, user_id: id})
+  defp person(%Context{auth_method: :session, authenticated: true, user_id: id})
        when is_binary(id),
        do: :person
 
@@ -466,8 +468,7 @@ defmodule Opus.Record do
   barriers a child
   passes through (`:charge`, `:step`, and `:parent_attempt`, the attempt of
   its parent it is admitted under), a scheduled run's `:occurrence_id`, a
-  root's `:reservation` (`%{budget_id, cap}`, minted with the row) and
-  `:consent_id` (the consent revision its authority was loaded at), and
+  root's `:reservation` (`%{budget_id, cap}`, minted with the row), and
   the worker side holding the attempt: `:service_id`, the worker service it
   is dispatched to (absent when this control plane holds it), and
   `:boot_id`, the worker service's boot holding it. Absent, the attempt is
@@ -575,8 +576,6 @@ defmodule Opus.Record do
              resolver_digest: record.resolver_digest,
              activation_digest: record.activation_digest,
              activation_graph: record.activation_graph,
-             profile_id: record.profile_id,
-             consent_id: Keyword.get(opts, :consent_id),
              kind: record.kind,
              turn_id: record.turn_id,
              schedule_id: record.schedule_id,
@@ -892,17 +891,22 @@ defmodule Opus.Record do
 
   @doc """
   Announce, after the write that ended a run committed, the questions it
-  closed (`Sanctum.Questions.ended/3`): `ended` is the closed questions,
-  each its `ref`, `user_id` and `deadline`, or the ended row whose
-  `closed_questions` they are. A question whose own deadline has passed
-  was ended by it and is `:expired`; any other was `:withdrawn`. Shared by
-  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`).
+  closed: `ended` is the closed questions, each its `ref`, `user_id`,
+  `deadline` and `state`, or the ended row whose `closed_questions` they
+  are. A question the write left, its deadline passed, is announced
+  expired and open again as a left card (`Sanctum.Questions.left/3`); of
+  the ended ones, one whose own deadline has passed is `:expired` and any
+  other `:withdrawn` (`Sanctum.Questions.ended/4`). Shared by every write
+  that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`) and a turn's
+  end (`Opus.questions_closed/3`).
   """
   @spec questions_ended(Prima.Instance.t(), String.t(), [map()] | map()) :: :ok
   def questions_ended(instance, athanor_id, ended)
 
   def questions_ended(%Prima.Instance{} = instance, athanor_id, closed) when is_list(closed) do
     now = DateTime.utc_now()
+    {left, closed} = Enum.split_with(closed, &(&1.state == "left"))
+    if left != [], do: Sanctum.Questions.left(instance, athanor_id, left)
 
     {expired, withdrawn} =
       Enum.split_with(closed, fn %{deadline: deadline} ->
@@ -1240,7 +1244,6 @@ defmodule Opus.Record do
       # The canonically-encoded graph string, exactly as stamped — never
       # decoded and re-encoded, which could break its canonical form.
       activation_graph: result[:activation_graph],
-      profile_id: result[:profile_id],
       attempt: result[:current_attempt],
       kind: kind,
       turn_id: result[:turn_id],

@@ -53,8 +53,8 @@ var retries = map[string]string{
 	"push_deltas": "never", "oauth_token": "never", "take_rate": "never", "fetch_artifact": "idempotent",
 	"storage": "never", "admit_child": "keyed", "tool_call": "never", "record_denial": "never",
 	"release_child": "idempotent", "egress_pin": "idempotent", "attached_fetch": "never",
-	"question_ask": "keyed", "question_wait": "idempotent", "runner_exited": "idempotent",
-	"report_events": "never",
+	"question_ask": "keyed", "question_wait": "idempotent", "secret_get": "never",
+	"runner_exited": "idempotent", "report_events": "never",
 }
 
 // Retries is each callback's retry class, a fresh map each call.
@@ -110,22 +110,26 @@ const (
 
 // Reading is what an answer says.
 type Reading struct {
-	// Kind is ok, refused, guest_error, setup_required or failed.
+	// Kind is ok, refused, guest_error or failed.
 	Kind string
 	// Value is ok's value; Name a refusal's.
 	Value any
 	Name  string
 	// Type, Message and Remediation are a guest error's, Message a
-	// failure's, Payload a setup's.
+	// failure's.
 	Type, Message string
 	Remediation   map[string]any
-	Payload       map[string]any
 }
 
 // refusals are CYFR's refusals a call's answer is, besides a pin's for
 // egress_pin. ended is an attempt whose row another's write already ended
 // (a cancel, a lapse, its parent's close): final, never asked again.
 var refusals = []string{"lost", "unavailable", "ended", "replayed", "malformed", "bad_mac", "claim_expired", "not_found"}
+
+// lineRefusals are a guarded call's refusals by its number, each naming
+// the call's ask_no beside it, an integer of 1 to 2^53 − 1: one that names
+// none is no answer, as the runner reads it.
+var lineRefusals = []string{"asked", "line_denied", "spent", "call_mismatch"}
 
 func named(name string, roster []string) bool {
 	for _, r := range roster {
@@ -152,10 +156,6 @@ func read(callback string, plain []byte) (r Reading, ok, final bool) {
 		return Reading{}, false, false
 	}
 	switch name {
-	case "setup_required":
-		if payload, isObject := fields["payload"].(map[string]any); isObject {
-			return Reading{Kind: "setup_required", Payload: payload}, true, false
-		}
 	case "guest_error":
 		t, okType := fields["type"].(string)
 		m, okMessage := fields["message"].(string)
@@ -169,6 +169,12 @@ func read(callback string, plain []byte) (r Reading, ok, final bool) {
 		}
 	case "unknown_version":
 		return Reading{}, false, true
+	}
+	if named(name, lineRefusals) {
+		if n, ok := wirejson.Uint(fields["ask_no"], wirejson.MaxSafeInteger); ok && n >= 1 {
+			return Reading{Kind: "refused", Name: name}, true, false
+		}
+		return Reading{}, false, false
 	}
 	if named(name, refusals) || (callback == "egress_pin" && named(name, pinned.Refusals())) {
 		return Reading{Kind: "refused", Name: name}, true, false

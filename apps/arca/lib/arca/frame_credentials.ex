@@ -47,7 +47,7 @@ defmodule Arca.FrameCredentials do
   alias Arca.QueryHelpers
   alias Arca.Schemas.FrameCredential
 
-  @required ~w(user_id publisher name version version_digest grant_revision frame_id source_kind source_id deadline)a
+  @required ~w(user_id publisher name version version_digest frame_id source_kind source_id deadline)a
   @optional ~w(purpose thread)a
 
   @typedoc "A frame credential row, as a plain map."
@@ -59,7 +59,6 @@ defmodule Arca.FrameCredentials do
           name: String.t(),
           version: String.t(),
           version_digest: String.t(),
-          grant_revision: non_neg_integer(),
           frame_id: String.t(),
           source_kind: String.t(),
           source_id: String.t(),
@@ -80,7 +79,7 @@ defmodule Arca.FrameCredentials do
   @doc """
   Record the frame credential of a frame `attrs.frame_id` opened in the
   actor's athanor: `user_id`, the tincture version it opened (`publisher`,
-  `name`, `version`) and its `version_digest`, `grant_revision`,
+  `name`, `version`) and its `version_digest`,
   `frame_id`, `source_kind` (`"session"` or `"api_key"`), `source_id` and
   `deadline`, each required; `purpose`, one of
   `Arca.Schemas.FrameCredential.purposes/0`, `"live"` when absent; and
@@ -242,7 +241,7 @@ defmodule Arca.FrameCredentials do
 
   @doc """
   Renew an active row, under the server's live ownership: its deadline
-  becomes `deadline`, and its state, version, digest and grant revision
+  becomes `deadline`, and its state, version and digest
   stay as they are. A suspended row is `:suspended`, a revoked one
   `:revoked`, one past its deadline on the database's clock or a
   `deadline` not after that clock `:expired`, and a validation row,
@@ -378,7 +377,6 @@ defmodule Arca.FrameCredentials do
     |> Ecto.Changeset.validate_required([:athanor_id, :purpose | @required])
     |> Ecto.Changeset.validate_inclusion(:source_kind, FrameCredential.source_kinds())
     |> Ecto.Changeset.validate_inclusion(:purpose, FrameCredential.purposes())
-    |> Ecto.Changeset.validate_number(:grant_revision, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_length(:frame_id, min: 1, max: 64)
     |> Ecto.Changeset.validate_length(:thread, min: 1, max: 64)
     |> Ecto.Changeset.unique_constraint([:athanor_id, :frame_id])

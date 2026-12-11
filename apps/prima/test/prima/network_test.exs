@@ -33,7 +33,8 @@ defmodule Prima.NetworkTest do
       scheme: uri.scheme,
       port: uri.port,
       host: host,
-      expires_at: 1
+      expires_at: 1,
+      ask_no: 1
     }
 
     assert PinnedTarget.valid?(pin)
@@ -81,6 +82,7 @@ defmodule Prima.NetworkTest do
   test "the credential roster is what an attached request refuses, and no more" do
     request = %{
       "call_id" => "AAECAwQFBgcICQoLDA0ODw",
+      "ask_no" => 1,
       "connection" => "api_key",
       "method" => "GET",
       "url" => "https://api.example.test/v1",
@@ -126,6 +128,7 @@ defmodule Prima.NetworkTest do
 
     request = %{
       "call_id" => "AAECAwQFBgcICQoLDA0ODw",
+      "ask_no" => 1,
       "connection" => "api_key",
       "method" => "GET",
       "url" => "https://api.example.test/v1",

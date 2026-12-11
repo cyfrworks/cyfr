@@ -8,9 +8,8 @@ defmodule PrismWeb.VaultLiveTest do
   operator OAuth client credentials on the Vault page.
 
   The create form makes an entry of whatever the person names, with no
-  entry installed: a kind it makes, an optional label the installed
-  entries' providers suggest, fields under any name, and a destination.
-  A needs list that cannot be read suggests less and blocks nothing. Each
+  entry installed: a kind it makes, an optional label, fields under any
+  name, and a destination. Each
   row names the grants that bind its entry, or says nothing uses it, and
   says once when those grants cannot be read.
 
@@ -25,57 +24,6 @@ defmodule PrismWeb.VaultLiveTest do
 
   import Prima.Test.Wait
 
-  # A reagent of the seated athanor naming `needs` (need name => type),
-  # registered as an installed one is.
-  defp install_needs!(name, needs), do: register!(name, "1.0.0", needs(needs))
-
-  # A reagent release registered in the seated athanor as an installed
-  # one is, its manifest naming itself.
-  defp register!(name, version, manifest) do
-    Cyfr.Test.SeedBundle.isolate!()
-
-    manifest =
-      Map.merge(manifest, %{
-        "name" => name,
-        "version" => version,
-        "publisher" => "local"
-      })
-
-    {:ok, _} =
-      Arca.Test.UnitFixtures.ship_and_register!(seed_ctx(), "r", "local", name, version,
-        manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(:reagent),
-        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-      )
-
-    :ok
-  end
-
-  # A manifest's needs block, each need's type as given and calling the
-  # host `api.<provider>`, which the manifest's egress names; an OAuth need
-  # names the scopes it reads, as a grant plan requires of one.
-  defp needs(needs) do
-    declared =
-      Map.new(needs, fn {need, type} ->
-        [_kind, provider] = String.split(type, ":", parts: 2)
-
-        declared = %{
-          "type" => type,
-          "reason" => "to test the create form",
-          "fields" => ["KEY"],
-          "hosts" => ["api.#{provider}"]
-        }
-
-        if String.starts_with?(type, "oauth:"),
-          do: {need, Map.put(declared, "scopes", ["read"])},
-          else: {need, declared}
-      end)
-
-    hosts = declared |> Map.values() |> Enum.flat_map(& &1["hosts"]) |> Enum.uniq()
-    caps = if hosts == [], do: %{}, else: %{"caps" => %{"egress" => %{"domains" => hosts}}}
-    Map.put(caps, "needs", declared)
-  end
-
   # The text of each element `selector` finds, as a person reads it: its
   # words, one space apart.
   defp texts(view, selector) do
@@ -84,24 +32,6 @@ defmodule PrismWeb.VaultLiveTest do
     |> LazyHTML.from_fragment()
     |> LazyHTML.query(selector)
     |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
-  end
-
-  defp seed_ctx,
-    do:
-      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
-        user_id: "_test",
-        athanor_id: seated_athanor().id,
-        scope: :athanor
-      )
-
-  # The labels the create form suggests, as its list offers them.
-  defp label_options(view) do
-    view
-    |> element("datalist#vault-create-labels")
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query("option")
-    |> Enum.map(&(&1 |> LazyHTML.attribute("value") |> hd()))
   end
 
   # The create form's kinds, as `{value, words}` per option.
@@ -130,7 +60,7 @@ defmodule PrismWeb.VaultLiveTest do
   end
 
   @not_a_kind "Choose whether the entry is an API key or a bundle of fields"
-  @uses_unread "Which grants use these entries could not be read right now."
+  @uses_unread "What uses these entries could not be read right now."
 
   describe "GET /vault (unauthenticated)" do
     test "redirects to login", %{conn: conn} do
@@ -307,7 +237,6 @@ defmodule PrismWeb.VaultLiveTest do
       assert kind_options(view) == [{"api_key", "API key"}, {"bundle", "Bundle of fields"}]
       assert has_element?(view, ~s(#vault-create-form textarea[name="fields"][required]))
       refute has_element?(view, ~s(#vault-create-form [name="need"]))
-      assert label_options(view) == []
 
       key =
         create_confirmed!(view, ctx, %{
@@ -334,32 +263,15 @@ defmodule PrismWeb.VaultLiveTest do
       assert render(view) =~ "Entry created."
     end
 
-    test "the label is optional and suggests the installed entries' providers",
+    test "the label is optional, and an entry made with one is its label's default",
          %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
-
-      install_needs!("vault-form-mixed", %{
-        "model" => "api_key:openai.com",
-        "store" => "bundle:supabase.com",
-        "drive" => "oauth:google.com"
-      })
-
-      install_needs!("vault-form-again", %{"model" => "api_key:openai.com"})
       ctx = seated_ctx(user)
       {view, _html} = mount_athanor(conn, "/vault")
       render_click(view, "show_add", %{"mode" => "fields"})
 
-      # Each provider of a kind the form makes once, sorted; an OAuth need's
-      # is made through the OAuth form. The input takes them as suggestions
-      # and requires none.
-      assert label_options(view) == ["openai.com", "supabase.com"]
-
-      assert has_element?(
-               view,
-               ~s(#vault-create-form input[name="provider_hint"][list="vault-create-labels"])
-             )
-
+      assert has_element?(view, ~s(#vault-create-form input[name="provider_hint"]))
       refute has_element?(view, ~s(#vault-create-form input[name="provider_hint"][required]))
 
       labelled =
@@ -406,57 +318,6 @@ defmodule PrismWeb.VaultLiveTest do
       assert entry.field_names == ["API key"]
       assert material!(ctx, entry.id) == %{"API key" => key}
       assert has_element?(view, "td", "API key")
-    end
-
-    test "an unread needs list blocks nothing", %{conn: conn} do
-      user = test_user()
-      conn = log_in_user(conn, user)
-      install_needs!("vault-form-store", %{"store" => "bundle:supabase.com"})
-      ctx = seated_ctx(user)
-      {view, _html} = mount_athanor(conn, "/vault")
-
-      # The entry list cannot be read, then the plans meet a store that
-      # cannot answer: the form is drawn whole each time, suggesting nothing.
-      for table <- ~w(entries vault_entries) do
-        {_html, _log} =
-          ExUnit.CaptureLog.with_log(fn ->
-            hide_table!(table)
-            html = render_click(view, "show_add", %{"mode" => "fields"})
-            restore_table!(table)
-            html
-          end)
-
-        assert has_element?(view, "#vault-create-form button[type=submit]", "Create entry"),
-               table
-
-        assert label_options(view) == [], table
-        render_click(view, "show_add", %{"mode" => "fields"})
-      end
-
-      # An entry is made from the form drawn while nothing could be read.
-      hide_table!("entries")
-
-      {_html, _log} =
-        ExUnit.CaptureLog.with_log(fn ->
-          render_click(view, "show_add", %{"mode" => "fields"})
-        end)
-
-      restore_table!("entries")
-
-      made =
-        create_confirmed!(view, ctx, %{
-          "name" => "unread-#{System.unique_integer([:positive])}",
-          "kind" => "bundle",
-          "provider_hint" => "supabase.com",
-          "fields" => "SUPABASE_URL=https://x.supabase.co\nSUPABASE_KEY=k",
-          "destination_hosts" => "x.supabase.co"
-        })
-
-      assert {made.kind, made.provider_hint} == {"bundle", "supabase.com"}
-
-      # Read again once the store answers, the label is suggested.
-      render_click(view, "show_add", %{"mode" => "fields"})
-      assert label_options(view) == ["supabase.com"]
     end
 
     test "a kind the form does not make is refused, and nothing is asked", %{conn: conn} do
@@ -530,60 +391,31 @@ defmodule PrismWeb.VaultLiveTest do
     end
   end
 
-  describe "the grants that use an entry" do
-    # A grant of `source` under `label` whose head binds `entry`, in
-    # `status`.
-    defp grant!(ctx, entry, source, label, status \\ "active") do
-      {:ok, profile} =
-        Arca.Test.Writers.put_profile(%{
-          athanor_id: ctx.athanor_id,
-          source_ref: source,
-          kind: "owner",
-          label: label,
-          status: "active"
-        })
+  describe "what uses an entry" do
+    # A standing allow of `ctx`'s person for `source`'s credential line,
+    # naming `entry`, for `caller`, until `until` (`nil`: always).
+    defp allow!(ctx, entry, source, caller \\ "any", until \\ nil) do
+      {:ok, %{kind: kind, namespace: publisher, name: name}} = Prima.EntryRef.parse(source)
+      line = "credential key api.x.ai"
 
-      {:ok, _consent} =
-        Arca.ConsentStorage.insert_revision(
-          Arca.Test.SuiteBoot.instance(),
+      {:ok, _} =
+        Arca.Questions.put_standing(
+          Sanctum.Context.actor(ctx),
           %{
-            athanor_id: ctx.athanor_id,
-            profile_id: profile.id,
-            revision: 1,
-            scope: "versionless",
-            pinned_version: "",
-            invoke_mode: "open_inert",
-            shape_digest: "sha256:shape",
-            commit_digest: "sha256:commit",
-            blob_digest: Prima.Digest.sha256("{}"),
-            resolved_policy: "{}",
-            activation: "{}",
-            granted_by: "test",
-            granted_via: "interactive"
+            publisher: publisher,
+            kind: kind,
+            name: name,
+            line: line,
+            declaration_digest: Sanctum.Questions.line_digest(line),
+            caller: caller,
+            effect: "allow",
+            vault_entry_id: entry.id,
+            until: until
           },
-          [
-            %{
-              binding_key: source <> "|@ingress|default",
-              vault_entry_id: entry.id,
-              binding_digest: "sha256:bound"
-            }
-          ],
-          nil
+          verify: fn -> :ok end
         )
 
-      case status do
-        "active" ->
-          :ok
-
-        "revoked" ->
-          :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), profile.id)
-
-        status ->
-          :ok =
-            Arca.ProfileStorage.transition(Sanctum.Context.actor(ctx), profile.id, :any, status)
-      end
-
-      profile
+      :ok
     end
 
     # An entry of the athanor, made before the page opens.
@@ -604,33 +436,34 @@ defmodule PrismWeb.VaultLiveTest do
       Enum.find(entries, &(&1.name == name))
     end
 
-    # The entry's name cell: its name, its id and the grants that use it.
+    # The entry's name cell: its name, its id and what uses it.
     defp row(entry), do: ~s([data-test="entry-name"][data-id="#{entry.id}"])
 
-    test "a row names each grant that binds it", %{conn: conn} do
+    test "a row names each standing allow that names it", %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
       ctx = seated_ctx(user)
       grok = entry!(ctx, "My xAI key")
       other = entry!(ctx, "Spare xAI key")
-      grant!(ctx, grok, "r:local.grok", "default")
-      grant!(ctx, grok, "r:local.grok", "work")
-      grant!(ctx, grok, "r:local.chat", "default")
-      grant!(ctx, grok, "r:local.gone", "default", "revoked")
-      grant!(ctx, other, "r:local.waiting", "default", "needs_consent")
+      allow!(ctx, grok, "r:local.grok")
+      allow!(ctx, grok, "r:local.grok", "person")
+      allow!(ctx, grok, "r:local.grok", "agent:aqua")
+      allow!(ctx, grok, "r:local.chat")
+      allow!(ctx, other, "r:local.gone", "any", DateTime.add(DateTime.utc_now(), -60, :second))
 
       {view, _html} = mount_athanor(conn, "/vault")
 
-      # By source, then label.
+      # By asker, then caller; a caller named as a question's card names it.
       assert texts(view, row(grok) <> ~s( [data-test="entry-use"])) == [
                "Used by chat",
+               "Used by grok (the assistant aqua)",
                "Used by grok",
-               "Used by grok (work)"
+               "Used by grok (you)"
              ]
 
       refute has_element?(view, row(grok) <> ~s( [data-test="entry-unused"]))
 
-      # A grant waiting on consent again, or revoked, is no use.
+      # An allow whose time has passed is no use.
       assert texts(view, row(other) <> ~s( [data-test="entry-use"])) == []
 
       assert texts(view, row(other) <> ~s( [data-test="entry-unused"])) == [
@@ -655,23 +488,23 @@ defmodule PrismWeb.VaultLiveTest do
       assert texts(view, row(unused) <> ~s( [data-test="entry-use"])) == []
     end
 
-    test "grants that cannot be read are said once above the rows, never as nothing using one",
+    test "answers that cannot be read are said once above the rows, never as nothing using one",
          %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
       ctx = seated_ctx(user)
       bound = entry!(ctx, "Bound key")
       unused = entry!(ctx, "Unused key")
-      grant!(ctx, bound, "r:local.grok", "default")
+      allow!(ctx, bound, "r:local.grok")
       {view, _html} = mount_athanor(conn, "/vault")
       assert texts(view, row(bound) <> ~s( [data-test="entry-use"])) == ["Used by grok"]
 
       {_result, _log} =
         ExUnit.CaptureLog.with_log(fn ->
-          hide_table!("consent_vault_refs")
+          hide_table!("question_answers")
           send(view.pid, :load)
           html = render(view)
-          restore_table!("consent_vault_refs")
+          restore_table!("question_answers")
           html
         end)
 
@@ -1201,11 +1034,11 @@ defmodule PrismWeb.VaultLiveTest do
       refute has_element?(view, share_button(open_ended))
       assert has_element?(view, ~s([data-test="shared-by-you-none"]), "You share no key.")
 
-      # True whatever a recipient grants the key to: no kind is named.
+      # True whatever a recipient uses the key in: no kind is named.
       assert has_element?(
                view,
                ~s([data-test="shared-by-you"] p),
-               "Keys of yours that others on this CYFR may grant to what they run."
+               "Keys of yours that others on this CYFR may use in what they run."
              )
 
       view |> element(share_button(market)) |> render_click()
@@ -1562,7 +1395,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert has_element?(
                view,
                ~s([data-test="shared-with-you"] p),
-               "Keys others on this CYFR share with you, which you may grant to what you run."
+               "Keys others on this CYFR share with you, which you may use in what you run."
              )
 
       Cyfr.Test.Sandbox.end_views()
@@ -1627,8 +1460,8 @@ defmodule PrismWeb.VaultLiveTest do
       assert ask_card(terry_view) == %{
                title: "Revoke this share?",
                sentence:
-                 "The next request through it is refused, and everyone who granted it must " <>
-                   "grant it again.",
+                 "The next request through it is refused, and what was allowed to use it asks " <>
+                   "again.",
                label: "Revoke share"
              }
 
@@ -2090,7 +1923,8 @@ defmodule PrismWeb.VaultLiveTest do
       assert ask_card(view) == %{
                title: "Revoke bridge-token?",
                sentence:
-                 "Profiles bound to this entry stop receiving it at their next run. " <> unknown,
+                 "Reagents allowed to use this entry stop receiving it at their next use, and " <>
+                   "ask again. " <> unknown,
                label: "Revoke entry"
              }
 

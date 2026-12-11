@@ -26,11 +26,12 @@ import {
   decodeAnswer,
   decodeCanvasHandshake,
   decodeConnectionMessage,
+  decodePageEvent,
   decodeShellMessage,
   decodeToFrame,
+  isEventToken,
   isFunctionName,
   isReagentRef,
-  isRequest,
   isSubject,
   publicIdentity,
   request,
@@ -69,6 +70,34 @@ describe("the wire agrees with the fixture", () => {
 
       assert.deepEqual(request(kind, fields), body, kind)
       assert.equal(bearer(credentialOf(headers.authorization)), headers.authorization)
+    }
+  })
+
+  test("a public page's invoke that hears its run is the one the SDK builds, its token as ev", () => {
+    const {kind, headers, body} = fixture.public_request
+    const {ref, function: fn, args, ev, public: identity} = body
+    assert.deepEqual(headers, {})
+    assert.ok(isEventToken(ev))
+    assert.deepEqual(request(kind, {ref, function: fn, args, ev}, identity), body)
+    assert.equal("ev" in request(kind, {ref, function: fn, args}, identity), false)
+    for (const bad of [ev.toUpperCase(), ev + "0", ev.slice(1), "", 7, null]) assert.equal(isEventToken(bad), false, String(bad))
+  })
+
+  test("a page event's detail reads back as its token and its event, and nothing else does", () => {
+    const ev = fixture.public_request.body.ev
+    const event = fixture.streams[0].events[1]
+    assert.deepEqual(decodePageEvent(JSON.stringify({ev, event})), {ev, event})
+    for (const bad of [
+      {ev, event},
+      "not json",
+      JSON.stringify([ev, event]),
+      JSON.stringify({ev}),
+      JSON.stringify({ev, event, more: 1}),
+      JSON.stringify({ev: "x", event}),
+      JSON.stringify({ev, event: [event]}),
+      JSON.stringify({ev, event: null})
+    ]) {
+      assert.equal(decodePageEvent(bad), null, JSON.stringify(bad))
     }
   })
 
@@ -121,9 +150,8 @@ describe("the wire agrees with the fixture", () => {
 describe("an entry's reference and a function's name", () => {
   const [{message: openMessage}] = fixture.shell.filter(({verb}) => verb === "open")
   const opens = (ref) => decodeShellMessage({...openMessage, args: {...openMessage.args, ref}}).ok
-  const grants = (ref) => isRequest("grant", {ref})
 
-  test("one pattern reads the kind's letter: invoke takes r, open takes t, a grant either", () => {
+  test("one pattern reads the kind's letter: invoke takes r, open takes t", () => {
     assert.equal(isReagentRef("r:local.x:1.0.0"), true)
     for (const ref of ["c:local.x", "tincture:local.x", "reagent:local.x:1.0.0", "t:local.x", "local.x"]) {
       assert.equal(isReagentRef(ref), false, ref)
@@ -138,7 +166,6 @@ describe("an entry's reference and a function's name", () => {
     for (const {ref, kind} of valid) {
       assert.equal(isReagentRef(ref), kind === "r", ref)
       assert.equal(opens(ref), kind === "t", ref)
-      assert.equal(grants(ref), true, ref)
     }
     // What the server reads past the letter is its own; a reference that
     // does not lead with r: or t: is refused here already.
@@ -147,7 +174,6 @@ describe("an entry's reference and a function's name", () => {
     for (const {ref} of otherKinds) {
       assert.equal(isReagentRef(ref), false, ref)
       assert.equal(opens(ref), false, ref)
-      assert.equal(grants(ref), false, ref)
     }
   })
 

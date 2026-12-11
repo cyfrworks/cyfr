@@ -520,8 +520,8 @@ defmodule Arca.EntryStorage do
   - `:query` - Text search in name/description
   - `:category` - Filter by category
   - `:limit` - Max results (default 100); `:none` returns every row —
-    callers that feed completeness-sensitive answers (consent bootstrap,
-    provenance maps, prune) must use it, a page here silently truncates
+    callers that feed completeness-sensitive answers (provenance maps,
+    prune) must use it, a page here silently truncates
   """
   def list_entries(actor, opts \\ [])
 

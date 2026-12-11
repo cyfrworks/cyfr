@@ -9,9 +9,8 @@ defmodule Prima.Manifest do
 
   `decode/1` and `decode_strict/1` normalize a manifest from its storage
   representations (nil, JSON string, map) into a map. `validate/2` holds a
-  decoded manifest to the schema; the `needs`, `caps` and `provides`
-  blocks are `Prima.Manifest.Needs`, `Prima.Manifest.Caps` and
-  `Prima.Manifest.Provides`, a reagent's declared actions
+  decoded manifest to the schema; the `needs` and `caps` blocks are
+  `Prima.Manifest.Needs` and `Prima.Manifest.Caps`, a reagent's declared actions
   `Prima.Manifest.Asks`, the libraries built into it
   `Prima.Manifest.Embeds`, the tincture's frame, streams and
   actions `Prima.Manifest.Tincture`, and the operations'
@@ -25,18 +24,18 @@ defmodule Prima.Manifest do
   `Arca.Files`, and the canvas's own check.
   """
 
-  alias Prima.Manifest.{Asks, Caps, Embeds, Needs, Provides, Results, Tincture}
+  alias Prima.Manifest.{Asks, Caps, Embeds, Needs, Results, Tincture}
 
   # The closed top-level key roster — every field a manifest may carry,
   # which is also the roster reagent-guide.md documents. Identity fields
   # are validated against the directory at registration; presentational
-  # fields are free text; `needs`/`caps`/`provides` delegate to their owners.
+  # fields are free text; `needs`/`caps` delegate to their owners.
   @known_keys ~w(
     name version publisher
     description license tags category
     needs caps dependencies embeds tincture
     examples defaults forked_from
-    agent provides
+    agent
     results asks
   )
 
@@ -49,13 +48,13 @@ defmodule Prima.Manifest do
 
   # The blocks whose refusal is a term of their own, worded by their
   # owner's `words/1`; every other block's refusal is its sentence.
-  @termed [:invalid_caps, :invalid_needs, :invalid_provides]
+  @termed [:invalid_caps, :invalid_needs]
 
   @typedoc """
   One refusal: the block's tag and its detail. The block validators speak
-  in sentences; `needs`, `caps` and `provides` in their own terms
-  (`t:Prima.Manifest.Needs.error/0`, `t:Prima.Manifest.Caps.error/0`,
-  `t:Prima.Manifest.Provides.error/0`), which `words/1` words.
+  in sentences; `needs` and `caps` in their own terms
+  (`t:Prima.Manifest.Needs.error/0`, `t:Prima.Manifest.Caps.error/0`),
+  which `words/1` words.
   """
   @type failure :: {atom(), term()}
 
@@ -74,13 +73,12 @@ defmodule Prima.Manifest do
   A `validate/2` refusal in a person's words: the block, what is wrong
   with it and what to do, never its term. A block that refuses in its own
   terms words them (`Prima.Manifest.Caps.words/1`,
-  `Prima.Manifest.Needs.words/1`, `Prima.Manifest.Provides.words/1`);
-  every other block's refusal is its sentence.
+  `Prima.Manifest.Needs.words/1`); every other block's refusal is its
+  sentence.
   """
   @spec words(failure()) :: String.t()
   def words({:invalid_caps, _detail} = failure), do: Caps.words(failure)
   def words({:invalid_needs, _detail} = failure), do: Needs.words(failure)
-  def words({:invalid_provides, _detail} = failure), do: Provides.words(failure)
   def words({tag, sentence}) when is_failure(tag, sentence), do: sentence
 
   @doc """
@@ -208,9 +206,8 @@ defmodule Prima.Manifest do
   @doc """
   Whether a manifest names a dependency: a non-empty `dependencies.static`
   as `Prima.Manifest.Dependencies` reads it. A `dependencies.dynamic`
-  block names no dependency, since a reagent it reaches holds no
-  authority and is neither pulled nor consented; a block that does not
-  read names none. The one reading of the fact, for every reader.
+  block names no dependency, since a reagent it names is never pulled
+  and a call to it is refused; a block that does not read names none. The one reading of the fact, for every reader.
   """
   @spec declares_dependencies?(term()) :: boolean()
   def declares_dependencies?(manifest) when is_map(manifest),
@@ -255,11 +252,7 @@ defmodule Prima.Manifest do
         reagent's own reference — or one on a manifest that is not a
         reagent's (`Prima.Manifest.Embeds.validate/2`);
       * a malformed `dependencies` block, which feeds activation-graph and
-        release-digest validation;
-      * a malformed `provides` block, or one naming a dependency
-        `dependencies.static` does not. Whether that dependency declares
-        the need it provides for is the registry's check at publish, since
-        the dependency's manifest is not knowable here.
+        release-digest validation.
 
   A value that is not a map declares nothing and passes; decoding is
   `decode_strict/1`'s.
@@ -287,8 +280,7 @@ defmodule Prima.Manifest do
          :ok <- validate_agent_block(manifest),
          :ok <- Asks.validate(manifest),
          :ok <- validate_embeds_block(manifest, opts),
-         :ok <- validate_dependencies_block(manifest),
-         :ok <- Provides.validate(manifest) do
+         :ok <- validate_dependencies_block(manifest) do
       :ok
     else
       {:error, {tag, detail}} -> {:error, {:invalid_manifest, [{tag, detail}]}}
@@ -305,28 +297,6 @@ defmodule Prima.Manifest do
       :error -> Embeds.validate(manifest)
     end
   end
-
-  @doc """
-  Whether a `tincture.connect` entry is a bare domain with an optional
-  `*.` prefix — the grammar the served page's CSP `connect-src` is built
-  from. Rejects a wildcard without a domain, IP addresses, paths, ports,
-  schemes, and characters outside the domain grammar.
-  """
-  @spec valid_connect_domain?(term()) :: boolean()
-  def valid_connect_domain?(domain) when is_binary(domain) do
-    base = String.replace_prefix(domain, "*.", "")
-
-    cond do
-      domain == "*" -> false
-      String.contains?(domain, "/") -> false
-      String.contains?(domain, ":") -> false
-      String.contains?(domain, " ") -> false
-      not Regex.match?(~r/\A[a-zA-Z0-9][a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\z/, base) -> false
-      true -> true
-    end
-  end
-
-  def valid_connect_domain?(_), do: false
 
   @doc """
   A manifest value as a map: nil is the empty manifest, a map is itself,
@@ -465,31 +435,21 @@ defmodule Prima.Manifest do
   defp valid_agent_model?(model) when is_binary(model) and model != "", do: true
   defp valid_agent_model?(_), do: false
 
-  # The tincture block is presentation metadata, one capability grant —
-  # `connect` feeds the served page's CSP connect-src — and the frame
-  # declaration (`Prima.Manifest.Tincture`). Shapes are enforced for the
-  # keys the system reads (unknown extras stay open — the rest of the block
-  # is descriptive); connect entries are held to the same domain grammar the
-  # CSP builder applies, so a bad entry refuses at publish instead of
-  # being dropped silently at serve time.
+  # The tincture block is presentation metadata and the frame declaration
+  # (`Prima.Manifest.Tincture`). Shapes are enforced for the keys the
+  # system reads (unknown extras stay open — the rest of the block is
+  # descriptive). A page reaches CYFR alone, so a block that declares
+  # `connect`, origins outside it, is refused rather than read.
   defp validate_tincture_block(%{"tincture" => tincture} = manifest) when is_map(tincture) do
-    connect = tincture["connect"]
-
     cond do
       not (is_nil(tincture["entry"]) or is_binary(tincture["entry"])) ->
         {:error, {:invalid_tincture, "tincture.entry must be a string"}}
 
-      not (is_nil(connect) or is_list(connect)) ->
-        {:error, {:invalid_tincture, "tincture.connect must be a list of domains"}}
-
-      is_list(connect) and Enum.reject(connect, &valid_connect_domain?/1) != [] ->
-        bad = connect |> Enum.reject(&valid_connect_domain?/1) |> Enum.map(&show/1)
-
+      Map.has_key?(tincture, "connect") ->
         {:error,
          {:invalid_tincture,
-          "tincture.connect names #{Enum.join(bad, ", ")}; each entry is a bare domain " <>
-            "such as api.example.com or *.example.com, with no scheme, port, path, " <>
-            "IP address or bare wildcard"}}
+          "tincture.connect is not a key a tincture declares: its page talks to CYFR " <>
+            "alone, and its reagents reach the hosts their manifests declare"}}
 
       not (is_nil(tincture["media"]) or is_map(tincture["media"])) ->
         {:error, {:invalid_tincture, "tincture.media must be an object"}}

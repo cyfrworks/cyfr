@@ -14,10 +14,7 @@
   # be the opaque `:sets.set/1`. Ecto.Multi.new/0's struct literal holds the
   # empty map `:sets.new(version: 2)` builds there (MapSet itself types the
   # field as term()), and Dialyzer reports each Ecto.Multi.run/3 on it as a
-  # call without the opaque term. The struct and the pipeline are Ecto's
-  # public API.
-  {"lib/arca/consent_storage.ex", :call_without_opaque},
-  # The same Ecto.Multi.new/0 literal handed to Ecto.Multi.run/3, in
-  # prepare_transaction/2.
-  {"lib/arca/repo.ex", :call_without_opaque},
+  # call without the opaque term, in prepare_transaction/2. The struct and
+  # the pipeline are Ecto's public API.
+  {"lib/arca/repo.ex", :call_without_opaque}
 ]

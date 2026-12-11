@@ -363,11 +363,8 @@ defmodule Aqua.PromptTest do
                 "included (`files.delete`, `storage.delete`, `http.delete`, `http.post`, " <>
                 "`http.put`, `http.patch`): call those only for what the person asked.\n- Use " <>
                 "an `entry_ref` a search or a list answered exactly as it came; never build " <>
-                "one by hand. A reagent the person granted runs when you call " <>
-                "`execution.run` with its `function` and `args`; one with no grant does not, " <>
-                "and `request_setup` asks for it.\n- Never ask for a secret or a credential in " <>
-                "a reply, and never keep one: a reagent that needs one is set up through " <>
-                "`request_setup`.\n" <>
+                "one by hand. " <>
+                "A reagent runs when you call `execution.run` with its `function` and `args`; what it needs that its person has not allowed, a key among them, it asks them for on their screen as it runs.\n- Never ask for a secret or a credential in a reply, and never keep one: the person enters a key on the Vault page, and a reagent asks for it as it runs.\n" <>
                 "- When you need the person to decide, ask in your reply: the question in one " <>
                 "sentence and the choices as a short list. Finish or stop what you started " <>
                 "first, since your turn ends with that reply.\n" <>
@@ -378,9 +375,9 @@ defmodule Aqua.PromptTest do
                 "- A program on the Programs page, such as `gh`, is a command CYFR runs for you: `program.list` names them, `program.start` runs one with the words after its command and answers what it printed, `program.wait` waits for more and `program.read` reads it again from the `next` an answer gave, `program.send` types on it, and `program.stop` stops it once you have what you need. A run ends with your turn, so wait on it with `program.wait` as long as it takes, and answer when it has ended. To wait for a time, call `aqua.wait` with `until`. A message that arrives ends a wait early.\n" <>
                 "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs.\n" <>
                 "- A call that fails: read why, adjust and try once more, never the " <>
-                "same failing call twice. `setup_required` is answered by `request_setup`; " <>
-                "`authorization_required` by one retry, then by saying the reagent is " <>
-                "authorized from the Vault page; `tool_denied` by saying Aqua's tools need " <>
+                "same failing call twice. " <>
+                "A run that stopped at a question waits for its person's answer on their screen; `authorization_required` is answered by one retry, then by saying the reagent is authorized from the Vault page; " <>
+                "`tool_denied` by saying Aqua's tools need " <>
                 "it.\n- When a scroll's steps have changed under you, propose the change " <>
                 "with `aqua.skill_update`: it waits in the thread for the person to save it." <>
                 "\n- Follow a scroll as this athanor's procedure, one your job carries or one " <>

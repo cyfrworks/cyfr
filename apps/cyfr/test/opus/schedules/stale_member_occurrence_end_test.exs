@@ -184,7 +184,6 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
         cron_expression: "30 * * * *",
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
-        profile_id: "prof_test",
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
       })

@@ -6,25 +6,31 @@ defmodule Aqua.Loop do
   The agent loop: one turn, run by the process that holds its slot.
 
   The loop decides and runs every call of a turn: each is decided
-  (`Aqua.Loop.Policy`) and nothing is asked, a refusal is closed as its
-  own result, reads run beside each other and everything else alone, each
-  in a worker of its own. A launch stands on its reagent's grant:
-  `Aqua.Launch` runs it as the turn's person while the turn holds its
-  slot, so the application takes a root of its own, held to what the
-  decision read, and the turn goes on when it ends. A launch naming an account its reagent's own
-  profile does not bind ends the turn as setup required, naming the reagent
-  and the account: the person grants it there, and the retry is a new
-  turn, since this one's authority never widens.
+  (`Aqua.Loop.Policy`), a refusal is closed as its own result, reads run
+  beside each other and everything else alone, each in a worker of its
+  own. Under the soul's `tools_mode` `manual` a call asks its person
+  first, where it runs: the `tool <key>` question of its step
+  (`Sanctum.Questions.ask_step/3`), a standing always or no answering it
+  at once. A watched turn's call waits for the answer, as a call that
+  waits does, until it is answered or the turn is stopped; an unwatched
+  turn's question is left, and the turn stops at it. A step's call runs
+  once, so "this time" covers that call. A turn runs under the mode it
+  began with, as under the tools: a switch holds from the next turn. A
+  launch stands on its
+  reagent's own manifest: `Aqua.Launch` runs it as the turn's person
+  while the turn holds its slot, so the application takes a root of its
+  own, held to what the decision read, and the turn goes on when it
+  ends.
 
   A turn is no execution. It takes its slot (`Aqua.Slots`), captures its
   athanor's standing and starts under it (`Arca.TurnStorage`'s "The
   turn's standing"), and reaches exactly what its soul's tool list names
-  (`Prima.Authority.turn/3`), with no consent behind it: toward CYFR the
-  caller is Aqua, and the member whose turn it is stays the worker the
-  turn's row, its posts and its usage name. Each reagent it runs, a hand,
-  a model's call or describe, is a root of its own under the reagent's
-  own grant, naming the turn and its step; a catalog or outside call goes
-  through the gate with the turn's lineage.
+  (`Prima.Authority.turn/4`), asking first under `manual`: toward CYFR
+  the caller is Aqua, and the member whose turn it is stays the worker
+  the turn's row, its posts and its usage name. Each reagent it runs, a
+  hand, a model's call or describe, is a root of its own on the
+  reagent's own manifest, naming the turn and its step; a catalog or
+  outside call goes through the gate with the turn's lineage.
 
   Every write goes through `Aqua.Tape` under the actor's guest-planed
   context; the loop process never runs a child on itself. A loop writes
@@ -53,15 +59,16 @@ defmodule Aqua.Loop do
 
   A turn a schedule's line started (origin `schedule`, `Aqua.ScheduleTurns`)
   runs as any turn of its member. A refused call is no question, so the
-  turn goes on without it.
+  turn goes on without it; under `manual` a call whose question nobody
+  answered yet stops the turn, the question left on its person's screens
+  (`Sanctum.Questions`).
 
   ## A schedule of a reagent
 
-  A turn cannot bind a profile to a timer: the binding is the person's
-  consent, which nothing on the guest plane gives. So a turn's own
-  `schedule.create` of a reagent is answered here, never dispatched: the
-  Schedules page's New Schedule form, filled in with what the call asked
-  (`PrismWeb.SchedulesLive`'s `?new`), is offered to the turn's sender as
+  A turn's own `schedule.create` of a reagent is answered here, never
+  dispatched: the Schedules page's New Schedule form, filled in with what
+  the call asked (`PrismWeb.SchedulesLive`'s `?new`), is offered to the
+  turn's sender as
   a `navigate` intent: the link every `ui.navigate` makes under their
   chat. It is marked `open`, which their screen follows at once, only in a
   turn that may move the screen as `ui.thread.show` may: Aqua's own,
@@ -126,12 +133,16 @@ defmodule Aqua.Loop do
   # each note this large at most.
   @flush_call Aqua.Loop.Policy.flush_call()
   @flush_note_max_bytes 64 * 1024
+  # A step's question under `manual` is read again this often while the
+  # turn waits on it, and can be answered for this long.
+  @ask_poll_ms 1_000
+  @ask_deadline_s 24 * 60 * 60
   # A turn's schedule of a reagent: what the Schedules form holds, and the
   # answer once it is offered (`schedule_form/2`).
   @aqua_line Arca.CronSchedule.aqua_line()
-  @schedule_form_args ~w(name cron_expression reference profile_id input missed_runs catch_up_limit)
+  @schedule_form_args ~w(name cron_expression reference input missed_runs catch_up_limit)
   @schedule_form_holds "The person's Schedules form holds name, cron_expression, reference, " <>
-                         "profile_id, input {\"function\": name, \"args\": {…}}, and missed_runs " <>
+                         "input {\"function\": name, \"args\": {…}}, and missed_runs " <>
                          "(skip, or catch_up with a whole catch_up_limit)"
   @schedule_form_once "A reagent's schedule made through the person's Schedules form recurs by " <>
                         "cron_expression: a run at one time (at) is not on the form"
@@ -254,45 +265,9 @@ defmodule Aqua.Loop do
   # A brain not set up is said as the brain's own state
   # (`Aqua.Loop.Turn`), a line that points at the Aqua page.
   defp never_ran(ctx, slot, turn, reason) do
-    reason = moved(ctx, turn, reason)
     say_unrun(ctx, turn, reason)
     end_unrun(ctx, slot, turn, reason)
   end
-
-  # A brain's pinned grant given again, taken back or revoked: said as the
-  # member whose turn it is, with what starts it again where it is read
-  # (`source/2`).
-  defp moved(ctx, turn, :consent_moved = reason) do
-    member =
-      case Aqua.Files.Index.snapshot(ctx, turn.agent) do
-        {:ok, %{agent: %{title: title}}} when is_binary(title) -> title
-        _unread -> turn.agent
-      end
-
-    {reason, member, source(ctx, turn)}
-  end
-
-  defp moved(_ctx, _turn, reason), do: reason
-
-  # What starts the member again where its refusal is read
-  # (`Aqua.Loop.Turn.again/1`), a message held to the person's own line
-  # (`Aqua.Tape.own_line?/2`): a line in their name they did not write, a
-  # workspace's opening among them, is no message of theirs to send again.
-  defp source(ctx, turn) do
-    case Turn.again(turn) do
-      :message -> if own_line?(ctx, turn), do: :message, else: :none
-      then -> then
-    end
-  end
-
-  defp own_line?(ctx, %{message_id: id, requested_by: person}) when is_binary(id) do
-    case Tape.message(ctx, id) do
-      {:ok, row} -> Tape.own_line?(row, person)
-      _unread -> false
-    end
-  end
-
-  defp own_line?(_ctx, _turn), do: false
 
   # A turn that never ran says why in the thread where the person can act
   # on it: a brain whose provider refused its key, in the provider's
@@ -319,9 +294,6 @@ defmodule Aqua.Loop do
     do: unrun_line(ctx, turn, turn_words(reason))
 
   defp say_unrun(ctx, turn, {:tools_invalid_entry, _entry} = reason),
-    do: unrun_line(ctx, turn, turn_words(reason))
-
-  defp say_unrun(ctx, turn, {:consent_moved, _member, _then} = reason),
     do: unrun_line(ctx, turn, turn_words(reason))
 
   # The member's pinned settings moved while its start read its servers.
@@ -381,22 +353,19 @@ defmodule Aqua.Loop do
   end
 
   # The spec of a continued turn, built from its row alone: its authority
-  # again from the soul's list at the pinned digest (`Turn.build/3`). A
-  # brain's pin that no longer loads, bound again, taken back or revoked
-  # by its person, or the member's pinned settings moved, ends the turn
-  # said in its thread as it is mid-turn (`moved/3`); the runner ends it
-  # with the same sentence as its error. A spec that cannot be built gives
-  # the slot back.
+  # again from the soul's list at the pinned digest (`Turn.build/3`). The
+  # member's pinned settings moved ends the turn said in its thread as it
+  # is mid-turn; the runner ends it with the same sentence as its error. A
+  # spec that cannot be built gives the slot back.
   defp rebuilt(ctx, slot, turn) do
     case Turn.build(ctx, turn, excerpt?: false) do
       {:ok, spec} ->
         {:ok, spec}
 
-      {:error, reason} when reason in [:consent_moved, :agent_moved] ->
+      {:error, :agent_moved = reason} ->
         Aqua.Slots.give_back(slot)
-        said = moved(ctx, turn, reason)
-        _ = unrun_line(ctx, turn, turn_words(said))
-        {:error, said}
+        _ = unrun_line(ctx, turn, turn_words(reason))
+        {:error, reason}
 
       refused ->
         Aqua.Slots.give_back(slot)
@@ -1259,25 +1228,12 @@ defmodule Aqua.Loop do
 
   # The runnable steps in source order; a group of reads runs beside
   # itself, everything else alone; a steer that arrived skips what has
-  # not started. A launch naming an account its reagent's profile does not
-  # bind ends the turn as setup required, with nothing else of the
-  # response started.
+  # not started.
   defp dispatch(%State{} = state, items) do
-    {runnable, state, setup} =
-      Enum.reduce(items, {[], state, nil}, fn item, {_runnable, state, _setup} = acc ->
-        decide(state, item, acc)
-      end)
+    {runnable, state} =
+      Enum.reduce(items, {[], state}, fn item, acc -> decide(item, acc) end)
 
-    runnable = Enum.reverse(runnable)
-
-    case setup do
-      nil -> run_dispatched(state, runnable)
-      setup -> end_for_account(state, setup)
-    end
-  end
-
-  defp run_dispatched(%State{} = state, runnable) do
-    case run_groups(state, Policy.group(runnable)) do
+    case run_groups(state, Policy.group(Enum.reverse(runnable))) do
       {:halt, result, state} ->
         {:halt, result, state}
 
@@ -1286,16 +1242,12 @@ defmodule Aqua.Loop do
     end
   end
 
-  # A launch the turn ends on decides nothing after it: what is left of
-  # the response is skipped with the turn.
-  defp decide(_state, _item, {_runnable, _state_acc, setup} = acc) when setup != nil, do: acc
-
   # An ask names a tool its harness was handed, by the whole name it asked
   # by, or it is refused before anything else reads it: before it resolves,
   # so an unhanded ask that would not resolve is refused as unhanded too.
   # The refusal names the tool as the person's list does, by the key an
   # outside name spells (`Binding.host_name/1`), any other as it was asked.
-  defp decide(_state, %{step: step} = item, {runnable, state, setup} = acc) do
+  defp decide(%{step: step} = item, {_runnable, state} = acc) do
     name = Map.get(item, :asked)
 
     if unhanded?(state, step, name) do
@@ -1306,7 +1258,7 @@ defmodule Aqua.Loop do
         {:error, {:denied, "#{listed_as(name)} is not one of the tools this work has"}}
       )
 
-      {runnable, state, setup}
+      acc
     else
       decide_handed(state, item, acc)
     end
@@ -1317,7 +1269,7 @@ defmodule Aqua.Loop do
   defp decide_handed(
          %State{restricted?: true},
          %{step: step, call: {:ok, %Call{} = call}} = item,
-         {_runnable, state, _setup} = acc
+         {_runnable, state} = acc
        ) do
     if Policy.replay_safe?(call) do
       decide_open(item, acc)
@@ -1351,12 +1303,12 @@ defmodule Aqua.Loop do
   # A call refused as it resolved never ran: it closes denied, as the
   # policy closes a call it refuses, in the refusal's sentence, and a page
   # is answered the refusal's class (`Aqua.PageCalls.answer/3`).
-  defp decide_open(%{step: step, call: {:error, reason}}, {runnable, state, setup}) do
+  defp decide_open(%{step: step, call: {:error, reason}}, {runnable, state}) do
     close(state, step, nil, {:error, {:denied, reason}})
-    {runnable, state, setup}
+    {runnable, state}
   end
 
-  defp decide_open(%{step: step, call: {:ok, %Call{} = call}} = item, {runnable, state, setup}) do
+  defp decide_open(%{step: step, call: {:ok, %Call{} = call}} = item, {runnable, state}) do
     decision =
       cond do
         refusal = flush_refusal(step, call) ->
@@ -1367,52 +1319,24 @@ defmodule Aqua.Loop do
       end
 
     case decision do
-      :run ->
-        {[item | runnable], state, setup}
-
-      # A launch carries what its decision read to its dispatch, which
-      # holds the run to it (`Aqua.Launch.run/3`).
-      {:run, decided} ->
-        {[Map.put(item, :decided, decided) | runnable], state, setup}
-
-      # Closed before it ran, as the policy closes a call it refuses.
-      {:setup_required, app, {need, account}} ->
-        close(state, step, call, {:error, {:denied, not_granted(app, account)}})
-        {runnable, state, setup || {app, need, account}}
+      # A call that asks its person first runs once allowed: the question
+      # is asked where it runs (`run_one/2`, `run_launch/2`).
+      {:ask, _key, then} ->
+        {[runnable_as(item, then) | runnable], state}
 
       {refused, message} when refused in [:deny, :refuse] ->
         close(state, step, call, {:error, {:denied, message}})
-        {runnable, state, setup}
+        {runnable, state}
+
+      then ->
+        {[runnable_as(item, then) | runnable], state}
     end
   end
 
-  # What a launch naming an account its reagent does not bind answers:
-  # the account and the reagent, never a vault entry.
-  defp not_granted(reagent, account),
-    do:
-      "The account #{inspect(account)} is not granted to #{reagent}: a person grants it on " <>
-        "the reagent's profile, and the launch is asked again in a new turn"
-
-  # The turn ends on a launch naming an account its reagent's profile does not
-  # bind: nothing else of the response starts, and the person is asked to
-  # grant that account on the reagent's own profile. The retry is a new turn.
-  defp end_for_account(%State{} = state, {app, need, account} = setup) do
-    _ =
-      Tape.skip_steps(
-        guest(state),
-        state.turn,
-        "the turn ended: #{app} needs the account #{inspect(account)} granted"
-      )
-
-    announce(state, :consent_required, %{
-      ref: app,
-      user_id: ctx(state).user_id,
-      account: %{name: account, need: need},
-      message_id: state.turn.message_id
-    })
-
-    {:halt, {:failed, {:setup_required, setup}}, state}
-  end
+  # A launch carries what its decision read to its dispatch, which holds
+  # the run to it (`Aqua.Launch.run/3`).
+  defp runnable_as(item, :run), do: item
+  defp runnable_as(item, {:run, decided}), do: Map.put(item, :decided, decided)
 
   # Every group's outcome rides out: a group that stopped the turn on an
   # unknown outcome halts the dispatch with the pause it established.
@@ -1446,6 +1370,7 @@ defmodule Aqua.Loop do
 
     case outcome do
       {:uncertain, step, reason, rest} -> stop_uncertain(state, step, reason, rest)
+      {:left, key, rest} -> stop_left(state, key, rest)
       {:ended, ended} -> harness_over(state, ended)
       :ok -> {:ok, state}
     end
@@ -1495,6 +1420,7 @@ defmodule Aqua.Loop do
     outcome =
       case answer do
         {:ok, {:uncertain, step, reason}} -> {:uncertain, step, reason}
+        {:ok, {:left, _step, key}} -> {:left, key}
         {:ok, _} -> :ok
         {:exit, reason} -> settle_dead(state, item, reason)
       end
@@ -1502,6 +1428,9 @@ defmodule Aqua.Loop do
     state = activity(state, [item], :done)
 
     case outcome do
+      {:left, key} ->
+        stop_left(state, key, [])
+
       # A note's unknown outcome is recorded on it, and neither stops nor
       # restricts the turn.
       {:uncertain, %{purpose: "flush"} = step, reason} ->
@@ -1561,6 +1490,9 @@ defmodule Aqua.Loop do
         case result do
           {:uncertain, step, reason} ->
             {{:uncertain, step, reason, Map.values(running) ++ pending_items(pending)}, state}
+
+          {:left, _step, key} ->
+            {{:left, key, Map.values(running) ++ pending_items(pending)}, state}
 
           _ ->
             collect(state, pending, running, cap)
@@ -1634,8 +1566,131 @@ defmodule Aqua.Loop do
   defp run_one(%State{} = state, %{step: step, call: {:ok, %Call{} = call}} = item) do
     case still_offered(state, item, call) do
       :ok -> dispatch_one(state, step, call)
+      {:ask, key} -> asked_then(state, step, call, key, fn -> dispatch_one(state, step, call) end)
       {:denied, message} -> settle_denied(state, step, call, message)
     end
+  end
+
+  # A call under `manual` runs once its person allowed its step's
+  # `tool <key>` question; refused, it closes denied as a refused call
+  # does. An unwatched turn's question is left: the step closes refused
+  # in the gate's words for a call with no answer, and the turn stops at
+  # it (`{:left, step, key}`).
+  defp asked_then(%State{} = state, step, call, key, run) do
+    case asked(state, step, call, key) do
+      :allowed ->
+        run.()
+
+      :left ->
+        case settle_denied(state, step, call, ask_words(:left, key)) do
+          :ok -> {:left, step, key}
+          uncertain -> uncertain
+        end
+
+      refused ->
+        settle_denied(state, step, call, ask_words(refused, key))
+    end
+  end
+
+  # What a call its person did not allow closes with.
+  defp ask_words(:denied, key), do: "Its person said no to #{key}, so it did not run."
+  defp ask_words(:left, key), do: turn_words({:tool_unanswered, key})
+  defp ask_words({:refused, reason}, _key), do: turn_words(reason)
+
+  # The step's question, asked by the soul with the person's Aqua as its
+  # caller of the turn's person, watched as the turn's origin says
+  # (`Sanctum.Questions.ask_step/3`). One that opens is read again every
+  # `@ask_poll_ms` until it is answered, while the turn waits on it;
+  # a Stop ends the worker that waits. Past its deadline it can no longer
+  # be answered, and is taken as left.
+  defp asked(%State{} = state, step, call, key) do
+    deadline = DateTime.add(DateTime.utc_now(), @ask_deadline_s, :second)
+
+    request = %{
+      line: {:tool, key},
+      summary: summary_text(state.spec.agent["title"] || "Aqua", key),
+      operation: operation_text(key, call.args),
+      masked: false,
+      # The same key and arguments, rebuilt on a resume, take the same
+      # digest, so the step is answered by the question it asked already.
+      request_digest:
+        :sha256
+        |> :crypto.hash(:erlang.term_to_binary({key, call.args}, [:deterministic]))
+        |> Base.encode16(case: :lower)
+    }
+
+    ctx(state)
+    |> Sanctum.Questions.ask_step(
+      %{turn_id: state.turn.id, step_id: step.id, deadline: deadline},
+      request
+    )
+    |> answered(ctx(state), deadline)
+  end
+
+  defp answered({:answer, :allowed}, _ctx, _deadline), do: :allowed
+  defp answered({:answer, {:allowed, _entry}}, _ctx, _deadline), do: :allowed
+  defp answered({:answer, :denied}, _ctx, _deadline), do: :denied
+  defp answered({:answer, :asked}, _ctx, _deadline), do: :left
+  defp answered({:answer, {:none, reason}}, _ctx, _deadline), do: {:refused, {:none, reason}}
+
+  defp answered({:pending, ref}, ctx, deadline) do
+    if DateTime.compare(DateTime.utc_now(), deadline) == :lt do
+      Process.sleep(@ask_poll_ms)
+      answered(Sanctum.Questions.decision(ctx, ref), ctx, deadline)
+    else
+      :left
+    end
+  end
+
+  # What the card says: the member asks to call the key. A card's words
+  # are written to the question's own rule (`Sanctum.Questions.text_rule/0`),
+  # so every call asks: a character the rule refuses is shown as its JSON
+  # escape, a backslash, `u` and four hexadecimal digits, so the person
+  # sees it is there, and a summary over the rule's length keeps the key
+  # whole and shortens the member's title, or itself, to an ellipsis.
+  defp summary_text(title, key) do
+    %{summary_max: limit, summary_refuses: refuses} = Sanctum.Questions.text_rule()
+    tail = " asks to call " <> escaped(key, refuses)
+    room = max(limit - length(String.codepoints(tail)), 1)
+    shortened(shortened(escaped(title, refuses), room) <> tail, limit)
+  end
+
+  # What the card shows of the call: its key, then its arguments as the
+  # model wrote them.
+  defp operation_text(key, args) do
+    %{operation_refuses: refuses} = Sanctum.Questions.text_rule()
+
+    text =
+      case Jason.encode(args, pretty: true) do
+        {:ok, json} -> key <> "\n" <> json
+        {:error, _not_json} -> key
+      end
+
+    escaped(text, refuses)
+  end
+
+  defp escaped(text, refused), do: Regex.replace(refused, text, &escape/1)
+
+  # One character as JSON writes it escaped: a pair of UTF-16 halves
+  # past the first plane.
+  defp escape(<<point::utf8>>) when point > 0xFFFF do
+    over = point - 0x10000
+    escape_unit(0xD800 + Bitwise.bsr(over, 10)) <> escape_unit(0xDC00 + Bitwise.band(over, 0x3FF))
+  end
+
+  defp escape(<<point::utf8>>), do: escape_unit(point)
+
+  defp escape_unit(unit),
+    do: "\\u" <> String.pad_leading(Integer.to_string(unit, 16), 4, "0")
+
+  # At most `limit` characters, as the rule counts them (code points),
+  # the last an ellipsis when any were cut.
+  defp shortened(text, limit) do
+    points = String.codepoints(text)
+
+    if length(points) <= limit,
+      do: text,
+      else: Enum.join(Enum.take(points, limit - 1)) <> "…"
   end
 
   # The loop decides from a snapshot `Turn.build/3` took. The person's
@@ -1648,22 +1703,27 @@ defmodule Aqua.Loop do
     case Policy.decide(call, Turn.current_offered(spec), place(state, item.step)) do
       :run -> :ok
       {:run, _decided} -> :ok
-      {:setup_required, _app, _need} -> {:denied, "#{call.tool}.#{call.action} is not allowed"}
+      {:ask, key, _then} -> {:ask, key}
       {_refused, message} -> {:denied, message}
     end
   end
 
   # Where a call is made (`Aqua.Loop.Policy.decide/3`): the member's title
-  # a refusal names and the member's context a launch's account is
-  # resolved under. The host's `program.start` of a program brain is the
-  # brain's own start, not a call of its job, so no offered set refuses it.
+  # a refusal names and the soul's `tools_mode`, read from the turn's
+  # authority. The host's `program.start` of a program brain is the
+  # brain's own start, not a call of its job, so no offered set refuses it
+  # and it asks nothing.
   defp place(%State{} = state, step) do
     if admission?(state, step),
       do: Keyword.put(place(state), :host_start, true),
       else: place(state)
   end
 
-  defp place(%State{spec: spec}), do: [title: spec.agent["title"], ctx: spec.ctx]
+  defp place(%State{spec: spec}),
+    do: [
+      title: spec.agent["title"],
+      tools_mode: if(spec.authority.ask, do: :manual, else: :automatic)
+    ]
 
   # The harness's own start (`Aqua.Harness`), a rule about the step: the
   # turn's admission, by its key.
@@ -1739,19 +1799,6 @@ defmodule Aqua.Loop do
 
       {:error, reason} ->
         {:error, reason}
-    end
-  end
-
-  # The setup form is the consent sheet for the ref, opened on the sender's
-  # page as a launch that needs consent opens it.
-  defp execute(%State{} = state, _step, %Call{kind: :ui, tool: "request_setup", args: args}) do
-    with ref when is_binary(ref) <- Map.get(args, "entry_ref"),
-         {:ok, _parsed} <- Prima.EntryRef.parse(ref) do
-      announce(state, :consent_required, %{ref: ref, user_id: ctx(state).user_id})
-      {:ok, "The setup form for #{ref} is open for the person"}
-    else
-      _invalid ->
-        {:error, "request_setup.open: entry_ref must be an entry's reference, as r:local.x"}
     end
   end
 
@@ -1855,7 +1902,6 @@ defmodule Aqua.Loop do
       {"name", args["name"]},
       {"cron_expression", args["cron_expression"]},
       {"reference", args["reference"]},
-      {"profile_id", args["profile_id"]},
       {"function", input["function"]},
       {"args", input["args"] && Jason.encode!(input["args"])},
       {"missed_runs", args["missed_runs"]},
@@ -1905,13 +1951,29 @@ defmodule Aqua.Loop do
       authority: spec.authority,
       turn: state.turn,
       playground: Aqua.Hands.playground_folder(spec.thread),
-      # A page's call is the page's, not the turn's own: the gate stamps it.
+      # A page's call is the page's, not the turn's own: the gate stamps it,
+      # and a hand a tincture's page runs is that tincture's.
       called_by_page: step.purpose == "page",
+      page_tincture: page_tincture(state, step),
       execution_id: step.child_execution_id,
       step: %{id: step.id, generation: step.generation},
       cancel_handle: handle(state, step)
     })
   end
+
+  # The tincture whose page made a page's call, as its row names it
+  # (`Aqua.PageCalls.row/1`), or nil: a plain page's, and any other step.
+  defp page_tincture(state, %{purpose: "page", message_id: id}) when is_binary(id) do
+    with {:ok, row} <- Tape.message(guest(state), id),
+         reference when is_binary(reference) <- Tape.payload(row)["tincture"],
+         {:ok, %{kind: "t", namespace: publisher, name: name}} <- Prima.EntryRef.parse(reference) do
+      %{publisher: publisher, name: name}
+    else
+      _plain_or_unread -> nil
+    end
+  end
+
+  defp page_tincture(_state, _step), do: nil
 
   # The threads a dispatched call's result joins to its turn.
   defp result_threads(state, step, call, result),
@@ -2279,6 +2341,16 @@ defmodule Aqua.Loop do
     end
   end
 
+  # An unwatched turn's call whose question was left: the turn stops at
+  # it. What else of the response still runs is cancelled, what has not
+  # started is skipped, and the turn ends saying its person has not
+  # answered, the question waiting on their screens.
+  defp stop_left(%State{} = state, key, rest) do
+    cancel_rest(state, rest)
+    _ = Tape.skip_steps(guest(state), state.turn, "the turn stopped at a question to its person")
+    {:halt, {:failed, {:tool_unanswered, key}}, state}
+  end
+
   # The step's mark, the covering aborted row and the pause are one
   # transaction; the slot goes back once the rows moved. A move that fails
   # keeps the slot: the turn still runs.
@@ -2328,6 +2400,16 @@ defmodule Aqua.Loop do
       :ok ->
         launch_within(state, item)
 
+      # Asked in a worker, as a call's question is, while the loop takes
+      # what the harness tells.
+      {:ask, key} ->
+        case worker(state, fn -> asked(state, step, launch, key) end) do
+          {{:ok, :allowed}, state} -> launch_within(state, item)
+          {{:ok, :left}, state} -> launch_refused(state, step, launch, :left, key)
+          {{:ok, refused}, state} -> launch_refused(state, step, launch, refused, key)
+          {{:exit, reason}, state} -> launch_refused(state, step, launch, {:refused, reason}, key)
+        end
+
       {:denied, message} ->
         case settle_denied(state, step, launch, message) do
           :ok -> {:ok, state}
@@ -2337,6 +2419,16 @@ defmodule Aqua.Loop do
   end
 
   defp run_launch(%State{} = state, item), do: launch_within(state, item)
+
+  # A launch its person did not allow closes refused; one whose question
+  # was left stops the turn there.
+  defp launch_refused(state, step, launch, answer, key) do
+    case {settle_denied(state, step, launch, ask_words(answer, key)), answer} do
+      {:ok, :left} -> stop_left(state, key, [])
+      {:ok, _refused} -> {:ok, state}
+      {{:uncertain, step, reason}, _answer} -> stop_uncertain(state, step, reason, [])
+    end
+  end
 
   # What a launch's decision read rides to `Aqua.Launch`, which holds the
   # run to it. The launch runs in a worker while the turn holds its slot,
@@ -2428,19 +2520,9 @@ defmodule Aqua.Loop do
     do: failed_launch(state, step, call, reason, read_threads(state, step.child_execution_id))
 
   # A launch that did not run is closed in its sentence, its reason kept
-  # for a page's answer. A page's call of a reagent that is not granted
-  # asks the person for the grant, as a model's asks with request_setup.
-  defp failed_launch(state, step, call, reason, threads) do
-    closed = close(state, step, call, {:error, {:launch, reason}}, threads)
-
-    with {:ok, _closed} <- closed,
-         "page" <- step.purpose,
-         %Call{target: ref} <- call,
-         %Prima.Refusal{class: :consent_required} <- Sanctum.Refusals.classify(reason),
-         do: announce(state, :consent_required, %{ref: ref, user_id: ctx(state).user_id})
-
-    {closed, state}
-  end
+  # for a page's answer.
+  defp failed_launch(state, step, call, reason, threads),
+    do: {close(state, step, call, {:error, {:launch, reason}}, threads), state}
 
   # What the launched reagent answered, which a page's call is handed
   # as the endpoint hands a frame's.
@@ -3014,9 +3096,6 @@ defmodule Aqua.Loop do
     do: "The model could not be described: #{message}"
 
   def describe(:misfit), do: "The brain's answer was not model:chat's, so it was not used"
-
-  def describe({:setup_required, {app, _need, account}}),
-    do: "setup_required: the account #{inspect(account)} is not granted to #{app}"
 
   def describe({:unknown_model, model}), do: "#{model} is not a model its brain knows"
 

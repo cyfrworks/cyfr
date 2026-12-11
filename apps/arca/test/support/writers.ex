@@ -4,8 +4,8 @@
 defmodule Arca.Test.Writers do
   @moduledoc """
   The fixture writers no production path calls: rows a test needs without
-  the contract that writes them in production (the consent sequence for a
-  profile, admission for an execution).
+  the contract that writes them in production (admission for an
+  execution).
 
   Each writes through the schema's own changeset, over Arca's public
   functions and `Arca.Repo` alone, so a row it writes is one the schema
@@ -16,7 +16,6 @@ defmodule Arca.Test.Writers do
   import Ecto.Query
 
   alias Arca.Schemas.Execution, as: Row
-  alias Arca.Schemas.Profile
 
   # The outcomes an ended execution's attempt may close with, by the
   # status it ends in (`Arca.Execution`'s own table).
@@ -25,49 +24,6 @@ defmodule Arca.Test.Writers do
     "failed" => ["error", "uncertain", "result_lost"],
     "cancelled" => ["cancelled"]
   }
-
-  @doc """
-  A profile row from `attrs`, under a fresh `prof_` id unless `attrs`
-  names one: `{:ok, row}`, `{:error, {:invalid_label, label}}` for a label
-  the label rule refuses, or `{:error, {:invalid, errors}}` for any other
-  field the profile vocabulary refuses. The athanor arrives in `attrs` and
-  its absence raises. A row `attrs` names `status: "revoked"` is written
-  as a revocation leaves one: inserted standing, then revoked with the
-  cause `attrs` names under `revoked_by`, since no insert is revoked.
-  """
-  @spec put_profile(map()) :: {:ok, map()} | {:error, term()}
-  # arca:unscoped-ok the athanor arrives in attrs and its absence fails loudly two lines down.
-  def put_profile(attrs) when is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Test.Writers.put_profile", fn ->
-      _ = Map.fetch!(attrs, :athanor_id)
-      {revocation, attrs} = Map.split(attrs, [:status, :revoked_by])
-      revoked? = revocation[:status] == "revoked"
-      standing = if revoked?, do: %{}, else: Map.take(revocation, [:status])
-      row = attrs |> Map.merge(standing) |> Map.put_new(:id, Prima.UUID7.generate_id("prof"))
-
-      # The schema's changeset holds the row to the profile vocabulary and
-      # carries the active-identity index. A label refusal keeps the typed
-      # shape the consent verbs answer with.
-      case Arca.Repo.insert(Profile.changeset(%Profile{}, row)) do
-        {:error, %Ecto.Changeset{errors: errors}} = refusal ->
-          if Keyword.has_key?(errors, :label),
-            do: {:error, {:invalid_label, Map.get(row, :label)}},
-            else: refusal
-
-        {:ok, profile} when revoked? ->
-          changes = [status: "revoked", revoked_by: revocation[:revoked_by]]
-
-          {1, _} =
-            Arca.Repo.update_all(from(p in Profile, where: p.id == ^profile.id), set: changes)
-
-          {:ok, struct(profile, changes)}
-
-        result ->
-          result
-      end
-    end)
-    |> Arca.Data.project()
-  end
 
   @doc """
   An execution row with no attempt and no admission, in a status of the

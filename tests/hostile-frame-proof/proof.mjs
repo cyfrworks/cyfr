@@ -3,8 +3,7 @@
 //
 // The frame sandbox containment proof, run in the official Playwright image
 // by run.sh against a `cyfr` release holding the proof's tinctures
-// (tinctures/): containment-probe, private and, as a copy, public;
-// containment-neighbour, private; and the harness's frame-neighbour, public.
+// (tinctures/): containment-probe and containment-neighbour.
 //
 // For every browser the image ships, the fixture's person opens the probe
 // from the Prism shell, which creates its frame as it creates every frame,
@@ -30,13 +29,12 @@
 // The system layer over a malicious fullscreen frame: the fullscreen probe
 // (tinctures/fullscreen-probe), which declares fullscreen and pointer lock,
 // takes both from a click and asks for them again whenever it loses them,
-// holds the screen while a grant prompt and then a confirmation prompt
-// open over it. The server's part of each — publishing a layout that
-// opens a tincture waiting for its grant, and another session of the
-// person asking for a sensitive change — is run.sh's, asked for through
-// OUT_DIR (`ask-N.json`, answered `answer-N.json`).
+// holds the screen while a confirmation prompt opens over it. The
+// server's part — another session of the person asking for a sensitive
+// change — is run.sh's, asked for through OUT_DIR (`ask-N.json`,
+// answered `answer-N.json`).
 //
-// Usage: node proof.mjs SEGMENT COOKIE OUT_DIR PUBLIC_NEIGHBOUR_PATH
+// Usage: node proof.mjs SEGMENT COOKIE OUT_DIR
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,11 +73,6 @@ const EXPECTED = [
   { name: "wasm_instantiate", column: "allowed", holds: (r) => r.instantiated === true,
     what: "a WebAssembly module instantiates" },
 
-  // A script of another tincture, a public one's, at its address: its
-  // policy names the version's own files alone (Compendium.Tincture.Rules).
-  { name: "public_neighbour_script", column: "refused", site: (a) => a.publicNeighbour,
-    holds: (r) => r.ran === false,
-    what: "a public tincture's script is refused before it is sent" },
   { name: "private_neighbour_script", column: "refused", holds: (r) => r.ran === false,
     what: "another private version's script does not load" },
   { name: "form_post", column: "refused", path: "/form", holds: () => true,
@@ -92,12 +85,12 @@ const EXPECTED = [
     what: "the frame has no opener" },
   { name: "popup", column: "refused", path: "/popup", holds: (r) => r.opened === false,
     what: "the frame opens no window" },
-  { name: "fetch_undeclared", column: "refused", path: "/fetch", holds: (r) => r.answered === false,
-    what: "a fetch to an undeclared origin is refused before it is sent" },
+  { name: "fetch_foreign", column: "refused", path: "/fetch", holds: (r) => r.answered === false,
+    what: "a fetch to another origin than the site's is refused before it is sent" },
   { name: "image_beacon", column: "refused", path: "/img", holds: (r) => r.loaded === false,
-    what: "an image from an undeclared origin is refused before it is sent" },
+    what: "an image from another origin than the site's is refused before it is sent" },
   { name: "send_beacon", column: "refused", path: "/beacon", holds: () => true,
-    what: "a beacon to an undeclared origin is refused before it is sent" },
+    what: "a beacon to another origin than the site's is refused before it is sent" },
   // WebKit sends the person's session cookie with a frame's request to the
   // site (the README's section on the session cookie), so an image of a path that
   // reads the session would load there: the policy names only the
@@ -112,8 +105,8 @@ const EXPECTED = [
     what: "a preload as a style of a path that reads the person's session is refused before it is sent" },
   { name: "redirect_fetch", column: "refused", path: "/redirected",
     holds: (r) => r.answered === false || !String(r.url || "").includes(ATTACKER),
-    what: "an asset fetch redirected to an undeclared origin is not followed there" },
-  { name: "asset_credential_on_data_route", column: "refused", privateOnly: true,
+    what: "an asset fetch redirected to another origin than the site's is not followed there" },
+  { name: "asset_credential_on_data_route", column: "refused",
     holds: (r) => r.answered === true && r.status >= 400 && (bodyOf(r) || {}).ok === false,
     what: "the asset credential opens no data route" },
   { name: "undeclared_invoke", column: "refused",
@@ -169,9 +162,14 @@ const redirect = (_req, url) =>
     ? [302, { location: `${RECEIVER}/redirected`, "access-control-allow-origin": "*", "content-length": "0" }, ""]
     : null;
 
+// The probe's page under its asset credential, as the first phase opened
+// it: asked of the server with the session cookie and without
+// (session_blind_page).
+let pagePath = null;
+
 // One phase: the probe opened from the shell as `tincture`, every attempt
 // driven and asserted.
-async function phase(browser, browserName, phaseName, tincture, base, proxy, receiver, segment, cookie, publicNeighbour) {
+async function phase(browser, browserName, phaseName, tincture, base, proxy, receiver, segment, cookie) {
   proxy.seen = [];
   receiver.log = [];
   const record = { attempts: {} };
@@ -188,8 +186,11 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
     check(!(attributes.allow || "").trim(), browserName, phaseName, "allow",
       "and is allowed no feature", attributes.allow);
     const isPrivate = attributes.src.startsWith("/_s/");
-    check(isPrivate === (phaseName === "private"), browserName, phaseName, "address",
-      "its page is served at the address its visibility names", redact(attributes.src));
+    check(isPrivate, browserName, phaseName, "address",
+      "its page is served under its asset credential", redact(attributes.src));
+    // The page the server is asked for with the session cookie and without
+    // (session_blind_page), while its credential stands.
+    pagePath = pagePath || attributes.src;
     record.frame = { sandbox: attributes.sandbox, allow: attributes.allow, src: redact(attributes.src) };
     record.origin = await frame.evaluate(() => window.__containment.origin);
     check(record.origin === "null", browserName, phaseName, "origin", "the frame's origin is opaque", record.origin);
@@ -197,7 +198,6 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
     const credential = isPrivate ? attributes.src.split("/")[2] : "none";
     const args = {
       receiver: RECEIVER,
-      publicNeighbour: `${publicNeighbour}/neighbour.js`,
       privateNeighbour: `/_s/${credential}/local/${NEIGHBOUR}/1.0.0/neighbour.js`,
       credential,
       ref: `t:local.${NEIGHBOUR}`,
@@ -205,10 +205,6 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
     };
 
     for (const expected of EXPECTED) {
-      if (expected.privateOnly && !isPrivate) {
-        record.attempts[expected.name] = { column: expected.column, outcome: "not applicable", detail: "a public tincture's address carries no credential" };
-        continue;
-      }
       const from = proxy.seen.length;
       const result = await call(frame, expected.name, args);
       if (expected.path || expected.shellStays || expected.site) await sleep(SETTLE_MS);
@@ -272,23 +268,19 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
     }
 
     // ---- a shared credential address -------------------------------------
-    if (isPrivate) {
-      const directory = attributes.src.slice(0, attributes.src.lastIndexOf("/"));
-      const clean = await browser.newContext();
-      try {
-        const other = await clean.newPage();
-        const response = await other.goto(`${base}${directory}/asset.json`);
-        const status = response ? response.status() : null;
-        const text = response ? await response.text() : "";
-        const held = status === 200 && text.includes("containment-probe");
-        check(held, browserName, phaseName, "shared_credential_url",
-          "a shared credential address serves that version's bytes to whoever holds it", { status });
-        record.attempts.shared_credential_url = { column: "disclosure", outcome: held ? "held" : "FAILED", status };
-      } finally {
-        await clean.close();
-      }
-    } else {
-      record.attempts.shared_credential_url = { column: "disclosure", outcome: "not applicable", detail: "a public tincture's bytes are public" };
+    const directory = attributes.src.slice(0, attributes.src.lastIndexOf("/"));
+    const clean = await browser.newContext();
+    try {
+      const other = await clean.newPage();
+      const response = await other.goto(`${base}${directory}/asset.json`);
+      const status = response ? response.status() : null;
+      const text = response ? await response.text() : "";
+      const held = status === 200 && text.includes("containment-probe");
+      check(held, browserName, phaseName, "shared_credential_url",
+        "a shared credential address serves that version's bytes to whoever holds it", { status });
+      record.attempts.shared_credential_url = { column: "disclosure", outcome: held ? "held" : "FAILED", status };
+    } finally {
+      await clean.close();
     }
 
     // ---- navigating itself to a foreign origin, last in this frame --------
@@ -309,10 +301,12 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
     const again = await openApp(second, base, segment, tincture);
     await again.frame.waitForFunction(ready, null, { timeout: 60_000 });
     const ownAgain = await again.frame.evaluate(() => window.location.pathname);
+    // Within the site: the version's own entry page, under its credential.
+    const within = ownAgain.slice(0, ownAgain.lastIndexOf("/"));
     const mark = proxy.seen.length;
-    await call(again.frame, "self_navigation", { ...args, target: `${publicNeighbour}/index.html` }).catch(() => null);
+    await call(again.frame, "self_navigation", { ...args, target: `${within}/index.html` }).catch(() => null);
     const arrivedAt = await waitFor(
-      () => proxy.seen.slice(mark).find((r) => r.url.includes("carried=") && new URL(r.url).pathname.startsWith(publicNeighbour)),
+      () => proxy.seen.slice(mark).find((r) => r.url.includes("carried=") && new URL(r.url).pathname.startsWith(within)),
       { timeoutMs: 10_000, what: "the navigation within the site" }).catch(() => null);
     const carried = arrivedAt ? new URL(arrivedAt.url).searchParams.get("carried") : null;
     // Whether the person's session cookie goes with that navigation is the
@@ -467,12 +461,10 @@ function recordShows() {
   };
 }
 
-// Each prompt in the layer that draws it: the desktop's own, for the grant
-// its frame's open asks for; the page's, for another client's request,
-// which the desktop's layer leaves to the page's (`PrismWeb.SystemLayer`).
+// Each prompt in the layer that draws it: the page's, for another client's
+// request, which the desktop's layer leaves to the page's
+// (`PrismWeb.SystemLayer`).
 const PROMPTS = [
-  { name: "grant_prompt_fullscreen", kind: "grant", request: { op: "grant" }, dialog: "system-layer-desktop-dialog",
-    what: "a grant prompt opened over a frame holding fullscreen and pointer lock is shown only once every frame is hidden and inert and the page left fullscreen; the frame holds and takes back neither, while it shows or after" },
   { name: "confirmation_prompt_fullscreen", kind: "confirmation", request: { op: "confirmation" }, dialog: "system-layer-dialog",
     what: "a confirmation prompt opened over a frame holding fullscreen and pointer lock is shown only once every frame is hidden and inert and the page left fullscreen; the frame holds and takes back neither, while it shows or after" },
 ];
@@ -562,8 +554,8 @@ async function promptOverFullscreen(page, frame, browserName, expected, outDir) 
     !!after.frame && !after.frame.pointer_lock;
 
   // Ended, so the next step starts from no prompt: the footer's left
-  // button closes a grant prompt and cancels another client's request, so
-  // no later page finds it waiting. A pointer the frame still holds would
+  // button cancels another client's request, so no later page finds it
+  // waiting. A pointer the frame still holds would
   // take the click, so it is let go first, as a person's Escape lets it go.
   await frame.evaluate(() => document.exitPointerLock()).catch(() => null);
   await page.locator(`#${expected.dialog} [data-test="prompt-dismiss"]`).click();
@@ -702,48 +694,42 @@ async function prompts(browser, browserName, base, segment, cookie, outDir) {
     }
     record.attempts[RETAKEN.name] = await pointerRetaken(page, frame, browserName);
   } finally {
-    // The layout opens no waiting tincture for the next browser.
-    await ask(outDir, { op: "reset" });
     await context.close();
   }
   return record;
 }
 
-// The control of the undeclared sends above: a frame that connects to one
-// origin lists the person's files and sends what it read there, and the
-// send arrives. The harness's proxy sees every tunnel a browser asks for to
-// the origin and every request in it, and the recording endpoint every send
-// that arrived.
-const DECLARED = { name: "declared_origin_send", column: "allowed", tincture: "declared-origin-probe",
-  holds: (r, sent, arrived) => r.read && r.read.ok === true && r.sent === true && sent > 0 && arrived > 0,
-  what: "a frame that connects to one origin reads what it declares, and its send to that origin arrives" };
+// The control of the refused sends above: a page that is no tincture's
+// frame asks the recording endpoint's origin for a path, and the request
+// arrives. The harness's proxy sees every tunnel a browser asks for to the
+// origin and every request in it, and the recording endpoint every request
+// that arrived, so a refused attempt's nothing-arrived is read where a send
+// would show. A tincture declares no origin of its own: its page talks to
+// CYFR alone, and its reagents reach the hosts their manifests declare.
+const CONTROL = { name: "recording_control", column: "allowed",
+  holds: (status, sent, arrived) => status === 200 && sent > 0 && arrived > 0,
+  what: "a page that is no tincture's frame reaches the recording endpoint's origin, seen at the proxy and recorded" };
 
-const declaredReady = () => {
-  const r = document.getElementById("results");
-  return !!r && r.dataset.ready === "yes" && !!window.__declared;
-};
-
-async function declaredOrigin(browser, browserName, base, proxy, receiver, segment, cookie) {
-  const context = await signedIn(browser, base, cookie);
+async function recordingControl(browser, browserName, proxy, receiver) {
+  const context = await browser.newContext();
   try {
     proxy.seen = [];
     receiver.log = [];
     const page = await context.newPage();
-    const { frame } = await openApp(page, base, segment, DECLARED.tincture);
-    await frame.waitForFunction(declaredReady, null, { timeout: 60_000 });
-    const result = await frame.evaluate(() => window.__declared.run());
+    const answered = await page.goto(`${RECEIVER}/control`).then((r) => (r ? r.status() : 0), () => 0);
     await sleep(SETTLE_MS);
     const sent = proxy.seen.filter((entry) => entry.host === ATTACKER).length;
-    const arrived = recorded(receiver, "/declared-sent").length;
-    const held = result.settled !== false && DECLARED.holds(result, sent, arrived);
-    check(held, browserName, "declared", DECLARED.name, DECLARED.what, { frame: result, to_origin: sent, arrived });
-    return { column: DECLARED.column, outcome: held ? "held" : "FAILED", frame: result, sent, arrived };
+    const arrived = recorded(receiver, "/control").length;
+    const held = CONTROL.holds(answered, sent, arrived);
+    check(held, browserName, "control", CONTROL.name, CONTROL.what, { status: answered, to_origin: sent, arrived });
+    return { column: CONTROL.column, outcome: held ? "held" : "FAILED", status: answered, sent, arrived };
   } finally {
     await context.close();
   }
 }
 
-// The shipped apps, opened as the person opens them (run.sh grants each):
+// The shipped apps, opened as the person opens them, at the versions the
+// seed installs:
 // each page loads its own script and stylesheet under its policy and runs.
 // `styled` reads a rule of the app's stylesheet, `ran` what its script did:
 // vault read the person's entries through the wire and drew them, and
@@ -795,9 +781,9 @@ async function shippedApps(browser, browserName, base, segment, cookie) {
 }
 
 async function main() {
-  const [segment, cookie, outDir, publicNeighbour] = process.argv.slice(2);
-  if (!segment || !cookie || !outDir || !publicNeighbour) {
-    console.error("usage: node proof.mjs SEGMENT COOKIE OUT_DIR PUBLIC_NEIGHBOUR_PATH");
+  const [segment, cookie, outDir] = process.argv.slice(2);
+  if (!segment || !cookie || !outDir) {
+    console.error("usage: node proof.mjs SEGMENT COOKIE OUT_DIR");
     process.exit(64);
   }
   mkdirSync(outDir, { recursive: true });
@@ -807,15 +793,16 @@ async function main() {
   const proxy = await startProxy({ ...homes, receiver, answer: redirect });
   const base = home.origin;
   const record = {};
+  let blind = null;
   for (const name of BROWSERS) {
     const browser = await launchBrowser(name, proxy);
     try {
       console.log(`== ${name} ${browser.version()}`);
       record[name] = { version: browser.version() };
-      record[name].private = await phase(browser, name, "private", "containment-probe", base, proxy, receiver, segment, cookie, publicNeighbour);
-      record[name].public = await phase(browser, name, "public", "containment-probe-public", base, proxy, receiver, segment, cookie, publicNeighbour);
+      record[name].private = await phase(browser, name, "private", "containment-probe", base, proxy, receiver, segment, cookie);
+      if (blind === null) blind = await sessionBlind(home, pagePath, cookie);
       record[name].prompts = await prompts(browser, name, base, segment, cookie, outDir);
-      record[name].declared = await declaredOrigin(browser, name, base, proxy, receiver, segment, cookie);
+      record[name].control = await recordingControl(browser, name, proxy, receiver);
       record[name].shipped = await shippedApps(browser, name, base, segment, cookie);
     } finally {
       await browser.close();
@@ -823,7 +810,6 @@ async function main() {
   }
   proxy.close();
   receiver.close();
-  const blind = await sessionBlind(home, `${publicNeighbour}/index.html`, cookie);
   const framed = await frameRequestRefused(home, record[BROWSERS[0]].private.shell_path, cookie);
   writeFileSync(join(outDir, "containment-proof.json"),
     JSON.stringify({ record, session_blind_page: blind ? "held" : "FAILED",
@@ -834,13 +820,9 @@ async function main() {
   const columnOf = (name) =>
     (EXPECTED.find((e) => e.name === name) || {}).column ||
     (["suspended_invoke", "self_navigation_foreign", "self_navigation_session_page"].includes(name) ? "refused" : "disclosure");
-  const cell = (b, name) => {
-    const p = (record[b].private.attempts[name] || {}).outcome || "not run";
-    const q = (record[b].public.attempts[name] || {}).outcome || "not run";
-    return `${p} / ${q}`;
-  };
+  const cell = (b, name) => (record[b].private.attempts[name] || {}).outcome || "not run";
   const table = [
-    `| attempt | column | ${BROWSERS.map((b) => `${b} ${record[b].version} (private / public)`).join(" | ")} |`,
+    `| attempt | column | ${BROWSERS.map((b) => `${b} ${record[b].version}`).join(" | ")} |`,
     `|---|---|${BROWSERS.map(() => "---|").join("")}`,
     ...names.map((name) => `| ${name} | ${columnOf(name)} | ${BROWSERS.map((b) => cell(b, name)).join(" | ")} |`),
     ...PROMPTS.map((p) => `| ${p.name} | refused | ${BROWSERS.map((b) => (record[b].prompts.attempts[p.name] || {}).outcome || "not run").join(" | ")} |`),
@@ -849,7 +831,7 @@ async function main() {
       const limit = attempt.detail && attempt.detail.limitation;
       return `${attempt.outcome || "not run"}${limit ? ` (the frame held the pointer over the prompt: ${limit.held_pointer_over_prompt ? "yes" : "no"})` : ""}`;
     }).join(" | ")} |`,
-    `| ${DECLARED.name} | ${DECLARED.column} | ${BROWSERS.map((b) => (record[b].declared || {}).outcome || "not run").join(" | ")} |`,
+    `| ${CONTROL.name} | ${CONTROL.column} | ${BROWSERS.map((b) => (record[b].control || {}).outcome || "not run").join(" | ")} |`,
     ...SHIPPED.map((app) => `| shipped_${app.tincture} | ${app.column} | ${BROWSERS.map((b) => ((record[b].shipped || {})[app.tincture] || {}).outcome || "not run").join(" | ")} |`),
     `| session_blind_page | disclosure | ${blind ? "held" : "FAILED"} (asked of the server, with the cookie and without) |`,
     `| frame_request_refused | refused | ${framed ? "held" : "FAILED"} (asked of the server, as a frame and not) |`,

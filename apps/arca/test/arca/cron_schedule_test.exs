@@ -58,7 +58,6 @@ defmodule Arca.CronScheduleTest do
         cron_expression: "*/5 * * * *",
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
-        profile_id: "prof_test",
         cap: 1_000
       },
       overrides
@@ -85,7 +84,6 @@ defmodule Arca.CronScheduleTest do
                  valid_attrs(%{
                    reference: aqua,
                    resolved_reference: aqua,
-                   profile_id: nil,
                    input: Jason.encode!(%{"line" => "summarise"}),
                    by_person: true
                  })
@@ -94,8 +92,7 @@ defmodule Arca.CronScheduleTest do
       assert {:ok, read} = CronSchedule.get(actor, created.id)
 
       for row <- [created, read] do
-        assert %{reference: ^aqua, profile_id: nil, maker: nil, thread_id: nil, once: false} =
-                 row
+        assert %{reference: ^aqua, maker: nil, thread_id: nil, once: false} = row
       end
     end
 
@@ -263,7 +260,6 @@ defmodule Arca.CronScheduleTest do
       for change <- [
             %{cron_expression: "*/10 * * * *"},
             %{reference: "r:local.other:1.0.0"},
-            %{profile_id: "prof_other"},
             %{input: ~s({"n":2})},
             %{missed_runs: "catch_up", catch_up_limit: 2}
           ] do
@@ -481,7 +477,6 @@ defmodule Arca.CronScheduleTest do
                cron_expression: "*/5 * * * *",
                reference: "r:local.markets",
                resolved_reference: "r:local.markets:1.0.0",
-               profile_id: "prof_feed",
                concurrency: "forbid",
                feed_fire_seq: 0,
                feed_result_seq: 0,
@@ -526,15 +521,11 @@ defmodule Arca.CronScheduleTest do
       base = %{
         binding: binding,
         resolved_reference: "r:local.markets:1.0.0",
-        profile_id: "prof_feed",
         cap: 10
       }
 
       assert {:error, {:validation, %{resolved_reference: _}}} =
                CronSchedule.create_feed(actor, %{base | resolved_reference: nil})
-
-      assert {:error, {:validation, %{profile_id: _}}} =
-               CronSchedule.create_feed(actor, %{base | profile_id: nil})
 
       assert {:error, {:validation, %{binding: _}}} =
                CronSchedule.create_feed(actor, %{
@@ -819,7 +810,6 @@ defmodule Arca.CronScheduleTest do
     CronSchedule.create_feed(actor, %{
       binding: binding,
       resolved_reference: "r:local.markets:1.0.0",
-      profile_id: "prof_feed",
       cap: cap
     })
   end
@@ -951,7 +941,6 @@ defmodule Arca.CronScheduleTakeoverTest do
         cron_expression: "*/5 * * * *",
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
-        profile_id: "prof_test",
         cap: 1_000
       })
 
@@ -1091,7 +1080,6 @@ defmodule Arca.CronScheduleRaceTest do
       cron_expression: "*/5 * * * *",
       reference: "r:local.test:1.0.0",
       resolved_reference: "r:local.test:1.0.0",
-      profile_id: "prof_test",
       cap: cap
     })
   end

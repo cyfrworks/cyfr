@@ -139,7 +139,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.10.0";
+const SHIPPED_CANVAS = "0.10.1";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -791,41 +791,6 @@ const aquaState = (page) =>
     return button ? { present: true, expanded: button.getAttribute("aria-expanded"), inert: button.closest("[inert]") !== null } : { present: false };
   }).catch(() => null);
 
-// The grant prompt a canvas version raises when what it reads differs from
-// today's grant (`Compendium.Canvas`): the shell's for the working version
-// a failed validation falls back to, the fallback notice's for the kept
-// version it restores. `ref` is the version it must ask for. While it is open the
-// shown canvas place is read and `whileOpen` is asked, and the person then
-// confirms it in the prompt's own sheet, which walks the consent plan,
-// preview and commit. Answers the prompt's title, what the place held and
-// what `whileOpen` answered.
-async function confirmRegrant(page, ref, { timeoutMs = 45_000, whileOpen = async () => null } = {}) {
-  const asked = await lib.waitFor(async () => {
-    const p = await prompt(page);
-    return p && p.kind === "grant" ? p : null;
-  }, { timeoutMs, stepMs: 50, what: `the grant prompt for ${ref}` });
-  const place = await page.evaluate(() => {
-    const shown = document.querySelector('[data-canvas-place="canvas"][data-canvas-shown="true"]');
-    const refused = shown && shown.querySelector("[data-tincture-state]");
-    const iframe = shown && shown.querySelector('iframe[data-frame-kind="canvas"]');
-    return { refusal: refused ? refused.dataset.tinctureState : null, frame: iframe ? iframe.getAttribute("data-frame-state") : null };
-  });
-  const meanwhile = await whileOpen();
-  await page.locator('#system-layer-desktop-dialog [data-test="prompt-confirm"]').click({ timeout: timeoutMs });
-  await lib.waitFor(async () => {
-    const p = await prompt(page);
-    return !p || p.kind !== "grant" ? true : null;
-  }, { timeoutMs, what: `the grant prompt for ${ref} confirmed` });
-  return { title: asked.title, asked_for: asked.title === `Grant ${entryName(ref)}`, place, meanwhile };
-}
-
-// An entry by its name, as the system layer titles its grant: the part of
-// `kind:namespace.name[:version]` after the namespace.
-function entryName(ref) {
-  const body = ref.split(":")[1];
-  return body.slice(body.indexOf(".") + 1);
-}
-
 // What the shell draws, for a step that did not find what it expected.
 async function diagnose(page) {
   const frames = await page.$$eval("[data-canvas-frame]", (els) => els.map((e) => {
@@ -1414,7 +1379,7 @@ async function stepAquaAfloat(page, name, viewport) {
 
 // attention_moves: the shipped canvas moves "Needs attention" out from
 // under a window and nothing else. Its runs stream is answered with three
-// failures a grant fixes and one unrelated failure, so the card holds both
+// failures that need the person and one unrelated failure, so the card holds both
 // kinds; a window is reported covering the card. The sections are read
 // once every injected run is drawn and Threads lists every workspace thread
 // the proof holds: each run arrives as a message of its own, and the
@@ -2391,8 +2356,8 @@ function candles(symbol) {
 // validation_failures: canvas-broken's 1.0.0 is validated and working; a
 // later version that never becomes ready is recorded `not_ready`, and one
 // that dies before ready is recorded `died`; each reads a stream 1.0.0 does
-// not, so once its validation fails the working version, 1.0.0, opens
-// nothing until the person confirms its grant.
+// not, and once its validation fails the working version, 1.0.0, opens on
+// the thread as it stands.
 async function stepValidationFailures(page, name) {
   const first = await showCanvas(page, "broken");
   await until(first.frame, rootText, (t) => t === "broken 1.0.0", "canvas-broken 1.0.0 drawn");
@@ -2408,7 +2373,6 @@ async function stepValidationFailures(page, name) {
     await makeThread(id, "t:local.canvas-broken");
     const from = (await instrument(page)).receipts.length;
     await moveToward(page, id);
-    const regrant = await confirmRegrant(page, `t:local.canvas-broken:${start.working}`);
     const shown = await showCanvas(page, id);
     await until(shown.frame, rootText, (t) => t === `broken ${start.working}`, "the working version opened");
     const marks = await instrument(page);
@@ -2418,7 +2382,6 @@ async function stepValidationFailures(page, name) {
       validation: { readies: receiptsOf(marks, from, null, "ready").filter((r) => r.frame !== shown.id).length, failed: receiptsOf(marks, from, null, "failed").filter((r) => r.frame !== shown.id).length },
       recorded: after.failed,
       working: after.working,
-      regrant,
       opened: await rootText(shown.frame),
       fallback_line: await notice(page),
       expected: outcome,
@@ -2429,11 +2392,11 @@ async function stepValidationFailures(page, name) {
 
   const quiet = outcomes["broken-quiet"];
   const die = outcomes["broken-die"];
-  const waited = (o) => o.regrant.asked_for && o.regrant.place.refusal === "ungranted" && o.regrant.place.frame === null && o.fallback_line === null;
+  const stayed = (o) => o.fallback_line === null;
   note("validation_failures", name,
     start.working === "1.0.0" &&
-      quiet.validation.readies === 0 && quiet.validation.failed === 0 && quiet.recorded && quiet.recorded.version === quiet.version && quiet.recorded.outcome === "not_ready" && quiet.working === "1.0.0" && waited(quiet) && quiet.opened === "broken 1.0.0" &&
-      die.validation.readies === 0 && die.validation.failed === 1 && die.recorded && die.recorded.version === die.version && die.recorded.outcome === "died" && die.working === "1.0.0" && waited(die) && die.opened === "broken 1.0.0",
+      quiet.validation.readies === 0 && quiet.validation.failed === 0 && quiet.recorded && quiet.recorded.version === quiet.version && quiet.recorded.outcome === "not_ready" && quiet.working === "1.0.0" && stayed(quiet) && quiet.opened === "broken 1.0.0" &&
+      die.validation.readies === 0 && die.validation.failed === 1 && die.recorded && die.recorded.version === die.version && die.recorded.outcome === "died" && die.working === "1.0.0" && stayed(die) && die.opened === "broken 1.0.0",
     { first: { working: start.working }, not_ready: quiet, died: die });
 }
 
@@ -2443,10 +2406,8 @@ async function stepValidationFailures(page, name) {
 // frame dies, not when its page throws), and no `failed` reaches the shell.
 // The shipped canvas shows in its place, the window over it on the desk
 // stays open, the same frame, and Aqua is as it was; one line offers to try
-// again and the kept version. Restoring the kept version asks its own grant
-// first, with the shipped canvas still in place and nothing restored, and
-// once it is confirmed the kept version is restored, the line goes, and the
-// kept version opens.
+// again and the kept version. Restoring the kept version restores it, the
+// line goes, and the kept version opens.
 async function stepCrashFallback(page, name, viewport) {
   const written = await ask({ op: "write", canvas: "canvas-broken", kind: "broken-crash", desktop: { feeds: ["broken-crash"] } });
   if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
@@ -2499,13 +2460,7 @@ async function stepCrashFallback(page, name, viewport) {
   const windowAfter = desk ? await shownWindow(page) : null;
   const aquaAfter = await aquaState(page);
   const kept = line.offers.find((o) => o.offer === "kept");
-  // The kept version reads no stream, the crashed one's grant names one: its
-  // restore waits for its own grant, and nothing is restored until the
-  // person confirms it.
   await page.click('#system-layer-desktop-notice button[phx-value-offer="kept"]');
-  const regrant = await confirmRegrant(page, `t:local.canvas-broken:${before.working}`, {
-    whileOpen: () => versions("canvas-broken"),
-  });
   await lib.waitFor(async () => ((await notice(page)) === null ? true : null), { timeoutMs: 20_000, what: "the fallback's notice gone" });
   const shown = await showCanvas(page, "crash");
   const text = await until(shown.frame, rootText, (t) => t === `broken ${before.working}`, "the kept version opened");
@@ -2521,14 +2476,12 @@ async function stepCrashFallback(page, name, viewport) {
       line.text.startsWith("Your canvas stopped. Showing the standard one.") && inStrip &&
       !!kept && kept.label === "Restore the last working one" && line.offers.map((o) => o.offer).join(",") === "retry,kept" &&
       drawn.headings.includes(LAUNCHERS) && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
-      regrant.asked_for && regrant.meanwhile.working === written.ok.version && regrant.meanwhile.kept === before.working &&
       restored.working === before.working && restored.kept === written.ok.version && text === `broken ${before.working}`,
     {
       activated: { version: written.ok.version, working: activated.working, kept: activated.kept, validation_readies: receiptsOf(marks, from, null, "ready").length },
       crashed: { canvas_frame_loads: loadsOf("canvas"), validation_frame_loads: loadsOf("validation"), canvas_frames_loaded_twice: reloaded, failed_verbs: receiptsOf(marks, from, null, "failed").length },
       fallback_strip: { in_the_shelf_strip: inStrip, nothing_over_it: strip && strip.hit.notice, controls_under_it: under, boxes: s, controls },
       fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.headings.slice(0, 3), window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
-      regrant: { title: regrant.title, asked_for: regrant.asked_for, place: regrant.place, working: regrant.meanwhile.working, kept: regrant.meanwhile.kept },
       restored: { working: restored.working, kept: restored.kept, opened: text },
     });
 }

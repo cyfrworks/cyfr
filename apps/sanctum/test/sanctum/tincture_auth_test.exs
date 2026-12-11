@@ -216,7 +216,7 @@ defmodule Sanctum.TinctureAuthTest do
                )
 
       {:ok, %{credential: bearer}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, "frm_asset_not")
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, "frm_asset_not")
 
       assert {:error, :invalid_credential} =
                TinctureAuth.verify_asset_credential(instance(), bearer, entry: :loopback)
@@ -302,7 +302,7 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(ctx, @digest)
 
       {:ok, %{credential: bearer}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, "frm_playground_not")
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, "frm_playground_not")
 
       for other <- [asset, bearer, playground <> "x"] do
         assert {:error, :invalid_credential} =
@@ -357,7 +357,7 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(ctx, @digest)
 
       {:ok, %{credential: bearer}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 0, "frm_other_address")
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, "frm_other_address")
 
       for entry <- [:proxy, nil] do
         assert {:error, :not_standing} =
@@ -406,13 +406,13 @@ defmodule Sanctum.TinctureAuthTest do
 
     defp frame_id, do: "frm_#{System.unique_integer([:positive])}_open"
 
-    test "binds the person, the version, the grant revision and the frame, under its own deadline",
+    test "binds the person, the version and the frame, under its own deadline",
          %{source: ctx} do
       frame = frame_id()
       athanor_id = ctx.athanor_id
 
       assert {:ok, %{credential: bearer, id: id, deadline: deadline}} =
-               TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 4, frame)
+               TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame)
 
       refute bearer =~ ctx.user_id
       assert DateTime.diff(deadline, DateTime.utc_now()) in 890..900
@@ -429,7 +429,6 @@ defmodule Sanctum.TinctureAuthTest do
                athanor_id: ^athanor_id,
                reference: @tincture,
                version_digest: @digest,
-               grant_revision: 4,
                mode: :live,
                deadline: ^deadline
              } = authority
@@ -445,10 +444,10 @@ defmodule Sanctum.TinctureAuthTest do
       thread = "thread_#{System.unique_integer([:positive])}"
 
       {:ok, %{credential: minted, id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id(), thread)
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id(), thread)
 
       {:ok, %{credential: unbound}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       assert {:ok, %{thread: ^thread}} = verified(minted)
       assert {:ok, %{thread: nil}} = verified(unbound)
@@ -476,18 +475,18 @@ defmodule Sanctum.TinctureAuthTest do
     test "without a frame id, a tincture version or a deadline, nothing is minted", %{source: ctx} do
       for missing <- [nil, "", "short", "has space in it"] do
         assert {:error, :missing_frame_id} =
-                 TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, missing)
+                 TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, missing)
       end
 
       for reference <- [nil, %{@tincture | version: nil}, %{@tincture | version: "latest"}] do
         assert {:error, :invalid_reference} =
-                 TinctureAuth.mint_frame_credential(ctx, reference, @digest, 1, frame_id())
+                 TinctureAuth.mint_frame_credential(ctx, reference, @digest, frame_id())
       end
 
       settings!(3_600, 0)
 
       assert {:error, :missing_deadline} =
-               TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+               TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       assert Arca.Repo.aggregate(Arca.Schemas.FrameCredential, :count) == 0
     end
@@ -496,7 +495,7 @@ defmodule Sanctum.TinctureAuthTest do
       source: ctx
     } do
       {:ok, %{credential: bearer, id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       assert {:ok, %{state: "suspended"}} = TinctureAuth.suspend_frame(ctx, id)
 
@@ -525,7 +524,7 @@ defmodule Sanctum.TinctureAuthTest do
       test "#{act} announces the standing change once it is stored, naming the credential and never its bearer",
            %{source: ctx, change: change, act: act} do
         {:ok, %{credential: bearer, id: id}} =
-          TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+          TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
         handler = "frame-credential-#{change}-#{System.unique_integer([:positive])}"
         test_pid = self()
@@ -561,7 +560,7 @@ defmodule Sanctum.TinctureAuthTest do
 
     test "another person's frame reads as absent", %{source: ctx} do
       {:ok, %{id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, other} =
         Sanctum.Test.People.linked(%{
@@ -584,7 +583,7 @@ defmodule Sanctum.TinctureAuthTest do
       ends = expire_session_in!(session, 100)
 
       {:ok, %{credential: bearer, id: id, deadline: deadline}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       refute DateTime.compare(deadline, ends) == :gt
 
@@ -604,7 +603,7 @@ defmodule Sanctum.TinctureAuthTest do
       user: user
     } do
       {:ok, %{credential: first}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       end_session!(session)
 
@@ -614,7 +613,7 @@ defmodule Sanctum.TinctureAuthTest do
       {_session, fresh} = session_ctx!(user)
 
       {:ok, %{credential: second, id: id}} =
-        TinctureAuth.mint_frame_credential(fresh, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(fresh, @tincture, @digest, frame_id())
 
       {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), user)
 
@@ -629,13 +628,12 @@ defmodule Sanctum.TinctureAuthTest do
       session: session
     } do
       {:ok, %{credential: bearer, id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
-      # The row's thread, reference, and the release digest and grant
-      # revision it was minted under, which a canvas's send is held to.
+      # The row's thread, reference, and the release digest it was minted
+      # under, which a canvas's send is held to.
       assert TinctureAuth.frame_binding(ctx, id) ==
-               {:ok,
-                %{thread: nil, reference: @tincture, version_digest: @digest, grant_revision: 1}}
+               {:ok, %{thread: nil, reference: @tincture, version_digest: @digest}}
 
       end_session!(session)
 
@@ -650,7 +648,7 @@ defmodule Sanctum.TinctureAuthTest do
       user: user
     } do
       {:ok, %{id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {_session, other} = session_ctx!(user)
 
@@ -664,7 +662,7 @@ defmodule Sanctum.TinctureAuthTest do
       frame = frame_id()
 
       {:ok, %{credential: bearer, id: id, deadline: deadline}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 2, frame)
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame)
 
       assert {:ok, framed} =
                Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
@@ -677,7 +675,6 @@ defmodule Sanctum.TinctureAuthTest do
                frame_id: frame,
                reference: @tincture,
                version_digest: @digest,
-               grant_revision: 2,
                mode: :live
              }
 
@@ -716,7 +713,7 @@ defmodule Sanctum.TinctureAuthTest do
       settings!(3_600, 2)
 
       {:ok, %{credential: old, id: id, deadline: old_deadline}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 4, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       settings!(3_600, 900)
 
@@ -758,12 +755,12 @@ defmodule Sanctum.TinctureAuthTest do
       )
     end
 
-    test "a renewed bearer binds the row's own version digest and grant revision", %{
+    test "a renewed bearer binds the row's own version digest", %{
       source: ctx
     } do
       frame = frame_id()
 
-      {:ok, %{id: id}} = TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 4, frame)
+      {:ok, %{id: id}} = TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame)
       {:ok, %{credential: renewed}} = TinctureAuth.renew_frame(ctx, id)
 
       assert {:ok,
@@ -772,28 +769,27 @@ defmodule Sanctum.TinctureAuthTest do
                 frame_id: ^frame,
                 reference: @tincture,
                 version_digest: @digest,
-                grant_revision: 4,
                 mode: :live
               }} = TinctureAuth.verify_frame_credential(instance(), renewed, entry: :loopback)
 
-      assert %{version_digest: @digest, grant_revision: 4} = frame_row(id)
+      assert %{version_digest: @digest} = frame_row(id)
     end
 
     test "a suspended, a revoked or a validation row is not renewed, and nothing is written", %{
       source: ctx
     } do
       {:ok, %{id: suspended}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, _} = TinctureAuth.suspend_frame(ctx, suspended)
 
       {:ok, %{id: revoked}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, _} = TinctureAuth.revoke_frame(ctx, revoked)
 
       {:ok, %{id: validation}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame_id())
 
       before = Map.new([suspended, revoked, validation], &{&1, frame_row(&1)})
 
@@ -806,7 +802,7 @@ defmodule Sanctum.TinctureAuthTest do
 
     test "a member that lost its slot renews nothing", %{source: ctx} do
       {:ok, %{id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       row = frame_row(id)
       lose_slot!()
@@ -821,7 +817,7 @@ defmodule Sanctum.TinctureAuthTest do
       session: session
     } do
       {:ok, %{id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       ends = expire_session_in!(session, 100)
 
@@ -840,7 +836,7 @@ defmodule Sanctum.TinctureAuthTest do
       user: user
     } do
       {:ok, %{id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {_session, other} = session_ctx!(user)
       row = frame_row(id)
@@ -857,7 +853,7 @@ defmodule Sanctum.TinctureAuthTest do
       settings!(3_600, 2)
 
       {:ok, %{credential: old, id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, _} = TinctureAuth.suspend_frame(ctx, id)
 
@@ -887,7 +883,7 @@ defmodule Sanctum.TinctureAuthTest do
       settings!(3_600, 2)
 
       {:ok, %{credential: old, id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, _} = TinctureAuth.suspend_frame(ctx, id)
 
@@ -910,7 +906,7 @@ defmodule Sanctum.TinctureAuthTest do
 
     test "a resume of a revoked row, or of one retention removed, fails", %{source: ctx} do
       {:ok, %{id: id}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, _} = TinctureAuth.revoke_frame(ctx, id)
       assert {:error, :revoked} = TinctureAuth.resume_frame(ctx, id)
@@ -930,7 +926,7 @@ defmodule Sanctum.TinctureAuthTest do
 
     test "a bearer this server did not sign as one opens nothing", %{source: ctx} do
       {:ok, %{credential: bearer}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       assert {:error, :invalid_credential} =
                TinctureAuth.verify_frame_credential(instance(), bearer <> "x", entry: :loopback)
@@ -946,8 +942,7 @@ defmodule Sanctum.TinctureAuthTest do
         id: "frc_mode",
         frame_id: "frm_mode_aaaaaaaa",
         reference: @tincture,
-        version_digest: @digest,
-        grant_revision: 0
+        version_digest: @digest
       }
 
       for mode <- [:live, :validation] do
@@ -981,7 +976,7 @@ defmodule Sanctum.TinctureAuthTest do
 
     defp opened!(ctx, mint \\ :mint_frame_credential, digest \\ @digest) do
       frame = page_frame_id()
-      {:ok, %{id: id}} = apply(TinctureAuth, mint, [ctx, @tincture, digest, 0, frame])
+      {:ok, %{id: id}} = apply(TinctureAuth, mint, [ctx, @tincture, digest, frame])
       {frame, id}
     end
 
@@ -1046,7 +1041,6 @@ defmodule Sanctum.TinctureAuthTest do
           name: @tincture.name,
           version: @tincture.version,
           version_digest: @digest,
-          grant_revision: 0,
           frame_id: elsewhere,
           source_kind: "session",
           source_id: ctx.credential_binding.source_id,
@@ -1093,10 +1087,10 @@ defmodule Sanctum.TinctureAuthTest do
                %{"path" => "/_p/v1/[REDACTED]"}
 
       {:ok, %{credential: live}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, %{credential: validation}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame_id())
 
       for credential <- [asset, playground, live, validation] do
         assert Prima.CredentialShape.match?(:signed_token, credential)

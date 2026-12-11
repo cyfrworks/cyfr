@@ -42,8 +42,7 @@ defmodule Aqua.ScheduleNotesSandboxTest do
           execution_id: Prima.UUID7.execution_id(),
           note_revision_read: nil
         },
-        schedule: %{id: "sched_notes_sandbox", profile_id: "prof_notes_sandbox", updated_at: now},
-        consent_revision: nil,
+        schedule: %{id: "sched_notes_sandbox", updated_at: now},
         keep: {false, nil},
         output: "not for keeping"
       })

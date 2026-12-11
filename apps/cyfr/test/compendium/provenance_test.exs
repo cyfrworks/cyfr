@@ -127,8 +127,8 @@ defmodule Compendium.ProvenanceTest do
     end
 
     canvas.("kanban", "1.0.0", %{"canvas" => %{}})
-    canvas.("canvas", "0.9.6", %{"canvas" => %{}})
     canvas.("canvas", "0.10.0", %{"canvas" => %{}})
+    canvas.("canvas", "0.10.1", %{"canvas" => %{}})
     # A tincture that is no canvas, and one whose newest version stopped
     # being one, are no shipped canvas.
     canvas.("notes", "1.0.0", %{})
@@ -136,7 +136,7 @@ defmodule Compendium.ProvenanceTest do
     canvas.("was-canvas", "2.0.0", %{})
 
     assert Provenance.shipped_canvases(Arca.Test.SuiteBoot.instance()) ==
-             {:ok, [%{name: "canvas", version: "0.10.0"}, %{name: "kanban", version: "1.0.0"}]}
+             {:ok, [%{name: "canvas", version: "0.10.1"}, %{name: "kanban", version: "1.0.0"}]}
 
     # A shipped manifest that cannot be read fails the whole answer.
     File.write!(Path.join(canvas.("broken", "1.0.0", %{}), "cyfr-manifest.json"), "{")
@@ -428,76 +428,6 @@ defmodule Compendium.ProvenanceTest do
   end
 
   defp lineage(ctx, row), do: Provenance.upstream_status(ctx, row)
-
-  test "shipped_release_digest/1 matches the registered digest of an unedited seed unit", %{
-    bundled: bundled
-  } do
-    assert {:ok, bundled.release_digest} ==
-             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), bundled)
-  end
-
-  test "shipped_release_digest/1 stays the seed's digest after a tenant edit", %{
-    ctx: ctx,
-    bundled: bundled
-  } do
-    {:ok, seed_digest} =
-      Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), bundled)
-
-    {:ok, manifest} =
-      Arca.get_json(Sanctum.Context.actor(ctx), @bundled_dir ++ ["cyfr-manifest.json"])
-
-    :ok =
-      Arca.put_json(
-        Sanctum.Context.actor(ctx),
-        @bundled_dir ++ ["cyfr-manifest.json"],
-        Map.put(manifest, "caps", %{"tools" => ["entry.list"]})
-      )
-
-    {:ok, _} = Registry.register_from_arca(ctx, @bundled_dir)
-    {:ok, edited} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
-    refute edited.release_digest == seed_digest
-
-    assert {:ok, ^seed_digest} =
-             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), edited)
-  end
-
-  test "shipped_release_digest/1 is :not_shipped for a tenant-only unit", %{ctx: ctx} do
-    own_dir = ["entries", "local", "r", "own-digest", "0.1.0"]
-
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "own-digest", "0.1.0",
-      manifest: %{"version" => "0.1.0"},
-      wasm: @valid_wasm
-    )
-
-    {:ok, own} = Registry.register_from_arca(ctx, own_dir)
-
-    assert {:error, :not_shipped} =
-             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), own)
-  end
-
-  test "shipped_release_digest/1 is :not_wasm_unit for a tincture's row, even at a shipped reagent's name and version",
-       %{bundled: bundled} do
-    assert {:error, :not_wasm_unit} =
-             Provenance.shipped_release_digest(
-               Arca.Test.SuiteBoot.instance(),
-               Map.put(bundled, :kind, "t")
-             )
-  end
-
-  test "shipped_release_digest/1 refuses a seed manifest that is not an object" do
-    Arca.Test.UnitFixtures.seed_entry!("r", "local", "listed-manifest", "1.0.0",
-      manifest: "[]",
-      wasm: @valid_wasm
-    )
-
-    assert {:error, :malformed_manifest} =
-             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), %{
-               kind: "r",
-               publisher: "local",
-               name: "listed-manifest",
-               version: "1.0.0"
-             })
-  end
 
   test "deleting a user reagent still deletes outright", %{ctx: ctx} do
     {:ok, _} =

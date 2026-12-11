@@ -28,7 +28,9 @@ defmodule Opus.Host.EgressTest do
   edge grants it. Every `egress_pin_cases` and
   `egress_policy_cases` vector of `tests/fixtures/host_api.json` is
   answered as it names, and every refusal is recorded as a denial of the
-  attempt's reagent, by its reference.
+  attempt's reagent, by its reference. A request's number is bound to the
+  URL the keeper sends it as, so each of its `pinned_urls` is rechecked
+  under that URL.
 
   Names resolve through scripted resolvers and never through the network.
   """
@@ -102,6 +104,7 @@ defmodule Opus.Host.EgressTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    Cyfr.Test.QuestionFixtures.isolate!()
 
     # Names resolve through the scripted resolver the application names
     # (`Opus.Host.Egress`), restored to what the suite had once the test
@@ -131,10 +134,17 @@ defmodule Opus.Host.EgressTest do
     end
   end
 
+  # Each pin is its own call, with a number of its own unless `opts` names
+  # one. A covered run's line for the URL's host stands answered first.
   defp pin(fixture, url, purpose, opts \\ []) do
+    if Map.get(fixture, :covered), do: always!(fixture, host_line(url))
+
     {:ok, request} =
       url
-      |> PinnedTarget.request_args(purpose, Keyword.get(opts, :from))
+      |> PinnedTarget.request_args(purpose, Keyword.get_lazy(opts, :ask_no, &number/0),
+        from: Keyword.get(opts, :from),
+        recheck: Keyword.get(opts, :recheck, false)
+      )
       |> then(fn {:ok, args} -> PinnedTarget.read_request(args) end)
 
     caller = Keyword.get_lazy(opts, :caller, fn -> AttemptFixtures.caller(fixture) end)
@@ -167,9 +177,9 @@ defmodule Opus.Host.EgressTest do
   # An edge for the read-threads cases: egress to `domains` and storage
   # reads of `data/`.
   defp reading!(domains) do
-    AttemptFixtures.attached!(
-      ctx: Sanctum.TestContext.local(:api),
-      authority: %{
+    covered!(
+      ["storage read data/"],
+      %{
         Authority.zero()
         | resources: %Edge{
             egress: %{domains: domains, methods: [], schemes: [], private_ips: []},
@@ -211,9 +221,9 @@ defmodule Opus.Host.EgressTest do
   # An edge for a run that writes `data/`: egress to `domains` and every
   # storage action.
   defp writing!(domains) do
-    AttemptFixtures.attached!(
-      ctx: Sanctum.TestContext.local(:api),
-      authority: %{
+    covered!(
+      ["storage write data/", "storage append data/", "storage read data/"],
+      %{
         Authority.zero()
         | resources: %Edge{
             egress: %{domains: domains, methods: [], schemes: [], private_ips: []},
@@ -228,6 +238,7 @@ defmodule Opus.Host.EgressTest do
 
   defp store!(fixture, action, path, bytes) do
     AttemptFixtures.call(fixture, "storage", %{
+      "ask_no" => number(),
       "action" => action,
       "path" => path,
       "content" => Base.encode64(bytes)
@@ -250,17 +261,177 @@ defmodule Opus.Host.EgressTest do
 
   defp read!(fixture, path) do
     assert %{"ok" => %{"content" => _bytes}} =
-             AttemptFixtures.call(fixture, "storage", %{"action" => "read", "path" => path})
+             AttemptFixtures.call(fixture, "storage", %{
+               "ask_no" => number(),
+               "action" => "read",
+               "path" => path
+             })
   end
 
-  defp attached!(domains, private_ips \\ []),
-    do:
+  defp attached!(domains, private_ips \\ []), do: covered!([], egress(domains, private_ips))
+
+  # An unwatched run of a reagent of its own, shipped into the signed-in
+  # person's athanor, under `authority`, each of `lines` and each pin's
+  # host line standing answered always for its caller: the declared calls
+  # these cases make run unasked.
+  defp covered!(lines, authority) do
+    ctx = person(:api)
+
+    reagent =
+      Cyfr.Test.QuestionFixtures.reagent!(ctx, "egress-#{System.unique_integer([:positive])}")
+
+    fixture =
       AttemptFixtures.attached!(
-        ctx: Sanctum.TestContext.local(:api),
-        authority: egress(domains, private_ips)
+        ctx: ctx,
+        authority: authority,
+        entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
+        release_digest: reagent.release_digest
       )
+      |> Map.merge(%{reagent: reagent, covered: true})
+
+    Enum.each(lines, &always!(fixture, &1))
+    fixture
+  end
+
+  # The person's standing always for the run's reagent, line and caller.
+  defp always!(fixture, line) do
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               fixture.ctx,
+               "local",
+               fixture.reagent.name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: caller}
+             )
+  end
+
+  # The line a pin of `url` raises: its host, lowercased, an IPv6 literal
+  # in brackets.
+  defp host_line(url) do
+    host = String.downcase(URI.parse(url).host)
+
+    case :inet.parse_ipv6strict_address(String.to_charlist(host)) do
+      {:ok, _address} -> "http [" <> host <> "]"
+      {:error, _not_v6} -> "http " <> host
+    end
+  end
+
+  defp number, do: System.unique_integer([:positive])
 
   defp now, do: System.system_time(:millisecond)
+
+  describe "the line" do
+    test "a watched run's pin to a declared host asks, and this time only covers its number until the recheck spends it" do
+      {fixture, ctx} = watched!(["wttr.in"])
+      Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
+      paris = "https://wttr.in/Paris?format=j1"
+
+      assert {:error, :asked} = pin(fixture, paris, :fetch, ask_no: 3)
+      assert {:error, :asked} = pin(fixture, paris, :fetch, ask_no: 3)
+      assert [%{preview: %{line: "http wttr.in"}}] = waiting(ctx)
+      refute {"wttr.in", :inet} in Resolver.looked_up()
+
+      answer!(ctx, "http wttr.in", %{"effect" => "allow", "lasts" => "once"})
+
+      assert {:ok, %PinnedTarget{ask_no: 3, host: "wttr.in"}} =
+               pin(fixture, paris, :fetch, ask_no: 3)
+
+      assert {:ok, %PinnedTarget{ask_no: 3}} = pin(fixture, paris, :fetch, ask_no: 3)
+
+      assert {:error, :call_mismatch} =
+               pin(fixture, "https://wttr.in/Berlin?format=j1", :fetch, ask_no: 3)
+
+      assert {:ok, %PinnedTarget{ask_no: 3}} =
+               pin(fixture, paris, :fetch, ask_no: 3, recheck: true)
+
+      assert {:error, :spent} = pin(fixture, paris, :fetch, ask_no: 3, recheck: true)
+      assert {:error, :spent} = pin(fixture, paris, :fetch, ask_no: 3)
+
+      assert {:error, :asked} = pin(fixture, paris, :fetch, ask_no: 4)
+    end
+
+    test "a person's no answers the number line_denied" do
+      {fixture, ctx} = watched!(["wttr.in"])
+      Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
+
+      assert {:error, :asked} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 3)
+      answer!(ctx, "http wttr.in", %{"effect" => "deny", "lasts" => "once"})
+      assert {:error, :line_denied} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 3)
+      refute {"wttr.in", :inet} in Resolver.looked_up()
+    end
+
+    test "always covers the next run of the same caller unasked, and another caller's run asks" do
+      {fixture, ctx} = watched!(["wttr.in"])
+      Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
+
+      assert {:error, :asked} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 1)
+      answer!(ctx, "http wttr.in", %{"effect" => "allow", "lasts" => "always"})
+      assert {:ok, %PinnedTarget{}} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 1)
+
+      {again, _ctx} = watched!(["wttr.in"], ctx: ctx, reagent: fixture.reagent)
+      assert {:ok, %PinnedTarget{ask_no: 1}} = pin(again, "https://wttr.in/", :fetch, ask_no: 1)
+
+      {keyed, _ctx} =
+        watched!(["wttr.in"], ctx: %{ctx | api_key_id: "key_other"}, reagent: fixture.reagent)
+
+      assert {:error, :asked} = pin(keyed, "https://wttr.in/", :fetch, ask_no: 1)
+    end
+
+    test "a host the edge does not declare is refused with no question" do
+      {fixture, ctx} = watched!(["wttr.in"])
+
+      assert {:error, :domain} = pin(fixture, "https://elsewhere.example/", :fetch, ask_no: 1)
+      assert waiting(ctx) == []
+    end
+
+    test "an unwatched run's uncovered line answers asked and ends the run failed" do
+      {fixture, ctx} = watched!(["wttr.in"], ctx: person(:api))
+      Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
+
+      assert {:error, :asked} = pin(fixture, "https://wttr.in/", :fetch, ask_no: 1)
+      assert [%{state: "left"}] = waiting(%{ctx | origin: :interactive})
+      refute Process.alive?(fixture.pid)
+    end
+  end
+
+  # A run of a reagent shipped into the person's athanor, whose edge
+  # allows `domains`, admitted through the person's own session unless
+  # `opts` names another context: its lines are asked of the person.
+  defp watched!(domains, opts \\ []) do
+    ctx = Keyword.get_lazy(opts, :ctx, fn -> person(:prism) end)
+
+    reagent =
+      Keyword.get_lazy(opts, :reagent, fn -> Cyfr.Test.QuestionFixtures.reagent!(ctx) end)
+
+    fixture =
+      AttemptFixtures.attached!(
+        ctx: ctx,
+        authority: egress(domains, []),
+        entry_ref: Prima.EntryRef.build("r", "local", reagent.name, reagent.version),
+        release_digest: reagent.release_digest
+      )
+
+    {Map.put(fixture, :reagent, reagent), ctx}
+  end
+
+  # A signed-in person's context, admitted through `path`: the recipient
+  # a run's question goes to.
+  defp person(path),
+    do: path |> Sanctum.TestContext.local() |> Sanctum.TestContext.person!() |> elem(0)
+
+  defp waiting(ctx) do
+    {:ok, waiting} = Sanctum.Questions.pending(ctx)
+    waiting
+  end
+
+  defp answer!(ctx, line, json) do
+    [%{ref: ref}] = Enum.filter(waiting(ctx), &(&1.preview.line == line))
+    {:ok, answer} = Prima.Question.Answer.decode(json)
+    assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, answer)
+  end
 
   describe "the egress_pin cases of tests/fixtures/host_api.json" do
     test "each is pinned or refused as it names under an edge allowing every host" do
@@ -279,6 +450,40 @@ defmodule Opus.Host.EgressTest do
       refute Enum.any?(Resolver.looked_up(), fn {host, _family} -> host == "login.other.test" end)
 
       assert fixture |> denials() |> Enum.map(& &1.decision) == List.duplicate("denied", 4)
+    end
+  end
+
+  describe "the pinned_urls of tests/fixtures/host_api.json" do
+    test "each guest's URL is pinned as it names, and only the keeper's recheck with the URL it sends spends its number" do
+      Resolver.script("api.example.test", :inet, [{203, 0, 113, 10}])
+      fixture = attached!(["*"])
+      cases = @vectors["pinned_urls"]
+      forms = cases |> Enum.map(& &1["form"]) |> Enum.uniq()
+      assert length(cases) >= 15 and length(forms) >= 10
+
+      for c <- cases do
+        number = number()
+
+        assert {:ok, %PinnedTarget{scheme: scheme, host: host, port: port, ask_no: ^number}} =
+                 pin(fixture, c["url"], :fetch, ask_no: number),
+               c["why"]
+
+        assert %{"scheme" => scheme, "host" => host, "port" => port} == c["pin"], c["why"]
+
+        # A request the keeper would send apart is another request.
+        for other <- forms, other != c["form"] do
+          assert {:error, :call_mismatch} =
+                   pin(fixture, other, :fetch, ask_no: number, recheck: true),
+                 "#{c["why"]}: #{other}"
+        end
+
+        assert {:ok, %PinnedTarget{ask_no: ^number}} =
+                 pin(fixture, c["form"], :fetch, ask_no: number, recheck: true),
+               c["why"]
+
+        assert {:error, :spent} = pin(fixture, c["form"], :fetch, ask_no: number, recheck: true),
+               c["why"]
+      end
     end
   end
 
@@ -400,6 +605,7 @@ defmodule Opus.Host.EgressTest do
 
       assert %{"ok" => %{"content" => content}} =
                AttemptFixtures.call(sender, "storage", %{
+                 "ask_no" => number(),
                  "action" => "read",
                  "path" => "data/y.txt"
                })
@@ -483,6 +689,7 @@ defmodule Opus.Host.EgressTest do
         end
 
       assert {:ok, request} = PinnedTarget.read_request(args)
+      always!(fixture, host_line(args["url"]))
 
       before = now()
       answer = Egress.pin(AttemptFixtures.caller(fixture), request)
@@ -790,7 +997,12 @@ defmodule Opus.Host.EgressTest do
       Resolver.script("api.example.test", :inet, [{203, 0, 113, 10}])
 
       attached = fn url ->
-        Egress.pin(AttemptFixtures.caller(fixture), %{url: url, purpose: :attached, from: nil})
+        Egress.pin(AttemptFixtures.caller(fixture), %{
+          url: url,
+          purpose: :attached,
+          from: nil,
+          ask_no: number()
+        })
       end
 
       # The control plane's own pin is decided as a guest's fetch is.

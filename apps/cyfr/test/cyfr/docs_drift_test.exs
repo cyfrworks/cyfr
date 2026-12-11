@@ -101,6 +101,34 @@ defmodule Cyfr.DocsDriftTest do
         do: name
   end
 
+  # Nobody watches a key's run (`Opus.Provider`), so README's first
+  # `cyfr run` stops at its http line, its card left for the person, and
+  # answers the one sentence such a run answers; the card's "Always" lets
+  # the next run through.
+  test "README's first run from the command line stops at its card, in the sentence the run answers" do
+    doc = SourceTree.read(@readme)
+
+    [run] =
+      Regex.run(~r/^\*\*Run a reagent\.\*\*.*?(?=^\*\*)/ms, doc) ||
+        flunk("README.md has no **Run a reagent.** paragraph")
+
+    assert String.contains?(run, "> " <> Opus.Close.stopped_at_line()),
+           "README's first run does not quote the sentence a run nobody watches stops with"
+
+    assert run =~ "**Always**", "README's first run does not name the card's answer"
+    refute run =~ "run at once", "README says a key's first run runs straight through"
+  end
+
+  # What a client of a key's stopped run receives, its answer and its
+  # stream's terminal event, is that one sentence: the integration guide
+  # quotes it once and points there from every other mention.
+  test "the integration guide quotes once the sentence a key's stopped run answers" do
+    guide = SourceTree.read(Path.join(@repo_root, "integration-guide.md"))
+    quotes = length(String.split(guide, "> " <> Opus.Close.stopped_at_line())) - 1
+
+    assert quotes == 1, "integration-guide.md quotes the stopped run's sentence #{quotes} times"
+  end
+
   test "README's glossary names every part, and its prefix column is the environment roster" do
     {header, rows} = glossary()
 
@@ -1232,10 +1260,9 @@ defmodule Cyfr.DocsDriftTest do
   # `error`, a refusal record of kind, message and remediation. The
   # reagent guide's Invoke Refusal Kinds table is the guest error vectors'
   # invoke kinds (held by `Compendium.GuideProtocolDriftTest`); here, its
-  # row for the vectors' fallback kind and the remediation a setup_required
-  # refusal carries besides its sentence. A model reagent's `declined`,
-  # with its `provider` member, is its own result, not this refusal.
-  test "reagent-guide's invoke refusal fallback and remediation are the guest error vectors'" do
+  # row for the vectors' fallback kind. A model reagent's `declined`, with
+  # its `provider` member, is its own result, not this refusal.
+  test "reagent-guide's invoke refusal fallback is the guest error vectors'" do
     vectors =
       @repo_root
       |> Path.join("tests/fixtures/guest_error.json")
@@ -1254,9 +1281,6 @@ defmodule Cyfr.DocsDriftTest do
 
     assert invoke =~ ~r/^\| `#{fallback}` \| A tool's result could not be encoded as JSON \|$/m,
            "reagent-guide.md's Invoke Refusal Kinds have no #{fallback} row"
-
-    assert invoke =~ ~r/^\| `setup_required` \| .* — includes `remediation` field \|$/m,
-           "reagent-guide.md's setup_required row does not name its remediation"
   end
 
   # Guide table rows that quote a refusal's sentence, each held to
@@ -1529,7 +1553,7 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   # ==========================================================================
-  # integration-guide's scope, preset, vault and consent-walk tables
+  # integration-guide's scope, preset and tool tables
   # ==========================================================================
 
   # The rows of the first table under `heading` in `path` (the integration
@@ -1613,12 +1637,12 @@ defmodule Cyfr.DocsDriftTest do
     assert_action_table("### The vault (`vault` tool)", "vault")
   end
 
-  test "the guide's cards table is the card tool's operations" do
-    assert_action_table("### Cards (`card` tool)", "card")
+  test "the guide's questions table is the question tool's operations" do
+    assert_action_table("### Questions (`question` tool)", "question")
   end
 
-  test "the guide's consent-walk table is the profile tool's operations" do
-    assert_action_table("### The consent walk (`profile` tool)", "profile")
+  test "the guide's cards table is the card tool's operations" do
+    assert_action_table("### Cards (`card` tool)", "card")
   end
 
   test "the guide's canvas table is the canvas tool's operations, its write row naming every " <>
@@ -1805,34 +1829,156 @@ defmodule Cyfr.DocsDriftTest do
            "the canvas page policy's documentation does not say style-src bounds @import"
   end
 
+  # No grant, profile, consent ceremony, registration step,
+  # `tincture.connect` or public tincture stands, so no word a person, a
+  # builder or Aqua reads says one does: the guides, Aqua's scrolls, the
+  # templates a new tincture copies, the SDK, what the pages say, every
+  # command of the command line and its generated catalog, and what every
+  # tool declares, as `tools/list` hands it to Aqua and every MCP client.
+  test "no shipped word says a grant, a public tincture or a connect list stands" do
+    claims = [
+      "tincture.connect",
+      "consent_required",
+      "public tincture",
+      "makes a tincture public",
+      "tool you granted",
+      "may grant to what",
+      "grant a webhook runs under",
+      "and no grant",
+      "the tincture's grant",
+      "person's grant of",
+      "person granted",
+      "asks for consent",
+      "declares more asks again",
+      "asks nothing again",
+      "disclosed to it at attach",
+      "holds no authority",
+      "Closing the card refuses",
+      "Using what was granted",
+      "reagents run at once",
+      "each runs at once",
+      "grant to their own reagents",
+      "bind the profile",
+      "Register or pull it",
+      "no API key can",
+      "failed `asked`",
+      "reason `asked`"
+    ]
+
+    guides =
+      ["README.md" | SourceTree.files!(Path.join(@repo_root, "*-guide.md"))] ++
+        SourceTree.files!(Path.join(@repo_root, "seed/aqua/scrolls/cyfr/skills/*/SKILL.md"))
+
+    files =
+      Enum.map(guides, &Path.relative_to(&1, @repo_root)) ++
+        [
+          "apps/cyfr/lib/compendium/scaffold.ex",
+          "apps/cyfr/assets/js/sdk/client.js",
+          "apps/cyfr/assets/js/sdk/wire.js",
+          "apps/cyfr/lib/prism_web/live/vault_live.ex",
+          "apps/cyfr/lib/prism_web/live/api_keys_live.ex",
+          "apps/sanctum/lib/sanctum/providers/key.ex",
+          "apps/codex/internal/prompt/form.go",
+          "apps/codex/internal/ops/catalog_gen.go",
+          "apps/cyfr/lib/opus/schedules/provider.ex",
+          "apps/sanctum/lib/sanctum/webhook.ex",
+          "apps/prima/lib/prima/tincture_wire.ex",
+          "apps/cyfr/lib/aqua/providers/browser.ex",
+          "apps/sanctum/lib/sanctum/request_log.ex",
+          "apps/cyfr/lib/prism_web/display_helpers.ex"
+        ]
+
+    commands =
+      for path <- SourceTree.files!(Path.join(@repo_root, "apps/codex/cmd/*.go")),
+          not String.ends_with?(path, "_test.go"),
+          do: Path.relative_to(path, @repo_root)
+
+    assert length(guides) > 10, "the scrolls' glob read #{length(guides)} files"
+
+    assert "apps/codex/cmd/schedule.go" in commands,
+           "the commands' glob read #{inspect(commands)}"
+
+    # Read as prose: line breaks, and a comment's leader, are spaces.
+    read =
+      for file <- files ++ commands,
+          do:
+            {file,
+             Path.join(@repo_root, file)
+             |> SourceTree.read()
+             |> String.replace(~r/[ \t]*\n[ \t]*((\*|#|\/\/)[ \t]+)?/, " ")}
+
+    declared =
+      for provider <- Sanctum.Catalog.configured_providers(),
+          tool <- provider.tools(),
+          do: {"the #{tool.name} tool's declaration", tool |> declared_words() |> Enum.join(" ")}
+
+    assert Enum.any?(declared, fn {_tool, words} -> words =~ "Keys shared between people" end),
+           "the declarations read hold no tool's description"
+
+    said =
+      for {where, text} <- read ++ declared,
+          claim <- claims,
+          String.contains?(text, claim),
+          do: {where, claim}
+
+    assert said == [], "these still say what no longer stands: #{inspect(said)}"
+  end
+
+  # The words a tool declares: its description and title, each action's
+  # description and its words (title, sentence, labels), and each
+  # argument's description, nested ones included.
+  defp declared_words(%_{} = struct), do: struct |> Map.from_struct() |> declared_words()
+
+  defp declared_words(map) when is_map(map) do
+    Enum.flat_map(map, fn
+      {key, text} when key in [:description, :title, :sentence] and is_binary(text) -> [text]
+      {:labels, labels} when is_map(labels) -> Map.values(labels)
+      {:input_schema, _derived} -> []
+      {_key, value} -> declared_words(value)
+    end)
+  end
+
+  defp declared_words(list) when is_list(list), do: Enum.flat_map(list, &declared_words/1)
+
+  defp declared_words(tuple) when is_tuple(tuple),
+    do: tuple |> Tuple.to_list() |> declared_words()
+
+  defp declared_words(_other), do: []
+
   # ==========================================================================
   # integration-guide's typed-errors table and the paragraph under it
   #
   # The typed errors are the consent signals, `Prima.ConsentSignal`'s tags,
-  # each with the payload `Sanctum.Consent` types for it. The table names
-  # each once with those keys; the paragraph under it names each tag's MCP
-  # code and the HTTP status `confirmation_required` answers.
+  # each with the payload `Prima.ConsentSignal.data/1` carries for it: a fresh
+  # confirmation's `confirmation_required` alone, since no run waits on a
+  # grant. The table names each once with those keys; the paragraph under
+  # it names each tag's MCP code and the HTTP status
+  # `confirmation_required` answers.
   # ==========================================================================
 
-  # The keys of `Sanctum.Consent`'s `@type <tag> :: %{…}`, in order, read
-  # inside that type up to its own closing brace, so a key of another type
-  # cannot stand in for a missing one.
+  # The keys `Prima.ConsentSignal.data/1` carries in `tag`'s payload, sorted,
+  # read from a payload that names a field beyond them, so a key the wire
+  # drops cannot stand in for one it carries.
   defp consent_payload_keys(tag) do
-    consent = SourceTree.read(Path.join(@repo_root, "apps/sanctum/lib/sanctum/consent.ex"))
+    payload = %{
+      id: "cnf_drift",
+      operation: "vault.create",
+      expires_at: "2026-12-11T00:00:00Z",
+      unread: "dropped"
+    }
 
-    [body] =
-      Regex.run(~r/^  @type #{tag} :: %\{\n(.*?)\n\s*\}$/ms, consent, capture: :all_but_first) ||
-        flunk("Sanctum.Consent declares no map type #{tag}")
+    %{"payload" => carried} =
+      Prima.ConsentSignal.data({String.to_existing_atom(tag), payload})
 
-    ~r/^\s*(\w+):/m |> Regex.scan(body, capture: :all_but_first) |> List.flatten()
+    carried |> Map.keys() |> Enum.sort()
   end
 
   test "the guide's typed-errors table is the consent signals, each with its payload" do
     tags = Enum.map(Prima.ConsentSignal.tags(), &Atom.to_string/1)
-    assert length(tags) == 4
+    assert tags == ["confirmation_required"]
 
     documented =
-      for [error, payload | _] <- guide_table("### Readiness and typed errors") do
+      for [error, payload | _] <- guide_table("### Typed errors") do
         [tag] = backquoted(error)
         [keys] = backquoted(payload)
         {tag, keys |> String.trim_leading("{") |> String.trim_trailing("}") |> split_keys()}
@@ -1843,19 +1989,19 @@ defmodule Cyfr.DocsDriftTest do
              "are not the consent signals #{inspect(tags)}, each once"
 
     for {tag, keys} <- documented do
-      assert keys == consent_payload_keys(tag),
+      assert Enum.sort(keys) == consent_payload_keys(tag),
              "integration-guide.md documents #{tag}'s payload as #{inspect(keys)}; " <>
-               "Sanctum.Consent types it #{inspect(consent_payload_keys(tag))}"
+               "Prima.ConsentSignal carries #{inspect(consent_payload_keys(tag))}"
     end
 
     [_, section] =
       Regex.run(
-        ~r/^### Readiness and typed errors\n(.*?)(?=^### )/ms,
+        ~r/^### Typed errors\n(.*?)(?=^### )/ms,
         SourceTree.read(@integration_guide)
       )
 
     [paragraph] =
-      Regex.run(~r/^On the MCP wire each arrives .*$/m, section) ||
+      Regex.run(~r/^On the MCP wire it arrives .*$/m, section) ||
         flunk("the typed errors have no paragraph naming their MCP codes")
 
     pairs = Regex.scan(~r/`(-335\d\d)` \(`(\w+)`\)/, paragraph, capture: :all_but_first)

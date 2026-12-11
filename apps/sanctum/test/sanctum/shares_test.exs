@@ -22,14 +22,11 @@ defmodule Sanctum.SharesTest do
   alias Sanctum.SharedThreads
   alias Sanctum.Shares
   alias Sanctum.Tenancy.{Athanors, Users}
-  alias Sanctum.Test.ConsentFixtures
   alias Sanctum.TestContext
 
   @secret "sk-market-material"
   @destination %{"hosts" => ["api.example.com"], "methods" => ["GET"], "paths" => ["/v1/"]}
   @inside "https://api.example.com/v1/quotes"
-  @take {:field, "MARKET_KEY", "KEY"}
-  @source "r:local.stock-watcher"
   @everyone %{audience: "everyone", thread_id: nil}
 
   setup tags do
@@ -125,7 +122,7 @@ defmodule Sanctum.SharesTest do
   end
 
   defp revoke!(owner, share) do
-    {:ok, _blocked} = Shares.revoke(owner, share.id)
+    :ok = Shares.revoke(owner, share.id)
     id = share.id
     assert_received {:share, :revoked, %{share_id: ^id}}
     :ok
@@ -138,8 +135,13 @@ defmodule Sanctum.SharesTest do
 
   defp request(url \\ @inside, method \\ "GET"), do: %{uri: URI.parse(url), method: method}
 
-  defp resolve(ctx, share, digest, request \\ request()),
-    do: Shares.resolve(ctx, share.id, digest, request, @take)
+  # The need a reagent reads a shared key by, under the name `field`.
+  defp need(field), do: %{provider: "example.com", fields: [field], scopes: [], attach: nil}
+
+  # One attached request through `share`, chosen by the context's person,
+  # its need reading the key under `field`.
+  defp resolve(ctx, share, request \\ request(), field \\ "MARKET_KEY"),
+    do: Shares.attach_value(ctx, share.id, ctx.user_id, request, {field, need(field)})
 
   # The share's day rows as its owner's athanor holds them, over today and
   # yesterday, so a case that crosses midnight still reads its own.
@@ -182,43 +184,6 @@ defmodule Sanctum.SharesTest do
     assert last_used(owner, entry) == nil
   end
 
-  # A profile of the recipient whose head binds `share` at `digest`: their
-  # grant, in their own athanor. Answers the profile's id.
-  defp grant!(recipient, share, digest) do
-    profile_id = "prof-share-#{uniq()}"
-    key = Prima.Authority.Blob.binding_key(@source, Prima.Authority.Blob.ingress_key(), nil)
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        recipient,
-        %{id: profile_id, source_ref: @source, kind: :owner, label: profile_id},
-        %{
-          id: Prima.UUID7.generate_id("cons"),
-          revision: 1,
-          scope: :versionless,
-          shape_digest: "sha256:shape-#{profile_id}",
-          commit_digest: "sha256:commit-#{profile_id}",
-          resolved_policy: "{}",
-          activation: %{},
-          vault_refs: [
-            %{
-              binding_key: key,
-              share_id: share.id,
-              binding_digest: digest,
-              admitted: %{audience: share.audience, thread_id: share.thread_id}
-            }
-          ]
-        }
-      )
-
-    profile_id
-  end
-
-  defp profile_status(ctx, profile_id) do
-    {:ok, profile} = Arca.ProfileStorage.get(Context.actor(ctx), profile_id)
-    profile.status
-  end
-
   defp stored_share(owner, share) do
     {:ok, row} = Arca.Shares.get(Context.actor(owner), share.id)
     row
@@ -255,29 +220,26 @@ defmodule Sanctum.SharesTest do
   end
 
   # ---------------------------------------------------------------------------
-  # resolve/5
+  # attach_value/5
   # ---------------------------------------------------------------------------
 
-  describe "resolve/5" do
-    test "answers the one field the projection maps, counts one use for the person and the " <>
+  describe "attach_value/5" do
+    test "answers the one field the need reads, counts one use for the person and the " <>
            "total, and marks the entry used",
          %{terry: terry, alice: alice} do
       entry = key!(terry, %{fields: %{"KEY" => @secret, "ORG" => "org-1"}})
       share = share!(terry, entry)
       assert last_used(terry, entry) == nil
 
-      assert {:ok, @secret} = resolve(alice, share, digest!(entry))
+      assert {:ok, @secret} = resolve(alice, share, request(), "KEY")
 
       assert counts(terry, share) == %{people: %{alice.user_id => 1}, total: 1}
       assert %DateTime{} = last_used(terry, entry)
 
-      # Another projection reads another field, and one the material lacks
-      # is refused by the reagent's own name.
-      assert {:ok, "org-1"} =
-               Shares.resolve(alice, share.id, digest!(entry), request(), {:field, "ORG", "ORG"})
-
-      assert {:error, {:missing_field, "SECRET"}} =
-               Shares.resolve(alice, share.id, digest!(entry), request(), {:field, "SECRET", "X"})
+      # Another need reads another field, and one reading a field the
+      # entry does not hold does not fit it.
+      assert {:ok, "org-1"} = resolve(alice, share, request(), "ORG")
+      assert {:error, :entry_unfit} = resolve(alice, share, request(), "SECRET")
     end
 
     # The material is the owner's sealed document, cut short: it opens and
@@ -298,7 +260,7 @@ defmodule Sanctum.SharesTest do
           set: [sealed_payload: sealed]
         )
 
-      assert {:error, :unseal_failed} = refusal = resolve(alice, share, digest!(entry))
+      assert {:error, :unseal_failed} = refusal = resolve(alice, share)
       refute inspect(refusal) =~ "sk-"
       refute inspect(refusal) =~ plaintext
       assert counts(terry, share) == %{people: %{alice.user_id => 1}, total: 1}
@@ -311,11 +273,11 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry)
 
       assert {:error, :anonymous_denied} =
-               resolve(%{alice | anonymous: true}, share, digest!(entry))
+               resolve(%{alice | authenticated: false}, share)
 
       :ok = deny!(alice)
 
-      assert {:error, :denied} = resolve(alice, share, digest!(entry))
+      assert {:error, :denied} = resolve(alice, share)
       untouched!(terry, share, entry)
     end
 
@@ -336,12 +298,12 @@ defmodule Sanctum.SharesTest do
             {alice, to_traders, threaded},
             {terry, own, own_entry}
           ] do
-        assert {:error, :not_offered} = resolve(ctx, share, digest!(entry)), share.id
+        assert {:error, :not_offered} = resolve(ctx, share), share.id
         untouched!(terry, share, entry)
       end
 
       absent = %{id: Prima.UUID7.generate_id("shr")}
-      assert {:error, :not_offered} = resolve(alice, absent, digest!(threaded))
+      assert {:error, :not_offered} = resolve(alice, absent)
       assert last_used(terry, threaded) == nil
     end
 
@@ -352,18 +314,8 @@ defmodule Sanctum.SharesTest do
       {:ok, _} = Arca.VaultStorage.set_status(Context.actor(terry), entry.id, "needs_reauth")
 
       assert {:error, {:entry_unavailable, "needs_reauth"}} =
-               resolve(alice, share, digest!(entry))
+               resolve(alice, share)
 
-      untouched!(terry, share, entry)
-    end
-
-    test "a digest other than the one the consent approved is stale, with nothing counted or " <>
-           "unsealed",
-         %{terry: terry, alice: alice} do
-      entry = key!(terry)
-      share = share!(terry, entry)
-
-      assert {:error, :binding_went_stale} = resolve(alice, share, "sha256:approved-elsewhere")
       untouched!(terry, share, entry)
     end
 
@@ -381,7 +333,7 @@ defmodule Sanctum.SharesTest do
             {"https://api.example.com/v2/quotes", "GET"}
           ] do
         assert {:error, :destination_mismatch} =
-                 resolve(alice, share, digest!(entry), request(url, method)),
+                 resolve(alice, share, request(url, method)),
                "#{method} #{url}"
       end
 
@@ -394,11 +346,11 @@ defmodule Sanctum.SharesTest do
       entry = key!(terry)
       share = share!(terry, entry, %{person_daily: 1})
 
-      assert {:ok, @secret} = resolve(alice, share, digest!(entry))
+      assert {:ok, @secret} = resolve(alice, share)
       :ok = forget_use!(entry)
 
       assert {:error, {:connection_cap, %DateTime{} = reset_at}} =
-               resolve(alice, share, digest!(entry))
+               resolve(alice, share)
 
       assert reset_at.time_zone == "Etc/UTC"
       assert DateTime.to_time(reset_at) == ~T[00:00:00.000000]
@@ -413,16 +365,14 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry, %{person_daily: 0})
       off = request("https://other.example.com/v1/quotes")
 
-      assert {:error, {:connection_cap, _}} = resolve(alice, share, digest!(entry))
-      assert {:error, :destination_mismatch} = resolve(alice, share, digest!(entry), off)
-      assert {:error, :binding_went_stale} = resolve(alice, share, "sha256:elsewhere", off)
+      assert {:error, {:connection_cap, _}} = resolve(alice, share)
+      assert {:error, :destination_mismatch} = resolve(alice, share, off)
 
       {:ok, _} = Arca.VaultStorage.set_status(Context.actor(terry), entry.id, "needs_reauth")
 
-      assert {:error, {:entry_unavailable, "needs_reauth"}} =
-               resolve(alice, share, "sha256:elsewhere", off)
+      assert {:error, {:entry_unavailable, "needs_reauth"}} = resolve(alice, share, off)
 
-      assert {:error, :not_offered} = resolve(terry, share, "sha256:elsewhere", off)
+      assert {:error, :not_offered} = resolve(terry, share, off)
       untouched!(terry, share, entry)
     end
   end
@@ -439,8 +389,8 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry)
       assert caps(terry, share) == {nil, nil}
 
-      for _ <- 1..5, do: assert({:ok, @secret} = resolve(alice, share, digest!(entry)))
-      for _ <- 1..3, do: assert({:ok, @secret} = resolve(bob, share, digest!(entry)))
+      for _ <- 1..5, do: assert({:ok, @secret} = resolve(alice, share))
+      for _ <- 1..3, do: assert({:ok, @secret} = resolve(bob, share))
 
       assert counts(terry, share) == %{
                people: %{alice.user_id => 5, bob.user_id => 3},
@@ -454,7 +404,7 @@ defmodule Sanctum.SharesTest do
         entry = key!(terry)
         share = share!(terry, entry, cap)
 
-        assert {:error, {:connection_cap, %DateTime{}}} = resolve(alice, share, digest!(entry)),
+        assert {:error, {:connection_cap, %DateTime{}}} = resolve(alice, share),
                inspect(cap)
 
         untouched!(terry, share, entry)
@@ -467,11 +417,11 @@ defmodule Sanctum.SharesTest do
       entry = key!(terry)
       share = share!(terry, entry, %{person_daily: 2})
 
-      for _ <- 1..2, do: assert({:ok, @secret} = resolve(alice, share, digest!(entry)))
-      assert {:error, {:connection_cap, _}} = resolve(alice, share, digest!(entry))
+      for _ <- 1..2, do: assert({:ok, @secret} = resolve(alice, share))
+      assert {:error, {:connection_cap, _}} = resolve(alice, share)
 
-      for _ <- 1..2, do: assert({:ok, @secret} = resolve(bob, share, digest!(entry)))
-      assert {:error, {:connection_cap, _}} = resolve(bob, share, digest!(entry))
+      for _ <- 1..2, do: assert({:ok, @secret} = resolve(bob, share))
+      assert {:error, {:connection_cap, _}} = resolve(bob, share)
 
       assert counts(terry, share) == %{
                people: %{alice.user_id => 2, bob.user_id => 2},
@@ -485,12 +435,12 @@ defmodule Sanctum.SharesTest do
       entry = key!(terry)
       share = share!(terry, entry, %{person_daily: 2, total_daily: 3})
 
-      for _ <- 1..2, do: assert({:ok, @secret} = resolve(alice, share, digest!(entry)))
+      for _ <- 1..2, do: assert({:ok, @secret} = resolve(alice, share))
 
       # Alice's own cap refuses her; the total still admits Bob, once.
-      assert {:error, {:connection_cap, _}} = resolve(alice, share, digest!(entry))
-      assert {:ok, @secret} = resolve(bob, share, digest!(entry))
-      assert {:error, {:connection_cap, _}} = resolve(bob, share, digest!(entry))
+      assert {:error, {:connection_cap, _}} = resolve(alice, share)
+      assert {:ok, @secret} = resolve(bob, share)
+      assert {:error, {:connection_cap, _}} = resolve(bob, share)
 
       assert counts(terry, share) == %{
                people: %{alice.user_id => 2, bob.user_id => 1},
@@ -512,7 +462,7 @@ defmodule Sanctum.SharesTest do
 
       assert stored_share(terry, share).status == "revoked"
       assert {:error, :not_offered} = Shares.binding(alice, share.id)
-      assert {:error, :not_offered} = resolve(alice, share, digest!(entry))
+      assert {:error, :not_offered} = resolve(alice, share)
       assert {:ok, []} = Shares.offered(alice)
       untouched!(terry, share, entry)
     end
@@ -543,7 +493,7 @@ defmodule Sanctum.SharesTest do
 
       assert {:error, :not_offered} = Shares.binding(alice, share.id)
       assert {:ok, []} = Shares.offered(alice)
-      assert {:error, :not_offered} = resolve(alice, share, digest!(entry))
+      assert {:error, :not_offered} = resolve(alice, share)
       untouched!(terry, share, entry)
 
       {:ok, :added} =
@@ -580,7 +530,7 @@ defmodule Sanctum.SharesTest do
       derived = digest!(entry)
 
       # The stored digest is a cache: a column that drifted is not what a
-      # consent is held to.
+      # use is held to.
       {1, _} =
         Arca.Repo.update_all(from(v in Arca.Schemas.VaultEntry, where: v.id == ^entry.id),
           set: [binding_digest: "sha256:drifted-cache"]
@@ -615,8 +565,8 @@ defmodule Sanctum.SharesTest do
       entry = key!(terry)
       share = share!(terry, entry, %{person_daily: 25})
 
-      for _ <- 1..2, do: {:ok, @secret} = resolve(alice, share, digest!(entry))
-      {:ok, @secret} = resolve(bob, share, digest!(entry))
+      for _ <- 1..2, do: {:ok, @secret} = resolve(alice, share)
+      {:ok, @secret} = resolve(bob, share)
 
       # Each person's own count, and the most a person may use it in a day.
       {:ok, view} = Shares.binding(alice, share.id)
@@ -628,80 +578,22 @@ defmodule Sanctum.SharesTest do
                Shares.offered_with_use(bob)
     end
 
-    test "an anonymous caller, and one no person row names, is offered nothing and binds and " <>
+    test "an unauthenticated caller, and one no person row names, is offered nothing and binds and " <>
            "resolves nothing",
          %{terry: terry, alice: alice} do
       entry = key!(terry)
       share = share!(terry, entry)
-      anonymous = %{alice | anonymous: true}
+      unauthenticated = %{alice | authenticated: false}
       stranger = %{alice | user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix())}
 
-      for {ctx, refusal} <- [{anonymous, :anonymous_denied}, {stranger, :denied}] do
+      for {ctx, refusal} <- [{unauthenticated, :anonymous_denied}, {stranger, :denied}] do
         assert {:error, ^refusal} = Shares.offered(ctx)
         assert {:error, ^refusal} = Shares.offered_with_use(ctx)
         assert {:error, ^refusal} = Shares.binding(ctx, share.id)
-        assert {:error, ^refusal} = resolve(ctx, share, digest!(entry))
+        assert {:error, ^refusal} = resolve(ctx, share)
       end
 
       untouched!(terry, share, entry)
-    end
-  end
-
-  describe "binding_facts/2" do
-    test "answers an active share's source facts, naming no person, and refuses a revoked or " <>
-           "absent share",
-         %{terry: terry} do
-      entry = key!(terry, %{fields: %{"KEY" => @secret, "ORG" => "org-1"}})
-      share = share!(terry, entry)
-
-      assert Shares.binding_facts(terry.instance, share.id) ==
-               {:ok,
-                %{
-                  audience: "everyone",
-                  thread_id: nil,
-                  kind: "api_key",
-                  provider_hint: "example.com",
-                  field_names: ["KEY", "ORG"],
-                  status: "active",
-                  binding_digest: digest!(entry),
-                  attach_only: true
-                }}
-
-      :ok = revoke!(terry, share)
-      assert {:error, :not_offered} = Shares.binding_facts(terry.instance, share.id)
-
-      assert {:error, :not_offered} =
-               Shares.binding_facts(terry.instance, Prima.UUID7.generate_id("shr"))
-    end
-  end
-
-  describe "administrator_shares/1" do
-    test "the platform administrator's active shares to everyone, newest first: never a " <>
-           "member's, a thread's, a revoked one or the person's own",
-         %{terry: terry} do
-      admin = person!("Admin")
-      {:ok, _seat} = TestContext.ensure_platform(admin.user_id)
-      newcomer = person!("Newcomer")
-      staff = thread!(admin)
-
-      first = share!(admin, key!(admin))
-      second = share!(admin, key!(admin))
-      _to_staff = share!(admin, key!(admin), %{audience: "thread", thread_id: staff.id})
-      revoked = share!(admin, key!(admin))
-      :ok = revoke!(admin, revoked)
-      _members = share!(terry, key!(terry))
-
-      assert {:ok, candidates} = Shares.administrator_shares(newcomer)
-
-      assert Enum.map(candidates, &{&1.id, &1.owner}) == [
-               {second.id, "Admin"},
-               {first.id, "Admin"}
-             ]
-
-      for candidate <- candidates,
-          do: assert({:ok, ^candidate} = Shares.binding(newcomer, candidate.id))
-
-      assert {:ok, []} = Shares.administrator_shares(admin)
     end
   end
 
@@ -725,7 +617,7 @@ defmodule Sanctum.SharesTest do
       end
 
       assert last_used(terry, entry) == nil
-      assert {:ok, @secret} = resolve(alice, share, digest)
+      assert {:ok, @secret} = resolve(alice, share)
     end
   end
 
@@ -743,7 +635,6 @@ defmodule Sanctum.SharesTest do
       for damage <- [[kind: "oauth"], [attach_only: false]] do
         entry = key!(terry)
         share = share!(terry, entry)
-        digest = digest!(entry)
 
         {1, _} =
           Arca.Repo.update_all(from(v in Arca.Schemas.VaultEntry, where: v.id == ^entry.id),
@@ -752,15 +643,13 @@ defmodule Sanctum.SharesTest do
 
         assert {:ok, []} = Shares.offered(alice), inspect(damage)
         assert {:error, :corrupt} = Shares.binding(alice, share.id)
-        assert {:error, :corrupt} = Shares.binding_facts(terry.instance, share.id)
-        assert {:error, :corrupt} = resolve(alice, share, digest)
+        assert {:error, :corrupt} = resolve(alice, share)
         untouched!(terry, share, entry)
       end
     end
 
     @tag :capture_log
-    test "a field-name column that does not decode reads as none, and a use under the digest " <>
-           "approved before is stale",
+    test "a field-name column that does not decode reads as none, and serves no need",
          %{terry: terry, alice: alice} do
       entry = key!(terry)
       share = share!(terry, entry)
@@ -778,8 +667,7 @@ defmodule Sanctum.SharesTest do
 
         refute moved == approved
         assert {:ok, [%{field_names: []}]} = Shares.offered(alice)
-        assert {:ok, %{field_names: []}} = Shares.binding_facts(terry.instance, share.id)
-        assert {:error, :binding_went_stale} = resolve(alice, share, approved)
+        assert {:error, :entry_unfit} = resolve(alice, share)
       end
 
       untouched!(terry, share, entry)
@@ -1142,20 +1030,14 @@ defmodule Sanctum.SharesTest do
       refute_received {:share, _, _}
     end
 
-    test "a revoke blocks the profile that binds the share in the recipient's athanor, and " <>
-           "the next use is refused",
-         %{terry: terry, alice: alice} do
+    test "a revoke refuses the next use through the share", %{terry: terry, alice: alice} do
       entry = key!(terry)
       share = share!(terry, entry)
-      digest = digest!(entry)
-      profile = grant!(alice, share, digest)
-      assert {:ok, @secret} = resolve(alice, share, digest)
+      assert {:ok, @secret} = resolve(alice, share)
 
-      assert {:ok, %{affected: affected}} = Shares.revoke(terry, share.id)
-      assert affected == [{alice.athanor_id, profile}]
-      assert profile_status(alice, profile) == "needs_consent"
+      assert :ok = Shares.revoke(terry, share.id)
 
-      assert {:error, :not_offered} = resolve(alice, share, digest)
+      assert {:error, :not_offered} = resolve(alice, share)
       assert counts(terry, share) == %{people: %{alice.user_id => 1}, total: 1}
       assert {:ok, [%{id: id, status: "revoked"}]} = Shares.list(terry)
       assert id == share.id
@@ -1169,8 +1051,8 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry)
       other = share!(terry, key!(terry))
 
-      for _ <- 1..2, do: {:ok, @secret} = resolve(alice, share, digest!(entry))
-      {:ok, @secret} = resolve(bob, share, digest!(entry))
+      for _ <- 1..2, do: {:ok, @secret} = resolve(alice, share)
+      {:ok, @secret} = resolve(bob, share)
 
       assert {:ok, listed} = Shares.list(terry)
       assert Enum.map(listed, &{&1.id, &1.used_today}) == [{share.id, 3}, {other.id, 0}]
@@ -1206,47 +1088,6 @@ defmodule Sanctum.SharesTest do
   end
 
   # ---------------------------------------------------------------------------
-  # The owner's rebind
-  # ---------------------------------------------------------------------------
-
-  describe "the owner's rebind" do
-    test "blocks the recipient's profile, and a use under the digest it approved is stale " <>
-           "with nothing counted",
-         %{terry: terry, alice: alice} do
-      entry = key!(terry)
-      share = share!(terry, entry)
-      approved = digest!(entry)
-      profile = grant!(alice, share, approved)
-      assert profile_status(alice, profile) == "active"
-      before = stored_share(terry, share)
-
-      assert {:ok, %{binding_digest: moved}} =
-               TestContext.confirming(
-                 terry,
-                 &Sanctum.Vault.rebind(&1, %{
-                   id: entry.id,
-                   destination: %{
-                     "hosts" => ["api.example.com"],
-                     "methods" => ["GET"],
-                     "paths" => ["/v2/"]
-                   }
-                 })
-               )
-
-      assert moved != approved
-      assert profile_status(alice, profile) == "needs_consent"
-
-      for url <- [@inside, "https://api.example.com/v2/quotes"] do
-        assert {:error, :binding_went_stale} = resolve(alice, share, approved, request(url))
-      end
-
-      untouched!(terry, share, entry)
-      assert stored_share(terry, share) == before
-      assert {:ok, %{binding_digest: ^moved}} = Shares.binding(alice, share.id)
-    end
-  end
-
-  # ---------------------------------------------------------------------------
   # Announcements
   # ---------------------------------------------------------------------------
 
@@ -1270,7 +1111,7 @@ defmodule Sanctum.SharesTest do
                  expected: @everyone
                })
 
-      assert {:ok, _blocked} = Shares.revoke(terry, id)
+      assert :ok = Shares.revoke(terry, id)
 
       for kind <- [:created, :caps, :audience, :revoked] do
         assert_received {:share, ^kind, metadata}

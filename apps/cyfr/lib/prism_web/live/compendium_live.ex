@@ -4,7 +4,6 @@
 defmodule PrismWeb.CompendiumLive do
   use PrismWeb, :live_view
 
-  @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
   require Logger
 
@@ -37,15 +36,7 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:expanded_loading, false)
       |> assign(:expanded_detail, nil)
       |> assign(:expanded_detail_refusal, nil)
-      |> assign(:expanded_plan, nil)
-      # A refused `setup_plan` call's refusal, said in the plan's place.
-      |> assign(:expanded_plan_refusal, nil)
-      # The grant prompt this page asked its system layer for, and the
-      # count its prompt ids are numbered by.
-      |> assign(:grant_prompt, nil)
-      |> assign(:prompt_seq, 0)
       |> assign(:pushing, false)
-      |> assign(:setup_readiness, %{})
       |> assign(:entry_groups, [])
       |> assign(:expanded_versions, [])
       |> assign(:search_query, "")
@@ -57,9 +48,6 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:installed_refs, MapSet.new())
       |> assign(:installed_digests, %{})
       |> assign(:pull_results, %{})
-      |> assign(:registering, false)
-      |> assign(:register_log, [])
-      |> assign(:register_id, nil)
       |> assign(:progress_log, [])
       |> assign(:progress_id, nil)
       |> assign(:task_timeouts, %{})
@@ -89,19 +77,6 @@ defmodule PrismWeb.CompendiumLive do
     if socket.assigns.pulling != false and MapSet.size(socket.assigns.pulling) > 0 do
       Logger.warning("[CompendiumLive] Pull task timed out after 120s")
       {:noreply, socket |> assign(:pulling, MapSet.new()) |> put_flash(:error, "Pull timed out")}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  defp handle_task_timeout(:register, socket) do
-    if socket.assigns.registering do
-      Logger.warning("[CompendiumLive] Register task timed out after 120s")
-
-      {:noreply,
-       socket
-       |> assign(:registering, false)
-       |> put_flash(:error, "Registration timed out")}
     else
       {:noreply, socket}
     end
@@ -183,7 +158,7 @@ defmodule PrismWeb.CompendiumLive do
 
     logger_metadata = Prima.LoggerContext.capture()
 
-    # A pull, like a registration and a push, writes and can outlive this
+    # A pull, like a push, writes and can outlive this
     # page, so its task holds a ticket of the CYFR's opening, taken before
     # this socket's ends; a closing CYFR refuses it and nothing runs.
     case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
@@ -225,54 +200,6 @@ defmodule PrismWeb.CompendiumLive do
      |> fetch_entries()}
   end
 
-  def handle_event("register", _params, socket) do
-    register_id = Prima.Hex.short()
-
-    socket =
-      resubscribe(
-        socket,
-        :register_topic,
-        Cyfr.Bus.progress(bus_actor(socket), {:register, register_id})
-      )
-
-    socket =
-      socket
-      |> assign(:registering, true)
-      |> assign(:register_id, register_id)
-      |> assign(:register_log, [])
-
-    lv = self()
-    # The context, never the socket, crosses into the task: a socket in
-    # the closure pins every assign (streams included) in the task's heap.
-    ctx = socket.assigns.context
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-
-    logger_metadata = Prima.LoggerContext.capture()
-
-    case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
-           Prima.LoggerContext.restore(logger_metadata)
-
-           result =
-             call_tool(ctx, "entry", %{
-               "action" => "register",
-               "register_id" => register_id
-             })
-
-           send(lv, {:deliver, tag, {:register_complete, result}})
-         end) do
-      {:ok, _pid} ->
-        {:noreply, arm_task_timeout(socket, :register)}
-
-      {:error, reason} ->
-        Logger.error("[CompendiumLive] Failed to start register task: #{inspect(reason)}")
-
-        {:noreply,
-         socket
-         |> assign(:registering, false)
-         |> put_flash(:error, "Failed to start registration")}
-    end
-  end
-
   def handle_event("toggle_expand", %{"ref" => name_ref}, socket) do
     if socket.assigns.expanded_ref == name_ref do
       {:noreply, collapse(socket)}
@@ -290,8 +217,6 @@ defmodule PrismWeb.CompendiumLive do
          |> assign(:expanded_loading, true)
          |> assign(:expanded_detail, nil)
          |> assign(:expanded_detail_refusal, nil)
-         |> assign(:expanded_plan, nil)
-         |> assign(:expanded_plan_refusal, nil)
          |> assign(:expanded_versions, group.versions)
          |> assign(:pushing, false)
          |> assign(:progress_log, [])
@@ -300,12 +225,6 @@ defmodule PrismWeb.CompendiumLive do
         {:noreply, socket}
       end
     end
-  end
-
-  def handle_event("open_consent", %{"ref" => _ref}, socket) do
-    # The grant plans against the latest versioned ref; the walk itself
-    # decides what the grant covers.
-    {:noreply, ask_grant(socket, latest_versioned_ref(socket))}
   end
 
   def handle_event("ask_push", %{"ref" => ref}, socket) do
@@ -417,41 +336,14 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   @impl true
-  def handle_params(params, _uri, socket) do
-    if connected?(socket) do
-      # Paint first; :load fetches, and the deep link (sent after, so it
-      # processes after the fetch) opens against the loaded list.
-      send(self(), :load)
-
-      case params do
-        %{"ref" => ref, "setup" => "true"} -> send(self(), {:deep_link_setup, ref})
-        _ -> :ok
-      end
-    end
+  def handle_params(_params, _uri, socket) do
+    # Paint first; :load fetches.
+    if connected?(socket), do: send(self(), :load)
 
     {:noreply, socket}
   end
 
   # --- Bus handlers ---
-
-  # The grant this page asked for: granted, the expanded entry's
-  # plan is read again; a refused commit leaves the prompt open; anything
-  # else ended it.
-  @impl PrismWeb.SystemLayer.Hook
-  def system_layer_report(id, outcome, %{assigns: %{grant_prompt: id}} = socket) do
-    case outcome do
-      :confirmed ->
-        {:noreply, socket |> assign(:grant_prompt, nil) |> refresh_expanded_plan()}
-
-      {:refused, reason} when reason != :invalid_prompt ->
-        {:noreply, socket}
-
-      _ended ->
-        {:noreply, assign(socket, :grant_prompt, nil)}
-    end
-  end
-
-  def system_layer_report(_id, _outcome, _socket), do: :pass
 
   # A task's answer, taken only under the focus it was started for.
   @impl true
@@ -469,7 +361,7 @@ defmodule PrismWeb.CompendiumLive do
     latest_ref = entry_ref(group.latest)
 
     # A refused inspection (a dependency stored damaged among its reasons)
-    # is shown in the detail's place, and the card offers no grant.
+    # is shown in the detail's place.
     {detail, detail_refusal} =
       case call_tool(socket, "entry/inspect", %{"reference" => latest_ref}) do
         {:ok, result} ->
@@ -480,68 +372,19 @@ defmodule PrismWeb.CompendiumLive do
           {nil, reason}
       end
 
-    plan = setup_plan(socket, latest_ref)
-
     if socket.assigns.expanded_ref == group.name_ref do
       {:noreply,
        socket
        |> assign(:expanded_loading, false)
        |> assign(:expanded_detail, detail)
-       |> assign(:expanded_detail_refusal, detail_refusal)
-       |> assign_plan(plan)}
+       |> assign(:expanded_detail_refusal, detail_refusal)}
     else
       {:noreply, socket}
     end
   end
 
-  # A `changed` naming an entry says its grant moved, which changes no
-  # row of the registry: the page reads a plan again on the grant it makes
-  # itself, and a re-list here would collapse the row that grant was made
-  # from.
-  def handle_info(%Cyfr.Bus.Entries{kind: :changed, ref: ref}, socket) when is_binary(ref),
-    do: {:noreply, socket}
-
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
     {:noreply, fetch_entries(socket)}
-  end
-
-  def handle_info(
-        %Cyfr.Bus.Progress{subject: {:register, _id}, phase: phase, message: message},
-        socket
-      ) do
-    entry = %{phase: phase, message: message, at: DateTime.utc_now()}
-    {:noreply, assign(socket, :register_log, socket.assigns.register_log ++ [entry])}
-  end
-
-  def handle_info({:register_complete, {:ok, result}}, socket) do
-    socket = clear_task_timeout(socket, :register)
-
-    unsubscribe_register(socket)
-
-    total = result[:total] || 0
-    registered = result[:registered] || 0
-    refused = for %{status: "error"} = entry <- result[:entries] || [], do: entry
-
-    {:noreply,
-     socket
-     |> assign(:registering, false)
-     |> assign(:register_id, nil)
-     |> assign(:register_log, Enum.map(refused, &refused_entry/1))
-     |> fetch_entries()
-     |> put_registered(registered, total, length(refused))}
-  end
-
-  def handle_info({:register_complete, {:error, reason}}, socket) do
-    socket = clear_task_timeout(socket, :register)
-
-    unsubscribe_register(socket)
-
-    {:noreply,
-     socket
-     |> assign(:registering, false)
-     |> assign(:register_id, nil)
-     |> assign(:register_log, [])
-     |> put_flash(:error, "Register failed: #{error_message(reason)}")}
   end
 
   def handle_info({:do_search, query}, socket) do
@@ -630,47 +473,6 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
-  def handle_info({:deep_link_setup, ref}, socket) do
-    # Find the entry's group matching the ref, auto-expand it, and ask
-    # for the grant so the operator can grant access straight away.
-    socket = fetch_entries(socket)
-    groups = socket.assigns.entry_groups
-
-    # The ref may be a name-level ref (e.g., "r:local.stripe") or versioned
-    # Try to find a matching group by checking name_ref or latest ref
-    group =
-      Enum.find(groups, fn g ->
-        g.name_ref == ref || entry_ref(g.latest) == ref ||
-          String.starts_with?(entry_ref(g.latest), ref)
-      end)
-
-    if group do
-      latest_ref = entry_ref(group.latest)
-      send(self(), {:load_expand, group})
-
-      {:noreply,
-       socket
-       |> assign(:expanded_ref, group.name_ref)
-       |> assign(:expanded_loading, true)
-       |> assign(:expanded_detail, nil)
-       |> assign(:expanded_detail_refusal, nil)
-       |> assign(:expanded_plan, nil)
-       |> assign(:expanded_plan_refusal, nil)
-       |> assign(:expanded_versions, group.versions)
-       |> ask_grant(latest_ref)
-       |> assign(:loading, false)}
-    else
-      {:noreply,
-       socket
-       |> assign(:loading, false)
-       |> put_flash(:warning, "Entry #{named(ref)} not found")}
-    end
-  end
-
-  def handle_info({:readiness_loaded, readiness}, socket) do
-    {:noreply, assign(socket, :setup_readiness, readiness)}
-  end
-
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
@@ -678,50 +480,10 @@ defmodule PrismWeb.CompendiumLive do
 
   # --- Private helpers ---
 
-  # A scan that refused an entry keeps its log, one line for each in its
-  # refusal's sentence, until the next scan; the flash only counts.
-  defp refused_entry(entry) do
-    %{
-      phase: :error,
-      message: "#{entry.name} #{entry.version} was not registered: #{entry.error}",
-      at: DateTime.utc_now()
-    }
-  end
-
-  defp put_registered(socket, registered, total, 0),
-    do: put_flash(socket, :info, "Registered #{registered}/#{total} entries")
-
-  defp put_registered(socket, registered, total, refused) do
-    put_flash(
-      socket,
-      :error,
-      "Registered #{registered}/#{total} entries; #{refused} not registered, listed on this page"
-    )
-  end
-
-  defp register_phase_color(:scanning), do: "bg-yellow-400"
-  defp register_phase_color(:registered), do: "bg-blue-400"
-  defp register_phase_color(:unchanged), do: "bg-gray-500"
-  defp register_phase_color(:pruning), do: "bg-yellow-400"
-  defp register_phase_color(:checking_deps), do: "bg-cyan-400"
-  defp register_phase_color(:pulling), do: "bg-orange-400"
-  defp register_phase_color(:pulled), do: "bg-green-400"
-  defp register_phase_color(:pull_failed), do: "bg-red-400"
-  defp register_phase_color(:complete), do: "bg-green-400"
-  defp register_phase_color(:error), do: "bg-red-400"
-  defp register_phase_color(_), do: "bg-gray-600"
-
   defp unsubscribe_progress(socket) do
     if id = socket.assigns.progress_id do
       actor = bus_actor(socket)
       Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.progress(actor, {:pull, id}))
-    end
-  end
-
-  defp unsubscribe_register(socket) do
-    if id = socket.assigns.register_id do
-      actor = bus_actor(socket)
-      Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.progress(actor, {:register, id}))
     end
   end
 
@@ -733,80 +495,11 @@ defmodule PrismWeb.CompendiumLive do
     |> assign(:expanded_loading, false)
     |> assign(:expanded_detail, nil)
     |> assign(:expanded_detail_refusal, nil)
-    |> assign(:expanded_plan, nil)
-    |> assign(:expanded_plan_refusal, nil)
     |> assign(:expanded_versions, [])
     |> assign(:pushing, false)
     |> assign(:progress_log, [])
     |> assign(:progress_id, nil)
   end
-
-  # The grant for `ref`, asked in the page's system layer, whose sheet
-  # binds the vault entries the entry needs; a walk that cannot be
-  # read is said instead.
-  defp ask_grant(socket, ref) do
-    seq = socket.assigns.prompt_seq + 1
-    id = "grant-#{seq}"
-    socket = assign(socket, :prompt_seq, seq)
-
-    case SystemLayer.grant_prompt(socket, id, ref) do
-      {:ok, prompt} ->
-        SystemLayer.show(prompt)
-        assign(socket, :grant_prompt, id)
-
-      {:error, reason} ->
-        put_flash(socket, :error, "Cannot ask for this grant: " <> error_message(reason))
-    end
-  end
-
-  # Re-fetch the expanded entry's setup plan after a grant so the
-  # needs list and readiness badge reflect the new consent. A refused read
-  # says so in the plan's place, never the plan read before the grant.
-  defp refresh_expanded_plan(socket) do
-    expanded_ref = socket.assigns.expanded_ref
-
-    if expanded_ref do
-      socket = assign_plan(socket, setup_plan(socket, latest_versioned_ref(socket)))
-
-      readiness =
-        Map.put(
-          socket.assigns.setup_readiness,
-          expanded_ref,
-          plan_field(socket.assigns.expanded_plan, :ready) == true
-        )
-
-      assign(socket, :setup_readiness, readiness)
-    else
-      socket
-    end
-  end
-
-  # The entry's setup plan, or the refusal of the call: a plan that
-  # cannot be read is not an entry with no plan.
-  defp setup_plan(socket, ref) do
-    case call_tool(socket, "entry", %{"action" => "setup_plan", "reference" => ref}) do
-      {:ok, plan} ->
-        {:ok, plan}
-
-      {:error, reason} = refused ->
-        Logger.warning("[CompendiumLive] setup_plan refused for #{ref}: #{inspect(reason)}")
-        refused
-    end
-  end
-
-  # The plan a call answered, or its refusal in place of any plan: the
-  # page shows the refusal's sentence where the plan, its badge and the
-  # grant would be, so no plan read before stands over it.
-  defp assign_plan(socket, {:ok, plan}) do
-    socket
-    |> assign(:expanded_plan, plan)
-    |> assign(:expanded_plan_refusal, nil)
-  end
-
-  defp assign_plan(socket, {:error, reason}),
-    do: socket |> assign(:expanded_plan, nil) |> assign(:expanded_plan_refusal, reason)
-
-  defp need_type(need), do: "#{entry_field(need, :kind)}:#{entry_field(need, :qualifier)}"
 
   defp do_registry_search(socket, query) do
     args = %{"action" => "search", "query" => query, "limit" => 30}
@@ -885,67 +578,8 @@ defmodule PrismWeb.CompendiumLive do
     |> assign(:installed_refs, installed_refs)
     |> assign(:installed_digests, installed_digests)
     |> assign(:entry_groups, groups)
-    |> assign(:setup_readiness, %{})
     |> collapse()
     |> apply_filter()
-    |> load_readiness_async(groups)
-  end
-
-  defp load_readiness_async(socket, groups) do
-    lv = self()
-    ctx = socket.assigns.context
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-
-    logger_metadata = Prima.LoggerContext.capture()
-
-    Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-      Prima.LoggerContext.restore(logger_metadata)
-
-      # Fetch setup plans with bounded concurrency; result ordering is irrelevant.
-      readiness =
-        groups
-        |> Task.async_stream(
-          fn group ->
-            ref = entry_ref(group.latest)
-
-            result =
-              try do
-                call_tool(ctx, "entry/setup_plan", %{"reference" => ref})
-              rescue
-                e ->
-                  Logger.warning(
-                    "[CompendiumLive] setup_plan crashed for #{ref}: #{Prima.LogFilter.exception_message(e)}"
-                  )
-
-                  {:error, :crashed}
-              catch
-                :exit, reason ->
-                  Logger.warning(
-                    "[CompendiumLive] setup_plan exited for #{ref}: #{Prima.LogFilter.inspect_reason(reason)}"
-                  )
-
-                  {:error, :exit}
-              end
-
-            {group.name_ref, result}
-          end,
-          max_concurrency: 4,
-          timeout: 30_000,
-          on_timeout: :kill_task,
-          ordered: false
-        )
-        |> Enum.reduce(%{}, fn
-          {:ok, {name_ref, {:ok, plan}}}, acc ->
-            Map.put(acc, name_ref, plan[:ready] == true)
-
-          _skipped_or_failed, acc ->
-            acc
-        end)
-
-      send(lv, {:deliver, tag, {:readiness_loaded, readiness}})
-    end)
-
-    socket
   end
 
   defp apply_filter(socket) do
@@ -1015,20 +649,6 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
-  defp plan_field(nil, _key), do: nil
-  defp plan_field(plan, key), do: plan[key]
-
-  # The consent section's own sentence when its head is damaged or the
-  # store could not answer it: a grant cannot help there (the walk refuses
-  # a head it cannot decode), so none is offered over a consent that
-  # exists. A head that is missing, or no profile, is a grant to make.
-  defp unreadable_consent(plan) do
-    case plan_field(plan, :consent) do
-      %{head_state: state, reason: reason} when state in ["damaged", "unavailable"] -> reason
-      _ -> nil
-    end
-  end
-
   # --- Display helpers ---
 
   # Each kind's plural, the word its group is headed by, and its sentence.
@@ -1092,14 +712,6 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   defp extract_name(_), do: "-"
-
-  # Get the latest version's versioned ref for API calls (setup_plan, etc.)
-  defp latest_versioned_ref(socket) do
-    case socket.assigns.expanded_versions do
-      [latest | _] -> entry_ref(latest)
-      _ -> socket.assigns.expanded_ref
-    end
-  end
 
   # Built-in tool results are atom-keyed (`PrismWeb.Ops`), and the
   # registry client atomizes remote search entries at its decode boundary.
@@ -1382,29 +994,6 @@ defmodule PrismWeb.CompendiumLive do
             {kind_label(kind)}
           </button>
         </div>
-        <.button variant="secondary" phx-click="register" disabled={@registering}>
-          {if @registering, do: "Registering...", else: "Register Entries"}
-        </.button>
-      </div>
-
-      <div
-        :if={@register_log != [] or @registering}
-        id="register-log"
-        phx-hook="ScrollBottom"
-        class="bg-gray-950 rounded p-3 max-h-48 overflow-y-auto space-y-0.5 mb-4"
-      >
-        <div :for={entry <- @register_log} class="flex items-start gap-2 text-xs font-mono">
-          <span class={[
-            "shrink-0 w-2 h-2 rounded-full mt-1",
-            register_phase_color(entry.phase)
-          ]} />
-          <span class="break-all text-gray-300">
-            {entry.message}
-          </span>
-        </div>
-        <div :if={@registering} class="flex items-center gap-2 text-xs text-blue-400 pt-1">
-          <span class="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse" /> Registering...
-        </div>
       </div>
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
@@ -1450,7 +1039,6 @@ defmodule PrismWeb.CompendiumLive do
                     >
                       <td class="px-4 py-3 text-sm whitespace-nowrap">
                         <span class="inline-flex items-center gap-1.5">
-                          <span class={"inline-block w-2 h-2 rounded-full #{if @setup_readiness[group.name_ref] == true, do: "bg-green-500", else: "bg-red-500"}"} />
                           <span class="text-blue-400 font-mono text-xs">
                             {extract_name(group.name_ref)}
                           </span>
@@ -1669,128 +1257,6 @@ defmodule PrismWeb.CompendiumLive do
                               </div>
                             </div>
                           </div>
-
-                          <!-- Consent section -->
-                          <div class="border-t border-gray-800 pt-4">
-                            <div class="flex items-center justify-between mb-3">
-                              <div class="flex items-center gap-2">
-                                <h4 class="text-xs font-semibold text-gray-400 uppercase">
-                                  Consent
-                                </h4>
-                                <span
-                                  :if={@expanded_plan && plan_field(@expanded_plan, :ready) == true}
-                                  class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-900 text-green-300"
-                                >
-                                  Ready
-                                </span>
-                                <span
-                                  :if={
-                                    @expanded_plan && plan_field(@expanded_plan, :ready) != true &&
-                                      !unreadable_consent(@expanded_plan)
-                                  }
-                                  class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-900 text-yellow-300"
-                                >
-                                  Needs grant
-                                </span>
-                                <span
-                                  :if={unreadable_consent(@expanded_plan)}
-                                  data-test="consent-unreadable"
-                                  class="text-xs text-red-300"
-                                >
-                                  {unreadable_consent(@expanded_plan)}
-                                </span>
-                              </div>
-                              <.button
-                                :if={@expanded_plan && !unreadable_consent(@expanded_plan)}
-                                variant="primary"
-                                class="text-xs px-3 py-1"
-                                phx-click="open_consent"
-                                phx-value-ref={@expanded_ref}
-                              >
-                                Grant access
-                              </.button>
-                            </div>
-
-                            <!-- A plan that could not be read -->
-                            <div
-                              :if={@expanded_plan_refusal}
-                              data-test="setup-plan-refused"
-                              class="text-sm text-red-300 p-4"
-                            >
-                              {error_message(@expanded_plan_refusal)}
-                            </div>
-
-                            <!-- No plan -->
-                            <div
-                              :if={!@expanded_plan && !@expanded_plan_refusal}
-                              class="text-sm text-gray-500 p-4"
-                            >
-                              No setup plan available for this entry.
-                            </div>
-
-                            <!-- Declared needs -->
-                            <div :if={@expanded_plan} class="px-4 pb-4">
-                              <p
-                                :if={(plan_field(@expanded_plan, :needs) || []) == []}
-                                class="text-sm text-gray-500"
-                              >
-                                It asks for no vault entries.
-                              </p>
-                              <dl
-                                :if={(plan_field(@expanded_plan, :needs) || []) != []}
-                                class="space-y-3"
-                              >
-                                <div :for={need <- plan_field(@expanded_plan, :needs) || []}>
-                                  <dt class="text-xs text-gray-500 uppercase flex items-center gap-2">
-                                    {entry_field(need, :name)}
-                                    <span class="font-mono normal-case text-gray-600">
-                                      {need_type(need)}
-                                    </span>
-                                    <span
-                                      :if={entry_field(need, :required)}
-                                      class="text-red-400 normal-case"
-                                    >
-                                      required
-                                    </span>
-                                  </dt>
-                                  <dd
-                                    :if={entry_field(need, :reason)}
-                                    class="text-sm text-gray-300 mt-1"
-                                  >
-                                    {entry_field(need, :reason)}
-                                  </dd>
-                                </div>
-                              </dl>
-                            </div>
-
-                            <!-- Dependencies -->
-                            <div
-                              :if={
-                                @expanded_plan &&
-                                  (plan_field(@expanded_plan, :dependencies) || []) != []
-                              }
-                              class="px-4 pb-4"
-                            >
-                              <dt class="text-xs text-gray-500 uppercase mb-1">Dependencies</dt>
-                              <dd class="flex flex-wrap gap-1">
-                                <.badge
-                                  :for={dep <- plan_field(@expanded_plan, :dependencies) || []}
-                                  color="blue"
-                                >
-                                  {entry_field(dep, :ref)}
-                                </.badge>
-                              </dd>
-                            </div>
-
-                            <div class="px-4 pb-4">
-                              <.live_component
-                                module={PrismWeb.GrantsComponent}
-                                id={"grants-" <> group.name_ref}
-                                ref={group.name_ref}
-                                context={@context}
-                              />
-                            </div>
-                          </div>
                         </div>
                         <div
                           :if={@expanded_detail_refusal}
@@ -1815,7 +1281,6 @@ defmodule PrismWeb.CompendiumLive do
         </section>
       </div>
 
-      <%!-- A grant is asked here, the one place a consent is shown. --%>
       <.live_component
         module={SystemLayer}
         id={SystemLayer.layer_id()}
@@ -1827,7 +1292,7 @@ defmodule PrismWeb.CompendiumLive do
     """
   end
 
-  # Each pull/register/push subscribes to a fresh random progress topic.
+  # Each pull and push subscribes to a fresh random progress topic.
   # Dropping the previous topic's subscription first keeps N operations
   # from leaking N live subscriptions for the socket's lifetime (the
   # unsub-then-sub idiom the topbar's athanor topics use).

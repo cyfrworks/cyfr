@@ -72,8 +72,8 @@ defmodule Aqua.Providers.NotesTest do
 
   defp call(ctx, args), do: Tool.handle("notes", ctx, args)
 
-  # A chain authority granting exactly `pairs`, the shape the consent blob
-  # mints from a manifest's `caps.tools`.
+  # A chain authority granting exactly `pairs`, the shape a manifest's
+  # `caps.tools` builds (`Sanctum.Authority.Manifest`).
   defp granting(pairs) do
     node = "r:local.assistant"
     tools = pairs |> Enum.map(fn {tool, action} -> "#{tool}.#{action}" end) |> Enum.sort()
@@ -99,11 +99,7 @@ defmodule Aqua.Providers.NotesTest do
     {:ok, auth} =
       Authority.root(
         %{
-          profile_id: "prof-notes",
-          consent_id: "consent-notes",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:notes"}
         },
         blob,
@@ -130,7 +126,7 @@ defmodule Aqua.Providers.NotesTest do
       "notes",
       Context.enter_guest(ctx),
       args,
-      Authority.turn(Prima.AgentRef.soul_ref(), tools, []),
+      Authority.turn(Prima.AgentRef.soul_ref(), tools, [], :automatic),
       lineage: lineage
     )
   end
@@ -350,13 +346,13 @@ defmodule Aqua.Providers.NotesTest do
                in_chain(%{ctx | auth_method: method}, args, auth)
     end
 
-    # And the door still refuses the guest plane outright — before consent
-    # is even consulted.
+    # And the door still refuses the guest plane outright — before the
+    # surface is even consulted.
     assert {:error, %Prima.Refusal{stage: :admission, reason: {:guest_plane_call, "notes"}}} =
              Sanctum.Gate.call_external("notes", Context.enter_guest(ctx), args)
 
     # A chain whose authority predates the notes actions is denied before
-    # the tool is reached — legibly, so re-consent is the obvious answer.
+    # the tool is reached, legibly.
     assert {:error,
             %Prima.Refusal{
               stage: :admission,

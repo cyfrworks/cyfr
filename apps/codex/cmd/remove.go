@@ -21,7 +21,7 @@ var removeCmd = &cobra.Command{
 	Use:     "remove [reference]",
 	Short:   "Remove an entry [interactive]",
 	GroupID: "entries",
-	Long:    "Remove a reagent or tincture installed here. Also revokes its profiles and consents.\nRun without arguments for interactive selection.",
+	Long:    "Remove a reagent or tincture installed here.\nRun without arguments for interactive selection.",
 	Example: `  cyfr remove r:local.sentiment:1.0.0
   cyfr remove t:local.my-dashboard:0.1.0
   cyfr remove`,

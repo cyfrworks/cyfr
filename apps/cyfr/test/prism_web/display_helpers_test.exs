@@ -118,7 +118,6 @@ defmodule PrismWeb.DisplayHelpersTest do
                "System (health probe)"
 
       assert principal_label(Arca.Test.SuiteBoot.instance(), "_system_scan") == "System (scan)"
-      assert principal_label(Arca.Test.SuiteBoot.instance(), "_tincture") == "Public tincture"
       assert principal_label(Arca.Test.SuiteBoot.instance(), "webhook:orders") == "Webhook orders"
       assert principal_label(Arca.Test.SuiteBoot.instance(), "aqua") == "Aqua"
       assert principal_label(Arca.Test.SuiteBoot.instance(), nil) == "-"

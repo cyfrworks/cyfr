@@ -3,13 +3,13 @@
 
 defmodule Arca.VaultDefaults do
   @moduledoc """
-  An athanor's default entry per provider: the one a consent suggests
-  when several entries of that provider would satisfy a need.
+  An athanor's default entry per provider: the one a credential card
+  suggests when several entries of that provider would satisfy a need.
 
   One row per `(athanor_id, provider_hint)` (`vault_defaults`), naming
   one of the athanor's own vault entries (`vault_entry_id`, kept the
   athanor's by the composite key). Two athanors choose their defaults
-  independently. Moving a default moves no existing consent.
+  independently.
 
   Every function takes the actor first and works on the actor's athanor;
   an actor whose athanor is not a resolved id is refused

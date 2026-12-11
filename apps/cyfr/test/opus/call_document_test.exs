@@ -57,7 +57,6 @@ defmodule Opus.CallDocumentTest do
         unit_files: Cyfr.Test.Guests.unit_files(:echo)
       })
 
-    {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, ctx: ctx}
@@ -116,7 +115,7 @@ defmodule Opus.CallDocumentTest do
     sent = %{"function" => "api#echo", "args" => %{"number" => 2.5, "count" => 7}}
     kept = %{"function" => "api#echo", "args" => %{"number" => 2.5}}
 
-    {:ok, authority} = Opus.authority_for(ctx, :default, @echo)
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @echo)
     lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
     id = Prima.UUID7.execution_id()
 

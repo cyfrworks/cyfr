@@ -88,7 +88,7 @@ const (
 // confirmation is still waiting. Returning nil repeats the same call once
 // under the pending id; returning an error ends the wait, and the call
 // answers that error.
-type ConfirmFunc func(ctx context.Context, pending *ConsentError, again bool) error
+type ConfirmFunc func(ctx context.Context, pending *ConfirmationError, again bool) error
 
 // Client is a JSON-RPC 2.0 MCP client over HTTP.
 type Client struct {
@@ -261,11 +261,7 @@ func (c *Client) CallToolWithProgress(ctx context.Context, name string, args any
 	}
 
 	result, err := c.callTool(ctx, name, encoded, onProgress, "")
-	result, err = c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
-	if ce := (*ConsentError)(nil); errors.As(err, &ce) {
-		ce.asked, ce.ctx = c, ctx
-	}
-	return result, err
+	return c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
 }
 
 // repeatConfirmed waits for the person and repeats a call answered
@@ -335,8 +331,8 @@ func (c *Client) withdrawer(name string, encoded json.RawMessage, id string) fun
 // pendingConfirmation is the confirmation_required answer err carries and
 // its secret id, or nil when err is another answer or names no id to repeat
 // under (a proxy stripped error.data).
-func pendingConfirmation(err error) (*ConsentError, string) {
-	var ce *ConsentError
+func pendingConfirmation(err error) (*ConfirmationError, string) {
+	var ce *ConfirmationError
 	if !errors.As(err, &ce) || ce.Tag != "confirmation_required" {
 		return nil, ""
 	}
@@ -450,24 +446,17 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	return map[string]any{}, nil
 }
 
-// ConsentError is a typed consent or confirmation refusal.
-// Its error.data contains {"tag": ..., "payload": {...}}. Commands recover
-// it with errors.As and render it via formatConsentError. A
-// confirmation_required error is never a success: the change waits for the
-// person's fresh confirmation. Its payload's id is this request's secret,
-// which repeats the change (Client.Confirm) and is never shown; the person
-// reads the record by its ref.
-type ConsentError struct {
+// ConfirmationError is the typed refusal by the code consentTagByCode
+// names, confirmation_required. Its error.data contains {"tag": ...,
+// "payload": {...}}. Commands recover it with errors.As and print its
+// sentence. It is never a success: the change waits for the person's fresh
+// confirmation. Its payload's id is this request's secret, which repeats
+// the change (Client.Confirm) and is never shown; the person reads the
+// record by its ref.
+type ConfirmationError struct {
 	Tag     string
 	Message string
 	Payload map[string]any
-	// Profile is the profile selector the refused call named, set by the
-	// command that named one.
-	Profile string
-
-	// The client that was refused and the context of its call, for Read.
-	asked *Client
-	ctx   context.Context
 
 	// withdraw withdraws a pending confirmation's request, set on the
 	// answer a wait is asked about (Client.Confirm).
@@ -479,49 +468,20 @@ type ConsentError struct {
 // answers what the CYFR found, or the error that kept it from answering,
 // when the request may still wait. Only a confirmation_required answer a
 // wait was asked about can be withdrawn.
-func (e *ConsentError) Withdraw(ctx context.Context) (Withdrawal, error) {
+func (e *ConfirmationError) Withdraw(ctx context.Context) (Withdrawal, error) {
 	if e.withdraw == nil {
 		return 0, errors.New("this answer names no request to withdraw")
 	}
 	return e.withdraw(ctx)
 }
 
-// Address is the address of the CYFR that answered e, "" when no call did.
-func (e *ConsentError) Address() string {
-	if e.asked == nil {
-		return ""
-	}
-	return e.asked.BaseURL
-}
-
-// Read is one more tool call to the CYFR that answered e: by the client
-// that was refused, so to the same address under the same credential
-// whatever the stored context says by now, and under the refused call's
-// context bounded by within, so what ends the command ends it. It waits
-// for no confirmation.
-func (e *ConsentError) Read(within time.Duration, name string, args any) (map[string]any, error) {
-	if e.asked == nil {
-		return nil, errors.New("no call was refused")
-	}
-	encoded, err := encodeArguments(args)
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(e.ctx, within)
-	defer cancel()
-	return e.asked.callTool(ctx, name, encoded, nil, "")
-}
-
-func (e *ConsentError) Error() string { return e.Message }
+func (e *ConfirmationError) Error() string { return e.Message }
 
 var consentTagByCode = map[int]string{
-	-33501: "setup_required",
-	-33502: "consent_required",
-	-33503: "consent_conflict",
 	-33505: "confirmation_required",
 }
 
-func consentError(e *JSONRPCError) *ConsentError {
+func confirmationError(e *JSONRPCError) *ConfirmationError {
 	data, _ := e.Data.(map[string]any)
 	tag, _ := data["tag"].(string)
 	payload, _ := data["payload"].(map[string]any)
@@ -529,7 +489,7 @@ func consentError(e *JSONRPCError) *ConsentError {
 		// The code names the tag even when a proxy stripped error.data.
 		tag = consentTagByCode[e.Code]
 	}
-	return &ConsentError{Tag: tag, Message: e.Message, Payload: payload}
+	return &ConfirmationError{Tag: tag, Message: e.Message, Payload: payload}
 }
 
 // rpcError preserves typed error identity for JSON-RPC errors regardless of HTTP status.
@@ -538,7 +498,7 @@ func rpcError(e *JSONRPCError) error {
 		return fmt.Errorf("%w: %s", ErrAuthRequired, e.Message)
 	}
 	if _, ok := consentTagByCode[e.Code]; ok {
-		return consentError(e)
+		return confirmationError(e)
 	}
 	return e
 }

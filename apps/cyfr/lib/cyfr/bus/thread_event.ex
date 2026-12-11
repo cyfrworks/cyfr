@@ -18,13 +18,6 @@ defmodule Cyfr.Bus.ThreadEvent do
     * `:turn_paused` — `%{turn_id:}`;
     * `:turn_fence` — `%{turn_id:, fence:}`, the running loop's fence;
     * `:queued` — how many turns wait;
-    * `:restart_prompt` — `%{text:, user_id:}`;
-    * `:consent_required` — `%{ref:, user_id:}`, and for a launch naming
-      an account its app's profile does not bind, `account: %{name:,
-      need:}` beside them: the account's name and the app's credential
-      need it is for, nil for the one need or one no binding tells; and
-      `message_id:`, the message of the turn that asked, which ended on
-      it, so a retry sends that message again;
     * `:intents` — `%{intents:, user_id:}`;
     * `:usage` — what the thread's latest turn used, as its steps count
       it (`Aqua.Tape.usage/2`): `%{input:, output:, models:, accounting:}`,
@@ -53,8 +46,6 @@ defmodule Cyfr.Bus.ThreadEvent do
     :turn_paused,
     :turn_fence,
     :queued,
-    :restart_prompt,
-    :consent_required,
     :intents,
     :usage,
     :tool_activity,
@@ -76,8 +67,6 @@ defmodule Cyfr.Bus.ThreadEvent do
           | :turn_paused
           | :turn_fence
           | :queued
-          | :restart_prompt
-          | :consent_required
           | :intents
           | :usage
           | :tool_activity

@@ -42,7 +42,6 @@ defmodule Arca.Schemas.PolicyLog do
     field :decision, :string
     field :host_policy_snapshot, :string
     field :decision_reason, :string
-    field :consent_id, :string
     field :activation_digest, :string
     field :dep_ref, :string
     field :need, :string
@@ -59,7 +58,6 @@ defmodule Arca.Schemas.PolicyLog do
     :decision,
     :host_policy_snapshot,
     :decision_reason,
-    :consent_id,
     :activation_digest,
     :dep_ref,
     :need,

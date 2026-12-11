@@ -6,8 +6,7 @@ defmodule Prima.WitResponseVectorsTest do
   A `push_deltas` reply and a refusal's guest sentence reproduce the
   shared vectors (`tests/fixtures/guest_error.json`): every `encode_error`
   and `safe_encode` case answers its reply, a value that cannot be encoded
-  answers the fallback's exact text, every setup or consent refusal
-  analyzes to its case's remediation, and every `render` case renders its
+  answers the fallback's exact text, and every `render` case renders its
   sentence, or nothing for a term the vocabulary does not know. Every case
   is matched whole, so a case of another shape fails rather than going
   unread.
@@ -15,7 +14,7 @@ defmodule Prima.WitResponseVectorsTest do
 
   use ExUnit.Case, async: true
 
-  alias Prima.{GuestError, Refusal, Remediation, WitResponse}
+  alias Prima.{GuestError, Refusal, WitResponse}
 
   @vectors Path.expand("../../../../tests/fixtures/guest_error.json", __DIR__)
            |> File.read!()
@@ -24,9 +23,9 @@ defmodule Prima.WitResponseVectorsTest do
   # Every atom the vectors name, a term's or an encode_error type's: a
   # vector naming another fails until this roster names it too.
   @atoms Map.new(
-           ~w(busy cancelled consent_required control_plane_lost error failed
+           ~w(busy cancelled control_plane_lost error failed
               guest_error invalid_objects lost message_too_long
-              no_grant not_found not_member not_set_up ok oops revoked setup_required shape_moved
+              not_found not_member not_set_up ok oops revoked
               some_internal_state
               stale_revision timeout type unavailable
               dispatch_error invalid_request resource_limit)a,
@@ -121,18 +120,8 @@ defmodule Prima.WitResponseVectorsTest do
     end
   end
 
-  test "a setup or consent refusal analyzes to its case's remediation, beside its sentence" do
-    for vector <- cases!("setup_required", 2, ~w(why reason remediation message)) do
-      %{"why" => why, "reason" => reason, "remediation" => remediation, "message" => message} =
-        vector
-
-      assert Remediation.analyze(term(reason)) == {:setup_required, remediation}, why
-      assert is_binary(message) and message != "", why
-    end
-  end
-
   test "render answers every case's sentence, and nothing for a term it does not know" do
-    cases = cases!("render", 23, ~w(why reason sentence), ~w(class))
+    cases = cases!("render", 22, ~w(why reason sentence), ~w(class))
     assert Enum.any?(cases, &is_nil(&1["sentence"]))
 
     for vector <- cases do
@@ -143,7 +132,7 @@ defmodule Prima.WitResponseVectorsTest do
 
   test "the sample holds one refusal of each class but confirmation_required, of that class" do
     sampled =
-      for vector <- cases!("render", 23, ~w(why reason sentence), ~w(class)),
+      for vector <- cases!("render", 22, ~w(why reason sentence), ~w(class)),
           Map.has_key?(vector, "class"),
           do: {vector["class"], vector}
 

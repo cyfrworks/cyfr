@@ -90,10 +90,14 @@ scrubbed, the container's CPU flat).
   receives the request with the value attached by the plane's rule, and
   the reagent reads the listener's answer. The same request adding an
   `Authorization` header is refused by its shape in the runner and never
-  posted. The probe's secret ops, under the same authority, whose bound
-  vault the plane attaches and projects `PROBE_KEY` with nothing handed
-  over, read `PROBE_KEY` refused, and the plane is told
-  `disclosure_refused`. Nothing the plane recorded carries the value.
+  posted. The probe's secret ops, under the same authority, whose need
+  declares `PROBE_KEY` for the plane to attach and never hand over, read
+  each field through the `secret_get` host call under a number of its own
+  and are refused there as CYFR refuses them (`PROBE_KEY`
+  `disclosure_refused`, a field no need declares `secret_denied`); a name
+  that is no field name is refused by the runner unasked; the runner
+  reports no refusal of its own. Nothing the plane recorded carries the
+  value.
 - The shipped model reagents name their connection as shipped
   (`shipped_model_attached_request`): openai and openrouter, each run as
   its seed artifact under its manifest's egress, list their models and ask
@@ -154,7 +158,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import memory  # noqa: E402
 import worker_auth as auth  # noqa: E402
-from control_plane import DROP, RESERVED_HEADERS, ZERO_AUTHORITY, ControlPlane, Raw  # noqa: E402
+from control_plane import DROP, RESERVED_HEADERS, ZERO_AUTHORITY, ControlPlane, Raw, secret_answer  # noqa: E402
 from stack import (  # noqa: E402
     KEEPER_CAPS, POOL_FIRST, POOL_LAST, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
     wait_until,
@@ -245,29 +249,25 @@ WINDOW_AUTHORITY = {
 }
 # The attached case: the connection `api_key`, which the plane attaches as
 # a bearer token to requests for the egress case's fetch host, and the
-# authority of its runs: that host's egress, and a vault bound to an entry
-# the plane attaches and never hands over, projecting `PROBE_KEY`.
+# authority of its runs: that host's egress, and the need `api_key`
+# declaring `PROBE_KEY`, which CYFR attaches and never hands over
+# (`Prima.Authority.Blob`'s needs).
 ATTACHED_HOST = EGRESS_HOSTS["fetch"]
 ATTACHED_RULE = {"in": "header", "name": "Authorization", "template": "Bearer {value}"}
 ATTACHED_AUTHORITY = {
     **ZERO_AUTHORITY,
     "resources": {
         "egress": {"domains": [ATTACHED_HOST], "methods": ["GET"], "schemes": ["http"]},
-        "vault": {
-            "entry_id": "ent_worker_image_attached",
-            "binding_digest": "sha256:" + "0" * 64,
-            "scope": "athanor",
-            "binding_key": REFS["probe"].rsplit(":", 1)[0] + "|@ingress|default",
-            "destination": {"hosts": [ATTACHED_HOST], "scheme": "http"},
-            "attach": ATTACHED_RULE,
-            "projection": {"fields": {"PROBE_KEY": "PROBE_KEY"}, "scopes": []},
-        },
+        "needs": {"api_key": {"provider": ATTACHED_HOST, "fields": ["PROBE_KEY"], "attach": ATTACHED_RULE}},
     },
 }
 # The runner's refusal of an attached request carrying a credential header
 # (apps/locus/runner/src/words.rs, CREDENTIAL_HEADER).
 CREDENTIAL_HEADER_REFUSED = refused("credential_header_refused",
                                     "A request that names a connection carries no credential header.")
+# The runner's refusal of a secret read by a name that is no field name,
+# never posted (its secrets.rs; words.rs, FIELD_NAME).
+FIELD_NAME_REFUSED = refused("invalid_request", "A field's name is 1 to 256 bytes with no control character")
 # The shipped model reagents, each run as its seed artifact: the seed refs
 # this suite names.
 SHIPPED_MODELS = {name: "2.0.2" for name in ("openai", "openrouter")}
@@ -738,12 +738,16 @@ def test_pinned_egress(stack, plane):
             expect(stack.start(attempt)[1] == {"v": 4, "ok": True}, f"a reagent fetching {url} starts")
             outputs[case] = closed_output(plane, attempt, case)
             pins = plane.seen("egress_pin", attempt["execution_id"])
+            # Each pin names the call's number, the run's first guarded call.
             # A granted pin is asked for again by the relay as the request
-            # leaves, the send decided on the run as it stands then; a
-            # refused one ends the fetch before any send.
-            asks = 2 if case == "fetch" else 1
-            expect(len(pins) == asks and all(p["args"] == {"url": url, "purpose": "fetch"} for p in pins),
-                   f"{case}: the control plane was asked to pin {url} {asks} time(s), runner then relay", pins)
+            # leaves, a recheck under the same number, the send decided on the
+            # run as it stands then; a refused one ends the fetch before any
+            # send. Each ask is compared whole, as tests/fixtures/host_api.json
+            # carries egress_pin's args.
+            asked = {"ask_no": 1, "purpose": "fetch", "url": url}
+            expected = [asked, {**asked, "recheck": True}] if case == "fetch" else [asked]
+            expect([p["args"] for p in pins] == expected,
+                   f"{case}: the control plane was asked to pin {url} {len(expected)} time(s), runner then relay", pins)
             if case == "fetch":
                 expect(pins[0]["answered"] == "ok", f"fetch: {host} was pinned to {gateway}", plane.pins[-1:])
             else:
@@ -776,7 +780,7 @@ def test_attached_fetch(stack, plane):
     """A reagent's request naming a connection reaches the harness's listener
     with the value the plane attached, and nothing of the value reaches
     the runner; a credential header beside the connection is refused in the
-    runner; a vault read of the attached field is refused as such."""
+    runner; a read of the attached field is refused as such by the control plane."""
     origin = Origin(plane.host)
     # The egress case's athanor: its idle runner runs these attempts, so the
     # case holds no runner of its own and leaves the pool's uids as the
@@ -785,15 +789,18 @@ def test_attached_fetch(stack, plane):
     value = "sk-attached-" + secrets.token_hex(12)
     attached = {"api_key": {"value": value, "attach": ATTACHED_RULE, "hosts": [ATTACHED_HOST]}}
     url = f"http://{ATTACHED_HOST}:{origin.port}/attached"
-    # The vault reads, in turn: the field the vault attaches, a field of the
-    # same entry the projection leaves out, a name past the 256-byte bound on
-    # a field name, and a name carrying a control byte. Each is refused, as
-    # the runner's secrets.rs words it, of the reagent's reference; only the
-    # first two are field names, and so reported.
+    # The secret reads, in turn: the field the need attaches, a field no need
+    # declares, a name past the 256-byte bound on a field name, and a name
+    # carrying a control byte. Each takes the run's next number. The two field
+    # names cross as secret_get, each under its own number, and are refused by
+    # the plane as CYFR refuses them before any question; the reagent reads
+    # each refusal as it was answered. The two others are no field name,
+    # refused by the runner unasked and never posted.
     names = ["PROBE_KEY", "PROBE_HIDDEN", "N" * 257, "PROBE\nKEY"]
-    vault_results = [refused("disclosure_refused", f"disclosure_refused: PROBE_KEY is attached to requests by CYFR and "
-                                                   f"never handed to {REFS['probe']}")] + [
-        refused("secret_denied", f"access-denied: {name} not granted to {REFS['probe']}") for name in names[1:]]
+    host_refusals = [secret_answer("disclosure_refused", "PROBE_KEY"), secret_answer("secret_denied", "PROBE_HIDDEN")]
+    vault_gets = [{"args": {"ask_no": number, "field": name}, "answered": "guest_error"}
+                  for number, name in enumerate(names[:2], start=1)]
+    vault_results = [refused(answer["type"], answer["message"]) for answer in host_refusals] + [FIELD_NAME_REFUSED] * 2
 
     # The plane makes the attached request at the address the listener binds.
     upstream, plane.upstream_host = plane.upstream_host, origin.host
@@ -834,13 +841,19 @@ def test_attached_fetch(stack, plane):
 
         probe = plane.mint(stack.boot, REFS["probe"], WASM["probe"], in_turn([{"secret": name} for name in names]),
                            athanor, 30_000, authority=ATTACHED_AUTHORITY)
-        expect(stack.start(probe)[1] == {"v": 4, "ok": True}, "a vault probe under the same authority starts")
+        expect(stack.start(probe)[1] == {"v": 4, "ok": True}, "a secret probe under the same authority starts")
         output = closed_output(plane, probe, "vault")
-        denials = [(r["args"]["type"], r["args"]["message"]) for r in plane.seen("record_denial", probe["execution_id"])]
-        expect(results(output) == vault_results
-               and denials == [("disclosure_refused", "PROBE_KEY"), ("secret_denied", "PROBE_HIDDEN")],
-               "vault: the attached field was refused as attached, never handed over, and reported as such, and every "
-               "other read refused", {"results": results(output), "denials": denials})
+        gets = [{"args": r["args"], "answered": r.get("answered")} for r in plane.seen("secret_get", probe["execution_id"])]
+        expect(gets == vault_gets,
+               "vault: each field name was asked of the control plane as secret_get under its own number, and refused "
+               "there; no other name was posted", gets)
+        expect(results(output) == vault_results,
+               "vault: the attached field was refused as attached, never handed over, the undeclared one refused, each "
+               "as the control plane answered it, and each name that is no field name refused by the runner",
+               results(output))
+        expect(plane.seen("record_denial", probe["execution_id"]) == [],
+               "vault: the runner reported no refusal of its own: CYFR records the refusals it answers",
+               plane.seen("record_denial", probe["execution_id"]))
 
         logged = json.dumps(plane.requests, default=str)
         expect(value not in logged, "the plane's record names the connection and the URL, and never the value")

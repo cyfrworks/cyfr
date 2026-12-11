@@ -183,7 +183,7 @@ PUT = FRAMES["put"]
 PERSON = FRAMES["person"]["accept"][0]
 CALL = FRAMES["call"]
 CALL_FIELDS = FRAMES["messages"]["call"]["fields"]
-# Where a put's files sit: the reserved origin, under a public tincture's address.
+# Where a put's files sit: the reserved origin, under a tincture's address.
 RESERVED = "https://cyfr.invalid"
 ATHANOR = "ath_browser"
 

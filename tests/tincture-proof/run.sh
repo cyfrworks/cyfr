@@ -6,8 +6,8 @@
 # lockfile in the Locus builds image (build.py), published private through
 # the publish check into a signed-in person's athanor of a `cyfr` release
 # started as the browser harness starts one (tests/browser/harness.sh),
-# granted by that person, and opened from the Prism shell in each browser
-# of the harness's matrix TINCTURE_PROOF_BROWSERS names (proof.mjs).
+# and opened from the Prism shell in each browser of the harness's matrix
+# TINCTURE_PROOF_BROWSERS names (proof.mjs).
 #
 # Usage: tests/tincture-proof/run.sh LOCUS_IMAGE [OPENS]
 # LOCUS_IMAGE is an image built from Dockerfile.locus; OPENS (default 10)
@@ -62,17 +62,15 @@ browser_cell "$CELL"
 step "starting the release on a fresh SQLite cell, as https://cyfr.test"
 server_start "$CELL"
 
-step "publishing proof-game, private, through the publish check, and granting it"
+step "publishing proof-game, private, through the publish check"
 person="$(server_fixture "$CELL" person tincture-proof)"
 [ -n "$person" ] || fail "the fixture signed nobody in"
 segment="$(field "$person" segment)"
 token="$(field "$person" token)"
 cookie="$(browser_cookie "$CELL" "$token")"
 browser_picker_layout "$CELL" "$token"
-published="$(server_fixture "$CELL" tincture "$(field "$person" user_id)" "$WORK/proof-game" proof-game private)"
+published="$(server_fixture "$CELL" tincture "$(field "$person" user_id)" "$WORK/proof-game" proof-game)"
 [ -n "$published" ] || fail "proof-game was not published"
-# The shell opens a tincture's frame only under the person's grant.
-server_fixture "$CELL" grant "$token" proof-game >/dev/null
 status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(cell_port "$CELL")/t/$segment/local/proof-game")"
 [ "$status" = 404 ] || fail "the private tincture's public address answered $status"
 

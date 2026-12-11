@@ -61,7 +61,7 @@ defmodule Aqua.Runner do
   ## A turn's budget, lease and runs
 
   A turn's steps run ten at a time at most, the cap of its authority's
-  budget (`Prima.Authority.turn/3`); the rest wait their turn. Its lease
+  budget (`Prima.Authority.turn/4`); the rest wait their turn. Its lease
   is its own: the runner its row names (`turns.runner_id`) and the
   opening's lease, which recovery reads (`Aqua.RunnerRecovery`). A
   model's call is a run of its brain naming its turn and step, a root of
@@ -79,7 +79,11 @@ defmodule Aqua.Runner do
   turn's origin, and is queued as any turn. At most `@queue_max` wait; past that a call is
   refused `:busy`, and a stop drops those waiting as it drops the queue.
   Its answer is its step's `page_result` row, heard on the thread's
-  topic and handed back through `Opus.Browser.answer/5`; a call whose
+  topic and handed back through `Opus.Browser.answer/6`. An invoke that
+  carries the page's event token has each event of its run, which it
+  names as it is heard, handed to the page from the moment the call is
+  taken (`Opus.Browser.event/6`), in the run's commit order, and every
+  event its run wrote before the answer goes; a call whose
   turn ended without answering it is answered as cancelled. A call whose
   request ended, or whose browser is gone, which the runner monitors from
   the moment it takes a call of it, is dropped while it waits here; once
@@ -124,9 +128,8 @@ defmodule Aqua.Runner do
   ## Broadcasts — `Cyfr.Bus.ThreadEvent` on `Cyfr.Bus.thread/2`
 
   The rows from the tape (`:message`, `:turn_finished`), and from here
-  `:turn_starting`, `:turn_started`, `:turn_paused`, `:queued` and
-  `:restart_prompt`; the loop
-  announces `:usage`, `:tool_activity`, `:intents`, `:consent_required`,
+  `:turn_starting`, `:turn_started`, `:turn_paused` and `:queued`; the
+  loop announces `:usage`, `:tool_activity`, `:intents`,
   the running loop's `:turn_fence`, a chat step's streamed text as
   `:delta` and its withdrawal as `:delta_abandoned` (`Aqua.Loop.Stream`),
   which the runner keeps for the running turn's current fence until each
@@ -624,7 +627,8 @@ defmodule Aqua.Runner do
   A turn another opening holds was taken from it by the cancellation's
   fence and released claim, as a takeover takes one. Then the
   descendants each turn's end settled are stopped
-  (`Opus.descendants_settled/1`). A descendant's attempt may have read its
+  (`Opus.descendants_settled/2`), and the step questions it closed
+  announced (`Opus.questions_closed/3`). A descendant's attempt may have read its
   row ended and answered a worker waiting on it before that: the worker's
   turn has ended, so what it does then writes nothing a person or a later
   turn reads.
@@ -633,8 +637,10 @@ defmodule Aqua.Runner do
           %{
             :turn_id => String.t(),
             :thread_id => String.t(),
+            :athanor_id => String.t(),
             :steps => [map()],
             optional(:settled) => [map()],
+            optional(:closed_questions) => [map()],
             optional(atom()) => term()
           }
         ]) ::
@@ -652,17 +658,20 @@ defmodule Aqua.Runner do
         if result == :ok, do: stopped, else: result
       end)
 
-    descendants_settled(instance, cancelled)
+    ends_settled(instance, cancelled)
     stopped
   end
 
-  defp descendants_settled(instance, cancelled),
-    do: Opus.descendants_settled(instance, Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
+  # After the cancels committed: the descendants each turn's end settled
+  # are stopped, and the step questions it closed announced.
+  defp ends_settled(instance, cancelled) do
+    Opus.descendants_settled(instance, Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
 
-  @doc "A consent granted mid-turn applies to future roots: the turn is cut and the sender asked to re-send."
-  @spec restart_for_consent(Context.t(), String.t(), map()) :: :ok | {:error, term()}
-  def restart_for_consent(%Context{} = ctx, thread_id, result) when is_map(result),
-    do: call(ctx, thread_id, {:restart_for_consent, ctx, result})
+    Enum.each(
+      cancelled,
+      &Opus.questions_closed(instance, &1.athanor_id, Map.get(&1, :closed_questions, []))
+    )
+  end
 
   @doc """
   Start a runner for every thread holding an open turn that moves without
@@ -892,36 +901,6 @@ defmodule Aqua.Runner do
 
       {:error, reason, state} ->
         {:stop, :normal, {:error, reason}, retire_runtime(state)}
-    end
-  end
-
-  defp handle_owned_call({:restart_for_consent, ctx, _result}, _from, state) do
-    case Admission.standing(ctx, state.athanor_id) do
-      :ok ->
-        # The cut turn's own line is offered to the person who granted only
-        # as the pane offers any stored line again (`Aqua.Tape.again_text/2`).
-        prompt =
-          with %{turn_id: turn_id} <- state.live || state.paused,
-               {:ok, turn} <- Tape.turn(state.ctx, turn_id),
-               {:ok, row} <- Tape.message(state.ctx, turn.message_id) do
-            Tape.again_text(row, ctx.user_id)
-          else
-            _ -> nil
-          end
-
-        case cancel_work(state, "restart required", :person) do
-          {:ok, state} ->
-            if prompt,
-              do: broadcast(state, :restart_prompt, %{text: prompt, user_id: ctx.user_id})
-
-            {:reply, :ok, state}
-
-          {:error, reason, state} ->
-            {:stop, :normal, {:error, reason}, retire_runtime(state)}
-        end
-
-      refusal ->
-        {:reply, refusal, state}
     end
   end
 
@@ -1474,6 +1453,16 @@ defmodule Aqua.Runner do
   defp handle_owned_info(%ThreadEvent{kind: :message, data: %{kind: "page_result"} = row}, state),
     do: {:noreply, answer(state, row)}
 
+  defp handle_owned_info(%Cyfr.Bus.ExecutionEvent{execution_id: id} = live, state) do
+    case hearing(state, id) do
+      {request, held} ->
+        {:noreply, hand_event(state, request, held, Cyfr.Bus.ExecutionEvent.event(live))}
+
+      nil ->
+        {:noreply, state}
+    end
+  end
+
   defp handle_owned_info(%ThreadEvent{kind: :message, data: row}, state) do
     told(state)
     {:noreply, %{state | partials: Aqua.Loop.Stream.landed(state.partials, row)}}
@@ -1701,7 +1690,7 @@ defmodule Aqua.Runner do
   end
 
   defp settled_after(stopped, instance, entries) do
-    descendants_settled(instance, entries)
+    ends_settled(instance, entries)
     stopped
   end
 
@@ -2111,19 +2100,92 @@ defmodule Aqua.Runner do
   # ---------------------------------------------------------------------------
 
   defp answering(state, call) do
-    answering = %{user_id: call.user_id, monitor: Process.monitor(call.browser)}
+    answering =
+      %{user_id: call.user_id, monitor: Process.monitor(call.browser)}
+      |> Map.merge(heard(state, call))
+
     %{state | answering: Map.put(state.answering, call.request, answering)}
   end
+
+  # An invoke whose page hears its run: the run's events are heard from
+  # before it is dispatched, so none is missed.
+  defp heard(state, %{ev: ev, execution_id: id}) when is_binary(ev) and is_binary(id) do
+    :ok = Opus.subscribe_events(id, events_scope(state))
+    %{ev: ev, execution_id: id, cursor: {0, 0}}
+  end
+
+  defp heard(_state, _call), do: %{}
+
+  defp events_scope(state), do: Prima.Actor.in_athanor(state.instance, state.athanor_id)
 
   defp unanswering(state, request) do
     case Map.pop(state.answering, request) do
       {nil, _answering} ->
         state
 
-      {%{monitor: monitor}, answering} ->
+      {%{monitor: monitor} = held, answering} ->
         Process.demonitor(monitor, [:flush])
+        unheard(state, held)
         %{state | answering: answering}
     end
+  end
+
+  defp unheard(state, %{execution_id: id}), do: Opus.unsubscribe_events(id, events_scope(state))
+  defp unheard(_state, _held), do: :ok
+
+  # One event of a run whose page hears it, handed on in the order its
+  # run committed it: the next one goes straight out, one already handed
+  # on is dropped, and anything else, which a notification overtook, has
+  # every event after the cursor read from the store in its place
+  # (`Opus.events_since/4`). The cursor is where the page is.
+  defp hand_event(state, request, %{cursor: {durable, n} = cursor} = held, event) do
+    cond do
+      behind?(event, cursor) -> state
+      next?(event, durable, n) -> handed(state, request, held, [event])
+      true -> handed(state, request, held, since(state, held))
+    end
+  end
+
+  defp since(state, %{execution_id: id, cursor: cursor}),
+    do: Opus.events_since(state.instance, id, cursor, state.athanor_id)
+
+  defp handed(state, request, held, events) do
+    held =
+      Enum.reduce(events, held, fn event, held ->
+        if behind?(event, held.cursor) do
+          held
+        else
+          :ok =
+            Opus.Browser.event(
+              state.instance,
+              state.athanor_id,
+              held.user_id,
+              request,
+              held.ev,
+              event
+            )
+
+          %{held | cursor: cursor_after(event)}
+        end
+      end)
+
+    %{state | answering: Map.put(state.answering, request, held)}
+  end
+
+  defp behind?(%{durable: d, delta: nil}, {durable, _n}), do: d <= durable
+
+  defp behind?(%{durable: d, delta: delta}, {durable, n}),
+    do: d < durable or (d == durable and delta <= n)
+
+  defp next?(%{durable: d, delta: nil}, durable, _n), do: d == durable + 1
+  defp next?(%{durable: d, delta: delta}, durable, n), do: d == durable and delta == n + 1
+
+  defp cursor_after(%{durable: d, delta: nil}), do: {d, 0}
+  defp cursor_after(%{durable: d, delta: delta}), do: {d, delta}
+
+  # The page's call whose run `id` is.
+  defp hearing(state, id) do
+    Enum.find(state.answering, fn {_request, held} -> Map.get(held, :execution_id) == id end)
   end
 
   # A page's call whose request ended, or whose browser is gone: dropped
@@ -2271,7 +2333,13 @@ defmodule Aqua.Runner do
     request = payload["tool_call_id"]
 
     case Map.fetch(state.answering, request) do
-      {:ok, %{user_id: user_id}} ->
+      {:ok, %{user_id: user_id} = held} ->
+        # Every event the run wrote goes before its answer.
+        state =
+          if Map.has_key?(held, :ev),
+            do: handed(state, request, held, since(state, held)),
+            else: state
+
         {status, body} = Aqua.PageCalls.answered(%{content: row.content, payload: payload})
         Opus.Browser.answer(state.instance, state.athanor_id, user_id, request, status, body)
         unanswering(state, request)

@@ -11,9 +11,7 @@ defmodule PrismWeb do
 
   A default that decides authority when nobody chooses is read from the
   module that owns its policy, never set here: an API key's presets
-  are `Sanctum.ApiKey.presets/0`'s, and a consent sheet
-  opens on what the grant's head binds and the suggestions of Sanctum's
-  plan rows (`Prism.ConsentChoices.initial_choices/2`).
+  are `Sanctum.ApiKey.presets/0`'s.
 
   This can be used in your application as:
 

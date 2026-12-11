@@ -18,6 +18,7 @@ import {
   bearer,
   decodeConnectionMessage,
   decodeCredentialClosed,
+  decodePageEvent,
   decodeToFrame,
   isActs,
   isFrameId,
@@ -121,10 +122,18 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 // it by that number. A closed connection ends every subscription it
 // carried.
 //
-// A page that is not a frame has no shell and no credential. A public
-// tincture's page (`/t/…`) names itself in each request instead
-// (`wire.publicIdentity/1`) and sends no bearer, and opens no stream; any
-// other page's data calls are refused here as `no_frame`.
+// A page that is not a frame has no shell and no credential. A tincture's
+// page at its address (`/t/…`), as in Aqua's browser, names itself in each
+// request instead (`wire.publicIdentity/1`) and sends no bearer, and opens
+// no stream; any other page's data calls are refused here as `no_frame`.
+//
+// An invoke with `onEvent` carries an event token of its own, random, and
+// keeps its handler under it until it settles. A page in Aqua's browser is
+// answered one object, so its run's events are pushed to its window as
+// page events (`wire.PAGE_EVENT`, `onPageEvent`), each naming the token of
+// the invoke it belongs to: each goes to that invoke's handler alone, so
+// two invokes at once each hear only their own run, and one that settled
+// hears nothing more.
 //
 // A canvas's page learns it is one from the first message on its port,
 // `canvas`, which comes before its credential and names its open's mode,
@@ -178,6 +187,9 @@ export function createClient({
   // The resolver of the one credential prompt this frame has asked for and
   // the shell has not yet closed.
   let prompt = null
+  // The handlers of the invokes with `onEvent` that have not settled, by
+  // their event token.
+  const pushed = new Map()
   const queued = []
   const latest = new Map()
   const handlers = new Map(CANVAS_EVENTS.map((event) => [event, new Set()]))
@@ -450,8 +462,8 @@ export function createClient({
     send("key", {direction})
   }
 
-  // Who a request is made as: the frame's bearer, or a public page's
-  // identity; a page that is neither makes none.
+  // Who a request is made as: the frame's bearer, or the tincture a page in
+  // Aqua's browser names; a page that is neither makes none.
   function identity() {
     if (standalone) return Promise.resolve({public: standalone})
     if (credential !== null) return Promise.resolve({credential})
@@ -740,9 +752,9 @@ export function createClient({
     else subscription.closed.resolve()
   }
 
-  // The frame's grant no longer covers the stream: the page hears `denied`,
+  // The frame's credential no longer covers the stream: the page hears `denied`,
   // the refusal as its data, and the stream ends; it opens again only when
-  // the page asks under a new grant.
+  // the page asks under a new credential.
   function deny(subscription, error) {
     subscription.state = "over"
     subscription.delivery = "denied"
@@ -759,10 +771,10 @@ export function createClient({
   }
 
   // A canvas's stream the endpoint ended because its frame is hidden and
-  // its credential suspended: no grant moved, so it is not denied. It
+  // its credential suspended: nothing it may reach moved, so it is not denied. It
   // waits, `suspended`, telling the page nothing, and opens again under a
   // new number once the canvas is shown, its fresh picture announced by
-  // `resync`; opened again under a grant that no longer covers it, it is
+  // `resync`; opened again under a credential that no longer covers it, it is
   // denied then. The shell suspends the credential before it tells the
   // canvas `frozen`, so the end may come first: it waits its reopen wait
   // before reading whether the canvas is shown.
@@ -856,7 +868,7 @@ export function createClient({
       return frame
     },
 
-    /** The public tincture a top-level `/t/…` page names itself as, or null. */
+    /** The tincture a page in Aqua's browser names itself as, from its `/t/…` address, or null. */
     get public() {
       return standalone
     },
@@ -913,7 +925,10 @@ export function createClient({
       if (!isPlainObject(options)) return invalid("options must be an object")
       const {onEvent = null} = options
       if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function")
-      return call("invoke", {ref, function: fn, args}, onEvent)
+      if (onEvent === null) return call("invoke", {ref, function: fn, args})
+      const ev = eventToken()
+      pushed.set(ev, onEvent)
+      return call("invoke", {ref, function: fn, args, ev}, onEvent).finally(() => pushed.delete(ev))
     },
 
     /**
@@ -932,8 +947,8 @@ export function createClient({
      * frame's one stream connection. On a canvas, a pair the canvas does
      * not declare is refused as `forbidden` before anything is sent; asked
      * for while the canvas is hidden, it sends nothing and opens once the
-     * canvas is shown. A page that is not a frame, a public page among
-     * them, opens no stream: it is refused as `no_frame`.
+     * canvas is shown. A page that is not a frame, one in Aqua's browser
+     * among them, opens no stream: it is refused as `no_frame`.
      * @param {string} name - the stream's name
      * @param {string|null} subject - a literal subject, or null for a stream that takes none
      * @param {function} onEvent - called with {id, event, data} per event; a stream the
@@ -1025,15 +1040,14 @@ export function createClient({
 
     /**
      * Ask the person for an act only they may do: an operation by its
-     * name, "tool.action", with its arguments, or "grant" with `{ref}`, an
-     * entry's reference, e.g. "r:local.openai". The person decides in
+     * name, "tool.action", with its arguments. The person decides in
      * CYFR's own prompt, never in the frame, and the frame performs
      * nothing: CYFR runs what they approve. Which operations a frame may
      * ask for, and what the person is shown, are CYFR's. Only from an
      * app's frame the person can see: a canvas asks for nothing, and its
      * request settles `{outcome: "cancelled"}` at once.
-     * @param {string} operation - "tool.action", or "grant"
-     * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
+     * @param {string} operation - "tool.action"
+     * @param {object} [args] - its arguments
      * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
      *   the decision: `{outcome: "approved"}` once it ran, `{outcome:
      *   "refused", reason}` (`declined` when the person refused it, or a
@@ -1047,7 +1061,7 @@ export function createClient({
      */
     request(operation, args = {}) {
       if (!isRequest(operation, args)) {
-        const refused = invalid("a request names tool.action with an object of arguments, or grant with exactly a ref")
+        const refused = invalid("a request names tool.action with an object of arguments")
         return requestHandle(refused, Promise.resolve(null))
       }
       if (!framed) return requestHandle(Promise.resolve(CANCELLED), Promise.resolve(null))
@@ -1156,5 +1170,24 @@ export function createClient({
     }
   }
 
-  return {api: Object.freeze(api), onWindowMessage, onPageError, onKeydown}
+  // A run's event pushed to the page: to the handler of the invoke whose
+  // token it names, if that invoke has not settled; any other is dropped.
+  function onPageEvent(event) {
+    const heard = decodePageEvent(event && event.detail)
+    const onEvent = heard && pushed.get(heard.ev)
+    if (!onEvent) return
+    try {
+      onEvent(heard.event)
+    } catch (_error) {
+      // The page's handler failing ends nothing: the next event still comes.
+    }
+  }
+
+  return {api: Object.freeze(api), onWindowMessage, onPageError, onKeydown, onPageEvent}
+}
+
+// A fresh event token: 16 random bytes as 32 lowercase hexadecimal digits.
+function eventToken() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }

@@ -5,7 +5,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
   @moduledoc """
   The desktop a person first reaches after the sign-in that follows their
   admission: the sign-in ran the fill's local half, so the shipped canvas
-  holds its baseline consent and opens with no grant asked, however the
+  is installed and opens, with no grant held or asked, however the
   registry half went.
   """
 
@@ -61,7 +61,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
     :ok
   end
 
-  test "a sign-in whose registry half failed lands on the shipped canvas with its grant, and no grant is asked",
+  test "a sign-in whose registry half failed lands on the shipped canvas, which opens with no grant",
        %{conn: conn} do
     # Admitted with an athanor of their own, not yet filled.
     user = test_user()
@@ -80,27 +80,14 @@ defmodule PrismWeb.ShellSetupGrantTest do
     assert row.provisioned_at == nil
     assert %{step: "closure"} = Athanors.provisioning_failure(row)
 
-    # The shipped canvas's grant stands: the newest version the seed ships
-    # opens under it.
+    # The newest version the seed ships.
     version = Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version
-
-    ctx =
-      Sanctum.Provisioning.person_ctx(Arca.Test.SuiteBoot.instance(), user.user_id, athanor.id)
-
-    assert {:ok, %{profile: %{id: profile_id, kind: :owner}, revision: 1}} =
-             Sanctum.Consent.TinctureGrant.fetch(ctx, "t:local.canvas:#{version}")
-
-    # Minted by the fill, attributed to the person whose sign-in caused it.
-    assert {:ok, %{granted_via: "bootstrap", granted_by: granted_by}, _refs} =
-             Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
-
-    assert granted_by == user.user_id
 
     conn = log_in_user(conn, user, athanor_id: athanor.id)
     {view, _html} = mount_desktop(conn)
 
     # The shipped canvas is decided, trialled first as a new version is,
-    # and nothing asks for a grant.
+    # and opens: nothing is refused.
     wait_until(
       fn ->
         render(view)
@@ -114,8 +101,6 @@ defmodule PrismWeb.ShellSetupGrantTest do
       "the shipped canvas to open"
     )
 
-    assert :sys.get_state(view.pid).socket.assigns.grant_prompts == %{}
-    refute render(view) =~ ~s(data-kind="grant")
     refute Enum.any?(shell_frames(view), &(&1.state == :refused))
 
     Cyfr.Test.Sandbox.end_views()

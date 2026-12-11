@@ -300,13 +300,12 @@ defmodule Opus.HostListenerTest do
         AttemptFixtures.attached!(
           ctx: Sanctum.TestContext.local(:api),
           attach: false,
-          service_id: @service,
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
+          service_id: @service
         )
 
       :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
 
-      assert {200, %{"ok" => %{"KEY" => "sk-fixture"}}} = attach(url, fixture)
+      assert {200, %{"ok" => %{}}} = attach(url, fixture)
       assert claimed_by(fixture) == fixture.runner
 
       assert {200, %{"ok" => %{} = renewals}} = renew(url, fixture)
@@ -401,6 +400,7 @@ defmodule Opus.HostListenerTest do
 
       assert {200, %{"v" => 4, "error" => "domain"}} =
                call(url, fixture, "egress_pin", %{
+                 "ask_no" => 1,
                  "url" => "https://outside.example.org/v1/items?token=sk-outside",
                  "purpose" => "fetch"
                })
@@ -843,11 +843,7 @@ defmodule Opus.HostListenerTest do
     {:ok, authority} =
       Prima.Authority.root(
         %{
-          profile_id: "prof-ended",
-          consent_id: "consent-ended",
           source_ref: caller,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{caller => Prima.Digest.sha256("ended-caller")}
         },
         blob,
@@ -920,8 +916,7 @@ defmodule Opus.HostListenerTest do
         AttemptFixtures.attached!(
           ctx: Sanctum.TestContext.local(:api),
           attach: false,
-          service_id: @service,
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
+          service_id: @service
         )
 
       fields = fields(fixture, [])
@@ -935,8 +930,7 @@ defmodule Opus.HostListenerTest do
                WorkerAuth.open_call(fixture.keys.seal, :body, fields, sealed)
 
       assert {:ok, answer} = WorkerAuth.open_call(fixture.keys.seal, :answer, fields, sealed)
-      assert %{"ok" => %{"KEY" => "sk-fixture"}} = Jason.decode!(answer)
-      refute sealed =~ "sk-fixture"
+      assert %{"ok" => %{}} = Jason.decode!(answer)
       assert claimed_by(fixture) == fixture.runner
     end
 

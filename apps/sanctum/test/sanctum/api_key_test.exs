@@ -889,7 +889,7 @@ defmodule Sanctum.ApiKeyTest do
                }
              } = Jason.decode!(record.preview)
 
-      # A key with no tools named runs any tool its person granted, and
+      # A key with no tools named runs any tool, and
       # holds the first preset's permissions when none are named.
       assert {:error, {:confirmation_required, %{id: secret}}} =
                ApiKey.create(ctx, %{name: "plain"})

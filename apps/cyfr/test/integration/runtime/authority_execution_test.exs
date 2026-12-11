@@ -4,8 +4,8 @@
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
 defmodule Cyfr.AuthorityExecutionTest do
-  # Execute a real probe under bootstrap consent loaded from the database.
-  # What each run's guest entered with is the authority its runner was
+  # Execute a real probe under the authority its manifest builds. What
+  # each run's guest entered with is the authority its runner was
   # handed, at its attach or at its admission, read on the suite's wire.
   use ExUnit.Case, async: false
 
@@ -13,7 +13,6 @@ defmodule Cyfr.AuthorityExecutionTest do
 
   alias Cyfr.Test.TwoServices
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000
 
@@ -28,15 +27,9 @@ defmodule Cyfr.AuthorityExecutionTest do
     original_storage = Application.get_env(:arca, :test_storage)
     Application.put_env(:arca, :test_storage, {:local, test_path})
 
-    # The production source, not the Memory fixture: bootstrap writes real
-    # rows and the loader reads them back.
-
     ctx = Sanctum.TestContext.local(:api)
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     Sanctum.TestContext.ready!(ctx.athanor_id)
-
-    assert @probe_node in minted
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -51,32 +44,12 @@ defmodule Cyfr.AuthorityExecutionTest do
     {:ok, ctx: ctx}
   end
 
-  test "a pinned profile id from another athanor is not found, not rooted", %{ctx: ctx} do
-    {:ok, %{profile_id: profile_id}} =
-      Opus.authority_for(ctx, :default, @probe_node)
-
-    # The one place an agent-authored string selects an authority is a
-    # launch's `execution.run`/`run_stream` arm (`Aqua.Launch`), which forwards
-    # args["profile"] verbatim. The containment is that candidates load
-    # for the CALLER's focused athanor — so a profile id minted elsewhere
-    # answers not-found instead of rooting a foreign authority.
-    elsewhere = %{ctx | athanor_id: "ath_b"}
-
-    assert {:error, {:not_found, ^profile_id}} =
-             Opus.authority_for(elsewhere, {:id, profile_id}, @probe_node)
-
-    # At home the same id resolves: the refusal above is scoping, not the
-    # id's form.
-    assert {:ok, %{profile_id: ^profile_id}} =
-             Opus.authority_for(ctx, {:id, profile_id}, @probe_node)
-  end
-
-  test "a self-invoking chain keeps the consented authority at every level", %{ctx: ctx} do
+  test "a self-invoking chain keeps its manifest's authority at every level", %{ctx: ctx} do
     # The probe runs itself, which runs itself again: two levels below the
     # root.
     nested = Probe.steps([%{"call" => Probe.run(Probe.echo())}])
     chain = Probe.steps([%{"call" => Probe.run(nested)}])
-    {:ok, run_result} = Opus.run_root(ctx, :default, Probe.probe_ref(), chain, [])
+    {:ok, run_result} = Opus.run_root(ctx, Probe.probe_ref(), chain, [])
 
     assert run_result.status == :completed
 
@@ -88,16 +61,15 @@ defmodule Cyfr.AuthorityExecutionTest do
       )
 
     # Root plus two self-invoked descendants, all bound to the same node
-    # under the same profile — a reagent is not a boundary against
-    # itself, and every level runs under the consented authority, none on
-    # ambient permissions.
+    # — a reagent is not a boundary against itself, and every level runs
+    # under the authority its manifest grants, none on ambient
+    # permissions.
     authorities = Enum.map(run, &TwoServices.entered/1)
     assert length(authorities) == 3
     assert Enum.all?(authorities, &(&1.cursor == {:bound, @probe_node}))
     assert authorities |> Enum.map(& &1.depth) |> Enum.sort() == [0, 1, 2]
 
     for authority <- authorities do
-      assert authority.profile_id
       assert authority.resources != :none
     end
 
@@ -126,7 +98,6 @@ defmodule Cyfr.AuthorityExecutionTest do
     {:ok, run_result} =
       Opus.run_root(
         ctx,
-        :default,
         Probe.probe_ref(),
         Probe.steps([%{"emit" => Jason.encode!(%{"note" => "one"})}]),
         []
@@ -150,13 +121,13 @@ defmodule Cyfr.AuthorityExecutionTest do
   end
 
   test "an in-chain control-plane tool call passes the full conjunction", %{ctx: ctx} do
-    # entry.search is in the probe's expanded ingress tools (bootstrap
-    # expanded the manifest allowlist), the action is in-chain-annotated,
-    # and the caller identity holds the permission — all three legs.
+    # entry.search is in the probe's ingress tools (its manifest's
+    # caps.tools, expanded against the catalog), the action is
+    # in-chain-annotated, and the caller identity holds the permission —
+    # all three legs.
     {:ok, run_result} =
       Opus.run_root(
         ctx,
-        :default,
         Probe.probe_ref(),
         Probe.steps([%{"call" => Probe.search()}]),
         []
@@ -169,7 +140,7 @@ defmodule Cyfr.AuthorityExecutionTest do
     assert %{"entries" => _} = Jason.decode!(answer)
   end
 
-  test "an in-chain tool outside the consent's edge is denied", %{ctx: ctx} do
+  test "an in-chain tool outside the manifest's edge is denied", %{ctx: ctx} do
     # webhook.list is in-chain-annotated but outside the probe's expanded
     # tools, so the chain authority's transition relation refuses the
     # dispatch — this is the only layer, and its verdict reaches the guest
@@ -177,7 +148,6 @@ defmodule Cyfr.AuthorityExecutionTest do
     {:ok, run_result} =
       Opus.run_root(
         ctx,
-        :default,
         Probe.probe_ref(),
         Probe.steps([%{"call" => Probe.tool("webhook", "list")}]),
         []

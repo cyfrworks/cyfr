@@ -8,10 +8,11 @@
 // administrator, in Chromium, makes their account there and sets home.test
 // up by signing in with it, then makes two keys on the Vault page
 // and shares each with everyone through the system layer's sharing sheet;
-// Ana, a member who signs in after, is offered them in her vault and her
-// first sign-in binds the model key's share; Bea signs in once and is
-// denied. Each step is one row of the record; the proof fails when a row
-// does not hold, and stops at the first row a later one rests on.
+// Ana, a member who signs in after, is offered them in her vault, and the
+// credential line her run of the model reagent raises offers her the model
+// key's share on a card; Bea signs in once and is denied. Each step is one
+// row of the record; the proof fails when a row does not hold, and stops at
+// the first row a later one rests on.
 //
 //   share_key        the administrator's account made at dir.test's pages
 //                    sets home.test up; Company AI (openai.com, a person
@@ -23,13 +24,14 @@
 //                    its caps empty and says what they mean, its
 //                    credential_sharing confirmation proven with the
 //                    passkey; Shared by you reads both
-//   first_sign_in    Ana's first sign-in provisions her athanor: its
-//                    bootstrap binds Company AI's share on the openai
-//                    reagent, the real loader admits the root with no run
-//                    started, a claim through the share is admitted and
-//                    counted, its row binding reads offered, and her vault's
-//                    Shared with you offers both, by the administrator's
-//                    name, and shows no material
+//   first_sign_in    Ana's first sign-in provisions her athanor and offers
+//                    her both shares; the root of the openai reagent is
+//                    admitted with no run started, its need the manifest's;
+//                    her run asks its credential line, a card on her page
+//                    offers Company AI's share alone, she answers "Always",
+//                    a claim through the share is admitted and counted, and
+//                    her vault's Shared with you offers both, by the
+//                    administrator's name, and shows no material
 //   claim_cap        two more claims through the share are admitted and the
 //                    next is refused with its reset at the database's next
 //                    UTC midnight; her vault's Shared with you, compared
@@ -38,8 +40,9 @@
 //   narrow_audience  the administrator narrows Company AI's share to a thread
 //                    holding Bea on Shared by you, which sends the audience
 //                    the row showed as expected: Ana's claim is refused, her
-//                    consent's row binding reads it no longer offered, and
-//                    her vault no longer offers it
+//                    vault drops it, and her next run's line is
+//                    asked again on a card offering no entry, which she
+//                    does not allow
 //   revoke           Company Mail's share, claimed by Ana just before, is
 //                    revoked on Shared by you: her next claim is refused,
 //                    and her vault offers nothing
@@ -52,8 +55,8 @@
 //                    athanor, a direct visit is refused, and Sanctum's focus
 //                    decision refuses it
 //
-// The home's part of a step — signing a person in, a claim, a read of what
-// was committed — is run.sh's, asked for through OUT_DIR (`ask-N.json`,
+// The home's part of a step — signing a person in, a line asked, a claim, a
+// read of what is committed — is run.sh's, asked for through OUT_DIR (`ask-N.json`,
 // answered `answer-N.json`) and done by fixture.exs, which returns bounded
 // facts and never material.
 //
@@ -128,6 +131,39 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const typedDigest = (spec) => sha256(JSON.stringify(canonical({ v: 3, fields: { [FIELD]: spec.key } })));
 // The field the key is typed under in the Vault page's form.
 const FIELD = "API_KEY";
+// The one credential need of the shipped model reagent r:local.openai, as
+// its manifest declares it (seed/entries/local/r/openai/*/cyfr-manifest.json)
+// and an edge carries it (`Prima.Authority.Blob.Edge`), and the line a
+// request through it raises (`Prima.Question.Line`).
+const BEARER = { in: "header", name: "Authorization", template: "Bearer {value}" };
+const OPENAI_NEED = { provider: "openai.com", fields: ["OPENAI_API_KEY"], scopes: [], attach: BEARER, disclose: false };
+const NEED = "api_key";
+const HOST = "api.openai.com";
+const LINE = `credential ${NEED} ${HOST}`;
+// The need a claim of Company Mail's share is held to: no shipped
+// reagent's need calls its destination, so the proof states one, its
+// provider and its one field.
+const MAIL_NEED = { provider: "mail.example", fields: [FIELD], scopes: [], attach: BEARER };
+
+// The line card the system layer draws on every screen of its recipient,
+// one selector each, so a name its markup changes is one edit here.
+const CARD = {
+  layer: "#system-layer",
+  card: 'section[data-test="question"]',
+  headline: '[data-test="question-headline"]',
+  caller: 'em[data-test="question-caller"]',
+  reagent: 'strong[data-test="question-reagent-name"]',
+  need: '[data-test="question-need"]',
+  host: '[data-test="question-host"]',
+  entries: '[data-test="question-entries"][role="radiogroup"]',
+  entry: 'button[data-test="question-entry"][role="radio"]',
+  noEntries: '[data-test="question-no-entries"]',
+  choices: '[data-test="question-choices"]',
+  choice: 'button[data-test="question-choice"]',
+  always: 'button[data-test="question-choice"][data-choice="allow_always_this_caller"]',
+  callerRow: '[data-test="question-caller-row"]',
+  dismiss: 'button[data-test="prompt-dismiss"]',
+};
 // The name the administrator's account holds, chosen at the account
 // pages, and as others read it once the administrator has finished it on
 // the Settings page.
@@ -188,8 +224,8 @@ function requestedDestination(spec) {
 //   exact    compared exactly with the model;
 //   derived  compared with a value derived independently of the row, which
 //            the model holds: what a form's request implies the owner stores
-//            (`requested_digest`), or what the first sign-in's bootstrap
-//            derives from it and the administrator's share (`derived_head`);
+//            (`requested_digest`), or what the proof computes itself (a
+//            standing answer's declaration digest, from its line);
 //   bound    a clock or server-minted value, held to the bound the table
 //            states.
 //
@@ -256,14 +292,43 @@ const typedPayload = {
   from: "the digest of the payload document its form typed, compared inside the fixture",
   check: (value) => PAYLOAD_OUTCOMES[value] || { unexpected_payload_answer: typeof value },
 };
+// A time as microseconds since the epoch, in text, so two spellings of one
+// instant compare equal.
+const usTime = (text) => {
+  const at = micros(text);
+  return at === null ? { unreadable_time: text } : at.toString();
+};
+// What a root the fixture admitted for an ask names (`ask`): its
+// execution and attempt, the reagent's reference and release digest, and
+// the request's digest; the model holds the values the ask answered.
+const ofRoot = {
+  class: "bound",
+  bound: "equal to what the root the fixture admitted for the ask names",
+  check: (value) => value,
+};
+// A question's deadline: the root's, as the ask answered it.
+const rootDeadline = {
+  class: "bound",
+  bound: "the deadline of the root the fixture admitted for the ask",
+  check: usTime,
+};
+// A standing answer's id, which no page shows: one its store mints
+// (`qan_` and a UUID).
+const STANDING_ID = "a standing answer's id as its store mints it";
+const standingId = {
+  class: "bound",
+  bound: "a standing answer's id as its store mints it, qan_ and a UUID",
+  check: (value) => (/^qan_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value))
+    ? STANDING_ID : { not_a_standing_id: value }),
+};
 
 const ROW = "its row on the Vault page shows";
 const SHARED_ROW = "its row under Shared by you on the Vault page shows";
-const ADMISSION = "the loader's admission of Ana's root named";
+const ASKED = "the ask that opened it answered";
 const SIGN_IN = "the person's sign-in named";
 const ADMIN = "the administrator's sign-in named";
 const REQUESTED = "requested_digest, from the destination its form requested";
-const DERIVED = "derived_head, built by the owner's builders from the installed reagent, the request and the share";
+const LINE_DIGEST = "SHA-256 of the line's text, as the proof computes it";
 
 const FIELDS = {
   vault_entries: {
@@ -306,46 +371,51 @@ const FIELDS = {
     count: exact,
     updated_at: clock,
   },
-  profiles: {
-    id: minted(ADMISSION),
+  questions: {
+    ref: minted(ASKED),
     athanor_id: minted(SIGN_IN),
-    source_ref: exact,
-    kind: exact,
-    label: exact,
-    status: exact,
-    revoked_by: exact,
-    head_consent_id: minted(ADMISSION),
-    inserted_at: clock,
-    updated_at: clock,
-  },
-  consents: {
-    id: minted(ADMISSION),
-    athanor_id: minted(SIGN_IN),
-    profile_id: minted(ADMISSION),
-    revision: exact,
-    scope: exact,
-    pinned_version: exact,
-    invoke_mode: exact,
-    shape_digest: derived(DERIVED),
-    commit_digest: derived(DERIVED),
-    blob_digest: derived(DERIVED),
-    resolved_policy: derived(DERIVED),
-    activation: derived(DERIVED),
-    granted_by: minted(SIGN_IN),
-    granted_via: exact,
-    granted_at: clock,
-  },
-  consent_vault_refs: {
-    consent_id: minted(ADMISSION),
-    athanor_id: minted(SIGN_IN),
-    binding_key: exact,
+    user_id: minted(SIGN_IN),
+    execution_id: ofRoot,
+    attempt_id: ofRoot,
+    root_execution_id: ofRoot,
+    ask_no: exact,
+    turn_id: exact,
+    step_id: exact,
     vault_entry_id: exact,
     share_id: minted(SHARED_ROW),
-    via_label: exact,
-    binding_digest: derived(REQUESTED),
-    lifetime_kind: exact,
-    expires_at: exact,
-    consumed_by_root: exact,
+    request_digest: ofRoot,
+    reagent_ref: ofRoot,
+    release_digest: ofRoot,
+    line: exact,
+    title: exact,
+    summary: exact,
+    operation: exact,
+    masked: exact,
+    caller: exact,
+    opened_at: clock,
+    deadline: rootDeadline,
+    state: exact,
+    none_reason: exact,
+    decided_by: minted(SIGN_IN),
+    standing_answer_id: exact,
+    decided_at: clock,
+  },
+  question_answers: {
+    id: standingId,
+    athanor_id: minted(SIGN_IN),
+    user_id: minted(SIGN_IN),
+    publisher: exact,
+    kind: exact,
+    name: exact,
+    line: exact,
+    declaration_digest: derived(LINE_DIGEST),
+    caller: exact,
+    effect: exact,
+    vault_entry_id: exact,
+    share_id: minted(SHARED_ROW),
+    until: exact,
+    answered_at: clock,
+    question_ref: minted(ASKED),
   },
   users: {
     id: minted(SIGN_IN),
@@ -388,9 +458,9 @@ function classified(table, row, read, problems) {
 
 // Everything the README names, as the home holds it (`fixture.exs`
 // `state`), every field through its class, shaped for the one comparison:
-// every vault entry, every share and share use row, Ana's profiles,
-// consents, binding rows and the shares offered to her, and Bea's row and
-// the shares offered to her, or the refusal.
+// every vault entry, every share and share use row, Ana's questions,
+// standing answers and the shares offered to her, and Bea's row and the
+// shares offered to her, or the refusal.
 function storedState(state, read, problems) {
   const each = (table, rows) => (rows || []).map((r) => classified(table, r, read, problems));
   return {
@@ -398,9 +468,8 @@ function storedState(state, read, problems) {
     shares: each("shares", state && state.shares),
     share_usage: each("share_usage", state && state.share_usage),
     ana: (state && state.ana) ? {
-      profiles: each("profiles", state.ana.profiles),
-      consents: each("consents", state.ana.consents),
-      rows: each("consent_vault_refs", state.ana.rows),
+      questions: each("questions", state.ana.questions),
+      answers: each("question_answers", state.ana.answers),
       shared: state.ana.shared || [],
     } : null,
     bea: (state && state.bea) ? {
@@ -710,6 +779,61 @@ async function door(page, settings, value, action) {
   return told(page, action === "allow" ? "Allowed." : "Denied.");
 }
 
+// The line card of the question `ref` on `page`, once it is drawn open,
+// read whole: its line and state, the caller it names (none for the
+// person's own run), the reagent, the need and the host, every entry it
+// offers with whether it is checked, allowed or suggested, whether it says
+// no entry fits, the choices it offers and the group they are in, its
+// "Don't allow", and whether the page holds any material.
+async function lineCard(page, ref) {
+  const root = `${CARD.layer} ${CARD.card}[data-ref="${ref}"]`;
+  const drawn = await page.waitForSelector(`${root}[data-state="open"]`, { timeout: 30_000 })
+    .then(() => true).catch(() => false);
+  if (!drawn) return { drawn, diagnosed: await diagnose(page, "line-card") };
+  const shown = await page.evaluate(([sel, rootSel]) => {
+    const layer = document.querySelector(sel.layer);
+    const card = document.querySelector(rootSel);
+    const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : null);
+    const headline = layer.querySelector(sel.headline);
+    const said = (part) => text(headline && headline.querySelector(part));
+    const group = layer.querySelector(sel.callerRow);
+    return {
+      line: card.getAttribute("data-line"),
+      state: card.getAttribute("data-state"),
+      caller: said(sel.caller),
+      reagent: said(sel.reagent),
+      need: said(sel.need),
+      host: said(sel.host),
+      entries: [...layer.querySelectorAll(`${sel.entries} ${sel.entry}`)].map((el) => ({
+        entry: el.getAttribute("data-entry"),
+        checked: el.getAttribute("aria-checked"),
+        allowed: el.hasAttribute("data-allowed"),
+        suggested: el.hasAttribute("data-suggested"),
+      })),
+      no_entries: layer.querySelector(sel.noEntries) !== null,
+      choices: [...layer.querySelectorAll(`${sel.choices} ${sel.choice}`)].map((el) => el.getAttribute("data-choice")),
+      caller_row: group ? (group.getAttribute("aria-label") || text(group.querySelector("legend"))) : null,
+      dont_allow: text(layer.querySelector(sel.dismiss)),
+    };
+  }, [CARD, root]);
+  return { drawn, ...shown, material: holdsKey(await page.content()) };
+}
+
+// A card read whole as `expected`, its reagent named: the reagent's name
+// is the card's to word, so it is held to being there.
+const cardHolds = (card, expected) => {
+  const { reagent, ...rest } = card;
+  return !!reagent && same(rest, expected);
+};
+
+// The question `ref`'s card answered by its `button` on `page`, and gone
+// from the page once the answer is taken.
+async function answerCard(page, ref, button) {
+  await page.locator(`${CARD.layer} ${button}`).click({ timeout: 30_000 });
+  return page.waitForSelector(`${CARD.layer} ${CARD.card}[data-ref="${ref}"]`, { state: "detached", timeout: 30_000 })
+    .then(() => true).catch(() => false);
+}
+
 async function main() {
   const proxy = await startProxy(readHomes(homesFile));
   const browser = await launchBrowser("chromium", proxy, POPUPS_BLOCKED);
@@ -732,9 +856,9 @@ async function main() {
   try {
     // The proof's own model of everything the README names, changed at each
     // step only by what that step did: the administrator's vault entries,
-    // the shares and their use, Ana's profiles, consents, binding rows and
-    // the shares offered to her once she has signed in, and Bea's row once
-    // she has. After every step the whole of it is compared with the whole
+    // the shares and their use, Ana's questions, standing answers and the
+    // shares offered to her once she has signed in, and Bea's row once she
+    // has. After every step the whole of it is compared with the whole
     // of what the home holds, in one read, every field through its class: a
     // change behind the browser to any of it fails the next step, whichever
     // step that is.
@@ -781,23 +905,61 @@ async function main() {
     const shareUse = (shareId, userId, count) => ({
       athanor_id: operator.athanor_id, share_id: shareId, user_id: userId, day: TODAY, count, updated_at: IN_WINDOW,
     });
-    // `count` claims under Ana's context: of a share her head binds
-    // (`share`), or of one held to the digest its source's request implies
-    // and its one field, as a grant of it would bind it (`granted`).
-    // `count` claims under the context Bea's request established and still
-    // holds, of a share held to the digest its source's request implies and
-    // its one field: what a deny must refuse though the request is already
-    // in flight.
-    const heldClaimOf = (shareId, spec, count, implied) =>
-      ask({
-        op: "held_claim", user_id: bea.user_id, id: shareId, count, url: spec.url, method: spec.method,
-        digest: implied.binding_digest, field: FIELD,
-      });
-    const claimOf = (source, shareId, spec, count, implied) =>
-      ask({
-        op: "claim", user_id: ana.user_id, source, id: shareId, count, url: spec.url, method: spec.method,
-        digest: implied ? implied.binding_digest : "-", field: implied ? FIELD : "-",
-      });
+    // `count` claims under Ana's context: through the host's path for an
+    // attached request's chosen share, for the need the model reagent's
+    // root carries, or, given `need`, through the share's own decision for
+    // a need the proof states. `count` claims through the host's path under
+    // the context Bea's request established and still holds: what a deny
+    // must refuse though the request is already in flight.
+    const heldClaimOf = (shareId, spec, count) =>
+      ask({ op: "held_claim", user_id: bea.user_id, id: shareId, count, url: spec.url, method: spec.method });
+    const claimOf = (shareId, spec, count, need = null) =>
+      ask({ op: "claim", user_id: ana.user_id, id: shareId, count, url: spec.url, method: spec.method, need });
+    // A run of the model reagent asking its credential line under number 1
+    // (`ask`): the root the fixture admitted for it and what the ask
+    // answered; and what that ask answers later (`decision`).
+    const askLine = () => ask({ op: "ask", user_id: ana.user_id, ask_no: 1 });
+    const decisionOf = (root) =>
+      ask({ op: "decision", user_id: ana.user_id, attempt_id: root.attempt_id, ask_no: 1 });
+    // An ask that opened a question: its ref, and the row the store holds
+    // for it, open for her own run on the line.
+    const opened = (root) => typeof (root.asked && root.asked.ref) === "string" &&
+      same(root.asked, { pending: true, ref: root.asked.ref }) &&
+      same(root.row, { ref: root.asked.ref, line: LINE, state: "open", caller: "person" });
+    // Ana's question asked by `root` under number 1, as the model holds it:
+    // the line for her own run, opened on the database's clock, with the
+    // root's ids, reference, release, request digest and deadline; `over`
+    // is what an answer changed.
+    const questionRow = (root, over) => ({
+      ref: root.asked && root.asked.ref,
+      athanor_id: ana.athanor_id,
+      user_id: ana.user_id,
+      execution_id: root.execution_id,
+      attempt_id: root.attempt_id,
+      root_execution_id: root.execution_id,
+      ask_no: 1,
+      turn_id: null,
+      step_id: null,
+      vault_entry_id: null,
+      share_id: null,
+      request_digest: root.request_digest,
+      reagent_ref: root.reagent_ref,
+      release_digest: root.release_digest,
+      line: LINE,
+      title: "credential",
+      summary: LINE,
+      operation: LINE,
+      masked: false,
+      caller: "person",
+      opened_at: IN_WINDOW,
+      deadline: usTime(root.deadline),
+      state: "open",
+      none_reason: null,
+      decided_by: null,
+      standing_answer_id: null,
+      decided_at: null,
+      ...over,
+    });
     // A claim's whole answer: its results, and the database's next UTC
     // midnight, the value a cap's reset is compared with.
     const claimAnswer = (answer, results) =>
@@ -881,90 +1043,60 @@ async function main() {
     // first_sign_in
     // -----------------------------------------------------------------------
     // The administrator opens the door to newcomers, which admits Ana and
-    // Bea when they are made; Ana's first sign-in binds the share of the
-    // key that fits the openai reagent's need, Company AI's.
+    // Bea when they are made; Ana's first sign-in offers her both shares.
     const allowed = [await door(admin, settings, "*", "allow")];
     ana = await ask({ op: "sign_in", name: "ana" });
-    // The loader's decision on her root names the profile and consent it
-    // roots on: the ids the model takes for the profile and head the
-    // bootstrap minted.
+    // Her root of the openai reagent, built once her athanor is filled,
+    // names no connection, and its authority carries the need the
+    // reagent's manifest declares.
     const admitted = await ask({ op: "admit", user_id: ana.user_id });
-    // What the bootstrap derives for that head from the request alone: the
-    // policy blob's text, its digest, the activation, the shape and commit
-    // digests, built by the owner's own builders, never read back.
-    const derived = await ask({
-      op: "derived_head", user_id: ana.user_id, share_id: ai.share,
-      provider: AI.provider, field: FIELD, destination: requestedDestination(AI),
-    });
-    // One claim through the share her head binds, held to the digest and
-    // the field it binds, is admitted and counted; the row binding reads
-    // the share live as offered.
-    const shareClaim = await claimOf("share", ai.share, AI, 1);
-    const shareBinding = await ask({ op: "row_binding", user_id: ana.user_id, share_id: ai.share });
-    // The admission's whole answer: its profile and consent are the ids the
-    // model takes; the node and activation digest it verified for the
-    // reagent are the ones the bootstrap derives (the derived activation's
-    // own text, never a stored one).
-    const node = Object.entries(JSON.parse(derived.activation || "{}"))
-      .find(([ref]) => ref === "r:local.openai" || ref.startsWith("r:local.openai:")) || [];
-    const admission = {
-      admitted: true, profile_id: admitted.profile_id, consent_id: admitted.consent_id,
-      node_ref: node[0], node_digest: node[1],
-    };
+    const admission = { admitted: true, source_ref: "r:local.openai", need: OPENAI_NEED };
     anaPage = await (await signedIn(browser, ana.cookie)).newPage();
+    await open(anaPage, pagePath(ana.segment, "/vault"));
+    // Her run (root A) asks its credential line: no answer covers it, so a
+    // card opens on her page, offering the one entry that fits the need,
+    // Company AI's share (Company Mail's goes elsewhere), checked; she
+    // answers "Always", and the ask's decision is that share, allowed.
+    const rootA = await askLine();
+    const cardA = await lineCard(anaPage, rootA.asked && rootA.asked.ref);
+    const cardAShown = {
+      drawn: true, line: "credential", state: "open", caller: null, need: NEED, host: HOST,
+      entries: [{ entry: `share_id:${ai.share}`, checked: "true", allowed: false, suggested: false }],
+      no_entries: false, choices: ["allow_once", "allow_always_this_caller"], caller_row: "For you",
+      dont_allow: "Don't allow", material: false,
+    };
+    const always = cardA.drawn ? await answerCard(anaPage, rootA.asked.ref, CARD.always) : false;
+    const decidedA = await decisionOf(rootA);
+    // One claim through the share her answer chose is admitted and counted.
+    const shareClaim = await claimOf(ai.share, AI, 1);
     await open(anaPage, pagePath(ana.segment, "/vault"));
     const shown = await sharedWithYou(anaPage);
     const anaHtml = await anaPage.content();
-    // Her first sign-in mints one profile of the reagent, Ana's own owner
-    // default, active, headed by one consent: the bootstrap's first
-    // revision, versionless, open and inert, made for Ana, with the policy
-    // blob, its digest, the activation and the shape and commit digests the
-    // bootstrap derives from the request, compared as stored text. The head holds one binding row, Company AI's
-    // share on the reagent's own default slot, standing, at the digest
-    // Company AI's request implies; the share is used once by Ana, which
-    // its entry's last use says; her vault offers both shares, each by the
+    // Her question is allowed by her, naming Company AI's share, and one
+    // standing answer, given on it, allows that share on the line for her
+    // own runs, always; the share is used once by Ana, which its entry's
+    // last use says; her vault offers both shares, each by the
     // administrator's name.
     model.ana = {
-      profiles: [{
-        id: admitted.profile_id,
+      questions: [questionRow(rootA, {
+        state: "allowed", share_id: ai.share, decided_by: ana.user_id, decided_at: IN_WINDOW,
+      })],
+      answers: [{
+        id: STANDING_ID,
         athanor_id: ana.athanor_id,
-        source_ref: "r:local.openai",
-        kind: "owner",
-        label: "default",
-        status: "active",
-        revoked_by: null,
-        head_consent_id: admitted.consent_id,
-        inserted_at: IN_WINDOW,
-        updated_at: IN_WINDOW,
-      }],
-      consents: [{
-        id: admitted.consent_id,
-        athanor_id: ana.athanor_id,
-        profile_id: admitted.profile_id,
-        revision: 1,
-        scope: "versionless",
-        pinned_version: "",
-        invoke_mode: "open_inert",
-        granted_by: ana.user_id,
-        granted_via: "bootstrap",
-        granted_at: IN_WINDOW,
-        resolved_policy: derived.resolved_policy,
-        blob_digest: derived.blob_digest,
-        activation: derived.activation,
-        shape_digest: derived.shape_digest,
-        commit_digest: derived.commit_digest,
-      }],
-      rows: [{
-        consent_id: admitted.consent_id,
-        athanor_id: ana.athanor_id,
-        binding_key: "r:local.openai|@ingress|default",
+        user_id: ana.user_id,
+        publisher: "local",
+        kind: "r",
+        name: "openai",
+        line: LINE,
+        declaration_digest: sha256(LINE),
+        caller: "person",
+        effect: "allow",
         vault_entry_id: null,
         share_id: ai.share,
-        via_label: null,
-        binding_digest: aiImplied.binding_digest,
-        lifetime_kind: "standing",
-        expires_at: null,
-        consumed_by_root: null,
+        until: null,
+        answered_at: IN_WINDOW,
+        question_ref: rootA.asked && rootA.asked.ref,
       }],
       shared: [ai.share, mail.share],
     };
@@ -977,25 +1109,27 @@ async function main() {
     ];
     const signed = await stateHolds();
     record.first_sign_in = {
-      allowed, ana: { user_id: ana.user_id, segment: ana.segment }, admitted, derived, share_claim: shareClaim,
-      share_binding: shareBinding, shown, state: signed.compared,
+      allowed, ana: { user_id: ana.user_id, segment: ana.segment }, admitted, root_a: rootA, card_a: cardA, always,
+      decided_a: decidedA, share_claim: shareClaim, shown, state: signed.compared,
     };
     if (!row("first_sign_in",
-      allowed.every(Boolean) && same(admitted, admission) && claimAnswer(shareClaim, [{ admitted: true }]) &&
-        same(shareBinding, { row: true, offered: true }) && same(shown, shownFirst) &&
-        !holdsKey(anaHtml) && signed.held,
-      "Ana's first sign-in binds Company AI's share at bootstrap, the loader admits the root, a claim through the " +
-        "share is admitted, its row binding reads offered, her vault's Shared with you offers both by the " +
-        "administrator's name, no material; the whole state is the model",
-      { admitted, share_claim: shareClaim, share_binding: shareBinding, shown, state: signed.compared })) return;
+      allowed.every(Boolean) && same(admitted, admission) && opened(rootA) && cardHolds(cardA, cardAShown) &&
+        always && same(decidedA, { answer: "allowed", share_id: ai.share }) &&
+        claimAnswer(shareClaim, [{ admitted: true }]) && same(shown, shownFirst) && !holdsKey(anaHtml) && signed.held,
+      "Ana's first sign-in offers her both shares; her root of the openai reagent is admitted with the manifest's " +
+        "need; her run's credential line opens a card offering Company AI's share alone, checked; her \"Always\" " +
+        "allows it and stands for her runs; a claim through the share is admitted; her vault's Shared with you " +
+        "offers both by the administrator's name, no material; the whole state is the model",
+      { admitted, root_a: rootA, card_a: cardA, always, decided_a: decidedA, share_claim: shareClaim, shown,
+        state: signed.compared })) return;
 
     // -----------------------------------------------------------------------
     // claim_cap
     // -----------------------------------------------------------------------
-    const two = await claimOf("share", ai.share, AI, 2);
+    const two = await claimOf(ai.share, AI, 2);
     await open(anaPage, pagePath(ana.segment, "/vault"));
     const cappedShown = await sharedWithYou(anaPage);
-    const fourth = await claimOf("share", ai.share, AI, 1);
+    const fourth = await claimOf(ai.share, AI, 1);
     // Each claim's whole answer, the fourth's reset the database's next UTC
     // midnight; the share's use is Ana's three and the day's three on the
     // database's today, no one else's and no other day. Her Shared with you
@@ -1035,10 +1169,21 @@ async function main() {
     const sent = frames.slice(mark).filter((f) => f.includes("share_audience"));
     const sentExpected = sent.some((f) => f.includes("expected_audience=everyone"));
     const narrowedLines = await sharedByYou(admin);
-    const claim = await claimOf("share", ai.share, AI, 1);
-    const rowBinding = await ask({ op: "row_binding", user_id: ana.user_id, share_id: ai.share });
+    const claim = await claimOf(ai.share, AI, 1);
     await open(anaPage, pagePath(ana.segment, "/vault"));
     const afterNarrow = await sharedWithYou(anaPage);
+    // Her next run (root B) asks its line: her standing answer names a share
+    // not offered to her, so it covers nothing, and the card that
+    // opens offers no entry that fits and no allow; she answers "Don't
+    // allow", and the ask's decision is a deny.
+    const rootB = await askLine();
+    const cardB = await lineCard(anaPage, rootB.asked && rootB.asked.ref);
+    const cardBShown = {
+      drawn: true, line: "credential", state: "open", caller: null, need: NEED, host: HOST,
+      entries: [], no_entries: true, choices: [], caller_row: null, dont_allow: "Don't allow", material: false,
+    };
+    const dismissed = cardB.drawn ? await answerCard(anaPage, rootB.asked.ref, CARD.dismiss) : false;
+    const decidedB = await decisionOf(rootB);
     // Bea's first sign-in leaves her row as her device's hello admits her
     // (an open admission, no email and no display name), named as her
     // account's name is at dir.test, the registry home.test names, which
@@ -1046,9 +1191,10 @@ async function main() {
     // her personal
     // athanor the one her sign-in names, and no platform administrator's
     // mark, which only the installation's first person carries. Company
-    // AI's share is to Traders alone, which Ana is not in: her claim of it is refused as not
-    // offered, as is the row binding the loader reads, and her vault offers
-    // Company Mail's share alone.
+    // AI's share is to Traders alone, which Ana is not in: her claim of it
+    // is refused as not offered, her vault offers Company Mail's share
+    // alone, and her second question is denied by her, naming no entry,
+    // her standing answer unchanged.
     model.bea = {
       user: {
         id: bea.user_id,
@@ -1074,29 +1220,34 @@ async function main() {
     aiShareOver = { ...aiShareOver, audience: "thread", thread_id: traders.thread_id };
     setModel();
     model.ana.shared = [mail.share];
+    model.ana.questions = [
+      ...model.ana.questions,
+      questionRow(rootB, { state: "denied", decided_by: ana.user_id, decided_at: IN_WINDOW }),
+    ];
     const notOffered = [{ admitted: false, refusal: "not_offered" }];
-    const rowNotOffered = { row: true, offered: false, refusal: "not_offered" };
     const linesNarrowed = byYouLines([
       [ai.share, "active", "Company AI, shared with Traders, 3 today, at most 3 a person a day"],
       [mail.share, "active", "Company Mail, shared with everyone, 0 today, no cap"],
     ]);
     const narrowedState = await stateHolds();
     record.narrow_audience = {
-      traders, offered_traders: offeredTraders, saved, sent, shared_by_you: narrowedLines, claim, rowBinding,
-      shown: afterNarrow, state: narrowedState.compared,
+      traders, offered_traders: offeredTraders, saved, sent, shared_by_you: narrowedLines, claim,
+      shown: afterNarrow, root_b: rootB, card_b: cardB, dismissed, decided_b: decidedB, state: narrowedState.compared,
     };
     if (!row("narrow_audience",
       offeredTraders && saved && sentExpected && same(narrowedLines, linesNarrowed) && claimAnswer(claim, notOffered) &&
-        same(rowBinding, rowNotOffered) && same(ids(afterNarrow), model.ana.shared) && narrowedState.held,
+        same(ids(afterNarrow), model.ana.shared) && opened(rootB) && cardHolds(cardB, cardBShown) && dismissed &&
+        same(decidedB, { answer: "denied" }) && narrowedState.held,
       "Company AI's share narrowed to Traders on Shared by you, sent with the audience the row showed: Ana's claim " +
-        "refused, her row binding reads it not offered, her vault drops it; the whole state is the model",
-      { sent_expected: sentExpected, shared_by_you: narrowedLines, claim, row_binding: rowBinding,
-        shown: ids(afterNarrow), state: narrowedState.compared })) return;
+        "refused, her vault drops it, and her next run's line is asked again on a card with no entry and no allow, " +
+        "which she does not allow; the whole state is the model",
+      { sent_expected: sentExpected, shared_by_you: narrowedLines, claim, shown: ids(afterNarrow), root_b: rootB,
+        card_b: cardB, dismissed, decided_b: decidedB, state: narrowedState.compared })) return;
 
     // -----------------------------------------------------------------------
     // revoke
     // -----------------------------------------------------------------------
-    const before = await claimOf("granted", mail.share, MAIL, 1, mailImplied);
+    const before = await claimOf(mail.share, MAIL, 1, MAIL_NEED);
     await open(admin, vault);
     const revoke = admin.locator(`${byYouRow(mail.share)} [data-test="share-revoke"]`);
     await revoke.scrollIntoViewIfNeeded();
@@ -1107,7 +1258,7 @@ async function main() {
     const revokeShown = revoked ? [] :
       [...await diagnose(admin, "revoke"), { sent: frames.slice(revokeMark).filter((f) => f.includes("share_revoke")) }];
     const revokedLines = await sharedByYou(admin);
-    const after = await claimOf("granted", mail.share, MAIL, 1, mailImplied);
+    const after = await claimOf(mail.share, MAIL, 1, MAIL_NEED);
     await open(anaPage, pagePath(ana.segment, "/vault"));
     const afterRevoke = await sharedWithYou(anaPage);
     const nothing = await told(anaPage, "No one shares a key with you.", 10_000);
@@ -1143,7 +1294,7 @@ async function main() {
     // The control first: Bea, in Traders, is offered Company AI's share, and
     // a claim through it under the context her request holds is admitted
     // and counted, Bea's 1 beside Ana's 3, the day's 4.
-    const beaBefore = await heldClaimOf(ai.share, AI, 1, aiImplied);
+    const beaBefore = await heldClaimOf(ai.share, AI, 1);
     model.share_usage = [
       shareUse(ai.share, ana.user_id, 3), shareUse(ai.share, bea.user_id, 1), shareUse(ai.share, "", 4),
       shareUse(mail.share, ana.user_id, 1), shareUse(mail.share, "", 1),
@@ -1152,14 +1303,14 @@ async function main() {
     // A deny names the person, by her user id.
     const denied = await door(admin, settings, bea.user_id, "deny");
     // The same claim under the same held context is refused as hers, a
-    // person who no longer stands, and counts nothing.
-    const beaAfter = await heldClaimOf(ai.share, AI, 1, aiImplied);
+    // person who does not stand, and counts nothing.
+    const beaAfter = await heldClaimOf(ai.share, AI, 1);
     await open(admin, vault);
     const deniedLines = await sharedByYou(admin);
     // A deny commits three columns of her row together
     // (`Sanctum.Tenancy.Users`): denied, a denial time, and her security
     // generation one above the model's. A share's audience is read at use,
-    // so nothing of a share is written; what she is offered is now the
+    // so nothing of a share is written; what she is offered is the
     // refusal of a person who does not stand, and the use rows stand as
     // they were. Shared by you reads Company AI's use with hers.
     model.bea.user = {

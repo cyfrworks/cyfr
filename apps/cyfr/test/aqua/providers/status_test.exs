@@ -21,7 +21,6 @@ defmodule Aqua.Providers.StatusTest do
   alias Cyfr.Bus
   alias Prima.Canvas.Shape
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
 
   @stream "system.changes"
   @soul_brain "r:local.openai"
@@ -53,7 +52,6 @@ defmodule Aqua.Providers.StatusTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
     # The refresh hands the athanor to the watch; the suite's boot starts none.
     start_supervised!(Aqua.Status)
@@ -150,9 +148,9 @@ defmodule Aqua.Providers.StatusTest do
       assert health in ["ok", "degraded"]
     end
 
-    test "reads the soul connected once its brain's key is bound, and a member ready once its is",
+    test "reads the soul connected once its brain's key is entered, and a member ready once its is",
          %{ctx: ctx} do
-      ConsentFixtures.bind_key!(ctx, @soul_brain, %{"OPENAI_API_KEY" => "sk-test"})
+      Sanctum.TestContext.key!(ctx, @soul_brain, %{"OPENAI_API_KEY" => "sk-test"})
 
       # Aqua's brain is the brain of the crew member it runs on, which is
       # a ready worker too.
@@ -160,7 +158,7 @@ defmodule Aqua.Providers.StatusTest do
                refreshed(ctx)
 
       # The explorer's brain.
-      ConsentFixtures.bind_key!(ctx, "r:local.openrouter", %{"OPENROUTER_API_KEY" => "g-test"})
+      Sanctum.TestContext.key!(ctx, "r:local.openrouter", %{"OPENROUTER_API_KEY" => "g-test"})
 
       assert [%{"model_connected" => true, "crew_ready" => 2, "crew_total" => 2}] =
                refreshed(ctx)

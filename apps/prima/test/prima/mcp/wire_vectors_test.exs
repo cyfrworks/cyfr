@@ -95,7 +95,7 @@ defmodule Prima.MCP.WireVectorsTest do
 
   test "every code name answers its code, CYFR's table is exactly the vectors', and an unknown name the fallback" do
     %{"jsonrpc" => jsonrpc, "cyfr" => cyfr, "fallback_code" => fallback} = @vectors["error_codes"]
-    assert {map_size(jsonrpc), map_size(cyfr)} == {8, 16}
+    assert {map_size(jsonrpc), map_size(cyfr)} == {8, 14}
 
     for {name, code} <- Map.merge(jsonrpc, cyfr) do
       assert Message.code?(String.to_existing_atom(name)), name
@@ -109,9 +109,9 @@ defmodule Prima.MCP.WireVectorsTest do
     assert Message.encode_error(1, :no_such_code_name, "m")["error"]["code"] == fallback
   end
 
-  test "the consent tags are the four signals, each answered with its own code" do
+  test "the consent tags are the one signal, answered with its own code" do
     tags = @vectors["consent_tags"]
-    assert length(tags) == 4
+    assert length(tags) == 1
 
     assert Enum.map(ConsentSignal.tags(), &Atom.to_string/1) == tags
 
@@ -124,7 +124,7 @@ defmodule Prima.MCP.WireVectorsTest do
   test "every consent error is produced as its whole response" do
     cases =
       "consent_errors"
-      |> cases!(4, ~w(why tag response), ~w(payload data_stripped))
+      |> cases!(1, ~w(why tag response), ~w(payload data_stripped))
       |> Enum.reject(& &1["data_stripped"])
 
     # confirmation_required's error is confirmation.json's alone; every
@@ -150,7 +150,7 @@ defmodule Prima.MCP.WireVectorsTest do
   end
 
   test "every consent error response decodes as the error it carries" do
-    for vector <- cases!("consent_errors", 4, ~w(why tag response), ~w(payload data_stripped)) do
+    for vector <- cases!("consent_errors", 1, ~w(why tag response), ~w(payload data_stripped)) do
       %{"why" => why, "response" => response} = vector
       expected = %Message{type: :error, id: response["id"], error: response["error"]}
 

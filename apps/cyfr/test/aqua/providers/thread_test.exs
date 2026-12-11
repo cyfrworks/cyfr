@@ -128,11 +128,7 @@ defmodule Aqua.Providers.ThreadTest do
     {:ok, authority} =
       Prima.Authority.root(
         %{
-          profile_id: "prof-turns",
-          consent_id: "consent-turns",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:turns"}
         },
         blob,
@@ -212,7 +208,7 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 15
+      assert map_size(actions) == 14
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
         assert spec.planes == [:external], "#{name} is reachable in-chain"

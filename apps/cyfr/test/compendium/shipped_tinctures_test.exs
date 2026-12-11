@@ -3,18 +3,20 @@
 
 defmodule Compendium.ShippedTincturesTest do
   @moduledoc """
-  The shipped tinctures that are not desktops, vault and weather-lookup,
-  each ship one version, 0.2.0, under `seed/entries/local/t`, and a fill
-  registers each as the tincture `t:local.<name>:0.2.0` with the manifest
-  it ships. weather-lookup reaches wttr.in itself, from its own frame: its
-  manifest grants that host and names no reagent it depends on.
+  The shipped tinctures that are not desktops, vault 0.2.0 and
+  weather-lookup 0.3.0, each ship one version under `seed/entries/local/t`,
+  and a fill registers each as the tincture `t:local.<name>:<version>` with
+  the manifest it ships. weather-lookup reaches wttr.in through the shipped
+  http reagent: its manifest declares no `connect` and names
+  `r:local.http:2.0.4` as its one dependency, and its page asks that
+  reagent's `api#fetch`.
   """
   use ExUnit.Case, async: false
 
   alias Arca.EntryStorage
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
-  @shipped [{"vault", "0.2.0"}, {"weather-lookup", "0.2.0"}]
+  @shipped [{"vault", "0.2.0"}, {"weather-lookup", "0.3.0"}]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -81,20 +83,20 @@ defmodule Compendium.ShippedTincturesTest do
     end
   end
 
-  test "weather-lookup reaches wttr.in from its own frame and depends on no reagent",
+  test "weather-lookup reaches wttr.in through the http reagent 2.0.4",
        %{seed: seed, ctx: ctx} do
     ship!(seed)
     fill!(ctx)
     actor = Sanctum.Context.actor(ctx)
 
-    {:ok, row} = EntryStorage.get_entry(actor, "weather-lookup", "0.2.0", "local", "t")
+    {:ok, row} = EntryStorage.get_entry(actor, "weather-lookup", "0.3.0", "local", "t")
     manifest = Jason.decode!(row.manifest)
 
-    assert manifest["tincture"]["connect"] == ["wttr.in"]
-    assert manifest["dependencies"] == %{"static" => []}
+    refute Map.has_key?(manifest["tincture"], "connect")
+    assert manifest["dependencies"] == %{"static" => ["r:local.http:2.0.4"]}
 
-    page = File.read!(Path.join([@repo_tinctures, "weather-lookup", "0.2.0", "app.js"]))
+    page = File.read!(Path.join([@repo_tinctures, "weather-lookup", "0.3.0", "app.js"]))
     assert page =~ "https://wttr.in/"
-    refute page =~ "cyfr.invoke("
+    assert page =~ ~s|cyfr.invoke("r:local.http:2.0.4", "api#fetch"|
   end
 end

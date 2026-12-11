@@ -69,7 +69,7 @@ defmodule Prima.ManifestTest do
                  "name" => "x",
                  "examples" => %{"api#query" => [%{"args" => %{"q" => "x"}}]},
                  "caps" => %{"storage" => %{"paths" => ["data/"], "actions" => ["read"]}},
-                 "tincture" => %{"connect" => ["api.example.com", "*.example.org"]},
+                 "tincture" => %{"entry" => "index.html"},
                  "dependencies" => %{"static" => ["r:local.files"]}
                })
 
@@ -139,29 +139,6 @@ defmodule Prima.ManifestTest do
                  validate(%{"agent" => %{"brain" => brain}}),
                inspect(brain)
       end
-    end
-
-    test "a provides block is read, and refused as its owner spells it" do
-      provides = %{
-        "dependencies" => %{"static" => ["r:local.supabase"]},
-        "provides" => %{
-          "r:local.supabase" => %{
-            "database" => %{
-              "destination" => %{"hosts" => ["abc.supabase.co"]},
-              "values" => %{"anon_key" => "public"}
-            }
-          }
-        }
-      }
-
-      assert :ok = validate(provides)
-
-      assert {:error, {:invalid_manifest, [{:invalid_provides, {:undeclared_dependency, _}}]}} =
-               validate(Map.put(provides, "dependencies", %{"static" => []}))
-
-      # A malformed dependencies block is refused first, as its own.
-      assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
-               validate(Map.put(provides, "dependencies", ["r:local.supabase"]))
     end
 
     test "a need's hosts are refused outside the egress the manifest asks" do
@@ -240,7 +217,7 @@ defmodule Prima.ManifestTest do
        "it declares both a tincture block and an agent block; keep the tincture block for " <>
          "a tincture, or the agent block for an agent"},
       {%{"tincture" => %{"connect" => ["https://x.com"]}}, :invalid_tincture,
-       ~s(tincture.connect names "https://x.com"; each entry is a bare domain)},
+       "tincture.connect is not a key a tincture declares: its page talks to CYFR alone"},
       {%{"results" => 5}, :invalid_results,
        "results must be an object of function names to shapes"},
       {%{"examples" => 5}, :invalid_examples,
@@ -251,9 +228,6 @@ defmodule Prima.ManifestTest do
       {%{"dependencies" => %{"static" => [7]}}, :invalid_dependencies,
        "dependencies.static entry 1 is 7; each entry is a reference such as r:local.helper, " <>
          "or an object whose ref is one"},
-      {%{"provides" => %{"r:local.db" => %{}}}, :invalid_provides,
-       "provides names r:local.db, which dependencies.static does not; add it there, or " <>
-         "remove it from provides"},
       {%{"caps" => %{"flows" => []}}, :invalid_caps,
        "caps has no key flows; its keys are egress, storage, tools, limits"},
       {%{"caps" => %{"egress" => 5}}, :invalid_caps,
@@ -333,26 +307,18 @@ defmodule Prima.ManifestTest do
                "needs.api.paths must be a list of at least one path, each beginning with /, " <>
                  "or left out"
     end
-
-    test "provides refusals the registry makes at publish read in the block's words" do
-      assert Manifest.words({:invalid_provides, {:undeclared, "r:local.db", "absent"}}) ==
-               "provides gives r:local.db the need absent, which r:local.db does not declare; " <>
-                 "remove it, or name a need r:local.db declares"
-
-      assert Manifest.words({:invalid_provides, {:no_attach, "r:local.db", "signing"}}) ==
-               "provides gives r:local.db the need signing, which r:local.db only discloses " <>
-                 "and never attaches, so providing it does nothing; remove it"
-    end
   end
 
   describe "known_keys/0, kind/1 and what a manifest declares it reaches" do
     test "the roster names every block the validator reads, and no type, schema or contracts" do
       for key <-
-            ~w(needs caps dependencies tincture examples agent provides results asks name version) do
+            ~w(needs caps dependencies tincture examples agent results asks name version) do
         assert key in Manifest.known_keys()
       end
 
-      for key <- ~w(type schema contracts) do
+      # A publisher provides no value to a dependency: a run's credential
+      # is the entry its person's answer names.
+      for key <- ~w(type schema contracts provides) do
         refute key in Manifest.known_keys()
 
         assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, _}]}} =
@@ -392,18 +358,6 @@ defmodule Prima.ManifestTest do
       refute Manifest.declares_tools?(%{"caps" => "nope"})
       refute Manifest.declares_tools?(%{})
       refute Manifest.declares_tools?(nil)
-    end
-  end
-
-  describe "valid_connect_domain?/1" do
-    test "a bare domain, optionally wildcarded, and nothing else" do
-      for good <- ["api.example.com", "*.example.org", "a-b.example.io"] do
-        assert Manifest.valid_connect_domain?(good), good
-      end
-
-      for bad <- ["*", "https://x.com", "1.2.3.4", "x.com/path", "x.com:8080", "evil.com\n", 7] do
-        refute Manifest.valid_connect_domain?(bad), inspect(bad)
-      end
     end
   end
 end

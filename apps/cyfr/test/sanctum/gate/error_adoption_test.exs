@@ -57,13 +57,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # is new: the scan reaches the module because the feed tool reads
     # `Prima.TinctureWire.max_function_name_bytes/0`, the one definition of
     # that ceiling. The number may only go down.
-    "apps/prima/lib/prima/tincture_wire.ex" => 40,
-    # A malformed blob's `{:invalid_resource, node, edge, kind, message}`
-    # says what is wrong with the stored resource, and nothing branches on
-    # the sentence; a vault binding's scope, binding key, destination,
-    # attach rule, field map, named accounts, provided configuration,
-    # lender and flows each say theirs, and so does a tool server's record.
-    "apps/prima/lib/prima/authority/blob.ex" => 25,
+    "apps/prima/lib/prima/tincture_wire.ex" => 39,
     # The reference grammar's sentences, each naming the fix, among them
     # the refusals of a long-form reference, of s: and of a kindless one:
     # one grammar, one error shape.
@@ -78,7 +72,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # expression, a reference that does not resolve) and the cap reached.
     "apps/cyfr/lib/opus/schedules/provider.ex" => 3,
     # Among them a call from no chain asking for the chain's runs.
-    "apps/cyfr/lib/opus/provider.ex" => 10,
+    "apps/cyfr/lib/opus/provider.ex" => 7,
     # An upstream registry's own diagnostics, which are its words and not
     # this vocabulary's, among them a pulled reagent's WIT layer that names
     # an unsafe path and a layer that is not a gzip or tar archive: what the

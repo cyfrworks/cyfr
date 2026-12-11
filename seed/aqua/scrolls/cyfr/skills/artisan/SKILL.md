@@ -12,7 +12,7 @@ physics and input). A reagent is the `cyfr:builder` scroll's.
 
 ## Working Style
 
-- To the person it is a tincture. The first time you name one to them, say what it is in this sentence: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it." Never name a tool or an operation to them.
+- To the person it is a tincture. The first time you name one to them, say what it is in this sentence: "A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call." Never name a tool or an operation to them.
 - Read before editing. Line numbers change between reads.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change to a built tincture. On failure: read the error, fix one thing, recompile.
@@ -67,7 +67,6 @@ Every library is bundled; nothing is imported from a remote URL.
 5. Verify (below)
 
 **Verify.** A tincture is not done until it loads and its requests succeed:
-- `entry(action: "setup_plan", reference: "t:local.my-viewer")` — `ready: true`; for anything not ready, `request_setup(entry_ref: "...")` and wait for the form
 - `execution(action: "run", reference: "r:local.my-api", function: "api#list", args: {...})` — the reagent behind it answers what the tincture will ask
 - `browser(action: "page", tincture: "t:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
 - Ask the person to open the tincture and say what they see; fix from there
@@ -111,9 +110,8 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 - `cyfr.stream(name, subject, onEvent)` opens a declared stream over the frame's one stream connection and resolves with a handle (`close()`, `closed`); the returned promise's own `close()` cancels an open still waiting; `onEvent` gets `{id, event, data}`.
 - A frame never asks for a secret: `cyfr.credential(name)` has the shell prompt the person and store the value in the vault as `name`, for a tincture that declares `vault.create`, and resolves with `{saved}` alone.
 - A frame never places, sizes or raises itself or another: the SDK's `key`, sent on the person's own `Ctrl+Alt` arrow inside the frame, asks the shell for that chord, which tiles the active tincture or moves threads.
-- A frame never performs the person's own acts (a grant, a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers. A canvas asks the person for nothing.
-- A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `consent_required`, `unauthenticated`, …), with its `message` and, when the server refused it, its `stage`.
-- A public tincture's page at its address calls the same SDK with no credential, under its public profile. No page in Prism, the CYFR app or the command line makes a tincture public yet.
+- A frame never performs the person's own acts (a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers. A canvas asks the person for nothing.
+- A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `unauthenticated`, …), with its `message` and, when the server refused it, its `stage`.
 
 The SDK talks only to these routes, with the frame's credential as a bearer, and over its stream connection, the credential in each subscription:
 
@@ -127,7 +125,7 @@ The SDK talks only to these routes, with the frame's credential as a bearer, and
 
 ## The Declaration
 
-The declaration is the tincture's grant: anything the frame asks for
+The declaration is what the frame reaches: anything it asks for
 outside it is refused.
 
 <!-- tincture:declaration -->
@@ -162,7 +160,7 @@ A frame gets scripts and nothing else unless it declares a capability:
 
 - The frame's origin is `null`: no cookies, no `localStorage`/`sessionStorage`, no `window.top` or `window.opener`, no popups, no forms, no top-level navigation.
 - Scripts and module scripts load from the tincture's own files; WebAssembly compiles; workers run from its files or from `blob:` URLs.
-- `fetch` reaches only the tincture's files, the endpoint and the `https://` domains in `tincture.connect`.
+- `fetch` reaches only the tincture's files and the endpoint; the outside is reached through a reagent in `dependencies.static`.
 - No `eval()` or `new Function()`; no inline `<script>`; inline styles are allowed.
 - `cyfr-manifest.json` and dotfiles are never served.
 
@@ -250,7 +248,7 @@ it calls broader reagents as its own dependencies.
 
 - Omit `tincture.build` for a vanilla tincture; with `"build": {"tool": "vite"}` the build writes `dist/` and `entry` is `"dist/index.html"`
 - `vite.config.js` keeps `base: "./"`
-- Add bare domains in `tincture.connect` for external services (`["api.example.com"]`)
+- Reach an external service through a reagent in `dependencies.static`, as `t:local.weather-lookup` calls `r:local.http`
 - Icon and preview images in `public/media/` for auto-discovery
 
 ## Reference

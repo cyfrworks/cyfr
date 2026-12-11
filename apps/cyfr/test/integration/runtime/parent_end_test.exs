@@ -37,12 +37,10 @@ defmodule Cyfr.ParentEndTest do
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Opus.{Attempt, Keys}
   alias Prima.{WorkerAuth, WorkerWire}
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
 
-  @probe_node "r:local.nested-probe"
   @terminal Arca.ExecutionEvents.terminal_types()
   @slots Opus.Slots
   @tasks 3
@@ -76,10 +74,8 @@ defmodule Cyfr.ParentEndTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Probe.publish_probe!(ctx, limits: %{"max_concurrent_tasks" => @tasks})
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
 
-    {:ok, authority} = Opus.authority_for(ctx, :default, Probe.probe_ref())
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, Probe.probe_ref())
     assert authority.budget.cap == @tasks
 
     {:ok, ctx: ctx, children: Prima.Slots.status(@slots).child_active}
@@ -206,7 +202,7 @@ defmodule Cyfr.ParentEndTest do
     ctx: ctx,
     children: children
   } do
-    {:ok, authority} = Opus.authority_for(ctx, :default, Probe.probe_ref())
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, Probe.probe_ref())
     root = TwoServices.root!(ctx, authority)
     {child_id, task} = held_child!(ctx, authority, root)
     runner = runner_of(ctx, child_id)
@@ -538,7 +534,7 @@ defmodule Cyfr.ParentEndTest do
       spawn(fn ->
         send(
           test_pid,
-          {:root, Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: root_id)}
+          {:root, Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: root_id)}
         )
       end)
 
@@ -645,7 +641,7 @@ defmodule Cyfr.ParentEndTest do
         send(
           test_pid,
           {:root,
-           Opus.run_root(ctx, :default, Probe.probe_ref(), held(),
+           Opus.run_root(ctx, Probe.probe_ref(), held(),
              execution_id: run_id,
              turn_id: turn.id
            )}

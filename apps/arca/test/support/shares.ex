@@ -4,9 +4,8 @@
 defmodule Arca.Test.Shares do
   @moduledoc """
   The rows a share test acts on, written through the storage facades as
-  the layer above writes them: people, their own athanors,
-  shared threads and their people, vault entries, shares, and profiles in another athanor whose head
-  binds a share.
+  the layer above writes them: people, their own athanors, shared threads
+  and their people, vault entries and shares.
   """
 
   @destination ~s({"hosts":["api.example.com"],"methods":["GET"],"paths":["/v1/"],"scheme":"https"})
@@ -126,78 +125,6 @@ defmodule Arca.Test.Shares do
   def share!(actor, entry_id, attrs \\ %{}) do
     {:ok, share} = create(actor, Map.merge(%{entry_id: entry_id, audience: "everyone"}, attrs))
     share
-  end
-
-  @doc """
-  A profile of the athanor `athanor_id` whose head binds the share
-  `share_id` at `digest`: a recipient's grant. Answers the profile.
-  """
-  @spec bound!(String.t(), String.t(), String.t()) :: map()
-  def bound!(athanor_id, share_id, digest \\ "sha256:d0") do
-    {:ok, profile} =
-      Arca.Test.Writers.put_profile(%{
-        athanor_id: athanor_id,
-        source_ref: "r:local.consumer-#{uniq()}",
-        kind: "owner",
-        label: "default",
-        status: "active"
-      })
-
-    {:ok, _consent} =
-      Arca.ConsentStorage.insert_revision(
-        Arca.Test.Actor.instance(),
-        revision_attrs(athanor_id, profile.id, 1),
-        [share_ref(share_id, digest)],
-        nil
-      )
-
-    profile
-  end
-
-  @doc """
-  A share binding as a revision's writer names it, admitted under
-  `admitted`, the share's audience as the writer read it (everyone unless
-  given).
-  """
-  @spec share_ref(String.t(), String.t(), map()) :: map()
-  def share_ref(share_id, digest \\ "sha256:d0", admitted \\ everyone()) do
-    %{
-      binding_key: "r:local.consumer|@ingress|default",
-      share_id: share_id,
-      binding_digest: digest,
-      admitted: admitted
-    }
-  end
-
-  @doc "The audience `everyone`, as a write or a writer names it."
-  @spec everyone() :: map()
-  def everyone, do: %{audience: "everyone", thread_id: nil}
-
-  @doc "The attributes of revision `revision` of the profile `profile_id`."
-  @spec revision_attrs(String.t(), String.t(), pos_integer()) :: map()
-  def revision_attrs(athanor_id, profile_id, revision) do
-    %{
-      athanor_id: athanor_id,
-      profile_id: profile_id,
-      revision: revision,
-      scope: "versionless",
-      pinned_version: "",
-      invoke_mode: "open_inert",
-      shape_digest: "sha256:shape",
-      commit_digest: "sha256:commit",
-      blob_digest: Prima.Digest.sha256("{}"),
-      resolved_policy: "{}",
-      activation: "{}",
-      granted_by: "test",
-      granted_via: "bootstrap"
-    }
-  end
-
-  @doc "The status of the profile `profile_id` of the athanor `athanor_id`."
-  @spec profile_status(String.t(), String.t()) :: String.t()
-  def profile_status(athanor_id, profile_id) do
-    {:ok, profile} = Arca.ProfileStorage.get(Arca.Test.Actor.in_athanor(athanor_id), profile_id)
-    profile.status
   end
 
   @doc "The status of the share `share_id` of the actor's athanor."

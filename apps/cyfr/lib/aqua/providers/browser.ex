@@ -36,7 +36,7 @@ defmodule Aqua.Providers.Browser do
   reads it and admitted as `source` admits its path
   (`Compendium.tincture_files/3`), held to the put's bound before its
   files are read. Its files are laid out under the
-  address a public tincture of that name has (`Prima.TinctureUrl.path/3`
+  address a tincture of that name has (`Prima.TinctureUrl.path/3`
   with the `local` publisher), the page of one file as `index.html` of
   the name `page`, and are put into the window (`Opus.Browser.put/3`).
   The entry is handed with the `<base>` and the SDK a tincture's entry is
@@ -553,7 +553,7 @@ defmodule Aqua.Providers.Browser do
     end
   end
 
-  # The page's address, a public tincture's of the name: the same names the
+  # The page's address, the one a tincture of the name has: the same names the
   # SDK reads from it there.
   defp root(ctx, name) do
     case Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id) do

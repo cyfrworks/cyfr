@@ -30,7 +30,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   version (`Prima.WorkerWire.read_answer/1`), so every scripted run
   crosses the listener's checks before the body, the seal and the
   versioned bodies. The runner attaches with the signed assignment (the
-  claim, and the unseal of the run's vault edge), records the call with
+  claim; nothing is handed over at attach), records the call with
   the authority its assignment carries, pushes the script's events
   (`push_deltas`, masked by the attempt) and closes the run (`complete` or
   `fail`). A runner that exits leaving its attempt open is reported
@@ -94,6 +94,12 @@ defmodule Cyfr.Test.ScriptedWorker do
   - `{:error, message}` — the run fails with `message`, CYFR's error.
   - `{:emit, events}` — push the events (maps) on the run's stream before
     the next item.
+  - `{:ask, ask}` — the run's one guarded host call: its guest's
+    `question_ask` with `ask` (`ask_no`, `action`, `summary`,
+    `operation`), for a run nobody watches. It plays on whatever the host
+    answers but `asked`, which ends the run there (`Opus.Close.stopped_at_line/0`):
+    its host closed it, so the script ends with no close of its own. It
+    never waits on a card.
   - `{:sleep, ms}` — wait before the next item.
   - `{:probe, pid}` — send `{:scripted_probe, player, execution_id}` to
     `pid` and wait for `:continue` (5 s), so a test can inspect what the
@@ -720,9 +726,6 @@ defmodule Cyfr.Test.ScriptedWorker do
             {:shutdown, :attempt_open}
         end
 
-      %{"error" => "setup_required"} ->
-        :normal
-
       _refused ->
         {:shutdown, :attempt_open}
     end
@@ -789,6 +792,12 @@ defmodule Cyfr.Test.ScriptedWorker do
         _ = host(runner, :push_deltas, %{"deltas" => Enum.map(events, &delta(runner, &1))})
         next(runner, crash_after?)
 
+      {:ask, %{"ask_no" => _} = ask} ->
+        case host(runner, :question_ask, ask) do
+          %{"error" => "asked"} -> :ended_by_host
+          _answered -> next(runner, crash_after?)
+        end
+
       {:sleep, ms} ->
         # sleep-ok: the {:sleep, ms} step a test's script asks for: the worker's own delay
         Process.sleep(ms)
@@ -849,6 +858,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   defp close(runner, {:complete, output}), do: complete(runner, output)
   defp close(runner, {:fail, message}), do: fail(runner, message, false)
   defp close(runner, {:abandoned, message}), do: fail(runner, message, true)
+  defp close(_runner, :ended_by_host), do: :normal
 
   defp close(runner, {:complete_then_kill_waiter, output}) do
     # Suspended, the waiter cannot return the answer the close sends it.

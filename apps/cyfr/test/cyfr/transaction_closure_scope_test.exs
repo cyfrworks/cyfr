@@ -611,12 +611,12 @@ defmodule Cyfr.TransactionClosureScopeTest do
     test "no transaction closure makes a network call or publishes" do
       %{read: read, bound: bound, forms: forms, refused: refused} = scan(tree())
 
-      # The tree passes 48 closures or more, 3 or more of them bound to a
+      # The tree passes 48 closures or more, 2 or more of them bound to a
       # variable before they are passed. A count alone could be met with a
       # whole form unread, so each form is asserted read too, and the bound
       # ones are counted apart.
       assert read >= 48, "the scan read #{read} closures — it is not reading the tree"
-      assert bound >= 3, "the scan read #{bound} bound closures — it is not reading bindings"
+      assert bound >= 2, "the scan read #{bound} bound closures — it is not reading bindings"
 
       for form <- @forms,
           do:
@@ -1180,7 +1180,7 @@ defmodule Cyfr.TransactionClosureScopeTest do
     end
 
     test "bound to a variable once in its clause is read where it is passed" do
-      # The consent commit's shape: one `verify` handed to either write.
+      # One `verify` bound once and handed to either of two writes.
       source = """
       defmodule Planted do
         def commit(ctx, attrs) do

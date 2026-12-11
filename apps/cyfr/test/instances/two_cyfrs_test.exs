@@ -651,13 +651,11 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     {:ok, %{slug: made, secret: secret}} =
       Arca.Instance.bind(instance, fn ->
         Sanctum.Test.EntryHelpers.register_test_entry("hook", "1.0.0", "r", %{}, ctx)
-        profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.hook")
 
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "twin-hook",
           target_ref: "r:local.hook",
           function: "api#run",
-          profile_id: profile,
           replay_protection: "none"
         })
       end)

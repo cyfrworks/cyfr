@@ -8,14 +8,16 @@
 # the cyfr.run stand-in serving this tree's account pages, through the
 # identity proof's front (tests/identity-proof/front.sh `identity_standin`,
 # and cells.sh). In Chromium (proof.mjs) one person makes her account at
-# the account service's pages and sets home.test
-# up by signing in with it, then grants the tincture approval-probe on the
-# Compendium page: a dependency's need its publisher provides takes no key,
-# two entries of one provider are chosen per edge, each binding is committed
-# with its own lifetime, a once binding is used up and an until binding
-# expires, a grant opened for a named account is committed, a revocation
-# refuses the next use, and an entry made with no label is offered to the
-# seeded OpenRouter reagent's need by its destination.
+# the account service's pages and sets home.test up by signing in with it,
+# makes two OpenAI entries on the Vault page, and answers the credential
+# lines runs of the shipped reagents raise on the cards her page's system
+# layer draws: "This time only" admits the one call its number binds,
+# "Always" covers the same caller's next run and asks another caller
+# again, "Don't allow" refuses the call, a run naming one of her entries
+# is asked for it and one naming none is refused at admission, a revoked
+# entry's next use is refused and its line asks again, and an entry made
+# with no label is offered to the shipped OpenRouter reagent's need by its
+# destination.
 #
 # The proof asks the server for its part through the output directory
 # (`ask-N.json`), and this script answers each (`answer-N.json`): the
@@ -26,10 +28,9 @@
 # The tincture the proof describes is written here into the scratch
 # directory and installed through the release's own path.
 #
-# The harness runs no execution engine and no model, so no run is started
-# and no request is sent: an admission is the loader's answer, a use is
-# the use path's decision, and the named-account prompt is raised by the
-# event a turn would announce, with no turn (README.md).
+# The harness runs no execution engine and no model, so no runner starts
+# and no request is sent: a run is a root the fixture admits, its line is
+# asked as the host asks it, and a use is the attach's decision (README.md).
 #
 # Usage: tests/approval-proof/run.sh
 # VAULT_PROOF_VIEWPORT is desktop (1280x900, the default) or 720x720.
@@ -73,7 +74,6 @@ source "$ROOT/tests/identity-proof/cells.sh"
 OUT="${PROOF_OUT:-$WORK/out}"
 PROOF_PID=""
 NAME=approval-probe
-TINCTURE="t:local.$NAME"
 
 # The scratch directory holds the run's authority key, the cells' keys
 # and their databases, the setup token and the person's session token, so
@@ -173,18 +173,20 @@ answer_ask() {
       ;;
     clock) ANSWER="$(approval_fixture clock)" ;;
     publish) ANSWER="$(publish "$ask")" ;;
-    state) ANSWER="$(approval_fixture state "$token" "$TINCTURE" "$ask")" ;;
+    state) ANSWER="$(approval_fixture state "$token" "$ask")" ;;
     requested) ANSWER="$(approval_fixture requested "$token" "$ask")" ;;
-    derived) ANSWER="$(approval_fixture derived "$token" "$ask")" ;;
-    admit) ANSWER="$(approval_fixture admit "$token" "$TINCTURE")" ;;
-    use) ANSWER="$(approval_fixture use "$token" "$TINCTURE" "$ask")" ;;
-    thread) ANSWER="$(approval_fixture thread "$token")" ;;
-    say) ANSWER="$(approval_fixture say "$token" "$(asked "$ask" thread_id)" "$(asked "$ask" text)")" ;;
-    announce)
-      ANSWER="$(approval_fixture announce "$token" "$TINCTURE" "$(asked "$ask" thread_id)" "$(asked "$ask" name)" \
-        "$(asked "$ask" message_id)")"
+    admit)
+      ANSWER="$(approval_fixture admit "$token" "$(asked "$ask" reference)" "$(asked "$ask" connection)")"
       ;;
-    account) ANSWER="$(approval_fixture account "$token" "$TINCTURE" "$(asked "$ask" name)")" ;;
+    ask)
+      ANSWER="$(approval_fixture ask "$token" "$(asked "$ask" caller)" "$(asked "$ask" line)" \
+        "$(asked "$ask" root)" "$(asked "$ask" ask_no)" "$(asked "$ask" connection)")"
+      ;;
+    decision) ANSWER="$(approval_fixture decision "$token" "$(asked "$ask" root)" "$(asked "$ask" ask_no)")" ;;
+    use)
+      ANSWER="$(approval_fixture use "$token" "$(asked "$ask" root)" "$(asked "$ask" ask_no)" \
+        "$(asked "$ask" method)" "$(asked "$ask" url)")"
+      ;;
     *) fail "the proof asked for '$op', which this script does not do" ;;
   esac
 }

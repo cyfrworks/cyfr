@@ -18,7 +18,6 @@ defmodule Arca.Schemas.ApiKey do
     field :key_prefix, :string
     field :scope, :string
     field :ip_allowlist, :string
-    field :capability, :string
     field :revoked, :boolean
     field :suspended, :boolean, default: false
     field :created_by, :string

@@ -58,14 +58,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     {:ok, auth} =
       Authority.root(
-        %{
-          profile_id: "prof-matrix",
-          consent_id: "consent-matrix",
-          source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
-          activation: %{node => "sha256:matrix"}
-        },
+        %{source_ref: node, activation: %{node => "sha256:matrix"}},
         blob,
         ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
       )
@@ -105,38 +98,6 @@ defmodule Emissary.MCP.InChainIdentityTest do
     assert refusals == [],
            "gates refusing the guest plane behind in-chain actions:\n" <>
              Enum.map_join(refusals, "\n", fn {t, a, m} -> "  #{t}.#{a}: #{m}" end)
-  end
-
-  test "tincture_visibility.get reaches its handler from a chain" do
-    # A chain-granted read must pass the central identity gate and the
-    # handler's tenant check. Supply complete arguments to exercise the
-    # handler clause used by real requests.
-    auth = granting_authority([{"tincture_visibility", "get"}])
-
-    ctx =
-      Context.enter_guest(%Context{
-        instance: Arca.Test.SuiteBoot.instance(),
-        origin: :programmatic,
-        user_id: "identity_matrix_user",
-        athanor_id: "ath_test",
-        scope: :athanor,
-        permissions: MapSet.new([:*]),
-        authenticated: true,
-        request_id: "req_identity_matrix"
-      })
-
-    args = %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"}
-
-    case Sanctum.Gate.call_in_chain("tincture_visibility", ctx, args, auth,
-           lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
-         ) do
-      {:ok, _result} ->
-        :ok
-
-      {:error, msg} ->
-        refute msg =~ @plane_refusal,
-               "tincture_visibility.get still refuses the guest plane: #{msg}"
-    end
   end
 
   test "call_external rejects a guest-plane context outright" do

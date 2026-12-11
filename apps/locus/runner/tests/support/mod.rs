@@ -145,8 +145,6 @@ pub struct Job {
     /// The jobs of its subtree the service admitted as children, shared by
     /// every copy: the service end opens each one's calls under its keys.
     pub family: Arc<Mutex<Vec<Job>>>,
-    /// The vault fields CYFR admits it with, as a child.
-    pub secrets: Value,
     /// The executions of its subtree the service cancelled, shared by every
     /// copy: CYFR refuses each one's `fail`, the cancel having fenced it.
     pub cancelled: Arc<Mutex<Vec<String>>>,
@@ -164,7 +162,7 @@ impl Job {
             .expect("limits")
             .extend(limits.as_object().expect("limits").clone());
         self.authority = json!({"cursor": {"bound": self.reference}, "depth": 0,
-            "invoke_mode": "open_inert", "activation": {}, "budget": {"id": "bgt_test"},
+            "activation": {}, "budget": {"id": "bgt_test"},
             "chain": [self.reference],
             "policy": {"canonical": "jcs-1",
                        "nodes": {self.reference.clone(): {"edges": {}, "limits": node}}}});
@@ -184,7 +182,7 @@ impl Job {
             input: input.as_bytes().to_vec(),
             timeout_ms: 30_000,
             libraries: 0,
-            authority: json!({"cursor": "unbound", "depth": 0, "invoke_mode": "open_inert",
+            authority: json!({"cursor": "unbound", "depth": 0,
                               "activation": {}, "budget": {"id": "bgt_test"}, "chain": []}),
             call_key: random_key(),
             seal_key: random_key(),
@@ -194,7 +192,6 @@ impl Job {
             member: MEMBER.to_owned(),
             keys_attempt: None,
             family: Arc::new(Mutex::new(Vec::new())),
-            secrets: json!({}),
             cancelled: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -225,13 +222,12 @@ impl Job {
     }
 
     /// CYFR's answer to an `admit_child` of this job's for `child`: its
-    /// assignment, its keys sealed under this job's seal key, its input
-    /// and its vault fields. The child joins the family.
+    /// assignment, its keys sealed under this job's seal key and its
+    /// input. The child joins the family.
     pub fn admitted(&self, child: &Job) -> Value {
         self.family.lock().expect("the family").push(child.clone());
         json!({"assignment": child.token(), "attempt_keys": self.sealed_keys(child),
-               "input": String::from_utf8(child.input.clone()).expect("a text input"),
-               "secrets": child.secrets})
+               "input": String::from_utf8(child.input.clone()).expect("a text input")})
     }
 
     /// The `cancel_child` line for `child`, which CYFR then holds fenced.
@@ -1146,12 +1142,14 @@ pub fn eventually(mut holds: impl FnMut() -> bool) {
     }
 }
 
-/// A pin CYFR answers for `host` on `scheme`'s default port.
+/// A pin CYFR answers for `host` on `scheme`'s default port, under the
+/// number 1: the runner reads a pin's number and does not compare it.
 pub fn pin(id: &str, scheme: &str, host: &str) -> Reply {
     let port = if scheme == "https" { 443 } else { 80 };
     Reply::Ok(
         json!({"id": id, "ip": "203.0.113.10", "family": 4, "scheme": scheme,
-                     "port": port, "host": host, "expires_at": now_ms() + 30_000}),
+                     "port": port, "host": host, "expires_at": now_ms() + 30_000,
+                     "ask_no": 1}),
     )
 }
 

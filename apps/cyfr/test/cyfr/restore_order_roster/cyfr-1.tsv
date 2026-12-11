@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-apps/cyfr/test/sanctum/consent/blob_builder_test.exs	1	pending
-apps/cyfr/test/sanctum/consent/bootstrap_golden_test.exs	1	pending
-apps/cyfr/test/sanctum/consent/bootstrap_selection_test.exs	1	pending
-apps/cyfr/test/sanctum/consent/plan_test.exs	4	pending
-apps/cyfr/test/sanctum/consent_after_install_test.exs	6	pending
 apps/cyfr/test/sanctum/device_write_window_test.exs	1	pending
 apps/cyfr/test/sanctum/gate/admission_latency_test.exs	5	pending
 apps/cyfr/test/sanctum/gate/catalog_test.exs	5	pending

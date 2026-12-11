@@ -24,10 +24,10 @@ When a task comes, search the registry or create your own reusable program for s
 
 ## How CYFR works
 
-CYFR exposes reagents to agents as structured tools over [MCP](https://modelcontextprotocol.io/), and the runtime handles credentials, consent and the record of every run. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
+CYFR exposes reagents to agents as structured tools over [MCP](https://modelcontextprotocol.io/), and the runtime handles credentials, the questions a run asks you and the record of every run. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call.
 
 - **Reagent** (`r:`): WebAssembly built from Rust that exports typed functions, which agents, pages and the command line call with JSON.
-- **Tincture** (`t:`): A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. It is HTML, JavaScript and CSS, served by CYFR inside Prism.
+- **Tincture** (`t:`): A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call. It is HTML, JavaScript and CSS, served by CYFR inside Prism.
 
 The Compendium is the catalogue of everything you can run or open here. An entry is anything in the Compendium: a reagent or a tincture. An entry's name begins with its kind: r: for a reagent, t: for a tincture.
 
@@ -82,7 +82,11 @@ cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
 cyfr -h
 ```
 
-The bundled reagents are granted at your first sign-in. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
+Nobody watches a key's run, so this first one stops before `r:local.http` reaches `example.com`, its card left on your screens in Prism, and says:
+
+> The run stopped at a question no answer covers: its card waits on your screens, and "always" there lets the next run through.
+
+Answer the card **Always** and run it again. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 
 **Let someone else in.** It takes a round trip: send them this CYFR's link, paste the request their app shows into **Invitation links** in Settings, and send back the invitation it makes, which their app alone can use ([devices guide](devices-guide.md#the-link), **Inviting someone who uses the app**; [identity guide](identity-guide.md#joining-by-an-invitation-link)).
 
@@ -102,7 +106,7 @@ cyfr search weather
 
 Each athanor, one person's own place in a CYFR, gets its own copy of what CYFR ships under the `local` publisher: the files, http, openai and openrouter reagents and the canvas, weather-lookup and vault tinctures. `cyfr search` searches what is installed and the registry, and `cyfr pull` installs an entry from the registry with its dependencies.
 
-A reagent you add runs once you grant it on the **Compendium** page (**Grant access**): the grant sheet shows what it asks for and binds a vault entry to each need. The **Vault** page keeps each credential with the hosts it may be sent to; CYFR attaches it to the reagent's request, and the reagent never reads it unless you disclose it. [integration-guide.md](integration-guide.md#granting-reagents-vault-entries--consent) has the rest.
+A reagent you add runs at once, reaching only what its manifest declares, and CYFR asks you on a card before each request to a host, each file it touches and each credential it uses: this time only, always for whoever started the run, or no. A run nobody watches, from a key, a schedule or a webhook, stops at a question you have not answered and leaves its card for you. The **Vault** page keeps each credential with the hosts it may be sent to; CYFR attaches it to the reagent's request, and the reagent never reads it unless you disclose it. [integration-guide.md](integration-guide.md#vault-entries-and-questions) has the rest.
 
 ## Build Your Own
 
@@ -115,7 +119,7 @@ cyfr new reagent my-api
 cyfr build compile r:local.my-api:0.1.0
 ```
 
-Grant access to `r:local.my-api` on the **Compendium** page, then run it:
+Run it:
 
 ```bash
 cyfr run r:local.my-api api#greet --args '{"name": "world"}'
@@ -141,7 +145,7 @@ A tincture opens from your canvas, private to the people signed in to your CYFR,
 
 ## External MCP Servers
 
-Add an outside MCP server on the **Programs** page as a tool server, its definition a JSON object such as `{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer vault:github-token"}}`. A header names a credential as `vault:ENTRY_NAME`, and that vault entry's destination must cover the server's URL. Its tools appear as `github:tool_name`. A reagent's chain calls them once its grant covers the server; from outside a chain, by `cyfr call`, the API or `/mcp`, only when the definition sets `"console": true`. A server at a private address is refused unless the machine's `CYFR_PRIVATE_EGRESS_TARGETS` covers it ([configuration-guide.md](configuration-guide.md)).
+Add an outside MCP server on the **Programs** page as a tool server, its definition a JSON object such as `{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer vault:github-token"}}`. A header names a credential as `vault:ENTRY_NAME`, and that vault entry's destination must cover the server's URL. Its tools appear as `github:tool_name`, reached by `cyfr call`, the API or `/mcp` only when the definition sets `"console": true`. A server at a private address is refused unless the machine's `CYFR_PRIVATE_EGRESS_TARGETS` covers it ([configuration-guide.md](configuration-guide.md)).
 
 ## Deploy to a Server
 
@@ -249,7 +253,7 @@ A person signs in with their account, the same one at every CYFR that uses its a
 
 ### Opening sign-in to everyone (`*`)
 
-An allow of `*` admits every account of the account service that no deny names. Bound it with the `tenancy` group's platform settings and `CYFR_MINT_PER_HOUR`, the athanors made per hour ([configuration-guide.md](configuration-guide.md)). The shipped `r:local.http` is granted every public host at each first sign-in, so on an open server each signed-in stranger has an HTTP relay: narrow its seed manifest first if that is too generous. Removing `*` in Settings on a running server ends the sessions and revokes the API keys of the people it alone let in; removed in the database, or while the server is down, it leaves them live.
+An allow of `*` admits every account of the account service that no deny names. Bound it with the `tenancy` group's platform settings and `CYFR_MINT_PER_HOUR`, the athanors made per hour ([configuration-guide.md](configuration-guide.md)). The shipped `r:local.http` declares every public host, so on an open server each signed-in stranger has an HTTP relay that asks only themselves: narrow its seed manifest first if that is too generous. Removing `*` in Settings on a running server ends the sessions and revokes the API keys of the people it alone let in; removed in the database, or while the server is down, it leaves them live.
 
 ### Rotating the keyring
 
@@ -277,7 +281,7 @@ cyfr backup
 
 `cyfr backup` stops a running CYFR, copies it into `backups/<UTC timestamp>/` in CYFR's folder and starts it again: the database, the storage root, every person's program folders with their sign-ins, the link's relay region, the keyring, `.env` and `docker-compose.yml`. The snapshot holds every secret CYFR keeps, so copy it off the machine and keep it as you keep the data. It prints the `cyfr restore` command that puts that snapshot back.
 
-`cyfr restore` puts the snapshot back with the stack stopped and declares the restore, so CYFR retires what the backup could still do: everyone signs in again, API keys and webhooks wait to be enabled again, and every grant asks again ([identity guide](identity-guide.md#when-a-cyfr-is-restored-from-a-backup)). It replaces what is there, the programs' folders included: work made since the snapshot is gone. Onto a new machine: install `cyfr` and run `cyfr up` (`cyfr up --enterprise` for a hosting machine's snapshot), copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its path. After a restore onto a new machine, join a tailnet address again with `cyfr access browser tailnet`. An S3 bucket is in no snapshot: back it up separately.
+`cyfr restore` puts the snapshot back with the stack stopped and declares the restore, so CYFR retires what the backup could still do: everyone signs in again, API keys and webhooks wait to be enabled again, and every shared key must be shared again ([identity guide](identity-guide.md#when-a-cyfr-is-restored-from-a-backup)). It replaces what is there, the programs' folders included: work made since the snapshot is gone. Onto a new machine: install `cyfr` and run `cyfr up` (`cyfr up --enterprise` for a hosting machine's snapshot), copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its path. After a restore onto a new machine, join a tailnet address again with `cyfr access browser tailnet`. An S3 bucket is in no snapshot: back it up separately.
 
 ### Hosting many CYFRs
 
@@ -306,7 +310,7 @@ Each part of CYFR has one name: its directory, its binary or image, its compose 
 |------|----|-----------|-----------------|-----------------|--------------------|
 | Prima | pure contracts and the rostered runtime primitives | `apps/prima` | in every release | — | — |
 | Arca | persistence: rows, files, cache, leases and retention | `apps/arca` | the `cyfr` release | — | — |
-| Sanctum | decisions: identity, tenancy, authority, consent, the vault and admission | `apps/sanctum` | the `cyfr` release | — | — |
+| Sanctum | decisions: identity, tenancy, authority, lines and their answers, the vault and admission | `apps/sanctum` | the `cyfr` release | — | — |
 | Cyfr | the host: boot, ownership, configuration, the endpoint and wiring | `apps/cyfr/lib/cyfr`, `apps/cyfr/lib/cyfr_web` | the `cyfr` release, image `cyfr` | `cyfr`, `caddy`, `tailscale`, `link` | `CYFR_` |
 | Compendium | entries: manifests, the registry, activation and builds | `apps/cyfr/lib/compendium` | the `cyfr` release | — | — |
 | Aqua | the assistant: threads, crew, turns, notes and attachments | `apps/cyfr/lib/aqua` | the `cyfr` release | — | — |

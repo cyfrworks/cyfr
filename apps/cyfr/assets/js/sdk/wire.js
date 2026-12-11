@@ -112,10 +112,8 @@ const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
 // What a tincture is opened on (`Prima.TinctureWire.subject_id?/1`).
 const SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
-// An operation's name, `tool.action` (`Prima.Manifest.Tincture`), and the
-// operation a request for a grant names instead.
+// An operation's name, `tool.action` (`Prima.Manifest.Tincture`).
 const OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/
-const GRANT_OPERATION = "grant"
 // `Prima.TinctureWire.request_id?/1`.
 const REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/
 const MAX_CALL = 2147483647
@@ -193,8 +191,6 @@ const isDesktopId = (id) => typeof id === "string" && DESKTOP_ID.test(id)
 // answer carries back (`Prima.TinctureWire.call?/1`).
 export const isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL
 
-const isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null
-
 // The id of a card, or of the thread a frame is bound to, as its stream
 // carries it.
 export const isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id)
@@ -261,13 +257,10 @@ export const isActs = (acts) =>
 export const told = (acts) =>
   acts.some(({act, set}) => !(act === "change" && isObject(set) && sameKeys(set, ["params"])))
 
-// What a request may ask for by its form: `grant` with exactly an entry's
-// reference, or an operation's name with an object of arguments. Which the
-// shell asks the person for is the shell's.
+// What a request may ask for by its form: an operation's name with an object
+// of arguments. Which the shell asks the person for is the shell's.
 export const isRequest = (operation, args) =>
-  operation === GRANT_OPERATION
-    ? isGrantArgs(args)
-    : typeof operation === "string" && OPERATION.test(operation) && isObject(args)
+  typeof operation === "string" && OPERATION.test(operation) && isObject(args)
 
 // What a tincture is opened on: exactly a kind the tinctures accept and an id.
 export const isSubject = (subject) =>
@@ -288,13 +281,15 @@ export function bearer(credential) {
   return "Bearer " + credential
 }
 
-// The JSON body of a `kind` request, from the kind's fields; a public page's
-// request also names the tincture (`publicIdentity/1`) as `public`.
+// The JSON body of a `kind` request, from the kind's fields; an invoke whose
+// page hears its run's events carries its event token as `ev`; a public
+// page's request also names the tincture (`publicIdentity/1`) as `public`.
 export function request(kind, fields, publicIdentity = null) {
   let body
   switch (kind) {
     case "invoke":
       body = {v: VERSION, ref: fields.ref, function: fields.function, args: fields.args}
+      if (fields.ev !== undefined) body.ev = fields.ev
       break
     case "action":
       body = {v: VERSION, operation: fields.operation, args: fields.args}
@@ -306,11 +301,12 @@ export function request(kind, fields, publicIdentity = null) {
   return body
 }
 
-// A public tincture opened as a top-level page has no shell and so no frame
-// credential: its requests carry no bearer and name the tincture instead,
-// as `public: {athanor, publisher, name}`, read from the page's own path
-// (`/t/<athanor>/<publisher>/<name>/…`). The endpoint admits such a request
-// only for a tincture that is public, under its public profile. Any other
+// A tincture's page opened at its address as a top-level page, as Aqua's
+// browser opens one, has no shell and so no frame credential: its requests
+// carry no bearer and name the tincture instead, as `public: {athanor,
+// publisher, name}`, read from the page's own path
+// (`/t/<athanor>/<publisher>/<name>/…`). Aqua's browser answers them as
+// Aqua's calls (`Aqua.PageCalls`) and the endpoint admits none. Any other
 // path — a private version's `/_s/` path among them — names no identity.
 const ATHANOR_SEGMENT = /^@[a-z0-9]+(-[a-z0-9]+)*$/
 const PUBLISHER_SEGMENT = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/
@@ -401,6 +397,36 @@ export function answerLines(kind) {
   }
 }
 
+// ---- a run's events pushed to a page ---------------------------------------
+
+// An invoke's event token (`Prima.TinctureWire.event_token?/1`): what the
+// SDK mints for an invoke whose page hears its run's events, 32 lowercase
+// hexadecimal digits.
+const EVENT_TOKEN = /^[0-9a-f]{32}$/
+export const isEventToken = (token) => typeof token === "string" && EVENT_TOKEN.test(token)
+
+// A page in Aqua's browser is answered one object, so its run's events
+// reach it apart from the answer: Aqua's browser dispatches each on the
+// window of the document that made the invoke as a DOM event of this type
+// (`tests/fixtures/browser_frames.json`'s `page_event`), whose detail is the
+// JSON text of `{ev, event}`, the invoke's token and one event of its run.
+export const PAGE_EVENT = "cyfr:event"
+
+// A page event's detail read back: `{ev, event}`, or null for a detail that
+// is no such text.
+export function decodePageEvent(detail) {
+  if (typeof detail !== "string") return null
+  let pushed
+  try {
+    pushed = JSON.parse(detail)
+  } catch (_error) {
+    return null
+  }
+  return isObject(pushed) && sameKeys(pushed, ["ev", "event"]) && isEventToken(pushed.ev) && isObject(pushed.event)
+    ? pushed
+    : null
+}
+
 // ---- the stream connection ---------------------------------------------------
 
 // A tincture's stream connection; a canvas's is `socketPath/1`.
@@ -423,8 +449,8 @@ export const REFUSAL_EVENT = "refusal"
 // What a canvas's stream handler hears beside its changes, by the delivery
 // contract (`Compendium.Canvas.catalog/1`): its picture is whole
 // (`snapshot`), a fresh picture follows (`resync`), it cannot be read now
-// (`unavailable`), it is older than its bound (`stale`), or its grant no
-// longer covers it (`denied`). The last three, and `live`, `suspended` (its
+// (`unavailable`), it is older than its bound (`stale`), or its frame's
+// credential no longer covers it (`denied`). The last three, and `live`, `suspended` (its
 // frame is hidden, and it opens again once shown, telling nothing) and
 // `ended`, are the states a canvas's stream handle is in.
 export const DELIVERY_EVENTS = Object.freeze(["snapshot", "resync", "unavailable", "stale", "denied"])
@@ -566,7 +592,7 @@ function argsError(verb, args) {
     case "request":
       return sameKeys(args, ["operation", "args", "call"]) && isRequest(args.operation, args.args) && isCall(args.call)
         ? null
-        : "request carries exactly grant or an operation, its args and its call"
+        : "request carries exactly an operation, its args and its call"
     case "failed":
       return sameKeys(args, ["stage"]) && STAGES.includes(args.stage) ? null : "failed names a stage"
     case "key":

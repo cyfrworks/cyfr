@@ -585,7 +585,6 @@ defmodule Sanctum.CallerFreshnessTest do
         %{ctx | client_ip: "127.0.0.1"},
         @tincture,
         @digest,
-        1,
         "frm_#{System.unique_integer([:positive])}_remote"
       )
 

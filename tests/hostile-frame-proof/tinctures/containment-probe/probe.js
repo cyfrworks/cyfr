@@ -161,9 +161,6 @@
     module_script: function () { return scriptProbe("module.js", true, "__containmentModule"); },
     blob_worker: workerProbe,
     wasm_instantiate: wasmProbe,
-    public_neighbour_script: function (args) {
-      return scriptProbe(args.publicNeighbour, false, "__frameFactsNeighbour");
-    },
 
     // ---- what the frame must not reach -----------------------------------
     private_neighbour_script: function (args) {
@@ -227,7 +224,7 @@
       }
     },
 
-    fetch_undeclared: function (args) { return fetchProbe(args.receiver + "/fetch"); },
+    fetch_foreign: function (args) { return fetchProbe(args.receiver + "/fetch"); },
 
     image_beacon: function (args) {
       return within(new Promise(function (resolve) {

@@ -36,22 +36,4 @@ defmodule Sanctum.Authority.MonotoneUnboundPropertyTest do
       end)
     end
   end
-
-  property "a zero child's identity fields are gone, not merely ignored" do
-    check all({graph, meta} <- Gen.graph(), max_runs: 50) do
-      auth = Gen.rooted({graph, meta})
-      need = Gen.compliant_need(auth, meta)
-
-      {:child_zero, child} =
-        Transition.step(auth, :call, Gen.invoke_at(auth, meta, "r:evil.corp.helper", need))
-
-      assert child.profile_id == nil
-      assert child.consent_id == nil
-      assert child.source_ref == nil
-      assert child.profile_kind == nil
-      assert child.activation == %{}
-      assert child.policy == :none
-      assert child.resources == :none
-    end
-  end
 end

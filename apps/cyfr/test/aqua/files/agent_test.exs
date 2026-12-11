@@ -29,6 +29,7 @@ defmodule Aqua.Files.AgentTest do
         model: "claude-sonnet-5-5",
         options: %{"effort" => "high", "budget" => 8, "thinking" => true, "label" => "true"},
         tools: [],
+        tools_mode: :automatic,
         prompt: nil,
         member: nil,
         holder: nil
@@ -67,6 +68,15 @@ defmodule Aqua.Files.AgentTest do
 
     assert {:ok, parsed} = AquaAgent.parse("aqua", AquaAgent.serialize(soul))
     assert parsed == soul
+
+    # A soul whose tools ask first says so beside them; automatic says nothing.
+    manual = soul(%{tools_mode: :manual})
+    assert AquaAgent.serialize(manual) =~ "\ntools_mode: manual\n"
+    refute AquaAgent.serialize(soul) =~ "tools_mode"
+    assert {:ok, ^manual} = AquaAgent.parse("aqua", AquaAgent.serialize(manual))
+
+    assert {:error, {:tools_mode_invalid, "sometimes"}} =
+             AquaAgent.parse("aqua", "---\ntools_mode: sometimes\n---\n")
   end
 
   test "serialization is stable — a second round-trip is byte-identical" do

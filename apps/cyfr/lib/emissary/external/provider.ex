@@ -65,8 +65,8 @@ defmodule Emissary.External.Provider do
   `create` and `update` are also `consent: :interactive`: a definition
   binds vault entries to a command, a URL or headers, and the server
   unseals those entries by name whenever it starts, so defining or changing
-  one is a person's act in an interactive session, like `vault.create` and
-  `profile.grant`. An admin API key operates saved servers — get, test,
+  one is a person's act in an interactive session, like `vault.create`.
+  An admin API key operates saved servers — get, test,
   refresh, restart, enable, disable, delete — and defines none. No action
   is reachable from a running chain.
 
@@ -75,22 +75,15 @@ defmodule Emissary.External.Provider do
   asks, decided by what the row is and what it becomes: becoming a
   program, by an add or by an update of a tool server elsewhere, is an
   addition; a program whose definition an update moves
-  (`Sanctum.ToolServerDigest.definition/1`, the digest its grants are
-  bound at, so they ask again) is a change; a program that stops being
-  one, by its delete or by an update to a tool server elsewhere, is its
-  removal, which names every grant that stands on it and will ask again.
+  (`Sanctum.ToolServerDigest.definition/1`) is a change; a program that
+  stops being one, by its delete or by an update to a tool server
+  elsewhere, is its removal.
   The confirmation shows and binds the whole definition and the row it
   changes, its id and epoch (`definition_change/4`), so one given for
   `TOKEN=vault:personal` does not admit `TOKEN=vault:work`, and the write
   carries that id and epoch into the storage transaction, which refuses
   another row or a row written since. A re-save that moves nothing asks
   nothing, and a tool server elsewhere that stays one asks none.
-
-  Deleting any row, a tool server elsewhere's too, blocks every profile
-  whose grant stands on it (`Arca.McpServerStorage.delete/3`), so a
-  grant of a server that is gone asks again rather than refusing at use.
-  `get` names those grants (`grants`, `Sanctum.Mount.granted_to/2`), the
-  ones a change's or a removal's confirmation names too.
 
   `create` and `update` refuse a definition whose header names no active
   vault entry with a destination covering the server's URL, or whose
@@ -172,7 +165,6 @@ defmodule Emissary.External.Provider do
     "command" => "Command",
     "environment" => "Environment",
     "folder" => "Folder",
-    "grants_asking_again" => "Grants that ask again",
     "home_max_bytes" => "Folder size limit",
     "hosts" => "Hosts it may reach",
     "mark" => "Kind"
@@ -315,7 +307,7 @@ defmodule Emissary.External.Provider do
           permission: :admin,
           words: %{
             title: "Remove the program",
-            sentence: "It stops, and what was granted it asks again.",
+            sentence: "It stops.",
             labels: @program_labels
           }
         ),
@@ -1097,15 +1089,13 @@ defmodule Emissary.External.Provider do
   # add) and what it becomes (`attrs`, nil for a delete): becoming a
   # program is an addition, a program whose definition moves is a change,
   # and a program that stops being one is its removal. Whether a program's
-  # definition moved is the one rule its grants are held to: its
-  # definition's digest (`Sanctum.ToolServerDigest.definition/1`), every
-  # value of its record and each literal's value with it. Enabling and
-  # disabling are the one exception (`handle_enable_disable/3`).
-  # A confirmed change to a stored row names the grants that stand on it
-  # (`Sanctum.Mount.granted_to/2`): its digest moves, so each asks again.
+  # definition moved is its definition's digest
+  # (`Sanctum.ToolServerDigest.definition/1`), every value of its record
+  # and each literal's value with it. Enabling and disabling are the one
+  # exception (`handle_enable_disable/3`).
   defp confirm_change(ctx, name, nil, %{transport: "program"} = attrs) do
     row = Map.merge(%{id: "new", enabled: true}, attrs)
-    confirmed(ctx, definition_change("mcp_servers.create", name, row, nil))
+    confirmed(ctx, definition_change("mcp_servers.create", name, row))
   end
 
   defp confirm_change(
@@ -1118,7 +1108,7 @@ defmodule Emissary.External.Provider do
 
     if same_definition?(stored, row),
       do: :ok,
-      else: confirm_with_grants(ctx, "mcp_servers.update", name, stored, row, nil)
+      else: confirmed(ctx, definition_change("mcp_servers.update", name, row))
   end
 
   # A program made a tool server elsewhere is bound to both halves: the
@@ -1127,32 +1117,18 @@ defmodule Emissary.External.Provider do
   # address.
   defp confirm_change(ctx, name, %{transport: "program"} = stored, %{transport: "http"} = attrs),
     do:
-      confirm_with_grants(
+      confirmed(
         ctx,
-        "mcp_servers.update",
-        name,
-        stored,
-        stored,
-        Map.merge(stored, attrs)
+        definition_change("mcp_servers.update", name, stored, Map.merge(stored, attrs))
       )
 
   defp confirm_change(ctx, name, %{transport: "program"} = stored, nil),
-    do: confirm_with_grants(ctx, "mcp_servers.delete", name, stored, stored, nil)
+    do: confirmed(ctx, definition_change("mcp_servers.delete", name, stored))
 
   defp confirm_change(ctx, name, stored, %{transport: "program"} = attrs),
-    do:
-      confirm_with_grants(ctx, "mcp_servers.create", name, stored, Map.merge(stored, attrs), nil)
+    do: confirmed(ctx, definition_change("mcp_servers.create", name, Map.merge(stored, attrs)))
 
   defp confirm_change(_ctx, _name, _tool_server, _tool_server_or_nothing), do: :ok
-
-  defp confirm_with_grants(ctx, operation, name, stored, row, becomes) do
-    case Sanctum.Mount.granted_to(ctx.instance, ctx.athanor_id, stored) do
-      {:ok, grants} -> confirmed(ctx, definition_change(operation, name, row, grants, becomes))
-      {:error, :unavailable} -> {:error, grants_unavailable(name)}
-    end
-  end
-
-  defp grants_unavailable(name), do: {:unavailable, "The grants that use '#{name}'"}
 
   defp same_definition?(stored, row) do
     case {Sanctum.ToolServerDigest.definition(stored), Sanctum.ToolServerDigest.definition(row)} do
@@ -1190,10 +1166,8 @@ defmodule Emissary.External.Provider do
   entry it names (`TOKEN=vault:personal`), a literal by its name alone,
   and its settings: the folder (a kept program's is the row's own,
   `"new"` until it is made; a scratch program's is `"scratch"`), the
-  hosts, and the disk bound; and beside it the mark. A change to a stored
-  row also names `grants`, the entries whose grant stands on the row
-  and asks again (`Sanctum.Mount.granted_to/2`), `nil` for an add of a
-  new row. A program made a tool server elsewhere names `becomes`, the row
+  hosts, and the disk bound; and beside it the mark. A program made a
+  tool server elsewhere names `becomes`, the row
   it becomes: its address and each header by its name with the entry it
   names (`becomes`, `becomes_headers`), and its definition's digest
   among the arguments, so the confirmation admits that outcome alone. The
@@ -1203,9 +1177,9 @@ defmodule Emissary.External.Provider do
   made under its name. `{:error, _}` for a row that is no program or
   whose record does not read.
   """
-  @spec definition_change(String.t(), String.t(), map(), [String.t()] | nil, map() | nil) ::
+  @spec definition_change(String.t(), String.t(), map(), map() | nil) ::
           {:ok, map()} | {:error, term()}
-  def definition_change(operation, name, row, grants, becomes \\ nil) do
+  def definition_change(operation, name, row, becomes \\ nil) do
     with {:ok, record} <- Sanctum.ToolServerDigest.recorded(row),
          {:ok, becoming, becomes_digest} <- becoming(becomes) do
       kept? = record["folder"] == "kept"
@@ -1223,7 +1197,6 @@ defmodule Emissary.External.Provider do
               else: "scratch folder"
             )
         }
-        |> put_present("grants_asking_again", if(grants == [], do: "none", else: grants))
         |> Map.merge(becoming)
 
       {:ok,
@@ -1680,23 +1653,16 @@ defmodule Emissary.External.Provider do
               _ -> []
             end
 
-          case Sanctum.Mount.granted_to(ctx.instance, ctx.athanor_id, server) do
-            {:ok, grants} ->
-              {:ok,
-               Map.merge(summary(server, %{}), %{
-                 enabled: server.enabled,
-                 config: readable_config(server),
-                 status: format_status(status),
-                 server_info: format_server_info(status),
-                 tools: tools,
-                 programs: program_status(ctx, server),
-                 warnings: warnings(server),
-                 grants: grants
-               })}
-
-            {:error, :unavailable} ->
-              {:error, grants_unavailable(name)}
-          end
+          {:ok,
+           Map.merge(summary(server, %{}), %{
+             enabled: server.enabled,
+             config: readable_config(server),
+             status: format_status(status),
+             server_info: format_server_info(status),
+             tools: tools,
+             programs: program_status(ctx, server),
+             warnings: warnings(server)
+           })}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Server", name}}
@@ -1901,8 +1867,7 @@ defmodule Emissary.External.Provider do
   # definition's digest: the one stated exception to the rule that a moved
   # digest asks (`confirm_change/4`). Disabling only stops the program;
   # enabling brings back exactly the definition last confirmed, since
-  # every change made while it was disabled was confirmed itself. A grant
-  # made at the enabled definition stands again once it is enabled.
+  # every change made while it was disabled was confirmed itself.
   defp handle_enable_disable(ctx, args, enabled) do
     action_name = if enabled, do: "enable", else: "disable"
 

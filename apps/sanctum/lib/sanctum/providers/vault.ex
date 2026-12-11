@@ -6,14 +6,16 @@ defmodule Sanctum.Providers.Vault do
   Vault tool handlers for the Sanctum MCP provider — thin argument
   mapping over `Sanctum.Vault`, which owns every rule. External plane
   only: guests have no enumeration API and no vault verbs. `list`
-  answers the living entries, each with the grants that bind it
-  (`used_by`, `null` when they cannot be read), beside the athanor's
+  answers the living entries, each with the standing answers that name
+  it (`used_by`, by asker and caller, `null` when they cannot be read),
+  beside the athanor's
   default per provider, an object keyed by provider hint naming one entry
   by id, and
   `set_default` makes one of the athanor's entries a provider's default:
-  what a consent suggests, binding nothing. `status`
+  what a credential card suggests, binding nothing. `status`
   answers each living entry's name, kind, status, created and updated
-  times and whether a consent binds it, under no consent class, and never
+  times and whether a standing answer names it, under no consent class,
+  and never
   a value or a field.
 
   Material flows one way: `create` and `rotate` accept field values,
@@ -158,7 +160,8 @@ defmodule Sanctum.Providers.Vault do
           consent: :interactive,
           words: %{
             title: "Add the credential",
-            sentence: "It is sealed in your vault, and only what you grant it to may use it."
+            sentence:
+              "It is sealed in your vault, and only what you allow when you are asked may use it."
           }
         ),
         Operation.new(
@@ -286,7 +289,7 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Connect an account as the credential",
             sentence:
-              "The account's tokens are sealed in your vault, and only what you grant it to may use them."
+              "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them."
           }
         ),
         Operation.new(
@@ -310,7 +313,7 @@ defmodule Sanctum.Providers.Vault do
         )
       ],
       description:
-        "Manage vault entries — the operator's credentials, shared across profiles through consent edges. Material is sealed at rest and never read back; rotate replaces material without re-consent, rebind changes what the credential talks to and blocks affected profiles until re-consented.",
+        "Manage vault entries — the operator's credentials, used by the reagents a person's answer allows. Material is sealed at rest and never read back; rotate replaces material, rebind changes what the credential talks to, and revoke names the reagents whose answer it ends.",
       title: "Vault"
     )
   end
@@ -390,9 +393,9 @@ defmodule Sanctum.Providers.Vault do
   end
 
   def handle(%Context{} = ctx, %{"action" => "list"}) do
-    # Enumeration is operator data: the same surfaces that can walk the
-    # consent flow may see each living entry's metadata (`entry_view`,
-    # never material) and the athanor's default per provider. The registry gate already applies consent:
+    # Enumeration is operator data: a person's own surfaces may see each
+    # living entry's metadata (`entry_view`, never material) and the
+    # athanor's default per provider. The registry gate already applies consent:
     # :staging from the annotation — this arm is deliberate defense in
     # depth for direct callers of the handler. The entries and their
     # defaults answer together or not at all.
@@ -406,7 +409,7 @@ defmodule Sanctum.Providers.Vault do
   end
 
   # Each living entry's name, kind, status, created and updated times and
-  # whether a consent binds it: a read of standing that carries no
+  # whether a standing answer names it: a read of standing that carries no
   # material and no field.
   def handle(%Context{} = ctx, %{"action" => "status"}) do
     case Vault.status(ctx) do
@@ -415,8 +418,8 @@ defmodule Sanctum.Providers.Vault do
     end
   end
 
-  # The default a consent suggests for a provider: one of the athanor's
-  # entries. It binds nothing.
+  # The default a credential card suggests for a provider: one of the
+  # athanor's entries. It binds nothing.
   def handle(%Context{} = ctx, %{"action" => "set_default"} = args) do
     params =
       %{provider_hint: args["provider_hint"]}
@@ -609,7 +612,9 @@ defmodule Sanctum.Providers.Vault do
   # A credential entry's own answers (`Sanctum.Consent.Authz`) pass as they
   # are: the confirmation signal, whose id the surface confirms, and the
   # refusals the decision gives.
-  defp fmt({tag, payload} = signal) when Prima.ConsentSignal.is_signal(tag, payload), do: signal
+  defp fmt({:confirmation_required, payload} = signal)
+       when Prima.ConsentSignal.is_signal(:confirmation_required, payload),
+       do: signal
 
   defp fmt(reason) when reason in [:identity_stale, :identity_gone, :missing_tenant, :not_owner],
     do: reason

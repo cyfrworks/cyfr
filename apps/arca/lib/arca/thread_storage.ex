@@ -1385,14 +1385,19 @@ defmodule Arca.ThreadStorage do
   end
 
   defp removed_turns(athanor_id, ids, readers) do
-    own =
-      from(t in Arca.Schemas.Turn,
-        where: t.athanor_id == ^athanor_id and t.thread_id in ^ids,
-        select: t.id
-      )
-      |> Repo.all()
+    Enum.uniq(
+      own_turns(athanor_id, ids) ++
+        for({_thread_id, _since, open} <- readers, turn_id <- open, do: turn_id)
+    )
+  end
 
-    Enum.uniq(own ++ for({_thread_id, _since, open} <- readers, turn_id <- open, do: turn_id))
+  # The turns of the threads `ids`, which go with them.
+  defp own_turns(athanor_id, ids) do
+    from(t in Arca.Schemas.Turn,
+      where: t.athanor_id == ^athanor_id and t.thread_id in ^ids,
+      select: t.id
+    )
+    |> Repo.all()
   end
 
   # The turns chosen before the locks still cover those under them; a turn
@@ -1435,6 +1440,10 @@ defmodule Arca.ThreadStorage do
 
       # The cards made here go whole, with their rows in other threads.
       :ok = Arca.Cards.forget!(actor, ids)
+
+      # The questions of the turns that go, but the left ones, which wait
+      # for their recipient until answered or their athanor goes.
+      _questions = Arca.Questions.purge_turns!(actor, own_turns(athanor_id, ids))
 
       # Explicit message deletion also covers SQLite connections without
       # foreign_keys=ON.

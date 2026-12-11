@@ -29,12 +29,9 @@ defmodule Sanctum.UnauthorizedVocabularyTest do
     {{:guest_plane_call, "vault"}, :forbidden},
     {{:tool_auth_required, "vault"}, :unauthenticated},
     {{:malformed_resource, :execution}, :internal},
-    {{:consent_class_required, :no_capability}, :forbidden},
+    {{:consent_class_required, :not_standing}, :forbidden},
     {{:authorization_required, "grant expired"}, :setup_required},
-    {{:head_unavailable, "prof_app"}, :unavailable},
-    {{:head_corrupt, "prof_app"}, :corrupt},
-    {{:lender_unavailable, "r:local.dep"}, :unavailable},
-    {{:lender_corrupt, "r:local.dep", "prof_lender"}, :corrupt}
+    {{:tool_unanswered, "notes.keep"}, :forbidden}
   ]
 
   # The one row whose JSON-RPC code is not its class's: a connection to
@@ -79,28 +76,15 @@ defmodule Sanctum.UnauthorizedVocabularyTest do
                "(API key does not include this scope — recreate with --scope *)"
   end
 
-  # The consent loader's refusals that reach a surface: an outage is
-  # retryable, damage names the profile to revoke, and neither reads as a
-  # grant to make.
-  test "the consent loader's refusals read whole" do
-    assert Unauthorized.message({:head_unavailable, "prof_app"}) ==
-             "This consent cannot be read right now — try again."
-
-    assert Unauthorized.message({:head_corrupt, "prof_app"}) ==
-             "This consent is damaged and cannot be used — " <>
-               "revoke profile prof_app and grant it again."
-
-    assert Unauthorized.message({:lender_unavailable, "r:local.dep"}) ==
-             "A profile that lends a key here cannot be read right now — try again."
-
-    assert Unauthorized.message({:lender_corrupt, "r:local.dep", "prof_lender"}) ==
-             "A profile that lends a key here is damaged and cannot lend its key — " <>
-               "revoke profile prof_lender and grant it again."
+  test "a turn's unanswered tool call names the tool and the answer it waits on" do
+    assert Unauthorized.message({:tool_unanswered, "notes.keep"}) ==
+             "This turn asks its person before it calls notes.keep, and has no answer for " <>
+               "this call."
   end
 
   test "a consent class refused for want of a sign-in is unauthenticated" do
     assert Unauthorized.class({:consent_class_required, :not_authenticated}) == :unauthenticated
-    assert Unauthorized.class({:consent_class_required, :anonymous}) == :forbidden
+    assert Unauthorized.class({:consent_class_required, :guest_plane}) == :forbidden
   end
 
   test "no sentence names an internal field or spells a term" do

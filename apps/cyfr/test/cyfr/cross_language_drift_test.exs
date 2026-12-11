@@ -78,34 +78,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
-  test "the shipped canvas says a grant fixes exactly the causes Cyfr.Bus.Payload reads a missing or lapsed grant as" do
-    # The canvas reads a run's error as its class and cause, and says a
-    # grant fixes the classes in GRANTABLE or the causes in GRANT_CAUSES: the
-    # causes are exactly those the classes read as, and the classes exactly
-    # those that read as the causes, so a class that comes to read as
-    # another cause, or a cause renamed, fails here until the canvas's
-    # lists are changed with it.
-    canvas = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
-    model = read!("seed/entries/#{canvas.rel}/src/model.ts")
-
-    list = fn name ->
-      [list] = Regex.run(~r/export const #{name} = \[(.*?)\];/s, model, capture: :all_but_first)
-
-      Regex.scan(~r/"([^"]+)"/, list, capture: :all_but_first)
-      |> Enum.map(fn [value] -> String.to_existing_atom(value) end)
-    end
-
-    classes = list.("GRANTABLE")
-    causes = list.("GRANT_CAUSES")
-    assert causes == classes |> Enum.map(&Cyfr.Bus.Payload.cause/1) |> Enum.uniq()
-    assert Enum.all?(causes, &Keyword.has_key?(Cyfr.Bus.Execution.causes(), &1))
-
-    assert Enum.sort(classes) ==
-             Prima.Refusal.classes()
-             |> Enum.filter(&(Cyfr.Bus.Payload.cause(&1) in causes))
-             |> Enum.sort()
-  end
-
   # ==========================================================================
   # EntryRef: verdict-level binding + the constants the regex test skips
   # ==========================================================================
@@ -262,109 +234,50 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
   # Authority error tags must agree across language boundaries.
 
-  test "the consent-tag vocabulary agrees across Sanctum, the MCP boundary and the CLI" do
-    # Sanctum.Consent declares the vocabulary; the tuples stay TYPED to the
-    # wire router, which promotes them to protocol errors — one -335xx code
-    # per tag (Prima.MCP.Message), the payload in error.data
-    # (Prima.ConsentSignal) — and codex recovers them from the code
-    # and data (mcp.ConsentError). A tag or code renamed on one side
-    # silently stops being explained (Go) or stops crossing the boundary —
-    # this pins every roster.
-    consent = read!("apps/sanctum/lib/sanctum/consent.ex")
+  test "the consent signal agrees across Prima, the MCP boundary and the CLI" do
+    # Prima.ConsentSignal declares the one signal, confirmation_required;
+    # the wire router promotes it to its -335xx code (Prima.MCP.Message),
+    # its payload in error.data, and codex recovers it from the code and
+    # data (mcp.ConfirmationError). A tag or code renamed on one side
+    # silently stops crossing the boundary: this pins every roster.
     execution_mcp = read!("apps/cyfr/lib/opus/provider.ex")
-    profile = read!("apps/sanctum/lib/sanctum/providers/profile.ex")
     signal = read!("apps/prima/lib/prima/consent_signal.ex")
     message = read!("apps/prima/lib/prima/mcp/message.ex")
     root_go = read!("apps/codex/cmd/root.go")
     client_go = read!("apps/codex/internal/mcp/client.go")
 
     # The roster is Prima.Refusal's, read from Prima.ConsentSignal; every
-    # other side is held to it, so a fifth tag fails here until each side
-    # names it.
+    # other side is held to it.
     assert Prima.Refusal.signal_tags() == Prima.ConsentSignal.tags()
-    tags = Enum.map(Prima.Refusal.signal_tags(), &Atom.to_string/1)
-    assert length(tags) == 4
+    assert Prima.ConsentSignal.tags() == [:confirmation_required]
 
     go_tags = Regex.scan(~r/-335\d\d: "(\w+)"/, client_go, capture: :all_but_first)
 
-    assert Enum.sort(List.flatten(go_tags)) == Enum.sort(tags),
+    assert List.flatten(go_tags) == ["confirmation_required"],
            "client.go's consentTagByCode is not the roster"
 
-    # The profile tool keeps a signal typed through the roster's guard and
-    # spells no tag list of its own.
-    assert profile =~ "Prima.Refusal.is_consent_signal(tag, payload)"
-    refute profile =~ "tag in [:setup_required", "profile.ex spells the consent tags itself"
+    assert message =~ "confirmation_required: -33505",
+           "code -33505 for confirmation_required missing from Prima.MCP.Message"
 
-    codes = %{
-      "setup_required" => "-33501",
-      "consent_required" => "-33502",
-      "consent_conflict" => "-33503",
-      "confirmation_required" => "-33505"
-    }
-
-    for tag <- tags do
-      assert consent =~ "{:#{tag}, #{tag}()}",
-             "tag #{tag} missing from Sanctum.Consent's authority_error union"
-
-      assert signal =~ ":#{tag}",
-             "tag #{tag} missing from Prima.ConsentSignal's roster"
-
-      assert message =~ "#{tag}: #{codes[tag]}",
-             "code #{codes[tag]} for #{tag} missing from Prima.MCP.Message"
-
-      assert client_go =~ ~s(#{codes[tag]}: "#{tag}"),
-             "code #{codes[tag]} for #{tag} missing from client.go's consentTagByCode"
-
-      assert root_go =~ ~s("#{tag}"),
-             "tag #{tag} missing from codex root.go's explain roster"
-    end
+    assert client_go =~ ~s(-33505: "confirmation_required"),
+           "code -33505 for confirmation_required missing from client.go's consentTagByCode"
 
     # The error.data envelope keys, spelled the same on both ends.
     assert signal =~ ~s("tag") and signal =~ ~s("payload")
     assert client_go =~ ~s(data["tag"]) and client_go =~ ~s(data["payload"])
 
-    # Opus.Provider spells the roster once, as the guard on format_root_result/1.
-    [guard] =
-      Regex.run(
-        ~r/defp format_root_result\(\{:error, \{tag, payload\}\}\)\s+when tag in \[([^\]]*)\]/,
-        execution_mcp,
-        capture: :all_but_first
-      )
-
-    guard_tags =
-      guard |> String.split(",", trim: true) |> Enum.map(&(&1 |> String.trim() |> trim_colon()))
-
-    assert Enum.sort(guard_tags) == Enum.sort(tags),
-           "opus/provider.ex guard roster must be the four consent signal tags"
-
-    # The payload keys Consent documents as normative are the ones the CLI
-    # formatter reads — a renamed key degrades every explanation to the
-    # payload's zero values without failing anything.
-    for key <- ~w(node_ref need current_revision cause actual_revision) do
-      assert consent =~ key, "payload key #{key} missing from Sanctum.Consent"
-      assert root_go =~ ~s(payload["#{key}"]), "payload key #{key} not read by root.go"
-    end
+    # Opus.Provider keeps the signal typed on format_root_result/1.
+    assert execution_mcp =~
+             ~r/defp format_root_result\(\{:error, \{:confirmation_required, payload\}\} = refused\)/
 
     # A pending confirmation's payload is its id, operation and expiry; the
     # CLI names the record by the id's ref, never the id, and sends the
     # person to Prism to confirm it before repeating the change.
     [confirmation_go] =
-      Regex.run(~r/case "confirmation_required":(.*?)\n\t(?:case |\})/s, root_go,
-        capture: :all_but_first
-      )
+      Regex.run(~r/\nfunc confirmationSentence\(.*?\n\}/s, root_go, capture: :first)
 
-    # The keys are read inside the type itself: `profile_id: ` elsewhere in
-    # the module must not stand in for a missing `id: `.
-    [confirmation_type] =
-      Regex.run(~r/@type confirmation_required :: %\{(.*?)\}/s, consent, capture: :all_but_first)
-
-    type_keys =
-      ~r/^\s*(\w+):/m
-      |> Regex.scan(confirmation_type, capture: :all_but_first)
-      |> List.flatten()
-
-    assert type_keys == ~w(id operation expires_at),
-           "Sanctum.Consent's confirmation_required type must be exactly id, operation, expires_at"
+    assert signal =~ "~w(id operation expires_at)",
+           "Prima.ConsentSignal's confirmation payload must be exactly id, operation, expires_at"
 
     for key <- ~w(id operation) do
       assert confirmation_go =~ ~s(payload["#{key}"]),
@@ -384,8 +297,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
     assert confirmation_go =~ "Prism", "root.go does not send the person to Prism to confirm"
   end
-
-  defp trim_colon(":" <> tag), do: tag
 
   # ==========================================================================
   # The readers of the shared vector files
@@ -423,9 +334,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/release-boot/access-test.sh", ~w(boot)},
       {"tests/release-boot/boot.sh", ~w(boot)}
     ],
-    "account_names.json" => [
-      {"apps/prima/test/prima/authority/blob_test.exs", ~w(unicode keys same different)}
-    ],
     "addresses.json" => [
       {"apps/codex/desktop/test/policy.test.mjs", ~w(addresses)},
       {"apps/codex/internal/account/discover_test.go", ~w(addresses)},
@@ -461,6 +369,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/opus/browser_test.exs", ~w(plain_entry messages person)},
       {"apps/cyfr/test/aqua/reading_test.exs", ~w(person)},
       {"apps/cyfr/assets/test/workspace_stream/stream.test.mjs", ~w(input input_in_flight)},
+      {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(page_event)},
       {"apps/locus/keeper/cmd/cyfr-browser/frame_test.go",
        ~w(start max_to_host max_to_driver max_response input_in_flight put call messages encode decode input person)},
       {"tests/locus-backends-image/browser.py",
@@ -504,11 +413,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/sanctum/providers/confirmation_test.exs",
        ~w(entry_fields words_fields cases)}
     ],
-    "consent_preview.json" => [
-      {"apps/cyfr/test/cyfr/consent_preview_render_test.exs", ~w(preview)},
-      {"apps/prima/test/prima/consent_preview_test.exs",
-       ~w(kinds narrowable_kinds preview refusals version)}
-    ],
     "desktop-process.json" => [
       {"apps/codex/cmd/setup_project_test.go", ~w(external_pages)},
       {"apps/codex/desktop/test/policy.test.mjs", ~w(account_services)},
@@ -551,7 +455,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "guest_error.json" => [
       {"apps/cyfr/test/compendium/guide_protocol_drift_test.exs", ~w(invoke_types)},
       {"apps/cyfr/test/cyfr/docs_drift_test.exs", ~w(envelope fallback fetch_types)},
-      {"apps/locus/runner/tests/invoke.rs", ~w(setup_required)},
       {"apps/locus/runner/tests/requests.rs", ~w(fetch_refusals)},
       {"apps/locus/runner/tests/vectors.rs",
        ~w(fetch_types any_types import_types invoke_types invoke_passed_on)},
@@ -560,17 +463,18 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "host_api.json" => [
       {"apps/cyfr/test/opus/host/attached_fetch_test.exs", ~w(version calls)},
       {"apps/cyfr/test/opus/host/question_test.exs", ~w(question_cases)},
-      {"apps/cyfr/test/opus/host_egress_test.exs", ~w(egress_pin_cases egress_policy_cases)},
+      {"apps/cyfr/test/opus/host_egress_test.exs",
+       ~w(egress_pin_cases egress_policy_cases pinned_urls)},
       {"apps/cyfr/test/opus/host_listener_test.exs",
        ~w(calls pre_body_refusals body_refusals events_report)},
       {"apps/cyfr/test/opus/host_test.exs", ~w(version calls report connection_cases)},
       {"apps/locus/keeper/internal/runtime/fetch_test.go",
-       ~w(egress_pin_cases egress_policy_cases)},
+       ~w(egress_pin_cases egress_policy_cases pinned_urls)},
       {"apps/locus/keeper/internal/runtime/reports_test.go", ~w(keys report events_report)},
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
        ~w(edge_checks request_sizes method_bytes upcase_special)},
       {"apps/locus/keeper/internal/wire/hostapi/hostapi_test.go",
-       ~w(version routes retries timeouts_ms max_body_bytes max_answer_bytes max_report_events uncertain_ops keys calls answer_outcomes frames_content_types answer_bounds)},
+       ~w(version routes retries timeouts_ms max_body_bytes max_answer_bytes max_report_events uncertain_ops keys calls answer_outcomes frames_content_types answer_bounds guarded_cases)},
       {"apps/locus/keeper/internal/wire/network/network_test.go",
        ~w(domain_cases domain_bytes urls header_rules framing_headers override_headers override_prefixes credential_headers host_headers attached_requests connect_timeout_ms)},
       {"apps/locus/keeper/internal/wire/pinned/pinned_test.go",
@@ -581,7 +485,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/invoke.rs", ~w(connection_cases)},
       {"apps/locus/runner/tests/requests.rs", ~w(calls)},
       {"apps/locus/runner/tests/vectors.rs",
-       ~w(version max_body_bytes retries timeouts_ms uncertain_ops keys calls connection_cases question_cases answer_outcomes frame_cases framing_headers override_headers override_prefixes credential_headers pin_answer_refusals)},
+       ~w(version max_body_bytes retries timeouts_ms uncertain_ops keys calls connection_cases question_cases answer_outcomes frame_cases framing_headers override_headers override_prefixes credential_headers pin_answer_refusals guarded_cases pinned_urls)},
       {"apps/prima/test/prima/host_api_test.exs",
        ~w(routes retries timeouts_ms max_body_bytes max_answer_bytes max_report_events uncertain_ops window_ms standing keys calls pre_body_refusals report events_report retry_identity connection_cases question_cases egress_pin_cases egress_policy_cases egress_pin_internal_purposes frame_cases frame_splits frame_body_bytes frames_content_types domain_cases domain_bytes urls upcase_special header_rules host_headers attached_requests pin_expiry pin_requests pin_purposes pin_refusal_names)},
       {"apps/prima/test/prima/network_test.exs",
@@ -1266,13 +1170,18 @@ defmodule Cyfr.CrossLanguageDriftTest do
     String.split(out, <<0>>, trim: true)
   end
 
-  test "every copy of cyfr:host is wit/'s, byte for byte" do
+  test "every copy of cyfr:host outside the shipped reagents is wit/'s, byte for byte" do
     # A reagent's crate keeps CYFR's WIT under wit/deps/cyfr-host/ (the
-    # scaffold and the build sandbox write it from Prima.WIT, the shipped
-    # crates and the test guests carry it): a copy that drifts builds a
-    # reagent against interfaces the runner does not offer.
-    copies = tracked("**/deps/cyfr-host/*.wit")
-    assert length(copies) >= 3, "the shipped reagents' copies are missing: #{inspect(copies)}"
+    # scaffold and the build sandbox write it from Prima.WIT, the test
+    # guests carry it): a copy that drifts builds a reagent against
+    # interfaces the runner does not offer. A shipped version under
+    # seed/entries/ is immutable and keeps the WIT it was built with.
+    copies =
+      "**/deps/cyfr-host/*.wit"
+      |> tracked()
+      |> Enum.reject(&String.starts_with?(&1, "seed/entries/"))
+
+    assert length(copies) >= 3, "the test guests' copies are missing: #{inspect(copies)}"
 
     for copy <- copies do
       assert read!(copy) == read!(Path.join("wit", Path.basename(copy))),

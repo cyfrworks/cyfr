@@ -4,7 +4,7 @@
 defmodule Sanctum.ProviderVaultStatusTest do
   @moduledoc """
   `vault.status`: each living entry's name, kind, status, created and
-  updated times and whether a consent's head revision binds it — for every
+  updated times and whether a standing allow names it — for every
   kind of entry the vault holds, and never a value or a field. It is a
   read on the external plane under no consent class, so a tincture frame
   reaches it where `vault.list` refuses it; a guest has no enumeration of
@@ -84,47 +84,26 @@ defmodule Sanctum.ProviderVaultStatusTest do
     refute wire =~ "idp.example"
   end
 
-  test "names an entry a head consent binds as bound, and leaves out a deleted one", %{ctx: ctx} do
+  test "names an entry a standing allow names as bound, and leaves out a deleted one",
+       %{ctx: ctx} do
     [{_, bound_view}, {_, deleted_view}, _oauth] = one_of_each!(ctx)
-    {:ok, entry} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), bound_view.id)
-    {:ok, digest} = Sanctum.VaultReader.binding_digest(entry)
+    line = "credential key db.example"
 
-    {:ok, profile} =
-      Arca.Test.Writers.put_profile(%{
-        athanor_id: ctx.athanor_id,
-        source_ref: "r:local.status-consumer",
-        kind: "owner",
-        label: "default",
-        status: "active"
-      })
-
-    {:ok, _consent} =
-      Arca.ConsentStorage.insert_revision(
-        ctx.instance,
+    {:ok, _allow} =
+      Arca.Questions.put_standing(
+        Sanctum.Context.actor(ctx),
         %{
-          athanor_id: ctx.athanor_id,
-          profile_id: profile.id,
-          revision: 1,
-          scope: "versionless",
-          pinned_version: "",
-          invoke_mode: "open_inert",
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256("{}"),
-          resolved_policy: "{}",
-          activation: "{}",
-          granted_by: "test",
-          granted_via: "bootstrap"
+          publisher: "local",
+          kind: "r",
+          name: "status-consumer",
+          line: line,
+          declaration_digest: Sanctum.Questions.line_digest(line),
+          caller: "any",
+          effect: "allow",
+          vault_entry_id: bound_view.id,
+          until: nil
         },
-        [
-          %{
-            binding_key:
-              Prima.Authority.Blob.binding_key("r:local.status-consumer", "@ingress", nil),
-            vault_entry_id: bound_view.id,
-            binding_digest: digest
-          }
-        ],
-        nil
+        verify: fn -> :ok end
       )
 
     :ok = Vault.delete(ctx, deleted_view.id)

@@ -14,13 +14,14 @@ defmodule Prima.Origin do
     * `webhook` — a delivery to a webhook.
 
   The wire spelling of each is its name. Children inherit their root's
-  origin. Origin records how a run started, for the record and the screens
-  that show runs; it admits or refuses no run, since a run stands on the
-  grant of the person it acts as whatever started it, and it does not
-  record that a person stays present. The few acts that only a person's
-  own surface may make read the path from it: an Aqua line of a schedule
-  (`Opus.Schedules.Provider`) and a watch of Aqua's browser, a page's
-  alone (`Opus.Browser.watch/4`).
+  origin. Origin decides how a run's question is asked: an `interactive`
+  run is watched, and its question waits on a card its person answers;
+  a run of any other origin is unwatched, and a question its person's
+  standing answers do not settle ends it, answered `asked`. It admits or
+  refuses no run, since a run reaches what its manifest declares whatever
+  started it. The few acts that only a person's own surface may make read
+  the path from it: an Aqua line of a schedule (`Opus.Schedules.Provider`)
+  and a watch of Aqua's browser, a page's alone (`Opus.Browser.watch/4`).
   """
 
   @origins [:interactive, :programmatic, :schedule, :webhook]

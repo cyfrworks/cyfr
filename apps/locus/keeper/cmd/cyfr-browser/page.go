@@ -796,13 +796,18 @@ type pageEvent struct {
 
 // heldCall is a page's call, its request paused until the host answers;
 // put is the id of the put it was admitted by, the one its document
-// belongs to.
+// belongs to, and loader that document, in frame, which the window showed
+// at generation gen. handed closes once what was last handed to the
+// document, an event of the call's run or its answer, has been handed;
+// it is touched only on the serve loop's goroutine.
 type heldCall struct {
 	win                     *window
 	gen, put                int64
 	session, request, frame string
+	loader                  string
 	op                      string
 	body                    []byte
+	handed                  chan struct{}
 }
 
 type callMessage struct {
@@ -860,13 +865,86 @@ func (cl *calls) take(e pageEvent) error {
 	return nil
 }
 
-// answer fulfils call id with the host's answer; an answer for a call no
-// longer held is passed over.
+// answer fulfils call id with the host's answer, once every event the
+// host sent before it has been handed to the call's document; an answer
+// for a call no longer held is passed over.
 func (cl *calls) answer(id int64, status int, body string) {
 	c := cl.held[id]
 	if c == nil {
 		return
 	}
 	delete(cl.held, id)
-	go cl.b.answerPaused(c.session, c.request, status, map[string]string{"Content-Type": "application/json"}, []byte(body))
+	c.then(func() {
+		cl.b.answerPaused(c.session, c.request, status, map[string]string{"Content-Type": "application/json"}, []byte(body))
+	})
+}
+
+// The DOM event a page's document hears an event of its call's run as,
+// dispatched on its window from an isolated world of the driver's own in
+// that document's frame: the world shares the document's DOM, so the
+// page's listeners hear the event, and none of its scripts' objects, so
+// nothing the page defined stands in for the dispatch itself.
+const (
+	pageEventType = "cyfr:event"
+	eventWorld    = "cyfr-events"
+	dispatchEvent = `function(type, detail) { window.dispatchEvent(new CustomEvent(type, {detail: detail})) }`
+)
+
+// event hands one event of call id's run to the document that made the
+// call, under the page's token ev, once whatever was handed to it before
+// has been; an event of a call no longer held, answered or given up, is
+// passed over.
+func (cl *calls) event(id int64, ev string, event json.RawMessage) {
+	c := cl.held[id]
+	if c == nil {
+		return
+	}
+	detail, err := json.Marshal(struct {
+		Ev    string          `json:"ev"`
+		Event json.RawMessage `json:"event"`
+	}{ev, event})
+	if err != nil {
+		return
+	}
+	c.then(func() { cl.b.dispatch(c, string(detail)) })
+}
+
+// then runs f once what was handed to c's document before it has been: so
+// the events of its run arrive in the order the host sent them, and every
+// one before the answer that follows it.
+func (c *heldCall) then(f func()) {
+	before, handed := c.handed, make(chan struct{})
+	c.handed = handed
+	go func() {
+		if before != nil {
+			<-before
+		}
+		f()
+		close(handed)
+	}()
+}
+
+// dispatch dispatches detail as the page's event on the window of the
+// document that made call c, and on no other: while c's window still shows
+// the page it showed at the call's admission (its generation) and c's frame
+// still shows that document (its loader); a frame that has gone, or shows
+// another document, is handed nothing.
+func (b *browser) dispatch(c *heldCall, detail string) {
+	w := c.win
+	w.mu.Lock()
+	stands := w.gen == c.gen && c.loader != "" && w.docs.current[c.frame] == c.loader
+	w.mu.Unlock()
+	if !stands {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), opWait)
+	defer cancel()
+	var world struct {
+		ExecutionContextID int64 `json:"executionContextId"`
+	}
+	if b.c.call(ctx, c.session, "Page.createIsolatedWorld", map[string]any{"frameId": c.frame, "worldName": eventWorld}, &world) != nil {
+		return
+	}
+	_ = b.c.call(ctx, c.session, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": dispatchEvent,
+		"executionContextId": world.ExecutionContextID, "arguments": []map[string]any{{"value": pageEventType}, {"value": detail}}}, nil)
 }

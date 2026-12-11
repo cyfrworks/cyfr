@@ -4,8 +4,8 @@
 defmodule Cyfr.Integration.Locus.EmbedTest do
   @moduledoc """
   A reagent that embeds libraries, built for real by the Locus builds
-  service over the signed build wire (`Cyfr.Test.LocusService`),
-  registered with the entry tool and run on the runtime's runner through
+  service over the signed build wire (`Cyfr.Test.LocusService`), which
+  registers its entry before it answers, and run on the runtime's runner through
   the execution tool: its typed call into each library answers; a library
   runs on its own as an ordinary reagent with none; the reagent published
   with the entry tool's push to a registry (`Cyfr.Test.RegistryStub`) and
@@ -154,35 +154,15 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     sources!(ctx, world, lib_rs, ~w(indicators))
   end
 
-  # Build it with the build tool, then register it with the entry tool,
-  # as the build's own registration would, and answer its row.
+  # Build it with the build tool, which registers its entry before it
+  # answers, and answer the row that registration leaves.
   defp build_and_register!(ctx) do
-    assert {:ok, %{status: "compiled", digest: built}} =
+    assert {:ok, %{status: "compiled", digest: built, registration: "registered"}} =
              Build.handle("build", ctx, %{"action" => "compile", "reference" => @reference})
 
-    assert {:ok, _} = Compendium.Providers.Entry.handle(ctx, %{"action" => "register"})
     assert {:ok, row} = Registry.get(ctx, "averages", "0.1.0", "local", "r")
     assert row.digest == built
     row
-  end
-
-  # `ref`'s owner grant through the consent walk, as a person makes it.
-  defp grant!(ctx, ref) do
-    person = %{Sanctum.TestContext.local(:prism) | athanor_id: ctx.athanor_id}
-    decisions = %{ref: ref}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: ref})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(person, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    :ok
   end
 
   defp run!(ctx, reference, function, args) do
@@ -252,16 +232,12 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     assert length(pins!(ctx, row)) == 2
     assert {:ok, row.release_digest} == ReleaseDigest.compute(row.digest, row.manifest)
 
-    :ok = grant!(ctx, "r:local.averages")
-
     assert run!(ctx, @reference, "api#ema", %{"series" => [1, 3, 5], "period" => 1}) ==
              [1.0, 3.0, 5.0]
 
     assert run!(ctx, @reference, "api#mean", %{"series" => [1, 2, 3, 6]}) == 3.0
 
     # A library is an ordinary reagent too, which runs with none.
-    :ok = grant!(ctx, "r:local.indicators")
-
     assert run!(ctx, "r:local.indicators:0.1.0", "test:indicators/api@0.1.0#ema", %{
              "series" => [2, 4],
              "period" => 3
@@ -280,7 +256,6 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     first = build_and_register!(ctx)
     assert [%{reference: "r:local.indicators:0.1.0"}] = pins!(ctx, first)
 
-    :ok = grant!(ctx, "r:local.averages")
     assert run!(ctx, @reference, "api#ema", %{"series" => [4], "period" => 2}) == [4.0]
 
     # The same version, rebuilt with a second library.

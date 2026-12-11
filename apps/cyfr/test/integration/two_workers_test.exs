@@ -60,7 +60,7 @@ defmodule Cyfr.TwoWorkersTest do
   alias Cyfr.Test.TwoServices.Wire
   alias Prima.{WorkerAuth, WorkerWire}
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
+  alias Prima.Test.AuthorityFixtures, as: Graph
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
@@ -83,7 +83,9 @@ defmodule Cyfr.TwoWorkersTest do
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
 
-    ctx = Sanctum.TestContext.local(:prism)
+    # The person signed in on their page: a run's lines are theirs to
+    # answer (`TwoServices.arm!/2`).
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
@@ -112,8 +114,6 @@ defmodule Cyfr.TwoWorkersTest do
       :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
       {:ok, _} = Aqua.Files.Index.sync(ctx)
-      {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      assert @stub in minted
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(
@@ -128,7 +128,6 @@ defmodule Cyfr.TwoWorkersTest do
 
     test "a dispatch after the worker service restarted starts on its new boot, while a watch runs",
          %{ctx: ctx} do
-      arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
       endpoint = RuntimeService.endpoint()
       old_boot = RuntimeService.boot()
 
@@ -142,21 +141,20 @@ defmodule Cyfr.TwoWorkersTest do
       execution_id = Prima.UUID7.execution_id()
 
       assert {:ok, _result} =
-               Opus.run_root(ctx, :default, @stub, chat(), execution_id: execution_id)
+               Opus.run_root(ctx, @stub, chat(), execution_id: execution_id)
 
       assert %{state: "completed", boot_id: ^new_boot} =
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), execution_id)
     end
 
     test "independent roots run on each service, under keys of their own", %{ctx: ctx} do
-      arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
       answer = %{"answered" => "scripted"}
       start_supervised!({ScriptedWorker, ref: @scripted, script: [{:output, answer}]})
       runtime_id = Prima.UUID7.execution_id()
 
       on_runtime =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, @stub, chat(), execution_id: runtime_id)
+          Opus.run_root(ctx, @stub, chat(), execution_id: runtime_id)
         end)
 
       on_scripted = Task.async(fn -> scripted_run!(ctx) end)
@@ -258,7 +256,7 @@ defmodule Cyfr.TwoWorkersTest do
       :ok = Opus.subscribe_events(id, ctx)
 
       assert {:ok, result} =
-               Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+               Opus.run_root(ctx, @stub, chat(), execution_id: id)
 
       assert %{"ok" => %{"content" => [%{"text" => @stub_text}]}} = result.output
       refute_unmasked(result, secrets)
@@ -314,12 +312,16 @@ defmodule Cyfr.TwoWorkersTest do
       assert [%{event_type: "domain_blocked", decision_reason: "refused by the test"}] =
                denials(fixture)
 
-      # The parent holds no grant: one that discloses a readable credential,
-      # as the stub's own does, runs no children
-      # (`Prima.Authority.credential_holder?/2`). Its child is the reagent
-      # the setup published, which needs nothing, admitted inert.
+      # The parent holds no readable credential: a run that does, as the
+      # stub's own does, runs no children
+      # (`Prima.Authority.credential_holder?/1`). Its child is the reagent
+      # the setup published, which needs nothing, an edge of its manifest.
       parent =
-        CallerHost.attached!(ctx: ctx, entry_ref: "r:local.two-workers-parent:0.1.0")
+        CallerHost.attached!(
+          ctx: ctx,
+          entry_ref: "r:local.two-workers-parent:0.1.0",
+          authority: parent_authority("r:local.two-workers-parent", "r:local.two-workers")
+        )
 
       Wire.plan(wire, WorkerWire.host_route(:admit_child), [:forward_then_drop])
       run = %{"function" => "api#run", "args" => %{}}
@@ -391,7 +393,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       run =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+          Opus.run_root(ctx, @stub, chat(), execution_id: id)
         end)
 
       # Held at its first delta: the key is unsealed and the token dispensed
@@ -423,9 +425,6 @@ defmodule Cyfr.TwoWorkersTest do
   describe "with the nested probe on the runtime" do
     setup %{ctx: ctx} do
       :ok = Probe.publish_probe!(ctx)
-      {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      assert "r:local.nested-probe" in minted
-      :ok
     end
 
     test "cancelling a reagent's run over the wire ends its children with it", %{ctx: ctx} do
@@ -441,7 +440,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       root =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, Probe.probe_ref(), fan_out, execution_id: root_id)
+          Opus.run_root(ctx, Probe.probe_ref(), fan_out, execution_id: root_id)
         end)
 
       held =
@@ -485,7 +484,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       root =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, Probe.probe_ref(), Probe.echo(), execution_id: root_id)
+          Opus.run_root(ctx, Probe.probe_ref(), Probe.echo(), execution_id: root_id)
         end)
 
       # Its guest ran; its close is held on the wire.
@@ -540,6 +539,26 @@ defmodule Cyfr.TwoWorkersTest do
       )
 
     Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
+  end
+
+  # A root authority bound at `parent`, whose manifest declares `child`, a
+  # reagent that needs nothing, and nothing else.
+  defp parent_authority(parent, child) do
+    nodes = %{
+      parent => %{"limits" => Graph.limits_map(), "edges" => %{"@ingress" => %{}, child => %{}}},
+      child => %{"limits" => Graph.limits_map(), "edges" => %{}}
+    }
+
+    {:ok, blob} = Prima.Authority.Blob.parse(%{"canonical" => "jcs-1", "nodes" => nodes})
+
+    {:ok, authority} =
+      Prima.Authority.root(
+        %{source_ref: parent, activation: %{parent => Prima.Digest.sha256(parent)}},
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
+
+    authority
   end
 
   defp attached!(ctx) do

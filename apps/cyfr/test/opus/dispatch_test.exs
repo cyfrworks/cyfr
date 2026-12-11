@@ -207,11 +207,7 @@ defmodule Opus.DispatchTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-dispatch-turn",
-          consent_id: "consent-dispatch-turn",
           source_ref: @node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{@node => "sha256:act-dispatch-turn"}
         },
         blob,

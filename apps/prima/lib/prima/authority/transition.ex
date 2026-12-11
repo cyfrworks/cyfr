@@ -25,24 +25,15 @@ defmodule Prima.Authority.Transition do
   **current node's** manifest — the caller's, since needs name the caller's
   dependency roles), and the `:external_tool` target carries
   `server_digest`. These are **resolver-supplied**: the host resolves them
-  from the registry and the consent, never from the guest request. Plumbing
+  from the registry, never from the guest request. Plumbing
   them from guest input would hand the guest control of the need-rejection
   and self-invocation gates.
-
-  ## Named accounts
-
-  An `:invoke` target may carry `connection`, the account name the call
-  asks its edge for (`Prima.Authority.Blob.vault_for/2`): the child holds
-  that named binding, or the edge's default when the call names none. A
-  name the edge does not bind is `{:deny, :connection_not_granted}`, and
-  so is any name where no edge is crossed: a self-invocation, an
-  edge-less child and an unbound cursor reach no binding to pick.
 
   ## Root budget
 
   `step/3` is the decision alone and charges nothing. Where work is
-  dispatched, every outcome that starts work — a bound child, a zero
-  child, or an allowed tool call — also takes one
+  dispatched, every outcome that starts work — a child or an allowed
+  tool call — also takes one
   slot of the root-keyed invoke budget until it settles, and exhaustion
   turns the outcome into `{:deny, :invoke_budget_exhausted}`
   (`Sanctum.Authority.step/4`). A denied or malformed step consumes
@@ -68,8 +59,7 @@ defmodule Prima.Authority.Transition do
           required(:reference) => String.t(),
           required(:need) => String.t() | nil,
           required(:activation_digest) => String.t() | nil,
-          required(:declared_needs) => [String.t()],
-          optional(:connection) => String.t() | nil
+          required(:declared_needs) => [String.t()]
         }
 
   @type target ::
@@ -87,11 +77,9 @@ defmodule Prima.Authority.Transition do
           | :tool_not_granted
           | :tool_server_not_granted
           | :unbound_control_plane
-          | :connection_not_granted
 
   @type outcome ::
           {:child, Authority.t()}
-          | {:child_zero, Authority.t()}
           | {:deny, deny_reason()}
           | {:allow_tool, {:tools, String.t()} | {:tool_server, String.t()}}
           | {:allow_emit, {:attributed, String.t()} | :untrusted}
@@ -100,10 +88,12 @@ defmodule Prima.Authority.Transition do
   @typedoc """
   A chain-authority refusal as a caller holds it: a deny reason the
   invoke budget added (`:stale_attempt`, `:reservation_released`), a
-  malformed target, or a need the chain's request could not name.
+  connection admission refused before the step (`:connection_not_granted`),
+  a malformed target, or a need the chain's request could not name.
   """
   @type refusal ::
           deny_reason()
+          | :connection_not_granted
           | :stale_attempt
           | :reservation_released
           | {:invoke_invalid, {:malformed_target, guest_fn(), atom()}}
@@ -117,19 +107,19 @@ defmodule Prima.Authority.Transition do
   @spec deny_message(refusal()) :: String.t()
   def deny_message(:depth_cap), do: "invocation depth cap reached"
   def deny_message(:invoke_budget_exhausted), do: "invoke budget exhausted"
-  def deny_message(:edge_only), do: "this need is edge-only and cannot be invoked"
+  def deny_message(:edge_only), do: "no edge of this node's manifest declares the reagent"
   def deny_message({:need, :required}), do: "a declared need is required for this invocation"
   def deny_message({:need, :undeclared}), do: "the named need is not declared by this node"
-  def deny_message(:tool_not_granted), do: "tool not granted on this node's consent"
+  def deny_message(:tool_not_granted), do: "the tool is not among this node's tools"
 
   def deny_message(:tool_server_not_granted),
-    do: "tool server not granted on this node's consent"
+    do: "the tool server is not among this node's tools"
 
   def deny_message(:unbound_control_plane),
     do: "an unbound context cannot reach the control plane"
 
   def deny_message(:connection_not_granted),
-    do: "the named account is not bound on this edge"
+    do: "the named connection is none of the person's own vault entries"
 
   def deny_message(:stale_attempt), do: "the invoking attempt no longer holds its execution"
 
@@ -163,7 +153,7 @@ defmodule Prima.Authority.Transition do
   def refusal?({:invalid_need, _need}), do: true
   def refusal?(_reason), do: false
 
-  @outcome_tags [:child, :child_zero, :deny, :allow_tool, :allow_emit, :invalid]
+  @outcome_tags [:child, :deny, :allow_tool, :allow_emit, :invalid]
 
   # ============================================================================
   # The relation — every combination, written out
@@ -259,7 +249,9 @@ defmodule Prima.Authority.Transition do
   defp apply_handler(:reject_malformed, _auth, fun, target),
     do: {:invalid, {:malformed_target, fun, target_tag(target)}}
 
-  # Bound invocation checks depth, self-invocation, needs, then the consent edge.
+  # Bound invocation checks depth, self-invocation, needs, then the edge:
+  # an invoke no edge declares is refused, never run inert (the manifest
+  # is the ceiling).
 
   defp invoke_bound(auth, inv) do
     {:ok, node} = Authority.current_node(auth)
@@ -269,12 +261,9 @@ defmodule Prima.Authority.Transition do
         deny
 
       :ok ->
-        # Self-invocation bypasses need and edge selection, so it picks
-        # no account.
+        # Self-invocation bypasses need and edge selection.
         if self_invocation?(auth, node, inv) do
-          if connection(inv),
-            do: {:deny, :connection_not_granted},
-            else: {:child, Authority.self_child(auth, inv.reference)}
+          {:child, Authority.self_child(auth, inv.reference)}
         else
           case check_need(inv) do
             {:error, reason} -> {:deny, {:need, reason}}
@@ -286,41 +275,16 @@ defmodule Prima.Authority.Transition do
 
   defp dispatch_edge(auth, node, inv) do
     case Blob.lookup_edge(auth.policy, node, inv.reference, inv.need || "") do
-      {:ok, edge} ->
-        case Blob.vault_for(edge, connection(inv)) do
-          {:ok, vault} -> {:child, Authority.bound_child(auth, inv.reference, edge, vault)}
-          {:error, :connection_not_granted} -> {:deny, :connection_not_granted}
-        end
-
-      {:error, :no_edge} ->
-        cond do
-          # No edge binds an account to pick.
-          connection(inv) ->
-            {:deny, :connection_not_granted}
-
-          # Dynamic dispatch is normal; it just carries nothing.
-          auth.invoke_mode == :open_inert ->
-            {:child_zero, Authority.unbound_child(auth, inv.reference)}
-
-          # Containment: a public profile cannot even trampoline inertly.
-          auth.invoke_mode == :edge_only ->
-            {:deny, :edge_only}
-        end
+      {:ok, edge} -> {:child, Authority.bound_child(auth, inv.reference, edge)}
+      {:error, :no_edge} -> {:deny, :edge_only}
     end
   end
 
-  defp connection(inv), do: Map.get(inv, :connection)
-
   # Unbound invoke consults no blob node — the Authority has none to
-  # consult (policy is :none, structurally). Only the universal bounds
-  # apply; the outcome is a zero child, and a named account, which no
-  # binding of an unbound cursor holds, is refused.
-  defp invoke_unbound(auth, inv) do
-    with :ok <- check_depth(auth) do
-      if connection(inv),
-        do: {:deny, :connection_not_granted},
-        else: {:child_zero, Authority.unbound_child(auth, inv.reference)}
-    end
+  # consult (policy is :none, structurally), so no edge declares any
+  # target: after the universal bounds, every invoke is refused.
+  defp invoke_unbound(auth, _inv) do
+    with :ok <- check_depth(auth), do: {:deny, :edge_only}
   end
 
   defp check_depth(%Authority{depth: depth}) do
@@ -407,13 +371,10 @@ defmodule Prima.Authority.Transition do
 
   defp target_tag(
          {:invoke,
-          %{reference: ref, need: need, activation_digest: digest, declared_needs: declared} =
-            invoke}
+          %{reference: ref, need: need, activation_digest: digest, declared_needs: declared}}
        )
        when is_binary(ref) and (is_nil(need) or is_binary(need)) and
-              (is_nil(digest) or is_binary(digest)) and is_list(declared) and
-              (not is_map_key(invoke, :connection) or is_nil(invoke.connection) or
-                 is_binary(invoke.connection)),
+              (is_nil(digest) or is_binary(digest)) and is_list(declared),
        do: :invoke
 
   defp target_tag({:tool, %{tool: tool, action: action}})

@@ -205,10 +205,10 @@ defmodule Sanctum.Gate.VisibilityTest do
   # ============================================================================
 
   describe "consent-class actions" do
-    test "a signed-in session sees the whole vault and profile surface" do
+    test "a signed-in session sees the whole vault surface, and no profile tool" do
       ctx = ctx_with([], :session)
       assert length(visible_actions("vault", ctx)) == 10
-      assert length(visible_actions("profile", ctx)) == 8
+      assert visible_actions("profile", ctx) == []
 
       # Moving a provider's default needs the session and nothing more
       # (`consent: :interactive`, no fresh confirmation): a session sees it,
@@ -216,24 +216,18 @@ defmodule Sanctum.Gate.VisibilityTest do
       assert "set_default" in visible_actions("vault", ctx)
     end
 
-    test "an API key sees only the staging arms and the consent-free status — whatever its permissions" do
+    test "an API key sees only the vault's consent-free reads — whatever its permissions" do
       # An :admin key being shown vault.rotate and refused on call was the
       # drift this derivation exists to prevent: Authz admits surfaces by
       # auth_method, so :* does not short-circuit consent visibility.
       for perms <- [[], [:admin], [:*]] do
         ctx = ctx_with(perms, :api_key)
         assert visible_actions("vault", ctx) == ["list", "status"]
-
-        profile = visible_actions("profile", ctx)
-        assert "plan" in profile
-        assert "commit" in profile
-        refute "revoke" in profile
       end
     end
 
     test "an anonymous caller sees neither" do
       assert visible_actions("vault", anonymous_ctx()) == []
-      assert visible_actions("profile", anonymous_ctx()) == []
     end
 
     test "a paired device sees what its person's session sees: the whole surface" do
@@ -241,11 +235,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       assert visible_actions("vault", device) == visible_actions("vault", ctx_with([], :session))
 
-      assert visible_actions("profile", device) ==
-               visible_actions("profile", ctx_with([], :session))
-
       assert length(visible_actions("vault", device)) == 10
-      assert "commit" in visible_actions("profile", device)
       assert "remove" in visible_actions("pairing", device)
     end
 
@@ -256,8 +246,6 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       for ctx <- [ctx_with([], :device), %{ctx_with([], :session) | client_id: "pcl_probe"}] do
         assert visible_actions("vault", ctx) == unconsenting, inspect(ctx.auth_method)
-        refute "commit" in visible_actions("profile", ctx)
-        refute "plan" in visible_actions("profile", ctx)
         refute "begin" in visible_actions("pairing", ctx)
       end
     end
@@ -320,8 +308,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   # Every kind of caller an ingress produces: no credential; a session ahead
   # of its claim; a browser session; a paired device, and each half of one
   # without the other; an API key; a schedule; a webhook; a tincture a
-  # person invokes and a public one (`anonymous: true`); the system; and a
-  # tincture session's upgrade. Each holds no permission, one, or the
+  # person invokes; the system; and a tincture session's upgrade. Each holds no permission, one, or the
   # wildcard, as a member and as a platform administrator, on the external
   # plane and inside a running chain. Contexts are built with explicit
   # permissions: Sanctum.TestContext.local/0 holds :* and would prove nothing.
@@ -337,7 +324,6 @@ defmodule Sanctum.Gate.VisibilityTest do
       ctx_with([], :scheduled),
       ctx_with([], :webhook),
       ctx_with([], :tincture),
-      %{ctx_with([:execute], :tincture) | anonymous: true},
       ctx_with([], :system)
     ]
 
@@ -352,7 +338,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   # The fields a refusal depends on, to name a caller in a failure.
   defp caller(%Context{} = ctx) do
     ctx
-    |> Map.take(~w(plane authenticated user_id anonymous auth_method client_id platform_admin)a)
+    |> Map.take(~w(plane authenticated user_id auth_method client_id platform_admin)a)
     |> Map.put(:permissions, Enum.sort(ctx.permissions))
   end
 
@@ -431,14 +417,13 @@ defmodule Sanctum.Gate.VisibilityTest do
   end
 
   # Every caller over the fields admission reads: the plane; the identity
-  # (authenticated with a user, a user without authentication, neither),
-  # anonymous or not; every authentication method; a paired client or none;
+  # (authenticated with a user, a user without authentication, neither);
+  # every authentication method; a paired client or none;
   # platform administration; and no permission, the one the annotations
   # name, another, or the wildcard.
   defp synthetic_callers do
     for plane <- [:external, :guest],
         {authenticated, user_id} <- [{true, "test_user"}, {false, "test_user"}, {false, nil}],
-        anonymous <- [false, true],
         auth_method <- [
           :session,
           :device,
@@ -458,7 +443,6 @@ defmodule Sanctum.Gate.VisibilityTest do
         permissions: permissions,
         auth_method: auth_method,
         authenticated: authenticated,
-        anonymous: anonymous,
         client_id: client_id,
         platform_admin: platform_admin,
         plane: plane
@@ -530,7 +514,6 @@ defmodule Sanctum.Gate.VisibilityTest do
   defp consent_refusal(nil, _ctx, _in_chain?), do: nil
   defp consent_refusal(:staging, %Context{plane: :guest}, _in_chain?), do: :guest_plane
   defp consent_refusal(_class, %Context{authenticated: false}, _in_chain?), do: :not_authenticated
-  defp consent_refusal(_class, %Context{anonymous: true}, _in_chain?), do: :anonymous
   defp consent_refusal(:interactive, %Context{auth_method: :session}, true), do: nil
 
   defp consent_refusal(:interactive, %Context{auth_method: method}, true),
@@ -587,7 +570,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   end
 
   describe "the anonymous surface is one fact" do
-    test "the anonymous set is exactly session, the health check, a public tincture, a pairing's completion and a certificate's renewal" do
+    test "the anonymous set is exactly session, the health check, a pairing's completion and a certificate's renewal" do
       anonymous =
         for tool_def <- live_tools(),
             name = tool_def["name"],
@@ -599,8 +582,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       expected =
         MapSet.new(~w(
-          session.logout session.read_resource
-          system.status tincture.invoke_public
+          session.logout session.read_resource system.status
         ))
 
       assert anonymous == expected

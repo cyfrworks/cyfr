@@ -3,31 +3,24 @@
 
 defmodule Opus.TinctureTest do
   @moduledoc """
-  `Opus.Tincture.invoke/3`: a tincture invoking one of its
-  dependencies, rooted at the profile its route selects.
+  `Opus.Tincture.invoke/2`: a tincture invoking one of its
+  dependencies, rooted at the tincture's own manifest, for a person
+  signed in, in their own athanor.
 
-  The route decides the profile and nothing else does: a public profile
-  never roots the protected route, and the public route needs the
-  tincture's active public profile at its public address, whoever asks —
-  the caller's own athanor is not consulted, and a tincture with only an
-  owner profile is not there for it. The tincture and its profile are read
-  on every call, so a profile revoked since a surface cached the tincture
-  refuses, and so does a tincture that is gone. A guest-planed context
-  refuses. Every refusal is a typed `%Prima.Refusal{}`. The run starts
-  holding the classes the tincture's declared reads may carry, on its row
+  No profile or consent is read: a tincture runs a dependency its
+  manifest declares, and one it does not declare is refused. The
+  tincture is read on every call, so a tincture that is gone refuses. A
+  guest-planed context refuses. Every refusal is a typed
+  `%Prima.Refusal{}`. The run starts holding no read threads, on its row
   and in its start event.
   """
 
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.ScriptedWorker
-  alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   @dep "r:local.tinc-dep"
   @dep_ref "r:local.tinc-dep:0.1.0"
-  # `Sanctum.TestContext.athanor!/0`'s route slug.
-  @address "@test"
   # The canvas wire's vectors: the invoke a frame posts, and its answer.
   @wire Path.expand("../../../../tests/fixtures/tincture_wire.json", __DIR__)
   @external_resource @wire
@@ -76,8 +69,7 @@ defmodule Opus.TinctureTest do
   end
 
   # A registered tincture that declares `block` beside its entry and the
-  # static dependencies `deps`, by default the dependency alone; its
-  # profiles are each test's own.
+  # static dependencies `deps`, by default the dependency alone.
   defp tincture!(ctx, name, block \\ %{}, deps \\ [%{"ref" => @dep, "reason" => "test"}]) do
     manifest = %{
       "name" => name,
@@ -116,73 +108,40 @@ defmodule Opus.TinctureTest do
     "t:local.#{name}"
   end
 
-  # A profile of `kind` for the tincture `node`, with a head consent that
-  # binds its edge to the dependency.
-  defp profile!(ctx, node, kind, status \\ :active) do
-    id = "prof_#{kind}_#{System.unique_integer([:positive])}"
-    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, node)
-    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, entry)
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{id: id, kind: kind, source_ref: node, label: to_string(kind), status: status},
-        %{
-          id: "consent_#{id}",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: if(kind == :public, do: :edge_only, else: :open_inert),
-          shape_digest: "sha256:shape-#{id}",
-          commit_digest: "sha256:commit-#{id}",
-          resolved_policy:
-            Jason.encode!(%{
-              "canonical" => "jcs-1",
-              "nodes" => %{
-                node => %{
-                  "limits" => AuthorityFixtures.limits_map(),
-                  "edges" => %{"@ingress" => %{}, @dep => %{}}
-                },
-                @dep => %{"limits" => AuthorityFixtures.limits_map(), "edges" => %{}}
-              }
-            }),
-          activation: activation,
-          vault_refs: []
-        }
-      )
-
-    id
-  end
-
-  # The gate's cast arguments for `route`: the public action also names the
-  # tincture's public address, the fixture athanor's slug.
-  defp args(name, route) do
-    base = %{
+  # The gate's cast arguments of `invoke_protected`.
+  defp args(name) do
+    %{
       "publisher" => "local",
       "tincture_name" => name,
       "reference" => @dep_ref,
       "function" => "api#run",
       "args" => %{}
     }
-
-    if route == :public, do: Map.put(base, "athanor", @address), else: base
   end
 
   # A worker service that answers: without one every invocation refuses
-  # as the engine not ready, before any profile is read.
+  # as the engine not ready.
   defp worker!(script \\ []),
     do: start_supervised!({ScriptedWorker, ref: @dep_ref, script: script})
 
-  describe "the route selects the profile" do
-    test "the protected route runs under the owner profile", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-owner")
-      _owner = profile!(ctx, node, :owner)
+  describe "the tool" do
+    test "declares invoke_protected alone: no route runs a tincture for a caller signed in " <>
+           "to no CYFR" do
+      [tool] = Opus.Providers.Tincture.tools()
+
+      assert Enum.map(tool.operations, & &1.action) == ["invoke_protected"]
+      refute "invoke_public" in tool.input_schema["properties"]["action"]["enum"]
+    end
+  end
+
+  describe "a protected invoke" do
+    test "runs the dependency on the tincture's manifest", %{ctx: ctx} do
+      _node = tincture!(ctx, "tinc-owner")
       worker!([%{"answer" => 42}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
       # The answer is the reagent's result itself, and nothing of the run.
-      assert {:ok, %{"answer" => 42}} =
-               Opus.Tincture.invoke(ctx, args("tinc-owner", :protected), :protected)
+      assert {:ok, %{"answer" => 42}} = Opus.Tincture.invoke(ctx, args("tinc-owner"))
 
       assert [%{execution_id: execution_id}] = ScriptedWorker.calls()
       assert is_binary(execution_id)
@@ -192,45 +151,16 @@ defmodule Opus.TinctureTest do
     # endpoint streams that run's events alone.
     test "a protected invoke whose context names its run records its root under that id",
          %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-named")
-      _owner = profile!(ctx, node, :owner)
+      _node = tincture!(ctx, "tinc-named")
       worker!([%{"answer" => 42}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
       id = Prima.UUID7.execution_id()
       named = %{ctx | execution_id: id}
 
-      assert {:ok, %{"answer" => 42}} =
-               Opus.Tincture.invoke(named, args("tinc-named", :protected), :protected)
+      assert {:ok, %{"answer" => 42}} = Opus.Tincture.invoke(named, args("tinc-named"))
 
       assert [%{execution_id: ^id}] = ScriptedWorker.calls()
       assert %{id: ^id} = Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), id)
-    end
-
-    test "a public profile never roots the protected route", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-pub-only")
-      _public = profile!(ctx, node, :public)
-      worker!()
-
-      assert {:error, %Prima.Refusal{class: :consent_required, reason: :no_profile} = refusal} =
-               Opus.Tincture.invoke(ctx, args("tinc-pub-only", :protected), :protected)
-
-      assert refusal.message == Prima.Refusal.message(:consent_required)
-      assert ScriptedWorker.calls() == []
-    end
-
-    test "an owner profile is not there for the public route, whoever asks", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-owner-only")
-      _owner = profile!(ctx, node, :owner)
-      worker!()
-
-      # Indistinguishable from a tincture that does not exist, even for an
-      # authenticated member of its athanor.
-      assert ctx.authenticated
-
-      assert {:error, %Prima.Refusal{class: :not_found}} =
-               Opus.Tincture.invoke(ctx, args("tinc-owner-only", :public), :public)
-
-      assert ScriptedWorker.calls() == []
     end
   end
 
@@ -241,8 +171,7 @@ defmodule Opus.TinctureTest do
       %{"body" => request} = Enum.find(wire["requests"], &(&1["kind"] == "invoke"))
       %{"body" => answer} = Enum.find(wire["answers"], &(&1["kind"] == "invoke"))
 
-      node = tincture!(ctx, "tinc-vector")
-      _owner = profile!(ctx, node, :owner)
+      _node = tincture!(ctx, "tinc-vector")
       worker!([answer["result"]])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
@@ -267,159 +196,13 @@ defmodule Opus.TinctureTest do
     end
   end
 
-  describe "the public route is the tincture's public address" do
-    test "it runs under the address's public profile for a caller of no athanor",
-         %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-public")
-      _public = profile!(ctx, node, :public)
-      worker!([%{"answer" => 7}, %{"answer" => 7}])
-      ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
-      # A person at the public page, and a call over the API: each runs on
-      # the public profile, whatever path admitted it.
-      anonymous =
-        Sanctum.Context.build(
-          instance: Arca.Test.SuiteBoot.instance(),
-          authenticated: false,
-          client_ip: "198.51.100.7"
-        )
-        |> Sanctum.TestContext.via(:prism)
-
-      assert anonymous.athanor_id == nil
-
-      for caller <- [anonymous, Sanctum.TestContext.via(anonymous, :api)] do
-        assert {:ok, %{"answer" => 7}} =
-                 Opus.Tincture.invoke(caller, args("tinc-public", :public), :public)
-      end
-
-      # Each run is the public identity's, in the tincture's own athanor.
-      assert [%{authority: first}, %{authority: second}] = ScriptedWorker.calls()
-      assert first.profile_kind == :public and second.profile_kind == :public
-    end
-
-    test "the caller's own athanor is not consulted", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-elsewhere")
-      _public = profile!(ctx, node, :public)
-      worker!()
-
-      # An address naming no athanor is not found, whatever the caller's.
-      assert {:error, %Prima.Refusal{class: :not_found}} =
-               Opus.Tincture.invoke(
-                 ctx,
-                 Map.put(args("tinc-elsewhere", :public), "athanor", "@no-such-athanor"),
-                 :public
-               )
-
-      assert ScriptedWorker.calls() == []
-    end
-  end
-
-  describe "a member of one athanor at another's public address" do
-    setup do
-      ref = make_ref()
-      test = self()
-
-      :telemetry.attach(
-        {__MODULE__, ref},
-        [:cyfr, :opus, :tincture, :invoke, :start],
-        fn _event, _measurements, meta, _ -> send(test, {ref, :start, meta}) end,
-        nil
-      )
-
-      on_exit(fn -> :telemetry.detach({__MODULE__, ref}) end)
-      {:ok, ref: ref}
-    end
-
-    test "runs as that address's public identity, never as themself", %{ctx: ctx, ref: ref} do
-      {:ok, other} =
-        Sanctum.Tenancy.Athanors.create(ctx.instance, %{
-          id: "ath_tinc_other",
-          name: "Other",
-          slug: "tinc-other",
-          owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
-          created_by: "system"
-        })
-
-      owner_b = %{ctx | athanor_id: other.id}
-
-      {:ok, _dep} =
-        Compendium.Registry.publish_bytes(
-          owner_b,
-          Cyfr.Test.Guests.wasm(:reagent),
-          %{
-            name: "tinc-dep",
-            version: "0.1.0"
-          },
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
-      node = tincture!(owner_b, "tinc-across")
-      _public = profile!(owner_b, node, :public)
-      worker!([%{"answer" => 3}])
-      ScriptedWorker.fresh_limits!(owner_b, [@dep_ref])
-
-      # The caller is an authenticated member of the fixture athanor; the
-      # address names the other one.
-      assert ctx.authenticated and ctx.athanor_id != other.id
-
-      # The context the run is rooted under is read where the run receives
-      # it: this process's own call into the root admission, traced to a
-      # collector (a process's call trace is not delivered to itself).
-      test = self()
-
-      collector =
-        spawn_link(fn ->
-          receive do
-            {:trace, _pid, :call, call} -> send(test, {:rooted, call})
-          end
-        end)
-
-      # A pattern applies only to a loaded module, so it is loaded first, and
-      # a pattern that matched nothing fails here rather than tracing nothing.
-      Code.ensure_loaded!(Opus)
-      on_exit(fn -> :erlang.trace_pattern({Opus, :run_root_edge, 5}, false, [:global]) end)
-      assert :erlang.trace_pattern({Opus, :run_root_edge, 5}, true, [:global]) == 1
-      :erlang.trace(self(), true, [:call, {:tracer, collector}])
-
-      result =
-        Opus.Tincture.invoke(
-          ctx,
-          Map.put(args("tinc-across", :public), "athanor", "@" <> other.slug),
-          :public
-        )
-
-      :erlang.trace(self(), false, [:call])
-      assert {:ok, %{"answer" => 3}} = result
-
-      assert_receive {:rooted, {Opus, :run_root_edge, [run_ctx | _rest]}}
-
-      # The run is the address's public identity: anonymous, holding
-      # `[:execute]` and nothing else, the tincture as its caller as its
-      # user (`Prima.Question.Caller`), in the address's athanor — never the
-      # caller's own standing.
-      assert run_ctx.anonymous
-      assert run_ctx.permissions == MapSet.new([:execute])
-      assert run_ctx.athanor_id == other.id
-      assert run_ctx.user_id == Prima.Question.Caller.encode({:tincture, "local.tinc-across"})
-      refute run_ctx.user_id == ctx.user_id
-
-      assert_receive {^ref, :start, start}
-      assert start.athanor_id == other.id
-      assert start.user_id == run_ctx.user_id
-
-      assert [%{authority: authority}] = ScriptedWorker.calls()
-      assert authority.profile_kind == :public
-    end
-  end
-
   describe "the run a tincture invokes" do
     test "starts holding no read threads, and its start records none", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-seeded")
-      _owner = profile!(ctx, node, :owner)
+      _node = tincture!(ctx, "tinc-seeded")
       worker!([%{"answer" => 1}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
-      assert {:ok, %{"answer" => 1}} =
-               Opus.Tincture.invoke(ctx, args("tinc-seeded", :protected), :protected)
+      assert {:ok, %{"answer" => 1}} = Opus.Tincture.invoke(ctx, args("tinc-seeded"))
 
       assert [%{execution_id: execution_id}] = ScriptedWorker.calls()
 
@@ -430,118 +213,51 @@ defmodule Opus.TinctureTest do
       assert started |> Arca.ExecutionEvents.data() |> Map.keys() == ["attempt"]
     end
 
-    test "runs on its profile's grant with no static dependency declared", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-narrow", %{"actions" => ["entry.search"]}, [])
-      _owner = profile!(ctx, node, :owner)
+    test "is refused when the tincture's manifest declares no edge to it, and nothing runs",
+         %{ctx: ctx} do
+      _node = tincture!(ctx, "tinc-narrow", %{"actions" => ["entry.search"]}, [])
       worker!([%{"answer" => 2}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
-      assert {:ok, %{"answer" => 2}} =
-               Opus.Tincture.invoke(ctx, args("tinc-narrow", :protected), :protected)
+      assert {:error, %Prima.Refusal{class: :forbidden, reason: {:invoke_denied, :edge_only}}} =
+               Opus.Tincture.invoke(ctx, args("tinc-narrow"))
 
-      assert [%{execution_id: execution_id}] = ScriptedWorker.calls()
-
-      assert {:ok, []} = Arca.Execution.read_threads(Sanctum.Context.actor(ctx), execution_id)
+      assert ScriptedWorker.calls() == []
     end
   end
 
-  describe "the tincture and its profile are read on every call" do
-    test "a profile revoked since the tincture was read refuses as unconsented", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-stale")
-      _owner = profile!(ctx, node, :owner, :revoked)
+  describe "the tincture is read on every call" do
+    test "a registry that cannot answer refuses unavailable, and nothing runs", %{ctx: ctx} do
+      _node = tincture!(ctx, "tinc-facts-out")
       worker!()
 
-      assert {:error, %Prima.Refusal{class: :consent_required}} =
-               Opus.Tincture.invoke(ctx, args("tinc-stale", :protected), :protected)
+      Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+
+      assert {:error, %Prima.Refusal{class: :unavailable, reason: :unavailable}} =
+               Opus.Tincture.invoke(ctx, args("tinc-facts-out"))
 
       assert ScriptedWorker.calls() == []
     end
 
-    test "a profile that needs consent again refuses as unconsented, keeping its reason",
-         %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-reconsent")
-      _owner = profile!(ctx, node, :owner, :needs_consent)
-      worker!()
-
-      assert {:error,
-              %Prima.Refusal{
-                class: :consent_required,
-                reason: {:profile_unavailable, :needs_consent}
-              }} = Opus.Tincture.invoke(ctx, args("tinc-reconsent", :protected), :protected)
-
-      assert ScriptedWorker.calls() == []
-    end
-
-    test "a public profile revoked since the page was served is not found", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-unpublished")
-      _public = profile!(ctx, node, :public, :revoked)
+    test "a tincture that is gone is not found", %{ctx: ctx} do
       worker!()
 
       assert {:error, %Prima.Refusal{class: :not_found}} =
-               Opus.Tincture.invoke(ctx, args("tinc-unpublished", :public), :public)
-    end
-
-    for route <- [:public, :protected] do
-      test "a registry that cannot answer refuses unavailable, and nothing runs: #{route}",
-           %{ctx: ctx} do
-        node = tincture!(ctx, "tinc-facts-out")
-        _public = profile!(ctx, node, :public)
-        _owner = profile!(ctx, node, :owner)
-        worker!()
-
-        # On the public route the address and the public profile resolve
-        # first; on either route the version cannot be read.
-        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
-
-        assert {:error, %Prima.Refusal{class: :unavailable, reason: :unavailable}} =
-                 Opus.Tincture.invoke(ctx, args("tinc-facts-out", unquote(route)), unquote(route))
-
-        assert ScriptedWorker.calls() == []
-      end
-    end
-
-    for name <- ["tinc-profiles-out", "tinc-missing"] do
-      test "a profile store that cannot answer refuses the public route unavailable: #{name}",
-           %{ctx: ctx} do
-        node = tincture!(ctx, "tinc-profiles-out")
-        _public = profile!(ctx, node, :public)
-        worker!()
-
-        Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
-
-        assert {:error, %Prima.Refusal{class: :unavailable, reason: :unavailable}} =
-                 Opus.Tincture.invoke(ctx, args(unquote(name), :public), :public)
-
-        assert ScriptedWorker.calls() == []
-      end
-    end
-
-    test "a tincture that is gone is not found on either route", %{ctx: ctx} do
-      worker!()
-
-      for route <- [:public, :protected] do
-        assert {:error, %Prima.Refusal{class: :not_found}} =
-                 Opus.Tincture.invoke(ctx, args("tinc-missing", route), route)
-      end
+               Opus.Tincture.invoke(ctx, args("tinc-missing"))
     end
   end
 
   describe "refusals" do
-    test "a guest-planed context refuses on either route, before anything is read",
-         %{ctx: ctx} do
+    test "a guest-planed context refuses, before anything is read", %{ctx: ctx} do
       guest = %{ctx | plane: :guest}
 
-      for route <- [:public, :protected] do
-        assert {:error,
-                %Prima.Refusal{class: :forbidden, reason: {:guest_plane_call, "tincture"}}} =
-                 Opus.Tincture.invoke(guest, args("tinc-any", route), route)
-      end
+      assert {:error, %Prima.Refusal{class: :forbidden, reason: {:guest_plane_call, "tincture"}}} =
+               Opus.Tincture.invoke(guest, args("tinc-any"))
     end
 
     test "an empty reference is the caller's argument refused, before anything runs",
          %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-empty-ref")
-      _owner = profile!(ctx, node, :owner)
+      _node = tincture!(ctx, "tinc-empty-ref")
       worker!()
 
       # The gate's cast admits any string for a required string argument;
@@ -549,23 +265,18 @@ defmodule Opus.TinctureTest do
       assert {:error,
               %Prima.Refusal{class: :invalid_argument, reason: {:invalid_reference, _}} =
                 refusal} =
-               Opus.Tincture.invoke(
-                 ctx,
-                 Map.put(args("tinc-empty-ref", :protected), "reference", ""),
-                 :protected
-               )
+               Opus.Tincture.invoke(ctx, Map.put(args("tinc-empty-ref"), "reference", ""))
 
       assert refusal.message =~ "Invalid reference"
       assert ScriptedWorker.calls() == []
     end
 
     test "with no worker service answering, execution is unavailable", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-no-engine")
-      _owner = profile!(ctx, node, :owner)
+      _node = tincture!(ctx, "tinc-no-engine")
       Application.put_env(:cyfr, :locus_runtime_workers, [])
 
       assert {:error, %Prima.Refusal{class: :unavailable, reason: :execution_unavailable}} =
-               Opus.Tincture.invoke(ctx, args("tinc-no-engine", :protected), :protected)
+               Opus.Tincture.invoke(ctx, args("tinc-no-engine"))
     end
   end
 
@@ -595,8 +306,7 @@ defmodule Opus.TinctureTest do
 
     test "opens another tincture's route refused in the run's own words, and nothing runs",
          %{issuer: issuer} do
-      node = tincture!(issuer, "tinc-unlisted")
-      _owner = profile!(issuer, node, :owner)
+      _node = tincture!(issuer, "tinc-unlisted")
       worker!([%{"answer" => 1}])
       narrowed = key_ctx!(issuer, "listed-elsewhere", ["t:local.tinc-listed"])
 
@@ -606,29 +316,44 @@ defmodule Opus.TinctureTest do
                 reason: :key_tool_not_named,
                 message:
                   "This API key may run only the tools named when it was made, and this is not one of them."
-              }} = Opus.Tincture.invoke(narrowed, args("tinc-unlisted", :protected), :protected)
+              }} = Opus.Tincture.invoke(narrowed, args("tinc-unlisted"))
 
       assert ScriptedWorker.calls() == []
     end
 
-    test "opens a listed tincture's route, whose dependency runs on the person's grant",
+    test "opens a listed tincture's route, whose dependency runs on the tincture's manifest",
          %{issuer: issuer} do
-      node = tincture!(issuer, "tinc-listed")
-      _owner = profile!(issuer, node, :owner)
+      _node = tincture!(issuer, "tinc-listed")
       worker!([%{"answer" => 1}, %{"answer" => 2}])
       ScriptedWorker.fresh_limits!(issuer, [@dep_ref])
       narrowed = key_ctx!(issuer, "listed", ["t:local.tinc-listed"])
 
       # The person's own call runs, so the key's run below is the key's
-      # own success under the same grant, not a refusal both share.
-      assert {:ok, %{"answer" => 1}} =
-               Opus.Tincture.invoke(issuer, args("tinc-listed", :protected), :protected)
+      # own success on the same manifest, not a refusal both share.
+      assert {:ok, %{"answer" => 1}} = Opus.Tincture.invoke(issuer, args("tinc-listed"))
+      assert {:ok, %{"answer" => 2}} = Opus.Tincture.invoke(narrowed, args("tinc-listed"))
 
-      assert {:ok, %{"answer" => 2}} =
-               Opus.Tincture.invoke(narrowed, args("tinc-listed", :protected), :protected)
+      assert [%{execution_id: _}, %{execution_id: _}] = ScriptedWorker.calls()
+    end
 
-      assert [%{authority: %{profile_kind: :owner}}, %{authority: %{profile_kind: :owner}}] =
-               ScriptedWorker.calls()
+    # The arguments name the tincture, never the caller: the person's own
+    # call and the key's are each its own run, so only its own standing
+    # answers cover it, never the tincture's.
+    test "each caller's run names that caller, never the tincture its arguments name",
+         %{issuer: issuer} do
+      _node = tincture!(issuer, "tinc-callers")
+      worker!([%{"answer" => 1}, %{"answer" => 2}])
+      ScriptedWorker.fresh_limits!(issuer, [@dep_ref])
+      narrowed = key_ctx!(issuer, "callers", ["t:local.tinc-callers"])
+
+      assert {:ok, %{"answer" => 1}} = Opus.Tincture.invoke(issuer, args("tinc-callers"))
+      assert {:ok, %{"answer" => 2}} = Opus.Tincture.invoke(narrowed, args("tinc-callers"))
+
+      callers =
+        for %{execution_id: id} <- ScriptedWorker.calls(),
+            do: Arca.Repo.get!(Arca.Schemas.Execution, id).caller
+
+      assert callers == ["person", "key:" <> narrowed.api_key_id]
     end
   end
 
@@ -653,12 +378,12 @@ defmodule Opus.TinctureTest do
 
     test "an invocation is one start and one stop, a refusal carried as its class",
          %{ctx: ctx, ref: ref} do
-      node = tincture!(ctx, "tinc-telemetry")
-      _public = profile!(ctx, node, :public)
+      # The tincture declares no dependency, so its invoke is denied.
+      node = tincture!(ctx, "tinc-telemetry", %{}, [])
       worker!()
 
-      assert {:error, %Prima.Refusal{class: :consent_required}} =
-               Opus.Tincture.invoke(ctx, args("tinc-telemetry", :protected), :protected)
+      assert {:error, %Prima.Refusal{class: :forbidden}} =
+               Opus.Tincture.invoke(ctx, args("tinc-telemetry"))
 
       assert_receive {^ref, [:cyfr, :opus, :tincture, :invoke, :start], _, start}
       assert start.tincture_ref == node
@@ -669,7 +394,7 @@ defmodule Opus.TinctureTest do
 
       assert is_integer(ms)
       assert stop.status == :error
-      assert %Prima.Refusal{class: :consent_required} = stop.error
+      assert %Prima.Refusal{class: :forbidden} = stop.error
       # The handler runs in the invoking process: a third event would be here.
       refute_received {^ref, _, _, _}
     end

@@ -287,7 +287,6 @@ defmodule Arca.TenantIsolationTest do
           cron_expression: "*/5 * * * *",
           reference: "r:local.test:0.1.0",
           resolved_reference: "r:local.test:0.1.0",
-          profile_id: "prof_test",
           athanor_id: ctx_a.athanor_id,
           cap: 1_000
         })
@@ -299,7 +298,6 @@ defmodule Arca.TenantIsolationTest do
           cron_expression: "*/10 * * * *",
           reference: "r:local.test:0.1.0",
           resolved_reference: "r:local.test:0.1.0",
-          profile_id: "prof_test",
           athanor_id: ctx_b.athanor_id,
           cap: 1_000
         })
@@ -323,7 +321,6 @@ defmodule Arca.TenantIsolationTest do
           cron_expression: "*/5 * * * *",
           reference: "r:local.test:0.1.0",
           resolved_reference: "r:local.test:0.1.0",
-          profile_id: "prof_test",
           athanor_id: ctx_a.athanor_id,
           cap: 1_000
         })
@@ -342,7 +339,6 @@ defmodule Arca.TenantIsolationTest do
           cron_expression: "*/5 * * * *",
           reference: "r:local.test:0.1.0",
           resolved_reference: "r:local.test:0.1.0",
-          profile_id: "prof_test",
           athanor_id: ctx_a.athanor_id,
           cap: 1_000
         })

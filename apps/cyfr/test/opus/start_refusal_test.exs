@@ -168,17 +168,13 @@ defmodule Opus.StartRefusalTest do
         }
       })
 
-    profile = %{
-      profile_id: "prof-start-refusal",
-      consent_id: "consent-start-refusal",
+    spec = %{
       source_ref: @node,
-      kind: :owner,
-      invoke_mode: :open_inert,
       activation: %{@node => "sha256:act-start-refusal"}
     }
 
     {:ok, authority} =
-      Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+      Authority.root(spec, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
 
     authority
   end

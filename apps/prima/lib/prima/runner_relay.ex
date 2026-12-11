@@ -43,15 +43,16 @@ defmodule Prima.RunnerRelay do
         an `egress_pin` answer it relayed: the runner names a pin, never
         an address.
       * an attached fetch: `call_id` (the runner's name for it,
-        `Prima.AttachedRequest.valid_call_id?/1`), `connection` (the need
-        it is made on), `purpose` (`fetch` or `stream`), `method`, `url`
+        `Prima.AttachedRequest.valid_call_id?/1`), `ask_no` (its number,
+        a guarded call's, `Prima.HostAPI.valid_ask_no?/1`), `connection`
+        (the need it is made on), `purpose` (`fetch` or `stream`), `method`, `url`
         (the guest's absolute `http` or `https` URL), `headers` and
         `body`. It asks for no pin: the service posts it to CYFR as an
         `attached_fetch` host call (`Prima.AttachedRequest`, member for
         member, its body sent as base64 when not empty) and relays the
         answer.
-      A pinned fetch carries none of `call_id`, `connection`, `purpose`
-      and `url`, an attached fetch neither `pin` nor `path`, and a fetch
+      A pinned fetch carries none of `call_id`, `ask_no`, `connection`,
+      `purpose` and `url`, an attached fetch neither `pin` nor `path`, and a fetch
       naming both a pin and a connection, or neither, is refused.
     * `credit` — `re` (the `fetch` it is for) and `bytes`: how many more
       bytes of that fetch's answer body the runner will take.
@@ -77,8 +78,10 @@ defmodule Prima.RunnerRelay do
       sealed answer as received): a refusal before the request was
       admitted. The runner verifies the header under the attempt's call
       key, opens the answer as that call's, and takes it only when it
-      names the fetch's `call_id`. It comes before any `attached_frame`,
-      and none follows it.
+      names the fetch's `call_id`; a refusal by the fetch's number
+      (`asked`, `line_denied`, `Prima.HostAPI`'s "A guarded call's
+      number") names its `ask_no` beside it. It comes before any
+      `attached_frame`, and none follows it.
 
   Either side:
 
@@ -228,7 +231,7 @@ defmodule Prima.RunnerRelay do
                      {"timeout",
                       "the attempt's deadline or the node's timeout passed before the answer ended"},
                      {"connect_timeout", "the pinned address was not connected to in time"},
-                     {"rate_limited", "the consented rate is exhausted"},
+                     {"rate_limited", "the node's rate is exhausted"},
                      {"method_blocked", "the method is outside the edge's egress methods"},
                      {"scheme_blocked", "the scheme is outside the edge's egress schemes"},
                      {"domain_blocked", "the host is outside the edge's egress domains"},
@@ -323,6 +326,7 @@ defmodule Prima.RunnerRelay do
   # shape.
   @attached_fetch [
     call_id: :call_id,
+    ask_no: :ask_no,
     connection: :connection,
     purpose: :purpose,
     method: :method,
@@ -687,6 +691,9 @@ defmodule Prima.RunnerRelay do
   defp write(:call_id, name, value),
     do: if(AttachedRequest.valid_call_id?(value), do: value, else: invalid(name))
 
+  defp write(:ask_no, name, value),
+    do: if(HostAPI.valid_ask_no?(value), do: value, else: invalid(name))
+
   defp write(:connection, name, value), do: write_matching(@connection, name, value)
   defp write(:purpose, _name, value) when value in @purposes, do: value
   defp write(:url, name, value), do: if(url?(value), do: value, else: invalid(name))
@@ -879,6 +886,10 @@ defmodule Prima.RunnerRelay do
 
   defp read(:connection, name, value) when is_binary(value),
     do: matching(@connection, name, value)
+
+  defp read(:ask_no, name, value) when is_integer(value) do
+    if HostAPI.valid_ask_no?(value), do: {:ok, value}, else: {:error, {:invalid_field, name}}
+  end
 
   defp read(:purpose, name, value) when is_binary(value) do
     if value in @purposes, do: {:ok, value}, else: {:error, {:invalid_field, name}}

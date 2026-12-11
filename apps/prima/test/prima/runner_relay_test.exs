@@ -371,15 +371,18 @@ defmodule Prima.RunnerRelayTest do
         |> Enum.map(&frame(json(&1)))
         |> Enum.filter(&(&1.kind == kind))
 
-    test "names its connection and call id and no pin, and the service posts it member for member" do
-      [_pinned, attached, refused_fetch] = frames_of(:fetch)
+    test "names its connection, call id and number and no pin, and the service posts it member for member" do
+      [pinned, attached, refused_fetch] = frames_of(:fetch)
       assert Map.has_key?(attached, :connection) and not Map.has_key?(attached, :pin)
       refute Map.has_key?(attached, :path)
       assert AttachedRequest.valid_call_id?(attached.call_id)
+      assert HostAPI.valid_ask_no?(attached.ask_no)
+      refute Map.has_key?(pinned, :ask_no)
 
       # The service's conversion: the relay body decoded, sent as base64.
       request = %AttachedRequest{
         call_id: refused_fetch.call_id,
+        ask_no: refused_fetch.ask_no,
         connection: refused_fetch.connection,
         method: refused_fetch.method,
         url: refused_fetch.url,
@@ -451,6 +454,7 @@ defmodule Prima.RunnerRelayTest do
         kind: :fetch,
         attempt: @attempt,
         call_id: "AAECAwQFBgcICQoLDA0ODw",
+        ask_no: 2,
         connection: "api_key",
         purpose: "fetch",
         method: "GET",
@@ -494,6 +498,7 @@ defmodule Prima.RunnerRelayTest do
         kind: :fetch,
         attempt: @attempt,
         call_id: "AAECAwQFBgcICQoLDA0ODw",
+        ask_no: 2,
         connection: "api_key",
         purpose: "stream",
         method: "POST",
@@ -539,6 +544,7 @@ defmodule Prima.RunnerRelayTest do
         kind: :fetch,
         attempt: @attempt,
         call_id: "AAECAwQFBgcICQoLDA0ODw",
+        ask_no: 2,
         connection: "api_key",
         purpose: "fetch",
         method: "GET",
@@ -569,6 +575,7 @@ defmodule Prima.RunnerRelayTest do
     test "a runner's host call never names attached_fetch: the service posts it" do
       refute :attached_fetch in RunnerRelay.ops()
       refute :runner_exited in RunnerRelay.ops()
+      assert :secret_get in RunnerRelay.ops()
       assert :attached_fetch in HostAPI.callbacks()
       assert :attached_frame in RunnerRelay.kinds() and :attached_refusal in RunnerRelay.kinds()
       assert RunnerRelay.sender(:attached_frame) == :service
@@ -826,6 +833,7 @@ defmodule Prima.RunnerRelayTest do
         kind: :fetch,
         attempt: @attempt,
         call_id: "AAECAwQFBgcICQoLDA0ODw",
+        ask_no: 2,
         connection: "api_key",
         purpose: "fetch",
         method: "GET",

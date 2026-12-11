@@ -119,8 +119,6 @@ defmodule Sanctum.Policy.Enforcement do
       decision: to_string(decision),
       host_policy_snapshot: snapshot,
       decision_reason: attrs[:decision_reason],
-      # Store runtime facts; join attribution from immutable consent rows on read.
-      consent_id: attrs[:consent_id],
       activation_digest: attrs[:activation_digest],
       dep_ref: attrs[:dep_ref],
       need: attrs[:need],
@@ -185,7 +183,6 @@ defmodule Sanctum.Policy.Enforcement do
         :user_id,
         :athanor_id,
         :decision_reason,
-        :consent_id,
         :activation_digest,
         :dep_ref,
         :need,

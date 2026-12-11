@@ -4,14 +4,10 @@
 defmodule Prima.ManifestTinctureTest do
   @moduledoc """
   The frame, streams, actions and canvas blocks: their shapes, read into
-  `Prima.Manifest.Tincture`, refused at every manifest write when wrong,
-  and their digest — the same for two declarations that mean the same
-  thing, and moved by a declaration that asks for more; the frame's size
-  hint, held to its bounds, left out of the digest and declaring nothing
-  on its own; the canvas block's bounds, and its prefs and chrome left
-  out of the digest; what a canvas reads of a card's params, kept with
-  the block and out of the digest, and the acts on a card it sends, in
-  it; and an app's subjects.
+  `Prima.Manifest.Tincture` and refused at every manifest write when
+  wrong; the frame's size hint, held to its bounds; the canvas block's
+  bounds; what a canvas reads of a card's params, kept with the block,
+  and the acts on a card it sends; and an app's subjects.
   """
 
   use ExUnit.Case, async: true
@@ -56,6 +52,7 @@ defmodule Prima.ManifestTinctureTest do
            }
 
     assert decl.desktop == nil
+    refute Tincture.canvas?(decl)
     assert decl.subjects == []
 
     assert decl.actions == ["execution.list", "records.get"]
@@ -64,14 +61,11 @@ defmodule Prima.ManifestTinctureTest do
     assert Manifest.validate(manifest(@declared), fn _ -> true end) == :ok
   end
 
-  test "a manifest that declares none of the blocks reads as the empty declaration, and is not declared" do
+  test "a manifest that declares none of the blocks reads as the empty declaration" do
     assert {:ok, %Tincture{frame: %Frame{capabilities: []}, streams: [], actions: []}} =
              Tincture.from_manifest(manifest(%{"entry" => "index.html"}))
 
     assert {:ok, %Tincture{}} = Tincture.from_manifest(%{"name" => "db"})
-    refute Tincture.declared?(manifest(%{"entry" => "index.html"}))
-    refute Tincture.declared?(%{})
-    assert Tincture.declared?(manifest(%{"actions" => []}))
   end
 
   # The seed's immutable versions still declare `window` hints, which
@@ -104,57 +98,22 @@ defmodule Prima.ManifestTinctureTest do
     refused(%{"subjects" => "run"})
   end
 
+  test "a page talks to CYFR alone: a manifest that declares connect is refused at every write" do
+    for connect <- [["api.example.com"], [], "api.example.com"] do
+      assert {:error, {:invalid_manifest, [{:invalid_tincture, sentence}]}} =
+               Manifest.validate(manifest(%{"connect" => connect}), fn _path -> true end)
+
+      assert sentence =~ "tincture.connect is not a key a tincture declares"
+    end
+
+    assert :ok = Manifest.validate(manifest(%{"entry" => "index.html"}), fn _path -> true end)
+  end
+
   test "frame.placement is no part of the grammar: a declaration naming it is refused" do
     for placement <- ["canvas", "desktop", nil] do
       assert refused(%{"frame" => %{"placement" => placement}}) ==
                "tincture.frame declares unknown key(s): placement"
     end
-  end
-
-  test "the digest is the same for declarations that mean the same thing" do
-    {:ok, one} = Tincture.from_manifest(manifest(@declared))
-
-    reordered =
-      @declared
-      |> put_in(["frame", "capabilities"], ["fullscreen", "pointer_lock", "fullscreen"])
-      |> Map.put("actions", ["records.get", "execution.list"])
-
-    {:ok, two} = Tincture.from_manifest(manifest(reordered))
-
-    assert Tincture.digest(one) == Tincture.digest(two)
-    assert "sha256:" <> hex = Tincture.digest(one)
-    assert byte_size(hex) == 64
-
-    # Background defaults to false: absent and false are one declaration.
-    {:ok, explicit} =
-      Tincture.from_manifest(manifest(put_in(@declared, ["frame", "background"], false)))
-
-    assert Tincture.digest(explicit) == Tincture.digest(one)
-  end
-
-  test "a declaration that asks for more moves the digest" do
-    {:ok, base} = Tincture.from_manifest(manifest(@declared))
-    digest = Tincture.digest(base)
-
-    for more <- [
-          put_in(@declared, ["frame", "capabilities"], ["pointer_lock", "fullscreen", "gamepad"]),
-          put_in(@declared, ["frame", "background"], true),
-          Map.update!(@declared, "actions", &["records.delete" | &1]),
-          Map.update!(@declared, "streams", &[%{"name" => "builds.progress"} | &1]),
-          put_in(@declared, ["streams"], [%{"name" => "executions.deltas", "subject" => "exec_1"}])
-        ] do
-      {:ok, wider} = Tincture.from_manifest(manifest(more))
-      refute Tincture.digest(wider) == digest
-    end
-  end
-
-  test "the canonical form is what the digest is taken over" do
-    {:ok, decl} = Tincture.from_manifest(manifest(@declared))
-    canonical = Tincture.canonical(decl)
-
-    assert canonical["frame"]["capabilities"] == ["fullscreen", "pointer_lock"]
-    assert canonical["actions"] == ["execution.list", "records.get"]
-    assert {:ok, Tincture.digest(decl)} == Prima.JCS.hash(canonical)
   end
 
   describe "the size hint" do
@@ -207,36 +166,6 @@ defmodule Prima.ManifestTinctureTest do
       refused(size.(%{"min" => %{"w" => 400.5, "h" => 640}}))
       refused(size.(%{"min" => %{"w" => "400", "h" => 640}}))
     end
-
-    test "is left out of the digest, and a frame block holding only it declares nothing" do
-      {:ok, plain} = Tincture.from_manifest(manifest(@declared))
-      {:ok, sized} = Tincture.from_manifest(manifest(put_in(@declared, ["frame", "size"], @size)))
-
-      assert Tincture.digest(sized) == Tincture.digest(plain)
-      refute Map.has_key?(Tincture.canonical(sized)["frame"], "size")
-
-      # A frame block declares only what names reach: a capability or
-      # background true.
-      for frame <- [
-            %{},
-            %{"size" => @size},
-            %{"size" => %{}},
-            %{"capabilities" => []},
-            %{"background" => false, "size" => @size}
-          ] do
-        refute Tincture.declared?(manifest(%{"entry" => "index.html", "frame" => frame})),
-               inspect(frame)
-      end
-
-      for frame <- [
-            %{"capabilities" => ["pointer_lock"]},
-            %{"background" => true, "size" => @size}
-          ] do
-        assert Tincture.declared?(manifest(%{"frame" => frame})), inspect(frame)
-      end
-
-      assert Tincture.declared?(manifest(%{"frame" => %{"size" => @size}, "actions" => []}))
-    end
   end
 
   describe "the blocks" do
@@ -257,31 +186,6 @@ defmodule Prima.ManifestTinctureTest do
       assert refused(%{"canvas" => %{"controls" => []}}) ==
                "tincture.canvas declares unknown key(s): controls"
     end
-
-    # An app's canonical form is exactly its frame, streams and actions, as
-    # it was before the canvas block: the digest below is the one main's
-    # module took of this declaration before the block existed, so a grant
-    # bound to an app's digest holds across the change, and holds with a
-    # size hint added.
-    test "an app's canonical form is its frame, streams and actions, and nothing else" do
-      {:ok, decl} = Tincture.from_manifest(manifest(@declared))
-
-      assert Tincture.canonical(decl) == %{
-               "frame" => %{
-                 "capabilities" => ["fullscreen", "pointer_lock"],
-                 "background" => false
-               },
-               "streams" => [%{"name" => "executions.deltas", "subject" => "*"}],
-               "actions" => ["execution.list", "records.get"]
-             }
-
-      assert Tincture.digest(decl) ==
-               "sha256:5e0be972903648502f627474d4d0eec0639b3c7964eb95140396a51244a31b78"
-
-      {:ok, sized} = Tincture.from_manifest(manifest(put_in(@declared, ["frame", "size"], @size)))
-      assert Tincture.digest(sized) == Tincture.digest(decl)
-      refute Tincture.canvas?(decl)
-    end
   end
 
   describe "the canvas block" do
@@ -298,14 +202,6 @@ defmodule Prima.ManifestTinctureTest do
     }
 
     defp desktop(block), do: %{"canvas" => block}
-
-    defp desktop_digest(block),
-      do:
-        block
-        |> desktop()
-        |> manifest()
-        |> Tincture.from_manifest()
-        |> then(fn {:ok, d} -> Tincture.digest(d) end)
 
     test "reads into the struct, its data and feeds becoming its streams" do
       assert {:ok, %Tincture{} = decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
@@ -338,7 +234,6 @@ defmodule Prima.ManifestTinctureTest do
         assert {:ok, decl} = Tincture.from_manifest(unknown)
         refute Tincture.canvas?(decl), key
         assert decl.streams == [], key
-        refute Tincture.declared?(unknown), key
       end
 
       assert {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
@@ -357,8 +252,6 @@ defmodule Prima.ManifestTinctureTest do
       assert Tincture.canvas?(decl)
       assert decl.streams == []
       assert decl.desktop == %Tincture.Desktop{}
-      assert Tincture.declared?(manifest(desktop(%{})))
-      assert Tincture.canonical(decl)["canvas"] == %{}
 
       # Each key alone.
       for key <- Tincture.desktop_keys() do
@@ -372,32 +265,6 @@ defmodule Prima.ManifestTinctureTest do
         assert refused(%{"canvas" => %{}, "streams" => streams}) ==
                  "a tincture.canvas lists no tincture.streams: its data and feeds are the streams it reads"
       end
-    end
-
-    test "the digest covers data and feeds, and not prefs or chrome" do
-      base = desktop_digest(@desktop)
-
-      for wider <- [
-            Map.update!(@desktop, "data", &(["runs.changes" | tl(&1)] ++ ["threads.changes"])),
-            Map.put(@desktop, "data", ["runs.changes"]),
-            Map.update!(@desktop, "feeds", &["markets" | &1]),
-            Map.put(@desktop, "feeds", ["weather"])
-          ] do
-        refute desktop_digest(wider) == base, inspect(wider)
-      end
-
-      for same <- [
-            Map.delete(@desktop, "prefs"),
-            put_in(@desktop, ["prefs", "canvas", "fields", "dense"], %{"type" => "boolean"}),
-            Map.delete(@desktop, "chrome"),
-            Map.put(@desktop, "chrome", "themes/night.css")
-          ] do
-        assert desktop_digest(same) == base, inspect(same)
-      end
-
-      # Becoming a desktop asks again, whatever the block holds.
-      {:ok, app} = Tincture.from_manifest(manifest(%{"actions" => []}))
-      refute desktop_digest(%{}) == Tincture.digest(app)
     end
 
     # A tracker's reading and its unit: what a canvas reads of a card's params.
@@ -448,22 +315,6 @@ defmodule Prima.ManifestTinctureTest do
       end
     end
 
-    test "params stays out of the digest: the same with it, without it and with another layout" do
-      base = desktop_digest(@desktop)
-
-      for same <- [
-            Map.put(@desktop, "params", @tracker),
-            Map.put(@desktop, "params", %{"type" => "number"}),
-            Map.put(
-              @desktop,
-              "params",
-              put_in(@tracker, ["fields", "note"], %{"type" => "string"})
-            )
-          ] do
-        assert desktop_digest(same) == base, inspect(same["params"])
-      end
-    end
-
     @playground %{"x" => 6000, "y" => 500, "w" => 3500, "h" => 6000}
 
     test "playground is where the playground's window opens: a rectangle in hundredths, " <>
@@ -498,19 +349,6 @@ defmodule Prima.ManifestTinctureTest do
             true
           ] do
         assert refused(desktop(Map.put(@desktop, "playground", rect))) == sentence, inspect(rect)
-      end
-    end
-
-    test "playground stays out of the digest: a canvas that gains or moves it is not asked " <>
-           "its grant again" do
-      base = desktop_digest(@desktop)
-
-      for rect <- [@playground, %{"x" => 0, "y" => 0, "w" => 10_000, "h" => 10_000}] do
-        block = Map.put(@desktop, "playground", rect)
-        assert desktop_digest(block) == base, inspect(rect)
-
-        {:ok, decl} = Tincture.from_manifest(manifest(desktop(block)))
-        refute Map.has_key?(Tincture.canonical(decl)["canvas"], "playground")
       end
     end
 
@@ -549,42 +387,6 @@ defmodule Prima.ManifestTinctureTest do
           ] do
         assert refused(desktop(Map.put(@desktop, "acts", acts))) == sentence, inspect(acts)
       end
-    end
-
-    # The digest a grant to this block is bound to: a canvas that declares
-    # no act keeps every grant it holds.
-    test "acts are in the digest: a block without them keeps its digest, and each set of acts " <>
-           "declared moves it" do
-      base = desktop_digest(@desktop)
-      assert base == "sha256:fdadb3bf8ac470386780efe36ada23a9ba13d89d152f8c924921340ccddb6f15"
-      assert desktop_digest(Map.put(@desktop, "acts", [])) == base
-
-      {:ok, decl} = Tincture.from_manifest(manifest(desktop(@desktop)))
-      refute Map.has_key?(Tincture.canonical(decl)["canvas"], "acts")
-
-      sets = [
-        ["answer.words"],
-        ["dismiss"],
-        ["change.words"],
-        ["change.params"],
-        ["answer.words", "dismiss"],
-        ["answer.words", "dismiss", "change.words", "change.params"]
-      ]
-
-      digests = for acts <- sets, do: desktop_digest(Map.put(@desktop, "acts", acts))
-      assert base not in digests
-      assert Enum.uniq(digests) == digests
-
-      # A set is a set: its order is no part of what it declares.
-      assert desktop_digest(Map.put(@desktop, "acts", ["dismiss", "answer.words"])) ==
-               desktop_digest(Map.put(@desktop, "acts", ["answer.words", "dismiss"]))
-
-      {:ok, decl} =
-        Tincture.from_manifest(
-          manifest(desktop(Map.put(@desktop, "acts", ["dismiss", "answer.words"])))
-        )
-
-      assert Tincture.canonical(decl)["canvas"]["acts"] == ["answer.words", "dismiss"]
     end
 
     # Review of A1, finding 1: a refused entry that is itself falsy was
@@ -752,22 +554,14 @@ defmodule Prima.ManifestTinctureTest do
   end
 
   describe "a tincture's subjects" do
-    test "are kinds of run, thread, schedule, entry and file, each once, and declare nothing" do
+    test "are kinds of run, thread, schedule, entry and file, each once" do
       assert Tincture.subject_kinds() == ~w(run thread schedule entry file)
       app = %{"subjects" => ["run", "file"]}
 
       assert {:ok, %Tincture{subjects: ["run", "file"]} = decl} =
                Tincture.from_manifest(manifest(app))
 
-      refute Tincture.declared?(manifest(app))
       assert Manifest.validate(manifest(app), fn _ -> true end) == :ok
-
-      {:ok, plain} = Tincture.from_manifest(manifest(@declared))
-
-      {:ok, subjected} =
-        Tincture.from_manifest(manifest(Map.put(@declared, "subjects", Tincture.subject_kinds())))
-
-      assert Tincture.digest(subjected) == Tincture.digest(plain)
       assert decl.desktop == nil
 
       assert refused(%{"subjects" => ["note"]}) =~

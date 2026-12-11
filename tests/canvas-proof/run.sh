@@ -13,7 +13,7 @@
 # What the person does goes through the console's own path and the gate
 # (the release fixture's `console`): the layout, a workspace thread's
 # arrangement and its archive, `canvas.write`, `feed.bind` and
-# `feed.remove`. The feed's source, its profile, each fixed result the
+# `feed.remove`. The feed's source, each fixed result the
 # feeds show and each workspace thread Aqua would open and name a canvas
 # for are the proof's own fixture (fixture.exs): no run executes, and no
 # model or execution worker is started.
@@ -172,28 +172,13 @@ for published in \
   "$HERE/tinctures/canvas-broken canvas-broken" \
   "$HERE/tinctures/canvas-probe canvas-probe"; do
   read -r dir name <<<"$published"
-  answer="$(server_fixture "$CELL" tincture "$user_id" "$dir" "$name" private)"
+  answer="$(server_fixture "$CELL" tincture "$user_id" "$dir" "$name")"
   printf '%s' "$answer" | grep -q '"entry":"' || fail "$name was not published: $answer"
-  # A tincture's frame, a canvas's among them, opens only under the
-  # person's grant.
-  server_fixture "$CELL" grant "$TOKEN" "$name" >/dev/null
 done
-
-# The shipped canvas is installed by the seed; its page reads four bus
-# streams and its thread's cards, so the person grants it (version 0.10.0)
-# before the proof shows it, as they grant every canvas.
-server_fixture "$CELL" grant "$TOKEN" canvas 0.10.0 >/dev/null
-# The shipped kanban, overview and village, which the seed installs beside
-# it, read their thread's cards, the overview how the CYFR stands too; the
-# person grants each (1.0.0).
-server_fixture "$CELL" grant "$TOKEN" kanban 1.0.0 >/dev/null
-server_fixture "$CELL" grant "$TOKEN" overview 1.0.0 >/dev/null
-server_fixture "$CELL" grant "$TOKEN" village 1.0.0 >/dev/null
 
 source_answer="$(canvas_fixture source "$TOKEN" candles)"
 [ -n "$source_answer" ] || fail "the feed's source was not published"
 SOURCE="$(field "$source_answer" reference)"
-PROFILE="$(field "$source_answer" profile_id)"
 
 # The person's feeds, by name: name -> binding id. Binding ids name no
 # credential; the proof names a feed by its name, or a binding the fixture
@@ -204,7 +189,7 @@ declare -A FEEDS=()
 # args `$3` and actions `$4`, through the console. Answers the console's
 # answer.
 bind_feed() {
-  console feed/bind "{\"name\":\"$1\",\"label\":\"$5\",\"reference\":\"$SOURCE\",\"profile_id\":\"$PROFILE\",\"function\":\"api#run\",\"args\":$3,\"interval_minutes\":$2,\"actions\":$4}"
+  console feed/bind "{\"name\":\"$1\",\"label\":\"$5\",\"reference\":\"$SOURCE\",\"function\":\"api#run\",\"args\":$3,\"interval_minutes\":$2,\"actions\":$4}"
 }
 
 CANDLE_ACTIONS='[{"name":"buy","label":"Buy","kind":"run","function":"api#run","args":{"trap":false}},{"name":"refresh","label":"Refresh","kind":"refresh"}]'
@@ -254,7 +239,6 @@ for written in "markets $READS_CANDLES" "measure {}"; do
   read -r canvas desktop <<<"$written"
   answer="$(canvas_fixture write "$TOKEN" "$canvas" "$canvas" "$desktop")"
   printf '%s' "$answer" | grep -q '"ok"' || fail "canvas $canvas was not written: $answer"
-  server_fixture "$CELL" grant "$TOKEN" "$canvas" "$(field "$answer" ok version)" >/dev/null
 done
 
 # The person's layout, version 4, published through the console at the
@@ -296,15 +280,8 @@ answer_ask() {
   op="$(asked "$ask" op)"
   case "$op" in
     write)
-      # The written version granted as the person grants it from the
-      # shell's prompt, before the proof shows it: a write whose version is
-      # left ungranted answers the grant's failure instead.
       arg="$(asked "$ask" canvas)"
       ANSWER="$(canvas_fixture write "$TOKEN" "$arg" "$(asked "$ask" kind)" "$(asked "$ask" desktop)")"
-      if printf '%s' "$ANSWER" | grep -q '"ok"' &&
-        ! server_fixture "$CELL" grant "$TOKEN" "$arg" "$(field "$ANSWER" ok version)" >/dev/null; then
-        ANSWER="{\"error\":\"the written version of $arg was not granted\"}"
-      fi
       ;;
     versions)
       # The proof's canvases are the person's own, asked by name as write

@@ -60,7 +60,6 @@ defmodule Arca.CipherRotationTest do
         signature_header: "x-cyfr-signature",
         args_template: "{}",
         enabled: true,
-        profile_id: "prof_test",
         athanor_id: @athanor,
         inserted_at: now(),
         updated_at: now()

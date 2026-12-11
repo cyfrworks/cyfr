@@ -18,17 +18,6 @@ defmodule Arca.SharesTest do
     {:ok, terry: terry, entry: entry!(terry.actor)}
   end
 
-  # The platform administrator's mark, set on the row as the installation's
-  # first admission writes it.
-  defp administrator!(user_id) do
-    {1, _} =
-      Arca.Repo.update_all(from(u in Arca.Schemas.User, where: u.id == ^user_id),
-        set: [platform_admin_at: DateTime.utc_now()]
-      )
-
-    :ok
-  end
-
   defp offered_ids(user_id) do
     {:ok, offered} =
       Shares.offered_to(%Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: user_id}, [])
@@ -226,7 +215,7 @@ defmodule Arca.SharesTest do
                  thread_id: other.id
                })
 
-      assert {:ok, _} = Shares.revoke(terry.actor, everyone.id, "needs_consent")
+      assert {:ok, _} = Shares.revoke(terry.actor, everyone.id)
 
       assert {:ok, again} =
                Arca.Test.Shares.create(terry.actor, %{entry_id: entry.id, audience: "everyone"})
@@ -284,8 +273,7 @@ defmodule Arca.SharesTest do
         assert {:error, :no_athanor} =
                  Shares.revoke(
                    %Prima.Actor{instance: Arca.Test.Actor.instance()},
-                   "shr_x",
-                   "needs_consent"
+                   "shr_x"
                  )
 
         assert {:error, :no_athanor} =
@@ -308,7 +296,7 @@ defmodule Arca.SharesTest do
       other = owner!()
 
       assert {:error, :not_found} = Shares.get(other.actor, share.id)
-      assert {:error, :not_found} = Shares.revoke(other.actor, share.id, "needs_consent")
+      assert {:error, :not_found} = Shares.revoke(other.actor, share.id)
       assert {:error, :not_found} = Shares.set_caps(other.actor, share.id, 1, 1)
 
       assert {:error, :not_found} =
@@ -358,7 +346,7 @@ defmodule Arca.SharesTest do
       assert {:error, :already_shared} =
                Shares.set_audience(terry.actor, share.id, to_traders, everyone)
 
-      assert {:ok, _} = Shares.revoke(terry.actor, share.id, "needs_consent")
+      assert {:ok, _} = Shares.revoke(terry.actor, share.id)
 
       assert {:error, {:share_unavailable, "revoked"}} =
                Shares.set_audience(terry.actor, share.id, to_traders, to_traders)
@@ -385,7 +373,7 @@ defmodule Arca.SharesTest do
         assert {:error, {:invalid, _}} = Shares.set_caps(terry.actor, share.id, person, total)
       end
 
-      assert {:ok, _} = Shares.revoke(terry.actor, share.id, "needs_consent")
+      assert {:ok, _} = Shares.revoke(terry.actor, share.id)
 
       assert {:error, {:share_unavailable, "revoked"}} =
                Shares.set_caps(terry.actor, share.id, 1, 1)
@@ -393,66 +381,21 @@ defmodule Arca.SharesTest do
   end
 
   describe "revoke/3" do
-    test "revokes the share and blocks its dependents in another athanor, in one transaction",
+    test "revokes the share and answers its id, and a retry answers it again",
          %{terry: terry, entry: entry} do
       share = share!(terry.actor, entry.id)
-      alice = owner!()
-      bob = owner!()
-      profile = bound!(alice.athanor.id, share.id)
-      revoked = bound!(bob.athanor.id, share.id)
 
-      :ok =
-        Arca.ProfileStorage.revoke_by_person(
-          Arca.Test.Actor.in_athanor(bob.athanor.id),
-          revoked.id
-        )
-
-      assert {:ok, %{share_ids: [share_id], blocked: blocked}} =
-               Shares.revoke(terry.actor, share.id, "needs_consent")
+      assert {:ok, %{share_ids: [share_id]}} =
+               Shares.revoke(terry.actor, share.id)
 
       assert share_id == share.id
-      assert blocked == [{alice.athanor.id, profile.id}]
       assert share_status(terry.actor, share.id) == "revoked"
-      assert profile_status(alice.athanor.id, profile.id) == "needs_consent"
-      assert profile_status(bob.athanor.id, revoked.id) == "revoked"
 
       # A retry finishes what an earlier attempt left; the row stays.
       assert {:ok, %{share_ids: [^share_id]}} =
-               Shares.revoke(terry.actor, share.id, "needs_consent")
+               Shares.revoke(terry.actor, share.id)
 
       assert {:ok, [%{id: ^share_id, status: "revoked"}]} = Shares.list(terry.actor)
-    end
-
-    test "a repeat blocks again and answers the pairs, so a retry finishes the job",
-         %{terry: terry, entry: entry} do
-      share = share!(terry.actor, entry.id)
-      alice = owner!()
-      profile = bound!(alice.athanor.id, share.id)
-      pair = {alice.athanor.id, profile.id}
-
-      assert {:ok, %{blocked: [^pair]}} = Shares.revoke(terry.actor, share.id, "needs_consent")
-
-      # What an attempt that revoked the share and was stopped before its
-      # dependents were blocked would have left behind.
-      :ok =
-        Arca.ProfileStorage.transition(
-          Arca.Test.Actor.in_athanor(alice.athanor.id),
-          profile.id,
-          :any,
-          "active"
-        )
-
-      assert {:ok, %{blocked: [^pair]}} = Shares.revoke(terry.actor, share.id, "needs_consent")
-      assert profile_status(alice.athanor.id, profile.id) == "needs_consent"
-    end
-
-    test "a block that may not land rolls the revocation back", %{terry: terry, entry: entry} do
-      share = share!(terry.actor, entry.id)
-      alice = owner!()
-      bound!(alice.athanor.id, share.id)
-
-      assert {:error, _} = Shares.revoke(terry.actor, share.id, "active")
-      assert share_status(terry.actor, share.id) == "active"
     end
   end
 
@@ -513,7 +456,7 @@ defmodule Arca.SharesTest do
       carol = owner!()
       to_everyone = share!(terry.actor, entry.id)
       assert offered_ids(carol.user.id) == [to_everyone.id]
-      {:ok, _} = Shares.revoke(terry.actor, to_everyone.id, "needs_consent")
+      {:ok, _} = Shares.revoke(terry.actor, to_everyone.id)
       assert offered_ids(carol.user.id) == []
     end
 
@@ -542,7 +485,7 @@ defmodule Arca.SharesTest do
     test "answers the share whatever its status, with its source and owner",
          %{terry: terry, entry: entry} do
       share = share!(terry.actor, entry.id)
-      {:ok, _} = Shares.revoke(terry.actor, share.id, "needs_consent")
+      {:ok, _} = Shares.revoke(terry.actor, share.id)
 
       assert {:ok, %{share: %{id: id, status: "revoked"}, source: source, owner_user_id: owner}} =
                Shares.get_for_source(owner!().actor, share.id)
@@ -551,29 +494,6 @@ defmodule Arca.SharesTest do
       assert owner == terry.user.id
       assert source.binding_digest == entry.binding_digest
       assert {:error, :not_found} = Shares.get_for_source(Arca.Test.Actor.platform(), "shr_none")
-    end
-  end
-
-  describe "administrator_shares/1" do
-    test "the active shares to everyone of an active administrator, newest first",
-         %{terry: terry, entry: entry} do
-      admin = owner!()
-      :ok = administrator!(admin.user.id)
-      first = share!(admin.actor, entry!(admin.actor).id)
-      second = share!(admin.actor, entry!(admin.actor).id)
-      revoked = share!(admin.actor, entry!(admin.actor).id)
-      {:ok, _} = Shares.revoke(admin.actor, revoked.id, "needs_consent")
-      staff = thread!([admin.user.id])
-
-      _to_staff =
-        share!(admin.actor, entry!(admin.actor).id, %{audience: "thread", thread_id: staff.id})
-
-      # A member's share to everyone is never a newcomer's candidate.
-      _members = share!(terry.actor, entry.id)
-
-      {:ok, candidates} = Shares.administrator_shares(Arca.Test.Actor.platform())
-      assert Enum.map(candidates, & &1.share.id) == [second.id, first.id]
-      assert Enum.all?(candidates, &(&1.owner_user_id == admin.user.id))
     end
   end
 end
@@ -693,19 +613,18 @@ defmodule Arca.SharesConcurrencyTest do
           terry.actor,
           entry.id,
           "sha256:d0",
-          %{attach_only: false, binding_digest: "sha256:d1"},
-          "needs_consent"
+          %{attach_only: false, binding_digest: "sha256:d1"}
         )
       end)
 
-    assert {_task, _holder, {:ok, %{affected: [], rebound_share_ids: []}}} = held
+    assert {_task, _holder, {:ok, %{rebound_share_ids: []}}} = held
 
     create =
       waiting(fn ->
         Arca.Test.Shares.create(terry.actor, %{entry_id: entry.id, audience: "everyone"})
       end)
 
-    assert {:ok, {:ok, %{affected: [], rebound_share_ids: []}}} = release(held)
+    assert {:ok, {:ok, %{rebound_share_ids: []}}} = release(held)
     assert Task.await(create, 15_000) == {:error, :disclosed_not_shareable}
     assert unboxed(fn -> Arca.Shares.list(terry.actor) end) == {:ok, []}
   end
@@ -746,7 +665,7 @@ defmodule Arca.SharesConcurrencyTest do
 
     held = holding(fn -> Arca.ShareUsage.claim(terry.actor, share.id, "usr_alice", @everyone) end)
 
-    revoke = waiting(fn -> Arca.Shares.revoke(terry.actor, share.id, "needs_consent") end)
+    revoke = waiting(fn -> Arca.Shares.revoke(terry.actor, share.id) end)
 
     assert {:ok, {:ok, %{person: 1}}} = release(held)
     assert {:ok, %{share_ids: [id]}} = Task.await(revoke, 15_000)
@@ -762,7 +681,7 @@ defmodule Arca.SharesConcurrencyTest do
     share =
       unboxed(fn -> Fixture.share!(terry.actor, Fixture.entry!(terry.actor).id) end)
 
-    held = holding(fn -> Arca.Shares.revoke(terry.actor, share.id, "needs_consent") end)
+    held = holding(fn -> Arca.Shares.revoke(terry.actor, share.id) end)
 
     claim =
       waiting(fn -> Arca.ShareUsage.claim(terry.actor, share.id, "usr_alice", @everyone) end)
@@ -772,83 +691,5 @@ defmodule Arca.SharesConcurrencyTest do
 
     assert {:ok, %{people: [], totals: []}} =
              unboxed(fn -> Arca.ShareUsage.usage(terry.actor, share.id, 1) end)
-  end
-
-  test "a revision binding a share while its revoke runs: one order or the other, revising a " <>
-         "profile and minting a first one",
-       %{made: made} do
-    terry = owned!(made)
-    alice = owned!(made)
-
-    for round <- 1..5, write <- [:revise, :mint] do
-      share =
-        unboxed(fn -> Fixture.share!(terry.actor, Fixture.entry!(terry.actor).id) end)
-
-      profile = %{
-        id: "prof_share_race_#{round}_#{write}_#{System.unique_integer([:positive])}",
-        athanor_id: alice.athanor.id,
-        source_ref: "r:local.race-#{round}-#{write}",
-        kind: "owner",
-        label: "default",
-        status: "active"
-      }
-
-      if write == :revise,
-        do: unboxed(fn -> {:ok, _} = Arca.Test.Writers.put_profile(profile) end)
-
-      commit =
-        Task.async(fn ->
-          unboxed(fn ->
-            attrs = Fixture.revision_attrs(alice.athanor.id, profile.id, 1)
-            refs = [Fixture.share_ref(share.id)]
-
-            case write do
-              :revise ->
-                Arca.ConsentStorage.insert_revision(
-                  Arca.Test.SuiteBoot.instance(),
-                  attrs,
-                  refs,
-                  nil
-                )
-
-              :mint ->
-                Arca.ConsentStorage.mint_profile_with_revision(
-                  Arca.Test.SuiteBoot.instance(),
-                  profile,
-                  attrs,
-                  refs
-                )
-            end
-          end)
-        end)
-
-      revoke =
-        Task.async(fn ->
-          unboxed(fn -> Arca.Shares.revoke(terry.actor, share.id, "needs_consent") end)
-        end)
-
-      committed = Task.await(commit, 30_000)
-      {:ok, %{blocked: blocked}} = Task.await(revoke, 30_000)
-
-      status =
-        unboxed(fn ->
-          case Arca.ProfileStorage.get(Arca.Test.Actor.in_athanor(alice.athanor.id), profile.id) do
-            {:ok, row} -> row.status
-            {:error, :not_found} -> nil
-          end
-        end)
-
-      case committed do
-        {:ok, _consent} ->
-          # The revoke saw the revision and blocked its profile.
-          assert {alice.athanor.id, profile.id} in blocked
-          assert status == "needs_consent"
-
-        {:error, {:share_unavailable, "revoked"}} ->
-          # The revision saw the revoke and wrote nothing.
-          assert blocked == []
-          assert status == if(write == :mint, do: nil, else: "active")
-      end
-    end
   end
 end

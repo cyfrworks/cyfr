@@ -4,7 +4,6 @@
 defmodule Sanctum.WebhookTest do
   use ExUnit.Case, async: false
 
-  alias Sanctum.Test.ConsentFixtures
   alias Sanctum.Webhook
 
   setup tags do
@@ -15,33 +14,19 @@ defmodule Sanctum.WebhookTest do
     Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
     Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{})
 
-    # A webhook binds a consented profile at create; these tests focus on
-    # other behaviour, so seed one owner profile per target.
-    ctx = Sanctum.TestContext.local()
-    ConsentFixtures.bindable_profile(ctx, "r:local.handler", profile_id: "prof-handler")
-    ConsentFixtures.bindable_profile(ctx, "r:local.h", profile_id: "prof-h")
-
-    {:ok, ctx: ctx}
+    {:ok, ctx: Sanctum.TestContext.local()}
   end
 
   @function "api#on-push"
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  # Injects the seeded profile for the target so each test stays a one-liner;
-  # a test may still pass its own :profile_id to exercise binding behaviour.
+  # Supplies the function so each test stays a one-liner.
   defp create(ctx, opts) do
-    profile =
-      case opts[:target_ref] do
-        "r:local.h" -> "prof-h"
-        _ -> "prof-handler"
-      end
-
     confirmed_create(
       ctx,
       opts
       |> Map.put_new(:function, @function)
-      |> Map.put_new(:profile_id, profile)
       # These fixtures name no timestamp/idempotency header, so they must
       # say so: `create/2` refuses a webhook whose replay posture was
       # never decided.
@@ -145,20 +130,16 @@ defmodule Sanctum.WebhookTest do
   end
 
   describe "replay protection is a decision, not a default" do
-    # `prof-handler` is seeded for `r:local.handler` in the setup above;
-    # these call `Webhook.create/2` directly rather than through the
+    # These call `Webhook.create/2` directly rather than through the
     # `create/2` helper, which supplies the decision by default.
-    @profile "prof-handler"
 
     test "a webhook with no replay protection is refused unless it says so", %{ctx: ctx} do
-      profile = @profile
       # Creation without a replay-protection header or explicit acknowledgement must fail.
       assert {:error, :replay_protection_required} =
                confirmed_create(ctx, %{
                  name: "unstated",
                  target_ref: "r:local.handler",
-                 function: @function,
-                 profile_id: profile
+                 function: @function
                })
 
       # And nothing was written — the refusal precedes the insert.
@@ -166,27 +147,21 @@ defmodule Sanctum.WebhookTest do
     end
 
     test "saying 'none' explicitly is allowed", %{ctx: ctx} do
-      profile = @profile
-
       assert {:ok, %{replay_protection: "none"}} =
                confirmed_create(ctx, %{
                  name: "stated-none",
                  target_ref: "r:local.handler",
                  function: @function,
-                 profile_id: profile,
                  replay_protection: "none"
                })
     end
 
     test "naming a header is its own decision", %{ctx: ctx} do
-      profile = @profile
-
       assert {:ok, %{replay_protection: "timestamp"}} =
                confirmed_create(ctx, %{
                  name: "stated-ts",
                  target_ref: "r:local.handler",
                  function: @function,
-                 profile_id: profile,
                  timestamp_header: "x-timestamp"
                })
 
@@ -195,7 +170,6 @@ defmodule Sanctum.WebhookTest do
                  name: "stated-idem",
                  target_ref: "r:local.handler",
                  function: @function,
-                 profile_id: profile,
                  idempotency_key_header: "x-delivery-id"
                })
     end
@@ -211,7 +185,6 @@ defmodule Sanctum.WebhookTest do
           name: "walked-back",
           target_ref: "r:local.handler",
           function: @function,
-          profile_id: @profile,
           timestamp_header: "x-timestamp"
         })
 
@@ -237,7 +210,6 @@ defmodule Sanctum.WebhookTest do
           name: "swapped",
           target_ref: "r:local.handler",
           function: @function,
-          profile_id: @profile,
           timestamp_header: "x-timestamp"
         })
 
@@ -436,13 +408,6 @@ defmodule Sanctum.WebhookTest do
       assert {:ok, %{target_ref: "r:local.h"}} =
                Webhook.update(ctx, "repoint-ok", %{target_ref: "r:local.h"})
     end
-
-    test "refuses an explicit nil profile_id (unbind)", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "no-unbind", target_ref: "r:local.handler"})
-
-      assert {:error, message} = Webhook.update(ctx, "no-unbind", %{profile_id: nil})
-      assert message =~ "profile_id is required"
-    end
   end
 
   describe "revoke/2" do
@@ -468,7 +433,6 @@ defmodule Sanctum.WebhookTest do
           name: name,
           target_ref: "r:local.handler",
           function: @function,
-          profile_id: "prof-handler",
           replay_protection: "none"
         })
       end
@@ -486,7 +450,6 @@ defmodule Sanctum.WebhookTest do
                  name: "unproven",
                  target_ref: "r:local.handler",
                  function: @function,
-                 profile_id: "prof-handler",
                  replay_protection: "none"
                })
 

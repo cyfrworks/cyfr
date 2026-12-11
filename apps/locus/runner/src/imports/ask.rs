@@ -17,16 +17,20 @@
 //! A question whose waiter goes stays answerable until it is decided, its
 //! deadline passes or its attempt ends, and an answer then acts on
 //! nothing but a standing permission the person chose. The run's budget
-//! ends the loop with the run.
+//! ends the loop with the run. An ask CYFR refuses `asked`, an unwatched
+//! run's that no standing answer covers, ends the run there: its question
+//! stays for the person, and the ask is answered nothing.
+//!
+//! A guarded call's question is waited on here too (`waited`), under the
+//! call's own number.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 
 use super::bindings::cyfr::host::ask::{self, Answer, Request, Unanswered};
-use super::{Guest, Ticket, args, ended, run_of};
+use super::{Ended, Guest, Ticket, args, ended, run_of};
 use crate::budget;
 use crate::host::{Outcome, Reading};
 
@@ -39,7 +43,7 @@ impl ask::Host for Guest {}
 impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
     async fn ask(accessor: &Accessor<U, Self>, request: Request) -> wasmtime::Result<Answer> {
         let run = run_of(accessor);
-        let ask_no = run.asks.fetch_add(1, Ordering::AcqRel) + 1;
+        let ask_no = run.ask_no();
         let call = args([
             ("action", Value::String(request.action)),
             ("ask_no", Value::from(ask_no)),
@@ -60,6 +64,17 @@ impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
             // goes before any wait the answer asks for.
             drop(opening);
             ended("question_ask", &outcome)?;
+            if matches!(
+                outcome,
+                Outcome::Answered(Reading::Line {
+                    refusal: "asked",
+                    ..
+                })
+            ) {
+                return Err(wasmtime::Error::new(Ended(
+                    crate::words::UNWATCHED_ASK.to_owned(),
+                )));
+            }
             let Outcome::Answered(Reading::Ok(asked)) = &outcome else {
                 return Ok(unanswered(&outcome));
             };
@@ -116,13 +131,48 @@ async fn wait(
     }
 }
 
+/// Wait on the question numbered `ask_no`, a guarded call's, under the
+/// call's `ticket` until it is decided: none once the person, or a
+/// permission of theirs, allowed or denied it, the call to be posted again
+/// under its number for CYFR to answer as decided; otherwise what ended the
+/// wait, a wait answered no decision being lost.
+pub async fn waited(
+    host: &crate::attempt::Host,
+    ask_no: u64,
+    ticket: &Ticket,
+) -> wasmtime::Result<Option<Outcome>> {
+    loop {
+        let call = args([
+            ("ask_no", Value::from(ask_no)),
+            ("max_wait_ms", Value::from(MAX_QUESTION_WAIT_MS)),
+        ]);
+        let (outcome, opening) = host.post("question_wait", call, ticket).await;
+        drop(opening);
+        ended("question_wait", &outcome)?;
+        let Outcome::Answered(Reading::Ok(waited)) = &outcome else {
+            return Ok(Some(outcome));
+        };
+        match waited.value() {
+            Value::Object(waited) if waited.len() == 1 => {
+                if waited.get("pending") == Some(&Value::Bool(true)) {
+                    continue;
+                }
+                match waited.get("answer").and_then(answer) {
+                    Some(Answer::Allowed | Answer::Denied) => return Ok(None),
+                    _ => return Ok(Some(Outcome::Lost)),
+                }
+            }
+            _ => return Ok(Some(Outcome::Lost)),
+        }
+    }
+}
+
 /// An answer as it crosses (`Prima.HostAPI.answer_from_wire/1`).
 fn answer(wire: &Value) -> Option<Answer> {
     match wire {
         Value::String(word) if word == "allowed" => Some(Answer::Allowed),
         Value::String(word) if word == "denied" => Some(Answer::Denied),
         Value::Object(none) if none.len() == 1 => match none.get("none")?.as_str()? {
-            "unattended" => Some(Answer::None(Unanswered::Unattended)),
             "invalid" => Some(Answer::None(Unanswered::Invalid)),
             "unavailable" => Some(Answer::None(Unanswered::Unavailable)),
             _ => None,

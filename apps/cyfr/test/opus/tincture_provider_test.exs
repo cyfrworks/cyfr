@@ -3,90 +3,67 @@
 
 defmodule Opus.Providers.TinctureTest do
   @moduledoc """
-  The `tincture` tool's two declared operations: what they declare, and
-  what the gate makes of the declaration. `invoke_public` serves any
-  caller and `invoke_protected` an authenticated one; neither is reachable
-  from a running chain or a guest-planed context; the arguments name the
-  tincture, the dependency, its function and the function's arguments,
-  and nothing that could select a tenant, a profile or a route — the
-  public action names the tincture by its public address, which confers
-  no authority; and the gate files one request-log row per call, naming
-  the action. `/mcp` lists and serves them as it does any declared
-  operation, to an anonymous caller of no athanor too.
+  The `tincture` tool's one declared operation, `invoke_protected`: what
+  it declares, and what the gate makes of the declaration. It serves an
+  authenticated caller alone and is not reachable from a running chain or
+  a guest-planed context; its arguments name the tincture, the
+  dependency, its function and the function's arguments, and nothing that
+  could select a tenant, a profile or a route; and the gate files one
+  request-log row per call, naming the action. `/mcp` lists and serves it
+  as it does any declared operation, running the dependency on the
+  tincture's manifest.
   """
 
   use Emissary.Web.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
-  import ExUnit.CaptureLog
 
   alias Opus.Providers.Tincture
   alias Cyfr.Test.ScriptedWorker
-  alias Prima.Test.AuthorityFixtures
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
 
   @dep "r:local.tinc-mcp-dep"
   @dep_ref "r:local.tinc-mcp-dep:0.1.0"
-  # `Sanctum.TestContext.athanor!/0`'s route slug: the fixture athanor's
-  # public address.
-  @address "@test"
 
-  defp operation(action) do
-    [%{name: "tincture", operations: operations}] = Tincture.tools()
-    Enum.find(operations, &(&1.action == action))
-  end
-
-  defp args(action, extra \\ %{}) do
-    %{
-      "action" => action,
-      "publisher" => "local",
-      "tincture_name" => "no-such-tincture",
-      "reference" => "r:local.echo:1.0.0",
-      "function" => "api#run",
-      "args" => %{}
-    }
-    |> Map.merge(if action == "invoke_public", do: %{"athanor" => @address}, else: %{})
-    |> Map.merge(extra)
+  defp args(extra \\ %{}) do
+    Map.merge(
+      %{
+        "action" => "invoke_protected",
+        "publisher" => "local",
+        "tincture_name" => "no-such-tincture",
+        "reference" => "r:local.echo:1.0.0",
+        "function" => "api#run",
+        "args" => %{}
+      },
+      extra
+    )
   end
 
   describe "the declarations" do
-    test "two actions under one tool, each exactly as fixed" do
-      assert [%{name: "tincture", operations: operations}] = Tincture.tools()
-      assert Enum.map(operations, & &1.action) == ["invoke_public", "invoke_protected"]
+    test "one action under one tool, exactly as fixed" do
+      assert [%{name: "tincture", operations: [op]}] = Tincture.tools()
 
-      for {action, auth} <- [{"invoke_public", :anonymous}, {"invoke_protected", :required}] do
-        op = operation(action)
+      assert %Prima.Operation{
+               tool: "tincture",
+               action: "invoke_protected",
+               kind: :execute,
+               planes: [:external],
+               consent: nil,
+               recovery: nil,
+               permission: nil,
+               scope: nil,
+               resource_schemes: [],
+               auth: :required
+             } = op
 
-        assert %Prima.Operation{
-                 tool: "tincture",
-                 kind: :execute,
-                 planes: [:external],
-                 consent: nil,
-                 recovery: nil,
-                 permission: nil,
-                 scope: nil,
-                 resource_schemes: []
-               } = op
-
-        assert op.auth == auth
-      end
-
-      tincture = [
-        {"publisher", :string, true},
-        {"tincture_name", :string, true},
-        {"reference", :string, true},
-        {"function", :string, true},
-        {"args", {:map, Prima.Arg.new(nil, :json)}, true}
-      ]
-
-      # The public action names the tincture by its public address; the
-      # protected one works in the caller's own athanor and has none.
-      assert Enum.map(operation("invoke_public").args, &{&1.name, &1.type, &1.required}) ==
-               [{"athanor", :string, true} | tincture]
-
-      assert Enum.map(operation("invoke_protected").args, &{&1.name, &1.type, &1.required}) ==
-               tincture
+      # It works in the caller's own athanor and names no address.
+      assert Enum.map(op.args, &{&1.name, &1.type, &1.required}) == [
+               {"publisher", :string, true},
+               {"tincture_name", :string, true},
+               {"reference", :string, true},
+               {"function", :string, true},
+               {"args", {:map, Prima.Arg.new(nil, :json)}, true}
+             ]
     end
 
     test "the provider is configured, audited and in the operation table" do
@@ -96,10 +73,8 @@ defmodule Opus.Providers.TinctureTest do
       assert Tincture.service() == "opus"
     end
 
-    test "no action is reachable from a running chain" do
-      for action <- ["invoke_public", "invoke_protected"] do
-        refute Sanctum.Catalog.chain_reachable?("tincture", action)
-      end
+    test "the action is not reachable from a running chain" do
+      refute Sanctum.Catalog.chain_reachable?("tincture", "invoke_protected")
     end
   end
 
@@ -110,22 +85,19 @@ defmodule Opus.Providers.TinctureTest do
       |> Enum.find(&(&1["name"] == "tincture"))
     end
 
-    test "a caller with no credential is shown the public action alone" do
+    test "a caller with no credential is not shown the tool" do
       anonymous = Context.build(instance: Arca.Test.SuiteBoot.instance(), authenticated: false)
-      assert %{"inputSchema" => schema} = listed(anonymous)
-      assert schema["properties"]["action"]["enum"] == ["invoke_public"]
+      assert listed(anonymous) == nil
     end
 
-    test "an authenticated caller is shown both" do
+    test "an authenticated caller is shown its action" do
       assert %{"inputSchema" => schema} = listed(Sanctum.TestContext.local(:prism))
-
-      assert Enum.sort(schema["properties"]["action"]["enum"]) ==
-               ["invoke_protected", "invoke_public"]
+      assert schema["properties"]["action"]["enum"] == ["invoke_protected"]
     end
   end
 
   describe "the gate" do
-    test "an unauthenticated caller reaches invoke_public, and invoke_protected refuses it" do
+    test "an unauthenticated caller is refused, and invoke_public is no action at all" do
       public_ctx =
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
@@ -133,64 +105,54 @@ defmodule Opus.Providers.TinctureTest do
           authenticated: false
         )
 
-      # Admitted: the handler answers, and a tincture that does not exist
-      # is not found.
-      assert {:error, %Prima.Refusal{class: :not_found, stage: :execution}} =
-               Sanctum.Gate.call_external("tincture", public_ctx, args("invoke_public"))
-
       assert {:error, %Prima.Refusal{class: :unauthenticated, stage: :admission}} =
-               Sanctum.Gate.call_external("tincture", public_ctx, args("invoke_protected"))
+               Sanctum.Gate.call_external("tincture", public_ctx, args())
+
+      # The public address's action is gone: no caller reaches a handler
+      # through it, signed in or not.
+      for ctx <- [public_ctx, Sanctum.TestContext.local(:prism)] do
+        assert {:error, %Prima.Refusal{stage: :admission}} =
+                 Sanctum.Gate.call_external(
+                   "tincture",
+                   ctx,
+                   args(%{"action" => "invoke_public", "athanor" => "@test"})
+                 )
+      end
     end
 
-    test "a guest-planed context is refused both actions before any handler" do
+    test "a guest-planed context is refused before any handler" do
       guest = %{Sanctum.TestContext.local(:prism) | plane: :guest}
 
-      for action <- ["invoke_public", "invoke_protected"] do
-        assert {:error, %Prima.Refusal{class: :forbidden, stage: :admission}} =
-                 Sanctum.Gate.call_external("tincture", guest, args(action))
-      end
+      assert {:error, %Prima.Refusal{class: :forbidden, stage: :admission}} =
+               Sanctum.Gate.call_external("tincture", guest, args())
     end
 
     test "no argument selects a tenant, a profile or a route" do
       ctx = Sanctum.TestContext.local(:prism)
 
-      for {action, extra} <- [
-            {"invoke_protected", %{"athanor" => "other"}},
-            {"invoke_protected", %{"athanor_id" => "ath_other"}},
-            {"invoke_public", %{"athanor_id" => "ath_other"}},
-            {"invoke_protected", %{"profile" => "prof_other"}},
-            {"invoke_public", %{"profile" => "prof_other"}},
-            {"invoke_protected", %{"route" => "public"}}
+      for extra <- [
+            %{"athanor" => "other"},
+            %{"athanor_id" => "ath_other"},
+            %{"profile" => "prof_other"},
+            %{"route" => "public"}
           ] do
         assert {:error, %Prima.Refusal{class: :invalid_argument, stage: :admission}} =
-                 Sanctum.Gate.call_external("tincture", ctx, args(action, extra))
+                 Sanctum.Gate.call_external("tincture", ctx, args(extra))
       end
-
-      # The public action cannot be called without its address.
-      assert {:error, %Prima.Refusal{class: :invalid_argument, stage: :admission}} =
-               Sanctum.Gate.call_external(
-                 "tincture",
-                 ctx,
-                 Map.delete(args("invoke_public"), "athanor")
-               )
 
       assert {:error,
               %Prima.Refusal{
                 class: :invalid_argument,
                 message: "Missing required field: reference"
               }} =
-               Sanctum.Gate.call_external(
-                 "tincture",
-                 ctx,
-                 Map.delete(args("invoke_protected"), "reference")
-               )
+               Sanctum.Gate.call_external("tincture", ctx, Map.delete(args(), "reference"))
     end
 
     test "the gate files one row per call, naming the action" do
       ctx = Sanctum.TestContext.local(:prism)
 
       assert {:error, %Prima.Refusal{class: :not_found}} =
-               Sanctum.Gate.call_external("tincture", ctx, args("invoke_protected"))
+               Sanctum.Gate.call_external("tincture", ctx, args())
 
       assert [row] =
                Arca.Repo.all(
@@ -219,15 +181,14 @@ defmodule Opus.Providers.TinctureTest do
       %{"result" => %{"tools" => tools}} = mcp(conn, 1, "tools/list", %{})
       assert %{"inputSchema" => schema} = Enum.find(tools, &(&1["name"] == "tincture"))
 
-      assert Enum.sort(schema["properties"]["action"]["enum"]) ==
-               ["invoke_protected", "invoke_public"]
+      assert schema["properties"]["action"]["enum"] == ["invoke_protected"]
 
       # A refusal the handler made is the call's failed result, with its
       # sentence and no term.
       assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]}} =
                mcp(authenticate_as(build_conn()), 2, "tools/call", %{
                  "name" => "tincture",
-                 "arguments" => args("invoke_protected")
+                 "arguments" => args()
                })
 
       assert text =~ "Not found"
@@ -244,7 +205,7 @@ defmodule Opus.Providers.TinctureTest do
     end
   end
 
-  describe "an anonymous caller over /mcp" do
+  describe "a signed-in caller's run over /mcp" do
     setup do
       Arca.Cache.init()
 
@@ -285,7 +246,7 @@ defmodule Opus.Providers.TinctureTest do
     end
 
     defp call(arguments) do
-      build_conn()
+      authenticate_as(build_conn())
       |> put_req_header("content-type", "application/json")
       |> mcp_post(%{
         "jsonrpc" => "2.0",
@@ -296,48 +257,20 @@ defmodule Opus.Providers.TinctureTest do
       |> json_response(200)
     end
 
-    test "is served under the address's active public profile", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-mcp-public")
-      # An anonymous call over /mcp is programmatic: the public profile names it.
-      public_profile!(ctx, node)
+    test "runs the dependency on the tincture's manifest", %{ctx: ctx} do
+      node = tincture!(ctx, "tinc-mcp-run")
       start_supervised!({ScriptedWorker, ref: @dep_ref, script: [%{"answer" => 3}]})
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
       assert %{"result" => %{"content" => [%{"text" => text}]} = result} =
-               call(
-                 args("invoke_public", %{
-                   "tincture_name" => "tinc-mcp-public",
-                   "reference" => @dep_ref
-                 })
-               )
+               call(args(%{"tincture_name" => "tinc-mcp-run", "reference" => @dep_ref}))
 
       # The answer is the reagent's result alone, from its one run, which
-      # ran under the public profile.
+      # ran under the authority the tincture's manifest built.
       refute result["isError"]
       assert Jason.decode!(text) == %{"answer" => 3}
       assert [%{authority: authority}] = ScriptedWorker.calls()
-      assert authority.profile_kind == :public
-    end
-
-    test "an address with no active public profile is not found, and nothing warns",
-         %{ctx: ctx} do
-      _node = tincture!(ctx, "tinc-mcp-private")
-
-      log =
-        capture_log(fn ->
-          assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]}} =
-                   call(
-                     args("invoke_public", %{
-                       "tincture_name" => "tinc-mcp-private",
-                       "reference" => @dep_ref
-                     })
-                   )
-
-          assert text =~ "Not found"
-        end)
-
-      refute log =~ "TinctureAccess"
-      refute log =~ "Opus.Tincture"
+      assert authority.source_ref == node
     end
   end
 
@@ -378,42 +311,5 @@ defmodule Opus.Providers.TinctureTest do
       })
 
     "t:local.#{name}"
-  end
-
-  # An active public profile for the tincture `node`, with a head consent
-  # binding its edge to the dependency.
-  defp public_profile!(ctx, node) do
-    id = "prof_public_#{System.unique_integer([:positive])}"
-    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, node)
-    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, entry)
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{id: id, kind: :public, source_ref: node, label: "public", status: :active},
-        %{
-          id: "consent_#{id}",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          # A public profile reaches only the edges it names.
-          invoke_mode: :edge_only,
-          shape_digest: "sha256:shape-#{id}",
-          commit_digest: "sha256:commit-#{id}",
-          resolved_policy:
-            Jason.encode!(%{
-              "canonical" => "jcs-1",
-              "nodes" => %{
-                node => %{
-                  "limits" => AuthorityFixtures.limits_map(),
-                  "edges" => %{"@ingress" => %{}, @dep => %{}}
-                },
-                @dep => %{"limits" => AuthorityFixtures.limits_map(), "edges" => %{}}
-              }
-            }),
-          activation: activation,
-          vault_refs: []
-        }
-      )
   end
 end

@@ -11,6 +11,7 @@ import {
   CANVAS_VERBS,
   CREDENTIAL,
   HANDSHAKE,
+  PAGE_EVENT,
   SOCKET_PATH,
   credentialClosed,
   toFrameMessage
@@ -21,7 +22,9 @@ import {credentialOf, eventually, fixture, frameWindow, nextMessage, stubServer,
 // CLI read too: what the page sends and reads back follows its cases.
 const jsonForm = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/json_form.json", import.meta.url), "utf8"))
 
-const GRANT = fixture.shell.find(({verb, message}) => verb === "request" && message.args.operation === "grant").message.args.args.ref
+// How Aqua's browser hands a page its run's events, which its driver's
+// tests read too.
+const frames = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/browser_frames.json", import.meta.url), "utf8"))
 
 const FRAME = "frm_01a09fee2e4f"
 const CREDENTIAL_VALUE = credentialOf(fixture.requests[0].headers.authorization)
@@ -50,7 +53,7 @@ async function frameClient({
   cleanups.push(server.close)
   const endpoint = stubSockets({answer: streams, opens})
   const win = frameWindow({framed, pathname})
-  const {api, onWindowMessage, onPageError, onKeydown} = createClient({
+  const {api, onWindowMessage, onPageError, onKeydown, onPageEvent} = createClient({
     win,
     fetchFn,
     socketFn: socketFn || endpoint.socketFn,
@@ -66,7 +69,7 @@ async function frameClient({
     return channel.port1
   }
 
-  return {api, onWindowMessage, onPageError, onKeydown, handshake, server, win, sockets: endpoint.sockets, sent: endpoint.sent}
+  return {api, onWindowMessage, onPageError, onKeydown, onPageEvent, handshake, server, win, sockets: endpoint.sockets, sent: endpoint.sent}
 }
 
 const route = (url) => Object.entries(fixture.routes).find(([, path]) => path === url)?.[0]
@@ -305,6 +308,96 @@ describe("an invoke hears its run as it happens", () => {
     const heard = []
     assert.deepEqual(await api.invoke(invoke.ref, invoke.function, invoke.args, {onEvent: (event) => heard.push(event)}), {temperature: 21})
     assert.deepEqual(heard, [])
+  })
+})
+
+// A page in Aqua's browser is a public page answered one object: its run's
+// events are pushed to its window as page events, each naming its invoke's
+// token (`tests/fixtures/browser_frames.json`'s `page_event`).
+describe("a page in Aqua's browser hears its run's events pushed to it", () => {
+  const {type, detail} = frames.page_event
+  const {body: posted} = fixture.public_request
+
+  // A page at the public request's tincture whose fetches wait for the test
+  // to answer them: each held with its body.
+  async function pageClient() {
+    const held = []
+    const fetchFn = (_url, init) =>
+      new Promise((resolve) => held.push({body: JSON.parse(init.body), answer: (body) => resolve(new Response(JSON.stringify(body)))}))
+    const client = await frameClient({framed: false, pathname: "/t/@alice/local/weather-lookup/", fetchFn})
+    const push = (ev, event) => client.onPageEvent({type, detail: JSON.stringify({ev, event})})
+    return {...client, held, push}
+  }
+
+  test("two invokes at once in one document each hear only their own run's events", async () => {
+    assert.equal(PAGE_EVENT, type)
+    const {api, held, push, onPageEvent} = await pageClient()
+    const first = []
+    const second = []
+    const one = api.invoke(posted.ref, posted.function, posted.args, {onEvent: (event) => first.push(event)})
+    const two = api.invoke(posted.ref, posted.function, posted.args, {onEvent: (event) => second.push(event)})
+    await eventually(() => held.length === 2)
+
+    // Each carries a token of its own, as the public request does.
+    const [a, b] = held.map(({body}) => body.ev)
+    assert.match(a, /^[0-9a-f]{32}$/)
+    assert.notEqual(a, b)
+    for (const {body} of held) assert.deepEqual(body, {...posted, ev: body.ev})
+
+    // The vector's page event, for the second: the second hears its event.
+    onPageEvent({type, detail: JSON.stringify({...detail, ev: b})})
+    assert.deepEqual(second, [detail.event])
+    assert.deepEqual(first, [])
+
+    push(a, {sequence: "1"})
+    push(b, {sequence: "2"})
+    push(a, {sequence: "3"})
+    assert.deepEqual(first, [{sequence: "1"}, {sequence: "3"}])
+    assert.deepEqual(second, [detail.event, {sequence: "2"}])
+
+    // A token no invoke holds, and a detail that is no page event's, are
+    // heard by none.
+    push("c".repeat(32), {sequence: "4"})
+    for (const bad of [undefined, "not json", JSON.stringify({ev: a}), JSON.stringify({ev: a, event: [1]}), JSON.stringify({ev: a, event: {}, x: 1})]) {
+      onPageEvent({type, detail: bad})
+    }
+    onPageEvent(null)
+    assert.equal(first.length, 2)
+    assert.equal(second.length, 2)
+
+    // A settled invoke hears nothing more; the other still does.
+    held[0].answer(fixture.answers[0].body)
+    assert.deepEqual(await one, fixture.answers[0].body.result)
+    push(a, {sequence: "5"})
+    push(b, {sequence: "6"})
+    assert.deepEqual(first, [{sequence: "1"}, {sequence: "3"}])
+    assert.deepEqual(second, [detail.event, {sequence: "2"}, {sequence: "6"}])
+
+    held[1].answer(fixture.refusal.body)
+    await assert.rejects(two, {code: fixture.refusal.body.error.class})
+    push(b, {sequence: "7"})
+    assert.equal(second.length, 3)
+  })
+
+  test("an invoke without onEvent carries no token, and a handler that fails ends nothing", async () => {
+    const {api, held, push} = await pageClient()
+    const plain = api.invoke(posted.ref, posted.function, posted.args)
+    let calls = 0
+    const failing = api.invoke(posted.ref, posted.function, posted.args, {
+      onEvent: () => {
+        calls += 1
+        throw new Error("the page's own")
+      }
+    })
+    await eventually(() => held.length === 2)
+    assert.equal("ev" in held[0].body, false)
+
+    push(held[1].body.ev, {sequence: "1"})
+    push(held[1].body.ev, {sequence: "2"})
+    assert.equal(calls, 2)
+    for (const {answer} of held) answer(fixture.answers[0].body)
+    assert.deepEqual(await plain, fixture.answers[0].body.result)
+    assert.deepEqual(await failing, fixture.answers[0].body.result)
   })
 })
 
@@ -1348,7 +1441,7 @@ describe("a hidden canvas's stream opens once it is shown", () => {
 describe("a canvas hidden with its streams open has them again once it is shown", () => {
   const SUSPENDED_END = deliveryOf(4).find(({type}) => type === "ended")
   const SUSPENDED_OPEN = fixture.stream_rejections.cases.find(({why}) => why === "the frame is suspended").answer
-  const REVOKED = fixture.stream_rejections.cases.find(({answer}) => answer && answer.error.class === "consent_required").answer
+  const DENIED = fixture.stream_rejections.cases.find(({why}) => why === "a stream the tincture does not declare").answer
   const picture = (sub) => deliveryOf(1).slice(0, 3).map((reply) => ({...reply, sub}))
 
   // `answer` is how the endpoint answers a subscribe while the canvas is
@@ -1462,7 +1555,7 @@ describe("a canvas hidden with its streams open has them again once it is shown"
 
     tell("frozen")
     await eventually(() => states.at(-1) === "frozen")
-    sockets[0].say({...REVOKED, sub: 1})
+    sockets[0].say({...DENIED, sub: 1})
     await handle.closed
     assert.equal(handle.state, "denied")
     await tick()
@@ -1470,24 +1563,24 @@ describe("a canvas hidden with its streams open has them again once it is shown"
 
     tell("live")
     await eventually(() => events.length === 3)
-    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: REVOKED.error, revision: null, at: null})
+    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: DENIED.error, revision: null, at: null})
   })
 
-  test("a grant revoked while it was hidden is denied once it is shown", async () => {
+  test("a stream refused while it was hidden is denied once it is shown", async () => {
     const {api, sent, endpoint, hide, show} = await shownCanvas()
     const events = []
     const handle = await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event))
     await eventually(() => events.length === 2)
 
     await hide("end first")
-    endpoint.answer = (sub) => [{...REVOKED, sub}]
+    endpoint.answer = (sub) => [{...DENIED, sub}]
     await new Promise((resolve) => setTimeout(resolve, 1100))
     assert.equal(handle.state, "suspended")
 
     show()
     await handle.closed
     assert.equal(handle.state, "denied")
-    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: REVOKED.error, revision: null, at: null})
+    assert.deepEqual(events.at(-1), {id: null, event: "denied", data: DENIED.error, revision: null, at: null})
     assert.equal(events.length, 3)
     await new Promise((resolve) => setTimeout(resolve, 1100))
     assert.equal(subscribes(sent).length, 2)
@@ -1953,10 +2046,10 @@ describe("a request asks the person from an app's frame, and from a canvas's sen
 
   test("a request decided before the person is asked settles with it, its requested null; another call's, verb's or frame's answer settles nothing", async () => {
     const {api, port, heard} = await appClient()
-    const asking = api.request("grant", {ref: GRANT})
+    const asking = api.request(ASK.args.operation, ASK.args.args)
     await eventually(() => heard.length === 1)
     const {call} = heard[0].args
-    assert.deepEqual(heard[0].args, {operation: "grant", args: {ref: GRANT}, call})
+    assert.deepEqual(heard[0].args, {operation: ASK.args.operation, args: ASK.args.args, call})
 
     answerOn(port, "card", {call, outcome: "accepted"}, FRAME)
     answerOn(port, "prefs", {call, outcome: "saved", document: {}, revision: 1}, FRAME)
@@ -2003,7 +2096,7 @@ describe("a request asks the person from an app's frame, and from a canvas's sen
     const early = api.request(ASK.args.operation, ASK.args.args)
     client.open(SHOWN)
     await eventually(() => api.frame === CANVAS)
-    const late = api.request("grant", {ref: GRANT})
+    const late = api.request(ASK.args.operation, ASK.args.args)
 
     for (const asking of [early, late]) {
       assert.deepEqual({...(await asking)}, {outcome: "cancelled"})
@@ -2029,9 +2122,7 @@ describe("a request asks the person from an app's frame, and from a canvas's sen
       ["schedule", {}],
       ["schedule.create", ["digest"]],
       ["schedule.create", null],
-      ["grant", {}],
-      ["grant", {ref: "https://example.com/"}],
-      ["grant", {ref: GRANT, label: "default"}],
+      ["grant", {ref: "r:local.openai"}],
       [7, {}]
     ]
     for (const [operation, args] of refused) {

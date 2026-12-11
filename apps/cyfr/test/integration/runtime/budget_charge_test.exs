@@ -22,9 +22,10 @@ defmodule Cyfr.BudgetChargeTest do
   A root is not a child. A tincture's dependency runs as the root
   execution (`Opus.run_root_edge/5`), so its run holds no slot of its own
   budget: under a budget of 2 it holds two children at once and settles
-  leaving them theirs, and under a budget of 0 it starts and its first
-  child is refused. The dependency is run by a scripted worker, and the
-  test admits its children as that runner does.
+  leaving them theirs, and under a budget of 1, the least a manifest
+  declares, it holds its first child and its second is refused. The
+  dependency is run by a scripted worker, and the test admits its
+  children as that runner does.
   """
 
   use ExUnit.Case, async: false
@@ -35,8 +36,6 @@ defmodule Cyfr.BudgetChargeTest do
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Prima.Authority.Budget
   alias Prima.Authority.Transition
-  alias Sanctum.Consent.Bootstrap
-  alias Sanctum.Test.ConsentFixtures
 
   @moduletag timeout: 120_000
   @moduletag :capture_log
@@ -60,10 +59,7 @@ defmodule Cyfr.BudgetChargeTest do
 
     ctx = Sanctum.TestContext.local(:api)
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
-
-    {:ok, authority} = Opus.authority_for(ctx, :default, @probe_node)
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @probe_node)
     authority = %{authority | budget: Budget.new(@cap)}
 
     parent =
@@ -184,18 +180,22 @@ defmodule Cyfr.BudgetChargeTest do
       assert in_flight(budget) == 0 and charged(ctx, budget) == 0
     end
 
-    test "under a budget of 0, its dependency starts and its first child is refused",
+    test "under a budget of 1, its dependency starts and holds its first child, and its " <>
+           "second is refused",
          %{ctx: ctx} do
-      {run, budget, task} = run_root_edge!(ctx, 0)
+      {run, budget, task} = run_root_edge!(ctx, 1)
       assert in_flight(budget) == 0
+
+      _first = admit!(run, 1)
+      assert in_flight(budget) == 1
 
       assert {:error, "guest_error", %{"type" => "resource_limit", "message" => message}} =
-               CallerHost.admit_child(run, Probe.probe_ref(), call(1))
+               CallerHost.admit_child(run, Probe.probe_ref(), call(2))
 
       assert message == "Invocation denied: " <> deny()
-      assert charged(ctx, budget) == 0
+      assert charged(ctx, budget) == 1
       assert {:ok, _result} = finish!(run, task)
-      assert in_flight(budget) == 0
+      wait_until(fn -> in_flight(budget) == 0 and charged(ctx, budget) == 0 end)
     end
   end
 
@@ -210,19 +210,19 @@ defmodule Cyfr.BudgetChargeTest do
     assert is_binary(slot)
     :ok = Sanctum.Authority.release_invoke(ctx.instance, authority.budget.id, slot)
 
-    node = page!(ctx, 2)
+    node = page!(2)
 
     assert {:ok, %{decision: %{slot: nil, authority: edge}}} =
-             Opus.Admission.root_edge(ctx, node, Probe.probe_ref(), route: :protected)
+             Opus.Admission.root_edge(ctx, node, Probe.probe_ref(), [])
 
     assert in_flight(edge) == 0
   end
 
-  test "a root edge whose target does not resolve releases nothing",
+  test "a root edge whose dependency is not installed is refused and releases nothing",
        %{ctx: ctx, authority: authority} do
     test = self()
     missing = "r:local.budget-missing"
-    node = page!(ctx, 2, %{missing => %{}})
+    node = page!(2, [missing])
     budget = Budget.new(2)
 
     # Another holder keeps one slot of the budget the root edge runs under.
@@ -244,11 +244,8 @@ defmodule Cyfr.BudgetChargeTest do
 
     assert_receive :held
 
-    assert {:error, {:setup_required, %{reason: :unresolvable_target}}} =
-             Opus.run_root_edge(ctx, node, "#{missing}:0.1.0", Probe.echo(),
-               route: :protected,
-               budget_id: budget.id
-             )
+    assert {:error, {:not_found, {:entry, ^missing}}} =
+             Opus.run_root_edge(ctx, node, "#{missing}:0.1.0", Probe.echo(), budget_id: budget.id)
 
     assert in_flight(budget) == 1
 
@@ -256,13 +253,13 @@ defmodule Cyfr.BudgetChargeTest do
     wait_until(fn -> in_flight(budget) == 0 end)
   end
 
-  # A page whose consent gives its root a budget of `cap`, and its
+  # A page whose manifest gives its root a budget of `cap`, and its
   # dependency, the nested probe, run through the page's route
   # (`Opus.run_root_edge/5`) by a scripted worker that holds it once it
   # attached. Answers the dependency's attempt as its runner holds it, the
   # root's budget as its reservation names it, and the run's task.
   defp run_root_edge!(ctx, cap) do
-    node = page!(ctx, cap)
+    node = page!(cap)
 
     start_supervised!(
       {ScriptedWorker,
@@ -271,7 +268,7 @@ defmodule Cyfr.BudgetChargeTest do
 
     task =
       Task.async(fn ->
-        Opus.run_root_edge(ctx, node, Probe.probe_ref(), Probe.echo(), route: :protected)
+        Opus.run_root_edge(ctx, node, Probe.probe_ref(), Probe.echo(), [])
       end)
 
     assert_receive {:scripted_probe, player, root_id}, 30_000
@@ -285,60 +282,33 @@ defmodule Cyfr.BudgetChargeTest do
     {CallerHost.current!(ctx.athanor_id, root_id), Budget.new(cap, reservation.id), task}
   end
 
-  # A published page whose consent gives its root a budget of `cap`, with
-  # `edges` its consented invoke targets. Answers its reference.
-  defp page!(ctx, cap, edges \\ %{}) do
+  # A published page whose manifest gives its root a budget of `cap`, with
+  # `dependencies` its static dependencies, each an invoke it declares.
+  # Answers its reference.
+  defp page!(cap, dependencies \\ [@probe_node]) do
     name = "budget-page-#{System.unique_integer([:positive])}"
-    node = "r:local.#{name}"
 
-    {:ok, page} =
+    manifest = %{
+      "name" => name,
+      "version" => "0.1.0",
+      "caps" => %{"limits" => %{"max_concurrent_tasks" => cap}},
+      "dependencies" => %{"static" => dependencies}
+    }
+
+    {:ok, _page} =
       Compendium.Registry.publish_bytes(
         Sanctum.TestContext.local(),
         Cyfr.Test.Guests.wasm(:reagent),
-        %{name: name, version: "0.1.0", description: "A page with a budget"},
+        %{
+          name: name,
+          version: "0.1.0",
+          description: "A page with a budget",
+          manifest: Jason.encode!(manifest)
+        },
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    limits = %{
-      "timeout" => "1m",
-      "max_memory_bytes" => 67_108_864,
-      "max_request_size" => 1_048_576,
-      "max_response_size" => 5_242_880,
-      "rate_limit" => %{"requests" => 100, "window" => "1m"},
-      "max_concurrent_tasks" => cap
-    }
-
-    policy =
-      Jason.encode!(%{
-        "canonical" => "jcs-1",
-        "nodes" =>
-          Map.merge(
-            Map.new(edges, fn {target, _edge} ->
-              {target, %{"limits" => limits, "edges" => %{}}}
-            end),
-            %{node => %{"limits" => limits, "edges" => Map.merge(%{"@ingress" => %{}}, edges)}}
-          )
-      })
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{id: "prof-#{name}", kind: :owner, source_ref: node, label: "default", status: :active},
-        %{
-          id: "consent-#{name}",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape-#{name}",
-          commit_digest: "sha256:commit-#{name}",
-          resolved_policy: policy,
-          activation: %{node => page.release_digest},
-          vault_refs: []
-        }
-      )
-
-    node
+    "r:local.#{name}"
   end
 
   # The held dependency let go: it answers, and the root settles.

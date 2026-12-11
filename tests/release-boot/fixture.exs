@@ -106,32 +106,18 @@
 #       nothing where it was taken. Answers `ok` and the result, with
 #       `refused` the two refusals, or `error` and the refusal.
 #
-#   tincture USER_ID DIR NAME public|private
+#   tincture USER_ID DIR NAME
 #       The files under DIR committed into the person's athanor as the
 #       local tincture NAME at 1.0.0, one unit, and registered from the tree
 #       (`Compendium.Registry.register_from_arca/3`), as a locally built
 #       tincture is, once the fill the person's sign-in started has let go
-#       of their athanor. `public` also leaves the active public profile
-#       the `/t/` route asks of a public tincture, unless one is there,
-#       written by `Arca.Test.Writers.put_profile/1` loaded from the
-#       checkout (the release refuses the consent walk that
-#       `profile.publish` ends, see below); the fixture fails unless the
-#       profile is there after and the route's own read
-#       (`Sanctum.TinctureAccess.get_public/3`) finds the tincture.
+#       of their athanor.
 #
-#   grant SESSION_TOKEN NAME [VERSION]
-#       The person's grant of their local tincture NAME as the consent walk
-#       makes it (plan, preview, commit) under their session on the
-#       interactive path, granting the whole ask: the
-#       owner profile and head a frame of the tincture's VERSION (default
-#       1.0.0) opens under, since a tincture's declaration is never its
-#       grant. As the shell asks for a grant only for a version that does
-#       not open, a VERSION that opens under the person's grant already is
-#       left as it is. A plan the entries projection cannot answer yet
-#       is asked again, for up to ten seconds. The fixture fails unless the
-#       frame open's own read (`Compendium.tincture_grant_revision/2`)
-#       finds the grant for VERSION after. Answers the head's revision and
-#       whether this walk committed it.
+#   page SESSION_TOKEN NAME
+#       The page of the person's local tincture NAME at 1.0.0, its
+#       `index.html`, under an asset credential minted from their session
+#       as a frame's open mints one (`Sanctum.TinctureAuth.mint_asset_credential/2`
+#       over the version's release digest). Answers its path.
 #
 #   thread USER_ID TEXT
 #       A thread in the person's athanor holding one message, TEXT.
@@ -527,7 +513,7 @@ fn args ->
     # copying the shipped units into `entries/`; while a unit's move is
     # pending, every read of the entries projection behind
     # `Compendium.ProjectionReconciler.await/2` answers
-    # `:projection_unavailable`, and the `/t/` route answers 503. The fill
+    # `:projection_unavailable`, and a tincture's files (`/_s/`) answer 503. The fill
     # ends in a write to the athanor's row, which announces `:athanor_changed`
     # (`Sanctum.Provisioning.mark_filled/1`, `record_failure/4`), so the wait
     # is on that announcement, attached before the status is read, under one
@@ -881,7 +867,7 @@ fn args ->
           token: session.token
         })
 
-      ["tincture", user_id, dir, name, visibility] when visibility in ["public", "private"] ->
+      ["tincture", user_id, dir, name] ->
         ctx = person_ctx.(user_id)
         actor = Sanctum.Context.actor(ctx)
         unit = Prima.EntryPath.version_dir("t", "local", name, "1.0.0")
@@ -899,111 +885,19 @@ fn args ->
 
         {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
 
-        ref = Prima.EntryRef.build("t", "local", name)
-        {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
-        public? = Enum.any?(profiles, &(&1.kind == :public and &1.status == :active))
+        answer.(%{name: name, entry: is_map(entry) and Map.get(entry, :id)})
 
-        # The release refuses the consent walk's first step here, the plan,
-        # as unavailable, because the entries projection
-        # is still behind the units the sign-in's seeding just copied
-        # (`Compendium.ProjectionReconciler`'s read barrier answers
-        # `:projection_unavailable` and never waits). So the profile the walk
-        # would leave is written as the suite writes it: a release compiles
-        # no test support, and the writer is loaded from the checkout, here
-        # and nowhere else, so a copy of this file that runs the other
-        # commands needs none of it.
-        if visibility == "public" and not public? do
-          Code.require_file(Path.expand("../../apps/arca/test/support/writers.ex", __DIR__))
+      ["page", token, name] ->
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
 
-          {:ok, _profile} =
-            Arca.Test.Writers.put_profile(%{
-              id: "prof_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
-              athanor_id: ctx.athanor_id,
-              source_ref: ref,
-              kind: "public",
-              label: "public",
-              status: "active"
-            })
-        end
+        {:ok, %{"release_digest" => digest}} =
+          Compendium.inspect_entry(ctx, Prima.EntryRef.build("t", "local", name, "1.0.0"))
 
-        if visibility == "public" do
-          {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
-
-          unless Enum.any?(profiles, &(&1.kind == :public and &1.status == :active)),
-            do: raise("tincture #{ref} holds no active public profile")
-
-          # The `/t/` route's own read (`Emissary.Web.TinctureController`):
-          # the address answers what this answers.
-          {:ok, public_ctx} =
-            Sanctum.TinctureAccess.public_context(instance, segment.(ctx.athanor_id))
-
-          case Sanctum.TinctureAccess.get_public(public_ctx, "local", name) do
-            {:ok, _tincture} -> :ok
-            other -> raise "tincture #{ref} is not served at its address: #{inspect(other)}"
-          end
-        end
+        {:ok, %{credential: credential}} = Sanctum.TinctureAuth.mint_asset_credential(ctx, digest)
 
         answer.(%{
-          name: name,
-          path: Prima.TinctureUrl.path(segment.(ctx.athanor_id), "local", name),
-          entry: is_map(entry) and Map.get(entry, :id)
+          path: Prima.TinctureUrl.asset_path(credential, ["local", name, "1.0.0", "index.html"])
         })
-
-      ["grant", token, name | version] when length(version) <= 1 ->
-        {:ok, console} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
-        ctx = %{console | origin: :interactive}
-        ref = "t:local." <> name
-        pinned = ref <> ":" <> List.first(version, "1.0.0")
-
-        # The entries projection may still be behind the unit the proof
-        # just wrote, which the plan and the open's read answer as unavailable
-        # rather than waiting: each is asked again, for up to ten seconds.
-        settled = fn ask ->
-          Enum.reduce_while(1..100, nil, fn _try, _ ->
-            case ask.() do
-              {:error, :unavailable} ->
-                Process.sleep(100)
-                {:cont, nil}
-
-              {:error, {:unavailable, _what}} ->
-                Process.sleep(100)
-                {:cont, nil}
-
-              answered ->
-                {:halt, answered}
-            end
-          end) || raise("#{ref} was unavailable for ten seconds")
-        end
-
-        opens = fn -> settled.(fn -> Compendium.tincture_grant_revision(ctx, pinned) end) end
-
-        committed =
-          case opens.() do
-            {:ok, _revision} ->
-              false
-
-            {:error, :ungranted} ->
-              decisions = %{ref: ref, origins: [:interactive]}
-              {:ok, plan} = settled.(fn -> Sanctum.Consent.Plan.plan(ctx, %{ref: ref}) end)
-
-              {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-              {:ok, _committed} =
-                Sanctum.Consent.Commit.commit(ctx, %{
-                  decisions: decisions,
-                  plan_token: plan.plan_token,
-                  proof: preview.proof,
-                  commit_digest: preview.commit_digest,
-                  expected_consent_revision: plan.expected_consent_revision
-                })
-
-              true
-          end
-
-        case opens.() do
-          {:ok, revision} -> answer.(%{revision: revision, committed: committed})
-          other -> raise "#{pinned} opens under no grant after the walk: #{inspect(other)}"
-        end
 
       ["console", token, tool, arguments] ->
         # What the console does when the person runs a tool: the session

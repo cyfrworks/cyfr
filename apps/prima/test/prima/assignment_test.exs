@@ -125,7 +125,7 @@ defmodule Prima.AssignmentTest do
 
       assert {:ok, verified} = Assignment.verify(sign!(root, key), key, @now)
       assert verified == %{root | authority: Map.reject(zero, fn {_k, v} -> is_nil(v) end)}
-      refute Map.has_key?(verified.authority, "profile_id")
+      refute Map.has_key?(verified.authority, "source_ref")
     end
 
     test "carry the actor as a wire actor: a live actor does not sign, and none comes back",

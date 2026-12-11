@@ -26,8 +26,9 @@ defmodule Prima.Manifest.Needs do
   edge-key grammar constrains it: lowercase, no `@` prefix, no `|`.
   `type` is `kind:qualifier` — a credential kind (`api_key`, `oauth`,
   `bundle`) or `reagent` for a need that names a reagent; a credential
-  type's qualifier is the provider label an entry ranks by, never what
-  decides whether it can serve the need. `reason` is
+  type's qualifier is its provider: the label an entry ranks by, and the
+  one it must name to serve an OAuth need or a `secret` line
+  (`Sanctum.VaultReader.fit/3`). `reason` is
   the prose the operator sees instead of the developer's key names.
   `fields` are the guest-visible read keys, served from the bound entry's
   material as the projection — the names the reagent passes to
@@ -65,8 +66,8 @@ defmodule Prima.Manifest.Needs do
   into attachment. A need may both attach and disclose. A `reagent` need
   names a dependency, not a credential, and refuses all four.
 
-  A consent binds a credential need to an entry; `binding_kinds/0` are
-  their kinds, and the other kind, `reagent`, names a reagent.
+  A vault entry answers a credential need; `binding_kinds/0` are their
+  kinds, and the other kind, `reagent`, names a reagent.
   """
 
   @name_re ~r/^[a-z][a-z0-9_-]{0,31}$/
@@ -93,6 +94,13 @@ defmodule Prima.Manifest.Needs do
   @type attach :: %{in: String.t(), name: String.t(), template: String.t()}
 
   @type error :: {:invalid_needs, term()}
+
+  @doc """
+  Whether `name` is a need's name: lowercase, at most 32 characters, a
+  letter first, then letters, digits, `_` and `-`.
+  """
+  @spec valid_name?(term()) :: boolean()
+  def valid_name?(name), do: is_binary(name) and Regex.match?(@name_re, name)
 
   @doc """
   Validate a decoded manifest's `needs` block. Absent is valid.
@@ -261,12 +269,9 @@ defmodule Prima.Manifest.Needs do
   def from_manifest(_manifest), do: nil
 
   @doc """
-  The needs an entry is offered a binding for, as a grant's source, as a
-  dependency on another's edge or as a lender: one definition for every
-  path that offers a binding (the plan and the setup plan), admits one
-  (the commit, its selections and its lenders, the bootstrap) or provides
-  one (a `provides` block, at publish and in the grant). It is what the
-  entry declares (`from_manifest/1`), or `nil` for a manifest with no
+  The needs an entry is offered a credential for, as a run's source or
+  as a dependency on another's edge (`Sanctum.Authority.Manifest`). It
+  is what the entry declares (`from_manifest/1`), or `nil` for a manifest with no
   `needs` block, which keeps the one `@ingress` slot the entry reads
   itself. A canvas is offered none, `[]`, whatever it declares: it
   declares no egress and no dependency, and runs nothing of its own, so
@@ -277,8 +282,8 @@ defmodule Prima.Manifest.Needs do
   def offered(manifest), do: from_manifest(manifest)
 
   @doc """
-  The kinds of need a consent binds: the credential kinds, each met by
-  an entry. The other kind, `reagent`, names a reagent.
+  The kinds of need a vault entry answers: the credential kinds, each
+  met by an entry. The other kind, `reagent`, names a reagent.
   """
   @spec binding_kinds() :: [String.t()]
   def binding_kinds, do: @credential_kinds
@@ -358,7 +363,7 @@ defmodule Prima.Manifest.Needs do
 
   defp validate_need(name, entry) do
     cond do
-      not is_binary(name) or not Regex.match?(@name_re, name) ->
+      not valid_name?(name) ->
         {:error, {:invalid_needs, {:invalid_name, name}}}
 
       not is_map(entry) ->

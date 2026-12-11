@@ -8,8 +8,7 @@ defmodule Prima.Actor do
   tenant (`athanor_id`), the person (`user_id`), the ingress
   request that started it (`request_id`), whether the caller authenticated
   (`authenticated`), the caller's resolved address (`client_ip`), the
-  authorization plane the call is on (`plane`), whether the originating
-  caller presented no credentials (`anonymous`), the tenancy scope its
+  authorization plane the call is on (`plane`), the tenancy scope its
   reads run under (`scope`), whether it is the server acting as itself
   (`system`) and whether the person holds the platform-admin capability
   (`platform_admin`). It attributes work and authorizes nothing: what an
@@ -26,13 +25,9 @@ defmodule Prima.Actor do
   context has entered a WASM closure (`Sanctum.Context.enter_guest/1`); an
   actor never leaves the guest plane.
 
-  `anonymous: true` and `athanor_id: nil` mean different things, and
-  neither is a sentinel. `anonymous: true` is a guest or unauthenticated
-  caller that has a tenant — a public tincture invocation runs as one.
-  `athanor_id: nil` is no tenant resolved at all. A facade that takes the
-  actor matches `%Prima.Actor{athanor_id: id} when is_binary(id)` and
-  refuses a nil athanor before any query, so the two stay distinguishable
-  in every result.
+  `athanor_id: nil` is no tenant resolved at all, never a sentinel. A
+  facade that takes the actor matches `%Prima.Actor{athanor_id: id} when
+  is_binary(id)` and refuses a nil athanor before any query.
 
   `scope` and `system` are the two authorities Arca decides on, and they
   are two fields because they answer two questions. `scope: :platform`
@@ -54,8 +49,7 @@ defmodule Prima.Actor do
   carrying exactly four members: `authenticated`, always present, and
   `user_id`, `request_id` and `client_ip`, each only when it is set. The
   CYFR and the athanor are not members (the athanor is a top-level field
-  of the assignment), and the plane, the anonymous flag, the scope, the
-  system flag and the platform-admin capability never cross the wire:
+  of the assignment), and the plane, the scope, the system flag and the platform-admin capability never cross the wire:
   `from_wire/1` refuses them as unknown members. **A wire actor is not a
   live actor:** `from_wire/1` answers a `Prima.Actor.Wire`, the four
   members alone, never a `%Prima.Actor{}`, so nothing a worker hands back
@@ -73,7 +67,6 @@ defmodule Prima.Actor do
             client_ip: nil,
             athanor_id: nil,
             plane: :external,
-            anonymous: false,
             scope: :athanor,
             system: false,
             platform_admin: false
@@ -98,7 +91,6 @@ defmodule Prima.Actor do
           client_ip: String.t() | nil,
           athanor_id: String.t() | nil,
           plane: plane(),
-          anonymous: boolean(),
           scope: scope(),
           system: boolean(),
           platform_admin: boolean()
@@ -189,8 +181,8 @@ defmodule Prima.Actor do
   non-boolean `authenticated`, or a present member that is not a string of
   1 to 256 bytes is `{:error, :invalid_actor}`. An absent `user_id`,
   `request_id` or `client_ip` is nil. `instance`, `athanor_id`, `plane`,
-  `anonymous`, `scope`, `system` and `platform_admin` are not wire
-  members: present, they are refused as unknown.
+  `scope`, `system` and `platform_admin` are not wire members: present,
+  they are refused as unknown.
   """
   @spec from_wire(term()) :: {:ok, Wire.t()} | {:error, :invalid_actor}
   def from_wire(%{"authenticated" => authenticated} = wire) when is_boolean(authenticated) do

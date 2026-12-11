@@ -83,17 +83,17 @@ defmodule Sanctum.Webhook do
   that commits after the request was verified writes nothing, and answers
   `{:error, :not_standing}`.
 
-  Required: `name`, `target_ref` (an `r:` reference), `function` (the
-  function's canonical name), `profile_id` (deliveries fire under the
-  bound profile's consent). Optional: `args_template` (an object of
+  Required: `name`, `target_ref` (an `r:` reference) and `function` (the
+  function's canonical name). A delivery's run stands on its reagent's
+  manifest and asks the webhook's creator (`Sanctum.Questions`).
+  Optional: `args_template` (an object of
   arguments by parameter name, never naming `webhook`; default `%{}`),
   `signature_header` (default `x-cyfr-signature`), `description`,
   `rate_limit`. The arguments are checked before anything is read, then
-  the target's existence, then the profile binding, then that the name is
-  free (`{:error, :already_exists}` while a webhook of that name stands,
-  `{:error, :name_revoked}` when one was revoked, whose name is never taken
-  again), all before the confirmation is asked: a caller who may not bind
-  the profile learns nothing of names.
+  the target's existence, then that the name is free (`{:error,
+  :already_exists}` while a webhook of that name stands, `{:error,
+  :name_revoked}` when one was revoked, whose name is never taken again),
+  all before the confirmation is asked.
 
   Replay protection must be explicit: set `timestamp_header` or
   `idempotency_key_header`, or use `replay_protection: "none"` to accept
@@ -112,7 +112,6 @@ defmodule Sanctum.Webhook do
          :ok <- validate_function(function),
          {:ok, args_template_json} <- encode_args_template(Map.get(opts, :args_template, %{})),
          :ok <- target_exists(ctx, ref, target_ref),
-         :ok <- authorize_profile_binding(ctx, target_ref, Map.get(opts, :profile_id)),
          :ok <- WebhookStorage.name_free(actor!(ctx), name),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
          :ok <-
@@ -229,8 +228,7 @@ defmodule Sanctum.Webhook do
   @doc """
   Update mutable webhook fields without rotating the secret.
 
-  Allowed fields: `target_ref`, `function`, `profile_id`,
-  `signature_header`, `args_template`, `description`, `rate_limit`, each
+  Allowed fields: `target_ref`, `function`, `signature_header`, `args_template`, `description`, `rate_limit`, each
   checked as `create/2` checks it. Unknown fields are ignored.
   """
   @spec update(Context.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
@@ -240,7 +238,6 @@ defmodule Sanctum.Webhook do
     with {:ok, normalized} <- normalize_update_attrs(attrs),
          :ok <- maybe_validate_function(normalized),
          :ok <- maybe_validate_target_ref(ctx, normalized),
-         :ok <- maybe_authorize_profile_binding(ctx, name, athanor_id, normalized),
          :ok <- check_replay_transition(ctx.instance, athanor_id, name, normalized, attrs),
          :ok <-
            WebhookStorage.update_webhook(
@@ -292,40 +289,6 @@ defmodule Sanctum.Webhook do
     case Map.fetch(normalized, key) do
       {:ok, value} -> value
       :error -> Map.get(row, key)
-    end
-  end
-
-  # Re-pointing is the same act as binding: the gate runs against the
-  # target the row will have after this update. An explicit nil is an
-  # unbind, and an unbound webhook can never fire — refuse it here the
-  # same way create does.
-  defp maybe_authorize_profile_binding(ctx, name, athanor_id, normalized) do
-    case Map.fetch(normalized, :profile_id) do
-      :error ->
-        :ok
-
-      {:ok, nil} ->
-        {:error, "profile_id is required — a webhook fires under its bound profile's consent"}
-
-      {:ok, profile_id} ->
-        target_ref =
-          case Map.fetch(normalized, :target_ref) do
-            {:ok, ref} when is_binary(ref) ->
-              {:ok, ref}
-
-            _ ->
-              case WebhookStorage.get_by_name(
-                     Prima.Actor.in_athanor(ctx.instance, athanor_id),
-                     name
-                   ) do
-                {:ok, row} -> {:ok, row.target_ref}
-                {:error, _} = error -> error
-              end
-          end
-
-        with {:ok, ref} <- target_ref do
-          authorize_profile_binding(ctx, ref, profile_id)
-        end
     end
   end
 
@@ -807,7 +770,7 @@ defmodule Sanctum.Webhook do
       {:error, :not_found} ->
         {:error,
          "Reagent '#{EntryRef.to_string(ref)}' is not in the Compendium. " <>
-           "Register or pull it first."}
+           "Build or pull it first."}
 
       {:error, reason} ->
         {:error, "Cannot use target_ref '#{target_ref}': #{Prima.Refusal.message(reason)}"}
@@ -842,42 +805,10 @@ defmodule Sanctum.Webhook do
       args_template: args_template_json,
       description: Map.get(opts, :description),
       rate_limit: Map.get(opts, :rate_limit),
-      profile_id: Map.get(opts, :profile_id),
       created_by: ctx.user_id,
       athanor_id: athanor_id
     }
   end
-
-  # Binding a registration to a profile mints a standing conduit for that
-  # profile's authority — it takes the consent authorization class, not a
-  # permission a wildcard key would satisfy. A webhook fires under its bound
-  # profile's consent or not at all, so an unbound registration is refused at
-  # creation rather than minted as a row that can never fire.
-  defp authorize_profile_binding(_ctx, _target_ref, nil) do
-    {:error, "profile_id is required — a webhook fires under its bound profile's consent"}
-  end
-
-  defp authorize_profile_binding(ctx, target_ref, profile_id) when is_binary(profile_id) do
-    case Sanctum.Consent.RegistrationBinding.authorize(ctx, target_ref, profile_id) do
-      :ok ->
-        :ok
-
-      # A profile list or head the store could not answer, or one stored
-      # damaged, is refused in its own class; every other refusal answers
-      # the binding's sentence.
-      {:error, reason} ->
-        case Sanctum.Consent.RegistrationBinding.refusal(reason) do
-          %Prima.Refusal{} = classed ->
-            {:error, classed}
-
-          _consent_or_argument ->
-            {:error,
-             "profile binding refused: #{Sanctum.Consent.RegistrationBinding.message(reason)}"}
-        end
-    end
-  end
-
-  defp authorize_profile_binding(_ctx, _target_ref, _), do: {:error, "invalid profile_id"}
 
   # `nil`/`""` ⇒ feature off (no timestamp check). Stored lowercased so
   # incoming header lookup is case-insensitive (Plug headers are downcased).
@@ -920,8 +851,7 @@ defmodule Sanctum.Webhook do
         :idempotency_key_header,
         :args_template,
         :description,
-        :rate_limit,
-        :profile_id
+        :rate_limit
       ])
 
     with {:ok, fields} <- maybe_encode_args_template_attr(fields) do

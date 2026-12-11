@@ -281,6 +281,29 @@ defmodule Arca.McpServerStorageTest do
     test "a server that does not exist is not found", %{actor: actor} do
       assert {:error, :not_found} = McpServerStorage.delete(actor, "nonexistent")
     end
+
+    # The row a person confirmed removing, by its id and epoch: another row
+    # made under its name, or the row written since, is not deleted.
+    test "a delete that expects a row deletes only that row at that epoch", %{actor: actor} do
+      server = %{cap: 0, name: "claude", url: "https://x.com/mcp"}
+      {:ok, first} = McpServerStorage.insert(actor, server)
+      {:ok, _} = McpServerStorage.delete(actor, "claude")
+      {:ok, replacement} = McpServerStorage.insert(actor, server)
+
+      assert {:error, :stale_epoch} =
+               McpServerStorage.delete(actor, "claude", %{id: first.id, epoch: 1})
+
+      assert {:error, :stale_epoch} =
+               McpServerStorage.delete(actor, "claude", %{id: replacement.id, epoch: 2})
+
+      assert {:ok, %{id: standing}} = McpServerStorage.get(actor, "claude")
+      assert standing == replacement.id
+
+      assert {:ok, %{id: id}} =
+               McpServerStorage.delete(actor, "claude", %{id: replacement.id, epoch: 1})
+
+      assert id == replacement.id
+    end
   end
 
   describe "update/4" do

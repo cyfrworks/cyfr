@@ -4,10 +4,10 @@ Code.require_file("support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.ChainTest do
   # Runs under the authority `Opus.Admission` decides (whose own
-  # cases are `Opus.AdmissionTest`), against the in-memory consent
-  # source and real published reagents (the suite's guests). What a run
-  # entered with is the authority its runner was handed, at its attach or
-  # at its admission, read on the suite's wire.
+  # cases are `Opus.AdmissionTest`), built from the manifests of real
+  # published reagents (the suite's guests). What a run entered with is
+  # the authority its runner was handed, at its attach or at its
+  # admission, read on the suite's wire.
   use ExUnit.Case, async: false
 
   import Prima.Test.Wait, only: [wait_until: 2]
@@ -16,7 +16,6 @@ defmodule Cyfr.ChainTest do
   alias Prima.Authority.Blob
   alias Cyfr.Test.{CallerHost, TwoServices}
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
 
   # Activation digests as the resolver spells them; an assignment carries
   # nothing else.
@@ -35,8 +34,7 @@ defmodule Cyfr.ChainTest do
     original_storage = Application.get_env(:arca, :test_storage)
     Application.put_env(:arca, :test_storage, {:local, test_path})
 
-    # A person running a reagent: its runs are interactive, as the
-    # grants this file seeds admit.
+    # A person running a reagent: its runs are interactive.
     ctx = %Context{
       instance: Arca.Test.SuiteBoot.instance(),
       user_id: "chain_test_user_#{:rand.uniform(100_000)}",
@@ -124,7 +122,7 @@ defmodule Cyfr.ChainTest do
     }
   end
 
-  defp blob_json(edges \\ %{}) do
+  defp blob_json(edges) do
     extra_nodes =
       edges
       |> Map.keys()
@@ -145,43 +143,6 @@ defmodule Cyfr.ChainTest do
     }
 
     Jason.encode!(map)
-  end
-
-  defp profile_summary(overrides \\ %{}) do
-    Map.merge(
-      %{
-        id: "prof-chain",
-        kind: :owner,
-        source_ref: @root_node,
-        label: "default",
-        status: :active
-      },
-      overrides
-    )
-  end
-
-  defp consent(root_entry, overrides \\ %{}) do
-    activation = %{@root_node => root_entry.release_digest}
-
-    Map.merge(
-      %{
-        id: "consent-chain",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-chain",
-        commit_digest: "sha256:commit-chain",
-        resolved_policy: blob_json(),
-        activation: activation,
-        vault_refs: []
-      },
-      overrides
-    )
-  end
-
-  defp seed(ctx, profile, consent) do
-    :ok = ConsentFixtures.seed_head!(ctx, profile, consent)
   end
 
   # A reagent's attempt under `auth`, attached by a runner of the worker
@@ -213,20 +174,17 @@ defmodule Cyfr.ChainTest do
     child.execution_id
   end
 
-  describe "run_root/5" do
-    test "roots an execution under the loaded authority, guest-planed", %{
+  describe "run_root/4" do
+    test "roots an execution under the authority its manifest builds, with its graph", %{
       ctx: ctx,
       root: root
     } do
-      seed(ctx, profile_summary(), consent(root))
       execution_id = "exec_chain_root_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root(ctx, :default, "#{@root_node}:0.1.0", @run, execution_id: execution_id)
+        Opus.run_root(ctx, "#{@root_node}:0.1.0", @run, execution_id: execution_id)
 
       authority = entered!(execution_id)
-      assert authority.profile_id == "prof-chain"
-      assert authority.consent_id == "consent-chain"
       assert authority.cursor == {:bound, @root_node}
 
       row = Arca.Repo.get(Arca.Schemas.Execution, execution_id)
@@ -237,63 +195,38 @@ defmodule Cyfr.ChainTest do
   end
 
   describe "run_root_edge/5" do
-    setup %{ctx: ctx, root: root} do
-      blob_with_edge = blob_json(%{@target_node => %{}})
+    # A tincture declaring the target its static dependency: the route's
+    # root, by its name-level reference.
+    setup do
+      admin = Sanctum.TestContext.local()
+      unit = Prima.EntryPath.version_dir("t", "local", "chain-frame", "0.1.0")
 
-      profile = %{
-        id: "prof-route-pub",
-        kind: :public,
-        source_ref: @root_node,
-        label: "public",
-        status: :active
-      }
+      Arca.Test.UnitFixtures.lay_unit!(admin, unit, [
+        {"cyfr-manifest.json",
+         Jason.encode!(%{
+           "tincture" => %{"entry" => "index.html"},
+           "dependencies" => %{"static" => [@target_node]}
+         })},
+        {"index.html", "<html></html>"}
+      ])
 
-      :ok =
-        ConsentFixtures.seed_head!(ctx, profile, %{
-          id: "consent-route-pub",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :edge_only,
-          shape_digest: "sha256:shape-route",
-          commit_digest: "sha256:commit-route",
-          resolved_policy: blob_with_edge,
-          activation: %{@root_node => root.release_digest},
-          vault_refs: []
-        })
-
-      seed(ctx, profile_summary(), consent(root, %{resolved_policy: blob_with_edge}))
-      :ok
+      {:ok, _} = Compendium.Registry.register_from_arca(admin, unit)
+      {:ok, frame: "t:local.chain-frame"}
     end
 
-    test "the routed execution row is root-shaped with the activation graph", %{ctx: ctx} do
+    test "the routed execution row is root-shaped with the activation graph", %{
+      ctx: ctx,
+      frame: frame
+    } do
       execution_id = "exec_route_row_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root_edge(ctx, @root_node, "#{@target_node}:0.1.0", @run,
-          route: :protected,
-          execution_id: execution_id
-        )
+        Opus.run_root_edge(ctx, frame, "#{@target_node}:0.1.0", @run, execution_id: execution_id)
 
       row = Arca.Repo.get(Arca.Schemas.Execution, execution_id)
       assert row.activation_digest
       assert row.activation_graph
       assert row.parent_execution_id == nil
-      # The row is the SSOT for which consent the turn ran under, for a
-      # routed root exactly as for `run_root/5`.
-      assert row.profile_id == "prof-chain"
-    end
-
-    test "a public route stamps the public profile on the row", %{ctx: ctx} do
-      execution_id = "exec_route_pub_row_#{System.unique_integer([:positive])}"
-
-      _result =
-        Opus.run_root_edge(ctx, @root_node, "#{@target_node}:0.1.0", @run,
-          route: :public,
-          execution_id: execution_id
-        )
-
-      assert %{profile_id: "prof-route-pub"} = Arca.Repo.get(Arca.Schemas.Execution, execution_id)
     end
   end
 
@@ -301,17 +234,12 @@ defmodule Cyfr.ChainTest do
     defp authority_with_edges(edges) do
       {:ok, blob} = Blob.parse(Jason.decode!(blob_json(edges)))
 
-      profile = %{
-        profile_id: "prof-chain",
-        consent_id: "consent-chain",
-        source_ref: @root_node,
-        kind: :owner,
-        invoke_mode: :open_inert,
-        activation: %{@root_node => "sha256:act-root"}
-      }
-
       {:ok, auth} =
-        Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
+        Authority.root(
+          %{source_ref: @root_node, activation: %{@root_node => "sha256:act-root"}},
+          blob,
+          ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+        )
 
       auth
     end
@@ -328,28 +256,6 @@ defmodule Cyfr.ChainTest do
         ],
         overrides
       )
-    end
-
-    defp revoked_vault_entry(ctx) do
-      id = Prima.UUID7.generate_id("vlt")
-      aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, id, "")
-      {:ok, json} = Sanctum.Vault.Payload.encode_material(%{"api_key" => "sk-gone"}, nil)
-      {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
-
-      {:ok, entry} =
-        Arca.VaultStorage.put(Sanctum.Context.actor(ctx), %{
-          id: id,
-          name: "chain-revoked-entry",
-          provider_hint: "",
-          kind: "api_key",
-          field_names: Jason.encode!(["api_key"]),
-          sealed_payload: sealed,
-          destination: ~s({"hosts":["api.example.com"],"scheme":"https"})
-        })
-
-      {:ok, digest} = Sanctum.VaultReader.binding_digest(entry)
-      {:ok, _} = Arca.VaultStorage.set_status(Sanctum.Context.actor(ctx), entry.id, "revoked")
-      {entry, digest}
     end
 
     test "a bound child executes under the edge's authority with host lineage", %{
@@ -381,132 +287,60 @@ defmodule Cyfr.ChainTest do
       assert row.parent_execution_id != nil
     end
 
-    test "an off-graph target runs as a zero child, not the caller's authority", %{ctx: ctx} do
+    test "an invoke no edge of the caller's manifest declares is refused, and nothing runs", %{
+      ctx: ctx
+    } do
       auth = authority_with_edges(%{})
-      execution_id = "exec_chain_zero_#{System.unique_integer([:positive])}"
+      execution_id = "exec_chain_undeclared_#{System.unique_integer([:positive])}"
 
-      _result =
-        Opus.run_child(
-          auth,
-          "#{@target_node}:0.1.0",
-          nil,
-          @run,
-          child_opts(ctx, execution_id: execution_id)
-        )
+      assert {:error, {:invoke_denied, :edge_only}} =
+               Opus.run_child(
+                 auth,
+                 "#{@target_node}:0.1.0",
+                 nil,
+                 @run,
+                 child_opts(ctx, execution_id: execution_id)
+               )
 
-      authority = entered!(execution_id)
-      assert authority.cursor == :unbound
-      assert authority.profile_id == nil
-      assert authority.policy == :none
+      assert Arca.Repo.get(Arca.Schemas.Execution, execution_id) == nil
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
 
-    test "a bound edge whose target no longer resolves is setup_required", %{ctx: ctx} do
+    test "a declared edge whose target no longer resolves is refused at its admission, " <>
+           "with no remediation",
+         %{ctx: ctx} do
       auth = authority_with_edges(%{"r:local.gone" => %{}})
 
-      assert {:error, {:setup_required, payload}} =
+      assert {:error, {:not_found, {:entry, "r:local.gone:1.0.0"}}} =
                Opus.run_child(auth, "r:local.gone:1.0.0", nil, @run, child_opts(ctx))
 
-      assert payload.profile_id == "prof-chain"
-      assert payload.node_ref == "r:local.gone:1.0.0"
-      assert payload.reason == :unresolvable_target
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
 
-    test "a bound edge naming a revoked vault entry is typed setup_required", %{ctx: ctx} do
-      # The consented edge is intact but its credential is gone — the
-      # "declared need unmet at run" case. The executor must surface the
-      # typed term (so the error envelope and the parent-stream event carry
-      # the structural cause), never a flattened prose string.
-      {entry, digest} = revoked_vault_entry(ctx)
-
-      # The root pin is checked before the vault: the constructed authority
-      # needs its profile row, active at the pinned consent, or the run is
-      # refused as consent_moved before the entry is looked at.
-      {:ok, _} =
-        Arca.Test.Writers.put_profile(%{
-          id: "prof-chain",
-          athanor_id: ctx.athanor_id,
-          source_ref: @root_node,
-          kind: "owner",
-          label: "default",
-          status: "active",
-          head_consent_id: "consent-chain"
-        })
-
-      auth =
-        authority_with_edges(%{
-          @target_node => %{
-            "vault" => %{
-              "entry_id" => entry.id,
-              "binding_digest" => digest,
-              "scope" => "athanor",
-              "binding_key" => Blob.binding_key(@root_node, @target_node, nil),
-              "destination" => %{"hosts" => ["api.example.com"], "scheme" => "https"},
-              "projection" => %{"fields" => %{"api_key" => "api_key"}, "scopes" => []}
-            }
-          }
-        })
-
-      assert {:error, {:setup_required, payload}} =
-               Opus.run_child(auth, "#{@target_node}:0.1.0", nil, @run, child_opts(ctx))
-
-      assert payload.profile_id == "prof-chain"
-      assert payload.node_ref == "#{@target_node}:0.1.0"
-      assert payload.reason == "vault_entry_revoked"
-    end
-
-    test "a consented reagent executes under its blob", %{ctx: ctx} do
+    test "a reagent executes under the authority its manifest builds", %{ctx: ctx} do
       # A direct run without an authority fails closed, while the authority
-      # path executes under the blob — the blob is the policy. Reaching the
-      # runtime witness proves it.
+      # path executes under the manifest's grant: the manifest is the
+      # policy. Reaching the runtime witness proves it.
       admin_ctx = Sanctum.TestContext.local()
+      egress = %{"domains" => ["api.example.com"], "methods" => ["GET"], "schemes" => ["https"]}
 
-      {:ok, cat} =
+      {:ok, _cat} =
         publish!(admin_ctx, %{
           name: "chain-cat",
           version: "0.1.0",
-          description: "Chain egress test reagent"
+          description: "Chain egress test reagent",
+          manifest:
+            Jason.encode!(%{
+              "name" => "chain-cat",
+              "version" => "0.1.0",
+              "caps" => %{"egress" => egress}
+            })
         })
 
       cat_node = "r:local.chain-cat"
 
-      blob =
-        Jason.encode!(%{
-          "canonical" => "jcs-1",
-          "nodes" => %{
-            cat_node => %{
-              "limits" => limits_map(),
-              "edges" => %{
-                "@ingress" => %{
-                  "egress" => %{
-                    "domains" => ["api.example.com"],
-                    "methods" => ["GET"],
-                    "schemes" => ["https"]
-                  }
-                }
-              }
-            }
-          }
-        })
-
-      profile = profile_summary(%{id: "prof-cat", source_ref: cat_node})
-
-      consent = %{
-        id: "consent-cat",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-cat",
-        commit_digest: "sha256:commit-cat",
-        resolved_policy: blob,
-        activation: %{cat_node => cat.release_digest},
-        vault_refs: []
-      }
-
-      seed(ctx, profile, consent)
-
-      # Authority-less refusal first: without a consent-rooted authority
-      # nothing executes, so the blob below is provably the only policy in
+      # Authority-less refusal first: without an authority nothing
+      # executes, so the manifest's grant is provably the only policy in
       # play.
       assert {:error, no_authority_error} =
                Opus.Dispatch.run(ctx, "#{cat_node}:0.1.0", @run)
@@ -516,9 +350,12 @@ defmodule Cyfr.ChainTest do
       execution_id = "exec_chain_cat_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root(ctx, :default, "#{cat_node}:0.1.0", @run, execution_id: execution_id)
+        Opus.run_root(ctx, "#{cat_node}:0.1.0", @run, execution_id: execution_id)
 
-      assert entered!(execution_id).profile_id == "prof-cat"
+      authority = entered!(execution_id)
+      assert authority.cursor == {:bound, cat_node}
+      assert Blob.Edge.domains(authority.resources) == ["api.example.com"]
+      assert authority.resources.egress.methods == ["GET"]
     end
 
     test "a reagent's child is admitted under the edge's authority, with its lineage", %{

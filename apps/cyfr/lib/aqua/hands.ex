@@ -3,9 +3,8 @@
 
 defmodule Aqua.Hands do
   @moduledoc """
-  Aqua's hands — `files`, `storage`, `http`, `request_setup`: the
-  model-visible operations that run a local reagent under the pinned
-  authority, and the UI event that is none. Their table is
+  Aqua's hands — `files`, `storage`, `http`: the model-visible
+  operations that run a local reagent on its own manifest. Their table is
   `Sanctum.VirtualTools`; this module reads it, and knows the files and
   http reagents' functions as their caller (`local:files@1.0.0`'s and
   `local:http@2.0.0`'s `api` interface, each in its entry's WIT).
@@ -34,7 +33,7 @@ defmodule Aqua.Hands do
   (`child_call/4`, `playground_folder/1`), the page the shell frames for
   that thread (`Prima.TinctureUrl.playground_file/1`).
 
-  Beside the hands, it supplies what the model is told of the accounts a
+  Beside the hands, it supplies what the model is told of the entries a
   launch may name (`launch_accounts/1`), read once when a turn starts.
   """
 
@@ -101,33 +100,66 @@ defmodule Aqua.Hands do
   # ---------------------------------------------------------------------------
 
   @typedoc """
-  The reagents and tinctures a turn's launches may name an account of:
-  each one's reference with the account names its own profile binds,
-  ordered by reference, and whether the heads read were cut short, so
-  that more may stand past the list.
+  The reagents and tinctures a turn's launches may name an entry for:
+  each one's reference with the names of the person's own entries their
+  standing answers let it use when Aqua calls it, ordered by reference.
   """
-  @type launch_accounts :: %{
-          apps: [{String.t(), [String.t()]}],
-          truncated?: boolean()
-        }
+  @type launch_accounts :: %{apps: [{String.t(), [String.t()]}]}
 
   @doc """
-  The entries whose launch may name an account, read once when a turn
-  starts: each one whose default owner profile is active and whose
-  stored head's ingress binds named accounts beside its default, with
-  those names (`Sanctum.Consent.Accounts.list/1`), ordered by
-  reference. One that binds none needs no account and is not listed,
-  and neither is one whose head cannot be read. A store that cannot
-  answer is nil, never an empty list: the model then reads the declared
-  description, never that none binds a named account. Names only:
-  never an entry, its id or a value. What the model reads of it is
-  bounded where it is rendered (`Aqua.Loop.Request.tool_definitions/2`).
+  The entries a launch may name (`connection`), read once when a turn
+  starts: for each reagent a standing answer names an entry for with the
+  person's Aqua as caller (`Sanctum.Vault.list/1`'s uses), the names of
+  the person's own live entries their answers allow it
+  (`Sanctum.Questions.allowed_entries/3`), ordered by reference. One with
+  none is not listed; a share is never named by a launch, since a
+  `connection` names an own entry. A store that cannot answer is nil,
+  never an empty list: the model then reads the declared description.
+  Names only: never an entry's id or a value. What the model reads of it
+  is bounded where it is rendered (`Aqua.Loop.Request.tool_definitions/2`).
   """
   @spec launch_accounts(Sanctum.Context.t()) :: launch_accounts() | nil
   def launch_accounts(%Sanctum.Context{} = ctx) do
-    case Sanctum.Consent.Accounts.list(ctx) do
-      {:ok, apps, truncated?} -> %{apps: apps, truncated?: truncated?}
-      {:error, _unreadable} -> nil
+    caller = Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()})
+
+    with {:ok, entries} <- Sanctum.Vault.list(ctx),
+         false <- Enum.any?(entries, &is_nil(&1.used_by)),
+         {:ok, apps} <- allowed(ctx, askers(entries, caller), caller) do
+      %{apps: apps}
+    else
+      _unread -> nil
+    end
+  end
+
+  # The reagents a standing answer for Aqua as caller names an entry for.
+  defp askers(entries, caller) do
+    for %{used_by: [_ | _] = uses} <- entries,
+        %{asker: asker, caller: ^caller} <- uses,
+        uniq: true,
+        do: asker
+  end
+
+  defp allowed(ctx, askers, caller) do
+    askers
+    |> Enum.sort()
+    |> Enum.reduce_while({:ok, []}, fn asker, {:ok, apps} ->
+      case Sanctum.Questions.allowed_entries(ctx, asker, caller) do
+        {:ok, by_line} ->
+          names =
+            for {_line, entries} <- by_line,
+                %{vault_entry_id: _, name: name} <- entries,
+                uniq: true,
+                do: name
+
+          {:cont, {:ok, if(names == [], do: apps, else: [{asker, Enum.sort(names)} | apps])}}
+
+        {:error, _unread} = unread ->
+          {:halt, unread}
+      end
+    end)
+    |> case do
+      {:ok, apps} -> {:ok, Enum.reverse(apps)}
+      unread -> unread
     end
   end
 
@@ -147,7 +179,7 @@ defmodule Aqua.Hands do
   The reagent and the call document (`Prima.Call`) one virtual
   `tool.action` becomes, so a call the host decides runs the very same
   request. A member the model leaves out stays out, and the reagent's own
-  default stands for it. `request_setup` builds nothing: it is a UI event.
+  default stands for it.
 
   A `files` call whose path is under `data/playground/` is made in
   `folder`, the calling turn's thread's folder there
@@ -178,9 +210,6 @@ defmodule Aqua.Hands do
     with {:ok, function, call_args} <- http_call(action, args),
          do: called(@http_reagent, function, call_args)
   end
-
-  def child_call("request_setup", _action, _args, _folder),
-    do: {:error, "request_setup is a UI event, not a reagent's call"}
 
   def child_call(tool, _action, _args, _folder), do: {:error, "#{tool} is not a virtual tool"}
 
@@ -424,7 +453,7 @@ defmodule Aqua.Hands do
 
       source_path?(path) ->
         # An entry's source is not the files reagent's to write: its
-        # grant is `data/`. The host-side `source` tool owns this, with its
+        # manifest reaches `data/`. The host-side `source` tool owns this, with its
         # own offered keys, so a member offered `files.write` for `data/`
         # is not offered a rewrite of an entry's code.
         {:ok, %{tool: "source", action: action, args: args}}

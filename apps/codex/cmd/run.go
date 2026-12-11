@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/ops"
 	"io"
 	"strings"
@@ -24,7 +23,7 @@ func init() {
 	runCmd.Flags().String("logs", "", "View execution logs")
 	runCmd.Flags().String("cancel", "", "Cancel a running execution")
 	runCmd.Flags().String("args", "", "The function's arguments, a JSON object by parameter name")
-	runCmd.Flags().String("profile", "", "Profile (id or label) whose consent this runs under")
+	runCmd.Flags().String("connection", "", "One of your vault entries, by its name, for the credentials the run uses")
 	rootCmd.AddCommand(runCmd)
 }
 
@@ -37,9 +36,10 @@ var runCmd = &cobra.Command{
 (r:publisher.name[:version]) and the function's name (api#read); cyfr inspect
 lists a reagent's functions with their arguments. Pass the arguments with
 --args as a JSON object by parameter name; without --args the function is
-called with none. Use --list to see running runs, --logs to read a run's
-record, and --cancel to stop one. Ctrl-C stops waiting; the run goes on until
-it ends or is cancelled.
+called with none. Name one of your vault entries with --connection for
+the run to use where it needs a credential. Use --list to see running
+runs, --logs to read a run's record, and --cancel to stop one. Ctrl-C
+stops waiting; the run goes on until it ends or is cancelled.
 
 Run without arguments to pick the reagent and its function.`,
 	Example: `  cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
@@ -142,7 +142,7 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 
 	refString, err := pickTarget(cmd.Context(), args, selector{
 		Title: "Select a reagent to run",
-		Empty: "No reagents installed. Register or pull one first.",
+		Empty: "No reagents installed. Pull one first.",
 		Usage: "Usage: cyfr run <reference>",
 		Fetch: func(ctx context.Context) ([]prompt.Option, error) {
 			return prompt.FetchEntries(ctx, client, "r")
@@ -195,10 +195,9 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 	if callArgs != nil {
 		toolArgs.Args = ops.Value(callArgs)
 	}
-	// Which profile's consent this runs under. With several profiles
-	// and no selector the server refuses rather than guessing.
-	if profile, _ := cmd.Flags().GetString("profile"); profile != "" {
-		toolArgs.Profile = ops.Value(profile)
+	// The vault entry the run's credentials come from, by its name.
+	if connection, _ := cmd.Flags().GetString("connection"); connection != "" {
+		toolArgs.Connection = ops.Value(connection)
 	}
 
 	// Ctrl-C from here ends the wait, not the run: a run the server
@@ -206,10 +205,6 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 	reached.run = true
 	result, err := client.CallTool(cmd.Context(), ops.Execution, toolArgs)
 	if err != nil {
-		// A refused grant's next step differs under a named profile.
-		if ce := (*mcp.ConsentError)(nil); errors.As(err, &ce) {
-			ce.Profile, _ = cmd.Flags().GetString("profile")
-		}
 		return handleToolError(err)
 	}
 	return renderResult(result)

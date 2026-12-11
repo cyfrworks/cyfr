@@ -15,8 +15,8 @@ defmodule Cyfr.Test.TwoServices do
   - The athanor: `lay_seed!/2` lays a seed whose brain is the step stub
     (`stub/0`), a reagent exporting `model:chat/chat@1.0.0` the runtime
     runs for real, laid as `r:local.openai` since Aqua's brains are a fixed
-    list of names, under the limits its manifest asks for; `arm!/2` binds
-    the key it needs. `scripted/0` names a reagent only the scripted
+    list of names, under the limits its manifest asks for; `arm!/2` hands
+    its runs the key and the token its need names. `scripted/0` names a reagent only the scripted
     service runs.
   - The routing: `route!/2` sends the runs of a reference both services
     can run to one of them, until it is called again.
@@ -44,7 +44,6 @@ defmodule Cyfr.Test.TwoServices do
   alias Prima.Authority
   alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
   alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Consent.{Commit, Plan}
 
   @stub "r:local.openai"
   @scripted "r:local.two-workers"
@@ -597,8 +596,7 @@ defmodule Cyfr.Test.TwoServices do
   @doc """
   Lay a seed at `seed` whose one reagent is the step stub and whose soul
   runs on it, and answer `seed`. `opts[:limits]` is merged over the limits the
-  stub's manifest asks for (`caps.limits`), which the consent minted for it
-  grants.
+  stub's manifest asks for (`caps.limits`), which a run of it holds.
   """
   @spec lay_seed!(Path.t(), keyword()) :: Path.t()
   def lay_seed!(seed, opts \\ []) do
@@ -646,12 +644,15 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   @doc """
-  Bind `key` as the stub's vault field, in an OAuth entry whose bundle
-  holds `token` under the stub's scopes — the attach reads the key and the
-  token is dispensed under the scopes — and dispense `token` to every run
-  of the stub once its runner has attached, before the attach is answered
-  and its guest runs, as a guest's `cyfr:oauth` call dispenses one
-  (`dispense_after_attach!/4`).
+  Give the person of `ctx` an OAuth entry whose field is `key` and whose
+  bundle holds `token` under the stub's scopes, allow the stub's `secret`
+  and `credential` lines always for the person with that entry, and hand
+  both to every run of the stub once its runner has attached, before the
+  attach is answered and its guest runs: the key through a `secret_get`
+  and the token through an `oauth_token`, each under a call number of its
+  own on the run's attempt, as a guest's `cyfr:host/secrets` calls hand
+  them over. Each joins the run's masking set. `ctx` is a person's
+  (`Sanctum.TestContext.person!/2`), since only a person answers a line.
   Answers both, the credentials to look for.
   """
   @spec arm!(Sanctum.Context.t(), key: String.t(), token: String.t()) :: [String.t()]
@@ -664,11 +665,11 @@ defmodule Cyfr.Test.TwoServices do
   @spec arm!(Sanctum.Context.t(), String.t(), key: String.t(), token: String.t()) :: [String.t()]
   def arm!(ctx, ref, key: key, token: token) do
     # The entry names the provider `ref`'s need names, the one its token is
-    # dispensed for (`dispense/5`): `step-stub` for the stub, the brief's
+    # dispensed for (`dispense/6`): `step-stub` for the stub, the brief's
     # own for the brief. None has a preset, so the entry names its
     # endpoints, ones nothing answers: the token it holds never expires.
-    # The run is handed the key and dispensed the token, which puts both in
-    # its masking set, so the entry is disclosed, to the stub's own host.
+    # The run is handed the key and dispensed the token, so the entry is
+    # disclosed, to the stub's own host.
     provider = need_provider!(ctx, ref)
 
     params = %{
@@ -696,26 +697,29 @@ defmodule Cyfr.Test.TwoServices do
       })
 
     {:ok, entry} = Sanctum.Vault.create(entering, params)
+    {:ok, %{namespace: publisher, name: name}} = Prima.EntryRef.parse(ref)
 
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = %{ref: ref, bindings: [%{need: "api_key", entry_id: entry.id}]}
-    {:ok, preview} = Commit.preview(ctx, decisions)
+    # A run started on the person's page is the person's: its lines are
+    # covered by their standing always for that caller, naming the entry.
+    for line <- ["secret api_key", "credential api_key #{provider}"] do
+      {:ok, _standing} =
+        Sanctum.Questions.set(
+          ctx,
+          publisher,
+          name,
+          line,
+          Sanctum.Questions.line_digest(line),
+          %Prima.Question.Standing{effect: :allow, caller: :person},
+          %{vault_entry_id: entry.id}
+        )
+    end
 
-    {:ok, _} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    dispense_after_attach!(ctx, ref, token, provider)
+    dispense_after_attach!(ctx, ref, key, token, provider)
     [key, token]
   end
 
   # The provider `ref`'s credential need is for: the qualifier of its
-  # type, read from the entry's manifest as a consent reads it.
+  # type, read from the newest installed version's manifest.
   defp need_provider!(ctx, ref) do
     {:ok, cref} = Prima.EntryRef.parse(ref)
     {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, cref.name, cref.namespace, cref.kind)
@@ -727,41 +731,43 @@ defmodule Cyfr.Test.TwoServices do
     qualifier
   end
 
-  @doc """
-  Dispense `token` by an `oauth_token` host call on the attempt of every
-  run of `ref` once it is its runner's: when its runner's attach is
-  answered, or, for a child its parent's runner is handed at its admission,
-  when that admission is answered; in either case before the answer
-  reaches the runner, so the token is in the run's masking set before its
-  guest starts. `provider` is the one the entry and its need name.
-  """
-  @spec dispense_after_attach!(Sanctum.Context.t(), String.t(), String.t(), String.t()) :: :ok
-  def dispense_after_attach!(ctx, ref, token, provider) do
+  # Hand `key` by a `secret_get` and `token` by an `oauth_token` on the
+  # attempt of every run of `ref` once it is its runner's: when its
+  # runner's attach is answered, or, for a child its parent's runner is
+  # handed at its admission, when that admission is answered; in either
+  # case before the answer reaches the runner, so both are in the run's
+  # masking set before its guest starts. `provider` is the one the entry
+  # and its need name.
+  defp dispense_after_attach!(ctx, ref, key, token, provider) do
     wire = watch!()
 
     Wire.after_answer(wire, fn
-      %{callback: :attach, fields: %{execution_id: id}, answer: %{"ok" => _secrets}} ->
-        dispense(ctx, ref, id, token, provider)
+      %{callback: :attach, fields: %{execution_id: id}, answer: %{"ok" => _nothing}} ->
+        dispense(ctx, ref, id, {key, token}, provider)
 
       %{callback: :admit_child, answer: %{"ok" => %{"assignment" => assignment}}} ->
         {:ok, %{execution_id: wire}} = Prima.Assignment.read(assignment)
         {:ok, {_cyfr, id}} = Prima.Instance.Wire.decode(wire)
-        dispense(ctx, ref, id, token, provider)
+        dispense(ctx, ref, id, {key, token}, provider)
 
       _call ->
         :ok
     end)
   end
 
-  defp dispense(ctx, ref, id, token, provider) do
+  defp dispense(ctx, ref, id, {key, token}, provider) do
     # An answer's hook runs in the request's process, which no CYFR binds.
     case Arca.Instance.bind(ctx.instance, fn -> Arca.Repo.get(Arca.Schemas.Execution, id) end) do
       %{reference: reference} ->
         if String.starts_with?(reference, ref <> ":") do
           attempt = AttemptFixtures.current!(ctx.athanor_id, id)
 
+          # Each a guarded call under a number of its own on the attempt.
+          %{"ok" => ^key} =
+            AttemptFixtures.call(attempt, "secret_get", %{"ask_no" => 1, "field" => @key_field})
+
           %{"ok" => ^token} =
-            AttemptFixtures.call(attempt, "oauth_token", %{"provider" => provider})
+            AttemptFixtures.call(attempt, "oauth_token", %{"ask_no" => 2, "provider" => provider})
         end
 
         :ok
@@ -874,15 +880,39 @@ defmodule Cyfr.Test.TwoServices do
 
   @doc """
   A scripted run: a child of a synthetic root, admitted with the charge
-  its authority names, as a chain's child is. Answers the result and the
-  child's id.
+  its authority names, as a chain's child is, on the edge the root's
+  manifest declares to it. Answers the result and the child's id.
   """
   @spec scripted_run!(Sanctum.Context.t()) :: {{:ok, map()} | {:error, term()}, String.t()}
   def scripted_run!(ctx) do
-    auth = AuthorityFixtures.root!()
+    auth = scripted_root()
     root = root!(ctx, auth, cap: 2)
     call = %{"function" => @root_function, "args" => %{}}
     run_child!(ctx, auth, root, "#{@scripted}:1.0.0", call)
+  end
+
+  # A root authority bound at the synthetic root's reagent, whose manifest
+  # declares the scripted reagent, which needs nothing, and nothing else:
+  # an invoke no edge declares is refused.
+  defp scripted_root do
+    caller = AuthorityFixtures.caller_ref()
+    limits = AuthorityFixtures.limits_map()
+
+    nodes = %{
+      caller => %{"limits" => limits, "edges" => %{"@ingress" => %{}, @scripted => %{}}},
+      @scripted => %{"limits" => limits, "edges" => %{}}
+    }
+
+    {:ok, blob} = Authority.Blob.parse(%{"canonical" => "jcs-1", "nodes" => nodes})
+
+    {:ok, authority} =
+      Authority.root(
+        %{source_ref: caller, activation: %{caller => Prima.Digest.sha256(caller)}},
+        blob,
+        ceiling: AuthorityFixtures.ceiling()
+      )
+
+    authority
   end
 
   # ---------------------------------------------------------------------------

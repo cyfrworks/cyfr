@@ -344,15 +344,11 @@ defmodule Opus.TwoCyfrsTest do
     assert {:error, :lost} = Task.await(asking_a)
   end
 
-  # The attempt's side of an ask: its run, read before the admission, and
-  # the admission itself, held for the test to answer.
+  # The attempt's side of an ask: its admission, bound and decided in the
+  # attempt's own process, held for the test to answer.
   defp answer_asks(test, side, run) do
     receive do
-      {:"$gen_call", from, {:call, _caller, {:question, nil}}} ->
-        GenServer.reply(from, {:ok, run})
-        answer_asks(test, side, run)
-
-      {:"$gen_call", from, {:call, _caller, {:question, %{}}}} ->
+      {:"$gen_call", from, {:call, _caller, {:line, 1, {:question_ask, _digest}, %{}}}} ->
         send(test, {:admitting, side, from})
         answer_asks(test, side, run)
     end
@@ -384,7 +380,6 @@ defmodule Opus.TwoCyfrsTest do
               reference: "r:local.test:1.0.0",
               resolved_reference: "r:local.test:1.0.0",
               input: Jason.encode!(%{"function" => "api#run", "args" => %{}}),
-              profile_id: "prof_test",
               next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
               cap: 1_000
             })

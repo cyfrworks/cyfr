@@ -185,8 +185,6 @@ defmodule Prima.RefusalTest do
     {{:invalid_manifest,
       [{:invalid_kind, "it declares both a tincture block and an agent block"}]},
      :invalid_argument},
-    {{:invalid_manifest, [{:invalid_provides, {:no_attach, "r:local.db", "signing"}}]},
-     :invalid_argument},
     {{:invalid_manifest, "manifest.json is not valid JSON"}, :invalid_argument},
     {{:invalid_manifest,
       {:invalid_value, ["dependencies", "dynamic", "x"], :float_not_permitted}},
@@ -194,7 +192,6 @@ defmodule Prima.RefusalTest do
     {{:manifest_identity_mismatch, "the manifest declares an agent"}, :invalid_argument},
     {{:oauth_client_required, "google"}, :setup_required},
     {{:corrupt, {:digest, "The artifact"}}, :corrupt},
-    {{:corrupt, {:profile, "prof_1"}}, :corrupt},
     {{:corrupt, {:manifest, "r:local.x:1.0.0"}}, :corrupt},
     {{:dependency_unreadable, "r:local.x:1.0.0", :malformed_manifest}, :corrupt},
     {:projection_unavailable, :unavailable},
@@ -294,9 +291,6 @@ defmodule Prima.RefusalTest do
     {{:guest_error, "tool_denied", "Denied"}, :forbidden},
     {{:guest_error, "setup_required", "Set up", %{"need" => "k"}}, :setup_required},
     {{:failed, "the worker failed"}, :internal},
-    {{:setup_required, %{"node_ref" => "r:local.x:1.0.0"}}, :setup_required},
-    {{:consent_required, %{}}, :consent_required},
-    {{:consent_conflict, %{}}, :conflict},
     {{:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}},
      :confirmation_required},
     {{:confirmation_required, %{"id" => "confirmation-7f3a"}}, :confirmation_required},
@@ -350,7 +344,6 @@ defmodule Prima.RefusalTest do
     {{:webhook_signature, :signature_mismatch, "x-cyfr-timestamp"}, :unauthenticated},
     {:internal_error, :internal},
     {:invalid_params, :invalid_argument},
-    {:consent_required, :consent_required},
     {{:ambiguous, ["prof_a", "prof_b"]}, :conflict},
     {:service_unavailable, :unavailable},
     {:identity_stale, :unavailable},
@@ -377,8 +370,6 @@ defmodule Prima.RefusalTest do
     {:attempt_not_owner, :conflict},
     {:slot_not_held, :not_owner},
     {:conflict, :conflict},
-    {:approved_entry_moved, :conflict},
-    {:retry_grant_moved, :conflict},
     {:hold_expired, :conflict},
     {:step_superseded, :conflict},
     {:parent_ended, :conflict},
@@ -442,7 +433,6 @@ defmodule Prima.RefusalTest do
     {{:invoke_denied, :connection_not_granted}, :forbidden},
     {:connection_cap, :rate_limited},
     {{:connection_cap, ~U[2026-10-05 00:00:00Z]}, :rate_limited},
-    {:grant_expired, :consent_required},
     {"No provider found for scheme ftp", :internal}
   ]
 
@@ -559,26 +549,11 @@ defmodule Prima.RefusalTest do
      "Aqua did not start within a minute."}
   ]
 
-  @ungranted "You have not granted yet what Aqua and its crew members may use."
-  @regranted "stopped because the grant of its model's key it was working under " <>
-               "changed while it worked."
-
-  # A turn refused for a grant that moved past it: what moved, then what
-  # the person does where it is read.
-  @grant_rows [
-    {:ungranted, :consent_required, @ungranted},
-    {{:consent_moved, "Aqua", :message}, :conflict,
-     "Aqua " <> @regranted <> " Send a message to go on."},
-    {{:consent_moved, "Scout", :ask}, :conflict,
-     "Scout " <> @regranted <> " Ask Scout for it again."},
-    {{:consent_moved, "Aqua", :none}, :conflict, "Aqua " <> @regranted}
-  ]
-
-  # The access, setup, program and grant rows are rostered with their
-  # classes too.
+  # The access, setup and program rows are rostered with their classes
+  # too.
   @rostered @rostered ++
               for(
-                {reason, class, _sentence} <- @access_rows ++ @program_rows ++ @grant_rows,
+                {reason, class, _sentence} <- @access_rows ++ @program_rows,
                 do: {reason, class}
               )
 
@@ -608,7 +583,6 @@ defmodule Prima.RefusalTest do
     "endpoints_immutable" => :invalid_argument,
     "connection_not_granted" => :setup_required,
     "connection_cap" => :rate_limited,
-    "grant_expired" => :consent_required,
     "method_blocked" => :forbidden,
     "scheme_blocked" => :forbidden,
     "domain_blocked" => :forbidden,
@@ -661,8 +635,8 @@ defmodule Prima.RefusalTest do
              } = Refusal.classify(:projection_unavailable)
     end
 
-    test "every class has a sentence, and the table reaches all sixteen" do
-      assert length(Refusal.classes()) == 16
+    test "every class has a sentence, and the table reaches all fifteen" do
+      assert length(Refusal.classes()) == 15
 
       reached = @rostered |> Enum.map(&elem(&1, 1)) |> MapSet.new()
       assert reached == MapSet.new(Refusal.classes())
@@ -678,16 +652,6 @@ defmodule Prima.RefusalTest do
         assert %Refusal{class: ^class, message: ^sentence} = Refusal.classify(reason),
                "#{inspect(reason)} reads as #{inspect(Refusal.classify(reason))}"
       end
-    end
-
-    test "a turn refused for a grant that moved reads as what moved and what to do there" do
-      for {reason, class, sentence} <- @grant_rows do
-        assert %Refusal{class: ^class, message: ^sentence} = Refusal.classify(reason),
-               "#{inspect(reason)} reads as #{inspect(Refusal.classify(reason))}"
-      end
-
-      # What the Aqua page link says for a grant not given yet.
-      assert Refusal.grant_action(:ungranted) == "Grant it on your Aqua page."
     end
 
     test "every end of a turn's work on a program reads as its class and its words" do
@@ -786,10 +750,10 @@ defmodule Prima.RefusalTest do
       assert Refusal.credential_reasons() ==
                Enum.sort(~w(destination_mismatch provider_mismatch connection_not_granted
                             credential_header_refused connection_cap scope_not_attenuable
-                            endpoints_immutable grant_expired disclosure_refused not_offered
+                            endpoints_immutable disclosure_refused not_offered
                             owner_not_standing)a)
 
-      assert length(Refusal.classes()) == 16
+      assert length(Refusal.classes()) == 15
 
       for reason <- Refusal.credential_reasons() do
         refusal = Refusal.classify(reason)
@@ -824,24 +788,6 @@ defmodule Prima.RefusalTest do
                Refusal.message(:connection_cap)
 
       assert Refusal.message({:connection_cap, "anything"}) == Refusal.message(:connection_cap)
-    end
-
-    test "a launch whose decided entry moved is a conflict that says to propose it again, " <>
-           "never an unexpected reason" do
-      log =
-        capture_log(fn ->
-          assert %Refusal{class: :conflict, reason: :approved_entry_moved, message: message} =
-                   Refusal.classify(:approved_entry_moved)
-
-          assert message ==
-                   "The account this launch was decided on has changed since, so nothing ran: " <>
-                     "propose it again to run it on the account as it stands now."
-        end)
-
-      # The module runs async, and capture_log takes every process's log
-      # while it runs: only this reason's own warning is this test's.
-      refute log =~ "[Prima.Refusal] unexpected message: :approved_entry_moved"
-      assert Refusal.reason?(:approved_entry_moved)
     end
 
     test "the corrupt registry credential says what to do" do
@@ -901,9 +847,6 @@ defmodule Prima.RefusalTest do
       assert Refusal.message({:corrupt, {:digest, "Payload x/input"}}) ==
                "Payload x/input does not match its recorded digest and was not served"
 
-      assert Refusal.message({:corrupt, {:profile, "prof_secret"}}) ==
-               "The stored profile is damaged and cannot be used."
-
       assert Refusal.message({:corrupt, {:manifest, "r:local.x:1.0.0"}}) ==
                "The stored manifest is damaged."
 
@@ -917,7 +860,7 @@ defmodule Prima.RefusalTest do
                "The stored retention settings are damaged."
     end
 
-    test "a run's damaged entry graph is damage, named without its ref or a grant to make" do
+    test "a run's damaged entry graph is damage, named without its ref" do
       assert %Refusal{class: :corrupt, message: message} =
                Refusal.classify({:corrupt, {:entry_graph, "r:local.secret-name:1.0.0"}})
 
@@ -1103,13 +1046,13 @@ defmodule Prima.RefusalTest do
     end
   end
 
-  test "a pending confirmation is its own class: neither a denial nor a consent to give" do
+  test "a pending confirmation is its own class, no denial" do
     signal = {:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}}
 
     assert %Refusal{class: :confirmation_required} = Refusal.classify(signal)
     assert :confirmation_required in Refusal.classes()
     assert :confirmation_required in Refusal.signal_tags()
-    refute Refusal.classify(signal).class in [:forbidden, :consent_required]
+    refute Refusal.classify(signal).class == :forbidden
   end
 
   test "a refusal classifies as itself" do

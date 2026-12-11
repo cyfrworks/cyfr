@@ -19,16 +19,7 @@ defmodule Sanctum.WebhookMCPTest do
       Sanctum.Test.EntryHelpers.register_test_entry(name, "1.0.0", "r", %{})
     end
 
-    # A webhook binds a consented profile at create; seed one per target.
-    ctx = Sanctum.TestContext.local()
-
-    for name <- ["handler", "original", "updated"] do
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{name}",
-        profile_id: "prof-#{name}"
-      )
-    end
-
-    {:ok, ctx: ctx}
+    {:ok, ctx: Sanctum.TestContext.local()}
   end
 
   # The tool, as a person reaches it: a secret it issues needs a proven
@@ -67,8 +58,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "github-push",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       {:ok, result} = handle(ctx, %{"action" => "list"})
@@ -89,8 +79,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "stripe",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       assert String.starts_with?(result.secret, "whsec_")
@@ -109,8 +98,7 @@ defmodule Sanctum.WebhookMCPTest do
         "name" => "dup",
         "replay_protection" => "none",
         "target_ref" => "r:local.handler",
-        "function" => "api#on-push",
-        "profile_id" => "prof-handler"
+        "function" => "api#on-push"
       })
 
       {:error, reason} =
@@ -119,8 +107,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "dup",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       # A duplicate is a conflict the person can act on, never internal.
@@ -136,7 +123,6 @@ defmodule Sanctum.WebhookMCPTest do
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
           "function" => "api#on-push",
-          "profile_id" => "prof-handler",
           "args_template" => %{"webhook" => "forged"}
         })
 
@@ -157,8 +143,7 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "no-function",
           "replay_protection" => "none",
-          "target_ref" => "r:local.handler",
-          "profile_id" => "prof-handler"
+          "target_ref" => "r:local.handler"
         })
 
       assert msg == "Missing required arguments: name, target_ref and function"
@@ -172,7 +157,6 @@ defmodule Sanctum.WebhookMCPTest do
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
           "function" => "api#on-push",
-          "profile_id" => "prof-handler",
           "signature_header" => "X-Hub-Signature-256"
         })
 
@@ -187,8 +171,7 @@ defmodule Sanctum.WebhookMCPTest do
         "name" => "g",
         "replay_protection" => "none",
         "target_ref" => "r:local.handler",
-        "function" => "api#on-push",
-        "profile_id" => "prof-handler"
+        "function" => "api#on-push"
       })
 
       {:ok, hook} = handle(ctx, %{"action" => "get", "name" => "g"})
@@ -215,8 +198,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "u",
           "replay_protection" => "none",
           "target_ref" => "r:local.original",
-          "function" => "api#on-push",
-          "profile_id" => "prof-original"
+          "function" => "api#on-push"
         })
 
       assert {:ok, _} =
@@ -249,8 +231,7 @@ defmodule Sanctum.WebhookMCPTest do
         "name" => "x",
         "replay_protection" => "none",
         "target_ref" => "r:local.handler",
-        "function" => "api#on-push",
-        "profile_id" => "prof-handler"
+        "function" => "api#on-push"
       })
 
       {:error, msg} = handle(ctx, %{"action" => "update", "name" => "x"})
@@ -270,8 +251,7 @@ defmodule Sanctum.WebhookMCPTest do
         "name" => "r",
         "replay_protection" => "none",
         "target_ref" => "r:local.handler",
-        "function" => "api#on-push",
-        "profile_id" => "prof-handler"
+        "function" => "api#on-push"
       })
 
       {:ok, %{revoked: true}} =
@@ -286,8 +266,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "r",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       assert %Prima.Refusal{
@@ -316,8 +295,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "rot",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       {:ok, rotated} = handle(ctx, %{"action" => "rotate", "name" => "rot"})
@@ -373,8 +351,7 @@ defmodule Sanctum.WebhookMCPTest do
                  "name" => "unowned",
                  "replay_protection" => "none",
                  "target_ref" => "r:local.handler",
-                 "function" => "api#on-push",
-                 "profile_id" => "prof-handler"
+                 "function" => "api#on-push"
                })
 
       refute webhook_row("unowned")
@@ -388,8 +365,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "kept",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       before = webhook_row("kept")
@@ -411,8 +387,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "held-unowned",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       %{id: id} = webhook_row("held-unowned")
@@ -458,8 +433,7 @@ defmodule Sanctum.WebhookMCPTest do
           "name" => "held",
           "replay_protection" => "none",
           "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
+          "function" => "api#on-push"
         })
 
       {:ok, %{id: id}} = handle(ctx, %{"action" => "get", "name" => "held"})
@@ -490,136 +464,6 @@ defmodule Sanctum.WebhookMCPTest do
     test "returns informative error", %{ctx: ctx} do
       {:error, msg} = handle(ctx, %{"action" => "nonsense"})
       assert msg =~ "Invalid webhook action"
-    end
-  end
-
-  describe "a profile binding the store cannot read, or reads damaged" do
-    # The binding's own class is the class the gate answers and records: an
-    # outage is `unavailable` and a damaged head `corrupt`, each in the
-    # binding's sentence, never a webhook that failed for no said reason;
-    # and the webhook is as it was.
-    @outage "profile binding refused: the profile's consent cannot be read right now — try again"
-    @damaged "profile binding refused: the profile's consent is damaged and cannot be used — " <>
-               "revoke profile prof-handler and grant it again"
-
-    @create %{
-      "action" => "create",
-      "name" => "refused-hook",
-      "replay_protection" => "none",
-      "target_ref" => "r:local.handler",
-      "function" => "api#on-push",
-      "profile_id" => "prof-handler"
-    }
-
-    @repoint %{
-      "action" => "update",
-      "name" => "bound-hook",
-      "target_ref" => "r:local.handler",
-      "profile_id" => "prof-handler"
-    }
-
-    @tag :capture_log
-    test "a create over a consent outage is unavailable, and no webhook is written", %{ctx: ctx} do
-      Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
-      refused!(ctx, "create", @create, @outage, "unavailable")
-      Arca.Repo.query!("ALTER TABLE consents_unavailable RENAME TO consents")
-      assert {:error, :not_found} = stored(ctx, "refused-hook")
-    end
-
-    test "a create over a damaged head is corrupt, and no webhook is written", %{ctx: ctx} do
-      :ok = Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, "prof-handler", scope: "sideways")
-      refused!(ctx, "create", @create, @damaged, "corrupt")
-      assert {:error, :not_found} = stored(ctx, "refused-hook")
-    end
-
-    @tag :capture_log
-    test "a repointing update over a consent outage is unavailable, and the webhook stands", %{
-      ctx: ctx
-    } do
-      before = bound!(ctx)
-      Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
-      refused!(ctx, "update", @repoint, @outage, "unavailable")
-      Arca.Repo.query!("ALTER TABLE consents_unavailable RENAME TO consents")
-      assert stored(ctx, "bound-hook") == before
-    end
-
-    test "a repointing update over a damaged head is corrupt, and the webhook stands", %{
-      ctx: ctx
-    } do
-      before = bound!(ctx)
-      :ok = Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, "prof-handler", scope: "sideways")
-      refused!(ctx, "update", @repoint, @damaged, "corrupt")
-      assert stored(ctx, "bound-hook") == before
-    end
-
-    # A caller the consent class refuses is answered as the webhook surface
-    # has always answered it: the binding's sentence for the class's refusal.
-    test "a caller the consent class refuses keeps its sentence", %{ctx: ctx} do
-      key_ctx = %{ctx | auth_method: :api_key}
-
-      assert {:error, refused} = Provider.handle("webhook", key_ctx, @create)
-      assert is_binary(refused)
-      assert String.starts_with?(refused, "profile binding refused: ")
-      assert {:error, :not_found} = stored(ctx, "refused-hook")
-    end
-
-    # A webhook bound to the handler's profile, as stored.
-    defp bound!(ctx) do
-      {:ok, _} =
-        handle(ctx, %{
-          "action" => "create",
-          "name" => "bound-hook",
-          "replay_protection" => "none",
-          "target_ref" => "r:local.handler",
-          "function" => "api#on-push",
-          "profile_id" => "prof-handler"
-        })
-
-      {:ok, row} = stored(ctx, "bound-hook")
-      {:ok, row}
-    end
-
-    defp stored(ctx, name),
-      do: Arca.WebhookStorage.get_by_name(Sanctum.Context.actor(ctx), name)
-
-    # `action` over MCP answers a failed tool result whose one text block is
-    # `sentence`, and the gate's one record of the call is admitted and
-    # failed in `class`.
-    defp refused!(ctx, action, args, sentence, class) do
-      assert decided(ctx) == []
-      answer = over_mcp(ctx, args)
-
-      refute Map.has_key?(answer, "error")
-
-      assert {answer["result"]["isError"], answer["result"]["content"]} ==
-               {true, [%{"type" => "text", "text" => sentence}]}
-
-      assert decided(ctx) == [{action, "admitted", "failed", class}]
-    end
-
-    defp over_mcp(ctx, args) do
-      message = %Prima.MCP.Message{
-        type: :request,
-        id: 1,
-        method: "tools/call",
-        params: %{"name" => "webhook", "arguments" => args}
-      }
-
-      case Emissary.MCP.Router.dispatch(ctx, message) do
-        {:ok, result} -> Prima.MCP.Message.encode_result(1, result)
-        {:error, code, text} -> Prima.MCP.Message.encode_error(1, code, text)
-        {:error, code, text, data} -> Prima.MCP.Message.encode_error(1, code, text, data)
-      end
-    end
-
-    # The gate's records of the webhook tool in the context's athanor.
-    defp decided(ctx) do
-      Arca.Repo.all(
-        Ecto.Query.from(d in Arca.Schemas.DecisionLog,
-          where: d.athanor_id == ^ctx.athanor_id and d.tool == "webhook",
-          select: {d.action, d.admission, d.completion, d.completion_class}
-        )
-      )
     end
   end
 end

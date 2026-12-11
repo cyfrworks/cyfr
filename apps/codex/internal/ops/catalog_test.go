@@ -18,13 +18,6 @@ func TestGeneratedArgumentsSupplyActionAndKeepZero(t *testing.T) {
 	if string(encoded) != `{"action":"set","settings":{"executions":0}}` {
 		t.Fatalf("unexpected request: %s", encoded)
 	}
-	encoded, err = json.Marshal(ProfileCommitArgs{ExpectedConsentRevision: nil})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(encoded), `"expected_consent_revision":null`) {
-		t.Fatalf("required null disappeared: %s", encoded)
-	}
 }
 
 func TestGeneratedNestedRecordRejectsUnknownAndInvalidPresence(t *testing.T) {

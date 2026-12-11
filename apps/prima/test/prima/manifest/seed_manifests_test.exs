@@ -13,7 +13,7 @@ defmodule Prima.Manifest.SeedManifestsTest do
   use ExUnit.Case, async: true
 
   alias Prima.Manifest
-  alias Prima.Manifest.{Caps, Needs, Provides}
+  alias Prima.Manifest.{Caps, Needs}
 
   @seed Path.expand("../../../../../seed/entries", __DIR__)
   @manifests @seed |> Path.join("**/cyfr-manifest.json") |> Path.wildcard() |> Enum.sort()
@@ -40,8 +40,6 @@ defmodule Prima.Manifest.SeedManifestsTest do
 
       assert Caps.from_manifest(manifest, &guest_path?/1) != nil or
                not Map.has_key?(manifest, "caps")
-
-      assert Provides.validate(manifest) == :ok
 
       for need <- Needs.from_manifest(manifest) || [] do
         # A shipped need that names no attach rule is disclose-only.

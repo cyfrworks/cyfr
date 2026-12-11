@@ -101,10 +101,6 @@ defmodule Sanctum.ApiKey do
     the confirmation can show (`Prima.Confirmation.Preview.max_list/0`,
     `max_text/0`) is `{:error, :unshowable_tools}`.
   - `:ip_allowlist` - List of allowed IPs/CIDRs (e.g., ["192.168.1.0/24", "10.0.0.1"])
-  - `:consent_capability` - `%{commit_digest, expires_at}`, the one commit
-    the key may consent to until a future expiry (`consent_capability/2`),
-    taken only from an interactive consent caller. No declared operation
-    passes it: `key.create` mints a key without one.
   """
   def create(ctx, opts, issuance \\ [])
 
@@ -123,7 +119,7 @@ defmodule Sanctum.ApiKey do
              creation(opts, scope_list, tools)
            ),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance) do
-      create_validated(ctx, name, scope_list, tools, Map.put(opts, :expectation, expectation))
+      create_key(ctx, name, scope_list, tools, Map.put(opts, :expectation, expectation))
     end
   end
 
@@ -169,56 +165,6 @@ defmodule Sanctum.ApiKey do
     end
   end
 
-  defp create_validated(ctx, name, scope_list, tools, opts) do
-    with {:ok, capability_json} <-
-           validate_consent_capability(ctx, Map.get(opts, :consent_capability)) do
-      create_key(ctx, name, scope_list, tools, Map.put(opts, :capability_json, capability_json))
-    end
-  end
-
-  # Minting a consent capability requires interactive consent authority.
-  # The capability binds an exact commit digest and requires an expiry.
-  defp validate_consent_capability(_ctx, nil), do: {:ok, nil}
-
-  defp validate_consent_capability(ctx, %{commit_digest: digest, expires_at: expires_at})
-       when is_binary(digest) do
-    with {:ok, :interactive} <- Sanctum.Consent.Authz.authorize_interactive(ctx),
-         :ok <- check_digest_shape(digest),
-         {:ok, expiry} <- parse_expiry(expires_at) do
-      {:ok,
-       Jason.encode!(%{
-         "consent" => %{
-           "commit_digest" => digest,
-           "expires_at" => DateTime.to_iso8601(expiry)
-         }
-       })}
-    end
-  end
-
-  defp validate_consent_capability(_ctx, _other), do: {:error, :invalid_consent_capability}
-
-  defp check_digest_shape("sha256:" <> rest) when byte_size(rest) == 64, do: :ok
-  defp check_digest_shape(_), do: {:error, :invalid_consent_capability}
-
-  defp parse_expiry(%DateTime{} = dt), do: check_future(dt)
-
-  defp parse_expiry(iso) when is_binary(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, dt, _} -> check_future(dt)
-      _ -> {:error, :invalid_consent_capability}
-    end
-  end
-
-  defp parse_expiry(_), do: {:error, :invalid_consent_capability}
-
-  defp check_future(dt) do
-    if DateTime.compare(dt, DateTime.utc_now()) == :gt do
-      {:ok, dt}
-    else
-      {:error, :capability_already_expired}
-    end
-  end
-
   defp create_key(ctx, name, scope_list, tools, opts) do
     key = generate_key()
     now = DateTime.utc_now() |> DateTime.to_iso8601()
@@ -237,7 +183,6 @@ defmodule Sanctum.ApiKey do
         key_prefix: String.slice(key, 0, 12),
         scope: safe_encode(scope_list ++ tools),
         ip_allowlist: allowlist_json,
-        capability: Map.get(opts, :capability_json),
         created_by: ctx.user_id,
         athanor_id: athanor_id
       }
@@ -295,30 +240,6 @@ defmodule Sanctum.ApiKey do
 
       error ->
         error
-    end
-  end
-
-  @doc """
-  The consent capability carried by a key, in the shape
-  `Sanctum.Consent.Authz` consumes: `%{commit_digest, expires_at}` —
-  or nil when the key carries none. Malformed stored JSON reads as no
-  capability (fail closed).
-  """
-  @spec consent_capability(Context.t(), String.t() | nil) ::
-          {:ok, %{commit_digest: String.t(), expires_at: DateTime.t() | nil} | nil}
-  def consent_capability(_ctx, nil), do: {:ok, nil}
-
-  def consent_capability(%Context{} = ctx, api_key_id) when is_binary(api_key_id) do
-    with {:ok, row} <- Arca.ApiKeyStorage.get_key_by_id(actor!(ctx), api_key_id),
-         {:ok, %{"consent" => %{"commit_digest" => digest} = consent}} <-
-           Jason.decode(row.capability || "null"),
-         true <- is_binary(digest),
-         # The expiry is mandatory at mint; a stored capability without a
-         # parseable one reads as no capability, never as a non-expiring one.
-         {:ok, expires_at, _} <- DateTime.from_iso8601(consent["expires_at"] || "") do
-      {:ok, %{commit_digest: digest, expires_at: expires_at}}
-    else
-      _ -> {:ok, nil}
     end
   end
 
@@ -447,11 +368,6 @@ defmodule Sanctum.ApiKey do
   A key a declared restore suspended is refused (`{:error, :suspended}`):
   its successor would stand unsuspended, so it is re-enabled first
   (`reenable/2`).
-
-  A capability-bearing key is refused: rotation is `permission: :admin` and
-  mints no capability of its own, so handing a fresh secret to a row that
-  already carries one would spend the interactive grant twice. Revoke it and
-  mint a new key instead — that path asks the consent plane again.
   """
   def rotate(%Context{} = ctx, name, issuance \\ []) when is_binary(name) and is_list(issuance) do
     actor = actor!(ctx)
@@ -462,12 +378,8 @@ defmodule Sanctum.ApiKey do
              arguments: %{name: name},
              resource: name
            }),
-         {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance),
-         {:ok, false} <- Arca.ApiKeyStorage.capability_bearing?(actor, name) do
+         {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance) do
       rotate_plain(expectation, actor, name)
-    else
-      {:ok, true} -> {:error, :capability_key_immutable}
-      {:error, _reason} = refusal -> refusal
     end
   end
 

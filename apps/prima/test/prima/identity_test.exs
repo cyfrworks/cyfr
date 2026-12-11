@@ -461,24 +461,5 @@ defmodule Prima.IdentityTest do
 
       assert field in ["nil", "z"]
     end
-
-    test "a preview row with a key that is no string is refused, at the top and in its values" do
-      row = %{
-        "kind" => "tools",
-        "node" => "caller",
-        "values" => %{"tools" => ["execution.run"]},
-        "narrowed" => false
-      }
-
-      assert {:ok, _row} = Prima.ConsentPreview.Row.decode(row)
-
-      assert {:error, {:unknown_field, field}} =
-               Prima.ConsentPreview.Row.decode(Map.merge(row, %{nil => 1, "extra" => 2}))
-
-      assert field in ["nil", "extra"]
-
-      assert {:error, {:unknown_field, "nil"}} =
-               Prima.ConsentPreview.Row.decode(put_in(row, ["values", nil], 1))
-    end
   end
 end

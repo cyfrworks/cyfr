@@ -80,7 +80,45 @@ defmodule Prima.HostAPI do
   loops itself, since a client repeats a lost answer once and never an
   answer CYFR gave: it stops when CYFR answers `:lost`, its attempt no
   longer live, or when the run's deadline ends the run. An answer
-  crosses as `answer_to_wire/1` writes it.
+  crosses as `answer_to_wire/1` writes it. An unwatched run's ask that no
+  standing answer covers is refused `asked`, as a guarded call is, and its
+  run ends there.
+
+  ## A guarded call's number
+
+  The guarded calls, `c:egress_pin/3`, `c:attached_fetch/3`, `c:storage/3`,
+  `c:oauth_token/3` and `c:secret_get/3`, each take one number, `ask_no`, from
+  the run's ask counter, the one a guest's ask takes its number from,
+  before the call's first decision, and carry it as a member of their args
+  on every decision of that call, a repeat included (`valid_ask_no?/1`).
+  CYFR binds the number at first sight to the operation and the digest of
+  the request's stable members, every member but `ask_no`, `recheck` and
+  `call_id`, and spends it at the decision that admits the call's effect:
+  the keeper's recheck of a pinned request (its args with `recheck`
+  true), the one admitting decision of every other call. Besides its own
+  answers a guarded call may be refused by name (`t:line_refusal/0`), the
+  refusal naming its `ask_no` beside it:
+
+    * `asked` — a question with the call's number waits for the person.
+      The runner waits on it with `c:question_wait/3` naming the number
+      and repeats the call with the same number: the same args under a
+      fresh header, an attached fetch's with a fresh `call_id`.
+    * `line_denied` — the person said no; the call answers `line_denied`
+      to its guest.
+    * `spent` — the number already admitted its effect.
+    * `call_mismatch` — the number is bound to another operation or
+      request.
+
+  An attached fetch's refusals are sealed and name its `call_id` beside
+  `ask_no`.
+
+  `secret_get` discloses one field of a credential need the reagent's
+  manifest declares: its args are `ask_no` and `field`, the field's name,
+  and it answers the field's value, `asked`, `line_denied`, or before any
+  question a guest error whose message is the field, of type
+  `secret_denied` for a field no declared need projects or
+  `disclosure_refused` for a field of a need CYFR attaches and never
+  discloses. Its effect is a disclosure, so it is never retried.
   """
 
   @typedoc """
@@ -108,9 +146,9 @@ defmodule Prima.HostAPI do
   @type child_key :: String.t()
 
   @typedoc """
-  The account a child asks its edge for: nil for the edge's default
-  binding, or the name of an account the edge binds beside it
-  (`Prima.Authority.Blob.valid_account_name?/1`). It crosses as the
+  The vault entry a child's run uses: nil for none, or the name of one of
+  the person's own live vault entries, a name unique among the athanor's
+  live entries and held to the vault's name rule. It crosses as the
   `connection` member of an `admit_child` body's args, absent for nil.
   """
   @type connection :: String.t() | nil
@@ -146,6 +184,7 @@ defmodule Prima.HostAPI do
     :attached_fetch,
     :question_ask,
     :question_wait,
+    :secret_get,
     :runner_exited,
     :report_events
   ]
@@ -168,6 +207,7 @@ defmodule Prima.HostAPI do
     attached_fetch: :never,
     question_ask: :keyed,
     question_wait: :idempotent,
+    secret_get: :never,
     runner_exited: :idempotent,
     report_events: :never
   }
@@ -188,9 +228,10 @@ defmodule Prima.HostAPI do
   # less the margin a slow host's answer needs, so the wait ends inside the
   # call's request timeout.
   @max_question_wait_ms 20_000
-  @unanswered [:unattended, :invalid, :unavailable]
+  @unanswered [:invalid, :unavailable]
 
-  @field_denials ["secret_denied", "disclosure_refused"]
+  # 2^53 − 1: the largest integer every JSON reader holds exactly.
+  @max_ask_no 9_007_199_254_740_991
 
   @doc "The callbacks, as `retry/1` and `request_timeout_ms/1` name them."
   @spec callbacks() :: [atom()]
@@ -217,8 +258,7 @@ defmodule Prima.HostAPI do
 
   @doc """
   An ask's answer as it crosses: `"allowed"`, `"denied"`, or
-  `{"none": reason}` with `reason` one of `unattended`, `invalid` and
-  `unavailable`.
+  `{"none": reason}` with `reason` `invalid` or `unavailable`.
   """
   @spec answer_to_wire(question_answer()) :: String.t() | map()
   def answer_to_wire(:allowed), do: "allowed"
@@ -380,25 +420,22 @@ defmodule Prima.HostAPI do
 
   def read_uncertain(_posts), do: :error
 
+  @doc """
+  Whether `ask_no` is a guarded call's number as it crosses: an integer
+  from 1 to 2^53 − 1, the largest every JSON reader holds exactly.
+  """
+  @spec valid_ask_no?(term()) :: boolean()
+  def valid_ask_no?(ask_no), do: is_integer(ask_no) and ask_no in 1..@max_ask_no
+
   @doc "Whether `key` is a well-formed `t:child_key/0`."
   @spec valid_child_key?(term()) :: boolean()
   def valid_child_key?(key) when is_binary(key), do: Regex.match?(@child_key, key)
   def valid_child_key?(_key), do: false
 
   @doc """
-  The `c:record_denial/2` types whose message is a vault field name:
-  `secret_denied`, a field outside the consented projection, and
-  `disclosure_refused`, a field of an entry CYFR attaches and never
-  discloses.
-  """
-  @spec field_denials() :: [String.t()]
-  def field_denials, do: @field_denials
-
-  @doc """
-  Whether `name` is a field name a `c:record_denial/2` of a type
-  `field_denials/0` names may carry: 1 to 256 bytes of UTF-8 without a
-  control character. The name is the guest's, so a runner reports no
-  other, and CYFR records no other.
+  Whether `name` is a field name a `secret_get` may ask for: 1 to 256
+  bytes of UTF-8 without a control character. The name is the guest's,
+  so a runner sends no other, and CYFR records no other.
   """
   @spec valid_field_name?(term()) :: boolean()
   def valid_field_name?(name) when is_binary(name) do
@@ -482,16 +519,13 @@ defmodule Prima.HostAPI do
 
   @typedoc """
   A refusal the runner hands its guest: its type and sentence, and for a
-  `setup_required` refusal its remediation (`Prima.Remediation`). The
+  `setup_required` refusal its remediation. The
   runner hands them on as the `kind`, `message` and `remediation` of its
   error's refusal record (`cyfr:host/types.refusal`).
   """
   @type guest_error ::
           {:guest_error, type :: String.t(), message :: String.t()}
           | {:guest_error, type :: String.t(), message :: String.t(), remediation :: map()}
-
-  @typedoc "Vault field values by field name."
-  @type secrets :: %{optional(String.t()) => String.t()}
 
   @typedoc """
   How an attached request is refused before its admission boundary: a
@@ -512,13 +546,21 @@ defmodule Prima.HostAPI do
 
   @typedoc """
   What an ask is answered: allowed or denied, by the person or a
-  permission of theirs, or none, with why: nobody could be asked and no
-  permission covers it (`:unattended`), the request or its action is
+  permission of theirs, or none, with why: the request or its action is
   wrong (`:invalid`), or CYFR could not ask or record just now
   (`:unavailable`).
   """
-  @type question_answer ::
-          :allowed | :denied | {:none, :unattended | :invalid | :unavailable}
+  @type question_answer :: :allowed | :denied | {:none, :invalid | :unavailable}
+
+  @typedoc """
+  A guarded call refused by its number, the answer naming the call's
+  `ask_no` beside the refusal (the module doc's "A guarded call's
+  number"): its question waits for the person (`:asked`), the person said
+  no (`:line_denied`), the number already admitted its effect (`:spent`),
+  or the number is bound to another operation or request
+  (`:call_mismatch`).
+  """
+  @type line_refusal :: :asked | :line_denied | :spent | :call_mismatch
 
   @typedoc """
   What a `c:question_ask/3` answers: the ask's answer, `:pending` while
@@ -539,38 +581,34 @@ defmodule Prima.HostAPI do
   @type renewal :: {:ok, lease_until :: non_neg_integer()} | :lost
 
   @typedoc """
-  An admitted child: its assignment, already claimed for the calling
-  runner, its attempt's keys (sealed with the calling attempt's seal key on
-  the wire, `Prima.WorkerAuth.seal_attempt_keys/3`), the call document it
-  was admitted with (`Prima.Call`; its JSON text on the wire, the bytes
-  the assignment's `input_digest` binds) and its secrets.
+  An admitted child, as its runner is answered: `"assignment"`, its
+  assignment, already claimed for the calling runner; `"attempt_keys"`,
+  its attempt's keys sealed with the calling attempt's seal key
+  (`Prima.WorkerAuth.seal_attempt_keys/3`); and `"input"`, the JSON text
+  of the call document it was admitted with (`Prima.Call`), the bytes the
+  assignment's `input_digest` binds. It carries no credential: only the
+  child's own attempt hands one to its run, at a credential line.
   """
-  @type child :: %{
-          assignment: Assignment.token(),
-          attempt_keys: WorkerAuth.attempt_keys(),
-          input: Prima.Call.t(),
-          secrets: secrets()
-        }
+  @type child :: %{required(String.t()) => String.t()}
 
   @type storage_op :: :read | :write | :append | :list | :delete | :exists
 
   @doc """
-  Claim an assignment for the caller's runner, answering the secrets its
-  consented vault edge projects (an empty map when the edge grants none).
+  Claim an assignment for the caller's runner, answering an empty map: no
+  credential is handed over at attach (`secret_get` discloses a field,
+  `c:oauth_token/3` a token, each once its line is answered).
 
   CYFR verifies the token (`Prima.Assignment.verify/3`), checks that it names
   the caller's attempt and generation and is addressed to the caller's
   worker service and boot, and claims the attempt row: running, at the assignment's
   fence and unclaimed. An attach from the runner that
   already holds the claim answers as the first did; one from any other
-  runner is `:replayed`. A vault edge that cannot produce its material is
-  `{:setup_required, payload}`. On success CYFR keeps the verified
-  assignment, its authority and the attempt's masking set until the
-  attempt's terminal write.
+  runner is `:replayed`. On success CYFR keeps the verified assignment,
+  its authority and the attempt's masking set until the attempt's
+  terminal write.
   """
   @callback attach(caller(), Assignment.token()) ::
-              {:ok, secrets()}
-              | {:error, refusal() | Assignment.refusal() | :replayed | {:setup_required, map()}}
+              {:ok, %{}} | {:error, refusal() | Assignment.refusal() | :replayed}
 
   @doc """
   Renew the leases of attempts the caller's runner holds (its own attempt
@@ -618,12 +656,20 @@ defmodule Prima.HostAPI do
   @callback push_deltas(caller(), [Delta.t()]) :: {:ok, [String.t()]} | {:error, refusal()}
 
   @doc """
-  Dispense an OAuth access token for `provider` from the caller's consented
-  vault edge, charged to its `oauth:` rate. CYFR adds the token to the
-  attempt's masking set.
+  Dispense an OAuth access token for `provider` from the entry the
+  person's answer to the line of the provider's need chose, charged to
+  the reagent's `oauth:` rate. The need is the first by name of the
+  provider's declared needs that the reagent reads itself (one declaring
+  no `attach`, or `disclose`). CYFR adds the token to the attempt's
+  masking set. A guarded call: its args are `provider` and its `ask_no`,
+  and it may be refused by its number (`t:line_refusal/0`); before any
+  question a provider no declared need names is the guest error
+  `oauth_error`, and one whose every need CYFR attaches and never
+  discloses `disclosure_refused` with the provider as its message,
+  recorded for the attempt as `c:secret_get/3`'s refusals are.
   """
-  @callback oauth_token(caller(), provider :: String.t()) ::
-              {:ok, String.t()} | {:error, refusal() | guest_error()}
+  @callback oauth_token(caller(), ask_no :: pos_integer(), provider :: String.t()) ::
+              {:ok, String.t()} | {:error, refusal() | guest_error() | line_refusal()}
 
   @doc """
   Take one request from the caller's consented rate for `bucket` (such as
@@ -638,15 +684,17 @@ defmodule Prima.HostAPI do
 
   @doc """
   Run the caller's guest storage operation in the caller's athanor: `args`
-  are the guest request's members other than `action`. CYFR checks the
-  path, the consented storage scope and the athanor's usage. Answers the
-  success response's members. A write, append or delete that may have
-  landed is `:unanswered`: the runner is given no answer, so the guest's
-  call ends with `cyfr:host`'s own error case `uncertain`, never a refusal
-  that says nothing was written.
+  are the guest request's members other than `action`, and the call's
+  `ask_no`. CYFR checks the path, the consented storage scope and the
+  athanor's usage. Answers the success response's members. A write,
+  append or delete that may have landed is `:unanswered`: the runner is
+  given no answer, so the guest's call ends with `cyfr:host`'s own error
+  case `uncertain`, never a refusal that says nothing was written. A
+  guarded call: it may be refused by its number (`t:line_refusal/0`).
   """
   @callback storage(caller(), storage_op(), args :: map()) ::
-              {:ok, map()} | {:error, refusal() | guest_error() | :unanswered}
+              {:ok, map()}
+              | {:error, refusal() | guest_error() | line_refusal() | :unanswered}
 
   @doc """
   Admit a child the caller's guest runs (`invoke.run`): the reagent `ref`,
@@ -658,8 +706,8 @@ defmodule Prima.HostAPI do
   `invalid_request`. CYFR steps the authority it holds for the caller's
   attempt, charges the root budget for the child, applies limits, rates,
   policy and attestation, writes the child's row under the caller's
-  attempt, claims the child for the caller's runner and unseals its
-  secrets. A child is one async call: its guest awaits it or drops it.
+  attempt and claims the child for the caller's runner, handing it no
+  credential. A child is one async call: its guest awaits it or drops it.
   The child runs in the caller's runner, which closes its attempt; what
   the child holds goes back at its terminal write. The caller's attempt
   must be live: no cancel asked of it and its execution running.
@@ -670,15 +718,14 @@ defmodule Prima.HostAPI do
   key whose child has already ended is refused `:lost`; a malformed key
   is refused as a guest error.
 
-  `connection` is the account the child asks its edge for
-  (`t:connection/0`): the child holds that account's binding, or the
-  edge's default for nil. An account the edge does not bind is refused as
-  the guest error `connection_not_granted`, setup required, and no default
-  is used in its place; one that is not an account's name is refused
+  `connection` is the vault entry the child's run uses
+  (`t:connection/0`), named by the person's own live entry, a self-call's
+  as any child's. A name that is none of the person's live entries is
+  refused as the guest error `connection_not_granted`, and no other entry
+  is used in its place; one the vault's name rule refuses is refused
   `invalid_request`. A key names the connection its child was admitted
-  with, none for a self-call, which crosses no edge, so a repeat under it
-  naming another is refused `invalid_request` before anything is answered
-  from that child.
+  with, so a repeat under it naming another is refused `invalid_request`
+  before anything is answered from that child.
   """
   @callback admit_child(
               caller(),
@@ -706,12 +753,9 @@ defmodule Prima.HostAPI do
   @doc """
   Record a denial the runner made for the caller's reagent, as `attrs`'
   `type` and `message`: a refusal of the runner's own egress checks, by
-  its refusal's kind and sentence, or a field denial (`field_denials/0`):
-  `secret_denied`, whose message is the vault field name the guest asked
-  for outside its consented projection, or `disclosure_refused`, whose
-  message is the field of an entry CYFR attaches and never discloses
-  (`valid_field_name?/1`), each audited for the caller's attempt. A field
-  denial naming anything else is `:lost`.
+  its refusal's kind and sentence, audited for the caller's attempt. A
+  field `secret_get` refuses is CYFR's own to record, never the
+  runner's.
   """
   @callback record_denial(caller(), attrs :: map()) :: :ok | {:error, refusal()}
 
@@ -733,9 +777,12 @@ defmodule Prima.HostAPI do
   Pin the address the caller's guest may reach `url` at, for one request
   of the `purpose` `opts` names (`:fetch`, `:stream` or `:redirect`, and
   for a redirect `from`, the id of the pin the redirecting answer came
-  from). CYFR resolves the URL's host itself, refuses a metadata address
-  before any policy, applies the private-address policy of the authority
-  it holds for the caller's attempt, and answers the validated address
+  from), under the call's number `ask_no`; `recheck` is the keeper's
+  recheck of a request whose pin it holds, which spends that number. A
+  guarded call: the pin carries its `ask_no`, and the call may be refused
+  by its number. CYFR resolves the URL's host itself, refuses a metadata
+  address before any policy, applies the private-address policy of the
+  authority it holds for the caller's attempt, and answers the validated address
   with the URL's scheme, port and host and an expiry (`Prima.PinnedTarget`).
   The engine connects to exactly that address (`Prima.Network.pin/3`) and
   resolves nothing itself. A pin is only an address: the request it
@@ -746,7 +793,12 @@ defmodule Prima.HostAPI do
   @callback egress_pin(
               caller(),
               url :: String.t(),
-              opts :: [purpose: Prima.PinnedTarget.purpose(), from: String.t()]
+              opts :: [
+                purpose: Prima.PinnedTarget.purpose(),
+                from: String.t(),
+                ask_no: pos_integer(),
+                recheck: boolean()
+              ]
             ) ::
               {:ok, Prima.PinnedTarget.t()} | {:error, refusal() | Prima.PinnedTarget.refusal()}
 
@@ -761,21 +813,24 @@ defmodule Prima.HostAPI do
   pinned address, masking the attached value out of every frame. A
   refusal before the request is admitted is `{:error, attached_refusal}`
   and emits nothing; once admitted the answer is the frames `emit` wrote,
-  a failure among them an `error` frame, and the call answers `:ok`.
+  a failure among them an `error` frame, and the call answers `:ok`. A
+  guarded call: the request carries its `ask_no`, and a refusal by its
+  number (`t:line_refusal/0`) names the request's `call_id` too.
   """
   @callback attached_fetch(caller(), request :: Prima.AttachedRequest.t(), emit()) ::
-              :ok | {:error, refusal() | attached_refusal()}
+              :ok | {:error, refusal() | attached_refusal() | line_refusal()}
 
   @doc """
   Ask the caller's ask `ask_no` (a positive integer, once for each call of
   the guest's `ask`) with `request` (`t:question_request/0`). An ask
   already admitted under that number answers what it holds and spends
   nothing; the same number with another request is `none(invalid)`. An
-  ask past its root's allowance is `{:retry_after_ms, ms}`. The attempt
-  must be live.
+  ask past its root's allowance is `{:retry_after_ms, ms}`. An unwatched
+  run's ask that no standing answer covers is refused `:asked`, and its
+  run ends there. The attempt must be live.
   """
   @callback question_ask(caller(), ask_no :: pos_integer(), question_request()) ::
-              {:ok, question_asked()} | {:error, refusal()}
+              {:ok, question_asked()} | {:error, refusal() | :asked}
 
   @doc """
   Wait up to `max_wait_ms` (at most `max_question_wait_ms/0`) for the
@@ -786,6 +841,21 @@ defmodule Prima.HostAPI do
   """
   @callback question_wait(caller(), ask_no :: pos_integer(), max_wait_ms :: non_neg_integer()) ::
               {:ok, {:answer, question_answer()} | :pending} | {:error, refusal()}
+
+  @doc """
+  Disclose the field `field` (`valid_field_name?/1`) of a credential need
+  the caller's reagent's manifest declares, under the call's number
+  `ask_no`: the value of that field of the entry the person's answer
+  chose, added to the attempt's masking set before it is answered. The
+  need is the first by name of those holding the field that the reagent
+  reads itself. A guarded call, refused by its number
+  (`t:line_refusal/0`); before any question a field no declared need
+  projects is the guest error `secret_denied`, and a field whose every
+  need CYFR attaches and never discloses `disclosure_refused`, each with
+  the field as its message and recorded for the attempt.
+  """
+  @callback secret_get(caller(), ask_no :: pos_integer(), field :: String.t()) ::
+              {:ok, String.t()} | {:error, refusal() | guest_error() | line_refusal()}
 
   @doc """
   Report that the runner `runner` of the reporting worker service exited,

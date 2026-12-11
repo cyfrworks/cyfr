@@ -3,30 +3,32 @@
 
 defmodule Opus.Tincture do
   @moduledoc """
-  A tincture invoking one of its dependencies (`invoke/3`).
+  A tincture invoking one of its dependencies (`invoke/2`), for a person
+  signed in to this CYFR: the caller's own athanor, for a caller Sanctum's
+  private-access policy admits. The tincture is read again on every call —
+  a surface's cached tincture is never authority — and an absent tincture
+  answers as an inaccessible one does, `not_found`; a store that cannot
+  answer is `unavailable`. The run roots at the tincture's own manifest,
+  and its edge to `reference` decides what the dependency may reach
+  (`Opus.run_root_edge/5`).
 
-  The route is the profile the run roots at. `:public` is the tincture's
-  public address, whoever calls: the athanor its URL names, read through
-  `Sanctum.TinctureAccess.public_context/1`, and the tincture's currently
-  published public profile there. The address confers no authority — the
-  active public profile admits — the caller's own athanor is not
-  consulted, and the run is the public identity's. `:protected` is the
-  caller's own athanor and the tincture's owner profile, for a caller
-  Sanctum's private-access policy admits. The tincture and its profile are
-  read again on every call — a surface's cached tincture is never
-  authority — and an absent tincture answers as an inaccessible one does,
-  `not_found`; a store that cannot answer is `unavailable`. The profile
-  the route selects roots the run and its edge to `reference` decides what
-  the dependency may reach (`Opus.run_root_edge/5`).
+  Whose run it is comes from what admitted the call, never from an
+  argument (`Opus.Record`), so only that caller's own standing answers
+  cover its lines. A frame's call is its tincture's: the one its
+  credential's row pins (`Sanctum.Context`'s `frame_ref`, which only
+  CYFR's own code sets) is the run's caller, and arguments naming another
+  tincture answer `not_found`, as a tincture the frame cannot reach. Any
+  other caller's call is its own, as its `execution.run` would be: a
+  key's, a paired device's or a person's, run on its own context, naming
+  a tincture as far as that context reaches (a key narrowed to named
+  tools opens only a listed tincture's route).
 
   The arguments are the gate's cast of the declared operation's
   (`Opus.Providers.Tincture`); the gate is their one validator, and the
   dependency's `function` and `args` become the run's call document
   (`Prima.Call`), whose function is refused here when it is not a
   canonical name. A
-  context that has entered a guest refuses; the caller's address
-  (`ctx.client_ip`) is what a public profile's per-address rate bucket is
-  charged to.
+  context that has entered a guest refuses.
 
   A run that completes answers the reagent's result itself, in its JSON
   form, whatever its case, an `err` among them: it is what the page
@@ -41,32 +43,24 @@ defmodule Opus.Tincture do
 
   alias Sanctum.Context
 
-  @type route :: :public | :protected
-
   @typedoc "The reagent's result, in its JSON form."
   @type result :: term()
 
-  @routes [:public, :protected]
   @start [:cyfr, :opus, :tincture, :invoke, :start]
   @stop [:cyfr, :opus, :tincture, :invoke, :stop]
 
-  # A route whose profile does not exist, no longer stands, or was never
-  # granted: the tincture is not consented to run under it.
-  @unconsented [:no_profile, :no_public_profile]
-
   @doc """
-  Invoke `args["function"]` of `args["reference"]` with `args["args"]` on
-  behalf of the tincture `args["publisher"]`/`args["tincture_name"]`,
-  rooted at the profile
-  `route` selects. The arguments are the gate's cast of the declared
-  operation's; `:public` also takes `args["athanor"]`, the tincture's
-  public address.
+  Invoke `args["function"]` of `args["reference"]` with `args["args"]`,
+  rooted at the manifest of the tincture
+  `args["publisher"]`/`args["tincture_name"]`, as the caller `ctx` admits
+  (moduledoc). The arguments are the gate's cast of the declared
+  operation's.
   """
-  @spec invoke(Context.t(), map(), route()) :: {:ok, result()} | {:error, Prima.Refusal.t()}
-  def invoke(%Context{plane: :guest}, _args, route) when route in @routes,
+  @spec invoke(Context.t(), map()) :: {:ok, result()} | {:error, Prima.Refusal.t()}
+  def invoke(%Context{plane: :guest}, _args),
     do: {:error, refusal({:guest_plane_call, "tincture"})}
 
-  def invoke(%Context{} = ctx, args, route) when route in @routes do
+  def invoke(%Context{} = ctx, args) do
     %{
       "publisher" => publisher,
       "tincture_name" => name,
@@ -75,47 +69,50 @@ defmodule Opus.Tincture do
       "args" => call_args
     } = args
 
-    with {:ok, call} <- Opus.Provider.call(function, call_args),
-         {:ok, tincture, source_ctx} <- reread(ctx, route, args, publisher, name) do
-      run(ctx, source_ctx, tincture, reference, call, route)
+    with :ok <- framed(ctx, publisher, name),
+         {:ok, call} <- Opus.Provider.call(function, call_args),
+         {:ok, tincture} <- found(Sanctum.TinctureAccess.get_private(ctx, publisher, name)) do
+      run(ctx, tincture, reference, call)
     else
       {:error, reason} -> {:error, refusal(reason)}
     end
   end
 
-  # The public route reads under the address's public context, never the
-  # caller's; the protected route under the caller's own. A refusal of
-  # either reads as absence; a store that cannot answer stays unavailable.
-  defp reread(ctx, :public, %{"athanor" => address}, publisher, name) do
-    with {:ok, public_ctx} <- Sanctum.TinctureAccess.public_context(ctx.instance, address),
-         {:ok, tincture} <- found(Sanctum.TinctureAccess.get_public(public_ctx, publisher, name)) do
-      {:ok, tincture, public_ctx}
-    end
+  # A frame's call names its own tincture, or nothing runs.
+  defp framed(%Context{frame_ref: nil}, _publisher, _name), do: :ok
+  defp framed(%Context{frame_ref: %{publisher: publisher, name: name}}, publisher, name), do: :ok
+  defp framed(%Context{}, _publisher, _name), do: {:error, :not_found}
+
+  # The run's context and the caller handed to it. A frame's run is its
+  # tincture's: the tincture's own context, correlated by the request the
+  # gate filed this call under and started on the frame's admission path
+  # (the root's row records the frame's origin), its caller the tincture
+  # the frame's credential pins. Any other caller's run is on its own
+  # context, whose key, device or person `Opus.Record` names the caller.
+  defp runs_as(%Context{frame_ref: %{publisher: publisher, name: name}} = ctx, tincture) do
+    run_ctx = %{
+      Sanctum.build_tincture_context(ctx, tincture)
+      | request_id: ctx.request_id,
+        origin: ctx.origin
+    }
+
+    {run_ctx, [caller: {:tincture, %{publisher: publisher, name: name}}]}
   end
 
-  defp reread(ctx, :protected, _args, publisher, name) do
-    with {:ok, tincture} <- found(Sanctum.TinctureAccess.get_private(ctx, publisher, name)) do
-      {:ok, tincture, ctx}
-    end
-  end
+  defp runs_as(%Context{} = ctx, _tincture), do: {ctx, []}
+
+  # A refusal reads as absence; a store that cannot answer stays
+  # unavailable.
 
   defp found({:ok, tincture}), do: {:ok, tincture}
   defp found({:error, :unavailable}), do: {:error, :unavailable}
   defp found({:error, _refused}), do: {:error, :not_found}
 
-  # `ctx` is the caller's, as the gate admitted it; `source_ctx` the one
-  # the tincture was read under, which the run's identity derives from.
-  defp run(ctx, source_ctx, tincture, reference, call, route) do
+  # `ctx` is the caller's, as the gate admitted it, which the run's
+  # identity derives from.
+  defp run(ctx, tincture, reference, call) do
     tincture_ref = Prima.EntryRef.build("t", tincture.publisher, tincture.name)
-
-    # The run's context is the tincture's, correlated by the request the
-    # gate filed this call under, and started on the caller's admission
-    # path: the root's row records the caller's origin, not the source's.
-    run_ctx = %{
-      Sanctum.build_tincture_context(source_ctx, tincture)
-      | request_id: ctx.request_id,
-        origin: ctx.origin
-    }
+    {run_ctx, caller} = runs_as(ctx, tincture)
 
     if is_binary(run_ctx.request_id), do: Prima.LoggerContext.set_request_id(run_ctx.request_id)
     Prima.LoggerContext.set_from_context(run_ctx)
@@ -135,17 +132,15 @@ defmodule Opus.Tincture do
     # With no worker service answering, dispatch refuses it
     # `:execution_unavailable` before anything is admitted.
     outcome =
-      Opus.run_root_edge(run_ctx, tincture_ref, reference, call,
-        route: route,
-        client_ip: ctx.client_ip,
-        # The tincture is the run's caller, nearer than the key or person
-        # behind it: the run's context is the tincture's own, which names
-        # no frame.
-        caller: {:tincture, %{publisher: tincture.publisher, name: tincture.name}},
+      Opus.run_root_edge(
+        run_ctx,
+        tincture_ref,
+        reference,
+        call,
         # A frame's invoke names its run: the endpoint minted the id and
         # streams that run's events to the frame. Any other caller's
         # context carries none, and the run takes an id of its own.
-        execution_id: ctx.execution_id
+        caller ++ [execution_id: ctx.execution_id]
       )
 
     duration_ms =
@@ -176,17 +171,11 @@ defmodule Opus.Tincture do
     {:error, refusal}
   end
 
-  # The tincture's own consent refusal keeps the producer's reason; every
-  # other reason is the closed table's.
-  defp refusal(reason) when reason in @unconsented, do: unconsented(reason)
-  defp refusal({:profile_unavailable, _status} = reason), do: unconsented(reason)
+  # Every reason is the closed table's.
   defp refusal(reason), do: Sanctum.Refusals.classify(reason)
 
-  defp unconsented(reason), do: %{Prima.Refusal.classify(:consent_required) | reason: reason}
-
-  # What a caller is told as it is: a profile to grant, no worker service
-  # answering. Anything else is logged for the operator too.
-  defp expected?(reason) when reason in [:execution_unavailable | @unconsented], do: true
-  defp expected?({:profile_unavailable, _status}), do: true
+  # What a caller is told as it is: no worker service answering. Anything
+  # else is logged for the operator too.
+  defp expected?(:execution_unavailable), do: true
   defp expected?(_reason), do: false
 end

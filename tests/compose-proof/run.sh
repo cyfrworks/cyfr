@@ -172,12 +172,13 @@
 #          what they give: a computer of each person's own, or their own
 #          space for want of /dev/kvm (predicates.sh keeper_wall_holds). Locus runs under the keeper's seccomp
 #          profile and its guard under the container profile, held as the
-#          bind case holds cyfr. A signed-in person grants the seed's
-#          r:local.files through the consent walk (plan, preview, commit)
-#          and calls it through the console twice, writing a mark to their
-#          athanor's files with api#write-text and reading it back with
-#          api#read-text, so both runs reach the host API; each run
-#          completes with the reagent's ok result.
+#          bind case holds cyfr. A signed-in person answers "Always" for
+#          their own runs to the storage lines the seed's r:local.files
+#          raises (`storage write data/`, `storage read data/`), through the
+#          console's question.set, and calls it through the console twice,
+#          writing a mark to their athanor's files with api#write-text and
+#          reading it back with api#read-text, so both runs reach the host
+#          API; each run completes with the reagent's ok result.
 #          The app image's cosign, the one `Compendium.Cosign` finds on
 #          PATH, run in the cyfr service as `docker compose run` runs it
 #          (its entrypoint, its user, the shipped file's environment), is
@@ -3046,7 +3047,7 @@ print(json.dumps(result["ok"]))' ||
 }
 
 runtime_case() {
-  local shipped project workers host_api runtime_id health signed_in token cosign fill granted mark written read_back why kvm_node tun_node
+  local shipped project workers host_api runtime_id health signed_in token cosign fill allowed mark written read_back why kvm_node tun_node
   step "the runtime's wiring is the shipped file's"
   shipped="$(cd "$WORK" && docker compose --project-name "$RUN-shipped" -f "$WORK/docker-compose.yml" config --format json)"
   project="$(compose config --format json)"
@@ -3110,24 +3111,26 @@ runtime_case() {
   [ "$fill" = ready ] || fail "the person's athanor reads '${fill:-nothing}', not ready, within 120 s of the sign-in"
   ok "the athanor reads ready"
 
-  step "the person grants r:local.files, as the console's consent walk does"
-  # The plan, its preview and the commit (Sanctum.Consent), for the
-  # person's interactive origin: the grant every run of the reagent is
-  # admitted under.
-  granted="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
+  step "the person answers Always to r:local.files's two storage lines, as the line card leaves it"
+  # A run of the reagent stops at each guarded call no answer covers and
+  # waits on the person's card; the person's standing allow of each
+  # storage line the two runs raise, for their own runs, through the
+  # console's question.set, covers both.
+  allowed="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
     Arca.Instance.bind(instance, fn ->
       {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback)
       ctx = %{console | origin: :interactive}
-      decisions = %{ref: \"r:local.files\", origins: [:interactive]}
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: \"r:local.files\"})
-      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-      {:ok, %{revision: revision}} = Sanctum.Consent.Commit.commit(ctx, %{decisions: decisions,
-        plan_token: plan.plan_token, proof: preview.proof, commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision})
-      IO.puts(\"GRANTED=#{revision}\")
-    end)" | sed -n 's/^GRANTED=//p')"
-  [ -n "$granted" ] || fail "the consent walk for r:local.files committed nothing"
-  ok "r:local.files is granted at consent revision $granted"
+      set = fn line ->
+        {:ok, _} = PrismWeb.Ops.call_tool(ctx, \"question/set\", %{\"publisher\" => \"local\",
+          \"name\" => \"files\", \"line\" => line, \"declaration_digest\" => Sanctum.Questions.line_digest(line),
+          \"standing\" => %{\"effect\" => \"allow\", \"until\" => nil, \"caller\" => \"person\"}})
+        line
+      end
+      IO.puts(\"ALLOWED=\" <> Enum.map_join([\"storage write data/\", \"storage read data/\"], \",\", set))
+    end)" | sed -n 's/^ALLOWED=//p')"
+  [ "$allowed" = "storage write data/,storage read data/" ] ||
+    fail "the person's answers to r:local.files's storage lines were not written: ${allowed:-none}"
+  ok "r:local.files may write and read data/ in the person's own runs"
 
   step "the person calls r:local.files on the runtime: a mark written, then read back"
   mark="$(mark)"

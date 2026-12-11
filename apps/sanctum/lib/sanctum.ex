@@ -34,6 +34,7 @@ defmodule Sanctum do
       Attach,
       Authority,
       Authority.BudgetCounter,
+      Authority.Manifest,
       BearerToken,
       Caller,
       Catalog,
@@ -42,13 +43,7 @@ defmodule Sanctum do
       Cipher.Rotation,
       ClientIp,
       Consent,
-      Consent.Accounts,
       Consent.Entries,
-      Consent.Loader,
-      Consent.Proof,
-      Consent.RegistrationBinding,
-      Consent.ShapeDerivation,
-      Consent.ShapeDiff,
       Context,
       Decisions,
       DeviceCerts,
@@ -70,6 +65,7 @@ defmodule Sanctum do
       Newcomer,
       Notify,
       Pairing,
+      Policy.Ceiling,
       Policy.Enforcement,
       PolicyLog,
       Provisioning,
@@ -522,83 +518,39 @@ defmodule Sanctum do
   @spec system_context(Prima.Instance.t()) :: Context.t()
   def system_context(%Prima.Instance{} = instance), do: Context.internal(instance, [])
 
-  # Namespace for public (unauthenticated) tincture execution. A leading
-  # underscore cannot be a real claimed namespace (claimed slugs match
-  # ^[a-z0-9]+(-[a-z0-9]+)*$), so this is collision-proof by construction —
-  # the same guarantee `"_system"` relies on — while keeping public-tincture
-  # execution in its own isolated, audit-distinct namespace (not conflated
-  # with system tasks).
-  @public_tincture_namespace "_tincture"
-
   @doc """
-  Build the scoped execution context for a tincture invocation.
-
-  This is the *invoke* path (the reagent a tincture calls runs with `:execute`). For
-  serving a tincture's static assets / looking it up without executing anything,
-  use `Sanctum.TinctureAccess.public_context/2` instead.
+  Build the scoped execution context a tincture frame's call runs under
+  (`Opus.Tincture`): the run of the tincture its frame's credential pins,
+  whose caller is that tincture. A tincture opens for a person signed in
+  to this CYFR alone, so the caller is an authenticated person.
 
   Uses `:tincture` authentication through the shared authorization path.
   The invocation acts in the caller's CYFR: its instance is the caller
-  context's, the one source of it.
-
-  For an authenticated request, the caller's real `user_id` and `namespace`
-  are carried through for the audit trail (namespace is identity-only and may
-  be nil); a public request falls back to the tincture identity and the
-  dedicated public-tincture namespace tag. The athanor is inherited from the
-  caller and the context stays athanor-scoped (NOT platform-scoped) so tenant
-  isolation still applies to the invocation.
-
-  An invocation an API key stands behind (`Sanctum.Context.key_bound?/1`)
-  carries the key's id and binding into the run, so the run is still the
-  key's and works in the athanor the key was minted in alone
-  (`Sanctum.Context.focus/2`) rather than in every athanor the key's
-  creator sits in. Any other caller's binding stays behind: a run is not a
+  context's, the one source of it. The caller's `user_id`, `namespace`
+  (identity-only, possibly nil) and permissions are carried through, no
+  stronger and no weaker. The athanor is inherited from the caller and the
+  context stays athanor-scoped (NOT platform-scoped), so tenant isolation
+  still applies to the invocation. No key and no sign-in's binding rides
+  into the run: a frame's credential is neither, and a run is not a
   sign-in and issues nothing on one.
   """
   @spec build_tincture_context(Context.t(), map()) :: Context.t()
-  def build_tincture_context(%Context{} = caller_ctx, tincture) do
-    # A public run's identity is the tincture as its caller, in the one
-    # spelling `Prima.Question.Caller` stores (`tincture:<publisher>.<name>`),
-    # not the entry's reference.
-    tincture_id =
-      Prima.Question.Caller.encode({:tincture, tincture.publisher <> "." <> tincture.name})
-
-    # Key on `authenticated` (the real signal), NOT on namespace presence — an
-    # authenticated user may legitimately have a nil namespace (identity-only,
-    # not required). Their namespace passes through for attribution; only a
-    # genuinely public caller falls back to the public-tincture identity.
-    #
-    # An authenticated caller's invocation runs with the caller's OWN
-    # permissions — no stronger, no weaker. A public caller gets exactly
-    # [:execute] and is marked `anonymous`, which the credential plane
-    # (Sanctum.VaultReader) denies: an anonymous internet request must never be
-    # silently upgraded into a credential-bearing executor.
-    {user_id, namespace, permissions, anonymous} =
-      if caller_ctx.authenticated and is_binary(caller_ctx.user_id) do
-        {caller_ctx.user_id, caller_ctx.namespace, caller_ctx.permissions, false}
-      else
-        {tincture_id, @public_tincture_namespace, [:execute], true}
-      end
-
-    {api_key_id, binding} =
-      if not anonymous and Context.key_bound?(caller_ctx),
-        do: {caller_ctx.api_key_id, caller_ctx.credential_binding},
-        else: {nil, nil}
-
+  def build_tincture_context(
+        %Context{authenticated: true, user_id: user_id} = caller_ctx,
+        _tincture
+      )
+      when is_binary(user_id) and user_id != "" do
     Context.build(
       instance: caller_ctx.instance,
       user_id: user_id,
-      namespace: namespace,
-      permissions: permissions,
+      namespace: caller_ctx.namespace,
+      permissions: caller_ctx.permissions,
       # Carries the caller's resolved athanor; a nil here flows through and the
       # tenant gate rejects downstream (a tincture cannot widen tenant scope).
       athanor_id: caller_ctx.athanor_id,
       scope: :athanor,
       auth_method: :tincture,
-      api_key_id: api_key_id,
-      credential_binding: binding,
-      authenticated: true,
-      anonymous: anonymous
+      authenticated: true
     )
   end
 end

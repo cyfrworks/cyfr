@@ -713,11 +713,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-admission-bench",
-          consent_id: "consent-admission-bench",
           source_ref: @node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{@node => "sha256:admission-bench"}
         },
         blob,

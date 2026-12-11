@@ -4,9 +4,8 @@
 defmodule PrismWeb.AquaSetupTest do
   @moduledoc """
   The Aqua page for a newcomer whose administrator shared a key with
-  everyone: the key row of the brain that key fits stands first, already
-  bound and named as the administrator's with its daily cap, so it is
-  connected; a crew member made on it, its model picked and the member
+  everyone: the key row of the brain that key fits stands first, named as
+  the administrator's with its daily cap, so it is connected; a crew member made on it, its model picked and the member
   chosen as Aqua's ask nothing, and Aqua then answers. The brain is the chat fixture
   (`Cyfr.Test.ChatFixture`), laid as `r:local.openai`, one of Aqua's fixed
   brains, in attach mode, run by the runtime for real, and the key goes
@@ -45,12 +44,13 @@ defmodule PrismWeb.AquaSetupTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    # The administrator shares a key before the newcomer's first sign-in,
-    # which binds it to the brain it fits.
+    # The administrator shares a key with everyone, and the newcomer has
+    # answered the brain's card for it "always".
     port = Fixture.upstream!(~s({"id":"msg_upstream","content":"answered upstream"}))
     admin = Fixture.administrator!()
-    _share = Fixture.share_key!(admin, port, @key, %{person_daily: 25})
+    share = Fixture.share_key!(admin, port, @key, %{person_daily: 25})
     ctx = Fixture.athanor!()
+    :ok = Fixture.allow_share!(ctx, share)
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
@@ -84,7 +84,7 @@ defmodule PrismWeb.AquaSetupTest do
     {view, _html} = mount_athanor(conn, "/aqua")
 
     # Aqua's member's brain is connected by the shared key, so Aqua reads
-    # ready, and nothing says a grant is out of date: a member holds none.
+    # ready.
     wait_until(
       fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
       10_000,
@@ -126,8 +126,6 @@ defmodule PrismWeb.AquaSetupTest do
       |> Enum.flat_map(&LazyHTML.attribute(&1, "value"))
 
     view |> form("#aqua-card-scout-model", %{"value" => choice}) |> render_change()
-    _ = render(view)
-    refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
 
     # The member Aqua runs on, chosen on its row, asks nothing either.
     view |> element(~s(#aqua-card-scout [data-test="run-aqua-on"])) |> render_click()
@@ -138,11 +136,10 @@ defmodule PrismWeb.AquaSetupTest do
       "Aqua on scout"
     )
 
-    refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
     assert {:ok, %{member: "scout"}} = Aqua.Files.Agent.get(ctx, "aqua")
 
     # The soul's brain is connected through the key it was shared, read as
-    # the person reads it on the screen, whose origin the grant admits.
+    # the person reads it on the screen.
     person = %{ctx | origin: :interactive}
 
     assert %{"aqua" => {:ready, _}} =
@@ -194,8 +191,8 @@ defmodule PrismWeb.AquaSetupTest do
 
   # CYFR's own seed ships no crew member: the page offers to make one on
   # the brain the shared key connects, which the person makes under a
-  # name of their own with a model from that brain's own listing. A member holds no grant of its own:
-  # making it asks nothing and it is ready at once, and choosing it for
+  # name of their own with a model from that brain's own listing. Making
+  # it asks nothing and it is ready at once, and choosing it for
   # Aqua asks nothing. Aqua then answers. A second Make under the name of
   # the member made writes nothing.
   @tag seated: false
@@ -209,7 +206,6 @@ defmodule PrismWeb.AquaSetupTest do
     new = "#aqua-new-member"
     card = "#aqua-card-" <> member
     aqua = ~s(#aqua-header [data-test="aqua-state"])
-    sheet = ~s(#system-layer-dialog [data-kind="grant"])
 
     conn =
       log_in_user(conn, %{user_id: ctx.user_id, email: "newcomer@example.com", namespace: nil},
@@ -253,8 +249,7 @@ defmodule PrismWeb.AquaSetupTest do
 
     view |> form(new, %{"name" => member, "brain" => key, "model" => model}) |> render_submit()
 
-    # Made, it asks nothing, holds no grant of its own and is ready, since
-    # its brain is connected.
+    # Made, it asks nothing and is ready, since its brain is connected.
     assert {:ok, %{"brain_ref" => "r:local.openai", "model" => ^model}} =
              Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => member})
 
@@ -263,9 +258,6 @@ defmodule PrismWeb.AquaSetupTest do
       10_000,
       "the member ready"
     )
-
-    refute has_element?(view, sheet)
-    assert {:ok, []} = Arca.ConsentStorage.profiles(actor, Prima.AgentRef.ref(member))
 
     # Chosen for Aqua, it asks nothing either.
     view
@@ -281,7 +273,6 @@ defmodule PrismWeb.AquaSetupTest do
     )
 
     wait_until(fn -> has_element?(view, aqua, "Ready") end, 10_000, "Aqua seated")
-    refute has_element?(view, sheet)
 
     # Aqua answers through the key it was shared, attached on the way to
     # the upstream.

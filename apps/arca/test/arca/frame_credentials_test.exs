@@ -59,7 +59,6 @@ defmodule Arca.FrameCredentialsTest do
         name: "dash",
         version: "1.0.0",
         version_digest: "sha256:" <> String.duplicate("a", 64),
-        grant_revision: 3,
         frame_id: "frm_#{System.unique_integer([:positive])}",
         source_kind: "session",
         source_id: "c2Vzc2lvbi1oYXNo",
@@ -119,9 +118,6 @@ defmodule Arca.FrameCredentialsTest do
 
       assert {:error, {:invalid, %{source_kind: _}}} =
                FrameCredentials.mint(actor, attrs(%{source_kind: "cookie"}))
-
-      assert {:error, {:invalid, %{grant_revision: _}}} =
-               FrameCredentials.mint(actor, attrs(%{grant_revision: -1}))
 
       assert {:error, {:invalid, %{version: _}}} =
                FrameCredentials.mint(actor, Map.delete(attrs(), :version))

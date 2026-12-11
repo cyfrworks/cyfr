@@ -3,37 +3,32 @@
 
 defmodule Sanctum.Consent.Entries do
   @moduledoc """
-  The entry facts a consent decision rests on, and the filling of an
-  athanor with its entries.
+  The entry facts Sanctum reads, and the filling of an athanor with its
+  entries.
 
-  A consent governs the shape of what a source may do, so deciding one
-  means reading what the athanor actually holds: the activation a ref
-  resolves to, the verified graph and its digest, the registry row a ref
-  names, what the install media ships at a row's path, the newer version
-  it ships of a row's entry, and whether a tincture's declaration reads
-  as a desktop or an app under the frame's rules. None of that is identity's to know, and all of it
-  lives in the Compendium — so the contract is written here, in the
-  domain that depends on it, and the Compendium implements it
+  Identity reads what the athanor holds in a few places: the registry row
+  a ref names (a run's manifest and its dependencies, a webhook's target,
+  a question's reagent, a tincture an address serves) and whether a
+  tincture's declaration reads as a desktop or an app under the frame's
+  rules (a stream's admission). None of that is identity's to know, and
+  all of it lives in the Compendium, so the contract is written here, in
+  the domain that depends on it, and the Compendium implements it
   (`Compendium.ConsentFacts`).
 
-  The *shapes* consent and the Compendium agree on are not here: a manifest's
-  `needs` and `caps` blocks, an entry path, an activation node key and
-  the ordering that picks a name's newest row are data both sides read
+  The *shapes* both sides read — a manifest's `needs` and `caps` blocks,
+  an entry path, the ordering that picks a name's newest row — are data
   from `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.EntryPath`
-  and `Prima.EntryRow`. Carrying them through a
-  callback would be an indirection around data that changes nothing.
-  What is here takes a context and reads state, except `fill/4`.
+  and `Prima.EntryRow`, not callbacks.
 
   ## Filling an athanor
 
   An athanor holds no entries until the Compendium fills it:
   the seed bundle copied in and registered, the published closure pulled,
-  the agents indexed. Identity owns the athanor's claim, the baseline
-  consents the fill mints and the readiness written on the row
-  (`Sanctum.Provisioning`), and asks for the fill through `fill/4`, the
-  one upward call this port carries that writes. The implementation calls
-  back down into `Sanctum.Provisioning` for the claim and the consents, so
-  `fill/4` is asked with no transaction open and no lock held.
+  the agents indexed. Identity owns the athanor's claim and the readiness
+  written on the row (`Sanctum.Provisioning`), and asks for the fill
+  through `fill/4`, the one upward call this port carries that writes.
+  The implementation calls back down into `Sanctum.Provisioning` for the
+  claim, so `fill/4` is asked with no transaction open and no lock held.
 
   The implementation is written at boot: `Cyfr.Application` installs it
   with `install!/1`, and `impl!/0` reads it.
@@ -43,14 +38,14 @@ defmodule Sanctum.Consent.Entries do
   Every call answers `{:error, :entry_facts_unavailable}` when no
   implementation is installed, which is a different word from
   `{:error, :not_found}` (the athanor holds no such entry) and from
-  every refusal `Sanctum.Consent.Authz` renders (the consent does not
-  cover it). A decision taken while the facts cannot be read refuses, and
-  the caller can tell which of the three happened — an unreadable athanor
-  must never read as an entry that does not exist, and neither must
-  read as a denial. `impl!/0`, which a caller asks only when it needs
-  the module itself, raises `Sanctum.Consent.Entries.NotInstalledError`
-  instead, and so does `fill/4`: an athanor nothing can fill is a boot
-  that wired no port, not an athanor that failed.
+  every refusal `Sanctum.Consent.Authz` renders. A decision taken while
+  the facts cannot be read refuses, and the caller can tell which of the
+  three happened — an unreadable athanor must never read as an entry that
+  does not exist, and neither must read as a denial. `impl!/0`, which a
+  caller asks only when it needs the module itself, raises
+  `Sanctum.Consent.Entries.NotInstalledError` instead, and so does
+  `fill/4`: an athanor nothing can fill is a boot that wired no port, not
+  an athanor that failed.
   """
 
   alias Sanctum.Context
@@ -72,32 +67,12 @@ defmodule Sanctum.Consent.Entries do
 
     defexception message:
                    "Sanctum.Consent.Entries has no installed implementation: nothing " <>
-                     "called Sanctum.Consent.Entries.install!/1. The entry facts a " <>
-                     "consent rests on cannot be read until boot installs one."
+                     "called Sanctum.Consent.Entries.install!/1. The entry facts " <>
+                     "Sanctum reads cannot be read until boot installs one."
   end
 
   # The port's own term, written once at boot.
   @key {__MODULE__, :impl}
-
-  @typedoc "The activation of a source and its static closure."
-  @type activation :: %{digest: String.t(), graph: %{String.t() => String.t()}}
-
-  @typedoc "An activation with each node's stored release digest verified."
-  @type verified :: %{
-          digest: String.t(),
-          graph: %{String.t() => String.t()},
-          nodes: %{String.t() => %{release_digest: String.t(), integrity: :ok | :mismatch}}
-        }
-
-  @doc "The activation a source row's static closure resolves to."
-  @callback resolve(Context.t(), map()) :: {:ok, activation()} | {:error, term()}
-
-  @doc """
-  The activation, with each node's stored release digest recomputed from
-  its own inputs — the check that says a row was altered outside the
-  publish path rather than released anew.
-  """
-  @callback resolve_verified(Context.t(), map()) :: {:ok, verified()} | {:error, term()}
 
   @doc """
   The registry row a ref names: the exact version when `version` is one,
@@ -115,31 +90,11 @@ defmodule Sanctum.Consent.Entries do
             ) :: {:ok, map()} | {:error, term()}
 
   @doc """
-  What the install media ships for each of `rows`, as a map from node key
-  to the release digest the *seed* holds — never the athanor's copy. A
-  row the seed does not ship, or ships edited, is absent from the map.
-
-  One callback rather than three because the answer is one fact — "did
-  the operator vouch for this, unchanged?" — and its three cases (an
-  agent file, a tincture's directory, a WASM unit) are the Compendium's
-  own layout, which consent must not learn.
-  """
-  @callback shipped_nodes(Context.t(), [map()]) :: {:ok, %{String.t() => String.t()}}
-
-  @doc """
-  The newest version the install media ships of `row`'s entry, when
-  it is strictly newer than the row's own; nil when the media ships none
-  newer, or none at all. What a consent offers as the update when a
-  reagent's need is one an older version reads itself.
-  """
-  @callback newer_shipped(Context.t(), map()) :: {:ok, String.t() | nil} | {:error, term()}
-
-  @doc """
   What a tincture row's declaration is under the frame's rules:
   `{:ok, :desktop}` for one that declares the canvas block, `{:ok, :app}`
   for any other, or `{:error, :refused}` when those rules refuse the
-  declaration. The rules are the Compendium's, so consent asks for
-  this verdict rather than reading the raw manifest.
+  declaration. The rules are the Compendium's, so a stream's admission
+  asks for this verdict rather than reading the raw manifest.
   """
   @callback tincture_kind(Context.t(), map()) :: {:ok, :desktop | :app} | {:error, term()}
 
@@ -164,7 +119,7 @@ defmodule Sanctum.Consent.Entries do
 
   @doc """
   Install the port's implementation. Called once by `Cyfr.Application` at
-  boot, before any consent is decided.
+  boot, before any entry fact is read.
 
   A module that does not export every callback is refused here, loudly,
   at boot, and the port is left as it was.
@@ -199,16 +154,6 @@ defmodule Sanctum.Consent.Entries do
     end
   end
 
-  @doc "The activation a source row's static closure resolves to."
-  @spec resolve(Context.t(), map()) :: {:ok, activation()} | {:error, term()}
-  def resolve(%Context{} = ctx, entry) when is_map(entry),
-    do: call(& &1.resolve(ctx, entry))
-
-  @doc "The verified activation of a source row's static closure."
-  @spec resolve_verified(Context.t(), map()) :: {:ok, verified()} | {:error, term()}
-  def resolve_verified(%Context{} = ctx, entry) when is_map(entry),
-    do: call(& &1.resolve_verified(ctx, entry))
-
   @doc "The newest registry row for a name, publisher and kind (`r`, `t` or `agent`)."
   @spec get_latest(Context.t(), String.t(), String.t() | nil, String.t() | nil) ::
           {:ok, map()} | {:error, term()}
@@ -228,17 +173,6 @@ defmodule Sanctum.Consent.Entries do
         ) :: {:ok, map()} | {:error, term()}
   def get_entry(%Context{} = ctx, name, version, publisher, type) when is_binary(name),
     do: call(& &1.get_entry(ctx, name, version, publisher, type))
-
-  @doc "The release digest the install media ships for each of `rows`, by node key."
-  @spec shipped_nodes(Context.t(), [map()]) ::
-          {:ok, %{String.t() => String.t()}} | {:error, term()}
-  def shipped_nodes(%Context{} = ctx, rows) when is_list(rows),
-    do: call(& &1.shipped_nodes(ctx, rows))
-
-  @doc "The newest shipped version of `row`'s entry when newer than its own, else nil."
-  @spec newer_shipped(Context.t(), map()) :: {:ok, String.t() | nil} | {:error, term()}
-  def newer_shipped(%Context{} = ctx, row) when is_map(row),
-    do: call(& &1.newer_shipped(ctx, row))
 
   @doc """
   What a tincture row's declaration is under the frame's rules, a

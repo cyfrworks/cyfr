@@ -50,8 +50,6 @@ defmodule Prism.FramesTest do
       name: name,
       version: "1.0.0",
       entry: "index.html",
-      athanor_segment: "home",
-      public: false,
       manifest: %{"tincture" => %{"entry" => "index.html", "frame" => frame}}
     }
   end
@@ -312,7 +310,7 @@ defmodule Prism.FramesTest do
 
   describe "the visibility plan" do
     test "a hidden canvas is suspended whatever its declaration" do
-      # Both canvases declare a background grant, as no canvas can: the
+      # Both canvases declare background, as no canvas can: the
       # hidden one is frozen all the same, and an app of it keeps its own.
       t =
         held(
@@ -348,7 +346,7 @@ defmodule Prism.FramesTest do
       assert Frames.plan(t) == []
     end
 
-    test "a hidden live frame without a background grant is to freeze; a refused one is left alone" do
+    test "a hidden live frame that does not declare background is to freeze; a refused one is left alone" do
       t =
         held([
           app("daily", "notes", {:window, @g}),
@@ -558,7 +556,6 @@ defmodule Prism.FramesTest do
       assert Frames.refusal({:invalid_tincture, "no"}) == :undeclared
       assert Frames.refusal({:canvas, true}) == :undeclared
       assert Frames.refusal(:unregistered) == :unregistered
-      assert Frames.refusal(:ungranted) == :ungranted
       assert Frames.refusal(:revoked) == :refused
       assert Frames.refusal(:expired) == :refused
     end
@@ -578,7 +575,7 @@ defmodule Prism.FramesTest do
     @daily %{kind: "daily", id: "daily", title: "Today"}
 
     # The store's cases: a person's session in an athanor of their own, a
-    # canvas and two apps installed and granted there, and two workspace
+    # canvas and two apps installed there, none granted, and two workspace
     # threads.
     setup tags do
       Cyfr.Test.Sandbox.setup!(tags)
@@ -600,6 +597,24 @@ defmodule Prism.FramesTest do
        board: hd(cards),
        moon: workspace!(actor, "Moon report"),
        sun: workspace!(actor, "Sun report")}
+    end
+
+    # D16: no grant is held for any of them, and each opens on its
+    # release alone.
+    test "a canvas and an app open with no grant: each frame is live under a credential minted for its release",
+         %{source: source, cards: [board, notes | _], moon: moon} do
+      canvas =
+        source |> shown(Frames.new(), thread(moon), board) |> Frames.get({:canvas, moon.id})
+
+      app = source |> Frames.launch(Frames.new(), notes) |> Frames.get({:full, notes.id})
+
+      for {frame, name} <- [{canvas, "board"}, {app, "notes"}] do
+        assert %{state: :live, refusal: nil, credential_id: id, bearer: bearer} = frame
+        assert is_binary(bearer)
+
+        assert {:ok, %{reference: %{name: ^name, version: "1.0.0"}}} =
+                 TinctureAuth.frame_binding(source, id)
+      end
     end
 
     test "a workspace thread's frame stands under its id, its row names the thread and its handshake carries it; the daily thread's names daily",
@@ -784,8 +799,8 @@ defmodule Prism.FramesTest do
             &1,
             moon.id,
             board,
-            fn ctx, ref, digest, revision, frame_id ->
-              TinctureAuth.mint_validation_credential(ctx, ref, digest, revision, frame_id)
+            fn ctx, ref, digest, frame_id ->
+              TinctureAuth.mint_validation_credential(ctx, ref, digest, frame_id)
             end
           )
         )
@@ -842,8 +857,8 @@ defmodule Prism.FramesTest do
       "person" => %{"name" => nil}
     }
 
-  # A tincture version of `name` installed and granted, as the shell lists
-  # it.
+  # A tincture version of `name` installed, as the shell lists it. No
+  # grant is held for it: a frame opens on its release alone.
   defp installed!(source, name, tincture) do
     manifest = %{
       "name" => name,
@@ -877,17 +892,13 @@ defmodule Prism.FramesTest do
         updated_at: now
       })
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
-
     %{
       id: "t:local.#{name}",
       publisher: "local",
       name: name,
       version: "1.0.0",
       manifest: manifest,
-      entry: "index.html",
-      athanor_segment: nil,
-      public: false
+      entry: "index.html"
     }
   end
 

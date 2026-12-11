@@ -27,7 +27,6 @@ defmodule Prism.TinctureRegistryTest do
       "tincture" => %{
         "entry" => "index.html",
         "icon" => "chart-line",
-        "public" => true,
         "window" => %{"width" => 800, "height" => 600}
       }
     }
@@ -100,9 +99,7 @@ defmodule Prism.TinctureRegistryTest do
       assert t.entry == "index.html"
       assert t.title == "Test Dashboard"
       assert t.icon == "chart-line"
-      assert t.entry_url == "/t/@test/local/test-dash"
       assert t.athanor_id == "ath_test"
-      assert t.athanor_segment == "@test"
 
       GenServer.stop(pid)
     end
@@ -200,7 +197,7 @@ defmodule Prism.TinctureRegistryTest do
         "version" => "2.0.0",
         "publisher" => "local",
         "description" => "Test Dashboard v2",
-        "tincture" => %{"entry" => "index.html", "public" => true}
+        "tincture" => %{"entry" => "index.html"}
       }
 
       lay!("ath_test", "local", "test-dash", "2.0.0", manifest)
@@ -225,7 +222,7 @@ defmodule Prism.TinctureRegistryTest do
           "version" => version,
           "publisher" => "local",
           "description" => "Prerelease ordering",
-          "tincture" => %{"entry" => "index.html", "public" => true}
+          "tincture" => %{"entry" => "index.html"}
         }
 
         lay!("ath_test", "local", "test-pre", version, manifest)
@@ -338,9 +335,10 @@ defmodule Prism.TinctureRegistryTest do
       # The initial scan runs in handle_continue; a call synchronizes with it.
       :sys.get_state(pid)
 
-      # Visible to the matching athanor, with its own route segment
+      # Visible to the matching athanor
       tinctures = TinctureRegistry.list_tinctures(name, lookup(other.id))
-      assert [%{name: "acme-dash", entry_url: "/t/@acme/acme/acme-dash"}] = tinctures
+      assert [%{name: "acme-dash", athanor_id: athanor_id}] = tinctures
+      assert athanor_id == other.id
 
       # Not visible to a different athanor
       other_tinctures = TinctureRegistry.list_tinctures(name, lookup("ath_other"))
@@ -724,7 +722,7 @@ defmodule Prism.TinctureRegistryTest do
       assert listed(:test_chrome_refused_row)["undressed"].chrome == nil
     end
 
-    test "a tincture whose declaration the rules refuse is listed with no frame to grant" do
+    test "a tincture whose declaration the rules refuse is listed with no frame" do
       lay("undeclarable", %{"frame" => %{"capabilities" => ["camera"]}})
 
       log =

@@ -36,9 +36,7 @@ defmodule Compendium.NamespacePolicy do
   def refuse_remote_ingress(publisher_or_namespace) do
     if EntryPath.local_publisher?(publisher_or_namespace) do
       {:error,
-       "Cannot pull local entries — the local namespace is registered " <>
-         "from the filesystem, never pulled. Use `cyfr register` to index " <>
-         "local entries."}
+       "Cannot pull local entries — the local namespace comes from the tree, never pulled."}
     else
       :ok
     end

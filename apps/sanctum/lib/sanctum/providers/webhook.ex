@@ -22,9 +22,7 @@ defmodule Sanctum.Providers.Webhook do
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
     alias Prima.{Arg, Operation}
-    # create/update also require the registration's consent binding —
-    # a conditional Authz check the annotation cannot express; it
-    # stays in Sanctum.Webhook.
+
     Operation.tool(
       [
         Operation.new(
@@ -45,11 +43,6 @@ defmodule Sanctum.Providers.Webhook do
               required: true,
               description:
                 "The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata."
-            ),
-            Arg.new("profile_id", :string,
-              required: true,
-              description:
-                "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability."
             ),
             Arg.new("args_template", {:map, Arg.new(nil, :json)},
               description:
@@ -123,10 +116,6 @@ defmodule Sanctum.Providers.Webhook do
             Arg.new("function", :string,
               description:
                 "The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata."
-            ),
-            Arg.new("profile_id", :string,
-              description:
-                "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability."
             ),
             Arg.new("args_template", {:map, Arg.new(nil, :json)},
               description:
@@ -296,7 +285,8 @@ defmodule Sanctum.Providers.Webhook do
       {:error, reason} when is_binary(reason) ->
         {:error, reason}
 
-      {:error, {tag, payload} = signal} when Prima.ConsentSignal.is_signal(tag, payload) ->
+      {:error, {:confirmation_required, payload} = signal}
+      when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
       {:error, reason} when reason in @confirmation_refusals ->
@@ -307,11 +297,6 @@ defmodule Sanctum.Providers.Webhook do
 
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}
-
-      # A profile binding the store could not read, or read damaged, in its
-      # own class and sentence (`Sanctum.Consent.RegistrationBinding.refusal/1`).
-      {:error, %Prima.Refusal{}} = refused ->
-        refused
 
       # This server's slot is not live: nothing was written, and the
       # refusal reads as itself.
@@ -341,7 +326,7 @@ defmodule Sanctum.Providers.Webhook do
 
       {:error, :no_fields} ->
         {:error,
-         "No mutable fields supplied. Allowed: target_ref, function, profile_id, signature_header, timestamp_header, idempotency_key_header, args_template, description, rate_limit"}
+         "No mutable fields supplied. Allowed: target_ref, function, signature_header, timestamp_header, idempotency_key_header, args_template, description, rate_limit"}
 
       {:error, reason}
       when reason in [
@@ -353,9 +338,6 @@ defmodule Sanctum.Providers.Webhook do
 
       # A target or a function the webhook cannot call, in its sentence.
       {:error, {:invalid_argument, message}} = refused when is_binary(message) ->
-        refused
-
-      {:error, %Prima.Refusal{}} = refused ->
         refused
 
       {:error, reason} ->
@@ -401,7 +383,8 @@ defmodule Sanctum.Providers.Webhook do
       {:error, :conflict} ->
         {:error, "Another rotation of this webhook is in flight — try again"}
 
-      {:error, {tag, payload} = signal} when Prima.ConsentSignal.is_signal(tag, payload) ->
+      {:error, {:confirmation_required, payload} = signal}
+      when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
       {:error, reason} when reason in @confirmation_refusals ->
@@ -519,7 +502,6 @@ defmodule Sanctum.Providers.Webhook do
       [
         {"target_ref", :target_ref},
         {"function", :function},
-        {"profile_id", :profile_id},
         {"args_template", :args_template},
         {"signature_header", :signature_header},
         {"timestamp_header", :timestamp_header},

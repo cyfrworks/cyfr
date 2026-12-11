@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -121,6 +122,9 @@ type relayRig struct {
 	end     *relayEnd
 	attempt runtimetest.Attempt
 	seen    []runnerwire.Frame
+	// asks is the last number a guarded call of the rig's took, as the
+	// runner's per-run ask counter gives one.
+	asks uint64
 }
 
 const relayRunner = "runner_relay_test"
@@ -447,6 +451,37 @@ func TestNeitherReportIsAnOperationOfTheRelay(t *testing.T) {
 				t.Fatal("a report reached CYFR through the relay")
 			}
 		})
+	}
+}
+
+// A runner's secret_get crosses the relay as any host call: posted to CYFR
+// under its number as the runner sealed it, and CYFR's answer, the secret or
+// a guest error, handed back to the runner as CYFR sealed it.
+func TestASecretGetCrossesTheRelayAsAnyHostCall(t *testing.T) {
+	r := newRelayRig(t)
+	for _, c := range []struct {
+		field  string
+		answer runtimetest.Answer
+		heard  string
+	}{
+		{"api_key", runtimetest.Ok("s3cr3t"), `{"v":4,"ok":"s3cr3t"}`},
+		{"other", runtimetest.Refuse("guest_error", map[string]any{"type": "secret_denied", "message": "other"}),
+			`{"v":4,"error":"guest_error","message":"other","type":"secret_denied"}`},
+	} {
+		r.host.Answer("secret_get", c.answer)
+		number := r.ask()
+		seq, fields := r.sendCall(call{op: "secret_get",
+			args: map[string]any{"ask_no": wirejson.Number(strconv.FormatUint(number, 10)), "field": c.field}})
+		answer := r.until("the secret_get's answer", answerTo(seq))
+		plain, err := workerauth.OpenCall(r.attempt.Keys.Seal, workerauth.Answer, fields, string(answer.Body))
+		if answer.Status != 200 || err != nil || string(plain) != c.heard {
+			t.Fatalf("%s: the runner heard %d %q", c.field, answer.Status, plain)
+		}
+		posted := r.host.Requests("secret_get")
+		want := `{"v":4,"op":"secret_get","args":{"ask_no":` + strconv.FormatUint(number, 10) + `,"field":"` + c.field + `"}}`
+		if string(posted[len(posted)-1].Plain) != want {
+			t.Fatalf("%s: CYFR opened %s", c.field, posted[len(posted)-1].Plain)
+		}
 	}
 }
 

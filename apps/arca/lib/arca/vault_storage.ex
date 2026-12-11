@@ -4,7 +4,7 @@
 defmodule Arca.VaultStorage do
   @moduledoc """
   Persistence mechanics for vault entries. Sealing, binding-digest
-  derivation and every consent semantic live in the `Sanctum.*` layer —
+  derivation and every access decision live in the `Sanctum.*` layer —
   `sealed_payload` arrives encrypted and leaves encrypted.
 
   Every function takes the actor first and works on the actor's athanor;
@@ -40,12 +40,11 @@ defmodule Arca.VaultStorage do
   ## Transactions
 
   Two functions own every indivisible write, so no caller assembles one
-  out of a sequence. `move_binding/5` is the binding compare-and-set with
-  the invalidation of every profile that depended on it.
+  out of a sequence. `move_binding/4` is the binding compare-and-set.
   `commit_payload/3` is a material write with the status flip and the
   binding move that belong to it, which is the shape of an operator
   rotation and of an OAuth grant commit alike. A rotation that moves no
-  binding leaves the entry's shares and every consent as they are.
+  binding leaves the entry's shares as they are.
   `put/3` inserts an entry
   and, when the athanor names no default for its provider yet, makes it
   that provider's default (`Arca.VaultDefaults`) in the same transaction;
@@ -55,17 +54,16 @@ defmodule Arca.VaultStorage do
   ## Shares
 
   An entry offered through shares (`Arca.Shares`) carries them with it.
-  A binding move blocks every profile, in every athanor, whose head binds
-  the entry or one of its active shares, and leaves the shares as they
-  are. While an active share names the entry, a move to disclosure is
+  A binding move leaves the shares as they are. While an active share
+  names the entry, a move to disclosure is
   refused `{:error, {:shared, entry_id}}` and a move to a destination
   that names no methods or no paths
   `{:error, {:shared_destination_incomplete, entry_id}}`, each under the
   entry's lock with nothing written, since a shared entry is used
-  attach-only and goes only to named methods and paths. A revoke (`set_status/3` to `revoked`) and a
-  tombstone revoke every share of the entry and block their dependents in
-  the same transaction. Each takes the entry's row before the shares and
-  the shares before the profiles (`Arca.ConsentStorage`'s order).
+  attach-only and goes only to named methods and paths. A revoke
+  (`set_status/3` to `revoked`) and a tombstone revoke every share of the
+  entry in the same transaction, each taking the entry's row before the
+  shares.
 
   Each answers the shares its cascade reached, so the caller announces
   them once it committed: a binding move the active shares it carried
@@ -77,7 +75,7 @@ defmodule Arca.VaultStorage do
   Every entry names its `destination`, `Prima.Destination`'s JCS text,
   and whether it is `attach_only`; `put/3` refuses an entry without a
   destination, or with one that is not a destination's canonical text,
-  and `move_binding/5` holds a moved destination to the same rule. An
+  and `move_binding/4` holds a moved destination to the same rule. An
   OAuth entry's endpoints are fixed when it is created: a binding move
   naming them is refused `:endpoints_immutable`.
 
@@ -92,12 +90,11 @@ defmodule Arca.VaultStorage do
   another revision answers `{:error, :payload_conflict}`).
 
   The decisions those transactions carry out — which digest, which status,
-  which ciphertext, which word a blocked profile takes — are all made by
-  the caller before the transaction opens, so nothing inside one waits on
-  an answer from above and no caller needs a way to abort one. What is
-  left inside is a precondition expressed as data: a digest or a revision
-  the row must still read. Arca checks it and rolls its own transaction
-  back when the row has moved on.
+  which ciphertext — are all made by the caller before the transaction
+  opens, so nothing inside one waits on an answer from above and no
+  caller needs a way to abort one. What is left inside is a precondition
+  expressed as data: a digest or a revision the row must still read. Arca
+  checks it and rolls its own transaction back when the row has moved on.
   """
 
   import Ecto.Query
@@ -127,12 +124,8 @@ defmodule Arca.VaultStorage do
           updated_at: DateTime.t() | nil
         }
 
-  @typedoc "The binding move and the profiles it blocks, or nothing to move."
-  @type rebind :: %{
-          from_digest: String.t() | nil,
-          changes: map(),
-          blocked_status: String.t()
-        }
+  @typedoc "The binding move, or nothing to move."
+  @type rebind :: %{from_digest: String.t() | nil, changes: map()}
 
   @typedoc "What `commit_payload/3` is asked to write, all of it decided by the caller."
   @type payload_plan :: %{
@@ -142,12 +135,8 @@ defmodule Arca.VaultStorage do
           rebind: rebind() | nil
         }
 
-  @typedoc """
-  What a binding move did: the profiles of the actor's athanor it blocked
-  (`affected`) and the active shares of the entry it carried
-  (`rebound_share_ids`), whose dependents in other athanors it blocked too.
-  """
-  @type moved :: %{affected: [String.t()], rebound_share_ids: [String.t()]}
+  @typedoc "What a binding move did: the active shares of the entry it carried."
+  @type moved :: %{rebound_share_ids: [String.t()]}
 
   @typedoc "The shares of the entry a status write or a tombstone revoked."
   @type ended :: %{revoked_share_ids: [String.t()]}
@@ -412,8 +401,8 @@ defmodule Arca.VaultStorage do
   def tombstone(%Prima.Actor{}, id) when is_binary(id), do: {:error, :no_athanor}
 
   @doc """
-  Move a living entry's binding from the digest it was read at, and block
-  every profile that depended on it, as ONE transaction.
+  Move a living entry's binding from the digest it was read at, as ONE
+  transaction.
 
   `changes` carries the binding columns (`field_names`, `oauth_scopes`,
   `destination`, `attach_only`) and the recomputed `binding_digest`;
@@ -423,67 +412,48 @@ defmodule Arca.VaultStorage do
   `{:error, :endpoints_immutable}` and a `destination` that is not a
   destination's canonical text `{:error, {:invalid_destination, reason}}`,
   each before anything is written. The write lands only while the row's
-  `binding_digest` still reads `from_digest`, and every profile whose
-  head consent references the entry, or one of its active shares, in any
-  athanor, takes `blocked_status` with it, so no consent is ever left
-  covering a binding it did not approve. A profile already revoked is not
-  blocked: it stays revoked. A move to disclosure (`attach_only: false`)
+  `binding_digest` still reads `from_digest`. A move to disclosure (`attach_only: false`)
   of an entry an active share names is `{:error, {:shared, id}}`, and a
   move of one to a destination without methods or paths
   `{:error, {:shared_destination_incomplete, id}}`.
 
   `{:error, :binding_moved}` when another change landed first or the entry
   is gone; the caller re-reads and recomputes. The answer on success is
-  the profiles of the actor's athanor it blocked and the active shares it
-  carried (`t:moved/0`).
+  the active shares it carried (`t:moved/0`).
 
   `verify:` (optional) is the caller's check, run as the transaction's
   first step, before the compare-and-set: it answers `:ok`, or
   `{:error, reason}`, which rolls the transaction back and is answered.
-  A widening rebind spends its confirmation there
-  (`Sanctum.Consent.Authz.consume/2`), so the proof, the move and the
-  blocked profiles commit together, and a move that loses its
-  compare-and-set rolls the proof's consumption back with it.
+  A widening rebind spends its confirmation there, so the proof and the
+  move commit together, and a move that loses its compare-and-set rolls
+  the proof's consumption back with it.
   """
-  @spec move_binding(Prima.Actor.t(), String.t(), String.t() | nil, map(), String.t(), keyword()) ::
+  @spec move_binding(Prima.Actor.t(), String.t(), String.t() | nil, map(), keyword()) ::
           {:ok, moved()}
           | {:error, :binding_moved | :endpoints_immutable | {:invalid_destination, term()}}
           | {:error, term()}
           | refusal()
-  def move_binding(actor, id, from_digest, changes, blocked_status, opts \\ [])
+  def move_binding(actor, id, from_digest, changes, opts \\ [])
 
-  def move_binding(
-        %Prima.Actor{athanor_id: athanor_id} = actor,
-        id,
-        from_digest,
-        changes,
-        blocked_status,
-        opts
-      )
+  def move_binding(%Prima.Actor{athanor_id: athanor_id} = actor, id, from_digest, changes, opts)
       when resolved(athanor_id) and is_binary(id) and is_map(changes) and
-             (is_binary(from_digest) or is_nil(from_digest)) and is_binary(blocked_status) and
-             is_list(opts) do
+             (is_binary(from_digest) or is_nil(from_digest)) and is_list(opts) do
     verify = Keyword.get(opts, :verify, fn -> :ok end)
 
     with :ok <- movable(changes) do
       Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.move_binding", fn ->
         transact(fn ->
           with :ok <- verify.() do
-            rebind(actor, id, %{
-              from_digest: from_digest,
-              changes: changes,
-              blocked_status: blocked_status
-            })
+            rebind(actor, id, %{from_digest: from_digest, changes: changes})
           end
         end)
       end)
     end
   end
 
-  def move_binding(%Prima.Actor{}, id, from_digest, changes, blocked_status, opts)
+  def move_binding(%Prima.Actor{}, id, from_digest, changes, opts)
       when is_binary(id) and is_map(changes) and
-             (is_binary(from_digest) or is_nil(from_digest)) and is_binary(blocked_status) and
-             is_list(opts),
+             (is_binary(from_digest) or is_nil(from_digest)) and is_list(opts),
       do: {:error, :no_athanor}
 
   @doc """
@@ -535,7 +505,7 @@ defmodule Arca.VaultStorage do
       `active`, and an `active` row stays as it is; any other status is
       refused `{:error, {:invalid_status, status}}` before anything is
       written.
-    * `:rebind` — `nil`, or `move_binding/5`'s three arguments as a map.
+    * `:rebind` — `nil`, or `move_binding/4`'s digest and changes as a map (`t:rebind/0`).
 
   The answer on success is the new `payload_rev` with what the binding
   move did (`t:moved/0`), nothing when the plan moves none: a rotation
@@ -563,7 +533,6 @@ defmodule Arca.VaultStorage do
           {:ok,
            %{
              payload_rev: non_neg_integer(),
-             affected: [String.t()],
              rebound_share_ids: [String.t()]
            }}
           | {:error,
@@ -724,7 +693,7 @@ defmodule Arca.VaultStorage do
     |> Arca.Repo.one()
   end
 
-  defp maybe_rebind(_actor, _id, nil), do: {:ok, %{affected: [], rebound_share_ids: []}}
+  defp maybe_rebind(_actor, _id, nil), do: {:ok, %{rebound_share_ids: []}}
 
   defp maybe_rebind(actor, id, %{} = rebind), do: rebind(actor, id, rebind)
 
@@ -742,38 +711,24 @@ defmodule Arca.VaultStorage do
   defp movable_plan(nil), do: :ok
   defp movable_plan(%{changes: changes}) when is_map(changes), do: movable(changes)
 
-  # The compare-and-set and the invalidation it implies. Callers reach it
-  # through `move_binding/5` or `commit_payload/3`, both of which are
-  # already inside a transaction — the two writes are never separable.
+  # The compare-and-set. Callers reach it through `move_binding/4` or
+  # `commit_payload/3`, both of which are already inside a transaction.
   # The entry is held by the compare-and-set's write from here on, so a
   # share created against it waits and reads the moved row, and the shares
   # read next are the ones the move carries.
-  defp rebind(%Prima.Actor{athanor_id: athanor_id} = actor, id, %{
+  defp rebind(%Prima.Actor{athanor_id: athanor_id}, id, %{
          from_digest: from_digest,
-         changes: changes,
-         blocked_status: blocked_status
+         changes: changes
        }) do
     with :ok <- cas_binding(athanor_id, id, from_digest, changes),
          share_ids = active_shares(athanor_id, id),
-         :ok <- shareable_while_shared(id, changes, share_ids),
-         {:ok, blocked} <-
-           Arca.ConsentStorage.block_dependents(
-             Prima.Actor.in_athanor(actor.instance, athanor_id),
-             {athanor_id, id},
-             share_ids,
-             blocked_status
-           ) do
-      {:ok,
-       %{
-         affected: for({^athanor_id, profile_id} <- blocked, do: profile_id),
-         rebound_share_ids: share_ids
-       }}
+         :ok <- shareable_while_shared(id, changes, share_ids) do
+      {:ok, %{rebound_share_ids: share_ids}}
     end
   end
 
-  # The entry's active shares, held shared after the entry and before the
-  # profiles: a share's revoke, which takes the row exclusive, is waited
-  # for or waits.
+  # The entry's active shares, held shared after the entry: a share's
+  # revoke, which takes the row exclusive, is waited for or waits.
   defp active_shares(athanor_id, id) do
     from(s in Arca.Schemas.Share,
       where: s.vault_entry_id == ^id and s.status == "active",
@@ -799,10 +754,9 @@ defmodule Arca.VaultStorage do
   defp shareable_while_shared(_id, _changes, _share_ids), do: :ok
 
   # A revoke or a tombstone that landed: every share of the entry is
-  # revoked and their dependents blocked, under the entry's row it holds.
+  # revoked, under the entry's row it holds.
   defp ended(actor, id, status) when status in ["revoked", "tombstoned"] do
-    with {:ok, %{share_ids: share_ids}} <-
-           Arca.Shares.revoke_by_entry(actor, id, Arca.StatusTransitions.blocked_profile_status()),
+    with {:ok, %{share_ids: share_ids}} <- Arca.Shares.revoke_by_entry(actor, id),
          do: {:ok, %{revoked_share_ids: share_ids}}
   end
 

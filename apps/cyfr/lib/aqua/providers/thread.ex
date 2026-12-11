@@ -437,28 +437,6 @@ defmodule Aqua.Providers.Thread do
         ),
         Operation.new(
           "thread",
-          "restart_for_consent",
-          "Restart for consent thread",
-          [
-            Arg.new("thread", :string,
-              required: true,
-              description: "Thread id (all actions except today and list)"
-            ),
-            Arg.new("profile_id", :string,
-              nullable: true,
-              description: "restart_for_consent: the profile the consent was granted on"
-            ),
-            Arg.new("revision", :integer,
-              nullable: true,
-              description: "restart_for_consent: the consent revision granted"
-            )
-          ],
-          kind: :write,
-          planes: [:external],
-          consent: :interactive
-        ),
-        Operation.new(
-          "thread",
           "events",
           "Events thread",
           [
@@ -945,15 +923,6 @@ defmodule Aqua.Providers.Thread do
     else
       {:error, :not_found} -> {:error, {:not_found, "thread", id}}
       {:error, reason} -> {:error, attachment_refusal(reason)}
-    end
-  end
-
-  defp act("restart_for_consent", ctx, id, args) do
-    result = %{profile_id: args["profile_id"], revision: args["revision"]}
-
-    case Runner.restart_for_consent(ctx, id, result) do
-      :ok -> {:ok, %{restart_prompted: true}}
-      {:error, reason} -> {:error, refusal(reason, id)}
     end
   end
 

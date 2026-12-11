@@ -3,9 +3,10 @@
 
 defmodule Opus.RatesTest do
   @moduledoc """
-  The consented rate as the execution plane asks for it: a cap and a
-  window read out of consent, a claim in the row the cell shares, and a
-  refusal for every way the answer can fail to be "admitted".
+  A reagent's declared rate as the execution plane asks for it: a cap and
+  a window read out of its manifest's limits, a claim in the row the cell
+  shares, and a refusal for every way the answer can fail to be
+  "admitted".
 
   A bucket's window is a shared, cross-node row, so every case here works
   under an athanor and bucket nothing else claims in and measures its own
@@ -91,12 +92,12 @@ defmodule Opus.RatesTest do
     end
 
     @tag :capture_log
-    test "a consented limit that cannot be read is denied, never defaulted", %{
+    test "a declared limit that cannot be read is denied, never defaulted", %{
       actor: actor,
       bucket: bucket
     } do
       # Substituting a window would silently rescale an enforcement value
-      # the caller consented to.
+      # the reagent's manifest declares.
       assert {:error, :rate_limited, 0} = Rates.check(actor, bucket, policy(10, "every friday"))
 
       # A window of zero holds nothing and a negative count admits
@@ -150,10 +151,10 @@ defmodule Opus.RatesTest do
 
   # The window's edges are `Arca.RateWindows`', pinned at chosen instants
   # in its own test. Here the cell's clock decides, so these cases pin what
-  # Opus maps: the consented cap and width onto the row it claims in, and
+  # Opus maps: the declared cap and width onto the row it claims in, and
   # the window's answers onto this module's verdicts.
   describe "the window" do
-    test "the consented cap and width are the window the row claims in", %{
+    test "the declared cap and width are the window the row claims in", %{
       actor: actor,
       bucket: bucket
     } do

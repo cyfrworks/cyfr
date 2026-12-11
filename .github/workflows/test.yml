@@ -2395,7 +2395,7 @@ jobs:
   # shards, each a runner of its own: a step runs in the shard whose
   # `proofs` name it, in the order below. A shard's first release-backed
   # proof (its `build`) builds the release, and every later proof, and a
-  # proof's second viewport, reuses it (RELEASE_BOOT_SKIP_BUILD); the grant,
+  # proof's second viewport, reuses it (RELEASE_BOOT_SKIP_BUILD); the
   # share, approval and file-offer proofs only reuse one, so each
   # shard opens with a proof that builds or with the release's own build
   # (`build: release`), and the markdown and system layer proofs start no
@@ -2429,8 +2429,8 @@ jobs:
             proofs: [pairing, file-offer]
             build: pairing
           - shard: d
-            title: multi-home smoke, grant and share proofs, HSTS
-            proofs: [multi-home-smoke, grant, share, hsts]
+            title: multi-home smoke, share proof, HSTS
+            proofs: [multi-home-smoke, share, hsts]
             build: multi-home-smoke
           - shard: e
             title: approval proof, desktop
@@ -2463,7 +2463,7 @@ jobs:
         with:
           cache-key-prefix: mix-browser
       # Every cell's deployment file is the one the first run (`cyfr up`), built from
-      # apps/codex, writes, and the grant proof builds the command line too.
+      # apps/codex, writes.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/codex/go.mod
@@ -2563,14 +2563,6 @@ jobs:
           RELEASE_BOOT_SKIP_BUILD: ${{ matrix.build != 'join' && '1' || '' }}
           PROOF_OUT: ${{ runner.temp }}/proofs/join
         run: tests/join-proof/run.sh
-      # The steps that need no execution engine and no model; the others are
-      # the suite's (tests/grant-proof/README.md).
-      - name: The grant proof (Chromium alone)
-        if: contains(matrix.proofs, 'grant')
-        env:
-          RELEASE_BOOT_SKIP_BUILD: ${{ matrix.build != 'grant' && '1' || '' }}
-          PROOF_OUT: ${{ runner.temp }}/proofs/grant
-        run: tests/grant-proof/run.sh
       - name: The share proof (Chromium, desktop and 720x720)
         if: contains(matrix.proofs, 'share')
         env:

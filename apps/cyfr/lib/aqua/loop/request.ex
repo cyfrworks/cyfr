@@ -11,10 +11,10 @@ defmodule Aqua.Loop.Request do
   is, and its `action` enum is those actions. A hand keeps the
   schema the guest offered; a catalog tool keeps its own, but for the
   account an `execution.run` names (`connection`), which lists the apps
-  whose own profile binds named accounts and their names, never an
-  entry or a value; an outside server's tool rides under the one name its
-  key spells, as its server lists it, when every harness carries it
-  (`tools/2`); the `ui` event and `request_setup` are always offered.
+  the person's answers let Aqua use named entries for and those names,
+  never an entry's id or a value; an outside server's tool rides under
+  the one name its key spells, as its server lists it, when every harness
+  carries it (`tools/2`); the `ui` event is always offered.
 
   The messages are the projection shaped for the chat grammar (`Prima.Model`), each row in
   the words `Aqua.Reader` reads it in: what the reading agent said and the
@@ -115,20 +115,6 @@ defmodule Aqua.Loop.Request do
         }
       },
       "required" => ["action", "url"]
-    },
-    "request_setup" => %{
-      "description" =>
-        "Open the setup form for a reagent or a tincture that needs configuration (a key, " <>
-          "a policy). The person sees an inline form; nothing runs.",
-      "properties" => %{
-        "entry_ref" => %{
-          "type" => "string",
-          "description" =>
-            "The entry's reference, its kind first: r:publisher.name for a reagent, " <>
-              "t:publisher.name for a tincture"
-        }
-      },
-      "required" => ["action", "entry_ref"]
     }
   }
 
@@ -209,14 +195,12 @@ defmodule Aqua.Loop.Request do
   @spec tools(map(), keyword()) :: {[tool()], %{String.t() => unhanded()}}
   def tools(offered, opts \\ []) when is_map(offered) do
     hands =
-      for {tool, actions} <- offered_actions(offered),
-          Aqua.Hands.hand?(tool),
-          tool != "request_setup" do
+      for {tool, actions} <- offered_actions(offered), Aqua.Hands.hand?(tool) do
         hand_tool(tool, actions)
       end
 
     catalog = with_accounts(catalog_tools(offered), Keyword.get(opts, :accounts))
-    last = [@ui_schema, hand_tool("request_setup", ["open"])]
+    last = [@ui_schema]
 
     {outside, unhanded} =
       outside(
@@ -300,17 +284,17 @@ defmodule Aqua.Loop.Request do
       else: {:error, :past_the_line, :full}
   end
 
-  # The account a launch names, described by the apps that bind one: the
-  # names alone, and the default as what omitting it takes.
+  # The account a launch names, described by the apps the person's
+  # answers let Aqua use named entries for: the names alone.
   defp with_accounts(tools, nil), do: tools
 
-  defp with_accounts(tools, %{apps: apps, truncated?: truncated?}) do
+  defp with_accounts(tools, %{apps: apps}) do
     Enum.map(tools, fn
       %{"name" => "execution", "parameters" => %{"properties" => %{"connection" => _}}} = tool ->
         put_in(
           tool,
           ["parameters", "properties", "connection", "description"],
-          connection_description(apps, truncated?)
+          connection_description(apps)
         )
 
       tool ->
@@ -319,28 +303,26 @@ defmodule Aqua.Loop.Request do
   end
 
   # At most `@accounts_listed` apps, by reference. A list cut short says
-  # how many more stand; when the heads read were themselves cut short, it
-  # says only that more may.
-  defp connection_description(apps, truncated?) do
+  # how many more stand.
+  defp connection_description(apps) do
     {shown, past} = Enum.split(apps, @accounts_listed)
 
     listed =
       Enum.map(shown, fn {ref, names} -> "#{ref} (#{Enum.map_join(names, ", ", &inspect/1)})" end)
 
-    rest =
-      cond do
-        truncated? -> ["and more"]
-        past == [] -> []
-        true -> ["and #{length(past)} more"]
-      end
+    rest = if past == [], do: [], else: ["and #{length(past)} more"]
 
     head =
-      "The account the launched reagent's own calls use, by the name its grant binds it " <>
-        "under; omit `connection` for its default account."
+      "The name of one of the person's own vault entries the launched reagent's calls use; " <>
+        "omit `connection` for the one its person's answer allows, or to be asked."
 
     case listed ++ rest do
-      [] -> head <> " No reagent binds a named account."
-      apps -> head <> " Reagents with named accounts: " <> Enum.join(apps, "; ") <> "."
+      [] ->
+        head <> " No reagent has an entry the person allowed for you."
+
+      apps ->
+        head <>
+          " Entries the person allowed for you, by reagent: " <> Enum.join(apps, "; ") <> "."
     end
   end
 
@@ -378,7 +360,7 @@ defmodule Aqua.Loop.Request do
   @doc """
   Whether a turn asks the provider for its own search: the member is
   offered `native_search` and the turn's authority carries it
-  (`Prima.Authority.turn/3`, which names it only when the soul's list
+  (`Prima.Authority.turn/4`, which names it only when the soul's list
   does). An authority that lacks it never searches, whatever the member
   is offered.
   """

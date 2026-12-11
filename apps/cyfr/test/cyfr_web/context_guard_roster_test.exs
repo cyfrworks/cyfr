@@ -43,8 +43,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   # Each `handle_event` and `update` that acts on the context runs inside `guard/2`.
   @components ~w(
     AquaLive.AgentsComponent AquaLive.NotesComponent AquaLive.RestoreComponent
-    AquaLive.ScrollsComponent ConsentSheetComponent ReportComponent
-    CommandPaletteLiveComponent SystemLayer CanvasLive GrantsComponent SetUpComponent
+    AquaLive.ScrollsComponent ReportComponent
+    CommandPaletteLiveComponent SystemLayer CanvasLive SetUpComponent
   )
 
   # The tasks started from the console, by file, and each answer they send
@@ -61,7 +61,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
          {"live/aqua_live.ex", :list_models_result},
          {"live/thread_pane_live.ex", :list_models_result}
        ]},
-    "live/compendium_live.ex" => {4, [{"live/compendium_live.ex", :deliver}]},
+    # An entry's pull and a push, each answered to the page.
+    "live/compendium_live.ex" => {2, [{"live/compendium_live.ex", :deliver}]},
     "live/builds_live.ex" => {1, [{"live/builds_live.ex", :deliver}]},
     # A run started from the entry's page, which may wait on a card
     # the page's own layer draws.
@@ -106,14 +107,12 @@ defmodule CyfrWeb.ContextGuardRosterTest do
          {"live/aqua_live/agents_component.ex", :judgement},
          {"live/aqua_live/agents_component.ex", :canvas_pull}
        ]},
-    # A brain's one `models` call after its grant, the one task out at a
-    # time, which is a program's listing a press asked for or the start of
-    # the terminal Set up asked for, and Check again's checks, answered to
-    # the page.
+    # The one task out at a time, which is a program's listing a press
+    # asked for or the start of the terminal Set up asked for, and Check
+    # again's checks, answered to the page.
     "live/aqua_live.ex" =>
-      {3,
+      {2,
        [
-         {"live/aqua_live.ex", :setup_answer},
          {"live/aqua_live.ex", :program_listing},
          {"live/aqua_live.ex", :set_up_terminal},
          {"live/aqua_live.ex", :check_all}

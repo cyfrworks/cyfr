@@ -152,7 +152,7 @@ defmodule Emissary.Web.CanvasControllerTest do
     reference = %{publisher: "local", name: name, version: @version}
 
     {:ok, %{credential: bearer, id: id}} =
-      apply(TinctureAuth, mint, [source, reference, digest, 0, frame])
+      apply(TinctureAuth, mint, [source, reference, digest, frame])
 
     %{bearer: bearer, id: id, frame_id: frame}
   end
@@ -563,7 +563,6 @@ defmodule Emissary.Web.CanvasControllerTest do
             name: "page-canvas",
             version: @version,
             version_digest: digest,
-            grant_revision: 0,
             frame_id: theirs,
             source_kind: "session",
             source_id: "ses_page_bystander",
@@ -583,7 +582,6 @@ defmodule Emissary.Web.CanvasControllerTest do
             name: "page-canvas",
             version: @version,
             version_digest: digest,
-            grant_revision: 0,
             frame_id: elsewhere,
             source_kind: "session",
             source_id: source.credential_binding.source_id,

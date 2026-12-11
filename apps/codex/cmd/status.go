@@ -131,7 +131,7 @@ such as Slack or PagerDuty that something happened. The body is
 person's id>, "timestamp": <now, ISO 8601>}, so the target learns your
 person's id. The target must be a public address: CYFR refuses a private
 one, follows no redirect and reads only the answer's status. It needs the
-admin permission and no grant.`,
+admin permission.`,
 	Example: `  cyfr notify deployment.complete https://hooks.slack.com/T0/B0/xxx
   cyfr notify audit.export https://example.com/webhook`,
 	Args: cobra.ExactArgs(2),

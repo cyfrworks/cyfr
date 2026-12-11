@@ -26,7 +26,7 @@ defmodule Arca.AuditHandler do
   - `[:cyfr, :opus, :execute, :stop]` — execution completes
   - `[:cyfr, :opus, :execute, :exception]` — execution fails
   - `[:cyfr, :opus, :secret, :dispensed]` — CYFR handed a runner a vault
-    field of its run's consented projection, at the attach that claimed
+    field of its run's projection, at the attach that claimed
     the run's attempt: one entry per field, by name, never its value; or
     CYFR attached a field to a request bound for its destination: one
     entry per attached request, by the field's name, the `connection` and
@@ -37,8 +37,8 @@ defmodule Arca.AuditHandler do
     asked for
 
   Both carry the identity of the attempt CYFR verified (`athanor_id`,
-  `user_id`, `execution_id`, `attempt`, `fence`, `entry_ref`,
-  `consent_id`, the claiming `runner`, the worker `service`) and the
+  `user_id`, `execution_id`, `attempt`, `fence`, `entry_ref`, the
+  claiming `runner`, the worker `service`) and the
   `field`; a guest's own reads happen inside its runner, where nothing of
   this VM's telemetry reaches, so the trail records what CYFR dispensed
   and what a runner reported, which is what CYFR can know.

@@ -4,8 +4,7 @@
 defmodule Cyfr.ExecutorRegistrationTest do
   use ExUnit.Case, async: false
 
-  @node "r:local.reg-math"
-  @test_ref "#{@node}:0.1.0"
+  @test_ref "r:local.reg-math:0.1.0"
   @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
@@ -27,8 +26,8 @@ defmodule Cyfr.ExecutorRegistrationTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     # A person on the console, in their own athanor, running a reagent
-    # they published and consented as a person consents one: each run is
-    # rooted under that consent's authority (`Opus.run_root/5`).
+    # they published: each run is rooted under the authority its manifest
+    # builds (`Opus.run_root/4`).
     {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     ctx = %{ctx | origin: :interactive, athanor_id: Sanctum.Test.People.athanor!(user).id}
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -40,19 +39,6 @@ defmodule Cyfr.ExecutorRegistrationTest do
         %{name: "reg-math", version: "0.1.0", description: "Registration test math reagent"},
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-
-    decisions = %{ref: @node}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: @node})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
 
     {:ok, ctx: ctx}
   end
@@ -108,5 +94,5 @@ defmodule Cyfr.ExecutorRegistrationTest do
   end
 
   defp run(ctx, execution_id),
-    do: Opus.run_root(ctx, :default, @test_ref, @call, execution_id: execution_id)
+    do: Opus.run_root(ctx, @test_ref, @call, execution_id: execution_id)
 end

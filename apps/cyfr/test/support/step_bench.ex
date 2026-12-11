@@ -14,8 +14,8 @@ defmodule Cyfr.Test.StepBench do
   provider's. Each
   step is one turn run by `Aqua.Loop` on a thread of its own: the loop
   takes the turn's slot, records and dispatches the chat step, and runs
-  the stub as a run of its own under the brain's grant
-  (`Opus.run_root/5`) — admission with its hold and step barriers, the
+  the stub as a run of its own on its manifest
+  (`Opus.run_root/4`) — admission with its hold and step barriers, the
   slot, the WASM runtime, the emit path and the terminal write.
 
   Before its first delta every chat step makes one request: a `GET` the
@@ -24,8 +24,9 @@ defmodule Cyfr.Test.StepBench do
   people talk), to an upstream the bench serves on loopback that answers
   one byte. In both modes the stub's need declares an attach rule and the
   upstream's host, its egress grants that loopback address as a private
-  one for `GET` over `http`, and its consent binds an attach-only entry
-  whose destination is the upstream. The mode decides the request alone:
+  one for `GET` over `http`, and the person's standing answer allows an
+  attach-only entry whose destination is the upstream for its credential
+  line. The mode decides the request alone:
 
     * `:attached` names the need as its `connection`, so CYFR makes the
       request with the key attached (`Opus.Host.AttachedFetch`) and
@@ -43,7 +44,6 @@ defmodule Cyfr.Test.StepBench do
   """
 
   alias Aqua.Tape
-  alias Sanctum.Consent.{Bootstrap, Commit, Plan}
 
   # The model the stub answers as.
   @stub_name "step-stub"
@@ -390,18 +390,15 @@ defmodule Cyfr.Test.StepBench do
     }
   end
 
-  # A person chatting in Prism: each bench turn is an interactive one.
+  # A person chatting in Prism: each bench turn is an interactive one, and
+  # its brain's line asks them.
   defp athanor!(port) do
-    ctx = Sanctum.TestContext.local(:prism)
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     # A describe is a root of its own, admitted only in a filled athanor.
     _filled = Sanctum.TestContext.ready!(ctx.athanor_id)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-
-    if @stub not in minted, do: raise("the bench athanor minted #{inspect(minted)}, not #{@stub}")
-
     bind_key!(ctx, port)
     ctx
   end
@@ -428,18 +425,26 @@ defmodule Cyfr.Test.StepBench do
 
     {:ok, entry} = Sanctum.Vault.create(entering, params)
 
-    {:ok, plan} = Plan.plan(ctx, %{ref: @stub})
-    decisions = %{ref: @stub, bindings: [%{need: @connection, entry_id: entry.id}]}
-    {:ok, preview} = Commit.preview(ctx, decisions)
+    # The person's "always", with their Aqua as caller, for the stub's
+    # credential line to the upstream, naming the key, and for its plain
+    # request there; and for that request when they run the stub themself.
+    aqua = {:agent, Prima.AgentRef.soul_name()}
+    allow!(ctx, "credential #{@connection} #{@upstream_host}", %{vault_entry_id: entry.id}, aqua)
+    allow!(ctx, "http #{@upstream_host}", nil, aqua)
+    allow!(ctx, "http #{@upstream_host}", nil, :person)
+  end
 
-    {:ok, _} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
+  defp allow!(ctx, line, entry, caller) do
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        "openai",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: caller},
+        entry
+      )
 
     :ok
   end

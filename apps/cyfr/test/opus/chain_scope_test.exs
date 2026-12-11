@@ -223,11 +223,7 @@ defmodule Opus.ChainScopeTest do
     {:ok, auth} =
       Prima.Authority.root(
         %{
-          profile_id: "prof-scope",
-          consent_id: "consent-scope",
           source_ref: node,
-          kind: :owner,
-          invoke_mode: :open_inert,
           activation: %{node => "sha256:scope"}
         },
         blob,

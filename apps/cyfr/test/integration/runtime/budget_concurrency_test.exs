@@ -28,7 +28,6 @@ defmodule Cyfr.BudgetConcurrencyTest do
   alias Prima.Authority.Budget
   alias Cyfr.Test.{AttemptFixtures, CallerHost, HostCaller}
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000
   @moduletag :capture_log
@@ -62,10 +61,8 @@ defmodule Cyfr.BudgetConcurrencyTest do
 
     ctx = Sanctum.TestContext.local(:api)
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
 
-    {:ok, authority} = Opus.authority_for(ctx, :default, @probe_node)
+    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @probe_node)
     authority = %{authority | budget: Budget.new(@cap)}
 
     parent =

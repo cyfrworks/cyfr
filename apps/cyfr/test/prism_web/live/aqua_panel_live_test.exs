@@ -12,11 +12,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
   # attributed. Chat's own cases live here: the pair and the thread with
   # people made, the refusals said, and a seat's end.
   # The panel itself: what the assistant points at stays in the panel, a
-  # halt reaches its own turn, a grant is asked in its own layer, Escape
-  # and Ctrl+J close it, it keeps its place and its size across a reload
-  # (the pointer, the hand's sheet and how long a floating line stays are
-  # the hooks', tested in assets/test/aqua_panel/), closed its thread's new
-  # lines float and stay unread, a canvas's `aqua` setting opens it
+  # halt reaches its own turn, Escape and Ctrl+J close it, it keeps its
+  # place and its size across a reload (the pointer, the hand's sheet and
+  # how long a floating line stays are the hooks', tested in
+  # assets/test/aqua_panel/), closed its thread's new lines float and stay
+  # unread, a canvas's `aqua` setting opens it
   # at any thread of the person's, and it tries a failed fill again. Its pane
   # is a window onto the runner: two desktops of the person see one thread,
   # a send is held while the athanor is being prepared, and a file is
@@ -948,7 +948,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {:ok, _} =
       Arca.Cards.send(Sanctum.Context.actor(me), today!(me).id, %{
         frame: "daily",
-        canvas: "t:local.canvas:0.10.0",
+        canvas: "t:local.canvas:0.10.1",
         acts: [%{"card" => id, "act" => "dismiss"}],
         person_id: me.user_id,
         origin: :interactive
@@ -1655,77 +1655,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
     )
 
     assert {:ok, []} = Aqua.Tape.open_turns(me, you_thread.id)
-
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  test "a grant the panel's turn needs is asked in the panel's own layer, in the person's own athanor, never the desktop's",
-       %{conn: conn, user: user, mine: mine, me: me, team: team} do
-    name = "panel-grant-#{System.unique_integer([:positive])}"
-
-    {:ok, _} =
-      Compendium.Registry.publish_bytes(
-        me,
-        Cyfr.Test.Guests.wasm(:reagent),
-        %{
-          name: name,
-          version: "0.1.0",
-          description: "A reagent a turn asks a grant for",
-          manifest: Jason.encode!(%{})
-        },
-        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-      )
-
-    # The desktop has its own layer; the panel is on an External thread's
-    # Aqua tab, today's thread.
-    view = desktop!(conn)
-    panel = beside!(view, team)
-    you_thread = today!(me)
-    pane = on_thread!(child!(panel, "aqua-panel-pane"), you_thread.id)
-
-    send(pane.pid, %Cyfr.Bus.ThreadEvent{
-      athanor_id: mine.id,
-      thread_id: you_thread.id,
-      kind: :consent_required,
-      data: %{ref: "r:local.#{name}:0.1.0", user_id: user.user_id}
-    })
-
-    render(pane)
-    render(panel)
-    assert has_element?(panel, ~s(#system-layer-panel-dialog [data-kind="grant"]))
-    # The sheet names where the grant lands: the person's own athanor, the
-    # one they hold, reads as theirs rather than by its name. That it is
-    # this athanor, the panel's, is what the grant writes: it is read back
-    # below under `me`, whose athanor is `mine`.
-    assert has_element?(
-             panel,
-             "#system-layer-panel-dialog .consent-sheet__subtitle",
-             "in your athanor"
-           )
-
-    refute has_element?(
-             panel,
-             "#system-layer-panel-dialog .consent-sheet__subtitle",
-             "in #{mine.name}"
-           )
-
-    assert PrismWeb.Athanors.own?(mine, me)
-    desktop_dialog = "#" <> PrismWeb.SystemLayer.desktop_layer_id() <> "-dialog"
-    refute has_element?(view, ~s(#{desktop_dialog} [data-kind="grant"]))
-
-    panel |> element(~s(#system-layer-panel-dialog button[phx-click="confirm"])) |> render_click()
-
-    # The layer asks its sheet for the walk and commits; the panel takes its
-    # layer's report, then the pane the one it hands on.
-    wait_until(
-      fn -> :sys.get_state(pane.pid).socket.assigns.grant_prompt == nil end,
-      5_000,
-      "the pane to hear its grant"
-    )
-
-    # Granted in the person's own athanor.
-    assert {:ok, [_profile | _]} = Sanctum.Consent.profiles(me, "r:local.#{name}")
-    assert :sys.get_state(pane.pid).socket.assigns.grant_prompt == nil
 
     Cyfr.Test.Sandbox.end_views()
   end

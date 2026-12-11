@@ -762,7 +762,6 @@ defmodule Cyfr.Providers.AttentionTest do
         resolved_reference: "r:local.test:1.0.0",
         input: Jason.encode!(%{"secret" => @private}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
-        profile_id: "prof-cron",
         cap: 0
       })
 

@@ -46,7 +46,6 @@ defmodule Opus.InputDepthTest do
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    {:ok, _bootstrapped} = Sanctum.Consent.Bootstrap.run(ctx)
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, ctx: ctx}
   end
@@ -74,7 +73,7 @@ defmodule Opus.InputDepthTest do
     id = Prima.UUID7.execution_id()
 
     assert {:error, {:invalid_argument, @refused}} =
-             Opus.run_root(ctx, :default, @ref, call(@max + 1), execution_id: id)
+             Opus.run_root(ctx, @ref, call(@max + 1), execution_id: id)
 
     assert Arca.Repo.get(Arca.Schemas.Execution, id) == nil
     # arca:unscoped-ok: the test reads that no attempt exists for an id it minted.
@@ -134,7 +133,7 @@ defmodule Opus.InputDepthTest do
     id = Prima.UUID7.execution_id()
 
     assert {:error, message} =
-             Opus.run_root(ctx, :default, @ref, call(@max), execution_id: id)
+             Opus.run_root(ctx, @ref, call(@max), execution_id: id)
 
     assert message =~ "args/trap"
     refute message =~ "deeper than"

@@ -30,7 +30,6 @@ defmodule Emissary.MCP.MessageTest do
       assert code(:unauthenticated) == -33001
       assert code({:missing_permission, :execute}) == -33004
       assert code(:not_set_up) == -33501
-      assert code({:consent_required, %{}}) == -33502
       assert code(:rate_limited) == -33304
       assert code({:cancelled, "stopped"}) == -33305
       assert code({:conflict, "moved"}) == -33101
@@ -62,21 +61,15 @@ defmodule Emissary.MCP.MessageTest do
       assert code({:consent_class_required, :not_authenticated}) == -33001
     end
 
-    test "a consent signal answers with its own tag's code" do
-      assert code({:consent_conflict, %{}}) == -33503
-      assert code({:setup_required, %{}}) == -33501
-
+    test "the confirmation signal answers with its own tag's code" do
       assert code({:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}}) ==
                -33505
     end
 
-    test "a pending confirmation is neither a denial nor a consent to give" do
+    test "a pending confirmation is not a denial" do
       signal = {:confirmation_required, %{id: "confirmation-7f3a"}}
 
-      refute code(signal) in [
-               code({:missing_permission, :execute}),
-               code({:consent_required, %{}})
-             ]
+      refute code(signal) == code({:missing_permission, :execute})
 
       assert Sanctum.Refusals.classify(signal).class == :confirmation_required
     end

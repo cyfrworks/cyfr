@@ -4,19 +4,20 @@
 defmodule Cyfr.ModelsCatalogueTest do
   @moduledoc """
   The console's model listing is a fan-out over Aqua's brains, the fixed
-  list `r:local.openai` and `r:local.openrouter`, through the catalog:
-  every installed brain is named under `refs` by its name, one with no
-  key connected is not run and lands under `errors` with the refusal its
-  run would meet, one with a key is run, and an installed reagent that is
-  not a brain is not asked at all. Opening Aqua's panel on an
-  installation with no key leaves no failed run and nothing waiting on
-  the person.
+  list `r:local.openai` and `r:local.openrouter`, run as Aqua: every
+  installed brain is named under `refs` by its name, and one is run only
+  once the person's standing answers cover its key's line for Aqua, so a
+  listing opens no card and waits on nobody, and an installed reagent
+  that is not a brain is not asked at all. Opening Aqua's panel with a
+  key entered and nothing answered leaves no run, no question and
+  nothing waiting on the person; once the person answered a turn's card
+  always, the listing runs the brain as Aqua and its answer is the
+  brain's row.
   """
 
   use ExUnit.Case, async: false
 
-  alias Cyfr.Test.SeedBundle
-  alias Sanctum.Consent.{Bootstrap}
+  alias Cyfr.Test.{ScriptedWorker, SeedBundle}
 
   @seed_root Path.expand("../../../../../seed", __DIR__)
 
@@ -40,10 +41,12 @@ defmodule Cyfr.ModelsCatalogueTest do
       end
     end)
 
-    {:ok, ctx: Sanctum.TestContext.local(:api)}
+    # The person whose cards a listing's lines would be.
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
+    {:ok, ctx: ctx}
   end
 
-  test "every installed brain is listed; one without a key is an error, not a provider", %{
+  test "every installed brain is listed; none no answer covers is run or an error", %{
     ctx: ctx
   } do
     models = install!(ctx)
@@ -53,17 +56,11 @@ defmodule Cyfr.ModelsCatalogueTest do
     expected_refs = Map.new(models, &{&1.name, &1.ref})
     assert catalogue["refs"] == expected_refs
 
-    # No key is bound: no brain is run, and the refusal its listing
-    # would meet is the provider's row.
+    # No standing answer covers a brain's line: no brain is run, and none
+    # is an error, only not asked yet.
     assert executions(ctx) == []
     assert catalogue["models"] == %{}
-
-    assert Map.keys(catalogue["errors"]) |> Enum.sort() ==
-             expected_refs |> Map.keys() |> Enum.sort()
-
-    for {_name, message} <- catalogue["errors"] do
-      assert message =~ Prima.Refusal.message(:connection_not_granted)
-    end
+    assert catalogue["errors"] == %{}
 
     refute Map.has_key?(catalogue["refs"], "files")
 
@@ -72,29 +69,61 @@ defmodule Cyfr.ModelsCatalogueTest do
     assert refs == catalogue["refs"]
   end
 
-  # The panel loads the catalogue on every pane mount: with no key
-  # connected, an opening leaves no failed run, so nothing waits on the
-  # person with a Retry the server refuses.
-  test "opening the panel with no key leaves no failed run and nothing waiting", %{ctx: ctx} do
+  # The panel loads the catalogue on every pane mount: with a key entered
+  # and no line of it answered, an opening runs nothing, opens no card and
+  # leaves nothing waiting on the person.
+  test "opening the panel with a key and no standing answer opens no card and starts no run",
+       %{ctx: ctx} do
     install!(ctx)
+    key!(ctx)
 
     :ok = PrismWeb.ModelCatalog.load(ctx)
-    assert_receive {:list_models_result, _tag, {:ok, %{"errors" => errors}}}, 30_000
-    assert map_size(errors) > 0
+    assert_receive {:list_models_result, _tag, {:ok, catalogue}}, 30_000
+    assert %{"models" => %{}, "errors" => %{}, "refused" => %{}} = catalogue
+    assert catalogue["refs"]["openai"] == "r:local.openai"
 
-    assert {:ok, []} =
-             Arca.Execution.unresolved_failures(Sanctum.Context.actor(ctx), ctx.user_id, [])
+    assert executions(ctx) == []
+    assert {:ok, []} = Sanctum.Questions.pending(ctx)
 
     assert {:ok, waiting} = Cyfr.Providers.Attention.waiting(ctx, ctx.user_id)
     assert Enum.filter(waiting, &(to_string(&1.kind) == "failed_run")) == []
   end
 
-  # Consent still decides what runs: a brain with its key bound is
-  # asked, and only it.
-  test "a brain whose key is bound is still run", %{ctx: ctx} do
+  # A turn's card answered always covers the listing too: both are Aqua's
+  # calls. The brain is run as Aqua and its models fill the rows; a brain
+  # no answer covers is still not run.
+  test "after an always given on a turn's card the listing runs as Aqua and fills the rows",
+       %{ctx: ctx} do
     install!(ctx)
-    ref = "r:local.openai"
+    entry = key!(ctx)
+    line = "credential api_key api.openai.com"
 
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        "openai",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}},
+        %{vault_entry_id: entry.id}
+      )
+
+    # The worker plays the brain; its `models` answers a list, empty here
+    # (`ScriptedWorker`), which is openai's row: answered, not unasked.
+    start_supervised!({ScriptedWorker, ref: "r:local.openai", script: []})
+
+    assert {:ok, catalogue} = Aqua.models(ctx)
+    assert catalogue["models"] == %{"openai" => []}
+    assert catalogue["errors"] == %{}
+
+    assert [%{reference: reference, caller: "agent:aqua"}] = executions(ctx)
+    assert reference =~ "r:local.openai"
+    assert {:ok, []} = Sanctum.Questions.pending(ctx)
+  end
+
+  # The person's key for openai, entered as the Aqua page enters it.
+  defp key!(ctx) do
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
         name: "openai-key",
@@ -103,17 +132,11 @@ defmodule Cyfr.ModelsCatalogueTest do
         destination: %{"hosts" => ["api.openai.com"]}
       })
 
-    commit!(ctx, ref, %{bindings: [%{need: "api_key", entry_id: entry.id}]})
-
-    # The revision admits the person's own origin, which the panel runs under.
-    assert {:ok, catalogue} = Aqua.models(%{ctx | origin: :interactive})
-    assert [reference] = Enum.map(executions(ctx), & &1.reference)
-    assert reference =~ ref
-    refute catalogue["errors"]["openai"] == Prima.Refusal.message(:connection_not_granted)
+    entry
   end
 
   # Aqua's brains as the seed ships them and its files reagent, which is no
-  # brain, installed and consented by the bootstrap, nothing bound.
+  # brain, installed, with no entry in the vault.
   defp install!(ctx) do
     models =
       for brain <- Aqua.Models.brains() do
@@ -129,9 +152,6 @@ defmodule Cyfr.ModelsCatalogueTest do
       {:ok, _} = Compendium.Registry.register_from_arca(ctx, segments)
     end
 
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    for unit <- models, do: assert(unit.ref in minted, "#{unit.ref} not minted")
-
     # The athanor is filled by hand above; marked so, a listing starts no
     # fill of its own behind this test.
     {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
@@ -140,20 +160,4 @@ defmodule Cyfr.ModelsCatalogueTest do
   end
 
   defp executions(ctx), do: Arca.Execution.list(Sanctum.Context.actor(ctx), status: :all)
-
-  # A person's walk, from their own page.
-  defp commit!(ctx, ref, over) do
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-    decisions = Map.merge(%{ref: ref}, over)
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-  end
 end

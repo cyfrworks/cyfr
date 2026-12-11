@@ -157,7 +157,13 @@ defmodule Opus.Browser do
 
   `answer/6` answers a held call once and forgets it; an answer that one
   frame to the driver does not hold is answered with a refusal in its
-  place. `held/5` names the process that holds a call, which the holder
+  place. Before it, `event/6` hands the driver each event of the run an
+  invoke started, under the event token its page minted (the invoke's
+  `ev`), as `event`: the driver hands it to the document that made the
+  call, in the order written and before the call's answer, while its
+  window still shows that page, and the SDK to the invoke the token
+  names. An event of a call no longer held writes nothing. `held/5`
+  names the process that holds a call, which the holder
   monitors: its death answers the call `unavailable`. It answers that
   process the holder's own pid, which it monitors in turn: the holder's
   end, however it comes, ends every call it holds, and a holder killed
@@ -663,6 +669,25 @@ defmodule Opus.Browser do
   end
 
   @doc """
+  Hand the page that made the held call `request` (`Cyfr.Bus.PageCall`)
+  one event of the run its invoke started: `event` as
+  `Cyfr.Bus.ExecutionEvent.event/1` projects it, under `ev`, the event
+  token the invoke carried (`Prima.TinctureWire.event_token?/1`). It
+  goes to the driver in the order written, so the events written before
+  the call's answer reach the page before it. A request the person's
+  browser in `instance` does not hold, unknown, answered or ended, and
+  an event one frame to the driver does not hold, write nothing.
+  """
+  @spec event(Prima.Instance.t(), String.t(), String.t(), String.t(), String.t(), map()) :: :ok
+  def event(%Prima.Instance{} = instance, athanor_id, user_id, request, ev, %{} = event)
+      when is_binary(athanor_id) and is_binary(user_id) and is_binary(request) and is_binary(ev) do
+    # An event carries what a reagent emitted, so it travels as an
+    # `Opus.Programs.Output`, which shows its size alone.
+    message = {:event, request, ev, Programs.Output.new(Jason.encode!(event))}
+    Enum.each(holders(instance, athanor_id, user_id), &holder_call(&1, message, :ok))
+  end
+
+  @doc """
   The process `pid` now holds the page's call `request` of the person's
   browser in `instance`, as a thread's runner does. The browser monitors
   it: should it die before the call is answered, the call is answered the
@@ -947,6 +972,13 @@ defmodule Opus.Browser do
     case take_call(state, request) do
       {nil, state} -> {:reply, :ok, state}
       {call, state} -> {:reply, :ok, answer_call(state, call.id, status, body)}
+    end
+  end
+
+  def handle_call({:event, request, ev, %Programs.Output{bytes: event}}, _from, state) do
+    case state.calls do
+      %{^request => call} -> {:reply, :ok, event_call(state, call.id, ev, event)}
+      _not_held -> {:reply, :ok, state}
     end
   end
 
@@ -1408,6 +1440,24 @@ defmodule Opus.Browser do
           {:invalid_argument, "The answer to this call is larger than the browser takes."}
         )
     end
+  end
+
+  # One event of the call's run, its JSON as the caller encoded it, beside
+  # the call's answer; one past one frame is passed over.
+  defp event_call(state, id, ev, event) do
+    json =
+      IO.iodata_to_binary([
+        ~s({"t":"event","id":),
+        Integer.to_string(id),
+        ~s(,"ev":),
+        Jason.encode!(ev),
+        ~s(,"event":),
+        event,
+        "}"
+      ])
+
+    if byte_size(json) <= Frame.max_to_driver(), do: write(state, Frame.encode(json), :event)
+    state
   end
 
   # The call answered with the wire's refusal, at the status its class

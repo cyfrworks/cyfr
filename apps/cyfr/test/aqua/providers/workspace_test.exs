@@ -77,7 +77,7 @@ defmodule Aqua.Providers.WorkspaceTest do
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, %{provisioned_at: %DateTime{}}} = provisioned(ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, daily} = Arca.Test.Days.thread(actor(ctx))

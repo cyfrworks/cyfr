@@ -145,13 +145,6 @@ fn every_authority_reads_as_prima_reads_it() {
             },
         };
         assert_eq!(read.limits, expected, "{why}");
-        let attached: BTreeSet<String> = case["attached_fields"]
-            .as_array()
-            .expect("a list")
-            .iter()
-            .map(|name| text(name).to_owned())
-            .collect();
-        assert_eq!(read.attached_fields, attached, "{why}");
     }
     for case in cases(&v["refused"], "refused") {
         let why = text(&case["why"]);

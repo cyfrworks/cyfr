@@ -78,7 +78,7 @@ defmodule Prima.Manifest.Caps do
   The tools only an agent asks for, each by its exact name: binding or
   removing a feed, editing the layout, and creating or changing a
   schedule. A pattern never grants one
-  (`Sanctum.Consent.ShapeDerivation.expand_tools/1`).
+  (`Sanctum.Authority.Manifest`).
   """
   @spec agent_only_tools() :: [String.t()]
   def agent_only_tools, do: @agent_only_tools
@@ -348,7 +348,7 @@ defmodule Prima.Manifest.Caps do
   # editing the layout rearranges the person's screen: only an agent,
   # whose calls the turn's policy decides, asks for one, by its exact
   # name. A pattern never grants one
-  # (`Sanctum.Consent.ShapeDerivation.expand_tools/1`).
+  # (`Sanctum.Authority.Manifest`).
   defp agent_only_tools(_tools, {:ok, "agent"}), do: :ok
 
   defp agent_only_tools(tools, _kind) when is_list(tools) do

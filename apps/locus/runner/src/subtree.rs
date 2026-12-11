@@ -547,7 +547,7 @@ where
                         execution_id.clone(),
                         Entry::new(&assignment.attempt, stop.clone()),
                     );
-                    let start = Start { token, assignment, input, keys, admitted: None };
+                    let start = Start { token, assignment, input, keys, child: false };
                     let runner = attempt::Runner {
                         engine: engine.clone(),
                         relay: relay.clone(),

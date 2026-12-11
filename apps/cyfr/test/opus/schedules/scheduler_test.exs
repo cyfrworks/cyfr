@@ -14,11 +14,11 @@ defmodule Opus.Schedules.SchedulerTest do
   alias Cyfr.Bus.ScheduleCompleted
   alias Opus.Schedules.{Cron, Scheduler}
   alias Cyfr.Test.ScriptedWorker
-  alias Prima.Test.AuthorityFixtures
-  alias Sanctum.Test.ConsentFixtures
 
   @reference "r:local.test"
-  @profile_id "prof_test"
+  # A pinned release the registry does not hold: a fire of it is refused
+  # before its run is admitted.
+  @absent "r:local.absent:1.0.0"
   # The call a schedule of the test reagent runs: its input (`Prima.Call`).
   @call %{"function" => "api#run", "args" => %{}}
   @crash_email "planted-email-3f1a@example.test"
@@ -62,14 +62,13 @@ defmodule Opus.Schedules.SchedulerTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    entry = consented!(ctx)
-    {:ok, ctx: ctx, entry: entry}
+    published!(ctx)
+    {:ok, ctx: ctx}
   end
 
-  # The scheduled reagent, registered, and the profile schedules name
-  # with its head consent: the reagent's node under the fixture limits.
-  defp consented!(ctx) do
-    {:ok, entry} =
+  # The scheduled reagent, registered: it runs at once, on its manifest.
+  defp published!(ctx) do
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -79,44 +78,6 @@ defmodule Opus.Schedules.SchedulerTest do
         },
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
-
-    granted!(ctx, entry)
-    entry
-  end
-
-  # The profile's head consent, written again over whatever head it had:
-  # the schedules' own profile, or another grant of the reagent by its id.
-  defp granted!(ctx, entry, profile_id \\ @profile_id) do
-    profile = %{
-      id: profile_id,
-      kind: :owner,
-      source_ref: @reference,
-      label: "default",
-      status: :active
-    }
-
-    :ok =
-      ConsentFixtures.seed_head!(ctx, profile, %{
-        id: "consent-#{profile_id}",
-        revision: 1,
-        scope: :versionless,
-        pinned_version: "",
-        invoke_mode: :open_inert,
-        shape_digest: "sha256:shape-#{profile_id}",
-        commit_digest: "sha256:commit-#{profile_id}",
-        resolved_policy:
-          Jason.encode!(%{
-            "canonical" => "jcs-1",
-            "nodes" => %{
-              @reference => %{
-                "limits" => AuthorityFixtures.limits_map(),
-                "edges" => %{"@ingress" => %{}}
-              }
-            }
-          }),
-        activation: %{@reference => entry.release_digest},
-        vault_refs: []
-      })
   end
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @reference, script: items})
@@ -137,7 +98,6 @@ defmodule Opus.Schedules.SchedulerTest do
             reference: "r:local.test:1.0.0",
             resolved_reference: "r:local.test:1.0.0",
             input: Jason.encode!(@call),
-            profile_id: @profile_id,
             next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
             cap: 1_000
           },
@@ -893,7 +853,8 @@ defmodule Opus.Schedules.SchedulerTest do
       schedule =
         due!(
           create_schedule(ctx, %{
-            profile_id: "prof_unconsented",
+            reference: @absent,
+            resolved_reference: @absent,
             cron_expression: hourly_away()
           })
         )
@@ -963,7 +924,11 @@ defmodule Opus.Schedules.SchedulerTest do
 
       schedule =
         due!(
-          create_schedule(ctx, %{profile_id: "prof_unconsented", cron_expression: hourly_away()})
+          create_schedule(ctx, %{
+            reference: @absent,
+            resolved_reference: @absent,
+            cron_expression: hourly_away()
+          })
         )
 
       # An earlier good run on record, which the failure must not name.
@@ -979,53 +944,6 @@ defmodule Opus.Schedules.SchedulerTest do
       said = "Last run did not start: " <> Sanctum.Refusals.render(reason)
 
       assert {:ok, %{last_error: ^said, last_execution_id: nil}} =
-               CronSchedule.get_for_daemon(instance(), schedule.id)
-    end
-
-    test "whose grant its person revoked says so, naming the reagent, and the step a new grant still needs",
-         %{ctx: ctx, entry: entry} do
-      script!([%{"ran" => true}])
-      failures = watch_failures()
-      :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), @profile_id)
-      schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
-      pid = scheduler!()
-
-      said =
-        "Last run did not start: the grant this schedule runs on, for r:local.test, was " <>
-          "revoked — grant it again, then choose that grant in this schedule's Edit on the " <>
-          "Schedules page"
-
-      wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
-      end)
-
-      assert [%{state: "failed", execution_id: nil}] = occurrences(ctx, schedule)
-      assert {:ok, %{last_error: ^said}} = CronSchedule.get_for_daemon(instance(), schedule.id)
-
-      assert_receive {^failures,
-                      %{
-                        reason: %Prima.Refusal{
-                          class: :consent_required,
-                          reason: {:consent_required, %{cause: :revoked, ref: "r:local.test"}}
-                        }
-                      }},
-                     10_000
-
-      # Granted again, the reagent has a new grant the schedule does not
-      # stand on: its next fire is refused the same, and its line still
-      # names the step left.
-      granted!(ctx, entry, "prof_again")
-      due!(schedule)
-      send(pid, {:fire, instance(), schedule.id})
-
-      wait_until(fn ->
-        match?({:ok, %{error_count: 2}}, CronSchedule.get_for_daemon(instance(), schedule.id))
-      end)
-
-      assert [%{state: "failed", execution_id: nil}, %{state: "failed", execution_id: nil}] =
-               occurrences(ctx, schedule)
-
-      assert {:ok, %{last_error: ^said, run_count: 0}} =
                CronSchedule.get_for_daemon(instance(), schedule.id)
     end
   end
@@ -1075,11 +993,12 @@ defmodule Opus.Schedules.SchedulerTest do
     actor = Sanctum.Context.actor(ctx)
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedule_runs(actor))
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
-    # A profile no consent source holds: the root is refused before admission.
+    # A release the registry does not hold: the root is refused before admission.
     schedule =
       due!(
         create_schedule(ctx, %{
-          profile_id: "prof_unconsented",
+          reference: @absent,
+          resolved_reference: @absent,
           cron_expression: hourly_away()
         })
       )
@@ -2018,7 +1937,6 @@ defmodule Opus.Schedules.SchedulerTest do
                  cron_expression: "0 * * * *",
                  reference: "r:local.test:1.0.0",
                  resolved_reference: "r:local.test:1.0.0",
-                 profile_id: @profile_id,
                  missed_runs: "catch_up",
                  catch_up_limit: Scheduler.max_catch_up() + 1,
                  cap: 1_000
@@ -2465,226 +2383,6 @@ defmodule Opus.Schedules.SchedulerTest do
            end) =~ "unexpected message"
 
     assert Process.alive?(pid)
-  end
-
-  defmodule Upstream do
-    @moduledoc false
-    # A loopback upstream that tells the test what it was sent.
-    @behaviour Plug
-
-    @impl true
-    def init(test), do: test
-
-    @impl true
-    def call(conn, test) do
-      send(test, {:upstream, %{path: conn.request_path, headers: conn.req_headers}})
-      Plug.Conn.send_resp(conn, 200, "scheduled upstream")
-    end
-  end
-
-  @attached_probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
-  @attached_secret "sk-scheduled-e7-canary-41d9b0"
-
-  describe "a scheduled attached request" do
-    # The runner's test reagent, whose `test:probe/api@0.1.0#in-turn` makes
-    # the fetch its call names and answers what the fetch answered, published as a
-    # reagent of the person's own whose need `api_key` CYFR attaches by
-    # header, its entry bound until
-    # `until` under a consent that admits scheduled runs. Answers its
-    # reference and the profile schedules name.
-    defp attached_probe!(ctx, port, until) do
-      walk = Sanctum.TestContext.via(ctx, :prism)
-      name = "scheduled-probe-#{System.unique_integer([:positive])}"
-
-      manifest = %{
-        "name" => name,
-        "version" => "1.0.0",
-        "needs" => %{
-          "api_key" => %{
-            "type" => "api_key:upstream.test",
-            "reason" => "to call the upstream with your key",
-            "fields" => ["KEY"],
-            "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"},
-            "hosts" => ["127.0.0.1"]
-          }
-        },
-        "caps" => %{
-          "egress" => %{
-            "domains" => ["127.0.0.1"],
-            "methods" => ["GET"],
-            "schemes" => ["http"],
-            "private_ips" => ["127.0.0.1"]
-          }
-        }
-      }
-
-      {:ok, _reagent} =
-        Compendium.Registry.publish_bytes(
-          walk,
-          File.read!(@attached_probe),
-          %{
-            name: name,
-            version: "1.0.0",
-            manifest: Jason.encode!(manifest)
-          },
-          unit_files: probe_unit_files()
-        )
-
-      {:ok, entry} =
-        Sanctum.TestContext.create_vault(walk, %{
-          name: "#{name} key",
-          kind: "api_key",
-          provider_hint: "upstream.test",
-          fields: %{"KEY" => @attached_secret},
-          destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => port}
-        })
-
-      ref = "r:local." <> name
-
-      decisions = %{
-        ref: ref,
-        bindings: [
-          %{
-            need: "api_key",
-            entry_id: entry.id,
-            lifetime: %{kind: "until", until: DateTime.to_iso8601(until)}
-          }
-        ]
-      }
-
-      {:ok, plan} = Sanctum.Consent.Plan.plan(walk, %{ref: ref})
-      {:ok, preview} = Sanctum.Consent.Commit.preview(walk, decisions)
-
-      {:ok, %{profile_id: profile_id}} =
-        Sanctum.Consent.Commit.commit(walk, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
-
-      {ref <> ":1.0.0", profile_id}
-    end
-
-    # The probe's WIT folder, as its unit carries it beside the component:
-    # registration derives its functions from the two together.
-    defp probe_unit_files do
-      root = Path.join(Path.dirname(@attached_probe), "wit")
-
-      for path <- Enum.sort(Path.wildcard(Path.join(root, "**/*.wit"))),
-          do: {["wit" | Path.split(Path.relative_to(path, root))], File.read!(path)}
-    end
-
-    # What the guest of `execution_id` answered as its runner closed it,
-    # read once the suite's wire has recorded that call.
-    defp scheduled_answer(execution_id) do
-      Cyfr.Test.TwoServices.settled!()
-
-      [%{args: %{"outcome" => %{"output" => output}}}] =
-        Cyfr.Test.TwoServices.calls(:complete, execution_id)
-
-      output
-    end
-
-    test "a scheduled attached request succeeds before expiry and is refused after it", %{
-      ctx: ctx
-    } do
-      upstream =
-        start_supervised!(
-          {Bandit, plug: {Upstream, self()}, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(upstream)
-      Cyfr.Test.TwoServices.watch!()
-
-      until = DateTime.utc_now() |> DateTime.add(600, :second) |> DateTime.truncate(:second)
-      {reference, profile_id} = attached_probe!(ctx, port, until)
-
-      # One fetch naming the need CYFR attaches the key for, read whole.
-      call = %{
-        "function" => "test:probe/api@0.1.0#in-turn",
-        "args" => %{
-          "ops" => [
-            %{
-              "fetch" => %{
-                "method" => "get",
-                "url" => "http://127.0.0.1:#{port}/scheduled",
-                "headers" => [],
-                "body" => "",
-                "fill" => 0,
-                "connection" => "api_key",
-                "end" => true
-              }
-            }
-          ]
-        }
-      }
-
-      # Its cadence's next time is half an hour away: only the fires this
-      # case makes run it.
-      schedule =
-        due!(
-          create_schedule(ctx, %{
-            cron_expression: hourly_away(),
-            reference: reference,
-            resolved_reference: reference,
-            profile_id: profile_id,
-            input: Jason.encode!(call)
-          })
-        )
-
-      pid = scheduler!()
-
-      # Before the instant: the fire runs the probe in a runner, and CYFR
-      # attaches the key to its request.
-      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end, 30_000)
-      assert [%{execution_id: first}] = occurrences(ctx, schedule)
-
-      assert %{
-               "results" => [%{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}],
-               "millis" => millis
-             } = scheduled_answer(first)
-
-      assert is_integer(millis)
-
-      assert Base.decode64!(body) == "scheduled upstream"
-      assert_receive {:upstream, sent}, 5_000
-      assert sent.path == "/scheduled" and {"x-api-key", @attached_secret} in sent.headers
-
-      # Held across the binding's instant: no tick fires the schedule
-      # meanwhile, so the one fire after it is the case's own. The instant
-      # passes on the binding's row, which each use reads; the wall clock
-      # passing it is waited out once, end to end, by
-      # `Cyfr.AttachedFetchTest`.
-      park!(schedule)
-      ConsentFixtures.lapse_bindings!(ctx, profile_id)
-
-      # After it: the next fire is admitted and its request refused before
-      # any upstream request. The refusal is what the reagent's fetch
-      # answered, so it is the reagent's result, and the run completes.
-      _ = due!(schedule)
-      send(pid, {:fire, instance(), schedule.id})
-
-      wait_until(fn -> length(occurrences(ctx, schedule)) == 2 end, 30_000)
-
-      wait_until(
-        fn -> Enum.all?(occurrences(ctx, schedule), &(&1.state == "completed")) end,
-        30_000
-      )
-
-      [%{execution_id: second}] =
-        Enum.reject(occurrences(ctx, schedule), &(&1.execution_id == first))
-
-      assert %{
-               "results" => [
-                 %{"err" => %{"refused" => %{"kind" => "grant_expired", "message" => message}}}
-               ]
-             } = scheduled_answer(second)
-
-      assert message == Prima.Refusal.message(:grant_expired)
-      refute_received {:upstream, _sent}
-    end
   end
 
   # The open activation: the lease's owner every claimant names.

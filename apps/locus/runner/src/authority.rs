@@ -3,22 +3,17 @@
 
 //! What a runner reads of the authority its assignment carries
 //! (`Prima.Authority.from_wire/1`): the limits of the node its cursor
-//! stands on (`Prima.Authority.limits/1`), and the fields its edge's vault
-//! entries project but CYFR attaches to requests rather than disclose
-//! (`Prima.Authority.attached_fields/1`). Nothing here grants anything:
+//! stands on (`Prima.Authority.limits/1`). Nothing here grants anything:
 //! CYFR decides every host call under the authority it holds, and verified
 //! this one's token when the runner attached.
 //!
 //! The read refuses what Prima refuses in what it reads: a cursor that is
 //! neither `"unbound"` nor `{"bound": ref}`, a bound cursor with no policy
-//! or naming no node of it, a node's limits that `Prima.Limits.new/1`
-//! refuses, and a vault projection whose fields are not an object.
-//! The rest of the authority is CYFR's, and is not read.
+//! or naming no node of it, and a node's limits that `Prima.Limits.new/1`
+//! refuses. The rest of the authority is CYFR's, and is not read.
 //! `tests/fixtures/authority_wire.json` holds what both sides read alike.
 
-use std::collections::BTreeSet;
-
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::wire::{Integer, Json, MAX_INTEGER, integer};
 
@@ -69,7 +64,6 @@ impl Limits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authority {
     pub limits: Limits,
-    pub attached_fields: BTreeSet<String>,
 }
 
 /// Why an authority is not read: the member it fails at.
@@ -97,15 +91,7 @@ pub fn read(authority: &Json) -> Result<Authority, Refused> {
         }
         _ => return Err(Refused("cursor")),
     };
-    let attached_fields = match wire.get("resources") {
-        None | Some(Value::Null) => BTreeSet::new(),
-        Some(Value::Object(edge)) => attached(edge)?,
-        Some(_) => return Err(Refused("resources")),
-    };
-    Ok(Authority {
-        limits,
-        attached_fields,
-    })
+    Ok(Authority { limits })
 }
 
 // A node's limits as `Prima.Limits.new/1` reads them: exactly the six
@@ -213,51 +199,4 @@ fn duration(text: &str) -> Option<Sign> {
         0 => Sign::Zero,
         _ => Sign::Positive,
     })
-}
-
-// The fields the edge's vault projects from each entry it binds, by the
-// names the reagent reads them under: the default binding's and each
-// named account's. A vault given `via` a label or `provided` by its
-// publisher binds no entry and projects none.
-fn attached(edge: &Map<String, Value>) -> Result<BTreeSet<String>, Refused> {
-    let mut fields = BTreeSet::new();
-    let Some(vault) = edge.get("vault") else {
-        return Ok(fields);
-    };
-    let Value::Object(vault) = vault else {
-        return Err(Refused("vault"));
-    };
-    if !vault.contains_key("entry_id") {
-        return Ok(fields);
-    }
-    projected(vault, &mut fields)?;
-    match vault.get("named") {
-        None => {}
-        Some(Value::Object(named)) => {
-            for account in named.values() {
-                match account {
-                    Value::Object(account) if account.contains_key("entry_id") => {
-                        projected(account, &mut fields)?;
-                    }
-                    Value::Object(_other_form) => {}
-                    _ => return Err(Refused("named")),
-                }
-            }
-        }
-        Some(_) => return Err(Refused("named")),
-    }
-    Ok(fields)
-}
-
-fn projected(vault: &Map<String, Value>, fields: &mut BTreeSet<String>) -> Result<(), Refused> {
-    match vault
-        .get("projection")
-        .and_then(|projection| projection.get("fields"))
-    {
-        Some(Value::Object(projected)) => {
-            fields.extend(projected.keys().cloned());
-            Ok(())
-        }
-        _ => Err(Refused("projection")),
-    }
 }

@@ -14,7 +14,7 @@ defmodule Arca.Schemas.ProvisioningClaim do
   `lease_until` how long the take stands. A mark from an opening that no
   longer holds the claim, or under a fence a later take raised past,
   never lands — so a stale owner cannot mark readiness, overwrite a
-  successor's failure, mint consent or replace the agent index.
+  successor's failure or replace the agent index.
 
   `entry_kind` names the provisioning entry point the
   attempt came through:

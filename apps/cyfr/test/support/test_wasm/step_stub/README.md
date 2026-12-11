@@ -36,7 +36,7 @@ same.
 The bench registers it as a reagent with an `api_key` need whose field is
 `STUB_API_KEY`, which CYFR attaches to a request naming the need as its
 `connection`. The masking suites register it with a disclose-only need,
-bound to a disclosed entry whose field and token CYFR hands each run, so
+allowed with a disclosed entry whose field and token CYFR hands each run, so
 both are in the run's masking set; the stub writes their text and never
 reads them.
 

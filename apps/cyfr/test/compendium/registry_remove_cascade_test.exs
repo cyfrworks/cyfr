@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Compendium.RegistryRemoveCascadeTest do
-  # Removal revokes profiles and disables registrations while retaining consents and vault entries.
+  # Removal disables the name's registrations while retaining vault entries.
   use ExUnit.Case, async: false
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
@@ -33,46 +33,8 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     entry
   end
 
-  defp seed_profile!(ctx, name_ref) do
-    profile_id = "prof-cascade-#{System.unique_integer([:positive])}"
-
-    {:ok, consent} =
-      Arca.ConsentStorage.mint_profile_with_revision(
-        Arca.Test.SuiteBoot.instance(),
-        %{
-          id: profile_id,
-          athanor_id: ctx.athanor_id,
-          source_ref: name_ref,
-          kind: "owner",
-          label: "default",
-          status: "active"
-        },
-        %{
-          athanor_id: ctx.athanor_id,
-          profile_id: profile_id,
-          revision: 1,
-          scope: "versionless",
-          pinned_version: "",
-          invoke_mode: "open_inert",
-          shape_digest: "sha256:s",
-          commit_digest: "sha256:c",
-          blob_digest: Prima.Digest.sha256("{}"),
-          resolved_policy: "{}",
-          activation: "{}",
-          granted_by: "test",
-          granted_via: "bootstrap"
-        },
-        []
-      )
-
-    {profile_id, consent}
-  end
-
-  test "removing the last version revokes profiles and keeps consent history",
-       %{ctx: ctx} do
+  test "removing the last version keeps the person's vault entries", %{ctx: ctx} do
     publish!(ctx, "cascade-target", "1.0.0")
-    name_ref = "r:local.cascade-target"
-    {profile_id, consent} = seed_profile!(ctx, name_ref)
 
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -84,13 +46,6 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     {:ok, _} = Compendium.Registry.delete(ctx, "cascade-target", "1.0.0", "local", "r")
 
-    {:ok, profile} = Arca.ProfileStorage.get(Sanctum.Context.actor(ctx), profile_id)
-    assert profile.status == "revoked"
-    assert profile.revoked_by == "removal"
-
-    # Consents are insert-only history — the revoked status is the gate.
-    assert Arca.Repo.get(Arca.Schemas.Consent, consent.id)
-
     # Vault entries are the operator's and outlive the reagent.
     assert {:ok, %{status: "active"}} =
              Arca.VaultStorage.get(Sanctum.Context.actor(ctx), entry.id)
@@ -98,17 +53,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
   test "a webhook pointed at the removed reagent is disabled", %{ctx: ctx} do
     publish!(ctx, "cascade-hooked", "1.0.0")
-
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.cascade-hooked:1.0.0")
-
-    {:ok, _} =
-      Sanctum.TestContext.create_webhook(ctx, %{
-        name: "cascade-hook",
-        replay_protection: "none",
-        target_ref: "r:local.cascade-hooked:1.0.0",
-        function: "api#run",
-        profile_id: profile
-      })
+    hook!(ctx, "cascade-hook", "r:local.cascade-hooked:1.0.0")
 
     {:ok, _} = Compendium.Registry.delete(ctx, "cascade-hooked", "1.0.0", "local", "r")
 
@@ -130,7 +75,6 @@ defmodule Compendium.RegistryRemoveCascadeTest do
         cron_expression: "0 3 * * *",
         reference: "r:local.cascade-timed",
         resolved_reference: "r:local.cascade-timed:1.0.0",
-        profile_id: "prof-cascade-timed",
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         cap: 0
       })
@@ -163,12 +107,12 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   test "removing one of several versions cascades nothing", %{ctx: ctx} do
     publish!(ctx, "cascade-multi", "1.0.0")
     publish!(ctx, "cascade-multi", "1.0.1")
-    {profile_id, _} = seed_profile!(ctx, "r:local.cascade-multi")
+    hook!(ctx, "cascade-multi-hook", "r:local.cascade-multi:1.0.1")
 
     {:ok, _} = Compendium.Registry.delete(ctx, "cascade-multi", "1.0.0", "local", "r")
 
-    {:ok, profile} = Arca.ProfileStorage.get(Sanctum.Context.actor(ctx), profile_id)
-    assert profile.status == "active"
+    {:ok, live} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
+    assert Enum.any?(live, &(&1.name == "cascade-multi-hook"))
   end
 
   describe "a feed of the removed reagent" do
@@ -230,7 +174,6 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       Arca.CronSchedule.create_feed(Sanctum.Context.actor(ctx), %{
         binding: binding,
         resolved_reference: "r:local.#{name}:1.0.0",
-        profile_id: "prof_cascade",
         cap: 1_000
       })
 
@@ -289,15 +232,28 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     :ok
   end
 
-  test "an unrelated reagent's profile is untouched", %{ctx: ctx} do
+  test "an unrelated reagent's webhook is untouched", %{ctx: ctx} do
     publish!(ctx, "cascade-a", "1.0.0")
     publish!(ctx, "cascade-b", "1.0.0")
-    {other_id, _} = seed_profile!(ctx, "r:local.cascade-b")
+    hook!(ctx, "cascade-b-hook", "r:local.cascade-b:1.0.0")
 
     {:ok, _} = Compendium.Registry.delete(ctx, "cascade-a", "1.0.0", "local", "r")
 
-    {:ok, profile} = Arca.ProfileStorage.get(Sanctum.Context.actor(ctx), other_id)
-    assert profile.status == "active"
+    {:ok, live} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
+    assert Enum.any?(live, &(&1.name == "cascade-b-hook"))
+  end
+
+  # A webhook `name` aimed at `target_ref`, as its creator makes it.
+  defp hook!(ctx, name, target_ref) do
+    {:ok, _} =
+      Sanctum.TestContext.create_webhook(ctx, %{
+        name: name,
+        replay_protection: "none",
+        target_ref: target_ref,
+        function: "api#run"
+      })
+
+    :ok
   end
 
   test "deleting a reagent leaves the tincture of its name and version", %{ctx: ctx} do

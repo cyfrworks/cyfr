@@ -67,28 +67,22 @@ defmodule MultiTenantIsolationTest do
       )
 
     # Webhook creation validates target_ref existence athanor-scoped, so the
-    # target must be registered in each athanor — and binds a consented
-    # profile, seeded per athanor (the consent source partitions by athanor).
+    # target must be registered in each athanor.
     Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{}, ctx_a)
     Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{}, ctx_b)
-    # A profile id is a primary key: each athanor's profile is its own row
-    # with its own id, and a webhook names the one in its own tenant.
-    prof_a = Sanctum.Test.ConsentFixtures.bindable_profile(ctx_a, "r:local.h")
-    prof_b = Sanctum.Test.ConsentFixtures.bindable_profile(ctx_b, "r:local.h")
 
-    {:ok, a: ctx_a, b: ctx_b, prof_a: prof_a, prof_b: prof_b}
+    {:ok, a: ctx_a, b: ctx_b}
   end
 
   describe "Sanctum.Webhook isolation" do
     test "list/1 from athanor A does not return webhooks created in athanor B",
-         %{a: ctx_a, b: ctx_b, prof_a: prof_a, prof_b: prof_b} do
+         %{a: ctx_a, b: ctx_b} do
       {:ok, _} =
         Sanctum.TestContext.create_webhook(ctx_a, %{
           name: "hk_a",
           replay_protection: "none",
           target_ref: "r:local.h",
-          function: "api#run",
-          profile_id: prof_a
+          function: "api#run"
         })
 
       {:ok, _} =
@@ -96,8 +90,7 @@ defmodule MultiTenantIsolationTest do
           name: "hk_b",
           replay_protection: "none",
           target_ref: "r:local.h",
-          function: "api#run",
-          profile_id: prof_b
+          function: "api#run"
         })
 
       {:ok, list_a} = Sanctum.Webhook.list(ctx_a)
@@ -114,28 +107,26 @@ defmodule MultiTenantIsolationTest do
     end
 
     test "get/2 from athanor A returns :not_found for athanor B's webhook",
-         %{a: ctx_a, b: ctx_b, prof_b: prof_b} do
+         %{a: ctx_a, b: ctx_b} do
       {:ok, _} =
         Sanctum.TestContext.create_webhook(ctx_b, %{
           name: "private",
           replay_protection: "none",
           target_ref: "r:local.h",
-          function: "api#run",
-          profile_id: prof_b
+          function: "api#run"
         })
 
       assert {:error, :not_found} = Sanctum.Webhook.get(ctx_a, "private")
     end
 
     test "the same name in two athanors is allowed and the two never collide",
-         %{a: ctx_a, b: ctx_b, prof_a: prof_a, prof_b: prof_b} do
+         %{a: ctx_a, b: ctx_b} do
       assert {:ok, %{slug: slug_a}} =
                Sanctum.TestContext.create_webhook(ctx_a, %{
                  name: "shared",
                  replay_protection: "none",
                  target_ref: "r:local.h",
-                 function: "api#run",
-                 profile_id: prof_a
+                 function: "api#run"
                })
 
       assert {:ok, %{slug: slug_b}} =
@@ -143,8 +134,7 @@ defmodule MultiTenantIsolationTest do
                  name: "shared",
                  replay_protection: "none",
                  target_ref: "r:local.h",
-                 function: "api#run",
-                 profile_id: prof_b
+                 function: "api#run"
                })
 
       refute slug_a == slug_b
@@ -307,8 +297,8 @@ defmodule MultiTenantIsolationTest do
                  expected_payload_rev: 0
                })
 
-      # And the consent walk cannot bind it: the commit-side entry fetch is
-      # athanor-keyed too.
+      # And the read a credential line's chosen entry is fetched through
+      # (`Sanctum.VaultReader.chosen/4`) is athanor-keyed too.
       assert {:error, :not_found} =
                Arca.VaultStorage.get(Sanctum.Context.actor(ctx_a), b_entry.id)
 

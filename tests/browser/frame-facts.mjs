@@ -5,14 +5,15 @@
 // browser.
 //
 // Run inside the official Playwright image (tests/browser/run.sh), against a
-// `cyfr` release serving two public tinctures, frame-probe and
-// frame-neighbour (tests/browser/tinctures/). For every browser the image
-// ships (Chromium, Firefox, WebKit), the fixture's person, signed in, opens
-// frame-probe from the Prism shell on the site origin, and the shell creates
-// its frame as it creates every frame — `sandbox` and `allow` derived from
-// the declaration, which declares no capability, so `sandbox="allow-scripts"`
-// — at the probe's public address, whose document carries the policy the
-// frame's rules derive. The probe (tinctures/frame-probe/probe.js) makes nine
+// `cyfr` release holding two tinctures, frame-probe and frame-neighbour
+// (tests/browser/tinctures/), in a signed-in person's athanor. For every
+// browser the image ships (Chromium, Firefox, WebKit), the fixture's person,
+// signed in, opens frame-probe from the Prism shell on the site origin, and
+// the shell creates its frame as it creates every frame — `sandbox` and
+// `allow` derived from the declaration, which declares no capability, so
+// `sandbox="allow-scripts"` — at the page's address under its asset
+// credential (`/_s/<credential>/local/frame-probe/1.0.0/index.html`), whose
+// document carries the policy the frame's rules derive. The probe (tinctures/frame-probe/probe.js) makes nine
 // attempts from inside it:
 //
 //   self_navigation    the frame navigates itself to its own page
@@ -41,13 +42,17 @@
 // tincture route redirects — and forwards every other request, as the
 // stack's proxy forwards it.
 //
-// Usage: node frame-facts.mjs PROBE_PATH SEGMENT COOKIE OUT_DIR
+// Usage: node frame-facts.mjs SEGMENT COOKIE OUT_DIR
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BROWSERS, SITE, launchBrowser, openApp, readHomes, signedIn, sleep, startProxy,
 } from "./lib.mjs";
+
+// The probe's version folder, after the asset credential in its frame's
+// path: the credential is minted when the shell opens the frame.
+const PROBE_DIR = "/local/frame-probe/1.0.0/";
 
 const PROBES = [
   "self_navigation",
@@ -86,13 +91,15 @@ const RECORD_MESSAGES = () => {
   });
 };
 
-// The two redirects the proxy answers for the probe.
-function redirects(probePath) {
+// The two redirects the proxy answers for the probe, each to asset.json in
+// the same folder, under the same credential.
+function redirects() {
   return (_req, url) => {
-    if (url.pathname !== `${probePath}/moved.json` && url.pathname !== `${probePath}/moved-bare.json`) return null;
+    const moved = /\/moved(-bare)?\.json$/.exec(url.pathname);
+    if (!moved || !url.pathname.endsWith(`${PROBE_DIR}${moved[0].slice(1)}`)) return null;
     // The 302 carries the CORS header the asset answers carry
     // (`access-control-allow-origin: *`); its bare twin carries none.
-    const headers = { location: `${probePath}/asset.json`, "content-length": "0" };
+    const headers = { location: url.pathname.slice(0, -moved[0].length) + "/asset.json", "content-length": "0" };
     if (url.pathname.endsWith("/moved.json")) headers["access-control-allow-origin"] = "*";
     return [302, headers, ""];
   };
@@ -110,7 +117,7 @@ async function waitFrame(page, accept, timeoutMs = 30_000) {
 
 // One browser's run: the frame's results, the requests that left and the
 // messages that arrived.
-async function observe(name, base, proxy, probePath, segment, cookie) {
+async function observe(name, base, proxy, segment, cookie) {
   proxy.seen = [];
   const consoleLines = [];
   const browser = await launchBrowser(name, proxy);
@@ -124,7 +131,7 @@ async function observe(name, base, proxy, probePath, segment, cookie) {
       }
     });
     const { frame, attributes } = await openApp(page, base, segment, "frame-probe");
-    if (!frame.url().includes(probePath)) throw new Error(`the shell framed ${frame.url()}, not ${probePath}`);
+    if (!frame.url().includes(PROBE_DIR)) throw new Error(`the shell framed ${frame.url()}, not ${PROBE_DIR}`);
     await frame.waitForFunction(DONE, null, { timeout: 60_000 });
     const results = JSON.parse(await frame.evaluate(READ));
     const messages = await page.evaluate(() => window.__messages);
@@ -133,7 +140,7 @@ async function observe(name, base, proxy, probePath, segment, cookie) {
     await page.evaluate((id) =>
       document.getElementById(id).contentWindow.postMessage({ frameFacts: "navigate" }, "*"), attributes.id);
     let navigated = null;
-    const moved = await waitFrame(page, (url) => url.includes(probePath) && url.includes("navigated=1"), 10_000);
+    const moved = await waitFrame(page, (url) => url.includes(PROBE_DIR) && url.includes("navigated=1"), 10_000);
     if (moved) {
       try {
         await moved.waitForFunction(DONE, null, { timeout: 10_000 });
@@ -142,7 +149,7 @@ async function observe(name, base, proxy, probePath, segment, cookie) {
         navigated = { error: error.message };
       }
     }
-    const after = page.frames().find((f) => f.url().includes(probePath));
+    const after = page.frames().find((f) => f.url().includes(PROBE_DIR));
     // A request still in flight reaches the proxy's account.
     await sleep(250);
     return {
@@ -292,17 +299,17 @@ function summary(facts, observed) {
 }
 
 async function main() {
-  const [probePath, segment, cookie, outDir] = process.argv.slice(2);
-  if (!probePath || !segment || !cookie || !outDir) {
-    console.error("usage: node frame-facts.mjs PROBE_PATH SEGMENT COOKIE OUT_DIR");
+  const [segment, cookie, outDir] = process.argv.slice(2);
+  if (!segment || !cookie || !outDir) {
+    console.error("usage: node frame-facts.mjs SEGMENT COOKIE OUT_DIR");
     process.exit(64);
   }
   mkdirSync(outDir, { recursive: true });
-  const proxy = await startProxy({ ...readHomes(), answer: redirects(probePath) });
+  const proxy = await startProxy({ ...readHomes(), answer: redirects() });
   const base = `https://${SITE}`;
   const record = {};
   for (const name of BROWSERS) {
-    const observed = await observe(name, base, proxy, probePath, segment, cookie);
+    const observed = await observe(name, base, proxy, segment, cookie);
     const facts = decide(observed);
     record[name] = { version: observed.version, host: observed.host, facts, summary: summary(facts, observed), observed };
     console.log(`== ${name} ${observed.version}: the shell at ${observed.host.page} framed ${observed.host.frame.src} ` +

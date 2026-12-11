@@ -32,14 +32,6 @@ defmodule Aqua.SeatTest do
   @context "\n\n---\n\n## Runtime Context\n\n"
   # A rebuilt turn whose pins moved since it started.
   @moved_on "The turn moved on — read the thread again and retry"
-  # A turn whose brain's pinned grant was given again or taken back while
-  # it worked, said as its member's.
-  @regranted " stopped because the grant of its model's key it was working under " <>
-               "changed while it worked. Send a message to go on."
-  @aqua_regranted "Aqua" <> @regranted
-  # A member's job Aqua handed it is asked for again.
-  @member_regranted "claude stopped because the grant of its model's key it was working " <>
-                      "under changed while it worked. Ask claude for it again."
 
   setup do
     # Deliberate crashes in other tests must not spend this test's restart budget.
@@ -80,7 +72,7 @@ defmodule Aqua.SeatTest do
     # Aqua seeds itself, as a turn's admission asks it (`Aqua.Files.Seed`).
     :ok = Aqua.Files.Seed.ensure(ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
     ScriptedWorker.fresh_limits!(ctx, [@model, @openrouter, "r:local.files", "r:local.http"])
 
@@ -97,16 +89,6 @@ defmodule Aqua.SeatTest do
     do: %{
       "content" => [%{"type" => "text", "text" => text}],
       "stop_reason" => "end_turn",
-      "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
-    }
-
-  defp tool_calls(blocks),
-    do: %{
-      "content" =>
-        Enum.map(blocks, fn {id, name, args} ->
-          %{"type" => "tool_call", "id" => id, "name" => name, "arguments" => args}
-        end),
-      "stop_reason" => "tool_call",
       "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
     }
 
@@ -172,47 +154,11 @@ defmodule Aqua.SeatTest do
   defp answers(ctx, thread, turn_id),
     do: for(row <- said(ctx, thread, turn_id), do: row.content)
 
-  # What `agent` said in the thread in turn `turn_id`, beside the job Aqua
-  # handed it there.
-  defp answered_by(ctx, thread, turn_id, agent),
-    do: for(%{sent_by: ^agent} = row <- said(ctx, thread, turn_id), do: row.content)
-
   defp said(ctx, thread, turn_id) do
     agent = Arca.Schemas.Message.agent_author()
 
     for %{author: ^agent, turn_id: ^turn_id} = row <- Threads.messages(actor(ctx), thread.id),
         do: row
-  end
-
-  # The next read of an agent's pinned bytes, which a turn makes only once
-  # it has started (`Aqua.Loop.Turn.build/3`), held in the process that
-  # makes it until it is killed, the test told as a scripted probe tells
-  # it (`running!/1`).
-  defp hold_at_pinned_agent_read! do
-    test = self()
-    armed = :atomics.new(1, [])
-    :ok = :atomics.put(armed, 1, 1)
-    handler = "seat-pinned-read-#{System.unique_integer([:positive])}"
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:arca, :repo, :query],
-        fn _event, _measurements, meta, _config ->
-          if meta[:source] == "agent_revisions" and
-               String.starts_with?(meta[:query] || "", "SELECT") and
-               :atomics.compare_exchange(armed, 1, 1, 0) == :ok do
-            send(test, {:scripted_probe, self(), :pinned_agent_read})
-
-            receive do
-              :continue -> :ok
-            end
-          end
-        end,
-        nil
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
   end
 
   defp restart_runner_supervisor! do
@@ -222,38 +168,6 @@ defmodule Aqua.SeatTest do
   end
 
   # The thread's runner and loop, once the turn's model call is held open.
-  # A job Aqua hands `member` as `crew.ask` writes it, delivered into its
-  # thread `child`: the member's turn there.
-  defp handed!(ctx, room, child, member, task) do
-    {:ok, %{message: request}} =
-      Tape.accept(ctx, room.id, %{
-        message: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          addressee: member,
-          status: "pending",
-          content: task
-        },
-        request: %{
-          member: member,
-          task: task,
-          options: %{},
-          person_id: ctx.user_id,
-          origin: :interactive
-        }
-      })
-
-    assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
-
-    [%{turn_id: job}] =
-      Enum.filter(
-        Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), child.id),
-        &(Tape.payload(&1)["request_id"] == request.id)
-      )
-
-    job
-  end
-
   defp running!(thread) do
     assert_receive {:scripted_probe, call, _}, 60_000
     runner = Aqua.Runner.whereis(Instances.a(), thread.id)
@@ -425,7 +339,7 @@ defmodule Aqua.SeatTest do
     # Its own turn's crew.ask of a member that is ready reaches the
     # admission rule, which only Aqua's turn in a daily or workspace thread
     # passes: refused, nothing written.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+    Sanctum.TestContext.key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     assert :ok = Aqua.Crew.ready(ctx, "explorer")
     asking = accept!(ctx, child, "get explorer to help", holder)
     assert :completed = run(ctx, asking)
@@ -444,16 +358,23 @@ defmodule Aqua.SeatTest do
 
   # A brain picked for the member Aqua runs on asks nothing: Aqua's turn
   # and a job of the member's own run on the new brain at once, each model
-  # call a run of its own under that brain's own grant and key.
+  # call a run of its own on that brain's own manifest.
   test "the member Aqua runs on, its brain moved, runs Aqua's turn and a job of its own on the " <>
-         "new brain at once, with that brain's key",
+         "new brain at once",
        %{ctx: ctx, room: room, holder: holder} do
     start_supervised!(
       {ScriptedWorker, ref: [@model, @openrouter], script: [reply("Aqua."), reply("The member.")]}
     )
 
-    key =
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+    {:ok, _key} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "openrouter key",
+        kind: "api_key",
+        provider_hint: "openrouter.ai",
+        fields: %{"OPENROUTER_API_KEY" => "g-test"},
+        destination: %{"hosts" => ["openrouter.ai"], "scheme" => "https"},
+        disclose: true
+      })
 
     :ok = member!(ctx, holder, %{"brain_ref" => @openrouter, "model" => "gemini-pro-latest"})
 
@@ -467,7 +388,6 @@ defmodule Aqua.SeatTest do
       assert [%{authority: authority} = chat] = chats(ctx, name)
       assert %{"model" => "gemini-pro-latest"} = request_of(chat)
       assert authority.chain == [@openrouter]
-      assert authority.resources.vault.entry_id == key.id
     end
   end
 
@@ -543,7 +463,7 @@ defmodule Aqua.SeatTest do
 
     # The next turn, its brain connected, runs on the new member's brain
     # and model, nothing asked.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+    Sanctum.TestContext.key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     third = accept!(ctx, room, "third")
     assert :completed = run(ctx, third)
 
@@ -668,188 +588,15 @@ defmodule Aqua.SeatTest do
       assert List.duplicate("claude-sonnet-5-5", 3) ==
                Enum.map(chats(ctx, "aqua"), &request_of(&1)["model"])
     end
-
-    # A member's turn keeps the brain's own grant it pinned at its start:
-    # the brain's key bound again while the job is open, a
-    # rebuilt loop finds that grant moved and is refused, and nothing runs
-    # under the newer one.
-    test "a member's job open while its brain's own grant is given again is refused once " <>
-           "taken over, never run under the newer grant",
-         %{ctx: ctx, room: room, holder: holder} do
-      script!([{:probe, self()}])
-      {:ok, child} = Threads.crew_thread(actor(ctx), room.id, holder)
-      :ok = Aqua.Runner.subscribe(Instances.a(), child.id, ctx.athanor_id)
-      job = handed!(ctx, room, child, holder, "tidy the notes")
-      pids = running!(child)
-
-      assert {:ok, %{agent: ^holder, brain_profile_id: brain, brain_consent_id: pinned}} =
-               Tape.turn(ctx, job)
-
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-newer"})
-
-      assert {:ok, %{profile_id: ^brain, consent_id: newer}} =
-               Opus.authority_for(ctx, :default, @model)
-
-      refute newer == pinned
-
-      dead = take_over!(pids)
-      send(dead, :continue)
-      assert {:ok, %{status: "failed", error: @member_regranted}} = Tape.turn(ctx, job)
-      assert answered_by(ctx, child, job, holder) == []
-      assert [%{authority: %{profile_id: ^brain, consent_id: ^pinned}}] = chats(ctx, holder)
-    end
-
-    # The brain's own grant is on the turn's row before anything runs under
-    # it, its description included: the runner dying while the brain is
-    # described, after its key was bound again, the recovered turn finds
-    # the grant it pinned moved and is refused, and is never answered under
-    # the newer one.
-    test "a turn whose runner dies while its brain is described, its key bound again " <>
-           "meanwhile, is refused once taken over, never answered under the newer grant",
-         %{ctx: ctx, room: room} do
-      start_supervised!(
-        {ScriptedWorker,
-         ref: @model, describe: {:hold, self()}, script: [reply("Under the newer grant.")]}
-      )
-
-      {:ok, %{profile_id: brain, consent_id: before}} = Opus.authority_for(ctx, :default, @model)
-      {turn, pids} = open_turn!(ctx, room, "first")
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-newer"})
-
-      assert {:ok, %{profile_id: ^brain, consent_id: newer}} =
-               Opus.authority_for(ctx, :default, @model)
-
-      refute newer == before
-
-      held = take_over!(pids)
-      send(held, :continue)
-      assert {:ok, %{status: "failed", error: @aqua_regranted}} = Tape.turn(ctx, turn)
-      assert system_lines(ctx, room) == [@aqua_regranted]
-      assert answers(ctx, room, turn) == []
-      assert chats(ctx, "aqua") == []
-
-      assert {:ok, %{brain_profile_id: ^brain, brain_consent_id: ^before}} =
-               Tape.turn(ctx, turn)
-    end
-
-    # The same, the brain's grant taken back instead of its key bound
-    # again: the pinned grant no longer loads, and the recovered turn ends
-    # saying its grant changed, never as a key to enter.
-    test "a turn whose runner dies while its brain is described, its grant taken back " <>
-           "meanwhile, ends saying its grant changed once taken over",
-         %{ctx: ctx, room: room} do
-      start_supervised!(
-        {ScriptedWorker,
-         ref: @model, describe: {:hold, self()}, script: [reply("Under no grant.")]}
-      )
-
-      {:ok, %{profile_id: brain}} = Opus.authority_for(ctx, :default, @model)
-      {turn, pids} = open_turn!(ctx, room, "first")
-
-      assert {:ok, %{status: "revoked"}} =
-               Sanctum.Providers.Profile.handle(ctx, %{
-                 "action" => "revoke",
-                 "profile_id" => brain
-               })
-
-      held = take_over!(pids)
-      send(held, :continue)
-      assert {:ok, %{status: "failed", error: @aqua_regranted}} = Tape.turn(ctx, turn)
-      assert system_lines(ctx, room) == [@aqua_regranted]
-      assert answers(ctx, room, turn) == []
-      assert chats(ctx, "aqua") == []
-    end
-
-    # The span from the turn's start to its first model call, with the
-    # brain's description already cached so nothing is described: the
-    # runner dying there, after the brain's key was bound again, the
-    # recovered turn finds the grant its start pinned moved and is
-    # refused, never answered under the newer one.
-    test "a turn whose runner dies after its start, its brain's description cached and its " <>
-           "key bound again meanwhile, is refused once taken over",
-         %{ctx: ctx, room: room} do
-      script!([reply("Warm."), reply("Under the newer grant.")])
-
-      {:ok, %{turn_id: warm}} = Aqua.Runner.send_message(ctx, room.id, "@aqua warm up")
-      assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
-      assert {:ok, %{status: "completed"}} = Tape.turn(ctx, warm)
-      asked = chats(ctx, "aqua")
-
-      {:ok, %{profile_id: brain, consent_id: before}} = Opus.authority_for(ctx, :default, @model)
-      hold_at_pinned_agent_read!()
-      {turn, pids} = open_turn!(ctx, room, "first")
-      assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn)
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-newer"})
-      refute match?({:ok, %{consent_id: ^before}}, Opus.authority_for(ctx, :default, @model))
-
-      _ = take_over!(pids)
-      assert {:ok, %{status: "failed", error: @aqua_regranted}} = Tape.turn(ctx, turn)
-      assert answers(ctx, room, turn) == []
-      assert chats(ctx, "aqua") == asked
-
-      assert {:ok, %{brain_profile_id: ^brain, brain_consent_id: ^before}} =
-               Tape.turn(ctx, turn)
-    end
-
-    # A model call refused because the brain's grant the turn pinned moved
-    # since, its key bound again or the grant taken back while the turn
-    # waited on its model, ends the turn saying its grant changed, in the
-    # thread and as its error: never as a key to enter.
-    test "a turn whose brain's key is bound again, or whose brain's grant is taken back, while " <>
-           "it waits on its model ends saying its grant changed at its next model call",
-         %{ctx: ctx, room: room} do
-      script!([])
-
-      {:ok, %{profile_id: brain}} = Opus.authority_for(ctx, :default, @model)
-
-      moves = [
-        fn ->
-          Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{
-            "OPENAI_API_KEY" => "sk-newer"
-          })
-        end,
-        fn ->
-          assert {:ok, %{status: "revoked"}} =
-                   Sanctum.Providers.Profile.handle(ctx, %{
-                     "action" => "revoke",
-                     "profile_id" => brain
-                   })
-        end
-      ]
-
-      for {move, n} <- Enum.with_index(moves, 1) do
-        :ok =
-          ScriptedWorker.script([
-            {:hold, self()},
-            tool_calls([{"e#{n}", "thread", %{"action" => "events", "thread" => room.id}}]),
-            reply("Under a grant that moved.")
-          ])
-
-        {turn, pids} = open_turn!(ctx, room, "turn #{n}")
-        assert {:ok, %{brain_profile_id: ^brain, brain_consent_id: pinned}} = Tape.turn(ctx, turn)
-        move.()
-        refute match?({:ok, %{consent_id: ^pinned}}, Opus.authority_for(ctx, :default, @model))
-
-        finish!(pids)
-        assert {:ok, %{status: "failed", error: @aqua_regranted}} = Tape.turn(ctx, turn)
-        assert system_lines(ctx, room) == List.duplicate(@aqua_regranted, n)
-        refute "Under a grant that moved." in answers(ctx, room, turn)
-      end
-
-      assert [_first, _second] = chats(ctx, "aqua")
-    end
   end
 
   # A post that names its own model, the member Aqua runs on naming none:
   # the turn's start decides the brain from the model the build will use,
-  # pins that brain's grant in its starting write, and the turn answers,
-  # its attachment sent.
-  test "a post naming its own model, the member naming none, starts with its brain's grant " <>
-         "pinned and answers with its attachment",
+  # and the turn answers, its attachment sent.
+  test "a post naming its own model, the member naming none, answers with its attachment",
        %{ctx: ctx, room: room, holder: holder} do
     script!([reply("A square.")])
     :ok = member!(ctx, holder, %{"model" => nil})
-    {:ok, %{profile_id: brain, consent_id: granted}} = Opus.authority_for(ctx, :default, @model)
     message_id = Prima.UUID7.generate_id("msg")
     png = %{"filename" => "square.png", "media_type" => "image/png", "bytes" => "PNGBYTES"}
     {:ok, refs} = Aqua.Attachments.store(ctx, room.id, message_id, [png])
@@ -863,8 +610,7 @@ defmodule Aqua.SeatTest do
 
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
 
-    assert {:ok, %{status: "completed", brain_profile_id: ^brain, brain_consent_id: ^granted}} =
-             Tape.turn(ctx, turn)
+    assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn)
 
     assert answers(ctx, room, turn) == ["A square."]
 
@@ -951,34 +697,9 @@ defmodule Aqua.SeatTest do
 
     assert [line] = system_lines(ctx, room)
     assert line =~ "brain cannot be read right now — retry shortly"
-    assert {:ok, %{status: "failed", error: ^line, brain_profile_id: nil}} = Tape.turn(ctx, turn)
+    assert {:ok, %{status: "failed", error: ^line}} = Tape.turn(ctx, turn)
     assert answers(ctx, room, turn) == []
     assert chats(ctx, "aqua") == []
-  end
-
-  # A brain's own grant is its profile labelled "default", the one its
-  # setup's key entry writes: a second profile the person keeps on the
-  # brain, under another label, leaves Aqua answering under that one.
-  test "Aqua answers under its brain's profile labelled default while the person keeps " <>
-         "another profile on the brain",
-       %{ctx: ctx, room: room} do
-    script!([reply("Under default.")])
-    {:ok, %{profile_id: default, consent_id: granted}} = Opus.authority_for(ctx, :default, @model)
-
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-work"},
-      label: "work"
-    )
-
-    {:ok, profiles} = Arca.ConsentStorage.profiles(actor(ctx), @model)
-    assert profiles |> Enum.map(& &1.label) |> Enum.sort() == ["default", "work"]
-
-    {:ok, %{turn_id: turn}} = Aqua.Runner.send_message(ctx, room.id, "@aqua hello")
-    assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
-    assert {:ok, %{status: "completed", brain_profile_id: ^default}} = Tape.turn(ctx, turn)
-    assert answers(ctx, room, turn) == ["Under default."]
-
-    assert [%{authority: %{profile_id: ^default, consent_id: ^granted}}] =
-             chats(ctx, "aqua")
   end
 
   # Each way the member can fail to stand, said as the turn refuses it

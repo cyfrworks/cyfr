@@ -113,12 +113,10 @@ defmodule PrismWeb.ShellLiveTest do
   end
 end
 
-defmodule PrismWeb.ShellLiveTest.GrantTest do
+defmodule PrismWeb.ShellLiveTest.DesktopTest do
   @moduledoc """
-  A frame refused for want of a grant is offered the grant prompt
-  (`offer_grant`), which opens on the plan's suggestion for each required
-  need: the entry is bound before the person does anything, and that is
-  what the grant commits.
+  The desktop as the person meets it: what it says with no tincture
+  installed, the shell's key threads and a shared thread's pick.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -131,7 +129,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
-    base = Path.join(System.tmp_dir!(), "shell_grant_#{System.unique_integer([:positive])}")
+    base = Path.join(System.tmp_dir!(), "shell_desktop_#{System.unique_integer([:positive])}")
     original_path = Application.get_env(:arca, :test_storage)
     Application.put_env(:arca, :test_storage, {:local, base})
 
@@ -151,93 +149,6 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     refute html =~ "No apps installed"
   end
 
-  # A tincture version in the athanor's tree and its entry row,
-  # declaring `needs` and `caps`.
-  defp tincture!(ctx, name, needs, caps) do
-    manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "publisher" => "local",
-      "tincture" => %{"entry" => "index.html"},
-      "needs" => needs,
-      "caps" => caps
-    }
-
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
-      manifest: manifest,
-      files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
-    )
-
-    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
-    {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
-    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-
-    {:ok, _} =
-      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
-        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
-        name: name,
-        version: "1.0.0",
-        kind: "t",
-        description: name,
-        tags: "[]",
-        digest: digest,
-        release_digest: release_digest,
-        size: 100,
-        exports: "[]",
-        manifest: Jason.encode!(manifest),
-        publisher: "local",
-        publisher_id: "local|local|#{ctx.namespace}",
-        source: Compendium.Source.filesystem(),
-        signature_verified: false,
-        inserted_at: now,
-        updated_at: now
-      })
-
-    acknowledged!(ctx)
-    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
-  end
-
-  # The rows these fixtures write are the registry's, as a commit would
-  # have written them: the root's projection is told it holds them after a
-  # row is written and after a unit is laid, so a read derives nothing
-  # over them from the units the fixtures commit.
-  defp acknowledged!(ctx) do
-    actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
-
-    {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
-
-    :ok
-  end
-
-  # The tincture's one owner profile waits for the person to consent again.
-  defp blocked!(ctx, name) do
-    :ok =
-      Sanctum.Test.ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof_#{name}",
-          kind: :owner,
-          source_ref: "t:local.#{name}",
-          label: "owner",
-          status: :needs_consent
-        },
-        %{
-          id: "cons_#{name}",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256("{}"),
-          resolved_policy: "{}",
-          activation: %{}
-        }
-      )
-  end
-
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
 
   # The shell, once the canvas has read the layout and the shell has
@@ -246,61 +157,6 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     {view, _html} = mount_desktop(conn)
     wait_until(fn -> render(view) && assigns(view).showing != :pending end, 2_000, "the canvas")
     view
-  end
-
-  test "the grant a refused frame is offered opens on the plan's suggestion, bound, and " <>
-         "commits it",
-       %{conn: conn, ctx: ctx} do
-    name = "keyed-dash"
-
-    tincture!(
-      ctx,
-      name,
-      %{
-        "api_key" => %{
-          "type" => "api_key:dash.test",
-          "reason" => "to read the dashboard's feed with your key",
-          "fields" => ["DASH_KEY"],
-          "hosts" => ["api.dash.example"]
-        }
-      },
-      %{"egress" => %{"domains" => ["api.dash.example"]}}
-    )
-
-    blocked!(ctx, name)
-
-    # The reagent reads its key itself, so the entry is disclosed.
-    {:ok, entry} =
-      Sanctum.TestContext.create_vault(ctx, %{
-        name: "dash key #{System.unique_integer([:positive])}",
-        kind: "api_key",
-        provider_hint: "dash.test",
-        fields: %{"DASH_KEY" => "sk-dash"},
-        destination: %{"hosts" => ["api.dash.example"]},
-        disclose: true
-      })
-
-    view = shell!(conn)
-    render_click(view, "select_tincture", %{"tincture" => "t:local.#{name}"})
-    html = render(view)
-
-    assert html =~ ~s(data-kind="grant")
-
-    assert has_element?(
-             view,
-             ~s(#system-layer-desktop-dialog [data-test="grant-pick"][aria-pressed="true"]),
-             entry.name
-           )
-
-    view
-    |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-    |> render_click()
-
-    wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-
-    {:ok, [%{id: profile_id} | _]} = Sanctum.Consent.profiles(ctx, "t:local.#{name}")
-    {:ok, head} = Sanctum.Consent.head_consent(ctx, profile_id)
-    assert Enum.any?(head.vault_refs, &(&1.vault_entry_id == entry.id))
   end
 
   # Aqua's panel, the desktop's one nested view, once it has reported in.

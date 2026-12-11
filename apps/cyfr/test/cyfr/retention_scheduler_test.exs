@@ -363,14 +363,12 @@ defmodule Cyfr.RetentionSchedulerTest do
     } do
       ctx = Sanctum.TestContext.local()
       Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.handler")
 
       {:ok, %{slug: slug}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "retention-#{System.unique_integer([:positive])}",
           target_ref: "r:local.handler",
           function: "api#run",
-          profile_id: profile,
           idempotency_key_header: "X-Cyfr-Delivery"
         })
 

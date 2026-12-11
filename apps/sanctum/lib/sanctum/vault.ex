@@ -10,12 +10,13 @@ defmodule Sanctum.Vault do
 
     * **rotate** replaces the sealed *material* under a `payload_rev`
       compare-and-swap. Binding fields are untouched, so the derived
-      binding digest is unchanged and no consent is disturbed.
+      binding digest is unchanged.
     * **rebind** changes what the credential *talks to* (its field
       schema, its destination, whether it is disclosed). The derived
-      binding digest moves, every profile whose head consent references
-      the entry flips to `needs_consent`, and nothing runs against the new
-      binding until a human re-consents. An OAuth entry's endpoints are
+      binding digest moves; the standing answers that name the entry
+      stay, and each use checks the entry as it now is
+      (`Sanctum.VaultReader`), so a call it no longer fits asks its line
+      again. An OAuth entry's endpoints are
       not among them, being fixed when the entry is created, nor its
       scopes, which are the scopes its token was granted for and change
       only by re-authorization (`Sanctum.Vault.OAuthGrant`).
@@ -77,11 +78,6 @@ defmodule Sanctum.Vault do
   @kinds Prima.CredentialKinds.all()
   @rebind_attempts 3
 
-  # The status a profile takes when the binding under its head consent
-  # moves. One word, written in one place: the operator's rebind and the
-  # OAuth grant's rebind block dependents identically.
-  @needs_consent "needs_consent"
-
   @type entry_view :: %{
           id: String.t(),
           name: String.t(),
@@ -99,10 +95,11 @@ defmodule Sanctum.Vault do
         }
 
   @typedoc """
-  One grant that binds an entry: the profile whose head revision binds it,
-  by id, the source it is for (`source_ref`) and its label.
+  One use of an entry: a standing allow that names it, by the reagent
+  that asked (`asker`, its name-level ref) and the caller it was given
+  for (`Prima.Question.Caller`'s text, or `any`).
   """
-  @type use_view :: %{profile_id: String.t(), source_ref: String.t(), label: String.t()}
+  @type use_view :: %{asker: String.t(), caller: String.t()}
 
   # ---------------------------------------------------------------------------
   # Read
@@ -111,11 +108,11 @@ defmodule Sanctum.Vault do
   @doc """
   Living entries in the caller's athanor, metadata only, each with when
   it was made (`created_at`, as `status/1` answers it too). Each entry's
-  `used_by` names the grants that bind it now: every active profile whose
-  head revision binds the entry (`Arca.ConsentStorage.entry_uses/1`), by
-  source and label, `[]` when none does. When those grants cannot be read
-  every entry's `used_by` is `nil`, never `[]`, and the entries are still
-  answered.
+  `used_by` names what draws on it now: every standing allow, any
+  person's, that names the entry (`Arca.Questions.entry_uses/2`), by
+  asker and caller (`t:use_view/0`), `[]` when none does. When those
+  answers cannot be read every entry's `used_by` is `nil`, never `[]`,
+  and the entries are still answered.
   """
   @spec list(Context.t()) :: {:ok, [entry_view()]} | {:error, term()}
   def list(%Context{} = ctx) do
@@ -128,13 +125,15 @@ defmodule Sanctum.Vault do
   end
 
   defp entry_uses(actor) do
-    case Arca.ConsentStorage.entry_uses(actor) do
+    case Arca.Questions.entry_uses(actor, DateTime.utc_now()) do
       {:ok, uses} ->
-        Enum.group_by(uses, & &1.entry_id, &Map.take(&1, [:profile_id, :source_ref, :label]))
+        uses
+        |> Enum.group_by(& &1.vault_entry_id, &%{asker: asker(&1), caller: &1.caller})
+        |> Map.new(fn {id, views} -> {id, Enum.uniq(views)} end)
 
       {:error, reason} ->
         Logger.warning(
-          "[Sanctum.Vault] the grants using the vault's entries could not be read: " <>
+          "[Sanctum.Vault] the answers using the vault's entries could not be read: " <>
             Prima.LoggerContext.shape(reason)
         )
 
@@ -144,6 +143,10 @@ defmodule Sanctum.Vault do
 
   defp uses_of(:unread, _id), do: nil
   defp uses_of(uses, id), do: Map.get(uses, id, [])
+
+  # The name-level ref of the reagent a standing answer was given to.
+  defp asker(%{kind: kind, publisher: publisher, name: name}),
+    do: "#{kind}:#{publisher}.#{name}"
 
   @typedoc """
   The caller's athanor's default entry per provider, keyed by provider
@@ -171,7 +174,7 @@ defmodule Sanctum.Vault do
   {:provider_mismatch, hint}}`); an empty provider, or no entry, is
   `{:error, {:invalid_argument, sentence}}`. One upsert
   (`Arca.VaultDefaults.set/3`): the provider's earlier default, if any,
-  is replaced. A default only suggests: moving it moves no consent.
+  is replaced. A default only suggests: moving it moves no answer.
   Interactive consent class, the session alone. Answers
   `%{provider_hint: hint, vault_entry_id: id}`.
   """
@@ -219,8 +222,8 @@ defmodule Sanctum.Vault do
 
   @typedoc """
   One living entry's standing: its id, name, kind and status, when it was
-  created and last changed, and whether any consent's head revision binds
-  it. Never material, and never a field's name or content.
+  created and last changed, and whether a standing allow names it
+  (`bound`). Never material, and never a field's name or content.
   """
   @type status_view :: %{
           id: String.t(),
@@ -241,8 +244,8 @@ defmodule Sanctum.Vault do
     actor = Context.actor(ctx)
 
     with {:ok, rows} <- Arca.VaultStorage.list(actor),
-         {:ok, referenced} <- Arca.ConsentStorage.head_referenced_entries(actor) do
-      bound = MapSet.new(referenced)
+         {:ok, uses} <- Arca.Questions.entry_uses(actor, DateTime.utc_now()) do
+      bound = MapSet.new(uses, & &1.vault_entry_id)
 
       {:ok,
        Enum.map(rows, fn row ->
@@ -381,7 +384,7 @@ defmodule Sanctum.Vault do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Rename the mutable label. Identity, bindings and consents are untouched.
+  Rename the mutable label. Identity, bindings and answers are untouched.
   The name is held to the rule create's confirmation holds it to: a name
   a confirmation preview cannot hold (empty, longer than its text, or with
   a control character) is refused `{:invalid_argument, sentence}`, and
@@ -412,14 +415,14 @@ defmodule Sanctum.Vault do
   end
 
   # ---------------------------------------------------------------------------
-  # Rotate — material only, never a re-consent
+  # Rotate — material only, never a binding change
   # ---------------------------------------------------------------------------
 
   @doc """
   Replace the secret material under CAS. The field schema must match the
   entry's `field_names` — changing the schema is a rebind, and silently
   accepting a different shape here would smuggle a binding change past
-  re-consent.
+  rebind's checks.
   """
   @spec rotate(Context.t(), map()) :: {:ok, non_neg_integer()} | {:error, term()}
   def rotate(%Context{} = ctx, %{id: id, fields: fields, expected_payload_rev: expected} = params)
@@ -463,7 +466,7 @@ defmodule Sanctum.Vault do
   end
 
   # ---------------------------------------------------------------------------
-  # Rebind — a binding change, always a re-consent
+  # Rebind — a binding change
   # ---------------------------------------------------------------------------
 
   @doc """
@@ -492,11 +495,9 @@ defmodule Sanctum.Vault do
   binding that moved asks again; one whose binding is as it was, after a
   write that lost its compare-and-set and rolled back, is spent once.
 
-  Returns the new derived binding digest and the profiles now blocked at
-  `needs_consent`.
+  Returns the new derived binding digest.
   """
-  @spec rebind(Context.t(), map()) ::
-          {:ok, %{binding_digest: String.t(), affected: [String.t()]}} | {:error, term()}
+  @spec rebind(Context.t(), map()) :: {:ok, %{binding_digest: String.t()}} | {:error, term()}
   def rebind(%Context{} = ctx, %{id: id} = params) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          :ok <- endpoints_unnamed(params),
@@ -530,35 +531,33 @@ defmodule Sanctum.Vault do
   # with the edit: a decision, made before any transaction opens, and so
   # is whether it widens the binding and needs its person's confirmation.
   # What crosses into Arca is data — the digest the row must still read,
-  # the columns to write, and the word a blocked profile takes — and the
+  # the columns to write — and the
   # confirmation's consumption, the transaction's first step. The binding
-  # move and the invalidation of every profile that depended on it are one
-  # transaction there, so no consent is ever left covering a binding it
-  # did not approve, and a lost compare-and-set leaves none of them behind.
+  # move and the shares it carries are one transaction there, so a lost
+  # compare-and-set leaves none of them behind.
   defp move_binding(%Context{} = ctx, entry, changes) when is_map(changes) do
     rebound = Map.merge(entry, changes)
 
     with {:ok, digest} <- VaultReader.binding_digest(rebound),
          {:ok, confirmation} <-
            rebind_confirmation(ctx, "vault.rebind", entry, rebound, digest),
-         {:ok, %{affected: affected, rebound_share_ids: share_ids}} <-
+         {:ok, %{rebound_share_ids: share_ids}} <-
            Arca.VaultStorage.move_binding(
              Context.actor(ctx),
              entry.id,
              entry.binding_digest,
              Map.put(changes, :binding_digest, digest),
-             @needs_consent,
              confirmation
            ) do
       if confirmation != [], do: Authz.consumed(ctx)
       Sanctum.Shares.announce_each(ctx.instance, ctx, :rebound, share_ids)
-      {:ok, %{binding_digest: digest, affected: affected}}
+      {:ok, %{binding_digest: digest}}
     end
   end
 
   # The confirmation a rebind of `entry` to `rebound`, whose binding digest
   # is `digest`, needs, as the options of its binding move
-  # (`Arca.VaultStorage.move_binding/6`): none when it narrows or keeps
+  # (`Arca.VaultStorage.move_binding/5`): none when it narrows or keeps
   # what the entry admits (`rebind_widens?/2`); when it widens, the
   # `credential_entry` confirmation of `operation`, asked here
   # (`Authz.check/3`) and spent as the move's `verify:` step
@@ -670,21 +669,15 @@ defmodule Sanctum.Vault do
 
   defp read_destination(_absent), do: :error
 
-  @doc false
-  # What a profile's status becomes when the binding under its head consent
-  # moves. `Sanctum.Vault.OAuthGrant` blocks dependents with the same word
-  # and reads it from here rather than spelling it a second time.
-  @spec blocked_profile_status() :: String.t()
-  def blocked_profile_status, do: @needs_consent
-
   # ---------------------------------------------------------------------------
   # Revoke / delete
   # ---------------------------------------------------------------------------
 
   @doc """
   Stop the entry dispensing anything, effective at the next credential
-  retrieval. Consents stay as history; the affected list is who loses
-  access now.
+  retrieval. Its standing answers stay; `affected` names the reagents
+  whose standing allow names the entry, by name-level ref, sorted: what
+  asks its line again, since the entry no longer serves it.
   """
   @spec revoke(Context.t(), String.t()) :: {:ok, %{affected: [String.t()]}} | {:error, term()}
   def revoke(%Context{} = ctx, id) do
@@ -693,13 +686,17 @@ defmodule Sanctum.Vault do
          {:ok, %{revoked_share_ids: share_ids}} <-
            Arca.VaultStorage.set_status(Context.actor(ctx), id, "revoked") do
       # The revocation committed: its shares are announced whatever the
-      # read of the profiles after it answers.
+      # read of the answers after it answers.
       Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
 
-      with {:ok, affected} <-
-             Arca.ConsentStorage.head_profiles_referencing(Context.actor(ctx), id) do
+      with {:ok, uses} <- Arca.Questions.entry_uses(Context.actor(ctx), DateTime.utc_now()) do
         broadcast(ctx, id, :revoke, %{name: entry.name})
-        {:ok, %{affected: Enum.sort(affected)}}
+
+        {:ok,
+         %{
+           affected:
+             for(use <- uses, use.vault_entry_id == id, uniq: true, do: asker(use)) |> Enum.sort()
+         }}
       end
     end
   end
@@ -742,13 +739,26 @@ defmodule Sanctum.Vault do
   defp default_view(%{provider_hint: hint, vault_entry_id: id}) when is_binary(id),
     do: {hint, %{vault_entry_id: id}}
 
+  @doc """
+  Whether `name` keeps the vault's name rule: non-empty text of at most
+  `Prima.Confirmation.Preview.max_text/0` bytes, the resource every
+  confirmation about its entry previews. A run's, a launch's and a child
+  invoke's `connection` names an entry by it, and is held to it before it
+  is looked up.
+  """
+  @spec valid_name?(term()) :: boolean()
+  def valid_name?(name),
+    do:
+      is_binary(name) and name != "" and
+        Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text())
+
   # A name is the resource every confirmation about its entry previews
   # (`Prima.Confirmation.Preview`): create's confirmation holds it to the
   # preview's text rule before anything is stored, and a rename is held to
   # the same rule, so no entry carries a name its later rotation, rebind or
   # grant could not ask about.
   defp previewable_name(name) do
-    if Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text()),
+    if valid_name?(name),
       do: :ok,
       else: {:error, {:invalid_argument, @name_rule}}
   end

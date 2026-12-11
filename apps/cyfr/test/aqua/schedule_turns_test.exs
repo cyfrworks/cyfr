@@ -106,7 +106,7 @@ defmodule Aqua.ScheduleTurnsTest do
     id
   end
 
-  # A reagent's schedule, bound to a profile, written straight to its row:
+  # A reagent's schedule, written straight to its row:
   # its input is the call document it runs.
   defp reagent_schedule!(ctx) do
     {:ok, row} =
@@ -116,7 +116,6 @@ defmodule Aqua.ScheduleTurnsTest do
         cron_expression: hourly_away(),
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
-        profile_id: "prof_test",
         input: Jason.encode!(%{"function" => "api#run", "args" => %{"n" => 1}}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
@@ -268,7 +267,6 @@ defmodule Aqua.ScheduleTurnsTest do
       assert %{
                reference: @aqua,
                resolved_reference: @aqua,
-               profile_id: nil,
                user_id: user_id,
                status: "active"
              } = row = row!(ctx, id)
@@ -291,18 +289,10 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, []} = CronSchedule.list(actor(ctx), kind: "schedule")
     end
 
-    test "no agent but Aqua, no profile and nothing but a line", %{ctx: ctx} do
+    test "no agent but Aqua and nothing but a line", %{ctx: ctx} do
       assert {:error, {:invalid_argument, "A schedule holds a line only for Aqua" <> _}} =
                create(ctx, %{
                  "reference" => "agent:local.planner",
-                 "profile_id" => "prof_x",
-                 "input" => %{"line" => "x"}
-               })
-
-      assert {:error, {:invalid_argument, "A line for Aqua binds no profile"}} =
-               create(ctx, %{
-                 "reference" => @aqua,
-                 "profile_id" => "prof_x",
                  "input" => %{"line" => "x"}
                })
 
@@ -357,7 +347,7 @@ defmodule Aqua.ScheduleTurnsTest do
                  "input" => %{"line" => "now Aqua's"}
                })
 
-      assert %{reference: @aqua, resolved_reference: @aqua, profile_id: nil} =
+      assert %{reference: @aqua, resolved_reference: @aqua} =
                row!(ctx, reagent_schedule.id)
 
       # Pausing, resuming and deleting are a schedule's ordinary writes.
@@ -536,7 +526,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       # Aqua's turn, on the brain and model of the crew member Aqua runs on
       # (`Cyfr.Test.SeedBundle.seat!/2`): Aqua's file names none of its own.
-      # Its model calls run under the brain's own grant.
+      # Its model calls run on the brain release's own manifest.
       assert "r:local.openai:" <> _ = turn.brain_ref
 
       assert [{@model, "claude-sonnet-5-5"}] =
@@ -812,33 +802,14 @@ defmodule Aqua.ScheduleTurnsTest do
                 ]}
     end
 
-    # A reagent of the person's own, granted with nothing to bind.
-    defp app!(ctx) do
-      ref = published!(ctx)
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
-      decisions = %{ref: ref, bindings: []}
-      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(ctx, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
-
-      ref
-    end
-
-    defp published!(ctx) do
+    defp published!(ctx, manifest \\ %{}) do
       name = "sched-app-#{System.unique_integer([:positive])}"
 
       {:ok, _entry} =
         Compendium.Registry.publish_bytes(
           ctx,
           Cyfr.Test.Guests.wasm(:reagent),
-          %{name: name, version: "1.0.0", manifest: Jason.encode!(%{})},
+          %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
@@ -859,9 +830,9 @@ defmodule Aqua.ScheduleTurnsTest do
       )
     end
 
-    test "a granted reagent runs with nobody there, whatever the turn has read",
+    test "a reagent that asks nothing runs with nobody there, whatever the turn has read",
          %{ctx: ctx} do
-      app = app!(ctx)
+      app = published!(ctx)
       # The turn reads the person's pinned note before it launches.
       {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "We are planning a trip.")
 
@@ -906,40 +877,88 @@ defmodule Aqua.ScheduleTurnsTest do
       end
     end
 
-    test "a run of a reagent nobody has granted runs nothing, and the turn goes on to its reply",
+    test "a launch of a reagent whose ask no answer covers stops asked, leaves its card for " <>
+           "the schedule's creator and the turn goes on to its reply; an always lets the next " <>
+           "fire's launch run",
          %{ctx: ctx} do
-      app = published!(ctx)
+      app =
+        published!(ctx, %{"asks" => [%{"name" => "delete_table", "title" => "delete a table"}]})
+
+      ask = %{
+        "ask_no" => 1,
+        "action" => "delete_table",
+        "summary" => "Drop the table users",
+        "operation" => "DROP TABLE users"
+      }
+
+      launch =
+        call("r1", "execution", %{
+          "action" => "run",
+          "reference" => app <> ":1.0.0",
+          "function" => "api#run",
+          "args" => %{}
+        })
 
       start_supervised!(
         {ScriptedWorker,
          ref: [@model, app],
          script: [
-           call("r1", "execution", %{
-             "action" => "run",
-             "reference" => app <> ":1.0.0",
-             "function" => "api#run",
-             "args" => %{}
-           }),
-           reply("It is not granted.")
+           launch,
+           {:ask, ask},
+           reply("it stopped at a question"),
+           launch,
+           {:ask, ask},
+           {:output, %{"answered" => true}},
+           reply("ran it")
          ]}
       )
 
-      id = schedule!(ctx, "Ungranted", "run the new reagent")
+      id = schedule!(ctx, "Asker", "run the reagent")
       occurrence = fire!(ctx, id)
       assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
 
+      # Nobody watches a fire: the launched run stops at its line and its
+      # launch closes with the run's own words; the turn answers all the same.
       turn = await_status(ctx, turn_of(ctx, occurrence).id, "completed")
-      assert [launch] = launches(ctx, turn)
+      stopped = Opus.Close.stopped_at_line()
 
-      assert Map.take(launch, [:outcome, :error]) == %{
-               outcome: "error",
-               error: "Consent required: #{app} has not been granted — grant it to run it"
-             }
+      assert [%{outcome: "error", child_execution_id: root}] = launches(ctx, turn)
 
-      assert runs_of(ctx, app) == []
-      assert %{content: "It is not granted."} = List.last(posts(ctx, turn.thread_id))
+      assert %{status: "failed", error_message: ^stopped} =
+               Arca.Repo.get!(Arca.Schemas.Execution, root)
+
       assert %{state: "completed"} = ended!(ctx, occurrence, "completed")
-      assert %{last_error: nil} = row!(ctx, id)
+
+      assert [%{content: "it stopped at a question"}] =
+               Enum.filter(
+                 Threads.messages(actor(ctx), turn.thread_id),
+                 &(&1.kind == "text" and &1.turn_id == turn.id and &1.sent_by == "aqua")
+               )
+
+      # Its card is left for the schedule's creator, asked for the agent the
+      # launch ran as.
+      assert [%{state: "left", line: "ask delete_table", caller: "agent:aqua"} = left] =
+               Arca.Repo.all(from(q in Arca.Schemas.Question, where: q.execution_id == ^root))
+
+      assert left.user_id == ctx.user_id
+
+      assert {:ok, _} =
+               Sanctum.Gate.call_external("question", ctx, %{
+                 "action" => "answer",
+                 "ref" => left.ref,
+                 "answer" => %{"effect" => "allow", "lasts" => "always"}
+               })
+
+      assert %{state: "allowed"} = Arca.Repo.get!(Arca.Schemas.Question, left.ref)
+
+      # The next fire's launch passes the line the always covers.
+      next = fire!(ctx, id)
+      assert ScheduleTurns.drain(Instances.a()) == %{next.id => :sent}
+      turn = await_status(ctx, turn_of(ctx, next).id, "completed")
+
+      assert [%{outcome: "ok", child_execution_id: ran}] = launches(ctx, turn)
+      assert %{status: "completed"} = Arca.Repo.get!(Arca.Schemas.Execution, ran)
+      assert Enum.sort(runs_of(ctx, app)) == Enum.sort([root, ran])
     end
 
     test "a fire's turn that finds its claim another server's says so plainly, and ends nothing",

@@ -3,18 +3,17 @@
 
 defmodule PrismWeb.ShellPromptsTest do
   @moduledoc """
-  The shell's prompts for the frames it opens: the credential verb, the
-  devices control and the grant prompt.
+  The shell's prompts for the frames it opens: the credential verb and the
+  devices control.
 
   A frame's `credential` verb is honoured only for a live, visible frame
   whose version declares `vault.create`, and the frame learns only whether
   an entry was saved; the entry waits on its fresh confirmation, and the
   browser types the value again once its record is confirmed. The shell's
-  `Devices` control opens the system layer's pairing prompt. A frame
-  refused for want of a grant is offered the grant prompt, and opens once
-  it is confirmed. While a Dashboard page covers the desktop, its layer
-  draws none of the frames' prompts and keeps each as it stands; the
-  devices' prompt it draws over the page, which stays as it is.
+  `Devices` control opens the system layer's pairing prompt. While a
+  Dashboard page covers the desktop, its layer draws none of the frames'
+  prompts and keeps each as it stands; the devices' prompt it draws over
+  the page, which stays as it is.
 
   The frames open as the threads' arrangements place them: each tincture
   is a `full` app over the canvas of one of two threads, the daily thread
@@ -24,7 +23,6 @@ defmodule PrismWeb.ShellPromptsTest do
 
   use PrismWeb.ConnCase, async: false
 
-  import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
   alias Prism.Frames
@@ -35,7 +33,7 @@ defmodule PrismWeb.ShellPromptsTest do
   # Which thread's canvas each tincture is a full app over.
   @placed %{
     "plain-dash" => "daily",
-    "blocked-dash" => "daily",
+    "asking-dash" => "daily",
     "keeper-dash" => @work,
     "radio-dash" => @work
   }
@@ -70,8 +68,7 @@ defmodule PrismWeb.ShellPromptsTest do
   end
 
   # A tincture version in the athanor's tree and its entry row, with
-  # `tincture` merged into its `tincture` block, granted as the person
-  # would grant it (`Sanctum.Test.ConsentFixtures.grant_tincture!/3`).
+  # `tincture` merged into its `tincture` block.
   defp lay!(ctx, name, tincture, files) do
     manifest = %{
       "name" => name,
@@ -111,7 +108,6 @@ defmodule PrismWeb.ShellPromptsTest do
       })
 
     acknowledged!(ctx)
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
@@ -130,7 +126,7 @@ defmodule PrismWeb.ShellPromptsTest do
     :ok
   end
 
-  defp tincture!(ctx, name, tincture \\ %{}) do
+  defp tincture!(ctx, name, tincture) do
     lay!(ctx, name, Map.merge(%{"entry" => "index.html"}, tincture), [
       {"index.html", "<html><head></head><body>#{name}</body></html>"}
     ])
@@ -288,13 +284,6 @@ defmodule PrismWeb.ShellPromptsTest do
   defp frames(view), do: assigns(view).frames
   defp dropped(view), do: Frames.dropped(frames(view))
 
-  # The rows of the frames a test opens: every frame credential but the
-  # canvases' own.
-  defp rows do
-    canvases = Map.values(@canvases)
-    Arca.Repo.all(from(f in Arca.Schemas.FrameCredential, where: f.name not in ^canvases))
-  end
-
   # Open `name` as its thread's arrangement places it: the thread shown,
   # then its canvas's `open`, unless its frame shows already. Answers the
   # page.
@@ -421,7 +410,6 @@ defmodule PrismWeb.ShellPromptsTest do
           cron_expression: "0 3 * * *",
           reference: "r:local.digest",
           resolved_reference: "r:local.digest:1.0.0",
-          profile_id: "prof-digest",
           next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
           cap: 0
         })
@@ -719,177 +707,6 @@ defmodule PrismWeb.ShellPromptsTest do
     end
   end
 
-  describe "the grant prompt" do
-    # The tincture's one owner profile waits for the person to consent again.
-    defp blocked!(ctx) do
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          ctx,
-          %{
-            id: "prof_blocked_dash",
-            kind: :owner,
-            source_ref: "t:local.blocked-dash",
-            label: "owner",
-            status: :needs_consent
-          },
-          %{
-            id: "cons_blocked_dash",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: "sha256:shape",
-            commit_digest: "sha256:commit",
-            blob_digest: Prima.Digest.sha256("{}"),
-            resolved_policy: "{}",
-            activation: %{}
-          }
-        )
-    end
-
-    test "a frame refused for want of a grant is offered the grant prompt, and opens once it is confirmed",
-         %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "blocked-dash")
-      blocked!(ctx)
-
-      view = shell!(conn)
-      html = open!(view, "blocked-dash")
-
-      assert %{state: :refused, refusal: :ungranted} = full(view, "blocked-dash")
-
-      assert html =~ ~s(data-tincture-state="ungranted")
-      assert rows() == []
-
-      html = render(view)
-      assert html =~ ~s(data-kind="grant")
-      assert html =~ "Grant blocked-dash"
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      # The layer asks its sheet for the walk, commits, and reports.
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-
-      assert %{state: :live} = full(view, "blocked-dash")
-      assert assigns(view).grant_prompts == %{}
-    end
-
-    # A Dashboard page drawn over the desktop (`page_shown`, from the
-    # desktop's hook): the prompt the desktop raised on its own waits
-    # behind the page, so the desktop's layer stands modal over none of the
-    # page's asks, and is drawn again once the desktop is shown.
-    test "while a page is over the desktop, its grant prompt waits behind the page and is drawn again after",
-         %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "blocked-dash")
-      blocked!(ctx)
-
-      view = shell!(conn)
-      open!(view, "blocked-dash")
-      assert render(view) =~ ~s(data-kind="grant")
-
-      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
-      html = view |> element("#system-layer-desktop") |> render()
-      refute html =~ ~s(data-kind="grant")
-      refute html =~ ~s(data-open="true")
-      assert map_size(assigns(view).grant_prompts) == 1
-
-      # The page's own asks stand alone: the page's layer and form, with
-      # nothing of the desktop's open over them.
-      {:ok, page, _html} = live(conn, athanor_path("/settings"))
-      assert has_element?(page, "#settings-overlay")
-      refute page |> element("#system-layer") |> render() =~ ~s(data-open="true")
-
-      render_hook(view, "page_shown", %{"path" => "/a/@me"})
-      assert render(view) =~ ~s(data-kind="grant")
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
-      |> render_click()
-
-      wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
-      assert %{state: :live} = full(view, "blocked-dash")
-    end
-
-    test "a desktop that joins under a page draws none of its own prompts until it is shown",
-         %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "blocked-dash")
-      blocked!(ctx)
-
-      conn =
-        Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => athanor_path("/settings")})
-
-      # The person restores the app from the shelf: under a page the
-      # canvas's own open is dropped.
-      view = shell!(conn)
-      render_hook(view, "app_restore", %{"ref" => "t:local.blocked-dash"})
-
-      assert %{state: :refused, refusal: :ungranted} = full(view, "blocked-dash")
-      refute render(view) =~ ~s(data-kind="grant")
-      assert map_size(assigns(view).grant_prompts) == 1
-
-      render_hook(view, "page_shown", %{"path" => "/a/@me"})
-      assert render(view) =~ ~s(data-kind="grant")
-    end
-
-    # Which addresses are the canvas's own is the router's answer
-    # (`PrismWeb.DesktopLive.own?/1`): a workspace thread's is one, at a
-    # rejoin as at the first join.
-    test "a desktop that joins on a workspace thread's address draws its own prompts",
-         %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "blocked-dash")
-      blocked!(ctx)
-
-      thread = athanor_path("/workspace/" <> Prima.UUID7.generate_id("thread"))
-      view = shell!(Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => thread}))
-      open!(view, "blocked-dash")
-
-      assert render(view) =~ ~s(data-kind="grant")
-    end
-
-    test "dismissed, the frame keeps showing its refusal", %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "blocked-dash")
-      blocked!(ctx)
-
-      view = shell!(conn)
-      open!(view, "blocked-dash")
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
-      |> render_click()
-
-      assert %{state: :refused, refusal: :ungranted} = full(view, "blocked-dash")
-
-      assert render(view) =~
-               "This tincture asks for what you have not granted it yet, so it is not opened."
-
-      assert rows() == []
-    end
-
-    test "dismissed, See what it asks offers the grant prompt again", %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "blocked-dash")
-      blocked!(ctx)
-
-      view = shell!(conn)
-      open!(view, "blocked-dash")
-
-      view
-      |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
-      |> render_click()
-
-      assert assigns(view).grant_prompts == %{}
-
-      view |> element("button", "See what it asks") |> render_click()
-
-      assert [{prompt, _frame}] = Map.to_list(assigns(view).grant_prompts)
-      assert render(view) =~ ~s(data-kind="grant")
-
-      # Pressed again for the same frame while its sheet is open: nothing new.
-      render_hook(view, "grant_again", %{"frame" => full(view, "blocked-dash").id})
-      assert [{^prompt, _frame}] = Map.to_list(assigns(view).grant_prompts)
-    end
-  end
-
   # A Dashboard page drawn over the desktop (`page_shown`, from the
   # desktop's hook) covers it: the desktop's layer draws none of the
   # prompts a frame can raise and keeps each as it stands, drawn again once
@@ -906,6 +723,68 @@ defmodule PrismWeb.ShellPromptsTest do
     defp covered!(view) do
       render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       assert assigns(view).covered
+    end
+
+    # The prompt an app raised on the desktop waits behind a page drawn
+    # over it, so the desktop's layer stands modal over none of the page's
+    # asks, and is drawn again once the desktop is shown.
+    test "while a page is over the desktop, an app's prompt waits behind the page and is " <>
+           "drawn again after",
+         %{conn: conn} do
+      view = shell!(conn)
+      open!(view, "keeper-dash")
+      verb!(view, full(view, "keeper-dash").id, :credential, %{"name" => "behind-page"})
+      assert layer(view) =~ ~s(data-kind="credential_entry")
+
+      covered!(view)
+      refute layer(view) =~ ~s(data-kind="credential_entry")
+      refute layer(view) =~ ~s(data-open="true")
+      assert map_size(assigns(view).credential_prompts) == 1
+
+      # The page's own asks stand alone: the page's layer and form, with
+      # nothing of the desktop's open over them.
+      {:ok, page, _html} = live(conn, athanor_path("/settings"))
+      assert has_element?(page, "#settings-overlay")
+      refute page |> element("#system-layer") |> render() =~ ~s(data-open="true")
+
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
+      assert layer(view) =~ ~s(data-kind="credential_entry")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a desktop that joins under a page draws none of its own prompts until it is shown",
+         %{conn: conn, ctx: ctx} do
+      tincture!(ctx, "asking-dash", %{"actions" => ["vault.create"]})
+
+      conn =
+        Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => athanor_path("/settings")})
+
+      # The person restores the app from the shelf: under a page the
+      # canvas's own open is dropped.
+      view = shell!(conn)
+      render_hook(view, "app_restore", %{"ref" => "t:local.asking-dash"})
+      verb!(view, full(view, "asking-dash").id, :credential, %{"name" => "joined-under"})
+
+      refute render(view) =~ ~s(data-kind="credential_entry")
+      assert map_size(assigns(view).credential_prompts) == 1
+
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
+      assert render(view) =~ ~s(data-kind="credential_entry")
+    end
+
+    # Which addresses are the canvas's own is the router's answer
+    # (`PrismWeb.DesktopLive.own?/1`): a workspace thread's is one, at a
+    # rejoin as at the first join.
+    test "a desktop that joins on a workspace thread's address draws its own prompts",
+         %{conn: conn, ctx: ctx} do
+      tincture!(ctx, "asking-dash", %{"actions" => ["vault.create"]})
+
+      thread = athanor_path("/workspace/" <> Prima.UUID7.generate_id("thread"))
+      view = shell!(Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => thread}))
+      open!(view, "asking-dash")
+      verb!(view, full(view, "asking-dash").id, :credential, %{"name" => "joined-on-thread"})
+
+      assert render(view) =~ ~s(data-kind="credential_entry")
     end
 
     test "a covered app cannot raise a credential modal over a Dashboard page", %{conn: conn} do

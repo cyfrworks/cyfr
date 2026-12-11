@@ -170,6 +170,49 @@ defmodule Prima.EntryPath do
   def path_granted?(_path, _grants), do: false
 
   @doc """
+  The declared storage entry `path` falls under, of the `paths` a
+  manifest declares (`Prima.Authority.Blob.Edge.paths/1`), read as
+  `path_granted?/2` reads them: the entry that spells `path` exactly,
+  else the longest folder (an entry ending in `/`) that admits it, else
+  `"*"`. `:none` when no entry admits it. A storage line names this
+  entry (`Prima.Question.Line`), so one answer stands for every path
+  under it.
+
+  ## Examples
+
+      iex> Prima.EntryPath.covering_grant("data/notes/today.md", ["*", "data/", "data/notes/"])
+      {:ok, "data/notes/"}
+
+      iex> Prima.EntryPath.covering_grant("data/notes", ["data/notes", "data/notes/"])
+      {:ok, "data/notes"}
+
+      iex> Prima.EntryPath.covering_grant("data/notes", ["*", "data/notes/"])
+      {:ok, "data/notes/"}
+
+      iex> Prima.EntryPath.covering_grant("logs/today.txt", ["*", "data/"])
+      {:ok, "*"}
+
+      iex> Prima.EntryPath.covering_grant("logs/today.txt", ["data/"])
+      :none
+
+  """
+  @spec covering_grant(String.t(), [String.t()]) :: {:ok, String.t()} | :none
+  def covering_grant(path, grants) when is_binary(path) and is_list(grants) do
+    with_slash = if String.ends_with?(path, "/"), do: path, else: path <> "/"
+    admitting = Enum.filter(grants, &grant_admits?(&1, path, with_slash))
+    folders = Enum.filter(admitting, &String.ends_with?(&1, "/"))
+
+    cond do
+      path in admitting -> {:ok, path}
+      folders != [] -> {:ok, Enum.max_by(folders, &byte_size/1)}
+      "*" in admitting -> {:ok, "*"}
+      true -> :none
+    end
+  end
+
+  def covering_grant(_path, _grants), do: :none
+
+  @doc """
   A path as the storage door spells one: its segments with the empty ones
   trimmed, joined by `/`, a folder keeping its trailing `/`. `nil` for a
   path that names no segment, an absolute one, or one the door's path

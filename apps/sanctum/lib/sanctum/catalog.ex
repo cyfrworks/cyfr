@@ -219,7 +219,7 @@ defmodule Sanctum.Catalog do
   @spec refuse_unloadable!([module()]) :: no_return()
   defp refuse_unloadable!(missing) do
     raise "configured tool providers failed to load: #{inspect(missing)} — " <>
-            "a catalog missing a provider narrows every consent digest; refusing to boot"
+            "a catalog missing a provider leaves its operations unknown; refusing to boot"
   end
 
   defp install!(providers) do

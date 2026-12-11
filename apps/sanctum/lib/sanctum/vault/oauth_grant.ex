@@ -17,7 +17,7 @@ defmodule Sanctum.Vault.OAuthGrant do
   endpoints exactly and takes no new ones, and a grant whose target's
   endpoints are no longer the entry's writes nothing
   (`:endpoints_immutable`). So what re-auth talks to is exactly what
-  consent bound. Provider client credentials come from
+  the entry was made for. Provider client credentials come from
   `Sanctum.ProviderCredentials` by tenant; a reagent manifest is never
   consulted.
 
@@ -25,11 +25,10 @@ defmodule Sanctum.Vault.OAuthGrant do
   split:
 
     * same binding (ordinary re-auth) — material replaced under the
-      `payload_rev` CAS; no consent is disturbed; `needs_reauth` clears.
+      `payload_rev` CAS; `needs_reauth` clears.
     * changed scopes — the scopes move with the bundle granted for them,
       the only way an entry's scopes change; the derived binding digest
-      moves and every profile whose head consent references the entry
-      flips to `needs_consent`.
+      moves, and each use checks the entry as it now is.
 
   The scopes an entry binds are the ones the provider answered it was
   granted, when its token response names them, and the requested set
@@ -539,13 +538,11 @@ defmodule Sanctum.Vault.OAuthGrant do
 
   # Every decision the commit carries out is made HERE, before the
   # transaction opens: whether this grant moves the binding, the digest it
-  # moves to, the status a successful re-auth restores, and the word a
-  # blocked profile takes. What crosses into Arca is that plan plus the two
+  # moves to and the status a successful re-auth restores. What crosses into Arca is that plan plus the two
   # preconditions the rows must still satisfy — the digest the binding was
   # read at and the revision the payload was read at — and Arca writes the
-  # lot in one transaction or none of it. Tokens granted for a new binding
-  # are therefore never readable under a consent to the old one, and a
-  # binding that cannot move leaves the old material exactly where it was.
+  # lot in one transaction or none of it, so a binding that cannot move
+  # leaves the old material exactly where it was.
   # `{:error, :payload_conflict}` when another material write landed since
   # `entry` was read.
   defp commit_grant(actor, entry, target, sealed, hold) do
@@ -605,10 +602,9 @@ defmodule Sanctum.Vault.OAuthGrant do
   end
 
   # A grant whose scopes differ from the entry's stored ones is a binding
-  # change: the binding moves and every profile referencing the entry is
-  # blocked with it, inside the commit's own transaction. Its endpoints
-  # are the entry's (`same_endpoints/2`) and never move. The common re-auth
-  # (same binding) is `nil` — nothing to move, no profile disturbed.
+  # change: the binding moves inside the commit's own transaction. Its
+  # endpoints are the entry's (`same_endpoints/2`) and never move. The
+  # common re-auth (same binding) is `nil`: nothing to move.
   defp rebind_step(entry, target) do
     stored_scopes = decode_list(entry.oauth_scopes)
 
@@ -621,8 +617,7 @@ defmodule Sanctum.Vault.OAuthGrant do
         {:ok,
          %{
            from_digest: entry.binding_digest,
-           changes: Map.put(changes, :binding_digest, digest),
-           blocked_status: Sanctum.Vault.blocked_profile_status()
+           changes: Map.put(changes, :binding_digest, digest)
          }}
       end
     end

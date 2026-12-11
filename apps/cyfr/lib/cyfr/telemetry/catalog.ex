@@ -163,12 +163,6 @@ defmodule Cyfr.Telemetry.Catalog do
         "a person's own read mark in a shared thread moved: told to that person alone, and " <>
           "what is unread to them to the list of threads in their athanor"
     },
-    [:cyfr, :sanctum, :consent, :changed] => %{
-      consumers: [:bridge],
-      note:
-        "an entry's grant moved, committed or revoked: the entries topic tells its " <>
-          "readers to read whether the grant is current again"
-    },
     [:cyfr, :sanctum, :vault, :entry_changed] => %{
       consumers: [:bridge],
       note:
@@ -257,17 +251,17 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :opus, :secret, :dispensed] => %{
       consumers: [:audit],
       note:
-        "a vault field of the consented projection handed to a runner at the attach that " <>
-          "claimed its attempt, by name, once per field and attempt; or a field CYFR " <>
-          "attached to a request bound for its destination, by name, connection and " <>
-          "scheme://host:port, once per attached request"
+        "a vault field CYFR disclosed to a run through secret_get, after its line, by name, " <>
+          "once per get; or a field CYFR attached to a request bound for its destination, " <>
+          "by name, connection and scheme://host:port, once per attached request"
     },
     [:cyfr, :opus, :secret, :denied] => %{
       consumers: [:audit],
       note:
-        "a runner reported its guest refused a vault field outside its projection, or an " <>
-          "attach-only field it may not read (reason disclosure_refused), by the name the " <>
-          "guest asked for, attributed to the attempt whose call key signed the report"
+        "a guest's secret_get or oauth_token refused before any question: a field no " <>
+          "declared need holds (reason secret_denied), or a field or provider whose every " <>
+          "need CYFR attaches (reason disclosure_refused), by the field or provider the " <>
+          "guest asked for, attributed to its attempt"
     },
 
     # ——— key rotation ———

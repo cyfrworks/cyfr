@@ -13,11 +13,9 @@ defmodule Arca.TenantTables do
 
   `@roster` is ordered children-first, so a delete in its order holds whether or not
   the backend enforces `ON DELETE CASCADE` (SQLite only does with
-  `PRAGMA foreign_keys=ON`). `consent_vault_refs` and `vault_defaults`
-  before `consents` and `vault_entries`; `consents` before `profiles` (its
-  `profile_id` is a composite FK); `share_usage` before `shares` and
-  `shares` before `vault_entries`; `messages` before `threads`;
-  `webhook_deliveries` before `webhooks`.
+  `PRAGMA foreign_keys=ON`). `vault_defaults` before `vault_entries`;
+  `share_usage` before `shares` and `shares` before `vault_entries`;
+  `messages` before `threads`; `webhook_deliveries` before `webhooks`.
 
   A file offer is the sender's athanor's row (`file_offers`), so an offer
   not yet accepted dies with it; an accepted transfer is the recipient's
@@ -46,14 +44,10 @@ defmodule Arca.TenantTables do
     "agents",
     "agent_revisions",
     "execution_payloads",
-    "consent_vault_refs",
     "vault_defaults",
-    "consents",
-    "profiles",
     "share_usage",
     "shares",
     "vault_entries",
-    "consent_proofs",
     "question_answers",
     "messages",
     "threads",

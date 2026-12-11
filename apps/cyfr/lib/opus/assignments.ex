@@ -46,8 +46,9 @@ defmodule Opus.Assignments do
   row, the run's authority, its reagent (`ref`, `digest`,
   `declared_needs`, `activation_digest`), its call document, its consented timeout
   and the subtree deadline admission settled from it, the worker service it
-  is dispatched to and the boot of it dispatch selected, and the turn step
-  that dispatched it (nil when none did).
+  is dispatched to and the boot of it dispatch selected, the turn step
+  that dispatched it (nil when none did), and the vault entry the run
+  uses, by name (`connection`, nil or absent for none).
   """
   @type admitted :: %{
           required(:ctx) => Context.t(),
@@ -59,7 +60,8 @@ defmodule Opus.Assignments do
           required(:service) => String.t(),
           required(:boot) => String.t(),
           required(:deadline) => non_neg_integer(),
-          required(:step) => Assignment.step() | nil
+          required(:step) => Assignment.step() | nil,
+          optional(:connection) => String.t() | nil
         }
 
   @typedoc """

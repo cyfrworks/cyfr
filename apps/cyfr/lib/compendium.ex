@@ -11,8 +11,8 @@ defmodule Compendium do
 
   The functions below are the domain's door for callers outside it: the
   tincture rules (`Compendium.Tincture` and the frame's,
-  `Compendium.Tincture.Rules`) and the grant revision a frame opens
-  under; a canvas's versions and what a canvas may read
+  `Compendium.Tincture.Rules`) and the release a frame opens on; a
+  canvas's versions and what a canvas may read
   (`Compendium.Canvas`); entry inspection, resolution, activation and
   blobs for the execution domain; the athanor's own entries the assistant
   reads, with the path grammar of their tree. Every fact is read under the caller's
@@ -197,54 +197,23 @@ defmodule Compendium do
     as: :playground_connection_allowlist
 
   @doc """
-  The grant revision a tincture version's frame opens under: the head
-  revision of the tincture's one active owner profile, the consent the
-  shell's invocations root on, held to the version `reference` names
-  (`t:<publisher>.<name>:<version>`) by the decision a run is held
-  to (`Sanctum.Consent.tincture_grant/2`).
-
-  `{:error, :ungranted}` while the person has to consent: the owner
-  profile waits for them, the tincture holds no grant at all, or the
-  version reads more than the consent's shape. So nothing opens or
-  activates under a grant that does not name what the version reads.
-  `{:error, :unavailable}` when consent cannot be read, and
-  `{:error, {:refused, reason}}` for damage no consent repairs.
+  Whether a frame's credential still stands on the release it was minted
+  for, read now: the version `reference` names must still carry the
+  release digest `digest` (`inspect_entry/2`). Answers the version's
+  manifest, or the refusal: `forbidden` (`frame_moved`) for another
+  release or a version no longer installed; `unavailable` when it cannot
+  be read. The one comparison a frame's admission and the check of a
+  canvas's acts (`desktop_card/4`) make: a frame opens on its release
+  alone.
   """
-  @spec tincture_grant_revision(Context.t(), String.t()) ::
-          {:ok, pos_integer()} | {:error, :ungranted | :unavailable | {:refused, term()}}
-  def tincture_grant_revision(%Context{} = ctx, reference) when is_binary(reference) do
-    case Sanctum.Consent.tincture_grant(ctx, reference) do
-      {:ok, %{revision: revision}} -> {:ok, revision}
-      {:error, _refusal} = refused -> refused
-    end
-  end
-
-  @doc """
-  Whether a frame's credential still stands on what it was minted under,
-  read now: the version `reference` names must still carry the release
-  digest `digest` (`inspect_entry/2`) and the grant it opens under must
-  still be at `revision` (`tincture_grant_revision/2`). Answers the
-  version's manifest, or the refusal: `forbidden` (`frame_moved`) for
-  another release, a version no longer installed or another grant
-  revision; `consent_required` while the tincture holds no grant that
-  covers the version; `unavailable` when either cannot be read. The one
-  comparison a frame's admission and the check of a canvas's acts
-  (`desktop_card/4`) make.
-  """
-  @spec tincture_frame_version(Context.t(), map(), String.t(), non_neg_integer()) ::
+  @spec tincture_frame_version(Context.t(), map(), String.t()) ::
           {:ok, map()} | {:error, Prima.Refusal.t()}
   def tincture_frame_version(
         %Context{} = ctx,
         %{publisher: publisher, name: name, version: version},
-        digest,
-        revision
+        digest
       ) do
-    reference = Prima.EntryRef.build("t", publisher, name, version)
-
-    with {:ok, manifest} <- frame_release(ctx, reference, digest),
-         :ok <- frame_grant(ctx, reference, revision) do
-      {:ok, manifest}
-    end
+    frame_release(ctx, Prima.EntryRef.build("t", publisher, name, version), digest)
   end
 
   defp frame_release(ctx, reference, digest) do
@@ -253,18 +222,6 @@ defmodule Compendium do
       {:ok, _another_digest} -> {:error, frame_moved()}
       {:error, {:not_found, _reference}} -> {:error, frame_moved()}
       {:error, _unanswered} -> {:error, Prima.Refusal.classify(:unavailable)}
-    end
-  end
-
-  # A version that reads more than the grant names, or a tincture with no
-  # grant, waits for the person and reaches nothing.
-  defp frame_grant(ctx, reference, revision) do
-    case tincture_grant_revision(ctx, reference) do
-      {:ok, ^revision} -> :ok
-      {:ok, _another_revision} -> {:error, frame_moved()}
-      {:error, :ungranted} -> {:error, Prima.Refusal.classify(:consent_required)}
-      {:error, :unavailable} -> {:error, Prima.Refusal.classify(:unavailable)}
-      {:error, {:refused, reason}} -> {:error, Sanctum.Refusals.classify(reason)}
     end
   end
 
@@ -310,26 +267,25 @@ defmodule Compendium do
 
   @doc """
   A canvas's send of acts on cards held to what its frame may send: its
-  thread, its credential's standing on the release and grant in
-  `standing`, its declared acts, the cards and choices its thread's stream
-  publishes now and each act's fields, or the refusal
+  thread, its credential's standing on the release in `standing`, its
+  declared acts, the cards and choices its thread's stream publishes now
+  and each act's fields, or the refusal
   (`Compendium.Desktop.card/4`). Nothing is run.
   """
   @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()], %{
           required(:version_digest) => String.t(),
-          required(:grant_revision) => non_neg_integer(),
           optional(atom()) => term()
         }) ::
           {:ok, [map()]} | {:error, term()}
   defdelegate desktop_card(ctx, desktop, acts, standing), to: Compendium.Desktop, as: :card
 
   @doc """
-  What an app's request asks the person for, a grant of an installed
-  reagent or one of their own acts with the preview they approve it
-  on, or its refusal (`Compendium.Desktop.request/3`). Nothing is run.
+  What an app's request asks the person for, one of their own acts with
+  the preview they approve it on, or its refusal
+  (`Compendium.Desktop.request/3`). Nothing is run.
   """
   @spec desktop_request(Context.t(), String.t(), map()) ::
-          {:ok, {:grant, String.t()} | {:asks, Compendium.Desktop.ask()}} | {:error, term()}
+          {:ok, {:asks, Compendium.Desktop.ask()}} | {:error, term()}
   defdelegate desktop_request(ctx, operation, args), to: Compendium.Desktop, as: :request
 
   @doc """
@@ -423,62 +379,6 @@ defmodule Compendium do
       {:ok, Map.put(layout, :arrangement, arrangement)}
     end
   end
-
-  @doc """
-  The athanor's own entries that a consent status reports on, whatever
-  their kind, as the name-level refs a fill consents:
-  `{:ok, ["r:local.<name>", "t:local.<name>"]}`, sorted. Such an entry
-  declares `dependencies`, a closure an install can widen and whose parts
-  a grant can leave out, or `caps.tools`, its own actions a grant can
-  leave out (`Aqua.ConsentStatus`). A name is read at its
-  latest version, the one its consent is judged against
-  (`Sanctum.Consent.ShapeDerivation.manifest_blocks/2`). A stored
-  manifest whose blocks do not read is listed, so its damage is reported
-  where the consent is read, never taken for an entry that declares
-  neither. A store that cannot answer is `{:error, :unavailable}`; a
-  context that names no athanor is `{:error, :forbidden}`.
-  """
-  @spec local_source_refs(Context.t()) ::
-          {:ok, [String.t()]} | {:error, :unavailable | :forbidden}
-  def local_source_refs(%Context{} = ctx) do
-    case Arca.EntryStorage.list_entries(Context.actor(ctx),
-           publisher: Prima.EntryPath.default_publisher(),
-           limit: :none
-         ) do
-      {:ok, rows} ->
-        {:ok,
-         rows
-         |> Enum.group_by(&{&1.kind, &1.name})
-         |> Enum.map(fn {_name, versions} -> Prima.EntryRow.latest_of(versions) end)
-         |> Enum.filter(&reaches?/1)
-         |> Enum.map(&Prima.EntryRow.node_key/1)
-         |> Enum.sort()}
-
-      {:error, :no_athanor} ->
-        {:error, :forbidden}
-
-      {:error, _unreadable} ->
-        {:error, :unavailable}
-    end
-  end
-
-  # Whether a stored row's manifest declares a static dependency or a
-  # tool. One whose manifest or blocks do not read cannot be said to
-  # declare neither.
-  defp reaches?(%{manifest: manifest}) do
-    with {:ok, decoded} <- Prima.Manifest.decode_strict(manifest),
-         {:ok, deps} <- Prima.Manifest.Dependencies.from_manifest(decoded),
-         %{tools: tools} <- declared_caps(decoded) do
-      deps != [] or tools != []
-    else
-      _damaged -> true
-    end
-  end
-
-  defp declared_caps(%{"caps" => _} = manifest),
-    do: Prima.Manifest.Caps.from_manifest(manifest, &Arca.Storage.valid_guest_path?/1)
-
-  defp declared_caps(_none), do: Prima.Manifest.Caps.empty()
 
   # ---------------------------------------------------------------------------
   # Entries: inspection, resolution, activation and blobs

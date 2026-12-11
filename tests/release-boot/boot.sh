@@ -90,7 +90,8 @@
 #            count 1), then booted: the boot consumes
 #            the marker before its gate opens, so the pre-backup session is
 #            refused, the person's vault entry answers `entry_unavailable`
-#            to a host-side read, and the tincture's profile needs consent.
+#            to a host-side read, and the standing allow the person gave
+#            before the backup is gone.
 #            The copy, handed at start-up the switch the sandboxed suite
 #            turns the boot's database checks off with
 #            (`ERL_AFLAGS=-cyfr database_checks_enabled false`), which a
@@ -682,30 +683,56 @@ cat >"$TINCTURE_DIR/cyfr-manifest.json" <<'JSON'
  "tincture": {"entry": "index.html"}}
 JSON
 echo '<!doctype html><html><head></head><body>the backup proof tincture</body></html>' >"$TINCTURE_DIR/index.html"
-tincture="$(server_fixture "$ORIGIN" tincture "$user_id" "$TINCTURE_DIR" backup-proof public)"
-tincture_path="$(field "$tincture" path)"
+tincture="$(server_fixture "$ORIGIN" tincture "$user_id" "$TINCTURE_DIR" backup-proof)"
+[ -n "$tincture" ] || fail "the fixture published no tincture"
 thread_id="$(field "$(server_fixture "$ORIGIN" thread "$user_id" "the backup proof thread")" thread_id)"
 # An entry of the person's, for the marked restore to block.
 server_fixture "$ORIGIN" vault "$token" restore-proof api_key backup-proof-value >/dev/null ||
   fail "the fixture wrote no vault entry"
 LOG_SECRETS+=("backup-proof-value")
-athanor_id="$(field "$person" athanor_id)"
-echo "the CYFR holds $tincture_path, $thread_id and the vault entry restore-proof"
+# A standing allow of the person's, for the marked restore to delete: the
+# shipped OpenAI reagent may reach its host for the person's own runs, as
+# the line card's "Always" leaves it, through the console's own path.
+line="http api.openai.com"
+standing="$(server_fixture "$ORIGIN" console "$token" question/set \
+  "{\"publisher\":\"local\",\"name\":\"openai\",\"line\":\"$line\",\"declaration_digest\":\"$(printf '%s' "$line" | sha256sum | cut -d' ' -f1)\",\"standing\":{\"effect\":\"allow\",\"until\":null,\"caller\":\"person\"}}")"
+printf '%s' "$standing" | grep -q '"ok"' || fail "the person's standing allow was not written: $standing"
+allow_id="$(field "$standing" ok id)"
+[ -n "$allow_id" ] || fail "the person's standing allow answered no id: $standing"
+# The standing answer `$allow_id` as cell `$1` holds it: its id, athanor,
+# publisher, name, line, caller, effect and `always` for no until; `none`
+# when no row has that id.
+allow_row() {
+  cell_cyfr "$1" rpc \
+    "[instance] = Cyfr.Instances.open_instances()
+    row = Arca.Instance.bind(instance, fn -> Arca.Repo.get(Arca.Schemas.QuestionAnswer, \"$allow_id\") end)
+    text = if row, do: Enum.join([row.id, row.athanor_id, row.publisher, row.name, row.line, row.caller, row.effect, row.until || \"always\"], \" \"), else: \"none\"
+    IO.puts(\"ALLOW=\" <> text)" |
+    sed -n 's/^ALLOW=//p'
+}
 
-# The tincture page as the person's session fetches it, and the thread's
+athanor_id="$(field "$person" athanor_id)"
+echo "the CYFR holds backup-proof, $thread_id, the vault entry restore-proof and a standing allow"
+
+# The tincture page as the person's session opens it, under an asset
+# credential minted from that session on the cell `$2`, and the thread's
 # events over /mcp, as the person's client replays them.
 serves() {
-  local what="$1"
-  local page status
-  status="$(curl -sS -m 30 -o "$WORK/page" -w '%{http_code}' -H "authorization: Bearer $token" "http://127.0.0.1:$PORT$tincture_path")" ||
-    fail "$what: $tincture_path did not answer"
+  local what="$1" cell="$2"
+  local page status tincture_path
+  tincture_path="$(field "$(server_fixture "$cell" page "$token" backup-proof)" path)"
+  [ -n "$tincture_path" ] || fail "$what: no asset credential was minted from the person's session"
+  # The path carries the credential: no log shows it, nor does this one.
+  LOG_SECRETS+=("$tincture_path")
+  status="$(curl -sS -m 30 -o "$WORK/page" -w '%{http_code}' "http://127.0.0.1:$PORT$tincture_path")" ||
+    fail "$what: the tincture's page did not answer"
   # A refusal's body is the error's JSON, its code and message.
   [ "$status" = 200 ] ||
-    fail "$what: $tincture_path was not served to the person: $status $(head -c 300 "$WORK/page")"
+    fail "$what: the tincture's page was not served to the person: $status $(head -c 300 "$WORK/page")"
   page="$(cat "$WORK/page")"
   case "$page" in
-    *"the backup proof tincture"*) echo "$what: GET $tincture_path -> the tincture's page" ;;
-    *) fail "$what: $tincture_path answered without the tincture's page" ;;
+    *"the backup proof tincture"*) echo "$what: GET the page under its asset credential -> the tincture's page" ;;
+    *) fail "$what: the page under its asset credential answered without the tincture's page" ;;
   esac
 
   local body answer
@@ -730,7 +757,7 @@ sys.exit(0 if not result["isError"] and events["thread"] == sys.argv[1]
     fail "$what: thread.events answered without the message: $answer"
   fi
 }
-serves "the CYFR"
+serves "the CYFR" "$ORIGIN"
 
 step "the namespace cache keeps its shipped lifetime whatever :namespace_cache_ttl_ms says"
 # The person's namespace recorded, as a registry answer records it, then
@@ -776,7 +803,13 @@ if grep -q "Recorded the crypto keyring fingerprint\|Accepted a different crypto
   fail "the copy's boot recorded a keyring fingerprint anew instead of matching the one the CYFR recorded"
 fi
 echo "GET /api/health/ready -> 200 $(cat "$COPY/ready.json")"
-serves "the copy"
+serves "the copy" "$COPY"
+# The allow the person gave before the backup, as the copy holds it: the
+# row of its id, whole (`allow_row`), which the marked restore must delete.
+held_allow="$(allow_row "$COPY")"
+[ "$held_allow" = "$allow_id $athanor_id local openai http api.openai.com person allow always" ] ||
+  fail "the copy does not hold the person's standing allow as given: ${held_allow:-unread}"
+echo "the copy holds the person's standing allow $allow_id"
 server_stop
 
 # ---------------------------------------------------------------------------
@@ -829,17 +862,9 @@ read_entry="$(cell_cyfr "$COPY" rpc \
   fail "the vault entry was read after a declared restore: $read_entry"
 echo "the vault entry restore-proof: $read_entry"
 
-profiles="$(cell_cyfr "$COPY" rpc \
-  'require Ecto.Query
-  [instance] = Cyfr.Instances.open_instances()
-  statuses = Arca.Instance.bind(instance, fn -> Arca.Repo.all(Ecto.Query.from(p in Arca.Schemas.Profile, select: p.status)) end)
-  IO.puts("PROFILES=" <> Enum.join(statuses, ","))' |
-  sed -n 's/^PROFILES=//p')"
-case "$profiles" in
-  "" | *active*) fail "a profile stands after a declared restore: ${profiles:-none}" ;;
-  *needs_consent*) echo "the tincture's profile: $profiles" ;;
-  *) fail "no profile needs consent after a declared restore: $profiles" ;;
-esac
+left_allow="$(allow_row "$COPY")"
+[ "$left_allow" = none ] || fail "the person's standing allow stands after a declared restore: ${left_allow:-unread}"
+echo "the person's standing allow $allow_id: gone"
 server_stop
 
 step "a second boot of the restored copy finds no marker and applies nothing"

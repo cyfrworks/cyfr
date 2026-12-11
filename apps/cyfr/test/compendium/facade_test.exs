@@ -6,15 +6,11 @@ defmodule Compendium.FacadeTest do
   The Compendium's door for callers outside it: an exact roster, so a
   function added without a roster change fails here, and none lists
   brains or reads a model (the brain listing went with the registry's
-  knowledge of models); each group of delegating functions answers what
-  the internal it names answers; and the facts the assistant reads — the
-  athanor's own entries — refused for a caller that may not read them and
-  answered `:unavailable`, never empty, when the store cannot answer.
+  knowledge of models); and each group of delegating functions answers
+  what the internal it names answers.
   """
 
   use ExUnit.Case, async: false
-
-  alias Sanctum.Context
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -45,35 +41,6 @@ defmodule Compendium.FacadeTest do
     {:ok, ctx: ctx}
   end
 
-  defp put_entry!(ctx, kind, name, version, manifest) do
-    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-    digest = "sha256:#{name}-#{version}"
-    {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
-
-    {:ok, _} =
-      Arca.EntryStorage.put_entry(Context.actor(ctx), %{
-        id: "facade_#{name}_#{System.unique_integer([:positive])}",
-        name: name,
-        version: version,
-        kind: kind,
-        description: name,
-        tags: "[]",
-        digest: digest,
-        release_digest: release_digest,
-        size: 1,
-        exports: "[]",
-        manifest: Jason.encode!(manifest),
-        publisher: "local",
-        publisher_id: "local|local|testns",
-        source: Compendium.Source.filesystem(),
-        signature_verified: false,
-        inserted_at: now,
-        updated_at: now
-      })
-
-    :ok
-  end
-
   @roster [
     acknowledged_projection_epoch: 2,
     acknowledged_projection_epoch: 3,
@@ -95,7 +62,6 @@ defmodule Compendium.FacadeTest do
     guide: 1,
     inspect_entry: 2,
     layout: 2,
-    local_source_refs: 1,
     manifest_leaves: 1,
     parse_entry_path: 1,
     participants: 0,
@@ -121,8 +87,7 @@ defmodule Compendium.FacadeTest do
     tincture_entry: 1,
     tincture_files: 3,
     tincture_frame_policy: 2,
-    tincture_frame_version: 4,
-    tincture_grant_revision: 2,
+    tincture_frame_version: 3,
     tincture_head_tags: 3,
     tincture_invokes?: 2,
     tincture_lockfile_required?: 1,
@@ -198,47 +163,6 @@ defmodule Compendium.FacadeTest do
     test "catalogue grouping answers as Compendium.Catalogue" do
       assert Compendium.group_by_entry([]) == Compendium.Catalogue.group_by_entry([])
       assert Compendium.group_search_results([]) == Compendium.Catalogue.group_search_results([])
-    end
-  end
-
-  describe "local_source_refs/1" do
-    test "the athanor's own entries that declare dependencies or tools, of either kind, " <>
-           "once each",
-         %{ctx: ctx} do
-      deps = %{"dependencies" => %{"static" => ["r:local.http"]}}
-      tools = %{"caps" => %{"tools" => ["notes.keep"]}}
-
-      :ok = put_entry!(ctx, "r", "report", "1.0.0", deps)
-      :ok = put_entry!(ctx, "r", "report", "1.1.0", deps)
-      :ok = put_entry!(ctx, "r", "digest", "1.0.0", deps)
-      :ok = put_entry!(ctx, "t", "notebook", "1.0.0", tools)
-      :ok = put_entry!(ctx, "r", "openai", "1.0.0", %{})
-      # A reagent and a tincture share a name: each is its own entry, and
-      # only the one that declares is listed.
-      :ok = put_entry!(ctx, "t", "digest", "1.0.0", %{})
-      # Its latest release no longer declares any: its consent is judged
-      # against that one.
-      :ok = put_entry!(ctx, "r", "dropped", "1.0.0", deps)
-      :ok = put_entry!(ctx, "r", "dropped", "2.0.0", %{})
-
-      assert {:ok,
-              [
-                "r:local.digest",
-                "r:local.report",
-                "t:local.notebook"
-              ]} = Compendium.local_source_refs(ctx)
-    end
-
-    test "an entry whose blocks cannot be read is listed, never read as declaring neither",
-         %{ctx: ctx} do
-      :ok = put_entry!(ctx, "r", "torn", "1.0.0", %{"dependencies" => "nothing"})
-      :ok = put_entry!(ctx, "t", "frayed", "1.0.0", %{"caps" => %{"tools" => 7}})
-
-      assert {:ok, ["r:local.torn", "t:local.frayed"]} = Compendium.local_source_refs(ctx)
-    end
-
-    test "an athanor that names no athanor is forbidden", %{ctx: ctx} do
-      assert {:error, :forbidden} = Compendium.local_source_refs(%{ctx | athanor_id: nil})
     end
   end
 end

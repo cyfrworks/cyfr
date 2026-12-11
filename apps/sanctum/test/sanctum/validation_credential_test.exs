@@ -48,7 +48,7 @@ defmodule Sanctum.ValidationCredentialTest do
       frame = frame_id()
 
       assert {:ok, %{credential: bearer, id: id, deadline: deadline}} =
-               TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 3, frame)
+               TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
       refute bearer =~ ctx.user_id
       # The frame credential setting is 900 seconds; a validation trial's
@@ -59,8 +59,7 @@ defmodule Sanctum.ValidationCredentialTest do
                purpose: "validation",
                state: "active",
                frame_id: ^frame,
-               version_digest: @digest,
-               grant_revision: 3
+               version_digest: @digest
              } = Arca.Repo.get(FrameCredential, id)
 
       assert {:ok, %{id: ^id, frame_id: ^frame, mode: :validation, deadline: ^deadline}} =
@@ -70,7 +69,7 @@ defmodule Sanctum.ValidationCredentialTest do
                )
 
       {:ok, %{id: live_id, deadline: live}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 3, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       assert DateTime.diff(live, DateTime.utc_now()) in 890..900
       assert %FrameCredential{purpose: "live"} = Arca.Repo.get(FrameCredential, live_id)
@@ -78,37 +77,33 @@ defmodule Sanctum.ValidationCredentialTest do
 
     test "takes the frame credential's checks", %{source: ctx} do
       frame = frame_id()
-      {:ok, _} = TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame)
+      {:ok, _} = TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame)
 
       assert {:error, :conflict} =
-               TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame)
+               TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
       assert {:error, :missing_frame_id} =
-               TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, "short")
+               TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, "short")
 
       assert {:error, :invalid_reference} =
                TinctureAuth.mint_validation_credential(
                  ctx,
                  %{@tincture | version: "latest"},
                  @digest,
-                 1,
                  frame_id()
                )
 
       assert {:error, :invalid_version} =
-               TinctureAuth.mint_validation_credential(ctx, @tincture, "sha256:no", 1, frame_id())
-
-      assert {:error, :invalid_grant_revision} =
-               TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, -1, frame_id())
+               TinctureAuth.mint_validation_credential(ctx, @tincture, "sha256:no", frame_id())
 
       {:ok, %{credential: bearer}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, framed} =
         Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer}, entry: :loopback)
 
       assert {:error, :not_primary} =
-               TinctureAuth.mint_validation_credential(framed, @tincture, @digest, 1, frame_id())
+               TinctureAuth.mint_validation_credential(framed, @tincture, @digest, frame_id())
 
       assert Arca.Repo.aggregate(
                from(f in FrameCredential, where: f.purpose == "validation"),
@@ -120,7 +115,7 @@ defmodule Sanctum.ValidationCredentialTest do
       ends = expire_session_in!(session, 10)
 
       {:ok, %{deadline: deadline}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame_id())
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame_id())
 
       refute DateTime.compare(deadline, ends) == :gt
       assert DateTime.diff(deadline, DateTime.utc_now()) <= 10
@@ -132,7 +127,7 @@ defmodule Sanctum.ValidationCredentialTest do
       frame = frame_id()
 
       {:ok, %{credential: bearer, id: id, deadline: deadline}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 2, frame)
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
       assert {:ok, framed} =
                Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer},
@@ -145,7 +140,6 @@ defmodule Sanctum.ValidationCredentialTest do
                frame_id: frame,
                reference: @tincture,
                version_digest: @digest,
-               grant_revision: 2,
                mode: :validation
              }
 
@@ -153,7 +147,7 @@ defmodule Sanctum.ValidationCredentialTest do
       assert framed.credential_deadline == deadline
 
       {:ok, %{credential: live}} =
-        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 2, frame_id())
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       assert {:ok, %Context{frame: %{mode: :live}}} =
                Sanctum.Caller.establish(ctx.instance, {:frame_credential, live}, entry: :loopback)
@@ -163,7 +157,7 @@ defmodule Sanctum.ValidationCredentialTest do
       frame = frame_id()
 
       {:ok, %{credential: bearer, id: id}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame)
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
       before = Arca.Repo.get(FrameCredential, id)
 
@@ -186,7 +180,7 @@ defmodule Sanctum.ValidationCredentialTest do
       frame = frame_id()
 
       {:ok, %{credential: bearer, id: id}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame)
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
       before = Arca.Repo.get(FrameCredential, id)
 
@@ -213,7 +207,7 @@ defmodule Sanctum.ValidationCredentialTest do
       source: ctx
     } do
       live = frame_id()
-      {:ok, %{id: live_id}} = TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, live)
+      {:ok, %{id: live_id}} = TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, live)
 
       assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, live, @trialled)
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, live_id)
@@ -221,7 +215,7 @@ defmodule Sanctum.ValidationCredentialTest do
       mine = frame_id()
 
       {:ok, %{id: mine_id}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, mine)
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, mine)
 
       {_session, theirs} = session_ctx!(person!("github|https://github.com|validation-other"))
       assert {:error, :not_validated} = TinctureAuth.consume_validation(theirs, mine, @trialled)
@@ -231,7 +225,7 @@ defmodule Sanctum.ValidationCredentialTest do
       expired = frame_id()
 
       {:ok, %{id: expired_id}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, expired)
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, expired)
 
       {1, _} =
         Arca.Repo.update_all(from(f in FrameCredential, where: f.id == ^expired_id),
@@ -246,7 +240,7 @@ defmodule Sanctum.ValidationCredentialTest do
       frame = frame_id()
 
       {:ok, %{credential: bearer, id: id}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame)
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
       {:ok, framed} = establish(bearer)
 
@@ -259,7 +253,7 @@ defmodule Sanctum.ValidationCredentialTest do
       frame = frame_id()
 
       {:ok, %{id: id}} =
-        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame)
+        TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
       # A successor takes the slot over; this member still believes it
       # holds it, so only the consume's own live check stands between it
@@ -281,7 +275,7 @@ defmodule Sanctum.ValidationCredentialTest do
       {{bearer, refusals}, log} =
         with_log([level: :debug], fn ->
           {:ok, %{credential: bearer, id: id}} =
-            TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame)
+            TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame)
 
           refusals = [
             TinctureAuth.suspend_frame(ctx, id),
@@ -453,7 +447,6 @@ defmodule Sanctum.ValidationCredentialRaceTest do
           name: "canvas",
           version: "1.0.3",
           version_digest: @digest,
-          grant_revision: 1,
           frame_id: frame,
           source_kind: "session",
           source_id: "c2Vzc2lvbi1yYWNl",

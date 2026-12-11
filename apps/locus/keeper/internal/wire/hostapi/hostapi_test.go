@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
+	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
 // hostSections are the sections of tests/fixtures/host_api.json this test reads.
@@ -33,6 +35,25 @@ type hostSections struct {
 	AnswerOutcomes     json.RawMessage              `json:"answer_outcomes"`
 	FramesContentTypes json.RawMessage              `json:"frames_content_types"`
 	AnswerBounds       json.RawMessage              `json:"answer_bounds"`
+	GuardedCases       map[string][]guardedCase     `json:"guarded_cases"`
+}
+
+// guardedCase is one call of the vectors' guarded_cases: its callback, the
+// body a runner writes and the answer CYFR writes it, none for an attached
+// fetch answered by frames. Its header and sealing, under its own
+// attempt's keys, are the calls' cases' to hold.
+type guardedCase struct {
+	Name         string          `json:"name"`
+	Why          string          `json:"why"`
+	Callback     string          `json:"callback"`
+	Fields       json.RawMessage `json:"fields"`
+	Body         string          `json:"body"`
+	BodyIVHex    string          `json:"body_iv_hex"`
+	BodySealed   string          `json:"body_sealed"`
+	Header       string          `json:"header"`
+	Answer       *string         `json:"answer"`
+	AnswerIVHex  *string         `json:"answer_iv_hex"`
+	AnswerSealed *string         `json:"answer_sealed"`
 }
 
 func hostVectors(t *testing.T) hostSections {
@@ -202,8 +223,6 @@ func readingOf(t *testing.T, r Reading) map[string]any {
 			e["remediation"] = r.Remediation
 		}
 		return map[string]any{"guest_error": e}
-	case "setup_required":
-		return map[string]any{"setup_required": r.Payload}
 	case "failed":
 		return map[string]any{"failed": r.Message}
 	}
@@ -220,7 +239,7 @@ func TestEveryAnswerOutcomeIsTheCallersAsTheVectorsSay(t *testing.T) {
 	seal, _ := macenvelope.DecodeRoot(top.Keys["attempt_seal_hex"])
 	base := message(t, fields)
 	names := map[Outcome]string{Answered: "answer", Lost: "lost", Uncertain: "uncertain", TooLarge: "too_large"}
-	for _, raw := range wiretest.Cases(t, top.AnswerOutcomes, 49) {
+	for _, raw := range wiretest.Cases(t, top.AnswerOutcomes, 47) {
 		var c struct {
 			Why      string                     `json:"why"`
 			Callback string                     `json:"callback"`
@@ -347,7 +366,7 @@ func TestEveryRefusalTheVectorsCallsAreAnsweredWithIsAnAnswer(t *testing.T) {
 			switch answer.Error {
 			case "unknown_version":
 				want = "lost"
-			case "guest_error", "setup_required", "failed":
+			case "guest_error", "failed":
 				want = answer.Error
 			}
 			got := ""
@@ -370,6 +389,97 @@ func TestEveryRefusalTheVectorsCallsAreAnsweredWithIsAnAnswer(t *testing.T) {
 	}
 }
 
+// Every call of the vectors' guarded_cases, each sequence one attempt's
+// calls in order: its body is the one written of its callback and args,
+// under one number for every decision of one call (a secret's each get its
+// own), and its answer reads as what it carries: its ok value, a guest
+// error, or a refusal by the number, which names the call's own number.
+// The same refusal naming no number is no answer, as the runner reads it.
+func TestEveryGuardedCaseReadsAsTheVectorsWriteIt(t *testing.T) {
+	top := load(t)
+	sequences := []string{}
+	for name := range top.GuardedCases {
+		sequences = append(sequences, name)
+	}
+	sort.Strings(sequences)
+	if got := strings.Join(sequences, " "); got != "attached pin pin_denied secret storage" {
+		t.Fatalf("the guarded cases are %s", got)
+	}
+	read := 0
+	for _, seq := range sequences {
+		numbers := map[string]bool{}
+		for _, c := range top.GuardedCases[seq] {
+			name := seq + " " + c.Name
+			if c.Why == "" {
+				t.Errorf("%s says not why", name)
+			}
+			body, err := wirejson.Object([]byte(c.Body))
+			args, isObject := body["args"].(map[string]any)
+			if err != nil || !isObject {
+				t.Fatalf("%s: a body %s", name, c.Body)
+			}
+			if got := written(t, workerwire.RequestBody(c.Callback, args)); got != c.Body {
+				t.Errorf("%s: wrote %s; want %s", name, got, c.Body)
+			}
+			number, ok := wirejson.Uint(args["ask_no"], wirejson.MaxSafeInteger)
+			if !ok || number < 1 {
+				t.Fatalf("%s: no number in %s", name, c.Body)
+			}
+			numbers[string(args["ask_no"].(wirejson.Number))] = true
+			if c.Answer == nil {
+				if c.Callback != "attached_fetch" {
+					t.Errorf("%s: no answer", name)
+				}
+				continue
+			}
+			answer, err := wirejson.Object([]byte(*c.Answer))
+			if err != nil {
+				t.Fatalf("%s: an answer %s", name, *c.Answer)
+			}
+			reading, ok, _ := readAnswer(c.Callback, *c.Answer)
+			if !ok {
+				t.Errorf("%s: %s is no answer", name, *c.Answer)
+				continue
+			}
+			want := map[string]any{}
+			switch refusal, _ := answer["error"].(string); {
+			case refusal == "":
+				want["ok"] = answer["ok"]
+			case refusal == "guest_error":
+				want["guest_error"] = map[string]any{"type": answer["type"], "message": answer["message"]}
+			default:
+				want["refused"] = refusal
+				if !reflect.DeepEqual(answer["ask_no"], args["ask_no"]) {
+					t.Errorf("%s: %s names another number than %v", name, *c.Answer, args["ask_no"])
+				}
+				delete(answer, "ask_no")
+				if _, ok, _ := readAnswer(c.Callback, written(t, answer)); ok {
+					t.Errorf("%s: %s naming no number is an answer", name, *c.Answer)
+				}
+			}
+			if got := written(t, readingOf(t, reading)); got != written(t, want) {
+				t.Errorf("%s: read as %s; want %s", name, got, written(t, want))
+			}
+			read++
+		}
+		if want := 1; seq == "secret" {
+			if len(numbers) != len(top.GuardedCases[seq]) {
+				t.Errorf("secret: %d numbers for %d gets", len(numbers), len(top.GuardedCases[seq]))
+			}
+		} else if len(numbers) != want {
+			t.Errorf("%s: numbers %v", seq, numbers)
+		}
+	}
+	if read < 20 {
+		t.Fatalf("read %d answers", read)
+	}
+}
+
+// readAnswer is what an opened answer's text reads as for callback.
+func readAnswer(callback, text string) (Reading, bool, bool) {
+	return read(callback, []byte(text))
+}
+
 // A worker service's reports meet what each try met by the same rule, their
 // answers plain: every idempotent vector played as runner_exited and every
 // never-retried one as report_events.
@@ -377,7 +487,7 @@ func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
 	names := map[Outcome]string{Answered: "answer", Lost: "lost", Uncertain: "uncertain", TooLarge: "too_large"}
 	as := map[string]string{"renew": "runner_exited", "take_rate": "report_events"}
 	played := 0
-	for _, raw := range wiretest.Cases(t, load(t).AnswerOutcomes, 49) {
+	for _, raw := range wiretest.Cases(t, load(t).AnswerOutcomes, 47) {
 		var c struct {
 			Why      string            `json:"why"`
 			Callback string            `json:"callback"`
@@ -417,7 +527,7 @@ func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
 			t.Errorf("%s, as %s: %s posted %d, %v; want %s posted %d", c.Why, report, names[r.Outcome], r.Posted, err, c.Outcome, c.Posted)
 		}
 	}
-	if played < 40 {
+	if played < 38 {
 		t.Fatalf("played %d vectors as reports", played)
 	}
 }

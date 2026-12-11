@@ -97,10 +97,7 @@ defmodule PrismWeb.ShellLive do
   activates it. When a validation ends, the shell compares again: a newer
   version written meanwhile that needs validating is validated in its
   turn, each such version once, and otherwise the working version opens.
-  A grant prompt the shell raised for a canvas is withdrawn once the
-  thread is decided for another tincture or another version of it,
-  leaves the screen or falls back. The shell
-  reads its listing (`Prism.TinctureRegistry`) again each time it decides
+  The shell reads its listing (`Prism.TinctureRegistry`) again each time it decides
   a thread's canvas with no frame held, and decides against that one read, so a
   tincture, a canvas or a version installed or removed while the shell is
   open is decided as the registry lists it now. A thread whose canvas is
@@ -110,9 +107,8 @@ defmodule PrismWeb.ShellLive do
   A layout published anywhere for this person (`Cyfr.Bus.LayoutPublished`
   on their own topic) is read again: one naming no thread is the layout,
   read with the list of threads and the daily thread's canvas, and each
-  thread whose canvas changed lets its frame go, and its fallback and a
-  refusal for want of a grant, so the canvas it now runs is decided as it
-  is next shown; one naming a workspace thread is that thread's
+  thread whose canvas changed lets its frame go, and its fallback, so the
+  canvas it now runs is decided as it is next shown; one naming a workspace thread is that thread's
   arrangement, read again when the shell holds it. A thread whose
   listing names another canvas is let go the same way.
 
@@ -192,7 +188,7 @@ defmodule PrismWeb.ShellLive do
   context and the thread's id) in a window of the canvas layer, placed by
   the thread's arrangement (`Prism.Arrangement.browser/1`) and moved,
   resized, minimised and restored through it. A switch freezes the canvas it leaves, whatever it
-  declares, and its apps unless they hold a background grant; a canvas
+  declares, and its apps unless they declare `background`; a canvas
   once opened stays held until the shell ends, its thread runs another
   canvas or leaves the list, or it falls back, and showing it again thaws it, unless its versions now name
   a newer version to validate or another working version: then the held
@@ -250,8 +246,8 @@ defmodule PrismWeb.ShellLive do
   page with Prism's own sentence naming a widget the version declares
   (`Cyfr.Bus.AquaAsk`); `card` runs the canvas's acts on cards as
   `card.act` through the gate as the person, once the Compendium has held
-  them to the frame's thread, its credential's standing on the release and
-  grant, the version's declared acts, the cards and choices the thread's
+  them to the frame's thread, its credential's standing on the release,
+  the version's declared acts, the cards and choices the thread's
   stream publishes now and each act's fields
   (`Compendium.desktop_card/4`), and is answered `card` with its outcome
   and the index of an entry refused; `show` opens a file of a card of the
@@ -357,8 +353,7 @@ defmodule PrismWeb.ShellLive do
   ready.
 
   Falling back discards that canvas's frame, and a validation of it, with
-  their credentials, withdraws a grant prompt it raised, and opens the
-  shipped canvas (`t:local.canvas`) in its place on this glass,
+  their credentials, and opens the shipped canvas (`t:local.canvas`) in its place on this glass,
   with no validation and no write, still bound to that thread. Every app
   over it, every other thread's canvas and the assistant's panel stay as
   they are, and the person goes on
@@ -392,10 +387,7 @@ defmodule PrismWeb.ShellLive do
   the system layer a credential-entry prompt naming the tincture that
   asked; when the prompt closes the
   frame is told, through `frame_credential` and its bridge, whether an
-  entry was saved and nothing else. A frame refused because the person
-  has not granted what its tincture declares now is offered the grant
-  prompt, built from the consent walk's own plan and preview, and opened
-  again once it is confirmed. The shell's `Devices` control opens the
+  entry was saved and nothing else. The shell's `Devices` control opens the
   pairing prompt, where the person pairs or revokes a device, drawn over a
   Dashboard page that covers the desktop as well.
 
@@ -403,9 +395,8 @@ defmodule PrismWeb.ShellLive do
 
   An app asks the person for one of their own acts with `request`, only
   from a frame they see; a canvas asks for none. The Compendium
-  reads it (`Compendium.desktop_request/3`): a grant of an installed
-  entry, offered through the generic grant path as `grant` is, or a
-  call with the preview CYFR built of exactly it, which the system
+  reads it (`Compendium.desktop_request/3`) as a call with the preview
+  CYFR built of exactly it, which the system
   layer's request prompt shows above every frame naming the frame that
   asked and runs once they approve it, as the person framed with the
   frame's thread and tincture, so what it starts is the frame's
@@ -421,7 +412,8 @@ defmodule PrismWeb.ShellLive do
   frame waits at a time: another
   meanwhile is answered `cancelled` `busy` and asks nothing; one the
   domain refuses is answered `refused` with its class, the person never
-  asked; one whose frame this view stops holding is withdrawn, told
+  asked, and a grant, of which there is none to give, `refused`
+  `conflict`; one whose frame this view stops holding is withdrawn, told
   nowhere. A decided request leaves this view, so no later report of its
   prompt runs or answers anything.
 
@@ -550,15 +542,11 @@ defmodule PrismWeb.ShellLive do
       |> assign(:canvas_ready, MapSet.new())
       |> assign(:canvas_died, MapSet.new())
       |> assign(:canvas_deadlines, %{})
-      |> assign(:layout_changed, false)
-      |> assign(:decisions, %{})
       |> assign(:trialled, %{})
       |> assign(:fallbacks, %{})
       |> assign(:noticed, nil)
       |> assign(:spent, MapSet.new())
       |> assign(:credential_prompts, %{})
-      |> assign(:grant_prompts, %{})
-      |> assign(:grant_decisions, %{})
       |> assign(:requests, %{})
       |> assign(:pairing_prompt, nil)
       |> assign(:large_view, nil)
@@ -723,9 +711,9 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The scan walks the athanor's whole entries tree and writes registry
-  # rows — off the LiveView process, one at a time per athanor. A click
-  # while a scan runs rides the running one instead of stacking another.
+  # The athanor's tinctures read again into the shell's registry, off the
+  # LiveView process, one at a time per athanor. A click while a rescan
+  # runs rides the running one instead of stacking another.
   def handle_event("refresh_tinctures", _params, socket) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -744,15 +732,7 @@ defmodule PrismWeb.ShellLive do
           Prima.LoggerContext.restore(logger_metadata)
 
           try do
-            # Through the tool surface, like CompendiumLive's register
-            # button — the scan writes registry rows, and the seam
-            # (ToolSeamTest) holds every console mutation to the same
-            # gates and audit row an agent's would get. It runs to its
-            # end (`run_to_end/2`).
-            run_to_end(ctx.instance, fn ->
-              call_tool(ctx, "entry", %{"action" => "register"})
-              Prism.TinctureRegistry.reload_athanor(ctx.instance, ctx.athanor_id)
-            end)
+            Prism.TinctureRegistry.reload_athanor(ctx.instance, ctx.athanor_id)
           after
             Arca.Cache.delete_match(scan_key)
           end
@@ -761,26 +741,6 @@ defmodule PrismWeb.ShellLive do
         end)
 
         {:noreply, put_flash(socket, :info, "Refreshing tinctures…")}
-    end
-  end
-
-  # Only a public app has an address to share: the server's shared
-  # address (`Cyfr.RuntimeConfig.shared_address/1`) plus its path. A private one copies nothing. The
-  # card is the one pressed, by its publisher and name.
-  def handle_event("copy_url", %{"publisher" => publisher, "name" => name}, socket) do
-    case Enum.find(socket.assigns.tinctures, &(&1.publisher == publisher and &1.name == name)) do
-      %{public: true} = tincture ->
-        url =
-          Cyfr.RuntimeConfig.shared_address(socket.assigns.context.instance) <>
-            Prima.TinctureUrl.path(tincture.athanor_segment, tincture.publisher, tincture.name)
-
-        {:noreply,
-         socket
-         |> push_event("clipboard", %{text: url})
-         |> put_flash(:info, "URL copied to clipboard")}
-
-      _private_or_none ->
-        {:noreply, socket}
     end
   end
 
@@ -902,31 +862,6 @@ defmodule PrismWeb.ShellLive do
   end
 
   def handle_event("frame_gone", _params, socket), do: {:noreply, socket}
-
-  # A frame refused for want of its grant offers the grant again on the
-  # person's press, for the version whose refusal it shows and nothing
-  # decided again: a canvas's as its own refusal asks for it
-  # (`ask_canvas_grant/3`), an app's as its open does. A sheet already
-  # open for that grant stands and nothing more is asked (`offering?/2`).
-  def handle_event("grant_again", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
-    case Frames.find_frame(socket.assigns.frames, frame_id) do
-      %{state: :refused, refusal: :ungranted, key: {:canvas, subject}, reference: reference} ->
-        case ask_canvas_grant(socket, %{id: subject}, reference) do
-          {:ok, asked} -> {:noreply, asked}
-          :error -> {:noreply, socket}
-        end
-
-      %{state: :refused, refusal: :ungranted, tincture_id: tincture_id} = frame ->
-        if offering?(socket.assigns, tincture_id),
-          do: {:noreply, socket},
-          else: {:noreply, offer_grant(socket, frame)}
-
-      _live_another_or_none ->
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("grant_again", _params, socket), do: {:noreply, socket}
 
   # A thread's address names its thread, which the shell's hook hands
   # here: it is shown as the lookup admits it. The hook mounts after this
@@ -1117,10 +1052,7 @@ defmodule PrismWeb.ShellLive do
 
   # Every change to the frames goes through here, so each frame whose
   # state moved between live and frozen is signalled after the credential
-  # transition that moved it, each frame newly refused for want of a
-  # grant is offered the grant prompt — a canvas or validation frame
-  # excepted, whose canvas asks for its grant once, itself
-  # (`ask_canvas_grant/3`) — a canvas's ready deadline runs only while it
+  # transition that moved it, a canvas's ready deadline runs only while it
   # is shown (`ready_deadlines/2`), and a canvas that failed while hidden
   # falls back the moment it is shown.
   defp frames(socket, fun), do: put_frames(socket, fun.(socket.assigns.frames))
@@ -1145,16 +1077,7 @@ defmodule PrismWeb.ShellLive do
         &push_event(&2, "frame_state", &1)
       )
 
-    ungranted =
-      for %{state: :refused, refusal: :ungranted, id: id, key: key} = frame <- Frames.list(later),
-          not Frames.canvas_key?(key),
-          not match?(%{id: ^id}, Frames.get(before, key)),
-          do: frame
-
-    socket =
-      ungranted
-      |> Enum.reduce(socket, &offer_grant(&2, &1))
-      |> drop_orphan_requests()
+    socket = drop_orphan_requests(socket)
 
     # A canvas that failed while hidden is shown: it falls back, as its
     # failure would have had it been shown then.
@@ -1452,10 +1375,9 @@ defmodule PrismWeb.ShellLive do
 
   # A send of acts on cards from the canvas shown live, with no input of
   # the person's. The Compendium holds the list to the frame's thread,
-  # then to its credential still standing on the release and the grant it
-  # was minted under, compared as a frame's admission compares them, so a
-  # canvas kept live across a changed grant or release acts on nothing
-  # under the old one, then to the acts the served version declares, the cards and choices the
+  # then to its credential still standing on the release it was minted
+  # for, compared as a frame's admission compares it, so a canvas kept
+  # live across a changed release acts on nothing under the old one, then to the acts the served version declares, the cards and choices the
   # thread's stream publishes now and each act's fields, the same for
   # every canvas. Then it runs as `card.act` through the gate as the
   # person, under the context that carries the frame's thread and the
@@ -1607,24 +1529,22 @@ defmodule PrismWeb.ShellLive do
   defp app_ask(socket, frame, decoded), do: socket |> drop_message() |> not_run(frame, decoded)
 
   # A frame asked the person for one of their own acts: the Compendium
-  # reads it as a grant of an installed entry or as a call
-  # with CYFR's preview of it, and the system layer asks the person above
-  # every frame, naming the frame. Nothing runs here until they decide.
-  # One request of a frame waits at a time; another meanwhile is
-  # cancelled `busy`, and one the domain refuses is refused with its
-  # class, the person never asked.
+  # reads it as a call with CYFR's preview of it, and the system layer
+  # asks the person above every frame, naming the frame. Nothing runs here
+  # until they decide. One request of a frame waits at a time; another
+  # meanwhile is cancelled `busy`, and one the domain refuses is refused
+  # with its class, the person never asked.
   defp request(socket, frame, %{"operation" => operation, "args" => args} = request) do
     call = request["call"]
 
     if waiting?(socket, frame) do
       unasked(socket, frame, call, "cancelled", "busy")
     else
-      with {:ok, read} <- Compendium.desktop_request(socket.assigns.context, operation, args),
-           {:asks, ask} <- read,
+      with {:ok, {:asks, ask}} <-
+             Compendium.desktop_request(socket.assigns.context, operation, args),
            {:ok, ctx} <- framed(socket.assigns.context, frame) do
         ask_person(socket, frame, call, ask, ctx)
       else
-        {:grant, entry} -> request_grant(socket, frame, call, entry)
         {:error, reason} -> unasked(socket, frame, call, "refused", refusal_class(reason))
       end
     end
@@ -1632,39 +1552,6 @@ defmodule PrismWeb.ShellLive do
 
   defp waiting?(socket, %{id: frame_id}),
     do: Enum.any?(socket.assigns.requests, fn {_id, request} -> request.frame == frame_id end)
-
-  # A grant is offered through the system layer's generic grant path (the
-  # one Aqua's own asks take: Sanctum's preview, which the person confirms
-  # or not). One offer of an entry stands at a time, whatever raised
-  # it; an entry granted with nothing its grant needs missing has
-  # nothing to ask (`conflict`). A grant with a connection it needs
-  # missing is offered again: its sheet asks the person to connect it.
-  defp request_grant(socket, frame, call, entry) do
-    cond do
-      offering?(socket.assigns, entry) ->
-        unasked(socket, frame, call, "cancelled", "busy")
-
-      granted_and_complete?(socket, entry) ->
-        unasked(socket, frame, call, "refused", "conflict")
-
-      true ->
-        {prompt_id, socket} = next_prompt_id(socket, "request")
-        id = Prima.UUID7.request_id()
-
-        case PrismWeb.SystemLayer.grant_prompt(socket, prompt_id, entry) do
-          {:ok, prompt} ->
-            subject = Map.merge(prompt.subject, %{asker: asker(socket, frame), request: id})
-            show_prompt(%{prompt | subject: subject})
-
-            socket
-            |> update(:grant_prompts, &Map.put(&1, prompt_id, {{:entry, entry}, nil}))
-            |> open_request(frame, call, prompt_id, id, :grant, entry)
-
-          {:error, reason} ->
-            unasked(socket, frame, call, "refused", refusal_class(reason))
-        end
-    end
-  end
 
   # One of the person's own acts, on the preview CYFR built of exactly the
   # call that runs once they approve it, which the system layer runs. An
@@ -1692,7 +1579,7 @@ defmodule PrismWeb.ShellLive do
       }
     })
 
-    open_request(socket, frame, call, prompt_id, id, :asks, ask.operation)
+    open_request(socket, frame, call, prompt_id, id, ask.operation)
   end
 
   # The frame that asked, as the person's listing names its tincture.
@@ -1711,10 +1598,10 @@ defmodule PrismWeb.ShellLive do
   # authority on whether it still waits), answered `requested`, and ended
   # `expired` at its bound. Its prompt names it, so the system layer
   # decides it there before it acts.
-  defp open_request(socket, frame, call, prompt_id, id, kind, label) do
+  defp open_request(socket, frame, call, prompt_id, id, label) do
     :ok = Cyfr.Requests.open(socket.assigns.context, id, label)
     timer = Process.send_after(self(), {:request_expired, id}, @request_ttl_ms)
-    request = %{id: id, frame: frame.id, call: call, prompt: prompt_id, kind: kind, timer: timer}
+    request = %{id: id, frame: frame.id, call: call, prompt: prompt_id, timer: timer}
 
     socket
     |> update(:requests, &Map.put(&1, id, request))
@@ -1784,10 +1671,7 @@ defmodule PrismWeb.ShellLive do
 
   defp end_request(socket, request) do
     Process.cancel_timer(request.timer)
-
-    socket
-    |> update(:requests, &Map.delete(&1, request.id))
-    |> update(:grant_prompts, &Map.delete(&1, request.prompt))
+    update(socket, :requests, &Map.delete(&1, request.id))
   end
 
   defp decided_request(socket, request, outcome, reason) do
@@ -1797,8 +1681,9 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # A request's answers, under its call. A `grant` asks for none: it names
-  # no call, and one that asked no one is counted as a dropped message.
+  # A request's answers, under its call. A request that names no call is
+  # answered nothing, and one that asked no one is counted as a dropped
+  # message.
   defp requested(socket, _frame, nil, _id), do: socket
 
   defp requested(socket, frame, call, id),
@@ -1935,39 +1820,6 @@ defmodule PrismWeb.ShellLive do
 
   defp ready?(socket, %{id: id}), do: MapSet.member?(socket.assigns.canvas_ready, id)
 
-  # Whether a grant offer for `entry`, a versionless reference, is open,
-  # whatever raised it: a canvas's request names the entry; a canvas shown
-  # whose grant waits holds the reference pinned to the version it asks
-  # for; an app opened holds its card's id, which is its reference.
-  defp offering?(%{grant_prompts: prompts}, entry), do: offered?(prompts, entry)
-
-  defp offered?(prompts, entry) do
-    Enum.any?(prompts, fn
-      {_id, {{:entry, offered}, _none}} ->
-        offered == entry
-
-      {_id, {{:activation, _subject}, pinned}} ->
-        Prima.EntryRef.to_name_ref(pinned) == {:ok, entry}
-
-      {_id, {_key, tincture_id}} ->
-        tincture_id == entry
-    end)
-  end
-
-  # Granted and complete: the entry's setup plan holds the person's
-  # grant and reads it ready, every need it binds still live. No grant, a
-  # grant missing a connection, and a plan that cannot be read are not, so
-  # the offer's own plan decides them.
-  defp granted_and_complete?(socket, entry) do
-    case PrismWeb.Ops.call_tool(socket, "entry", %{
-           "action" => "setup_plan",
-           "reference" => entry
-         }) do
-      {:ok, %{consent: %{ready: true}}} -> true
-      _not_complete -> false
-    end
-  end
-
   defp died(socket, %{id: id}), do: update(socket, :canvas_died, &MapSet.put(&1, id))
 
   # A listed tincture the canvas opens is the person's open: placed where
@@ -2011,7 +1863,7 @@ defmodule PrismWeb.ShellLive do
   # An app is opened on a subject only of a kind its declaration accepts
   # (`tincture.subjects`); the subject is handed to it, and opening it does
   # nothing more: what the subject names is the app's to read under its
-  # own grant.
+  # own manifest.
   defp accepts(_card, nil), do: :ok
 
   defp accepts(card, %{"kind" => kind}) do
@@ -2651,7 +2503,7 @@ defmodule PrismWeb.ShellLive do
   # a newer revision, the gestures waiting on it made on it, each that
   # still applies — an app another screen closed is not moved — and
   # written again, a bounded number of times. A layout read so is a
-  # publication like any other (`layout_taken/1`).
+  # publication like any other (`read_threads/1`).
   defp replay(socket, subject, round) do
     case read_arrangement(socket, subject) do
       {:ok, read} when round < @conflict_replays ->
@@ -2669,7 +2521,7 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  defp taken(socket, "daily"), do: socket |> assign(:layout_changed, true) |> layout_taken()
+  defp taken(socket, "daily"), do: read_threads(socket)
   defp taken(socket, _thread), do: socket
 
   # The arrangement of `subject` as stored now: the layout, for the daily
@@ -2946,7 +2798,6 @@ defmodule PrismWeb.ShellLive do
   defp show_canvas(socket), do: socket |> show_visible() |> sync_notice()
 
   defp show_visible(socket) do
-    socket = withdraw_hidden(socket)
     %{context: ctx, frames: frames} = socket.assigns
 
     case visible_entry(socket.assigns) do
@@ -2982,19 +2833,12 @@ defmodule PrismWeb.ShellLive do
   # (`reread_listing/1`), and every branch is decided against that one
   # read: what is installed, and as what, is the registry's now, never the
   # listing's from when the shell mounted. What earlier trials of the
-  # canvas were started at a validation's end is forgotten. Deciding is a
-  # decision itself, so every grant prompt the canvas raised before is
-  # stale unless this decision asks for the same pinned reference again
-  # (`ask_canvas_grant/3`), which keeps that prompt as it stands; each
-  # one it does not ask for is withdrawn once it is decided
-  # (`withdraw_unasked/2`).
+  # canvas were started at a validation's end is forgotten.
   defp decide(socket, entry) do
     socket
     |> reread_listing()
     |> update(:trialled, &Map.delete(&1, entry.id))
-    |> decided(entry.id)
     |> decide_canvas(entry)
-    |> withdraw_unasked(entry.id)
   end
 
   defp decide_canvas(socket, entry) do
@@ -3021,7 +2865,7 @@ defmodule PrismWeb.ShellLive do
       {:ok, %{document: document}} ->
         if CanvasValidation.needed?(document, card.version),
           do: validate(socket, entry, card),
-          else: open_working(socket, entry, card, document.working, :else_fallback, :ask)
+          else: open_working(socket, entry, card, document.working, :else_fallback)
 
       {:error, _refused} ->
         enter_fallback(socket, :not_ready)
@@ -3029,23 +2873,17 @@ defmodule PrismWeb.ShellLive do
   end
 
   # The candidate's validation frame. Refused at its open, it holds no
-  # credential and is torn down at once: for want of a grant, the grant
-  # prompt is asked as activation's `consent_required` asks it; otherwise
-  # the working version opens, or the canvas shows the refusal.
+  # credential and is torn down at once: the working version opens, or
+  # the canvas shows the refusal.
   defp validate(socket, %{id: id} = entry, card) do
     ctx = socket.assigns.context
-    socket = socket |> decided(id) |> frames(&CanvasValidation.open(ctx, &1, id, card))
+    socket = frames(socket, &CanvasValidation.open(ctx, &1, id, card))
 
     case Frames.get(socket.assigns.frames, {:validation, id}) do
-      %{state: :refused, refusal: :ungranted} ->
-        socket
-        |> frames(&CanvasValidation.cancel(ctx, &1, id))
-        |> ask_validation_grant(entry, card)
-
       %{state: :refused, refusal: refusal} ->
         socket
         |> frames(&CanvasValidation.cancel(ctx, &1, id))
-        |> show_working(entry, {:else_refuse, refusal}, :ask)
+        |> show_working(entry, {:else_refuse, refusal})
 
       _validating ->
         assign(socket, :showing, :canvas)
@@ -3063,18 +2901,14 @@ defmodule PrismWeb.ShellLive do
     {later, next} = CanvasValidation.conclude(ctx, frames, subject, event, call)
     socket = put_frames(socket, later)
 
-    case {next, visible_entry(socket.assigns)} do
-      {:none, _entry} ->
+    case visible_entry(socket.assigns) do
+      %{id: ^subject} = entry when next != :none ->
         socket
-
-      {_next, %{id: ^subject} = entry} ->
-        socket
-        |> decided(subject)
         |> after_activation(entry, next, tried)
         |> did_not_start(subject, event, trial)
 
-      {_next, _another} ->
-        decided(socket, subject)
+      _another_or_none ->
+        socket
     end
   end
 
@@ -3101,9 +2935,6 @@ defmodule PrismWeb.ShellLive do
           {:showing, reference} ->
             "#{said}; showing #{named(reference)}"
 
-          {:ungranted, reference} ->
-            "#{said}. #{named(reference)} asks for what you have not granted it yet."
-
           {:refused, reference} ->
             "#{said}. #{named(reference)} cannot be opened."
 
@@ -3118,11 +2949,9 @@ defmodule PrismWeb.ShellLive do
   defp named(%{name: name, version: version}), do: "#{name} #{version}"
 
   # What thread `subject`'s place holds, by the canvas frame held there and
-  # that frame's reference: one showing, one refused for want of its grant
-  # or refused otherwise, or none.
+  # that frame's reference: one showing, one refused, or none.
   defp shown(frames, subject) do
     case Frames.get(frames, {:canvas, subject}) do
-      %{state: :refused, refusal: :ungranted, reference: reference} -> {:ungranted, reference}
       %{state: :refused, reference: reference} -> {:refused, reference}
       %{reference: reference} -> {:showing, reference}
       nil -> :none
@@ -3161,14 +2990,7 @@ defmodule PrismWeb.ShellLive do
             socket
             |> update(:trialled, &Map.put(&1, entry.id, MapSet.put(trialled, card.version)))
             |> validate(entry, card),
-          else: working_of(socket, entry, card, versions, fallback, :ask)
-    end
-  end
-
-  defp after_activation(socket, entry, :ask_grant, _tried) do
-    case Frames.resolve(entry.tincture, socket.assigns.canvases) do
-      nil -> assign(socket, :showing, :none)
-      card -> ask_validation_grant(socket, entry, card)
+          else: working_of(socket, entry, card, versions, fallback)
     end
   end
 
@@ -3184,65 +3006,48 @@ defmodule PrismWeb.ShellLive do
 
   # Read the canvas's versions again and open its working version, or,
   # without one, `fallback`: the fallback `not_validated`, or the canvas's
-  # refusal. `ask` is whether a working version refused for want of its
-  # grant asks for it (`open_live/4`).
-  defp show_working(socket, entry, fallback, ask) do
+  # refusal.
+  defp show_working(socket, entry, fallback) do
     case Frames.resolve(entry.tincture, socket.assigns.canvases) do
       nil ->
         assign(socket, :showing, :none)
 
       card ->
         versions = Compendium.canvas_versions(socket.assigns.context, Frames.ref_of(card))
-        working_of(socket, entry, card, versions, fallback, ask)
+        working_of(socket, entry, card, versions, fallback)
     end
   end
 
-  defp working_of(socket, entry, card, {:ok, %{document: %{working: working}}}, fallback, ask),
-    do: open_working(socket, entry, card, working, fallback, ask)
+  defp working_of(socket, entry, card, {:ok, %{document: %{working: working}}}, fallback),
+    do: open_working(socket, entry, card, working, fallback)
 
-  defp working_of(socket, entry, card, {:error, _refused}, fallback, ask),
-    do: open_working(socket, entry, card, nil, fallback, ask)
+  defp working_of(socket, entry, card, {:error, _refused}, fallback),
+    do: open_working(socket, entry, card, nil, fallback)
 
-  defp open_working(socket, _entry, _card, nil, :else_fallback, _ask),
+  defp open_working(socket, _entry, _card, nil, :else_fallback),
     do: enter_fallback(socket, :not_validated)
 
-  defp open_working(socket, entry, _card, nil, {:else_refuse, refusal}, _ask),
+  defp open_working(socket, entry, _card, nil, {:else_refuse, refusal}),
     do: refuse_canvas(socket, entry, refusal)
 
-  defp open_working(socket, entry, card, working, _fallback, ask) do
+  defp open_working(socket, entry, card, working, _fallback) do
     case card_at(socket.assigns.context, card, working) do
-      {:ok, card} -> open_live(socket, entry, card, ask)
+      {:ok, card} -> open_live(socket, entry, card)
       :error -> enter_fallback(socket, :not_ready)
     end
   end
 
   # The live canvas, opened unless a frame of it is held already: that
   # frame, live or refused, stands, and nothing of it is read as this
-  # open's answer. Refused at its own open for want of a grant, it shows
-  # its refusal, never the fallback, and is offered the grant prompt once,
-  # kept as the canvas's (`ask_canvas_grant/3`) — `:quiet` in answer to
-  # the person's dismissal of one, which asks nothing again. Any other
-  # refusal at its own open falls it back (`not_ready`).
-  defp open_live(socket, %{id: subject} = entry, card, ask) do
+  # open's answer. A refusal at its own open falls it back (`not_ready`).
+  defp open_live(socket, %{id: subject} = entry, card) do
     if Frames.get(socket.assigns.frames, {:canvas, subject}) do
       assign(socket, :showing, :canvas)
     else
       ctx = socket.assigns.context
-
-      socket =
-        socket |> decided(subject) |> frames(&Frames.open_thread(ctx, &1, thread_of(entry), card))
+      socket = frames(socket, &Frames.open_thread(ctx, &1, thread_of(entry), card))
 
       case Frames.get(socket.assigns.frames, {:canvas, subject}) do
-        %{state: :refused, refusal: :ungranted} ->
-          refused = assign(socket, :showing, :canvas)
-
-          with :ask <- ask,
-               {:ok, asked} <- ask_canvas_grant(refused, entry, card) do
-            asked
-          else
-            _quiet_or_unavailable -> refused
-          end
-
         %{state: :refused} ->
           enter_fallback(socket, :not_ready)
 
@@ -3256,10 +3061,7 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The canvas shows its refusal, never the fallback. Held as it is, so a
-  # refusal for want of a grant asks nothing again until the canvas is
-  # decided again (`forget_refusal/3`). A refusal newly held is a decision
-  # about the canvas.
+  # The canvas shows its refusal, never the fallback, held as it is.
   defp refuse_canvas(socket, entry, refusal) do
     card =
       Frames.resolve(entry.tincture, socket.assigns.canvases) ||
@@ -3270,22 +3072,11 @@ defmodule PrismWeb.ShellLive do
         assign(socket, :showing, :none)
 
       card ->
-        socket =
-          if Frames.get(socket.assigns.frames, {:canvas, entry.id}),
-            do: socket,
-            else: decided(socket, entry.id)
-
         socket
         |> assign(:frames, Frames.refuse_canvas(socket.assigns.frames, entry.id, card, refusal))
         |> assign(:showing, :canvas)
     end
   end
-
-  # Every decision about a canvas — a trial started, an outcome, an open,
-  # a refusal — is counted, so a grant prompt an earlier decision raised
-  # is known to be stale (`superseded?/2`).
-  defp decided(socket, subject),
-    do: update(socket, :decisions, &Map.update(&1, subject, 1, fn count -> count + 1 end))
 
   # The listed card at `version`: the listed one, or that version's own
   # manifest read from its entry row.
@@ -3325,7 +3116,7 @@ defmodule PrismWeb.ShellLive do
 
     with {:ok, [version | _older]} <- Compendium.shipped_versions(ctx.instance, "t", name),
          {:ok, card} <- shipped_card(socket, name, version) do
-      open_live(socket, entry, card, :ask)
+      open_live(socket, entry, card)
     else
       _unavailable ->
         Logger.info("[ShellLive] the shipped canvas could not be read for #{ctx.athanor_id}")
@@ -3347,9 +3138,7 @@ defmodule PrismWeb.ShellLive do
           name: name,
           version: nil,
           manifest: nil,
-          entry: nil,
-          athanor_segment: nil,
-          public: false
+          entry: nil
         }
 
     card_at(socket.assigns.context, base, version)
@@ -3466,7 +3255,6 @@ defmodule PrismWeb.ShellLive do
 
       true ->
         socket
-        |> forget_refusal(leaving, :ungranted)
         |> frames(&CanvasValidation.cancel(ctx, &1, leaving))
         |> read_held(canvas)
         |> drop_outdated(canvas)
@@ -3508,10 +3296,13 @@ defmodule PrismWeb.ShellLive do
 
   # ---- the list of threads --------------------------------------------------
 
-  # The list of threads and the daily thread's canvas, read whole: a
-  # thread no longer listed leaves with its frames (`drop_thread/2`), and
-  # one whose canvas changed lets its frame go (`let_canvas_go/2`). A read
-  # that fails keeps what this view holds.
+  # The list of threads and the daily thread's canvas, read whole, as
+  # every layout read taken reads them: a thread no longer listed leaves
+  # with its frames (`drop_thread/2`), and one whose canvas changed lets
+  # its frame go and its fallback end (`let_canvas_go/2`). A publication
+  # that keeps each thread's canvas and only arranges keeps every
+  # fallback, so saving a gesture never opens the canvas that failed
+  # again. A read that fails keeps what this view holds.
   defp read_threads(socket) do
     ctx = socket.assigns.context
     before = running(socket.assigns)
@@ -3627,8 +3418,8 @@ defmodule PrismWeb.ShellLive do
   # ---- the fallback ----------------------------------------------------------
 
   # The visible canvas falls back (`Prism.Fallback`): its frame, and a
-  # validation of it, are discarded with their credentials, a grant prompt
-  # it raised is withdrawn, and the shipped canvas opens in its place.
+  # validation of it, are discarded with their credentials, and the
+  # shipped canvas opens in its place.
   # Every app, every other canvas and the assistant stay as they are. A
   # canvas already fallen back stays so: a second death, or the shipped
   # canvas failing in turn, changes nothing.
@@ -3655,14 +3446,8 @@ defmodule PrismWeb.ShellLive do
         kept: kept(socket, entry)
       })
 
-    raised =
-      for {prompt_id, {{:activation, ^subject}, _tincture}} <- socket.assigns.grant_prompts,
-          do: prompt_id
-
     socket
-    |> withdraw_prompts(raised)
     |> update(:fallbacks, &Map.put(&1, subject, %{id: notice_id, fallback: fallback}))
-    |> decided(subject)
     |> frames(fn frames ->
       frames
       |> then(&CanvasValidation.cancel(ctx, &1, subject))
@@ -3701,9 +3486,8 @@ defmodule PrismWeb.ShellLive do
   defp spend(socket, subject), do: update(socket, :spent, &MapSet.put(&1, subject))
 
   # What the fallback's place holds, as its line says it: the shipped
-  # canvas showing, waiting for its grant, or nothing.
+  # canvas showing, or nothing.
   defp standard({:showing, _reference}), do: :showing
-  defp standard({:ungranted, _reference}), do: :ungranted
   defp standard(_refused_or_none), do: :none
 
   # The canvas fallen back whose notice is `notice_id`, if any.
@@ -3760,100 +3544,10 @@ defmodule PrismWeb.ShellLive do
     {"#{kind}-#{seq}", assign(socket, :prompt_seq, seq)}
   end
 
-  # A frame refused because the person has not granted what its tincture
-  # version declares: the grant prompt for that version, whose sheet draws
-  # the preview's rows, the tincture's frame, streams and system actions
-  # among them, and binds the vault entries it needs, when the consent
-  # walk's plan and preview can be read for it
-  # (`PrismWeb.SystemLayer.grant_prompt/4`). Otherwise the frame shows its
-  # refusal.
-  defp offer_grant(socket, %{key: key, tincture_id: tincture_id, reference: reference}) do
-    case grant_prompt(socket, key, tincture_id, Frames.version_ref(reference)) do
-      {:ok, asked} -> asked
-      :error -> socket
-    end
-  end
-
-  # The canvas's grant waits for the person — a validation's activation
-  # answered `consent_required`, or a trial or the live canvas was refused
-  # at its open for want of it: the grant prompt for the tincture version
-  # of the card whose open it was, so the grant records what that version
-  # reads, a working version's as a trial's (the shipped canvas's own for
-  # a canvas fallen back, never the layout's), kept as
-  # `{:activation, subject}`,
-  # once, and answering the canvas's latest decision. While one is open
-  # for the canvas and that tincture, deciding the canvas again asks
-  # nothing more: that prompt stands, as the latest decision's. Confirmed,
-  # the canvas is decided again. While a sheet something else raised (an
-  # app's request, an app's open) offers the same tincture's grant, none
-  # is asked: the canvas shows its refusal as a dismissal of its own sheet
-  # leaves it, and that sheet's confirmation decides it again
-  # (`decide_waiting/2`).
-  defp ask_canvas_grant(socket, %{id: subject}, card) do
-    pinned = Frames.version_ref(card)
-    prompts = socket.assigns.grant_prompts
-    others = Map.reject(prompts, &match?({_id, {{:activation, ^subject}, _pinned}}, &1))
-
-    cond do
-      prompt_id = asking(prompts, subject, pinned) ->
-        {:ok, answering(socket, prompt_id, {:activation, subject})}
-
-      offered?(others, Frames.ref_of(card)) ->
-        :error
-
-      true ->
-        grant_prompt(socket, {:activation, subject}, pinned, pinned)
-    end
-  end
-
-  # The grant prompt open for thread `subject`'s canvas and the tincture
-  # version `pinned` names, if any. One open for another tincture or
-  # another version of that canvas is never taken over, since it names a
-  # grant this decision does not ask for. Publisher and version are both
-  # in `pinned`, so another publisher's tincture of the same name, or
-  # another version of the same one, is another tincture here.
-  defp asking(prompts, subject, pinned) do
-    Enum.find_value(prompts, fn
-      {prompt_id, {{:activation, ^subject}, ^pinned}} -> prompt_id
-      _another -> nil
-    end)
-  end
-
-  # Thread `subject`'s canvas decided: every grant prompt of the canvas
-  # that the decision did not ask for (`superseded?/3`), for another
-  # tincture, another version or none, is withdrawn from the system layer,
-  # which reports nothing for it, and forgotten here, so the person never
-  # sees a prompt for a tincture no longer in front, and its answer never
-  # reaches `grant_closed/4`.
-  defp withdraw_unasked(socket, subject) do
-    unasked =
-      for {prompt_id, {{:activation, ^subject}, _pinned} = prompt} <-
-            socket.assigns.grant_prompts,
-          superseded?(socket.assigns, prompt_id, prompt),
-          do: prompt_id
-
-    withdraw_prompts(socket, unasked)
-  end
-
-  # A canvas's grant prompt stands only while the glass shows that canvas:
-  # once the canvas leaves the screen — its thread runs another or leaves
-  # the list, or the person switches away — its prompts are withdrawn, and showing it again
-  # decides it again.
-  defp withdraw_hidden(socket) do
-    visible = Frames.visible_canvas(socket.assigns.frames)
-
-    hidden =
-      for {prompt_id, {{:activation, subject}, _tincture}} <- socket.assigns.grant_prompts,
-          subject != visible,
-          do: prompt_id
-
-    withdraw_prompts(socket, hidden)
-  end
-
   # A Dashboard page drawn over the desktop covers it (`covered`, told by
   # the desktop's hook as `page_shown`): its layer then draws none of the
-  # prompts a frame can raise, a grant, a frame's credential entry or
-  # request, so nothing of a frame's stands modal over the page's own asks.
+  # prompts a frame can raise, a frame's credential entry or request, so
+  # nothing of a frame's stands modal over the page's own asks.
   # An app keeps running under the page and its bridge forwards a verb
   # without the person's input, so the rule is the layer's, and none of
   # the desktop's handlers decides it. The devices' prompt, which only the
@@ -3866,141 +3560,8 @@ defmodule PrismWeb.ShellLive do
 
   defp covered_at?(_path), do: false
 
-  # Grant prompts `prompt_ids`, withdrawn from the system layer, which
-  # reports nothing for them, and forgotten here.
-  defp withdraw_prompts(socket, prompt_ids) do
-    Enum.each(prompt_ids, &withdraw_prompt/1)
-
-    socket
-    |> update(:grant_prompts, &Map.drop(&1, prompt_ids))
-    |> update(:grant_decisions, &Map.drop(&1, prompt_ids))
-  end
-
-  # A canvas's grant prompt `prompt_id` answers the canvas's latest
-  # decision; any other prompt answers its frame.
-  defp answering(socket, prompt_id, {:activation, subject}) do
-    decision = Map.get(socket.assigns.decisions, subject, 0)
-    update(socket, :grant_decisions, &Map.put(&1, prompt_id, decision))
-  end
-
-  defp answering(socket, _prompt_id, _key), do: socket
-
-  # A validation found the canvas's grant waiting: its prompt, asked with
-  # no trial held. A prompt that cannot be drawn leaves the working
-  # version, or the canvas's refusal, asking nothing more.
-  defp ask_validation_grant(socket, entry, card) do
-    case ask_canvas_grant(socket, entry, card) do
-      {:ok, asked} -> assign(asked, :showing, :canvas)
-      :error -> show_working(socket, entry, {:else_refuse, :ungranted}, :quiet)
-    end
-  end
-
-  defp grant_prompt(socket, key, tincture_id, ref) do
-    {prompt_id, next} = next_prompt_id(socket, "grant")
-
-    case PrismWeb.SystemLayer.grant_prompt(socket, prompt_id, ref) do
-      {:ok, prompt} ->
-        show_prompt(prompt)
-
-        {:ok,
-         next
-         |> update(:grant_prompts, &Map.put(&1, prompt_id, {key, tincture_id}))
-         |> answering(prompt_id, key)}
-
-      {:error, _unavailable} ->
-        :error
-    end
-  end
-
-  # A grant confirmed: the refused frame is opened again where it was, and
-  # a canvas that waited on it is decided again, its refusal first let go.
-  defp granted(socket, {{:activation, subject}, _tincture_id}) do
-    socket
-    |> forget_refusal(subject, :any)
-    |> place()
-  end
-
-  # A grant the canvas asked for opens nothing: no frame waited on it.
-  defp granted(socket, {{:entry, _entry}, nil}), do: socket
-
-  defp granted(socket, {key, tincture_id}) do
-    %{context: ctx, frames: frames} = socket.assigns
-    held = Frames.get(frames, key)
-    socket = frames(socket, &Frames.discard(ctx, &1, key))
-
-    case {key, held} do
-      {{:full, _}, _held} ->
-        launch_tincture(socket, tincture_id)
-
-      # An app opens again where the layout places it.
-      _placed ->
-        place(socket)
-    end
-  end
-
-  # The grant a canvas waited on was dismissed: the working version, or
-  # the canvas's refusal, which stays; nothing is asked again in answer.
-  defp grant_dismissed(socket, {{:activation, subject}, _tincture_id}) do
-    case visible_entry(socket.assigns) do
-      %{id: ^subject} = entry -> show_working(socket, entry, {:else_refuse, :ungranted}, :quiet)
-      _another -> socket
-    end
-  end
-
-  defp grant_dismissed(socket, _frame), do: socket
-
-  # Let go of thread `subject`'s canvas refusal, so the next show decides it
-  # again: `:any` refusal once its grant is confirmed, or one for want of
-  # the grant (`:ungranted`) once the glass leaves it or the layout
-  # changes. A refused frame holds no credential.
-  defp forget_refusal(socket, subject, which) do
-    case Frames.get(socket.assigns.frames, {:canvas, subject}) do
-      %{state: :refused, refusal: refusal} when which in [:any, refusal] ->
-        frames(socket, &Frames.discard(socket.assigns.context, &1, {:canvas, subject}))
-
-      _live_another_or_none ->
-        socket
-    end
-  end
-
-  defp prompt_outcome(socket, id, outcome) do
-    asked = granted_ref(Map.get(socket.assigns.grant_prompts, id))
-
-    socket
-    |> closed(id, outcome)
-    |> decide_waiting(outcome, asked)
-  end
-
-  # The versionless reference a grant prompt asks for, or nil for any
-  # other prompt.
-  defp granted_ref({{:entry, entry}, nil}), do: entry
-  defp granted_ref({{:activation, _subject}, pinned}), do: name_ref(pinned)
-  defp granted_ref({_key, tincture_id}) when is_binary(tincture_id), do: tincture_id
-  defp granted_ref(nil), do: nil
-
-  defp name_ref(pinned) do
-    {:ok, ref} = Prima.EntryRef.to_name_ref(pinned)
-    ref
-  end
-
-  # A grant confirmed on any sheet: the canvas shown that names its
-  # tincture and was refused for want of it is decided again, so no canvas
-  # stays refused for a grant the person holds.
-  defp decide_waiting(socket, :confirmed, ref) when is_binary(ref) do
-    with %{id: subject, tincture: tincture} <- visible_entry(socket.assigns),
-         %{} = card <- Frames.resolve(tincture, socket.assigns.canvases),
-         ^ref <- Frames.ref_of(card) do
-      socket |> forget_refusal(subject, :ungranted) |> place()
-    else
-      _another -> socket
-    end
-  end
-
-  defp decide_waiting(socket, _outcome, _ref), do: socket
-
   defp closed(socket, id, outcome) do
-    %{fallbacks: fallbacks, credential_prompts: credentials, grant_prompts: grants} =
-      socket.assigns
+    %{fallbacks: fallbacks, credential_prompts: credentials} = socket.assigns
 
     cond do
       request = request_of(socket, id) ->
@@ -4017,9 +3578,6 @@ defmodule PrismWeb.ShellLive do
 
       Map.has_key?(credentials, id) ->
         credential_closed(socket, id, Map.fetch!(credentials, id), outcome)
-
-      Map.has_key?(grants, id) ->
-        grant_closed(socket, id, Map.fetch!(grants, id), outcome)
 
       true ->
         socket
@@ -4042,34 +3600,6 @@ defmodule PrismWeb.ShellLive do
         push_event(socket, "frame_credential", %{frame: frame_id, saved: outcome == :confirmed}),
       else: socket
   end
-
-  defp grant_closed(socket, _id, _frame, {:refused, reason}) when reason != :invalid_prompt,
-    do: socket
-
-  defp grant_closed(socket, id, frame, outcome) do
-    stale = superseded?(socket.assigns, id, frame)
-
-    socket =
-      socket
-      |> update(:grant_prompts, &Map.delete(&1, id))
-      |> update(:grant_decisions, &Map.delete(&1, id))
-
-    cond do
-      stale -> socket
-      outcome == :confirmed -> granted(socket, frame)
-      true -> grant_dismissed(socket, frame)
-    end
-  end
-
-  # A canvas's grant prompt acts only while it is its canvas's latest
-  # decision. Once anything has decided the canvas since — a trial
-  # started, an outcome, an open, a refusal — the prompt is stale and acts
-  # on nothing, dismissed or confirmed; the system layer's commit of a
-  # confirmed grant stands, as a stale deadline changes nothing.
-  defp superseded?(assigns, prompt_id, {{:activation, subject}, _tincture_id}),
-    do: Map.get(assigns.grant_decisions, prompt_id) != Map.get(assigns.decisions, subject, 0)
-
-  defp superseded?(_assigns, _prompt_id, _prompt), do: false
 
   # The shelf's programs: what `Opus.Programs.running/1` answers of the
   # person's own sessions, oldest first, and nothing else, but the
@@ -4174,7 +3704,6 @@ defmodule PrismWeb.ShellLive do
       name: t.name,
       publisher: t.publisher,
       athanor_id: t.athanor_id,
-      athanor_segment: t.athanor_segment,
       version: t.version,
       title: t.title,
       tagline: t.tagline,
@@ -4183,8 +3712,7 @@ defmodule PrismWeb.ShellLive do
       entry: t.entry,
       manifest: t.manifest,
       chrome: Map.get(t, :chrome),
-      segments: Map.get(t, :segments),
-      public: visibility(ctx, ref)
+      segments: Map.get(t, :segments)
     }
 
     media = media_base(ctx, card)
@@ -4205,23 +3733,6 @@ defmodule PrismWeb.ShellLive do
     socket
     |> frames(&Frames.prune(ctx, &1, cards(socket)))
     |> place()
-  end
-
-  # Public is an active public profile. A store that could not answer, or
-  # a profile row that could not be decoded, is `:unknown` — never "not
-  # public": the card says it cannot tell and offers no toggle.
-  defp visibility(ctx, ref) do
-    case Sanctum.Consent.profiles(ctx, ref) do
-      {:ok, entries} ->
-        cond do
-          Enum.any?(entries, &(Map.get(&1, :kind) == :public and &1.status == :active)) -> true
-          Enum.any?(entries, &(&1.status == :corrupt)) -> :unknown
-          true -> false
-        end
-
-      {:error, _unreadable} ->
-        :unknown
-    end
   end
 
   # The picker is for when no canvas runs: a thread whose canvas is not
@@ -4247,28 +3758,16 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  defp prompting?(%{
-         credential_prompts: credentials,
-         grant_prompts: grants,
-         pairing_prompt: pairing
-       }),
-       do: credentials != %{} or grants != %{} or not is_nil(pairing)
+  defp prompting?(%{credential_prompts: credentials, pairing_prompt: pairing}),
+    do: credentials != %{} or not is_nil(pairing)
 
-  defp visibility_label(true), do: "public"
-  defp visibility_label(false), do: "private"
-  defp visibility_label(:unknown), do: "unavailable"
-
-  # Where a card's icon and previews are read from: a public tincture's
-  # public address, or a private version's files under the person's asset
-  # credential. A digest or credential that cannot be had shows no images,
-  # never a URL with anything else in it.
-  defp media_base(_ctx, %{public: true} = card),
-    do: {:public, Prima.TinctureUrl.path(card.athanor_segment, card.publisher, card.name)}
-
+  # Where a card's icon and previews are read from: the version's files
+  # under the person's asset credential. A digest or credential that
+  # cannot be had shows no images, never a URL with anything else in it.
   defp media_base(ctx, card) do
     with {:ok, digest} <- Frames.version_digest(ctx, card),
          {:ok, %{credential: credential}} <- TinctureAuth.mint_asset_credential(ctx, digest) do
-      {:private, credential, card}
+      {credential, card}
     else
       {:error, _reason} -> :none
     end
@@ -4285,13 +3784,8 @@ defmodule PrismWeb.ShellLive do
 
   defp media_url(_base, _path), do: nil
 
-  defp served_url({:public, address}, segments),
-    do: address <> "/" <> Enum.map_join(segments, "/", &encode_segment/1)
-
-  defp served_url({:private, credential, card}, segments),
+  defp served_url({credential, card}, segments),
     do: Frames.asset_path(credential, card, segments)
-
-  defp encode_segment(segment), do: URI.encode(segment, &URI.char_unreserved?/1)
 
   defp safe_asset_path?(path) do
     ext = path |> Path.extname() |> String.downcase()
@@ -4334,10 +3828,10 @@ defmodule PrismWeb.ShellLive do
   end
 
   # Every prompt the shell shows is its own: the fallback's notice,
-  # pairing, a credential entry, a grant.
+  # pairing, a credential entry, a frame's request.
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_report(id, outcome, socket) when is_binary(id),
-    do: {:noreply, prompt_outcome(socket, id, outcome)}
+    do: {:noreply, closed(socket, id, outcome)}
 
   def system_layer_report(_id, _outcome, _socket), do: :pass
 
@@ -4414,8 +3908,8 @@ defmodule PrismWeb.ShellLive do
   # view keeps the layout as it holds it, and their write meets any newer
   # revision (`write_layout/2`). A read of the revision this view last
   # read or wrote, its own write announced among them, changes nothing it
-  # holds. Any other read is taken (`layout_taken/1`), then the thread
-  # shown is placed in the posture.
+  # holds. Any other read is taken, with the list of threads read again
+  # (`read_threads/1`), then the thread shown is placed in the posture.
   def handle_info({PrismWeb.CanvasLive, :layout, posture, read}, socket) do
     %{layout_base: layout} = socket.assigns
 
@@ -4424,11 +3918,11 @@ defmodule PrismWeb.ShellLive do
 
     socket =
       if gestures_wait?(socket, "daily") or own,
-        do: assign(socket, :layout_changed, false),
+        do: socket,
         else:
           socket
           |> assign(layout_base: base(read), document: read.document)
-          |> layout_taken()
+          |> read_threads()
 
     {:noreply, socket |> assign(:posture, posture) |> entries() |> place()}
   end
@@ -4451,11 +3945,11 @@ defmodule PrismWeb.ShellLive do
   # The person's layout was published — through the layout tool's edit, by
   # the CLI, the API, a glass paired with them or the assistant: read it
   # again. The change is applied only once that read succeeds
-  # (`layout_taken/1`).
+  # (`read_threads/1`).
   def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, thread: nil}, socket) do
     if user_id == socket.assigns.context.user_id do
       send_update(PrismWeb.CanvasLive, id: "canvas", reload: true)
-      {:noreply, assign(socket, :layout_changed, true)}
+      {:noreply, socket}
     else
       {:noreply, socket}
     end
@@ -4565,22 +4059,13 @@ defmodule PrismWeb.ShellLive do
     {:noreply,
      socket
      |> load_tinctures()
-     |> put_flash(:info, "Tinctures registered and refreshed")}
+     |> put_flash(:info, "Tinctures refreshed")}
   end
 
   # The athanor's tinctures changed, a version installed or removed: the
-  # listing is read again and each canvas placed again against it. A
-  # canvas's refusal for want of its grant is let go only when this change
-  # moved that canvas's own listed version (`let_go_moved/2`), so a newer
-  # version of a canvas whose sheet is open replaces that sheet, and a
-  # sheet the person dismissed is not asked again for another tincture's
-  # change.
-  def handle_info(%Cyfr.Bus.Tinctures{kind: :changed}, socket) do
-    listed = listed_versions(socket)
-    socket = read_listing(socket)
-
-    {:noreply, socket |> let_go_moved(listed) |> follow_listing()}
-  end
+  # listing is read again and each canvas placed again against it.
+  def handle_info(%Cyfr.Bus.Tinctures{kind: :changed}, socket),
+    do: {:noreply, socket |> read_listing() |> follow_listing()}
 
   def handle_info(%Cyfr.Bus.Tinctures{}, socket), do: {:noreply, socket}
 
@@ -4618,52 +4103,6 @@ defmodule PrismWeb.ShellLive do
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
-  end
-
-  # A layout read taken whole: a canvas's refusal for want of its grant is
-  # let go when the read follows a publication, so the thread is decided
-  # again, and the list of threads and the daily thread's canvas are read
-  # with it (`read_threads/1`), so a thread whose canvas the layout
-  # changed lets its frame go and its fallback end. A publication that
-  # keeps each thread's canvas and only arranges keeps every fallback, so
-  # saving a gesture never opens the canvas that failed again. Before a
-  # read succeeds nothing of it is applied.
-  defp layout_taken(%{assigns: %{layout_changed: false}} = socket), do: read_threads(socket)
-
-  defp layout_taken(socket) do
-    socket
-    |> assign(:layout_changed, false)
-    |> let_go_ungranted()
-    |> read_threads()
-  end
-
-  # Each thread's canvas as the listing names it: the pinned reference of
-  # its listed version, or nil when it is not listed.
-  defp listed_versions(socket) do
-    for entry <- socket.assigns.arrangement || [], into: %{} do
-      card = Frames.resolve(entry.tincture, socket.assigns.canvases)
-      {entry.id, card && Frames.version_ref(card)}
-    end
-  end
-
-  # The refusal for want of its grant of each canvas whose listed version
-  # moved from `before` (`listed_versions/1`) let go, so the next placing
-  # decides that thread again; every other refusal stands.
-  defp let_go_moved(socket, before) do
-    now = listed_versions(socket)
-
-    for %{key: {:canvas, subject}} <- Frames.list(socket.assigns.frames),
-        Map.get(before, subject) != Map.get(now, subject),
-        reduce: socket,
-        do: (socket -> forget_refusal(socket, subject, :ungranted))
-  end
-
-  # Every canvas's refusal for want of its grant let go, so the next
-  # placing decides that thread again.
-  defp let_go_ungranted(socket) do
-    for %{key: {:canvas, subject}} <- Frames.list(socket.assigns.frames),
-        reduce: socket,
-        do: (socket -> forget_refusal(socket, subject, :ungranted))
   end
 
   # Every frame credential this view minted is revoked as it ends — the
@@ -5074,19 +4513,6 @@ defmodule PrismWeb.ShellLive do
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
           <span class="truncate text-base font-semibold text-text-primary">{@tincture.name}</span>
-          <span
-            data-tincture-visibility={visibility_label(@tincture.public)}
-            class={[
-              "shrink-0 rounded px-1.5 py-0.5 text-xs font-medium",
-              case @tincture.public do
-                true -> "bg-green-500/15 text-green-500"
-                false -> "bg-yellow-500/15 text-yellow-500"
-                :unknown -> "bg-surface-raised text-text-muted"
-              end
-            ]}
-          >
-            {visibility_label(@tincture.public)}
-          </span>
         </div>
         <div :if={@tincture.tagline || @tincture.title} class="truncate text-xs text-text-muted">
           {@tincture.tagline || @tincture.title}
@@ -5101,16 +4527,6 @@ defmodule PrismWeb.ShellLive do
           class="rounded-lg bg-accent-primary px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
         >
           Launch
-        </button>
-        <button
-          :if={@tincture.public == true}
-          phx-click="copy_url"
-          phx-value-publisher={@tincture.publisher}
-          phx-value-name={@tincture.name}
-          class="rounded-lg border border-border-default bg-surface-raised px-3 py-1.5 text-xs text-text-secondary transition-colors hover:text-text-primary"
-          title="Copy public URL"
-        >
-          Copy URL
         </button>
         <button
           phx-click="open_report"

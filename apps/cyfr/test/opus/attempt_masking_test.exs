@@ -3,8 +3,9 @@
 
 defmodule Opus.AttemptMaskingTest do
   @moduledoc """
-  A run's attempt is the one place its credentials are masked: the vault
-  field unsealed for it at attach and every OAuth token it dispenses are
+  A run's attempt is the one place its credentials are masked: a vault
+  field it attached to a request and every OAuth token it dispenses after
+  its line are
   masked in the events its guest emits, in the text its emitter still holds
   when the run closes — which goes out before the terminal row — and in the
   output, the result payload, a failure message, the lifecycle events and
@@ -15,7 +16,8 @@ defmodule Opus.AttemptMaskingTest do
   text its emitter holds back, nor what a call carried.
 
   Every call reaches the attempt as its runner's does: a signed host call
-  (`Opus.Host`). The vault field begins with the token, so text
+  (`Opus.Host`). Attach hands nothing over. The vault field begins with
+  the token, so text
   that ends in the token is held back as the possible start of the field
   until the token is dispensed.
   """
@@ -35,16 +37,17 @@ defmodule Opus.AttemptMaskingTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
-    ctx = Sanctum.TestContext.local(:api)
-    fixture = attached!()
+    Cyfr.Test.QuestionFixtures.isolate!()
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
+    fixture = attached!(ctx)
     :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
+    masking!(fixture, @field)
 
     {:ok, ctx: ctx, fixture: fixture, id: fixture.execution_id}
   end
 
   test "a dispensed token and the vault field are masked in the events, output, row, payload and answers",
        %{ctx: ctx, fixture: fixture, id: id} do
-    assert fixture.secrets == %{"KEY" => @field}
     assert %{"ok" => @token} = token(fixture)
 
     assert %{"sequence" => _} =
@@ -123,21 +126,23 @@ defmodule Opus.AttemptMaskingTest do
     refute_unmasked(live_events())
   end
 
-  test "a token asked for while the run closes is masked, and one asked for after it is never dispensed",
+  test "a token dispensed before the run closes is masked, and one asked for after it is never dispensed",
        %{fixture: fixture, id: id} do
     attempt = fixture.pid
+    # A token's call is three steps of the attempt's (its chain, its line,
+    # its dispense): one dispensed before the close is in the set it masks
+    # with, and one whose first step reaches the attempt after the close
+    # is answered ended.
+    assert %{"ok" => @token} = token(fixture)
     :sys.suspend(attempt)
 
-    during = Task.async(fn -> token(fixture) end)
-    wait_until(fn -> queued(attempt) == 1 end)
     closing = Task.async(fn -> complete(fixture, %{"said" => @token}) end)
-    wait_until(fn -> queued(attempt) == 2 end)
+    wait_until(fn -> queued(attempt) == 1 end)
     after_close = Task.async(fn -> token(fixture) end)
-    wait_until(fn -> queued(attempt) == 3 end)
+    wait_until(fn -> queued(attempt) == 2 end)
 
     :sys.resume(attempt)
 
-    assert %{"ok" => @token} = Task.await(during)
     assert %{"ok" => %{"said" => @redacted}} = Task.await(closing)
     # The close ended the row under this runner's claim: a call after it
     # is answered ended, and nothing is dispensed.
@@ -180,7 +185,8 @@ defmodule Opus.AttemptMaskingTest do
     {opener, ref} =
       spawn_monitor(fn ->
         Arca.Instance.bind(instance(), fn ->
-          fixture = attached!()
+          fixture = attached!(ctx)
+          masking!(fixture, @field)
           :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
           emit!(fixture, %{"type" => "text.delta", "text" => "held " <> @token})
           send(test, {:opened, fixture})
@@ -220,7 +226,7 @@ defmodule Opus.AttemptMaskingTest do
     refute_bytes(status)
 
     state = :sys.get_state(fixture.pid)
-    assert map_size(state.secrets) == 1
+    assert length(state.dispensed) == 1
     assert map_size(state.emit.held) == 1
     refute_unmasked(state)
     refute_unmasked(state.emit)
@@ -284,91 +290,110 @@ defmodule Opus.AttemptMaskingTest do
     assert :binary.match(:erlang.term_to_binary(status), attached) == :nomatch
   end
 
-  describe "what attach hands over" do
-    test "an attach-only entry discloses nothing, and the run goes on" do
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          vault: %{kind: "api_key", fields: %{"KEY" => "sk-attach-only"}, disclose: false}
-        )
+  # A run of a reagent declaring the OAuth need `gh` (Google), shipped
+  # into the person's athanor, and the person's OAuth entry whose access
+  # token is the token, its line standing allowed always for the run's
+  # caller with that entry.
+  defp attached!(ctx) do
+    name = "masking-#{System.unique_integer([:positive])}"
 
-      assert fixture.secrets == %{}
-      assert Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id).status == "running"
-      assert Process.alive?(fixture.pid)
-    end
-
-    test "a provided value is handed over whole" do
-      ctx = Sanctum.TestContext.local(:api)
-
-      {pinned, _entry} =
-        AttemptFixtures.vault_authority!(ctx, %{kind: "api_key", fields: %{"KEY" => "k"}})
-
-      {:ok, destination} = Prima.Destination.from_map(%{"hosts" => ["db.example"]})
-      rule = %{in: "header", name: "apikey", template: "{value}"}
-
-      provided = %{
-        pinned
-        | resources: %Prima.Authority.Blob.Edge{
-            vault: %{
-              provided: %{destination: destination, values: %{"anon_key" => "pk"}, attach: rule}
-            }
-          }
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "caps" => %{
+        "egress" => %{
+          "domains" => ["www.googleapis.com"],
+          "methods" => ["GET"],
+          "schemes" => ["https"]
+        }
+      },
+      "needs" => %{
+        "gh" => %{
+          "type" => "oauth:google",
+          "reason" => "to read your calendar",
+          "scopes" => ["fixture.scope"],
+          "hosts" => ["www.googleapis.com"],
+          "disclose" => true
+        }
       }
+    }
 
-      assert %{secrets: %{"anon_key" => "pk"}} =
-               AttemptFixtures.attached!(ctx: ctx, authority: provided)
-    end
+    {:ok, reagent} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
+        manifest: manifest
+      )
 
-    test "a share is never disclosed, and an edge of a scope none names closes the run" do
-      ctx = Sanctum.TestContext.local(:api)
-      vault = %{kind: "api_key", fields: %{"KEY" => "k"}}
-
-      # Attach reads the edge the attempt holds: each case rewrites it there,
-      # over an attempt opened on the athanor's own disclosed entry.
-      rescoped = fn change ->
-        fixture = AttemptFixtures.attached!(ctx: ctx, vault: vault, attach: false)
-
-        :sys.replace_state(fixture.pid, fn state ->
-          update_in(state.authority.resources.vault, change)
-        end)
-
-        {fixture, AttemptFixtures.call(fixture, "attach", %{"assignment" => fixture.assignment})}
+    needs =
+      for need <- Prima.Manifest.Needs.from_manifest(manifest), into: %{} do
+        {need.name,
+         %{
+           provider: need.qualifier,
+           fields: need.fields,
+           scopes: need.scopes,
+           attach: need.attach
+         }}
       end
 
-      # A share's edge names the share and its scope; CYFR attaches its
-      # owner's key and hands the guest nothing.
-      {_share, answer} = rescoped.(&%{&1 | entry_id: "shr_never", scope: "share"})
-      assert %{"ok" => secrets} = answer
-      assert secrets == %{}
+    fixture =
+      AttemptFixtures.attached!(
+        ctx: ctx,
+        authority: %{
+          Prima.Authority.zero()
+          | resources: %Prima.Authority.Blob.Edge{needs: needs}
+        },
+        entry_ref: Prima.EntryRef.build("r", "local", name, "1.0.0"),
+        release_digest: reagent.release_digest
+      )
 
-      # The athanor's own disclosed entry, under a scope no clause names, is
-      # never read as the athanor's own: nothing is handed over and the run
-      # closes setup_required.
-      {unknown, answer} = rescoped.(&%{&1 | scope: "elsewhere"})
+    {:ok, oauth} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "#{name} calendar",
+        kind: "oauth",
+        provider_hint: "google",
+        oauth: %{"access_token" => @token},
+        oauth_scopes: ["fixture.scope"],
+        disclose: true,
+        destination: %{"hosts" => ["www.googleapis.com"], "scheme" => "https"}
+      })
 
-      assert %{"error" => "setup_required", "payload" => %{"reason" => "connection_not_granted"}} =
-               answer
+    {:ok, caller} = Opus.Record.caller(fixture.record)
 
-      assert {:error, {:setup_required, %{reason: :connection_not_granted}}} =
-               AttemptWaiter.await(unknown.pid, unknown.close)
-    end
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        name,
+        "credential gh google",
+        Sanctum.Questions.line_digest("credential gh google"),
+        %Prima.Question.Standing{effect: :allow, caller: caller},
+        %{vault_entry_id: oauth.id}
+      )
+
+    fixture
   end
 
-  # ---------------------------------------------------------------------------
-
-  # An attempt whose edge binds a vault entry holding the field and an OAuth
-  # bundle whose access token is the token.
-  defp attached! do
-    AttemptFixtures.attached!(
-      ctx: Sanctum.TestContext.local(:api),
-      vault: %{kind: "oauth", fields: %{"KEY" => @field}, oauth: %{"access_token" => @token}}
-    )
+  # `value` in the attempt's masking set, as an attached request's value
+  # joins it (`Opus.Host.AttachedFetch`).
+  defp masking!(fixture, value) do
+    assert :ok =
+             Opus.Attempt.call(
+               instance(),
+               fixture.execution_id,
+               AttemptFixtures.caller(fixture),
+               {:attached, value}
+             )
   end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
+  # Each a guarded call of its own, under a number of its own.
   defp token(fixture),
-    do: AttemptFixtures.call(fixture, "oauth_token", %{"provider" => "google"})
+    do:
+      AttemptFixtures.call(fixture, "oauth_token", %{
+        "ask_no" => System.unique_integer([:positive]),
+        "provider" => "google"
+      })
 
   defp push(fixture, event) do
     AttemptFixtures.call(fixture, "push_deltas", %{

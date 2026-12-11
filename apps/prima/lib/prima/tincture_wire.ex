@@ -21,12 +21,19 @@ defmodule Prima.TinctureWire do
     * `action` — run a system action the tincture declares: `operation`
       (`tool.action`) and `args`.
 
-  A public tincture's page opened at its address has no frame credential:
-  its requests carry no bearer and name the tincture instead, as
+  A tincture's page opened at its address as a top-level page, as Aqua's
+  browser opens one, has no frame credential: its requests carry no
+  bearer and name the tincture instead, as
   `public: {"athanor", "publisher", "name"}` (the athanor's URL segment,
-  the publisher and the name, `public_identity?/1`). The endpoint admits
-  such a request only for a tincture that is public, under its public
-  profile.
+  the publisher and the name, `public_identity?/1`). Aqua's browser
+  answers them as Aqua's calls (`Aqua.PageCalls`); the endpoint admits
+  none.
+
+  An `invoke` whose page hears its run's events may carry `ev`, the event
+  token the SDK mints for that invoke (`event_token?/1`). A page in Aqua's
+  browser is answered one object, so its run's events reach it apart from
+  the answer, each under that token (`Opus.Browser.event/6`), and the SDK
+  hands each to the invoke the token names.
 
   A body carries `v`, the wire version; one at no version or another is
   refused before anything else is read. An answer is
@@ -144,9 +151,8 @@ defmodule Prima.TinctureWire do
       on that page to open at; which pages exist, and which take a record,
       are Prism's;
     * `request` — an app's: ask the person for an act only they may do:
-      `args.operation`, `grant` or an operation's name (`tool.action`,
-      `request_operation?/1`), `args.args`, its arguments (an object; for
-      a grant exactly `ref`, an entry's reference, `Prima.EntryRef`),
+      `args.operation`, an operation's name (`tool.action`,
+      `request_operation?/1`), `args.args`, its arguments (an object),
       and `args.call`, the number its answers carry back (`call?/1`).
       Which operations an app may ask for, what the person is shown and
       what runs are the shell's: the frame performs nothing;
@@ -314,7 +320,6 @@ defmodule Prima.TinctureWire do
   @request_outcomes ~w(approved refused cancelled)
   @request_cancel_reasons ~w(busy expired dismissed)
   @declined "declined"
-  @grant_operation "grant"
   @ended_reasons ~w(frame_suspended)
 
   @frame_id ~r/\A[A-Za-z0-9_-]{8,64}\z/
@@ -337,6 +342,7 @@ defmodule Prima.TinctureWire do
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
   @subject_id ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@\/-]{0,255}\z/
   @request_id ~r/\Areq_[A-Za-z0-9_-]{16,64}\z/
+  @event_token ~r/\A[0-9a-f]{32}\z/
   @accent ~r/\A#[0-9a-f]{6}\z/
   @locale ~r/\A[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,7}\z/
   @time_zone ~r/\A[A-Za-z][A-Za-z0-9_+-]{0,31}(\/[A-Za-z0-9][A-Za-z0-9_+-]{0,31}){0,2}\z/
@@ -364,12 +370,12 @@ defmodule Prima.TinctureWire do
           | :card
           | :key
 
-  @typedoc "The public tincture a request names in place of a bearer."
+  @typedoc "The tincture a page at its address names in place of a bearer."
   @type public_identity :: %{athanor: String.t(), publisher: String.t(), name: String.t()}
 
   @typedoc """
   A decoded request: the kind's fields, atom-keyed, with `public` only
-  when the body names a public tincture. An invoke names a reagent's
+  when the body names a tincture by its address. An invoke names a reagent's
   function and its arguments; an action names a system operation.
   """
   @type request :: invoke_request() | action_request()
@@ -379,6 +385,7 @@ defmodule Prima.TinctureWire do
           required(:ref) => String.t(),
           required(:function) => String.t(),
           required(:args) => map(),
+          optional(:ev) => String.t(),
           optional(:public) => public_identity()
         }
 
@@ -555,18 +562,12 @@ defmodule Prima.TinctureWire do
   @spec max_function_name_bytes() :: pos_integer()
   def max_function_name_bytes, do: @max_function_name_bytes
 
-  @doc "The operation a request for a grant names: `grant`."
-  @spec grant_operation() :: String.t()
-  def grant_operation, do: @grant_operation
-
   @doc """
-  Whether `operation` is one a request may name by its form: `grant`, or
-  an operation's name (`tool.action`). Which of them the shell asks the
+  Whether `operation` is one a request may name by its form: an
+  operation's name (`tool.action`). Which of them the shell asks the
   person for is the shell's.
   """
   @spec request_operation?(term()) :: boolean()
-  def request_operation?(@grant_operation), do: true
-
   def request_operation?(operation),
     do: is_binary(operation) and Prima.Manifest.Tincture.operation_name?(operation)
 
@@ -592,7 +593,7 @@ defmodule Prima.TinctureWire do
   def frame_id?(id), do: is_binary(id) and Regex.match?(@frame_id, id)
 
   @doc """
-  Whether `identity` names a public tincture: an athanor URL segment
+  Whether `identity` names a tincture by its address: an athanor URL segment
   (`@<namespace>`), a publisher and a name, and nothing else.
   """
   @spec public_identity?(term()) :: boolean()
@@ -635,8 +636,8 @@ defmodule Prima.TinctureWire do
 
   @doc """
   The JSON body of a `kind` request with `fields` (atom-keyed, as
-  `decode_request/2` answers), naming the public tincture when `fields`
-  carry `public`.
+  `decode_request/2` answers), naming the tincture by its address when
+  `fields` carry `public`.
   """
   @spec request(kind(), map()) :: map()
   def request(kind, %{public: %{athanor: athanor, publisher: publisher, name: name}} = fields) do
@@ -644,6 +645,9 @@ defmodule Prima.TinctureWire do
     |> request(Map.delete(fields, :public))
     |> Map.put("public", %{"athanor" => athanor, "publisher" => publisher, "name" => name})
   end
+
+  def request(:invoke, %{ev: ev} = fields),
+    do: fields |> Map.delete(:ev) |> then(&request(:invoke, &1)) |> Map.put("ev", ev)
 
   def request(:invoke, %{ref: ref, function: function, args: args}),
     do: %{"v" => @version, "ref" => ref, "function" => function, "args" => args}
@@ -654,7 +658,8 @@ defmodule Prima.TinctureWire do
   @doc """
   A decoded `kind` request body, or `{:error, sentence}`: a body at no
   version or another, a missing or malformed field, a field the kind
-  does not carry, or a `public` that names no public tincture.
+  does not carry, an invoke's `ev` that is no event token, or a `public`
+  that names no tincture by its address.
   """
   @spec decode_request(kind(), term()) :: {:ok, request()} | {:error, String.t()}
   def decode_request(kind, %{"v" => @version} = body) when is_map_key(@routes, kind) do
@@ -670,14 +675,14 @@ defmodule Prima.TinctureWire do
   def decode_request(kind, _body) when is_map_key(@routes, kind),
     do: {:error, "the body must be an object"}
 
-  defp fields(:invoke), do: ~w(v ref function args)
+  defp fields(:invoke), do: ~w(v ref function args ev)
   defp fields(:action), do: ~w(v operation args)
 
   defp fields(:invoke, body) do
     with {:ok, ref} <- reagent_ref(body["ref"]),
          {:ok, function} <- function(body["function"]),
          {:ok, args} <- args(body) do
-      {:ok, %{ref: ref, function: function, args: args}}
+      ev(%{ref: ref, function: function, args: args}, body)
     end
   end
 
@@ -688,7 +693,23 @@ defmodule Prima.TinctureWire do
     end
   end
 
-  @public_refusal "public must name a public tincture: athanor, publisher and name"
+  defp ev(fields, %{"ev" => ev}) do
+    if event_token?(ev),
+      do: {:ok, Map.put(fields, :ev, ev)},
+      else: {:error, "ev must be an event token: 32 lowercase hexadecimal digits"}
+  end
+
+  defp ev(fields, _body), do: {:ok, fields}
+
+  @doc """
+  Whether `value` is an event token: what the SDK mints for an invoke
+  whose page hears its run's events, 32 lowercase hexadecimal digits.
+  """
+  @spec event_token?(term()) :: boolean()
+  def event_token?(value) when is_binary(value), do: Regex.match?(@event_token, value)
+  def event_token?(_value), do: false
+
+  @public_refusal "public must name a tincture by its address: athanor, publisher and name"
 
   defp public(fields, %{"public" => %{} = public}) when map_size(public) == 3 do
     identity = %{
@@ -705,14 +726,12 @@ defmodule Prima.TinctureWire do
   defp public(_fields, %{"public" => _other}), do: {:error, @public_refusal}
   defp public(fields, _body), do: {:ok, fields}
 
-  defp reagent_ref(ref) when is_binary(ref) do
-    case Prima.EntryRef.parse(ref) do
+  defp reagent_ref(ref) do
+    case is_binary(ref) and Prima.EntryRef.parse(ref) do
       {:ok, %{kind: "r"}} -> {:ok, ref}
       _other -> {:error, "ref must be a reagent's reference"}
     end
   end
-
-  defp reagent_ref(_ref), do: {:error, "ref must be a reagent's reference"}
 
   defp function(function) do
     if function_name?(function),
@@ -1480,13 +1499,10 @@ defmodule Prima.TinctureWire do
        when map_size(args) == 3 do
     cond do
       not request_operation?(operation) ->
-        {:error, "a request names grant or an operation, tool.action"}
+        {:error, "a request names an operation, tool.action"}
 
       not (is_map(request_args) and not is_struct(request_args)) ->
         {:error, "a request's args are an object"}
-
-      operation == @grant_operation and not grant_args?(request_args) ->
-        {:error, "a request for a grant names exactly an entry's reference"}
 
       not call?(call) ->
         {:error, "a request's call is a whole number from 1 to #{@max_call}"}
@@ -1576,16 +1592,6 @@ defmodule Prima.TinctureWire do
   # points, as both ends count them.
   defp words?(words) when is_binary(words), do: Prima.Card.words_fit?(words)
   defp words?(_words), do: false
-
-  # Exactly `ref`, an entry's reference: a reagent's or a tincture's.
-  defp grant_args?(%{"ref" => ref} = args) when map_size(args) == 1 do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, %{kind: kind}} -> kind in Prima.EntryRef.kinds()
-      _ -> false
-    end
-  end
-
-  defp grant_args?(_args), do: false
 
   defp only(map, keys) do
     case map |> Map.keys() |> Enum.reject(&(&1 in keys)) do

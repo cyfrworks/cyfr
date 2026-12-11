@@ -5,13 +5,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   @moduledoc """
   The tincture data routes (`/_f/v1/invoke`, `/_f/v1/action`): a frame's
   per-open credential as a bearer and nothing else, held at every request
-  to its row, its source, the version it opened and the grant it was
-  opened under; the tincture's declaration as the grant, enforced before
-  dispatch; a public tincture's page admitted under its public profile
-  only; and the per-frame invocation rate.
-
-  A frame whose page connects to origins beyond the endpoint is admitted
-  as any frame is: by its credential, its version and its grant.
+  to its row, its source and the release of the version it opened; the
+  tincture's declaration bounding what it reaches, enforced before
+  dispatch; no request without a frame credential, whatever tincture it
+  names; and the per-frame invocation rate.
 
   A canvas's credential, a validation trial's among them, is refused on
   these routes (`canvas_path_required`) before any charge, and a canvas's
@@ -83,75 +80,6 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
     {:ok, source: source, session: session}
   end
-
-  for damage <- [:node, :ingress], route <- [:action, :invoke] do
-    test "a frame whose grant lost its own #{damage} is refused its #{route} as a damaged head",
-         %{source: source} do
-      damage = unquote(damage)
-      route = unquote(route)
-      name = "lost-#{damage}-#{route}"
-      ref = "t:local.#{name}"
-
-      digest =
-        tincture!(
-          source,
-          name,
-          %{"connect" => ["api.beyond.example"], "actions" => ["system.status"]},
-          [%{"ref" => "r:local.echo", "reason" => "echo"}]
-        )
-
-      frame = frame!(source, name, digest)
-      assert action(frame.bearer, "system.status").status == 200
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          source,
-          %{
-            id: "prof_" <> String.replace(name, "-", "_"),
-            kind: :owner,
-            source_ref: ref,
-            label: "default",
-            status: :active
-          },
-          %{
-            id: "cons_lost_#{damage}_#{route}",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: :live,
-            commit_digest: "sha256:commit",
-            resolved_policy: lost_policy(damage, ref),
-            activation: %{ref => "sha256:act"}
-          }
-        )
-
-      assert %{class: "corrupt"} = refused(lost_request(route, frame.bearer), route)
-    end
-  end
-
-  # A head's policy that lost the tincture's own node, or kept the node and
-  # lost its ingress.
-  defp lost_policy(:node, _ref), do: Jason.encode!(%{"canonical" => "jcs-1", "nodes" => %{}})
-
-  defp lost_policy(:ingress, ref),
-    do:
-      Jason.encode!(%{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          ref => %{"limits" => Prima.Test.AuthorityFixtures.limits_map(), "edges" => %{}}
-        }
-      })
-
-  defp lost_request(:action, bearer), do: action(bearer, "system.status")
-
-  defp lost_request(:invoke, bearer),
-    do:
-      data(
-        :invoke,
-        TinctureWire.request(:invoke, %{ref: "r:local.echo:1.0.0", function: "api#run", args: %{}}),
-        bearer: bearer
-      )
 
   # ---------------------------------------------------------------------------
   # Fixtures
@@ -238,36 +166,16 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
   defp frame_id, do: "frm_data_#{System.unique_integer([:positive])}"
 
-  # A public tincture's address names its athanor by its route segment.
-  defp address(ctx) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
-    Sanctum.Tenancy.Athanors.route_slug(athanor)
-  end
-
-  # The frame the shell would open for `name`: its credential, row id and
-  # frame id, minted at `revision`, or by default at the revision of the
-  # grant the version opens under, granted first as the person would grant
-  # it (`Sanctum.Test.ConsentFixtures.grant_tincture!/3`) when it holds none.
-  defp frame!(source, name, digest, revision \\ nil) do
+  # The frame the shell would open for `name` at the release `digest`: its
+  # credential, row id and frame id.
+  defp frame!(source, name, digest) do
     reference = %{publisher: "local", name: name, version: @version}
-    revision = revision || standing_revision!(source, name)
     frame = frame_id()
 
     {:ok, %{credential: bearer, id: id}} =
-      TinctureAuth.mint_frame_credential(source, reference, digest, revision, frame)
+      TinctureAuth.mint_frame_credential(source, reference, digest, frame)
 
     %{bearer: bearer, id: id, frame_id: frame}
-  end
-
-  defp standing_revision!(source, name) do
-    case Sanctum.Consent.tincture_grant(source, "t:local.#{name}:#{@version}") do
-      {:ok, %{revision: revision}} ->
-        revision
-
-      {:error, :ungranted} ->
-        Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
-        1
-    end
   end
 
   defp data(kind, body, opts \\ []) do
@@ -329,7 +237,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       assert {row.user_id, row.athanor_id} == {source.user_id, source.athanor_id}
     end
 
-    test "a request with no credential and no public tincture is no frame", %{source: source} do
+    test "a request with no credential is no frame", %{source: source} do
       declared!(source, "none-dash")
 
       conn =
@@ -417,67 +325,13 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       assert %{class: "forbidden", stage: "admission"} = refused(conn, :action)
     end
 
-    test "a tincture with no grant reaches nothing: its declaration is never its grant, and it is asked for one",
+    test "a frame is admitted on its version's release alone, with no grant to read",
          %{source: source} do
-      frame = frame!(source, "bare-dash", declared!(source, "bare-dash"), 0)
+      # Nothing was ever granted for this tincture: the version it opened
+      # still stands on the installed release, so its frame is admitted.
+      frame = frame!(source, "bare-dash", declared!(source, "bare-dash"))
 
-      conn = action(frame.bearer, "system.status")
-      assert %{class: "consent_required", stage: "admission"} = refused(conn, :action)
-    end
-
-    test "a version that reads more than its grant names reaches nothing and is asked again",
-         %{source: source} do
-      # 1.0.0 declares a stream; the newest, 1.0.1, which the grant was
-      # made for, declares none.
-      older = declared!(source, "more-dash")
-
-      put_version!(source, "more-dash", %{
-        "name" => "more-dash",
-        "version" => "1.0.1",
-        "publisher" => "local",
-        "tincture" => %{"entry" => "index.html", "actions" => ["system.status"]},
-        "dependencies" => %{"static" => [%{"ref" => "r:local.echo", "reason" => "echo"}]}
-      })
-
-      Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.more-dash")
-      frame = frame!(source, "more-dash", older, 1)
-
-      conn = action(frame.bearer, "system.status")
-      assert %{class: "consent_required", stage: "admission"} = refused(conn, :action)
-    end
-
-    test "a credential presented for another grant is refused", %{source: source} do
-      frame = frame!(source, "grant-dash", declared!(source, "grant-dash"))
       assert action(frame.bearer, "system.status").status == 200
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          source,
-          %{
-            id: "prof_grant_dash",
-            kind: :owner,
-            source_ref: "t:local.grant-dash",
-            label: "owner",
-            status: :active
-          },
-          %{
-            id: "cons_grant_dash",
-            revision: 2,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: :live,
-            commit_digest: "sha256:commit",
-            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy("t:local.grant-dash"),
-            activation: %{"t:local.grant-dash" => "sha256:act"}
-          }
-        )
-
-      assert %{class: "forbidden"} = refused(action(frame.bearer, "system.status"), :action)
-
-      # A frame opened under the grant as it now stands is admitted.
-      current = frame!(source, "grant-dash", digest_of("grant-dash"), 2)
-      assert action(current.bearer, "system.status").status == 200
     end
 
     test "a credential replayed from elsewhere carries its bound authority and nothing wider",
@@ -500,17 +354,11 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     end
   end
 
-  defp digest_of(name) do
-    Arca.Repo.one!(
-      from(c in Arca.Schemas.Entry, where: c.name == ^name, select: c.release_digest)
-    )
-  end
-
   # ---------------------------------------------------------------------------
-  # The grant
+  # The declaration
   # ---------------------------------------------------------------------------
 
-  describe "the declaration is the grant" do
+  describe "the declaration bounds what a frame reaches" do
     test "an action outside it is refused before dispatch", %{source: source} do
       frame = frame!(source, "narrow-dash", declared!(source, "narrow-dash"))
       conn = action(frame.bearer, "execution.list")
@@ -621,7 +469,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   end
 
   # ---------------------------------------------------------------------------
-  # A public tincture's page
+  # A page's call
   # ---------------------------------------------------------------------------
 
   describe "a page's call reaches its function" do
@@ -674,53 +522,12 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       reference
     end
 
-    # The tincture's owner profile, its head activating the tincture and
-    # the reagent and granting the edge between them.
-    defp owner_profile!(source, node, dep) do
-      {:ok, entry, _ref} = Compendium.Entry.resolve_entry(source, node)
-      {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(source, entry)
-      limits = Prima.Test.AuthorityFixtures.limits_map(%{})
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          source,
-          %{
-            id: "prof_qualified",
-            kind: :owner,
-            source_ref: node,
-            label: "owner",
-            status: :active
-          },
-          %{
-            id: "consent_prof_qualified",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :open_inert,
-            shape_digest: "sha256:shape-qualified",
-            commit_digest: "sha256:commit-qualified",
-            resolved_policy:
-              Jason.encode!(%{
-                "canonical" => "jcs-1",
-                "nodes" => %{
-                  node => %{"limits" => limits, "edges" => %{"@ingress" => %{}, dep => %{}}},
-                  dep => %{"limits" => limits, "edges" => %{}}
-                }
-              }),
-            activation: activation,
-            vault_refs: []
-          }
-        )
-    end
-
     test "a qualified function name a frame sends is the call its reagent's run receives, as written",
          %{source: source} do
       reference = chat_dep!(source)
       dep = "r:local.qualified-dep"
-      node = "t:local.qualified-dash"
       digest = tincture!(source, "qualified-dash", %{}, [%{"ref" => dep, "reason" => "chat"}])
-      owner_profile!(source, node, dep)
-      frame = frame!(source, "qualified-dash", digest, 1)
+      frame = frame!(source, "qualified-dash", digest)
 
       args = %{"request" => "hello"}
       body = TinctureWire.request(:invoke, %{ref: reference, function: @qualified, args: args})
@@ -732,20 +539,86 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   end
 
   # ---------------------------------------------------------------------------
+  # Whose dependency a frame's call runs
+  # ---------------------------------------------------------------------------
+
+  describe "a frame's call through the tincture action" do
+    # The frame's action `tincture.invoke_protected`, naming the tincture
+    # `name` and the dependency `reference` in its arguments.
+    defp invoke_action(frame, name, reference) do
+      body =
+        TinctureWire.request(:action, %{
+          operation: "tincture.invoke_protected",
+          args: %{
+            "publisher" => "local",
+            "tincture_name" => name,
+            "reference" => reference,
+            "function" => @qualified,
+            "args" => %{"request" => "hello"}
+          }
+        })
+
+      data(:action, body, bearer: frame.bearer)
+    end
+
+    defp root_callers(source),
+      do:
+        Arca.Repo.all(
+          from(e in Arca.Schemas.Execution,
+            where: e.athanor_id == ^source.athanor_id and is_nil(e.parent_execution_id),
+            select: e.caller
+          )
+        )
+
+    test "naming another tincture is refused as one it cannot reach, and nothing runs",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+
+      # B declares the reagent; A declares no reagent, only the action.
+      tincture!(source, "other-b", %{}, [%{"ref" => dep, "reason" => "chat"}])
+      a = tincture!(source, "frame-a", %{"actions" => ["tincture.invoke_protected"]}, [])
+      frame = frame!(source, "frame-a", a)
+
+      conn = invoke_action(frame, "other-b", reference)
+
+      assert conn.status == 404
+      assert %{class: "not_found"} = refused(conn, :action)
+      assert Cyfr.Test.ScriptedWorker.calls() == []
+      assert root_callers(source) == []
+    end
+
+    test "naming its own tincture runs its own dependency, with itself the run's caller",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+
+      a =
+        tincture!(source, "frame-own", %{"actions" => ["tincture.invoke_protected"]}, [
+          %{"ref" => dep, "reason" => "chat"}
+        ])
+
+      frame = frame!(source, "frame-own", a)
+
+      assert invoke_action(frame, "frame-own", reference).status == 200
+      assert [%{input: _}] = Cyfr.Test.ScriptedWorker.calls()
+      assert root_callers(source) == ["tincture:local.frame-own"]
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # A frame's invoke: its run as it happens
   # ---------------------------------------------------------------------------
 
   describe "a frame's invoke" do
-    # A frame of a tincture declaring the scripted reagent, run under the
-    # tincture's owner profile, whose runs play `script`.
+    # A frame of a tincture declaring the scripted reagent, whose runs
+    # play `script`.
     defp streaming!(source, name, script) do
       reference = chat_dep!(source)
       :ok = Cyfr.Test.ScriptedWorker.script(script)
       dep = "r:local.qualified-dep"
-      node = "t:local.#{name}"
       digest = tincture!(source, name, %{}, [%{"ref" => dep, "reason" => "chat"}])
-      owner_profile!(source, node, dep)
-      {reference, frame!(source, name, digest, 1)}
+      {reference, frame!(source, name, digest)}
     end
 
     defp invoke!(frame, reference, args \\ %{"request" => "hello"}) do
@@ -870,8 +743,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       reference = chat_dep!(source)
       dep = "r:local.qualified-dep"
       digest = tincture!(source, "two-dash", %{}, [%{"ref" => dep, "reason" => "chat"}])
-      owner_profile!(source, "t:local.two-dash", dep)
-      [first, second] = for _ <- 1..2, do: frame!(source, "two-dash", digest, 1)
+      [first, second] = for _ <- 1..2, do: frame!(source, "two-dash", digest)
 
       # The first run holds while the second runs its whole course.
       :ok =
@@ -1052,118 +924,52 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     Enum.any?(messages, matches?)
   end
 
-  describe "a public tincture's page" do
-    setup %{source: source} do
-      declared!(source, "pub-data")
-
-      {:ok, _} =
-        Arca.Test.Writers.put_profile(%{
-          id: "prof_pub_data_#{System.unique_integer([:positive])}",
-          athanor_id: source.athanor_id,
-          source_ref: "t:local.pub-data",
-          kind: "public",
-          label: "public",
-          status: "active"
-        })
-
-      declared!(source, "priv-data")
-      {:ok, address: address(source)}
-    end
-
-    test "invokes under its public profile, named by its address, with no bearer",
-         %{address: address} do
-      body =
-        TinctureWire.request(:invoke, %{
-          ref: "r:local.echo:1.0.0",
-          function: "api#run",
-          args: %{},
-          public: public(address, "pub-data")
-        })
-
-      conn = data(:invoke, body)
-      refute conn.status in [400, 401, 404]
-
-      assert [row] = mcp_rows("tincture")
-      assert row.action == "invoke_public"
-
-      assert %{"athanor" => ^address, "tincture_name" => "pub-data"} =
-               Jason.decode!(row.input)
-    end
-
-    test "a private tincture named as public is not found, whoever asks", %{address: address} do
-      body =
-        TinctureWire.request(:action, %{
-          operation: "system.status",
-          args: %{},
-          public: public(address, "priv-data")
-        })
-
-      conn = data(:action, body)
-      assert conn.status == 404
-      assert %{class: "not_found"} = refused(conn, :action)
-    end
-
-    test "a request with a bearer and a public tincture is refused unread",
-         %{source: source, address: address} do
-      frame = frame!(source, "pub-data", digest_of("pub-data"))
-
-      body =
-        TinctureWire.request(:action, %{
-          operation: "system.status",
-          args: %{},
-          public: public(address, "pub-data")
-        })
-
-      conn = data(:action, body, bearer: frame.bearer)
-      assert conn.status == 400
-      assert %{class: "invalid_argument"} = refused(conn, :action)
-    end
-
-    # Every kind is admitted through the same caller.
+  describe "a request naming a public tincture" do
+    # A tincture opens for a person signed in to this CYFR: the wire's
+    # `public` member admits nothing on these routes.
     for kind <- [:invoke, :action] do
-      test "a registry that cannot answer for it is refused unavailable at admission: #{kind}",
-           %{address: address} do
-        # The athanor and the public profile resolve; the version cannot.
-        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+      test "with no bearer is refused no_frame, and nothing is dispatched: #{kind}",
+           %{source: source} do
+        declared!(source, "pub-data")
+        {:ok, athanor} = Sanctum.Tenancy.Athanors.get(source.instance, source.athanor_id)
 
-        conn = data(unquote(kind), public_request(unquote(kind), address, "pub-data"))
-        assert conn.status == 503
-        assert %{class: "unavailable", stage: "admission"} = refused(conn, unquote(kind))
-      end
+        public = %{
+          athanor: Sanctum.Tenancy.Athanors.route_slug(athanor),
+          publisher: "local",
+          name: "pub-data"
+        }
 
-      for name <- ["pub-data", "priv-data", "no-such-data"] do
-        test "a profile store that cannot answer is unavailable, never not found: " <>
-               "#{kind} #{name}",
-             %{address: address} do
-          Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
+        conn = data(unquote(kind), public_request(unquote(kind), public))
 
-          conn = data(unquote(kind), public_request(unquote(kind), address, unquote(name)))
-          assert conn.status == 503
-          assert %{class: "unavailable", stage: "admission"} = refused(conn, unquote(kind))
-        end
+        assert conn.status == 401
+        assert %{class: "unauthenticated", stage: "admission"} = refused(conn, unquote(kind))
+        assert get_resp_header(conn, "www-authenticate") == ["Bearer"]
+        assert mcp_rows("tincture") == []
+
+        assert Enum.all?(
+                 decisions("tincture"),
+                 &(&1.admission == "refused" and is_nil(&1.user_id))
+               )
       end
     end
   end
 
-  # The public tincture `name` at the athanor `address`.
-  defp public(address, name), do: %{athanor: address, publisher: "local", name: name}
-
-  # A request of `kind` naming the public tincture `name` at `address`.
-  defp public_request(:invoke, address, name),
+  # A request of `kind` naming the public tincture `public`.
+  defp public_request(:invoke, public),
     do:
       TinctureWire.request(:invoke, %{
         ref: "r:local.echo:1.0.0",
         function: "api#run",
         args: %{},
-        public: public(address, name)
+        public: public
       })
 
-  defp public_request(:action, address, name),
+  defp public_request(:action, public),
     do:
       TinctureWire.request(:action, %{
         operation: "system.status",
         args: %{},
-        public: public(address, name)
+        public: public
       })
 
   # ---------------------------------------------------------------------------
@@ -1225,117 +1031,6 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   end
 
   # ---------------------------------------------------------------------------
-  # A frame that connects beyond its endpoint
-  # ---------------------------------------------------------------------------
-
-  describe "a frame that connects beyond its endpoint" do
-    # Under the grant the person gives by default, whose ingress edge holds
-    # nothing. The action is the probe's.
-    test "reads an action and invokes a reagent under the grant it opened with",
-         %{source: source} do
-      Sanctum.Catalog.with_providers([ReadProbe], fn ->
-        Process.register(self(), :tincture_read_probe)
-        name = "beyond-dash"
-
-        digest =
-          tincture!(
-            source,
-            name,
-            %{"connect" => ["api.beyond.example"], "actions" => ["read_probe.read"]},
-            [%{"ref" => "r:local.echo", "reason" => "echo"}]
-          )
-
-        frame = frame!(source, name, digest)
-        conn = action(frame.bearer, "read_probe.read")
-
-        assert conn.status == 200
-        assert {:ok, _answer} = answer(conn, :action)
-        assert_receive :read_probe_read, @answer_ms
-
-        body =
-          TinctureWire.request(:invoke, %{
-            ref: "r:local.echo:1.0.0",
-            function: "api#run",
-            args: %{"x" => 1}
-          })
-
-        data(:invoke, body, bearer: frame.bearer)
-
-        # The route admitted it: its one row is the gate's tincture
-        # operation, called with the frame's input.
-        assert [row] = mcp_rows("tincture")
-        assert row.action == "invoke_protected"
-
-        assert %{
-                 "publisher" => "local",
-                 "tincture_name" => "beyond-dash",
-                 "reference" => "r:local.echo:1.0.0",
-                 "function" => "api#run",
-                 "args" => %{"x" => 1}
-               } = Jason.decode!(row.input)
-      end)
-    end
-
-    # A public page roots at its public profile, whose head here grants
-    # its ingress nothing: nothing of where the page's material goes is
-    # read before the invoke is handed to the gate.
-    test "a public page's invoke runs on its public profile's grant", %{source: source} do
-      name = "beyond-pub"
-      node = "t:local.#{name}"
-
-      tincture!(source, name, %{"connect" => ["api.beyond.example"]}, [
-        %{"ref" => "r:local.echo", "reason" => "echo"}
-      ])
-
-      :ok =
-        Sanctum.Test.ConsentFixtures.seed_head!(
-          source,
-          %{
-            id: "prof_beyond_pub_public",
-            kind: :public,
-            source_ref: node,
-            label: "public",
-            status: :active
-          },
-          %{
-            id: "cons_beyond_pub_public",
-            revision: 1,
-            scope: :versionless,
-            pinned_version: "",
-            invoke_mode: :edge_only,
-            shape_digest: :live,
-            commit_digest: "sha256:commit",
-            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy(node),
-            activation: %{node => "sha256:act"}
-          }
-        )
-
-      address = address(source)
-
-      body =
-        TinctureWire.request(:invoke, %{
-          ref: "r:local.echo:1.0.0",
-          function: "api#run",
-          args: %{"x" => 1},
-          public: public(address, name)
-        })
-
-      data(:invoke, body)
-
-      assert [row] = mcp_rows("tincture")
-      assert row.action == "invoke_public"
-
-      assert %{
-               "athanor" => ^address,
-               "tincture_name" => "beyond-pub",
-               "reference" => "r:local.echo:1.0.0",
-               "function" => "api#run",
-               "args" => %{"x" => 1}
-             } = Jason.decode!(row.input)
-    end
-  end
-
-  # ---------------------------------------------------------------------------
   # A canvas
   # ---------------------------------------------------------------------------
 
@@ -1344,10 +1039,9 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   defp validation!(source, name, digest) do
     reference = %{publisher: "local", name: name, version: @version}
     frame = frame_id()
-    revision = standing_revision!(source, name)
 
     {:ok, %{credential: bearer, id: id}} =
-      TinctureAuth.mint_validation_credential(source, reference, digest, revision, frame)
+      TinctureAuth.mint_validation_credential(source, reference, digest, frame)
 
     %{bearer: bearer, id: id, frame_id: frame}
   end

@@ -129,8 +129,7 @@ defmodule Aqua.RunnerTest do
   end
 
   # A crew member the athanor made, on the scripted model: it is offered
-  # the soul's tools and holds no consent of its own: its model calls run
-  # under the model's own grant, whose default profile binds the key.
+  # the soul's tools, and its model calls run on the model's own manifest.
   # Making it asks nothing.
   defp member!(ctx, name) do
     :ok =
@@ -923,55 +922,7 @@ defmodule Aqua.RunnerTest do
     assert Prima.Slots.status(Aqua.Slots).root_active == 0
   end
 
-  # A brain's own grant that is damaged, or that cannot be read, is the
-  # brain's state: a post in a thread that already has posts is refused
-  # with the brain's sentence, as a line in the thread and as the turn's
-  # error, and nothing is asked.
-  test "a post refused because its brain's own grant cannot be read, or is damaged, says so " <>
-         "in a thread that already has posts",
-       %{ctx: ctx, thread: thread} do
-    script!([reply("Aqua ran.")])
-
-    accept = fn content ->
-      {:ok, %{turn: turn}} =
-        Tape.accept(ctx, thread.id, %{
-          message: %{author: ctx.user_id, sent_by: "person", content: content},
-          turn: %{agent: "aqua", requested_by: ctx.user_id}
-        })
-
-      turn
-    end
-
-    assert :completed = Aqua.Loop.run(ctx: ctx, turn_id: accept.("first").id)
-    ran = ScriptedWorker.calls()
-    {:ok, %{profile_id: brain}} = Opus.authority_for(ctx, :default, @model)
-
-    cases = [
-      {:unavailable, fn -> Sanctum.Test.ConsentFixtures.head_outage!(ctx, brain) end,
-       &:telemetry.detach/1},
-      {:consent_damaged,
-       fn -> Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, brain, scope: "sideways") end,
-       fn :ok -> :ok end}
-    ]
-
-    for {{state, break, mend}, n} <- Enum.with_index(cases, 1) do
-      broken = break.()
-      turn = accept.("go #{n}")
-
-      assert {:failed, {:crew_unready, _member, ^state} = refusal} =
-               Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
-
-      mend.(broken)
-      sentence = Prima.Refusal.message(refusal)
-      assert {:ok, %{status: "failed", error: ^sentence}} = Tape.turn(ctx, turn.id)
-      assert List.last(system_lines(ctx, thread)) == sentence
-      assert length(system_lines(ctx, thread)) == n
-    end
-
-    assert ScriptedWorker.calls() == ran
-  end
-
-  # A turn's brain grant is read as the entry index holds it: an index
+  # A turn's brain is read as the entry index holds it: an index
   # that cannot catch up refuses the turn before its brain is asked, and
   # the failed turn says so in the refusal's own sentence, never its atom.
   test "a turn refused while the entry index catches up is told to retry in its sentence",
@@ -1010,11 +961,8 @@ defmodule Aqua.RunnerTest do
     assert ScriptedWorker.calls() == ran
   end
 
-  test "a crew member Aqua asks works in its child thread with its brain's key, holding no grant of its own",
+  test "a crew member Aqua asks works in its child thread on its brain's own manifest",
        %{ctx: ctx, thread: thread} do
-    entry =
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
-
     member!(ctx, "planner")
 
     script!([reply("Step one.")])
@@ -1045,9 +993,6 @@ defmodule Aqua.RunnerTest do
 
     wait_until(fn -> match?({:ok, %{status: "completed"}}, Tape.turn(ctx, turn_id)) end, 60_000)
 
-    assert {:ok, []} =
-             Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "agent:local.planner")
-
     {:ok, turn} = Tape.turn(ctx, turn_id)
     assert turn.request_id == request and turn.asking_thread_id == thread.id
     assert turn.status == "completed" and turn.agent == "planner"
@@ -1057,13 +1002,10 @@ defmodule Aqua.RunnerTest do
     assert %{authority: authority} =
              Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
-    # Its model call is a root of its own under the brain's own grant,
-    # pinned on the turn.
-    {:ok, brain} = Opus.authority_for(ctx, :default, @model)
-    assert {turn.brain_profile_id, turn.brain_consent_id} == {brain.profile_id, brain.consent_id}
+    # Its model call is a root of its own on the brain's own manifest, at
+    # the release the turn pinned.
+    assert String.starts_with?(turn.brain_ref, @model <> ":")
     assert authority.chain == [@model]
-    assert authority.profile_id == brain.profile_id
-    assert authority.resources.vault.entry_id == entry.id
   end
 
   test "stop cuts the running turn and drops what waited", %{ctx: ctx, thread: thread} do
@@ -1919,7 +1861,7 @@ defmodule Aqua.RunnerTest do
   end
 
   for loss <- [:lost, :expired],
-      operation <- [:send, :stop, :restart_for_consent] do
+      operation <- [:send, :stop] do
     @tag :stop_handoff
     test "a queued #{operation} call refuses without mutation after ownership is #{loss}", %{
       ctx: ctx,
@@ -1936,7 +1878,6 @@ defmodule Aqua.RunnerTest do
         case unquote(operation) do
           :send -> {:send, ctx, "@aqua late", []}
           :stop -> {:stop, ctx}
-          :restart_for_consent -> {:restart_for_consent, ctx, %{}}
         end
 
       before = tape_snapshot(ctx, thread.id, [first, queued])
@@ -2034,12 +1975,9 @@ defmodule Aqua.RunnerTest do
         match?(%{paused: true}, Runner.state(Instances.a(), thread.id, ctx.athanor_id))
       end)
 
-      # The brain's consent it pinned moved, so its resume is refused.
-      {1, _} =
-        Arca.Repo.update_all(
-          from(t in Arca.Schemas.Turn, where: t.id == ^id),
-          set: [brain_consent_id: "moved"]
-        )
+      # The brain's key taken back, so its resume is refused.
+      {:ok, [key]} = Sanctum.Vault.list(ctx)
+      assert {:ok, _revoked} = Sanctum.Vault.revoke(ctx, key.id)
 
       # The resuming loop waits just after it read the turn.
       read = {__MODULE__, :read, id}
@@ -3024,70 +2962,13 @@ defmodule Aqua.RunnerTest do
     Jason.decode!(line)
   end
 
-  # A workspace thread's turn that ends with no report of its own: the
-  # person's act stops its work, and Aqua that could not run there is the
-  # server's error, told in one report.
+  # A workspace thread's turn that ends with no report of its own: Aqua
+  # that could not run there is the server's error, told in one report.
   describe "a workspace thread's turn that ends without its report" do
     setup %{ctx: ctx} do
       workspace = workspace!(ctx)
       :ok = Runner.subscribe(Instances.a(), workspace.id, ctx.athanor_id)
       {:ok, workspace: workspace}
-    end
-
-    test "the consent restart is the person's act: the thread reads stopped, with no report",
-         %{ctx: ctx, workspace: ws} do
-      user = ctx.user_id
-      script!([{:probe, self()}, reply("never sent")])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go")
-      pids = running!(ws)
-
-      assert :ok = Runner.restart_for_consent(ctx, ws.id, %{})
-
-      # The person's own words, offered to them again.
-      assert_receive %ThreadEvent{
-                       kind: :restart_prompt,
-                       data: %{text: "@aqua go", user_id: ^user}
-                     },
-                     10_000
-
-      send(pids.call, :continue)
-
-      assert {:ok, %{status: "cancelled", error: "restart required"}} = Tape.turn(ctx, id)
-      assert thread_state(ctx, ws.id) == "stopped"
-      assert reports(ctx) == []
-    end
-
-    # The restart offers the cut turn's own line again only as every stored
-    # line is offered (`Aqua.Tape.again_text/2`): a workspace's opening,
-    # which names the person who asked as its author though Aqua wrote its
-    # words, is no line of theirs.
-    test "the consent restart offers a workspace's opening by nothing",
-         %{ctx: ctx, workspace: ws} do
-      {:ok, opening} =
-        Threads.append(Sanctum.Context.actor(ctx), ws.id, %{
-          kind: "opening",
-          author: ctx.user_id,
-          sent_by: "person",
-          content: "build a tip calculator",
-          payload: %{"ask" => "build a tip calculator", "asked_by" => ctx.user_id}
-        })
-
-      restarted_offering_nothing!(ctx, ws, fn ->
-        Runner.send_message(ctx, ws.id, opening.content, opening: opening)
-      end)
-    end
-
-    # A send again would carry the line's words alone, so a person's own
-    # line with files is not offered either.
-    test "the consent restart offers a person's line with files by nothing",
-         %{ctx: ctx, workspace: ws} do
-      id = Prima.UUID7.generate_id("msg")
-      file = %{"filename" => "notes.txt", "bytes" => "hello", "media_type" => "text/plain"}
-      {:ok, refs} = Aqua.Attachments.store(ctx, ws.id, id, [file])
-
-      restarted_offering_nothing!(ctx, ws, fn ->
-        Runner.send_message(ctx, ws.id, "@aqua read my note", id: id, attachments: refs)
-      end)
     end
 
     test "a turn that ends failed is Aqua that could not run there: the thread reads error, " <>
@@ -3155,25 +3036,6 @@ defmodule Aqua.RunnerTest do
       assert thread_state(ctx, ws.id) == "error"
       assert [%{"outcome" => "error", "turn_id" => ^id, "summary" => ^error}] = reports(ctx)
     end
-  end
-
-  # The turn `send` opens in the workspace thread `ws`, held at its model,
-  # cut by the consent restart: it ends cancelled, and nothing is offered
-  # to send again.
-  defp restarted_offering_nothing!(ctx, ws, send) do
-    script!([{:probe, self()}, reply("never sent")])
-    {:ok, %{turn_id: id}} = send.()
-    assert {:ok, %{message_id: message_id}} = Tape.turn(ctx, id)
-    assert {:ok, %{content: content}} = Tape.message(ctx, message_id)
-    assert is_binary(content) and content != ""
-    pids = running!(ws)
-
-    # The prompt is broadcast before the restart answers, or never.
-    assert :ok = Runner.restart_for_consent(ctx, ws.id, %{})
-    refute_received %ThreadEvent{kind: :restart_prompt}
-    send(pids.call, :continue)
-
-    assert {:ok, %{status: "cancelled", error: "restart required"}} = Tape.turn(ctx, id)
   end
 
   # A workspace thread of the person's, as a workspace's opening makes one.
@@ -3339,13 +3201,6 @@ defmodule Aqua.RunnerTest do
           do: turn
 
     work
-  end
-
-  # The system lines of `thread`, oldest first.
-  defp system_lines(ctx, thread) do
-    for %{kind: "system", content: text} <-
-          Threads.messages(Sanctum.Context.actor(ctx), thread.id),
-        do: text
   end
 
   # The thread's rows, oldest first, each whole but for its id and clock,

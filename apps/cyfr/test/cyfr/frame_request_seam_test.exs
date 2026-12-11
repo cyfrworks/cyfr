@@ -71,7 +71,7 @@ defmodule Cyfr.FrameRequestSeamTest do
           do: {provider, name, plugs}
 
     assert Enum.sort(Enum.map(tinctures, &elem(&1, 1))) ==
-             ["tincture", "tincture_asset", "tincture_data"]
+             ["tincture_asset", "tincture_data"]
 
     for {provider, name, plugs} <- tinctures, reader <- @session_readers do
       refute reader in plugs, "#{provider}'s #{name} pipeline runs #{reader}"

@@ -30,7 +30,7 @@ defmodule Sanctum.Caller do
       source pauses it as the session is paused (`:identity_stale`,
       `derived_standing/3`). The context acts as the person
       in the row's athanor, bound to the frame (`Sanctum.Context`'s
-      `frame`: the tincture version and its digest, the grant revision,
+      `frame`: the tincture version and its digest,
       the frame id, the row's id and its mode, `:live` or `:validation`
       for a candidate version's trial), carrying the row's thread as its
       `frame_thread` (`:unbound` for a row of no thread) and the frame's
@@ -260,7 +260,6 @@ defmodule Sanctum.Caller do
               frame_id: authority.frame_id,
               reference: authority.reference,
               version_digest: authority.version_digest,
-              grant_revision: authority.grant_revision,
               mode: authority.mode
             },
             # The opening's thread is the row's, so a renewal or a resume
@@ -291,11 +290,9 @@ defmodule Sanctum.Caller do
           permissions: [:execute],
           athanor_id: webhook.athanor_id,
           auth_method: :webhook,
-          # A webhook is not anonymous: the hook is operator-created and
-          # consented (profile_id is required at create), so its bound
-          # executions may read their vault material.
+          # The hook is its creator's: its runs ask its creator
+          # (`Sanctum.Questions`), whose answers choose the entries they use.
           authenticated: true,
-          anonymous: false,
           request_id: Keyword.get(opts, :request_id),
           entry: Keyword.get(opts, :entry)
         )

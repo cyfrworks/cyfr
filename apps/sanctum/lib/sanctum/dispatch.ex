@@ -89,6 +89,7 @@ defmodule Sanctum.Dispatch do
 
   require Logger
 
+  alias Prima.Authority.Transition
   alias Sanctum.Annotations
   alias Sanctum.Catalog
   alias Sanctum.Refusals
@@ -541,7 +542,7 @@ defmodule Sanctum.Dispatch do
         :telemetry.execute(
           [:cyfr, :sanctum, :tool_server, :description_drift],
           %{count: 1},
-          %{server: grant.server_name, profile_id: authority.profile_id}
+          %{server: grant.server_name}
         )
       end
 
@@ -842,6 +843,7 @@ defmodule Sanctum.Dispatch do
          :ok <- authorize_declared_action(name, ctx, args, true),
          {:ok, cast} <- validate_chain_arguments(name, args),
          {:ok, target, server} <- in_chain_target(ctx, name, cast),
+         :ok <- asked_first(ctx, authority, Keyword.get(opts, :lineage), {name, target}),
          {:ok, resource} <-
            authority_step(ctx.instance, authority, target, hold(ctx, authority, opts)) do
       warn_on_description_drift(ctx, authority, resource)
@@ -874,6 +876,108 @@ defmodule Sanctum.Dispatch do
           :ok -> dispatch(name, ctx, args, opts)
           {:error, reason} -> refused(opts, args, Refusals.admission(reason))
         end
+    end
+  end
+
+  # A turn whose soul's tools ask first (`Prima.Authority`'s `ask`, its
+  # tools_mode manual) runs a call of a tool its list names only once its
+  # person said so (Q1), whatever the loop decided: a standing "always"
+  # for the call's `tool <key>` line, asked by the soul with the person's
+  # Aqua as its exact caller, or an allowed question of the call's own
+  # step, which admits that step's one call while the next step asks
+  # again. Decided before the transition charges
+  # anything. The turn's own start of its program brain, its admission
+  # step, is no call of the turn's and asks nothing; a tool the list does
+  # not name is the transition's to refuse.
+  defp asked_first(
+         %Context{} = ctx,
+         %Prima.Authority{ask: true} = authority,
+         %{turn_id: turn_id, step_id: step_id},
+         {name, target}
+       )
+       when is_binary(turn_id) and is_binary(step_id) do
+    with {:ok, key} <- listed(authority, name, target),
+         false <- admission_step?(ctx, turn_id, step_id),
+         false <- standing_always?(ctx, Prima.Question.Line.encode({:tool, key})),
+         false <- allowed_at_step?(ctx, turn_id, step_id) do
+      {:error, {:tool_unanswered, key}}
+    else
+      :unlisted -> :ok
+      true -> :ok
+      {:error, _} = unanswered -> unanswered
+    end
+  end
+
+  defp asked_first(_ctx, _authority, _lineage, _call), do: :ok
+
+  # The key a call is listed under, as the turn's offered set holds it: a
+  # catalog action as `tool.action`, an outside tool as `server:tool`.
+  defp listed(authority, _name, {:tool, %{tool: tool, action: action}}) do
+    if Transition.tool_granted?(authority, tool, action),
+      do: {:ok, "#{tool}.#{action}"},
+      else: :unlisted
+  end
+
+  defp listed(authority, name, {:external_tool, %{server_digest: digest, tool: tool}}) do
+    if Transition.external_tool_granted?(authority, digest, tool),
+      do: {:ok, name},
+      else: :unlisted
+  end
+
+  defp listed(_authority, _name, _target), do: :unlisted
+
+  # Whether `step_id` is the turn's admission: the step its harness's own
+  # start is recorded as (`Arca.TurnStorage.admission_key/1`).
+  defp admission_step?(ctx, turn_id, step_id) do
+    case Arca.TurnStorage.step(Context.actor(ctx), step_id) do
+      {:ok, %{turn_id: ^turn_id, idempotency_key: key}} ->
+        key == Arca.TurnStorage.admission_key(turn_id)
+
+      {:ok, _another_turns} ->
+        false
+
+      {:error, reason} when reason in [:unavailable, :database_error] ->
+        {:error, {:unavailable, "The calling turn's steps"}}
+
+      {:error, _absent} ->
+        false
+    end
+  end
+
+  # Whether the step's own question was answered allow, this time only or
+  # always (`Sanctum.Questions.step_decision/3`).
+  defp allowed_at_step?(ctx, turn_id, step_id) do
+    case Sanctum.Questions.step_decision(ctx, turn_id, step_id) do
+      {:answer, :allowed} -> true
+      {:answer, {:none, :unavailable}} -> {:error, {:unavailable, "The calling turn's questions"}}
+      _pending_denied_or_none -> false
+    end
+  end
+
+  # A standing "always" of the context's person for `line`, asked by the
+  # soul, whose exact caller is the person's Aqua: an allow with no end.
+  defp standing_always?(ctx, line) do
+    {:ok, soul} = Prima.EntryRef.parse(Prima.AgentRef.soul_ref())
+    caller = Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()})
+
+    case Arca.Questions.standing(
+           Context.actor(ctx),
+           ctx.user_id,
+           soul.namespace,
+           soul.kind,
+           soul.name
+         ) do
+      {:ok, rows} ->
+        Enum.any?(rows, fn row ->
+          Map.get(row, :line) == line and row.caller == caller and row.effect == "allow" and
+            is_nil(row.until)
+        end)
+
+      {:error, reason} when reason in [:unavailable, :database_error] ->
+        {:error, {:unavailable, "The person's answers"}}
+
+      {:error, _no_person} ->
+        false
     end
   end
 

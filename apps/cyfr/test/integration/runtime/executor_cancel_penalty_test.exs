@@ -25,12 +25,10 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
   alias Prima.Slots
   alias Cyfr.Test.TwoServices
   alias Cyfr.Test.NestedExecution, as: Probe
-  alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 180_000
 
   @slots Opus.Slots
-  @probe_node "r:local.nested-probe"
   @unreaped_kill [:cyfr, :opus, :execution, :unreaped_kill]
 
   setup tags do
@@ -63,8 +61,6 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
 
     handler = "cancel-penalty-#{System.unique_integer([:positive])}"
     :ok = :telemetry.attach(handler, @unreaped_kill, &__MODULE__.forward_unreaped/4, self())
@@ -150,7 +146,7 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
 
     spawn(fn ->
       answer =
-        Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: id)
+        Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: id)
 
       send(test_pid, {:root, self(), answer})
     end)

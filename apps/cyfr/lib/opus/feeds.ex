@@ -40,9 +40,9 @@ defmodule Opus.Feeds do
 
   ## A press
 
-  A press names a binding id and one of its actions, and runs under the
-  binding's own profile (`Opus.run_root/5`) within the call that asked
-  for it, in the caller's context as it arrives: its origin is the one the
+  A press names a binding id and one of its actions, and runs the
+  binding's pinned reagent on its manifest (`Opus.run_root/4`) within the
+  call that asked for it, in the caller's context as it arrives: its origin is the one the
   caller's admission path set, never forced. An id that is no longer a
   live binding of the caller's athanor is `not_found`, so a press naming
   a binding removed or rebound since never presses the new one. A `refresh`
@@ -73,7 +73,6 @@ defmodule Opus.Feeds do
   alias Arca.CronSchedule
   alias Cyfr.Bus.FeedPublished
   alias Prima.Feed.{Action, Binding}
-  alias Sanctum.Consent.RegistrationBinding
   alias Sanctum.Context
 
   require Logger
@@ -113,9 +112,7 @@ defmodule Opus.Feeds do
        function that declares none is `invalid_argument`.
     3. The binding holds (`Prima.Feed.Binding.validate/1`); a refusal is
        `invalid_argument` naming its pointer and reason, never a value.
-    4. The caller may bind the profile to the pinned version
-       (`Sanctum.Consent.RegistrationBinding.authorize/3`).
-    5. The row is created under the athanor's feed cap
+    4. The row is created under the athanor's feed cap
        (`Arca.CronSchedule.create_feed/2`), and the scheduler is told.
 
   Answers the binding id, the feed's name, its label, its interval and
@@ -124,13 +121,11 @@ defmodule Opus.Feeds do
   @spec bind(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def bind(%Context{} = ctx, %{} = args) do
     reference = Map.get(args, "reference")
-    profile_id = Map.get(args, "profile_id")
 
     with {:ok, pinned} <- resolve(ctx, reference),
          {:ok, shape} <- result_shape(ctx, pinned, reference, Map.get(args, "function")),
          {:ok, binding} <- binding(args, shape),
-         :ok <- authorize_profile(ctx, pinned, profile_id),
-         {:ok, row} <- create(ctx, binding, pinned, profile_id) do
+         {:ok, row} <- create(ctx, binding, pinned) do
       Opus.Schedules.Scheduler.add(ctx.instance, row.id)
 
       {:ok,
@@ -350,21 +345,11 @@ defmodule Opus.Feeds do
     end
   end
 
-  # Binding a feed to a profile mints a standing conduit for that
-  # profile's authority, as binding a schedule does: the consent class
-  # gates it, never a permission a wildcard key holds.
-  defp authorize_profile(ctx, pinned, profile_id) do
-    case RegistrationBinding.authorize(ctx, pinned, profile_id) do
-      :ok -> :ok
-      {:error, reason} -> {:error, RegistrationBinding.refusal(reason)}
-    end
-  end
-
   # The cap is read at the bind and counted in the insert's own
   # transaction; a cap the store cannot answer refuses, with no fallback.
-  defp create(ctx, binding, pinned, profile_id) do
+  defp create(ctx, binding, pinned) do
     with {:ok, cap} <- feed_cap(ctx.instance) do
-      attrs = %{binding: binding, resolved_reference: pinned, profile_id: profile_id, cap: cap}
+      attrs = %{binding: binding, resolved_reference: pinned, cap: cap}
       created(CronSchedule.create_feed(Context.actor(ctx), attrs), binding, cap)
     end
   end
@@ -514,12 +499,9 @@ defmodule Opus.Feeds do
     end
   end
 
-  # The binding's pinned version under the binding's own profile, in the
-  # caller's context.
+  # The binding's pinned version on its manifest, in the caller's context.
   defp run(ctx, row, input, execution_id) do
-    Opus.run_root(ctx, {:id, row.profile_id}, row.resolved_reference, input,
-      execution_id: execution_id
-    )
+    Opus.run_root(ctx, row.resolved_reference, input, execution_id: execution_id)
   end
 
   # Named by its pointer and its reason's sentence, never by the result.

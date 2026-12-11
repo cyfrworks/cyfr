@@ -27,8 +27,8 @@ defmodule Emissary.Web.FrameSocketTest do
   while an admitted subscription is held to the row up to its own bound;
   a stream's refresh comes first, marked, and one that cannot be read
   ends it; a filtering stream delivers only its subject's payloads; an
-  app that connects to an origin opens and keeps a stream under its grant
-  alone; a validation trial is answered from fixtures, a feed's from the
+  app's stream is kept when its frame is established again; a validation
+  trial is answered from fixtures, a feed's from the
   binding the athanor holds, and holds nothing; and over a real listener
   eight streams share one connection, and a message over the wire's bound
   closes it.
@@ -265,7 +265,6 @@ defmodule Emissary.Web.FrameSocketTest do
 
   @version "1.0.0"
   @wire Path.expand("../../../../../tests/fixtures/tincture_wire.json", __DIR__)
-  @origin "api.beyond.example"
 
   # How long an admission or a delivery may take on a loaded host. Each
   # wait ends on the answer itself; this bounds one that never comes.
@@ -286,55 +285,6 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, source: source}
   end
 
-  test "a stream ends as a damaged head when its grant loses its own ingress", %{source: source} do
-    name = "socket-lost-ingress"
-    ref = "t:local.#{name}"
-    digest = app!(source, name, [%{"name" => "mcp_servers.changes"}], [@origin])
-    frame = frame!(source, name, digest)
-    socket = Socket.connect(:shared)
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
-    assert answer(socket, 1) == TinctureWire.subscribed(1)
-
-    :ok =
-      Sanctum.Test.ConsentFixtures.seed_head!(
-        source,
-        %{
-          id: "prof_" <> String.replace(name, "-", "_"),
-          kind: :owner,
-          source_ref: ref,
-          label: "default",
-          status: :active
-        },
-        %{
-          id: "cons_socket_lost_ingress",
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: :live,
-          commit_digest: "sha256:commit",
-          resolved_policy:
-            Jason.encode!(%{
-              "canonical" => "jcs-1",
-              "nodes" => %{
-                ref => %{"limits" => Prima.Test.AuthorityFixtures.limits_map(), "edges" => %{}}
-              }
-            }),
-          activation: %{ref => "sha256:act"}
-        }
-      )
-
-    :ok =
-      Cyfr.Bus.broadcast_global(
-        Arca.Test.SuiteBoot.instance(),
-        Cyfr.Bus.caller_invalidated_global(),
-        Cyfr.Bus.CallerInvalidated.new(source.session_token_hash)
-      )
-
-    assert Socket.state(socket).subs == %{}
-    assert %{"type" => "ended", "error" => %{"class" => "corrupt"}} = answer(socket, 1)
-  end
-
   # ---------------------------------------------------------------------------
   # Fixtures
   # ---------------------------------------------------------------------------
@@ -348,17 +298,13 @@ defmodule Emissary.Web.FrameSocketTest do
     })
   end
 
-  # An app declaring `streams`, and connecting to the origins `connect`
-  # names.
-  defp app!(ctx, name, streams, connect \\ []) do
-    tincture = %{"entry" => "index.html", "streams" => streams}
-    tincture = if connect == [], do: tincture, else: Map.put(tincture, "connect", connect)
-
+  # An app declaring `streams`.
+  defp app!(ctx, name, streams) do
     put_version!(ctx, name, %{
       "name" => name,
       "version" => @version,
       "publisher" => "local",
-      "tincture" => tincture
+      "tincture" => %{"entry" => "index.html", "streams" => streams}
     })
   end
 
@@ -391,30 +337,18 @@ defmodule Emissary.Web.FrameSocketTest do
     release_digest
   end
 
-  # The frame the shell would open for `name`, granted first as the person
-  # would grant it.
+  # The frame the shell would open for `name` at the release `digest`.
   defp frame!(source, name, digest, opts \\ []) do
     reference = %{publisher: "local", name: name, version: @version}
     frame_id = "frm_sock_#{System.unique_integer([:positive])}"
-
-    revision =
-      case Sanctum.Consent.tincture_grant(source, "t:local.#{name}:#{@version}") do
-        {:ok, %{revision: revision}} ->
-          revision
-
-        {:error, :ungranted} ->
-          Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
-          1
-      end
-
     thread = Keyword.get(opts, :thread)
 
     mint =
       if Keyword.get(opts, :validation, false),
-        do: &TinctureAuth.mint_validation_credential/5,
-        else: &TinctureAuth.mint_frame_credential(&1, &2, &3, &4, &5, thread)
+        do: &TinctureAuth.mint_validation_credential/4,
+        else: &TinctureAuth.mint_frame_credential(&1, &2, &3, &4, thread)
 
-    {:ok, %{credential: bearer, id: id}} = mint.(source, reference, digest, revision, frame_id)
+    {:ok, %{credential: bearer, id: id}} = mint.(source, reference, digest, frame_id)
     %{bearer: bearer, id: id, frame_id: frame_id}
   end
 
@@ -1270,7 +1204,7 @@ defmodule Emissary.Web.FrameSocketTest do
     mine = frame!(source, name, app!(source, name, [any | streams]))
 
     # The bystander holds the same declaration in their own athanor, under
-    # a name of its own, as a grant's profile id is its name's.
+    # a name of its own.
     other = person!("sock-holder")
     their_name = "sock-their-confirm-#{System.unique_integer([:positive])}"
     theirs = frame!(other, their_name, app!(other, their_name, streams))
@@ -1478,7 +1412,6 @@ defmodule Emissary.Web.FrameSocketTest do
       Arca.CronSchedule.create_feed(actor, %{
         binding: binding,
         resolved_reference: "r:local.markets:1.0.0",
-        profile_id: "prof_sock_feed",
         cap: 1_000
       })
 
@@ -1492,16 +1425,13 @@ defmodule Emissary.Web.FrameSocketTest do
   end
 
   # ---------------------------------------------------------------------------
-  # An app that connects beyond its endpoint
+  # An app's stream, established again
   # ---------------------------------------------------------------------------
 
-  test "an app that connects to an origin opens a stream it declares under its grant, and its revalidation keeps it",
+  test "an app's stream it declares is kept when its frame is established again",
        %{source: source} do
-    name = "sock-beyond-#{System.unique_integer([:positive])}"
-    digest = app!(source, name, [%{"name" => "mcp_servers.changes"}], [@origin])
-
-    # Under the grant the person gives by default, whose ingress edge holds
-    # nothing.
+    name = "sock-again-#{System.unique_integer([:positive])}"
+    digest = app!(source, name, [%{"name" => "mcp_servers.changes"}])
     frame = frame!(source, name, digest)
     socket = Socket.connect(:shared)
     Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
@@ -1580,7 +1510,6 @@ defmodule Emissary.Web.FrameSocketTest do
       Arca.CronSchedule.create_feed(Sanctum.Context.actor(source), %{
         binding: binding,
         resolved_reference: "r:local.markets:1.0.0",
-        profile_id: "prof_canvas_feed",
         cap: 1_000
       })
 
@@ -1680,6 +1609,13 @@ defmodule Emissary.Web.FrameSocketTest do
     end
 
     test "eight streams share one connection, each opened", %{source: source, port: port} do
+      # The athanor holds the shipped Aqua and is filled, as a signed-in
+      # person's is: `system.changes` reads the roster as it opens, which on
+      # a bare athanor seeds Aqua under the athanor's claim in the
+      # connection's own task, still running as the test ends; the listener
+      # going kills it there, and the claim's keeper writes with no owner.
+      :ok = Sanctum.TestContext.shipped!(source.athanor_id)
+      Sanctum.TestContext.ready!(source.athanor_id)
       names = shaped_streams() |> Enum.map(& &1.name) |> Enum.sort() |> Enum.take(8)
       assert length(names) == 8
       frame = canvas_frame!(source, %{"data" => names})

@@ -90,32 +90,10 @@ defmodule Emissary.Router do
         plug CyfrWeb.Plugs.ApiSecurityHeaders
       end
 
-      # Tincture serving — a public tincture at its address, a private
-      # tincture version's files under the asset credential in their path.
-      # No session cookie auth: a tincture page is embeddable cross-origin (see
-      # the data pipeline below), and an ambient cookie credential on a
-      # cross-origin surface is exactly the CSRF/rebinding food the design
-      # refuses — there is one session store, and this surface ignores it.
-      # Tinctures set their own CSP (the controller); the closed set here only
-      # supplies what it does not touch (nosniff, referrer policy, HSTS) — the
-      # controller replaces the CSP and framing headers on what it serves.
-      pipeline :tincture do
-        plug CyfrWeb.Plugs.CallIdentity, tool: "tincture"
-        plug :accepts, ["html", "json"]
-        plug CyfrWeb.Plugs.ApiSecurityHeaders
-        plug CyfrWeb.Plugs.ScrubTinctureCredentials
-
-        plug CyfrWeb.Plugs.TinctureRateLimit,
-          bucket: :page,
-          max_requests: 60,
-          window_ms: Cyfr.RuntimeConfig.tincture_rate_window_ms()
-      end
-
       # The tincture data routes (`Prima.TinctureWire`): a frame's invoke,
       # action and stream open, under the per-open frame credential as a
-      # bearer, or a public tincture's page naming itself. No session and no
-      # CSRF token: the bearer is the only credential, and a session cookie
-      # is never consulted. Deliberately NO MCPOrigin: a frame's document is
+      # bearer. No session and no CSRF token: the bearer is the only
+      # credential, and a session cookie is never consulted. Deliberately NO MCPOrigin: a frame's document is
       # sandboxed, so its origin is `null`, which only this mount's CORS
       # answers (`null_origin: true`); the DNS-rebinding class MCPOrigin
       # defends against needs an ambient credential to steal, and these
@@ -139,6 +117,15 @@ defmodule Emissary.Router do
           errors: Emissary.Web.TinctureDataController
       end
 
+      # A tincture version's files under the asset credential in their path,
+      # and a canvas's and a playground's page. No session cookie auth: a
+      # tincture page is embeddable cross-origin (see the data pipeline
+      # above), and an ambient cookie credential on a cross-origin surface is
+      # exactly the CSRF/rebinding food the design refuses — there is one
+      # session store, and this surface ignores it. Tinctures set their own
+      # CSP (the controller); the closed set here only supplies what it does
+      # not touch (nosniff, referrer policy, HSTS) — the controller replaces
+      # the CSP and framing headers on what it serves.
       pipeline :tincture_asset do
         # No :accepts — assets serve arbitrary content types.
         plug CyfrWeb.Plugs.ApiSecurityHeaders
@@ -224,23 +211,9 @@ defmodule Emissary.Router do
           metadata: %{auth: :frame_credential}
       end
 
-      scope "/t", Emissary.Web do
-        pipe_through :tincture
-
-        get "/:athanor/:publisher/:tincture_name", TinctureController, :index,
-          metadata: %{auth: :tincture_handler_auth}
-      end
-
-      scope "/t", Emissary.Web do
-        pipe_through :tincture_asset
-
-        get "/:athanor/:publisher/:tincture_name/*path", TinctureController, :asset,
-          metadata: %{auth: :tincture_handler_auth}
-      end
-
-      # A private tincture version's files, under the asset credential in
-      # their path (`Prima.TinctureUrl`), and a canvas's page under the
-      # same credential. The scrub plug redacts it from the request path,
+      # A tincture version's files, under the asset credential in their
+      # path (`Prima.TinctureUrl`), and a canvas's page under the same
+      # credential. The scrub plug redacts it from the request path,
       # and the routes log no dispatch, whose parameters would carry it.
       scope "/", Emissary.Web do
         pipe_through :tincture_asset

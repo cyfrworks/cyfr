@@ -21,7 +21,6 @@ defmodule Aqua.CanvasWriteTest do
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.{ScriptedBuilder, ScriptedWorker}
-  alias Sanctum.Consent.Bootstrap
 
   @model "r:local.openai"
   @canvas "runs-board"
@@ -77,9 +76,8 @@ defmodule Aqua.CanvasWriteTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Bootstrap.run(ctx)
-    # The brain's key is bound, which its runner's requests carry.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    # The brain's key is in the person's vault, which its runner's requests carry.
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))

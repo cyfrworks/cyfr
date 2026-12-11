@@ -19,7 +19,6 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
   alias Aqua.Files.Path, as: AquaPath
   alias Aqua.Tape
   alias Cyfr.Test.ScriptedWorker
-  alias Sanctum.Consent.Bootstrap
 
   @model "r:local.openai"
   @files "r:local.files"
@@ -28,7 +27,11 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!()
 
-    ctx = ScriptedWorker.athanor!(Sanctum.TestContext.local(:prism))
+    # The person whose turn it is: the files reagent's storage lines are
+    # theirs to answer.
+    {ctx, _user} =
+      Sanctum.TestContext.person!(ScriptedWorker.athanor!(Sanctum.TestContext.local(:prism)))
+
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
     tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
@@ -45,9 +48,22 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, _} = Bootstrap.run(ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    Sanctum.TestContext.key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, @files])
+
+    # The person answered the files reagent's writes under `data/` "always"
+    # for their Aqua, as a card's "always" answers it.
+    line = "storage write data/"
+
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        "files",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}}
+      )
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     {:ok, ctx: ctx, thread: thread}

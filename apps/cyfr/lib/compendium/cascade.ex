@@ -3,16 +3,13 @@
 
 defmodule Compendium.Cascade do
   @moduledoc """
-  Revokes profiles and disables webhook and cron registrations (schedules
-  and feeds) when the last version of an entry's name is removed: its
-  kind, publisher and name, so removing `t:alice.weather` leaves
-  `r:alice.weather`'s registrations alone. A webhook targets a reagent
-  (`r:`), so a tincture's removal disables none. The revocation is
-  recorded as the removal's, so the entry installed again is granted
-  again (`Sanctum.Consent.Bootstrap`); a grant its person had already
-  revoked keeps their mark and stays revoked. Consent history and vault
-  entries remain. A registration whose removal is refused is logged by
-  its id and the reason, and the uninstall still completes. Called by
+  Disables webhook and cron registrations (schedules and feeds) when the
+  last version of an entry's name is removed: its kind, publisher and
+  name, so removing `t:alice.weather` leaves `r:alice.weather`'s
+  registrations alone. A webhook targets a reagent (`r:`), so a
+  tincture's removal disables none. Vault entries remain. A registration
+  whose removal is refused is logged by its id and the reason, and the
+  uninstall still completes. Called by
   registry deletion and pruning; the registry owns removal of the entry's
   bytes and row.
   """
@@ -25,8 +22,8 @@ defmodule Compendium.Cascade do
 
   @doc """
   Run the name-level cascade for a just-deleted entry row: a no-op
-  while other versions of its kind and name remain; when none do, revoke the
-  name's profiles and disable its registrations.
+  while other versions of its kind and name remain; when none do, disable
+  the name's registrations.
   """
   @spec name_removed(Context.t(), map()) :: :ok
   def name_removed(%Context{} = ctx, entry) do
@@ -40,7 +37,6 @@ defmodule Compendium.Cascade do
            ) do
       name_ref = Prima.EntryRef.build(entry.kind, publisher, entry.name)
 
-      revoke_profiles(ctx, name_ref)
       disable_registrations(ctx, name_ref)
 
       Logger.debug(
@@ -49,19 +45,6 @@ defmodule Compendium.Cascade do
     end
 
     :ok
-  end
-
-  # Revoke profiles while retaining consent history and vault entries.
-  defp revoke_profiles(ctx, name_ref) do
-    case Sanctum.Consent.revoke_source(ctx, name_ref) do
-      {:ok, _revoked} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning(
-          "[Compendium.Cascade] profile revocation skipped for #{name_ref}: #{inspect(reason)}"
-        )
-    end
   end
 
   defp disable_registrations(ctx, name_ref) do

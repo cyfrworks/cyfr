@@ -66,7 +66,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     logs()
     retention()
     registrations()
-    vault_and_consent()
+    vault()
     file_offers()
     schedules()
     outbox()
@@ -273,9 +273,9 @@ defmodule Arca.Repo.Migrations.Baseline do
   # Who is filling an athanor: one row per athanor, taken and settled by
   # compare-and-set on `(owner, fence)`, so a stale owner — an opening
   # that lost its lease mid-fill — cannot mark readiness, overwrite a
-  # successor's failure, mint consent or replace the agent index. Every
-  # entry point that fills or heals an athanor (`Sanctum.Provisioning`)
-  # takes the same row; the lease is what a successor waits out.
+  # successor's failure or replace the agent index. Every entry point
+  # that fills or heals an athanor (`Sanctum.Provisioning`) takes the same
+  # row; the lease is what a successor waits out.
   defp provisioning do
     create table(:provisioning_claims, primary_key: false) do
       add :id, :string, primary_key: true, null: false
@@ -307,8 +307,7 @@ defmodule Arca.Repo.Migrations.Baseline do
 
   defp identity do
     # A session is a person's: what they may do is decided by their own
-    # athanor, its consents and the policy, never by a list
-    # frozen at sign-in.
+    # athanor and the policy, never by a list frozen at sign-in.
     create table(:sessions, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :token_hash, :binary, null: false
@@ -377,7 +376,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :created_by, :string
       add :rotated_at, :utc_datetime_usec
       add :athanor_id, :string, null: false
-      add :capability, :text
 
       timestamps(type: :utc_datetime_usec)
     end
@@ -416,11 +414,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       expr: "state IN ('active', 'suspended', 'revoked')"
     }
 
-    revision_counted = %{
-      name: "frame_credentials_grant_revision_counted",
-      expr: "grant_revision >= 0"
-    }
-
     purpose_known = %{
       name: "frame_credentials_purpose_known",
       expr: "purpose IN ('live', 'validation')"
@@ -444,9 +437,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :name, :string, null: false
       add :version, :string, null: false
       add :version_digest, :string, null: false
-
-      add :grant_revision, :bigint, null: false
-
       add :frame_id, :string, null: false
       add :source_kind, :string, null: false
       add :source_id, :string, null: false
@@ -461,7 +451,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    check(:frame_credentials, revision_counted)
     check(:frame_credentials, state_known)
     check(:frame_credentials, purpose_known)
 
@@ -1200,7 +1189,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       known(
         "executions_error_class_known",
         "error_class",
-        ~w(unauthenticated forbidden consent_required confirmation_required setup_required
+        ~w(unauthenticated forbidden confirmation_required setup_required
            invalid_argument not_found conflict rate_limited not_owner unavailable corrupt
            timeout cancelled uncertain internal)
       )
@@ -1241,10 +1230,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :activation_graph, :text
       # The root of the run's tree: a root's own id, a child's root's.
       add :root_execution_id, :string, null: false
-      # The profile pinned for a root execution, so a retry reuses its authority.
-      add :profile_id, :string
-      # The consent revision the root's authority was loaded at.
-      add :consent_id, :string
       # The turn a run belongs to, written at the admission of a run a
       # turn starts and copied into every descendant's row at its
       # admission; and the schedule that fired it.
@@ -1298,7 +1283,6 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:executions, [:athanor_id, :started_at])
     create index(:executions, [:athanor_id, :user_id, :started_at])
     create index(:executions, [:athanor_id, :status, :started_at])
-    create index(:executions, [:athanor_id, :profile_id, :started_at])
     create index(:executions, [:athanor_id, :kind, :status])
 
     # The fence: one row per attempt at an execution.
@@ -1555,42 +1539,57 @@ defmodule Arca.Repo.Migrations.Baseline do
   # Reagent questions
   # ==========================================================================
 
-  # A run's ask before an action its reagent declares (`Arca.Questions`,
-  # read by `Sanctum.Questions` alone): one row per admitted ask, keyed by
-  # the attempt and the ask's number in the run, written with its first
-  # state and ended by the write that ends its run. Its key to the run is
-  # the attempts' own, so a run's questions go with it. A standing answer
-  # is a person's answer that stands for one action of one entry, named
-  # by its publisher, kind and name, for one caller's text or `any`.
+  # A question before a line a run or a turn would cross (`Arca.Questions`,
+  # read by `Sanctum.Questions` alone): one row per admitted ask, its line
+  # (`Prima.Question.Line`'s text), written with its first state and ended
+  # by the write that ends its run or turn. A row names a run (its
+  # execution, attempt and the ask's number in the run) or a turn (its
+  # turn and step, text with no foreign key), never both, by
+  # `questions_names_run_or_turn`; a turn's row leaves the run's columns
+  # and `release_digest` null. `user_id` is the person the question is
+  # for. A standing answer is a person's answer that stands for one line
+  # of one entry, named by its publisher, kind and name, for one caller's
+  # text or `any`, and for a credential allow the one own entry or share
+  # it allows.
   defp questions do
     question_state =
-      known("questions_state_known", "state", ~w(open allowed denied none ended))
+      known("questions_state_known", "state", ~w(open allowed denied none ended left))
 
     answer_effect = known("question_answers_effect_known", "effect", ~w(allow deny))
+
+    run_or_turn = %{
+      name: "questions_names_run_or_turn",
+      expr:
+        "(execution_id IS NOT NULL AND attempt_id IS NOT NULL AND " <>
+          "root_execution_id IS NOT NULL AND ask_no IS NOT NULL AND " <>
+          "release_digest IS NOT NULL AND turn_id IS NULL AND step_id IS NULL) OR " <>
+          "(turn_id IS NOT NULL AND step_id IS NOT NULL AND execution_id IS NULL AND " <>
+          "attempt_id IS NULL AND root_execution_id IS NULL AND ask_no IS NULL AND " <>
+          "release_digest IS NULL)"
+    }
 
     create table(:questions, primary_key: false) do
       add :ref, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
       add :user_id, :string, null: false
-
-      add :execution_id,
-          references(:executions,
-            type: :string,
-            on_delete: :delete_all,
-            with: [athanor_id: :athanor_id]
-          ),
-          null: false
-
-      add :attempt_id, :string, null: false
-      add :root_execution_id, :string, null: false
-      add :ask_no, :integer, null: false
+      add :execution_id, :string
+      add :attempt_id, :string
+      add :root_execution_id, :string
+      add :ask_no, :integer
+      add :turn_id, :string
+      add :step_id, :string
+      # A credential or secret question's entry, an own entry or a share by
+      # id, never both: the one its run's connection named when asked, and
+      # the one an allow chose once answered.
+      add :vault_entry_id, :string
+      add :share_id, :string
       # SHA-256 of the request before masking, lowercase hexadecimal: a
       # retry under the same key with other content is refused by it.
       add :request_digest, :string, null: false
       add :reagent_ref, :text, null: false
       # The registry's spelling, `sha256:<hexadecimal>`, kept verbatim.
-      add :release_digest, :string, null: false
-      add :action, :string, null: false
+      add :release_digest, :string
+      add :line, :text, null: false
       add :title, :string, null: false
       # The reagent's words, masked of the run's credentials.
       add :summary, :text, null: false
@@ -1611,13 +1610,17 @@ defmodule Arca.Repo.Migrations.Baseline do
     end
 
     check(:questions, question_state)
+    check(:questions, run_or_turn)
 
     create unique_index(:questions, [:athanor_id, :attempt_id, :ask_no])
     create index(:questions, [:athanor_id, :user_id, :state])
     create index(:questions, [:execution_id])
 
-    # The identity is the athanor, person, entry, action and caller;
-    # `caller` is `any` for every caller, never null, so the key holds.
+    # The identity is the athanor, person, entry, line, caller and, for a
+    # credential allow, the own entry or share it allows; `caller` is `any`
+    # for every caller, never null, so the key holds, and the credential
+    # columns read as empty when absent, as the shares' key reads an
+    # absent thread.
     create table(:question_answers, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
@@ -1627,10 +1630,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       # never answers `t:alice.x`.
       add :kind, :string, null: false
       add :name, :string, null: false
-      add :action, :string, null: false
+      add :line, :text, null: false
       add :declaration_digest, :string, null: false
       add :caller, :text, null: false
       add :effect, :string, null: false
+      # A credential allow's one own entry or share, by id, never a version.
+      add :vault_entry_id, :string
+      add :share_id, :string
       # Null for an answer that stands always.
       add :until, :utc_datetime_usec
       add :answered_at, :utc_datetime_usec, null: false
@@ -1641,8 +1647,18 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create unique_index(
              :question_answers,
-             [:athanor_id, :user_id, :publisher, :kind, :name, :action, :caller],
-             name: :question_answers_identity_index
+             [
+               :athanor_id,
+               :user_id,
+               :publisher,
+               :kind,
+               :name,
+               :line,
+               :caller,
+               "COALESCE(vault_entry_id, '')",
+               "COALESCE(share_id, '')"
+             ],
+             name: :question_answers_line_index
            )
 
     create index(:question_answers, [:athanor_id, :publisher, :kind, :name])
@@ -1695,7 +1711,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :host_policy_snapshot, :text
       add :decision_reason, :text
       add :athanor_id, :string, null: false
-      add :consent_id, :string
       add :activation_digest, :string
       add :dep_ref, :string
       add :need, :string
@@ -1710,7 +1725,6 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:policy_logs, [:timestamp])
     create index(:policy_logs, [:athanor_id])
     create index(:policy_logs, [:athanor_id, :timestamp])
-    create index(:policy_logs, [:consent_id])
 
     # One row per admission decision (`Arca.DecisionLog`): the call the gate
     # admitted or refused, and later, separately, how the admitted work
@@ -1765,28 +1779,13 @@ defmodule Arca.Repo.Migrations.Baseline do
   end
 
   # ==========================================================================
-  # Vault and consent
+  # Vault
   # ==========================================================================
 
-  defp vault_and_consent do
-    # A stored credential's statuses (`Arca.StatusTransitions`), and a
-    # profile's.
+  defp vault do
+    # A stored credential's statuses (`Arca.StatusTransitions`).
     credential_statuses = ~w(active needs_reauth revoked tombstoned)
     vault_status = known("vault_entries_status_known", "status", credential_statuses)
-    profile_status = known("profiles_status_known", "status", ~w(active needs_consent revoked))
-
-    # Who revoked a profile (`Arca.Schemas.Profile.revocation_causes/0`):
-    # its person, or the removal of its entry's last version. A revoked
-    # row names one, and a row in any other status names none. NULL IN (...)
-    # is NULL, which a CHECK passes, so a revoked row's cause is required
-    # explicitly.
-    profile_revoked_by = %{
-      name: "profiles_revoked_by_cause",
-      expr:
-        "(status = 'revoked' AND revoked_by IS NOT NULL AND " <>
-          "revoked_by IN ('person', 'removal')) OR " <>
-          "(status != 'revoked' AND revoked_by IS NULL)"
-    }
 
     # A share's audience and statuses (`Arca.Schemas.Share`,
     # `Arca.StatusTransitions`), and the shared thread it names exactly
@@ -1801,32 +1800,10 @@ defmodule Arca.Repo.Migrations.Baseline do
           "(audience = 'everyone' AND thread_id IS NULL)"
     }
 
-    # A binding names exactly one of an athanor's entry, a share and a
-    # selection's label; an entry or a share is bound at a digest, and a
-    # selection pins one only when it was chosen against one.
-    ref_names_one = %{
-      name: "consent_vault_refs_names_one",
-      expr:
-        "(vault_entry_id IS NOT NULL AND share_id IS NULL AND via_label IS NULL " <>
-          "AND binding_digest IS NOT NULL) OR " <>
-          "(share_id IS NOT NULL AND vault_entry_id IS NULL AND via_label IS NULL " <>
-          "AND binding_digest IS NOT NULL) OR " <>
-          "(via_label IS NOT NULL AND vault_entry_id IS NULL AND share_id IS NULL)"
-    }
-
-    ref_lifetime = %{
-      name: "consent_vault_refs_lifetime",
-      expr:
-        "(lifetime_kind = 'until' AND expires_at IS NOT NULL) OR " <>
-          "(lifetime_kind IN ('standing', 'once') AND expires_at IS NULL)"
-    }
-
-    # One row per external account. Credentials are shared, never copied:
-    # several profiles reference one entry through consent edges. The sealed
-    # payload arrives encrypted — Arca stores bytes. `destination` is where
-    # its material may go (`Prima.Destination`'s JCS text), required of
-    # every entry; `attach_only` holds unless the entry was created to be
-    # disclosed.
+    # One row per external account. The sealed payload arrives encrypted —
+    # Arca stores bytes. `destination` is where its material may go
+    # (`Prima.Destination`'s JCS text), required of every entry;
+    # `attach_only` holds unless the entry was created to be disclosed.
     create table(:vault_entries, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
@@ -1880,7 +1857,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # key keeps the entry its own athanor's, and one active share per entry
     # and audience is its natural key (the index reads an absent thread as
     # the empty one, since a unique index takes NULLs as distinct). A revoked
-    # share stays, so a consent that bound it reads it no longer offered.
+    # share stays, so a reader that named it reads it no longer offered.
     # `person_daily` and `total_daily` are the share's caps, `nil` for no
     # limit.
     create table(:shares, primary_key: false) do
@@ -1936,108 +1913,6 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create unique_index(:share_usage, [:athanor_id, :share_id, :user_id, :day])
     create index(:share_usage, [:day])
-
-    create table(:profiles, primary_key: false) do
-      add :id, :string, primary_key: true, null: false
-      add :athanor_id, :string, null: false
-      add :source_ref, :string, null: false
-      add :kind, :string, null: false, default: "owner"
-      add :label, :string, null: false, default: "default"
-      add :status, :string, null: false, default: "active"
-      add :revoked_by, :string
-      add :head_consent_id, :string
-
-      timestamps(type: :utc_datetime_usec)
-    end
-
-    check(:profiles, profile_status)
-    check(:profiles, profile_revoked_by)
-
-    create unique_index(:profiles, [:athanor_id, :id])
-
-    create unique_index(:profiles, [:athanor_id, :source_ref, :label, :kind],
-             where: "status != 'revoked'",
-             name: :profiles_active_identity_index
-           )
-
-    create index(:profiles, [:athanor_id, :source_ref])
-
-    # Insert-only: a revision that exists but is not the head is history.
-    create table(:consents, primary_key: false) do
-      add :id, :string, primary_key: true, null: false
-      add :athanor_id, :string, null: false
-
-      add :profile_id,
-          references(:profiles, column: :id, type: :string, with: [athanor_id: :athanor_id]),
-          null: false
-
-      add :revision, :integer, null: false
-      add :scope, :string, null: false
-      add :pinned_version, :string, null: false, default: ""
-      add :invoke_mode, :string, null: false, default: "open_inert"
-      add :shape_digest, :string, null: false
-      add :commit_digest, :string, null: false
-      add :resolved_policy, :binary, null: false
-      # The digest of `resolved_policy`'s bytes, verified on every load.
-      add :blob_digest, :string, null: false
-      add :activation, :binary, null: false
-      add :granted_by, :string, null: false
-      add :granted_via, :string, null: false
-      add :granted_at, :utc_datetime_usec, null: false
-    end
-
-    create index(:consents, [:athanor_id, :profile_id])
-    create unique_index(:consents, [:profile_id, :revision])
-
-    # One row per binding of a revision, keyed by its `binding_key`
-    # (`<source node reference>|<edge key>|<slot>`): the athanor's own
-    # entry it binds, the share it binds (a bare id: the share is another
-    # athanor's row), or the label of the profile a selection borrows
-    # from, and the binding's own lifetime; the one that is set is the
-    # binding's scope (`Arca.Schemas.ConsentVaultRef.scope/1`). An entry
-    # may appear in several rows of one consent. `consumed_by_root` is the
-    # root execution a `once` binding was consumed under.
-    create table(:consent_vault_refs, primary_key: false) do
-      add :consent_id, references(:consents, column: :id, type: :string), null: false
-      add :athanor_id, :string, null: false
-      add :binding_key, :text, null: false
-
-      add :vault_entry_id,
-          references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id])
-
-      add :share_id, :string
-      add :via_label, :string
-      add :binding_digest, :string
-
-      add :lifetime_kind, :string,
-        null: false,
-        default: "standing"
-
-      add :expires_at, :utc_datetime_usec
-      add :consumed_by_root, :string
-    end
-
-    check(:consent_vault_refs, ref_names_one)
-    check(:consent_vault_refs, ref_lifetime)
-
-    create unique_index(:consent_vault_refs, [:consent_id, :binding_key])
-    create index(:consent_vault_refs, [:vault_entry_id, :athanor_id])
-    create index(:consent_vault_refs, [:share_id])
-
-    # Single-use, delete-on-read. No foreign keys by design: a proof outlives
-    # the plan it came from and must not be cascaded away.
-    create table(:consent_proofs, primary_key: false) do
-      add :token_hash, :string, primary_key: true, null: false
-      add :kind, :string, null: false
-      add :digest, :string, null: false
-      add :bindings, :text, null: false, default: "{}"
-      add :athanor_id, :string, null: false
-      add :expires_at, :utc_datetime_usec, null: false
-
-      timestamps(type: :utc_datetime_usec, updated_at: false)
-    end
-
-    create index(:consent_proofs, [:expires_at])
 
     create table(:oauth_provider_credentials, primary_key: false) do
       add :id, :string, primary_key: true, null: false
@@ -2217,7 +2092,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :idempotency_key_header, :string
       add :previous_secret_encrypted, :binary
       add :previous_secret_expires_at, :utc_datetime_usec
-      add :profile_id, :string, null: false
       # Held by a declared restore until the person re-enables the webhook;
       # a suspended webhook releases no signing secret.
       add :suspended, :boolean, null: false, default: false
@@ -2291,16 +2165,6 @@ defmodule Arca.Repo.Migrations.Baseline do
           "AND (catch_up_left = 0 OR catch_up_until IS NOT NULL)"
     }
 
-    # A schedule fires a reagent under the profile it binds, or holds a
-    # line for Aqua (`agent:local.aqua`), whose turn runs under Aqua's own
-    # consent and binds none. A feed always binds one.
-    profile_bound = %{
-      name: "cron_schedules_profile_bound",
-      expr:
-        "(kind = 'schedule' AND reference = 'agent:local.aqua' AND profile_id IS NULL) OR " <>
-          "(reference <> 'agent:local.aqua' AND profile_id IS NOT NULL)"
-    }
-
     occurrence_state =
       known(
         "schedule_occurrences_state_known",
@@ -2344,7 +2208,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The pinned version a fire runs, resolved when the row is written.
       add :resolved_reference, :string, null: false
       add :athanor_id, :string, null: false
-      add :profile_id, :string
       # forbid | allow: whether a due occurrence may be claimed while another
       # of the same schedule is still open.
       add :concurrency, :string, null: false, default: "forbid"
@@ -2370,7 +2233,6 @@ defmodule Arca.Repo.Migrations.Baseline do
     end
 
     check(:cron_schedules, kind_spec)
-    check(:cron_schedules, profile_bound)
     check(:cron_schedules, missed_runs_known)
     check(:cron_schedules, catch_up_limit_declared)
     check(:cron_schedules, catch_up_episode)
@@ -2824,10 +2686,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The exact brain release the turn runs on, a reagent's reference,
       # pinned at its first build.
       add :brain_ref, :string
-      # The brain's own grant its model calls run under, pinned with the
-      # release: the profile and its consent at the pin.
-      add :brain_profile_id, :string
-      add :brain_consent_id, :string
       # The program row the turn's brain runs on, pinned at its first build.
       add :program, :string
       add :options, :text

@@ -171,7 +171,6 @@ defmodule Compendium.Registry do
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
          :ok <- validate_manifest_grammar(manifest_map, {"r", publisher, name, version}),
          :ok <- validate_manifest_kind(manifest_map, "r"),
-         {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files), manifest_map),
          # Before the unit commit: a refused republish must leave no bytes
          # behind for the scanner to pick up.
@@ -200,15 +199,9 @@ defmodule Compendium.Registry do
              rollback_unit: EntryPath.version_dir("r", publisher, name, version),
              claim: Keyword.get(opts, :claim)
            ) do
-      {:ok, with_warnings(entry, warnings)}
+      {:ok, entry}
     end
   end
-
-  # What the publish says beside the row it landed: each `provides` entry
-  # it could not check, and each value that reads like a key, which the
-  # publisher has published by putting it there.
-  defp with_warnings(entry, []), do: entry
-  defp with_warnings(entry, warnings), do: Map.put(entry, :warnings, warnings)
 
   # One unit commit before the row: the component, the unit's other files
   # (its WIT folder, a pull's README and src/ tree), and the manifest
@@ -358,7 +351,6 @@ defmodule Compendium.Registry do
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
          :ok <- validate_manifest_grammar(manifest_map, {"t", publisher, name, version}),
          :ok <- validate_manifest_kind(manifest_map, "t"),
-         {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <-
            extract_and_store_tincture(ctx, archive_bytes, publisher, name, version,
              # The unit commit itself checks the storage cap against the
@@ -389,7 +381,7 @@ defmodule Compendium.Registry do
              rollback_unit: EntryPath.version_dir("t", publisher, name, version),
              claim: Keyword.get(opts, :claim)
            ) do
-      {:ok, with_warnings(entry, warnings)}
+      {:ok, entry}
     end
   end
 
@@ -1654,93 +1646,6 @@ defmodule Compendium.Registry do
         reference: Prima.EntryRef.build(kind, publisher, name, version)
       )
 
-  # Each `provides` entry names a need its dependency is offered
-  # (`Prima.Manifest.Needs.offered/1`, as `Sanctum.Consent.BlobBuilder.provided/3`
-  # reads it: a canvas is offered none), as a credential need with an
-  # attach rule, at the version that resolves here: one it does not, or
-  # declares disclose-only, is refused, since it would provide nothing. A
-  # dependency that does not resolve at publish — a pull lands the app
-  # before the dependencies it pulls next — is not
-  # checked, and the publish says so. A value whose name reads as a
-  # private key's (`Prima.Sanitizer.sensitive_key?/1`) is published by
-  # its publisher's declaration; the publish warns and refuses nothing,
-  # since a public key by design reads the same.
-  defp check_provides(ctx, manifest) do
-    case Prima.Manifest.Provides.from_manifest(manifest) do
-      provides when is_map(provides) and provides != %{} ->
-        provides
-        |> Enum.sort()
-        |> Enum.reduce_while({:ok, []}, fn {dep, needs}, {:ok, warnings} ->
-          case provided_needs_check(ctx, dep, needs) do
-            {:ok, more} -> {:cont, {:ok, warnings ++ more}}
-            {:error, _} = refusal -> {:halt, refusal}
-          end
-        end)
-
-      _none ->
-        {:ok, []}
-    end
-  end
-
-  defp provided_needs_check(ctx, dep, needs) do
-    keys =
-      for {need, entry} <- Enum.sort(needs),
-          name <- Enum.sort(Map.keys(entry.values)),
-          Prima.Sanitizer.sensitive_key?(name),
-          do: "provides #{dep} #{need}: the value #{name} reads like a key, and it is published"
-
-    case resolve_provided_dependency(ctx, dep) do
-      {:ok, dep_manifest} ->
-        declared =
-          for need <- Prima.Manifest.Needs.offered(dep_manifest) || [],
-              need.kind in Prima.Manifest.Needs.binding_kinds(),
-              into: %{},
-              do: {need.name, need}
-
-        needs
-        |> Map.keys()
-        |> Enum.sort()
-        |> Enum.find_value({:ok, keys}, fn need ->
-          case Map.fetch(declared, need) do
-            {:ok, %{attach: %{}}} -> nil
-            {:ok, _disclose_only} -> provides_refused({:no_attach, dep, need})
-            :error -> provides_refused({:undeclared, dep, need})
-          end
-        end)
-
-      :unresolved ->
-        {:ok,
-         [
-           "provides #{dep}: the dependency does not resolve here yet, so the needs it is " <>
-             "given were not checked"
-           | keys
-         ]}
-    end
-  end
-
-  # A provided need the dependency does not attach, refused in the block's
-  # own terms (`Prima.Manifest.Provides.words/1`).
-  defp provides_refused(detail),
-    do: {:error, {:invalid_manifest, [{:invalid_provides, detail}]}}
-
-  # The dependency's manifest at the version this install resolves it to:
-  # the version its reference pins, or its newest.
-  defp resolve_provided_dependency(ctx, dep) do
-    with {:ok, cref} <- Prima.EntryRef.parse(dep),
-         {:ok, row} <- provided_dependency_row(ctx, cref),
-         {:ok, dep_manifest} <- Prima.Manifest.decode_strict(Map.get(row, :manifest)) do
-      {:ok, dep_manifest}
-    else
-      _ -> :unresolved
-    end
-  end
-
-  defp provided_dependency_row(ctx, %{version: nil} = cref),
-    do: get_latest(ctx, cref.name, cref.namespace, cref.kind)
-
-  defp provided_dependency_row(ctx, cref),
-    do: get(ctx, cref.name, cref.version, cref.namespace, cref.kind)
-
   # ============================================================================
   # Registration Helpers
   # ============================================================================
@@ -1978,12 +1883,11 @@ defmodule Compendium.Registry do
   @doc false
   def invalidate_executor_caches(%Context{athanor_id: athanor_id, instance: instance}) do
     # Every writer keys through Arca.Cache.Keys, so the sweep matches exactly
-    # what was written: entry metadata (Opus.Admission), resolved
-    # activations (Compendium.Activation) and live shape digests
-    # (Sanctum.Consent.ShapeDerivation) — all functions of this athanor's
+    # what was written: entry metadata (Opus.Admission) and resolved
+    # activations (Compendium.Activation) — both functions of this athanor's
     # registry. Compiled components are keyed by digest and need no sweep: a
     # changed component is a changed digest. The registry's epoch moves
-    # first: an activation or a shape derived from what the registry held
+    # first: an activation derived from what the registry held
     # before this change, stored before or after this sweep, answers no read
     # that begins after it (`Arca.Cache.Epoch`); the drops are cleanup.
     actor = Prima.Actor.in_athanor(instance, athanor_id)
@@ -1993,8 +1897,6 @@ defmodule Compendium.Registry do
     Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(actor))
 
     Arca.Cache.delete_match(Arca.Cache.Keys.match_activation(actor))
-
-    Arca.Cache.delete_match(Arca.Cache.Keys.match_live_shape(actor))
 
     Logger.debug(
       "[Compendium.Registry] Invalidated entry execution caches for athanor #{athanor_id}"

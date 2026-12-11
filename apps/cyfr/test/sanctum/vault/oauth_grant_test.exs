@@ -4,10 +4,6 @@
 defmodule Sanctum.Vault.OAuthGrantTest do
   use ExUnit.Case, async: false
 
-  # What a dispense is made for, as an attempt names it. These resources
-  # carry no binding key, so no binding lifetime is read for them.
-  @dispense %{root_execution_id: "exec_reader_test", profile_id: nil, consent_id: nil}
-
   alias Sanctum.CipherAAD
   alias Sanctum.Vault.OAuthGrant
   alias Sanctum.Vault.Payload
@@ -806,40 +802,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert after_entry.payload_rev == entry.payload_rev
     end
 
-    test "changed scopes are a rebind: digest moves, bound profile flips", %{ctx: ctx} do
-      # Bind a profile to the entry through the real consent walk.
-      wasm = Cyfr.Test.Guests.wasm(:reagent)
-
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          wasm,
-          %{
-            name: "grant-bound",
-            version: "1.0.0"
-          },
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
+    test "changed scopes are a rebind: the digest moves, the endpoints stay", %{ctx: ctx} do
       view = idp_entry!(ctx, "G2")
-
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: "r:local.grant-bound"})
-
-      decisions = %{
-        ref: "r:local.grant-bound",
-        bindings: [%{need: "@ingress", entry_id: view.id, scopes: @scopes}]
-      }
-
-      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-      {:ok, _} =
-        Sanctum.Consent.Commit.commit(ctx, %{
-          decisions: decisions,
-          plan_token: plan.plan_token,
-          proof: preview.proof,
-          commit_digest: preview.commit_digest,
-          expected_consent_revision: plan.expected_consent_revision
-        })
 
       {:ok, entry} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), view.id)
       digest_before = entry.binding_digest
@@ -856,10 +820,6 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert after_entry.binding_digest != digest_before
       assert Jason.decode!(after_entry.oauth_scopes) |> Enum.sort() == Enum.sort(wider)
 
-      {:ok, [profile]} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.grant-bound")
-
-      assert profile.status == :needs_consent
       # The scopes moved; the endpoints did not.
       assert after_entry.oauth_endpoints == entry.oauth_endpoints
     end
@@ -955,13 +915,10 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert stored_scopes(stored) == [@send]
       assert {:ok, entry.binding_digest} == VaultReader.binding_digest(entry)
 
-      missing = @scopes
-
-      assert {:error, {:scope_projection_unsatisfiable, ^missing}} =
-               VaultReader.oauth_token(ctx, edge(entry, requested), RaceIdp.hint(), @dispense)
+      assert {:error, :entry_unfit} = VaultReader.token(ctx, entry.id, need(requested))
 
       assert {:ok, "at-G-narrow"} =
-               VaultReader.oauth_token(ctx, edge(entry, [@send]), RaceIdp.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need([@send]))
     end
 
     test "a narrower answer to a re-authorization rebinds the entry to it", %{ctx: ctx} do
@@ -1069,7 +1026,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
       dispense =
         Task.async(fn ->
-          VaultReader.oauth_token(ctx, edge(entry, narrow), RaceIdp.hint(), @dispense)
+          VaultReader.token(ctx, entry.id, need(narrow))
         end)
 
       await_waiting!(lock)
@@ -1098,7 +1055,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
       dispense =
         Task.async(fn ->
-          VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+          VaultReader.token(ctx, entry.id, need([@a]))
         end)
 
       await_waiting!(lock)
@@ -1125,7 +1082,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       assert {:error, :binding_mismatch} =
-               VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need([@a]))
 
       assert_received {:token_request, %{"refresh_token" => "rt-1"}}
       assert %{"access_token" => "at-wide", "refresh_token" => "rt-2"} = bundle!(ctx, entry)
@@ -1144,7 +1101,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       assert {:error, :binding_mismatch} =
-               VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need([@a]))
 
       assert %{"access_token" => "at-old", "refresh_token" => "rt-1"} = bundle!(ctx, entry)
     end
@@ -1162,7 +1119,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
           %{"access_token" => "at-refreshed", "refresh_token" => "rt-2", "expires_in" => 3600}}}
       ])
 
-      result = VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+      result = VaultReader.token(ctx, entry.id, need([@a]))
 
       assert_received {:token_request, %{"refresh_token" => "rt-1"}}
       refute match?({:ok, _}, result)
@@ -1188,7 +1145,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       assert {:error, :binding_mismatch} =
-               VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need([@a]))
 
       assert_received {:token_request, %{"refresh_token" => "rt-1"}}
       assert Jason.decode!(row!(ctx, entry).oauth_scopes) == [@a]
@@ -1214,7 +1171,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
         ])
 
         assert {:error, {:authorization_required, sentence}} =
-                 VaultReader.oauth_token(ctx, edge(entry, held), RaceIdp.hint(), @dispense)
+                 VaultReader.token(ctx, entry.id, need(held))
 
         assert sentence ==
                  "the provider refreshed this connection for other scopes than it holds; " <>
@@ -1256,7 +1213,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
         assert {:error,
                 {:authorization_required, "the token endpoint answered a malformed scope"}} =
-                 VaultReader.oauth_token(ctx, edge(entry, held), RaceIdp.hint(), @dispense)
+                 VaultReader.token(ctx, entry.id, need(held))
 
         kept = bundle!(ctx, entry)
         assert kept["access_token"] == "at-old"
@@ -1279,7 +1236,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
         ])
 
         assert {:ok, "at-refreshed"} =
-                 VaultReader.oauth_token(ctx, edge(entry, [@a, @b]), RaceIdp.hint(), @dispense)
+                 VaultReader.token(ctx, entry.id, need([@a, @b]))
 
         assert Jason.decode!(row!(ctx, entry).oauth_scopes) == [@a, @b]
         assert bundle!(ctx, entry)["refresh_token"] == "rt-2"
@@ -1298,7 +1255,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       assert {:error, :binding_mismatch} =
-               VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need([@a]))
 
       assert %{"access_token" => "at-wide", "refresh_token" => "rt-2"} = bundle!(ctx, entry)
     end
@@ -1312,7 +1269,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
       dispense =
         Task.async(fn ->
-          VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+          VaultReader.token(ctx, entry.id, need([@a]))
         end)
 
       await_waiting!(lock)
@@ -1341,13 +1298,13 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       assert {:error, :binding_mismatch} =
-               VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need([@a]))
 
       assert_received {:rebind, {:ok, _}}
       moved = row!(ctx, entry)
       assert moved.binding_digest != entry.binding_digest
       # The refreshed bundle is stored, the same token family, for the
-      # binding that now stands to answer under its own consent.
+      # binding that now stands to answer under.
       assert bundle!(ctx, entry)["access_token"] == "at-refreshed"
     end
 
@@ -1363,7 +1320,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       assert {:error, {:entry_unavailable, "revoked"}} =
-               VaultReader.oauth_token(ctx, edge(entry, [@a]), RaceIdp.hint(), @dispense)
+               VaultReader.token(ctx, entry.id, need([@a]))
     end
   end
 
@@ -1410,13 +1367,9 @@ defmodule Sanctum.Vault.OAuthGrantTest do
   defp expired_bundle(token, refresh),
     do: %{"access_token" => token, "refresh_token" => refresh, "expires_at" => @expired}
 
-  # The consent edge as it stands: the projection, at the entry's digest.
-  defp edge(entry, scopes),
-    do: %{
-      entry_id: entry.id,
-      binding_digest: entry.binding_digest,
-      projection: %{fields: %{}, scopes: scopes}
-    }
+  # The scripted provider's OAuth need for `scopes`, which a run's line
+  # that chose an entry reads its token by.
+  defp need(scopes), do: %{provider: RaceIdp.hint(), fields: [], scopes: scopes, attach: nil}
 
   # A refresh of the entry in flight: something leads its lock until
   # released.
@@ -1482,8 +1435,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
         status: nil,
         rebind: %{
           from_digest: row.binding_digest,
-          changes: Map.put(changes, :binding_digest, digest),
-          blocked_status: Sanctum.Vault.blocked_profile_status()
+          changes: Map.put(changes, :binding_digest, digest)
         }
       })
 

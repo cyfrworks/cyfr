@@ -90,7 +90,6 @@ defmodule PrismWeb.ShellProgramsTest do
         updated_at: now
       })
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.markets")
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     {:ok, _} =

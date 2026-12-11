@@ -69,7 +69,6 @@
   var MAX_TITLE = 120;
   var SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
   var OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/;
-  var GRANT_OPERATION = "grant";
   var REQUEST_ID = /^req_[A-Za-z0-9_-]{16,64}$/;
   var MAX_CALL = 2147483647;
   var ACCENT = /^#[0-9a-f]{6}$/;
@@ -109,7 +108,6 @@
   };
   var isBoundedText = (value, max) => isText(value) && value !== "" && codePointCount(value) <= max && !Array.from(value).some(isControl);
   var isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL;
-  var isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null;
   var isItemId = (id) => typeof id === "string" && SUBJECT_ID.test(id);
   var MAX_PICKS = 8;
   var isPicked = (picked) => Array.isArray(picked) && picked.length <= MAX_PICKS && [...picked].every((place) => Number.isInteger(place) && place >= 0 && place < MAX_PICKS);
@@ -129,7 +127,7 @@
     }
   };
   var isActs = (acts) => Array.isArray(acts) && acts.length > 0 && [...acts].every(isAct) && new Set(acts.map(({ card }) => card)).size === acts.length;
-  var isRequest = (operation, args) => operation === GRANT_OPERATION ? isGrantArgs(args) : typeof operation === "string" && OPERATION.test(operation) && isObject(args);
+  var isRequest = (operation, args) => typeof operation === "string" && OPERATION.test(operation) && isObject(args);
   var isSubject = (subject) => isObject(subject) && sameKeys(subject, ["kind", "id"]) && SUBJECT_KINDS.includes(subject.kind) && typeof subject.id === "string" && SUBJECT_ID.test(subject.id);
   function isFrameId(id) {
     return typeof id === "string" && FRAME_ID.test(id);
@@ -145,6 +143,7 @@
     switch (kind) {
       case "invoke":
         body = { v: VERSION, ref: fields.ref, function: fields.function, args: fields.args };
+        if (fields.ev !== void 0) body.ev = fields.ev;
         break;
       case "action":
         body = { v: VERSION, operation: fields.operation, args: fields.args };
@@ -211,6 +210,19 @@
         return line === "" ? [] : [take(line)];
       }
     };
+  }
+  var EVENT_TOKEN = /^[0-9a-f]{32}$/;
+  var isEventToken = (token) => typeof token === "string" && EVENT_TOKEN.test(token);
+  var PAGE_EVENT = "cyfr:event";
+  function decodePageEvent(detail) {
+    if (typeof detail !== "string") return null;
+    let pushed;
+    try {
+      pushed = JSON.parse(detail);
+    } catch (_error) {
+      return null;
+    }
+    return isObject(pushed) && sameKeys(pushed, ["ev", "event"]) && isEventToken(pushed.ev) && isObject(pushed.event) ? pushed : null;
   }
   var SOCKET_PATH = "/_f/v1/socket";
   var CLOSE_CODES = Object.freeze({ unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1e3, closing: 1001 });
@@ -447,6 +459,7 @@
     let readyCalled = false;
     let failure = null;
     let prompt = null;
+    const pushed = /* @__PURE__ */ new Map();
     const queued = [];
     const latest = /* @__PURE__ */ new Map();
     const handlers = new Map(CANVAS_EVENTS.map((event) => [event, /* @__PURE__ */ new Set()]));
@@ -944,7 +957,7 @@
       get frame() {
         return frame;
       },
-      /** The public tincture a top-level `/t/…` page names itself as, or null. */
+      /** The tincture a page in Aqua's browser names itself as, from its `/t/…` address, or null. */
       get public() {
         return standalone;
       },
@@ -997,7 +1010,10 @@
         if (!isPlainObject(options)) return invalid("options must be an object");
         const { onEvent = null } = options;
         if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function");
-        return call("invoke", { ref, function: fn, args }, onEvent);
+        if (onEvent === null) return call("invoke", { ref, function: fn, args });
+        const ev = eventToken();
+        pushed.set(ev, onEvent);
+        return call("invoke", { ref, function: fn, args, ev }, onEvent).finally(() => pushed.delete(ev));
       },
       /**
        * Run a system action the tincture declares.
@@ -1014,8 +1030,8 @@
        * frame's one stream connection. On a canvas, a pair the canvas does
        * not declare is refused as `forbidden` before anything is sent; asked
        * for while the canvas is hidden, it sends nothing and opens once the
-       * canvas is shown. A page that is not a frame, a public page among
-       * them, opens no stream: it is refused as `no_frame`.
+       * canvas is shown. A page that is not a frame, one in Aqua's browser
+       * among them, opens no stream: it is refused as `no_frame`.
        * @param {string} name - the stream's name
        * @param {string|null} subject - a literal subject, or null for a stream that takes none
        * @param {function} onEvent - called with {id, event, data} per event; a stream the
@@ -1102,15 +1118,14 @@
       },
       /**
        * Ask the person for an act only they may do: an operation by its
-       * name, "tool.action", with its arguments, or "grant" with `{ref}`, an
-       * entry's reference, e.g. "r:local.openai". The person decides in
+       * name, "tool.action", with its arguments. The person decides in
        * CYFR's own prompt, never in the frame, and the frame performs
        * nothing: CYFR runs what they approve. Which operations a frame may
        * ask for, and what the person is shown, are CYFR's. Only from an
        * app's frame the person can see: a canvas asks for nothing, and its
        * request settles `{outcome: "cancelled"}` at once.
-       * @param {string} operation - "tool.action", or "grant"
-       * @param {object} [args] - its arguments; for "grant" exactly `{ref}`
+       * @param {string} operation - "tool.action"
+       * @param {object} [args] - its arguments
        * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
        *   the decision: `{outcome: "approved"}` once it ran, `{outcome:
        *   "refused", reason}` (`declined` when the person refused it, or a
@@ -1124,7 +1139,7 @@
        */
       request(operation, args = {}) {
         if (!isRequest(operation, args)) {
-          const refused = invalid("a request names tool.action with an object of arguments, or grant with exactly a ref");
+          const refused = invalid("a request names tool.action with an object of arguments");
           return requestHandle(refused, Promise.resolve(null));
         }
         if (!framed) return requestHandle(Promise.resolve(CANCELLED), Promise.resolve(null));
@@ -1225,7 +1240,20 @@
         });
       }
     };
-    return { api: Object.freeze(api), onWindowMessage, onPageError, onKeydown };
+    function onPageEvent(event) {
+      const heard2 = decodePageEvent(event && event.detail);
+      const onEvent = heard2 && pushed.get(heard2.ev);
+      if (!onEvent) return;
+      try {
+        onEvent(heard2.event);
+      } catch (_error) {
+      }
+    }
+    return { api: Object.freeze(api), onWindowMessage, onPageError, onKeydown, onPageEvent };
+  }
+  function eventToken() {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
   // js/sdk/index.js
@@ -1240,5 +1268,6 @@
   window.addEventListener("error", client.onPageError);
   window.addEventListener("unhandledrejection", client.onPageError);
   window.addEventListener("keydown", client.onKeydown, true);
+  window.addEventListener(PAGE_EVENT, client.onPageEvent);
   window.cyfr = client.api;
 })();

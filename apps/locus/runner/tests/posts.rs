@@ -619,8 +619,10 @@ fn a_write_on_each_side_of_one_calls_room_is_sent_or_refused_at_the_import() {
 /// the call's own encoding.
 fn largest_write(path: &str) -> u64 {
     let sealed = |length: usize| {
+        // The run's first guarded call, under the number 1.
         let call = cyfr_runner::imports::args([
             ("action", Value::String("write".to_owned())),
+            ("ask_no", Value::from(1u64)),
             ("path", Value::String(path.to_owned())),
             ("content", Value::String("A".repeat(length.div_ceil(3) * 4))),
         ]);
@@ -684,7 +686,9 @@ fn an_attached_body_on_each_side_of_one_calls_room_is_sent_or_refused_at_the_imp
 /// (`Prima.AttachedRequest.to_args/1`).
 fn largest_attached_body(url: &str, connection: &str) -> u64 {
     let sealed = |length: usize| {
+        // The run's first request, under the number 1.
         let call = cyfr_runner::imports::args([
+            ("ask_no", Value::from(1u64)),
             ("call_id", Value::String("A".repeat(22))),
             ("connection", Value::String(connection.to_owned())),
             ("headers", Value::Array(Vec::new())),

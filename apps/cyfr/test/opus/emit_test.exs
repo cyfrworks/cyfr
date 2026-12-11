@@ -57,8 +57,8 @@ defmodule Opus.EmitTest do
     end
   end
 
-  # The consented rate's rows for this caller's athanor — the table an
-  # emit must not touch.
+  # The rate rows of the reagent's declared rate limit for this caller's
+  # athanor — the table an emit must not touch.
   defp rate_windows(ctx) do
     from(w in Arca.Schemas.RateWindow, where: w.athanor_id == ^ctx.athanor_id)
   end
@@ -276,7 +276,7 @@ defmodule Opus.EmitTest do
       emit(new(ctx, stream_id, budget_id: root), List.duplicate(%{"type" => "usage"}, 5))
 
     # A root runs on one member, so its events are counted where they are
-    # produced: the delta path takes no round trip to the consented rate's
+    # produced: the delta path takes no round trip to the declared rate's
     # row, and this case's own delta over that table is nothing.
     assert windows.() == before
 
@@ -301,16 +301,12 @@ defmodule Opus.EmitTest do
 
     ceiling = Prima.Limits.Ceiling.lowered(%{})
 
-    profile = %{
-      profile_id: "emit-size-profile",
-      consent_id: "emit-size-consent",
+    spec = %{
       source_ref: ref,
-      kind: :owner,
-      invoke_mode: :open_inert,
       activation: %{ref => "sha256:emit-size"}
     }
 
-    {:ok, authority} = Prima.Authority.root(profile, blob, ceiling: ceiling)
+    {:ok, authority} = Prima.Authority.root(spec, blob, ceiling: ceiling)
     assert Prima.Authority.limits(authority).max_request_size == 64
     assert ceiling.max_request_size == 10 * 1024 * 1024
 

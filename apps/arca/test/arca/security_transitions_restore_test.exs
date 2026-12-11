@@ -11,8 +11,8 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   a row already blocked and a revoked or terminal row, and a tombstoned
   row where the store has one: the active row moves, the blocked one stays
   blocked, the terminal ones stay as they were. A run open at the backup
-  ends terminal, and no runner claims it even after its profile is
-  re-consented and the boot runs again, because every standing was raised
+  ends terminal, and no runner claims it even after the boot runs again,
+  because every standing was raised
   (`Arca.ExecutionAttempts.claim/5` under the standing check). A crash
   before the commit, a lost slot or a postcondition that does not hold
   leaves the store and the marker as they were, and the next boot applies
@@ -136,25 +136,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     id
   end
 
-  defp profile!(athanor_id, status) do
-    id = Prima.UUID7.generate_id("prf")
-
-    insert!(Schemas.Profile, %{
-      id: id,
-      athanor_id: athanor_id,
-      source_ref: "local:acme/tool-#{uniq()}",
-      kind: "owner",
-      label: "default",
-      status: status,
-      revoked_by: if(status == "revoked", do: "person"),
-      inserted_at: now(),
-      updated_at: now()
-    })
-
-    id
-  end
-
-  defp webhook!(athanor_id, user_id, profile_id, suspended \\ false) do
+  defp webhook!(athanor_id, user_id, suspended \\ false) do
     id = Prima.UUID7.generate_id("whk")
 
     insert!(Schemas.Webhook, %{
@@ -165,7 +147,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       function: "api#handle",
       secret_encrypted: "sealed",
       athanor_id: athanor_id,
-      profile_id: profile_id,
       created_by: user_id,
       suspended: suspended,
       inserted_at: now(),
@@ -329,53 +310,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     id
   end
 
-  defp consent!(athanor_id, profile_id) do
-    id = Prima.UUID7.generate_id("cns")
-
-    insert!(Schemas.Consent, %{
-      id: id,
-      athanor_id: athanor_id,
-      profile_id: profile_id,
-      revision: 1,
-      scope: "entry",
-      shape_digest: "sha256:shape",
-      commit_digest: "sha256:commit-#{uniq()}",
-      resolved_policy: "{}",
-      blob_digest: "sha256:blob",
-      activation: "{}",
-      granted_by: "usr_x",
-      granted_via: "console",
-      granted_at: now()
-    })
-
-    id
-  end
-
-  defp binding!(consent_id, athanor_id, vault_id, lifetime, consumed \\ nil) do
-    key = "node|edge#{uniq()}|slot"
-
-    insert!(Schemas.ConsentVaultRef, %{
-      consent_id: consent_id,
-      athanor_id: athanor_id,
-      binding_key: key,
-      vault_entry_id: vault_id,
-      binding_digest: "sha256:binding",
-      lifetime_kind: lifetime,
-      consumed_by_root: consumed
-    })
-
-    key
-  end
-
-  defp binding_root(consent_id, key),
-    do:
-      Arca.Repo.one(
-        from(r in Schemas.ConsentVaultRef,
-          where: r.consent_id == ^consent_id and r.binding_key == ^key,
-          select: r.consumed_by_root
-        )
-      )
-
   defp thread!(athanor_id, user_id) do
     id = Prima.UUID7.generate_id("thr")
 
@@ -525,8 +459,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     {:ok, shared_invite} =
       Arca.SharedThreadMembers.invite(server(), shared_thread.id, "per_#{uniq()}", alice.id)
 
-    profile = profile!(own.id, "active")
-    consent = consent!(own.id, profile)
     vault = vault!(own.id, "active")
     thread = thread!(own.id, alice.id)
     open_turn = turn!(own.id, thread, "running")
@@ -548,7 +480,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       sessions: [session!(alice.id), session!(bob.id), session!(carol.id)],
       key: key!(own.id, alice.id),
       revoked_key: key!(own.id, alice.id, %{revoked: true}),
-      webhook: webhook!(own.id, alice.id, profile),
+      webhook: webhook!(own.id, alice.id),
       paired: paired,
       revoked_paired: paired!(own.id, alice.id, "revoked"),
       removed_paired: removed_device!(own.id, alice.id),
@@ -563,13 +495,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       redeemed_invitation:
         admission_invitation!(alice, %{redeemed_by: bob.id, redeemed_at: now()}),
       revoked_invitation: admission_invitation!(alice, %{revoked_at: now()}),
-      profile: profile,
-      blocked_profile: profile!(own.id, "needs_consent"),
-      revoked_profile: profile!(own.id, "revoked"),
-      consent: consent,
-      once: binding!(consent, own.id, vault, "once"),
-      used_once: binding!(consent, own.id, vault, "once", "exe_earlier"),
-      standing_binding: binding!(consent, own.id, vault, "standing"),
       vault: vault,
       blocked_vault: vault!(own.id, "needs_reauth"),
       revoked_vault: vault!(own.id, "revoked"),
@@ -727,18 +652,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert change.revoked_admission_invitation_ids ==
                Enum.sort([fixture.invitation, fixture.expired_invitation])
 
-      # Profiles need consent; a blocked one stays blocked, a revoked one revoked.
-      assert get(Schemas.Profile, fixture.profile).status == "needs_consent"
-      assert get(Schemas.Profile, fixture.blocked_profile).status == "needs_consent"
-      assert get(Schemas.Profile, fixture.revoked_profile).status == "revoked"
-      assert change.needs_consent_profile_ids == [fixture.profile]
-
-      # An unconsumed once binding is consumed under the restore; a consumed
-      # one keeps its root, and a standing binding is untouched.
-      assert binding_root(fixture.consent, fixture.once) == "restore:" <> restore_id
-      assert binding_root(fixture.consent, fixture.used_once) == "exe_earlier"
-      assert binding_root(fixture.consent, fixture.standing_binding) == nil
-
       # Entries need re-authentication; blocked stays, terminal stays.
       assert get(Schemas.VaultEntry, fixture.vault).status == "needs_reauth"
       assert get(Schemas.VaultEntry, fixture.blocked_vault).status == "needs_reauth"
@@ -814,7 +727,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert get(Schemas.User, fixture.alice.id).security_generation == generation
     end
 
-    test "no open run resumes, even after its profile is re-consented and the home boots again" do
+    test "no open run resumes, even after the home boots again" do
       fixture = home!()
 
       # Before the restore, a runner would claim the open run.
@@ -823,9 +736,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert {:ok, _change} =
                SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
-      # The profile is re-consented, and the home boots again.
-      Arca.Repo.update_all(where(Schemas.Profile, id: ^fixture.profile), set: [status: "active"])
-
+      # The home boots again.
       assert {:ok, :none} =
                SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
@@ -867,7 +778,6 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       # Nothing moved, and the marker stays for the next boot.
       assert Arca.Repo.exists?(where(Schemas.Session, token_hash: ^hd(fixture.sessions)))
       assert get(Schemas.ApiKey, fixture.key).suspended == false
-      assert get(Schemas.Profile, fixture.profile).status == "active"
       assert get(Schemas.Execution, fixture.open_execution).status == "running"
       assert get(Schemas.Invitation, fixture.invitation).revoked_at == nil
       assert get(Schemas.DeviceCertificate, fixture.certificate).state == "active"
@@ -960,12 +870,11 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       %{fixture: fixture}
     end
 
-    test "names what the person must re-enable, re-consent and rotate", %{fixture: f} do
+    test "names what the person must re-enable and rotate", %{fixture: f} do
       assert {:ok, list} = SecurityTransitions.restore_checklist(server(), f.alice.id)
-      assert Enum.sort(Map.keys(list)) == [:api_keys, :profiles, :vault_entries, :webhooks]
+      assert Enum.sort(Map.keys(list)) == [:api_keys, :vault_entries, :webhooks]
       assert Enum.map(list.api_keys, & &1.id) == [f.key]
       assert Enum.map(list.webhooks, & &1.id) == [f.webhook]
-      assert f.profile in Enum.map(list.profiles, & &1.id)
       assert f.vault in Enum.map(list.vault_entries, & &1.id)
 
       # Another person's checklist holds nothing of hers.

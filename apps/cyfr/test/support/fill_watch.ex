@@ -47,17 +47,9 @@ defmodule Cyfr.Test.FillWatch do
   end
 
   @impl true
-  def resolve(ctx, entry), do: real().resolve(ctx, entry)
-  @impl true
-  def resolve_verified(ctx, entry), do: real().resolve_verified(ctx, entry)
-  @impl true
   def get_entry(ctx, name, version, publisher, type),
     do: real().get_entry(ctx, name, version, publisher, type)
 
-  @impl true
-  def shipped_nodes(ctx, rows), do: real().shipped_nodes(ctx, rows)
-  @impl true
-  def newer_shipped(ctx, row), do: real().newer_shipped(ctx, row)
   @impl true
   def tincture_kind(ctx, row), do: real().tincture_kind(ctx, row)
 

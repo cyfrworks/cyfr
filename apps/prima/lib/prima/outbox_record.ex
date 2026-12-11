@@ -23,9 +23,7 @@ defmodule Prima.OutboxRecord do
       finish, the pair its stored metadata states (`keep_pair/1`);
     * `schedule_revision` — the schedule's revision, the same instant as
       the record's `source_revision`;
-    * `schedule_id`, `profile_id` and `consent_revision` — the authority
-      the run fired under: the schedule, its bound profile, and the
-      revision of that profile's head consent (nil for none);
+    * `schedule_id` — the schedule the run fired under;
     * `occurrence_id`, `execution_id` and `scheduled_for` — which run it
       was, and the time it was due for, the order its outcomes land in;
     * `note_revision_read` — the revision of the schedule's note as the
@@ -156,21 +154,19 @@ defmodule Prima.OutboxRecord do
   The record of a completed schedule occurrence, from what the finish
   read in its transaction: `occurrence` (`id`, `athanor_id`,
   `scheduled_for`, `execution_id`, `note_revision_read`), `schedule`
-  (`id`, `profile_id`, `updated_at`), `consent_revision`, the parsed
-  `keep` pair `{keep_outcome, note_name}` and the run's raw `output`,
-  kept only when the schedule asked to keep it.
+  (`id`, `updated_at`), the parsed `keep` pair `{keep_outcome,
+  note_name}` and the run's raw `output`, kept only when the schedule
+  asked to keep it.
   """
   @spec schedule_outcome(map()) :: t()
   def schedule_outcome(%{
         occurrence: %{id: occurrence_id, athanor_id: athanor_id} = occurrence,
-        schedule: %{id: schedule_id, profile_id: profile_id, updated_at: %DateTime{} = updated},
-        consent_revision: consent_revision,
+        schedule: %{id: schedule_id, updated_at: %DateTime{} = updated},
         keep: {keep?, note_name},
         output: output
       })
       when is_binary(occurrence_id) and is_binary(athanor_id) and athanor_id != "" and
-             is_binary(schedule_id) and is_boolean(keep?) and
-             (is_integer(consent_revision) or is_nil(consent_revision)) do
+             is_binary(schedule_id) and is_boolean(keep?) do
     revision = instant(updated)
     {output, truncated?} = if keep?, do: output(output), else: {nil, false}
 
@@ -187,8 +183,6 @@ defmodule Prima.OutboxRecord do
         "note_name" => if(keep?, do: note_name(note_name)),
         "schedule_revision" => revision,
         "schedule_id" => schedule_id,
-        "profile_id" => profile_id,
-        "consent_revision" => consent_revision,
         "occurrence_id" => occurrence_id,
         "execution_id" => Map.get(occurrence, :execution_id),
         "scheduled_for" => instant(Map.fetch!(occurrence, :scheduled_for)),

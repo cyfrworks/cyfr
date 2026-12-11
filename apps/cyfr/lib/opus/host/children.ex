@@ -22,8 +22,8 @@ defmodule Opus.Host.Children do
 
   ## A run that can read its credential
 
-  A run that could read its credential at attach, or was dispensed one
-  since (`Prima.Authority.credential_holder?/2`), has every `admit_child`
+  A run its attempt disclosed or dispensed a credential to
+  (`Prima.Authority.credential_holder?/1`) has every `admit_child`
   and `tool_call` refused `credential_holder` before its authority is
   stepped or the catalog is reached: a call of itself, an edge-less child
   and a tool alike. Nothing is admitted or charged. A refused tool call is
@@ -39,29 +39,26 @@ defmodule Opus.Host.Children do
   guest error `invalid_request`. The body names the child's `child_key`,
   the key the runner minted for it (`t:Prima.HostAPI.child_key/0`); a
   body without one, or with a malformed one, is refused as a guest error
-  before anything is read, and so is a `connection` that is not an
-  account's name. The body's `connection` names the account the child
-  asks its edge for: the caller's authority is stepped with it, so the child holds that
-  account's binding, or the edge's default when the body names none, and
-  an account the edge does not bind is refused `connection_not_granted`,
-  setup required, with no default in its place. The child is admitted
-  with that call document for the calling runner under that key
-  (`Opus.admit_child/5`): the
-  caller's authority is stepped, the child's charge is taken, the child's
+  before anything is read, and so is a `connection` the vault's name rule
+  refuses. The body's `connection` names the vault entry the child's run
+  uses: one that is none of the person's own live entries is refused
+  `connection_not_granted`, with no other entry in its place, and any
+  other rides to the child's attempt, where a credential line applies it.
+  The child is admitted with that call document for the calling runner
+  under that key (`Opus.admit_child/5`): the
+  caller's authority is stepped along an edge its manifest declares, the
+  child's charge is taken, the child's
   limits, rates, policy and attestation are applied, its row is admitted
   under the calling attempt's barrier carrying the key, and its attempt is
-  claimed for the calling runner, and what its vault edge discloses is
-  handed to that runner: a disclosed entry's fields or a publisher's
-  provided values, never an attach-only, instance or shared entry's, which
-  CYFR attaches to the child's requests instead. The child's row names the
+  claimed for the calling runner. No secret is handed over with it: only
+  the child's attempt hands one to its run, at a credential line. The child's row names the
   calling execution as its parent and carries the parent's origin
   (`Prima.Origin`), read where it is admitted: a child of a scheduled root
   is `schedule`, whatever the body says. The answer carries the child's
   signed assignment, its attempt's keys sealed with the calling attempt's
   seal key (`Prima.WorkerAuth.seal_attempt_keys/3`), the bytes of the call
   document it was admitted with (`Prima.Call.encode/1`), which its
-  assignment's `input_digest` binds, and
-  the vault fields its edge discloses. The child runs in the calling
+  assignment's `input_digest` binds. The child runs in the calling
   runner, which closes its attempt; its execution slot, invoke-budget slot
   and charge row go back at its terminal write.
 
@@ -69,10 +66,10 @@ defmodule Opus.Host.Children do
   (`Prima.HostAPI.retry/1`, `:keyed`) — admits nothing and answers the child
   already admitted under it, decided by its row: the same child, its
   assignment signed afresh, its keys and the input it was admitted with. A
-  key names the connection its child was admitted with (none for a
-  self-call, which crosses no edge), so a repeat naming another is refused
-  `invalid_request` before anything is answered from that child. A key
-  whose child has ended is `lost`; a different key admits another child.
+  key names the connection its child was admitted with, so a repeat naming
+  another is refused `invalid_request` before anything is answered from
+  that child. A key whose child has ended is `lost`; a different key
+  admits another child.
 
   ## tool_call
 
@@ -80,8 +77,7 @@ defmodule Opus.Host.Children do
   (`Sanctum.Gate.call_in_chain/5`) under the attempt's authority and
   context — the context its root was admitted in, so the call carries its
   root's origin — with the header's execution as its parent, the attempt's root
-  and the header's attempt as its lineage. A setup refusal is announced on
-  the root's event stream. The answer is the tool's result.
+  and the header's attempt as its lineage. The answer is the tool's result.
 
   A call whose handler stopped once it may have acted
   (`Sanctum.Dispatch`'s `{:uncertain, sentence}`) gets no answer at all
@@ -115,14 +111,13 @@ defmodule Opus.Host.Children do
 
   A refusal of the child or of the tool is answered as the error the
   runner hands its guest's `invoke.run` or `invoke.tool`:
-  `{:guest_error, type, message}`, and
-  `{:guest_error, "setup_required", message, remediation}` for a setup
-  refusal (`Prima.Remediation`). An internal term never reaches a message.
+  `{:guest_error, type, message}`. An internal term never reaches a
+  message.
   """
 
   require Logger
 
-  alias Opus.{Attempt, Events, Keys}
+  alias Opus.{Attempt, Keys}
   alias Prima.WorkerAuth
 
   @attempt_fields [:athanor_id, :execution_id, :attempt, :fence, :generation, :service]
@@ -207,18 +202,19 @@ defmodule Opus.Host.Children do
   defp child_key(_args),
     do: {:error, guest_error(:invalid_request, "Invalid child_key: a child needs one")}
 
-  # The account the child asks its edge for: absent for the edge's
-  # default (`t:Prima.HostAPI.connection/0`), else a name a named binding
-  # may carry.
+  # The vault entry the child's run uses (`t:Prima.HostAPI.connection/0`):
+  # absent for none, else a name the vault's name rule admits, the rule a
+  # vault entry's name is held to (`Sanctum.Vault`): non-empty text within
+  # what a confirmation's preview shows.
   defp connection(args) do
     case Map.fetch(args, "connection") do
       :error ->
         {:ok, nil}
 
       {:ok, name} ->
-        if Prima.Authority.Blob.valid_account_name?(name),
+        if Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text()),
           do: {:ok, name},
-          else: {:error, guest_error(:invalid_request, "Invalid connection: not an account name")}
+          else: {:error, guest_error(:invalid_request, "Invalid connection: not an entry's name")}
     end
   end
 
@@ -279,7 +275,7 @@ defmodule Opus.Host.Children do
   # ---------------------------------------------------------------------------
 
   defp not_holder(chain) do
-    if Prima.Authority.credential_holder?(chain.authority, chain.disclosed),
+    if Prima.Authority.credential_holder?(chain.disclosed),
       do: {:error, guest_error(:credential_holder, Prima.Refusal.message(:credential_holder))},
       else: :ok
   end
@@ -390,8 +386,7 @@ defmodule Opus.Host.Children do
        %{
          "assignment" => claimed.assignment,
          "attempt_keys" => sealed,
-         "input" => input,
-         "secrets" => claimed.secrets
+         "input" => input
        }}
     else
       {:error, reason} ->
@@ -416,9 +411,8 @@ defmodule Opus.Host.Children do
   defp child_refusal({:invoke_denied, {:need, _why} = reason}),
     do: guest_error(:invalid_request, "Invocation denied: " <> deny_message(reason))
 
-  # An account the edge does not bind is a grant to make, not a denial: it
-  # is answered as the credential refusal it is, setup required, in
-  # `Prima.Refusal`'s own sentence.
+  # A connection that is none of the person's own live entries is answered
+  # in `Prima.Refusal`'s own sentence.
   defp child_refusal({:invoke_denied, :connection_not_granted}),
     do: guest_error(:connection_not_granted, Prima.Refusal.message(:connection_not_granted))
 
@@ -440,11 +434,6 @@ defmodule Opus.Host.Children do
         :invalid_request,
         "Invalid child_key: its child was admitted with another connection"
       )
-
-  defp child_refusal({:setup_required, %{node_ref: node_ref}} = reason) do
-    {:setup_required, remediation} = Prima.Remediation.analyze(reason)
-    {:guest_error, "setup_required", "Dependency cannot be satisfied: #{node_ref}", remediation}
-  end
 
   defp child_refusal(reason), do: guest_error(:dispatch_error, render(reason))
 
@@ -472,7 +461,7 @@ defmodule Opus.Host.Children do
         case result do
           {:ok, result} -> tool_result(result)
           {:error, {:uncertain, sentence}} -> unanswered(caller, sentence)
-          {:error, reason} -> {:error, tool_refusal(reason, chain)}
+          {:error, reason} -> {:error, guest_error(:dispatch_error, render(reason))}
         end
 
       {:error, :unavailable} ->
@@ -527,38 +516,6 @@ defmodule Opus.Host.Children do
     )
 
     {:error, :unanswered}
-  end
-
-  # The typed setup and consent refusals carry their structural cause, so
-  # they are analyzed before they are rendered.
-  defp tool_refusal(reason, chain) do
-    message = render(reason)
-
-    case Prima.Remediation.analyze(reason) do
-      {:setup_required, remediation} ->
-        announce_setup(chain, remediation, message)
-        {:guest_error, "setup_required", message, remediation}
-
-      :not_setup_error ->
-        guest_error(:dispatch_error, message)
-    end
-  end
-
-  defp announce_setup(chain, remediation, message) do
-    _ =
-      Events.push(
-        chain.root_execution_id,
-        %{
-          "kind" => "setup_required",
-          "entry_ref" => remediation["entry_ref"],
-          "issues" => remediation["issues"],
-          "message" => message
-        },
-        chain.ctx,
-        origin: "host"
-      )
-
-    :ok
   end
 
   # ---------------------------------------------------------------------------

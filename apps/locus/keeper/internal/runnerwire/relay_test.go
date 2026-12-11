@@ -23,6 +23,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
+	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )
@@ -148,6 +149,7 @@ func frameOf(t *testing.T, data []byte) Frame {
 		Method     string       `json:"method"`
 		Path       string       `json:"path"`
 		CallID     string       `json:"call_id"`
+		AskNo      uint64       `json:"ask_no"`
 		Connection string       `json:"connection"`
 		Purpose    string       `json:"purpose"`
 		URL        string       `json:"url"`
@@ -162,7 +164,7 @@ func frameOf(t *testing.T, data []byte) Frame {
 		t.Fatalf("no frame: %v", err)
 	}
 	f := Frame{Kind: Kind(w.Kind), Attempt: w.Attempt, Seq: w.Seq, Op: w.Op, Header: w.Header, Re: w.Re, Pin: w.Pin,
-		Method: w.Method, Path: w.Path, CallID: w.CallID, Connection: w.Connection, Purpose: w.Purpose, URL: w.URL,
+		Method: w.Method, Path: w.Path, CallID: w.CallID, AskNo: w.AskNo, Connection: w.Connection, Purpose: w.Purpose, URL: w.URL,
 		Bytes: w.Bytes, Reason: w.Reason}
 	decoded := func(text *string) []byte {
 		if text == nil {
@@ -603,7 +605,7 @@ func TestAPinnedFetchsPathIsHeldToItsBound(t *testing.T) {
 }
 
 func anAttachedFetch(attempt string) Frame {
-	return Frame{Kind: KindFetch, Attempt: attempt, CallID: "AAECAwQFBgcICQoLDA0ODw", Connection: "api_key",
+	return Frame{Kind: KindFetch, Attempt: attempt, CallID: "AAECAwQFBgcICQoLDA0ODw", AskNo: 2, Connection: "api_key",
 		Purpose: "fetch", Method: "GET", URL: "https://api.example.com/v1", Headers: [][2]string{}}
 }
 
@@ -621,9 +623,9 @@ func fetched(t *testing.T, f Frame) *Channel {
 	return service
 }
 
-// An attached fetch names its connection and call id and no pin, a pinned
-// one a pin and no connection: one naming both, or neither, never
-// encodes.
+// An attached fetch names its connection, call id and number and no pin,
+// a pinned one a pin and no connection: one naming both, or neither, never
+// encodes, and neither does a number outside 1 to 2^53 − 1.
 func TestAnAttachedFetchNamesAConnectionAndNoPin(t *testing.T) {
 	v := loadRelay(t)
 	runner := newChannel(t, Runner, v.Attempt)
@@ -644,11 +646,14 @@ func TestAnAttachedFetchNamesAConnectionAndNoPin(t *testing.T) {
 		{with(func(f *Frame) { f.Path = "/v1" }), Refusal{UnknownField, "path"}},
 		{with(func(f *Frame) { f.CallID = "AAECAwQFBgcICQoLDA0OD" }), Refusal{InvalidField, "call_id"}},
 		{with(func(f *Frame) { f.CallID = "AAECAwQFBgcICQoLDA0ODx" }), Refusal{InvalidField, "call_id"}},
+		{with(func(f *Frame) { f.AskNo = 0 }), Refusal{InvalidField, "ask_no"}},
+		{with(func(f *Frame) { f.AskNo = wirejson.MaxSafeInteger + 1 }), Refusal{InvalidField, "ask_no"}},
 		{with(func(f *Frame) { f.Connection = "Api_Key" }), Refusal{InvalidField, "connection"}},
 		{with(func(f *Frame) { f.Purpose = "redirect" }), Refusal{InvalidField, "purpose"}},
 		{with(func(f *Frame) { f.URL = "ftp://api.example.com/" }), Refusal{InvalidField, "url"}},
 		{with(func(f *Frame) { f.URL = "/v1/relative" }), Refusal{InvalidField, "url"}},
-		{with(func(f *Frame) { f.Connection = "" }), Refusal{UnknownField, "call_id"}},
+		{with(func(f *Frame) { f.Connection = "" }), Refusal{UnknownField, "ask_no"}},
+		{with(func(f *Frame) { f.Connection, f.AskNo = "", 0 }), Refusal{UnknownField, "call_id"}},
 		{Frame{Kind: KindFetch, Attempt: v.Attempt, Pin: "pin_1", Method: "GET", Path: "/", URL: "https://api.example.com/"},
 			Refusal{UnknownField, "url"}},
 	} {
@@ -929,7 +934,7 @@ func TestNoFramePrintsItsHeaderBodyOrHead(t *testing.T) {
 	frames := []Frame{
 		{Kind: KindHostCall, Attempt: v.Attempt, Op: "renew", Header: "v1 mac=" + secret, Body: []byte(secret)},
 		{Kind: KindFetch, Attempt: v.Attempt, Pin: "p", Method: "GET", Path: "/?key=" + secret, Headers: [][2]string{{"authorization", secret}}, Body: []byte(secret)},
-		{Kind: KindFetch, Attempt: v.Attempt, CallID: "AAECAwQFBgcICQoLDA0ODw", Connection: "api_key", Purpose: "fetch", Method: "GET", URL: "https://h/?k=" + secret},
+		{Kind: KindFetch, Attempt: v.Attempt, CallID: "AAECAwQFBgcICQoLDA0ODw", AskNo: 2, Connection: "api_key", Purpose: "fetch", Method: "GET", URL: "https://h/?k=" + secret},
 		{Kind: KindAttachedFrame, Attempt: v.Attempt, Frame: []byte("h" + secret)},
 		{Kind: KindAttachedRefusal, Attempt: v.Attempt, Header: secret, Body: []byte(secret)},
 	}

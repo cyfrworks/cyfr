@@ -48,7 +48,7 @@ func RunKeyCreateForm(ctx context.Context) (*KeyCreateForm, error) {
 
 			huh.NewInput().
 				Title("Only these tools").
-				Description("Comma-separated, each without a version; leave empty for any tool you granted").
+				Description("Comma-separated, each without a version; leave empty for any tool").
 				Placeholder("r:local.my-tool").
 				Value(&f.Tools),
 

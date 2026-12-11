@@ -11,13 +11,9 @@ defmodule Prima.Authority.ZeroAuthorityTest do
   test "zero/0 carries nothing" do
     zero = Authority.zero()
 
-    assert zero.profile_id == nil
-    assert zero.consent_id == nil
     assert zero.source_ref == nil
-    assert zero.profile_kind == nil
     assert zero.policy == :none
     assert zero.activation == %{}
-    assert zero.invoke_mode == :open_inert
     assert zero.cursor == :unbound
     assert zero.resources == :none
     assert zero.chain == []

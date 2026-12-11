@@ -52,7 +52,6 @@ defmodule Arca.WebhookStorage do
     :enabled,
     :suspended,
     :created_by,
-    :profile_id,
     :rotated_at,
     :athanor_id,
     :inserted_at,
@@ -110,7 +109,6 @@ defmodule Arca.WebhookStorage do
       description: attrs[:description],
       enabled: true,
       rate_limit: attrs[:rate_limit],
-      profile_id: attrs[:profile_id],
       created_by: attrs[:created_by],
       rotated_at: nil,
       athanor_id: attrs.athanor_id,
@@ -267,8 +265,7 @@ defmodule Arca.WebhookStorage do
           :idempotency_key_header,
           :args_template,
           :description,
-          :rate_limit,
-          :profile_id
+          :rate_limit
         ])
         |> Map.to_list()
 

@@ -9,8 +9,9 @@ defmodule PrismWeb.ModelCatalog do
   resulting message.
 
   The catalogue is `Aqua.models/1`: each of Aqua's brains, the model
-  reagents of its fixed list (`Aqua.Models`), asked for its models with
-  the key the athanor bound on it. A pane asks for it on every mount — every thread
+  reagents of its fixed list (`Aqua.Models`), asked for its models as
+  Aqua once the person's standing answers cover its key's line. A pane
+  asks for it on every mount — every thread
   switch — so a run's answer is kept per CYFR and athanor in `Arca.Cache` for a
   short while (`ttl_ms/0`): a hit is delivered to the caller's mailbox at
   once, with no run and no deadline armed, and a key bound or dropped in

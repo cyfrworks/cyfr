@@ -129,7 +129,7 @@ defmodule Compendium.ActivationTest do
       {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
 
       # A blob whose node keys are exactly these must parse — that is what
-      # ties a recorded activation to a future consent.
+      # ties a recorded activation to the blob its manifests build.
       nodes =
         Map.new(graph, fn {key, _digest} ->
           {key,

@@ -21,14 +21,13 @@ defmodule Prima.Authority.RootIngressTest do
             "limits" => Fixtures.limits_map(%{"timeout" => "30s"}),
             "edges" => %{
               "@ingress" => %{
-                "vault" =>
-                  Fixtures.bound_vault(@callee, "@ingress", "vault-direct", "sha256:bind",
-                    attach: Fixtures.attach_map(),
-                    projection: %{
-                      "fields" => %{"url" => "url", "anon_key" => "anon_key"},
-                      "scopes" => []
-                    }
-                  ),
+                "needs" => %{
+                  "key" => %{
+                    "provider" => "supabase.com",
+                    "fields" => ["anon_key", "url"],
+                    "attach" => Fixtures.attach_map()
+                  }
+                },
                 "egress" => %{"domains" => ["prod.supabase.co"]},
                 "tools" => ["storage.read"]
               }
@@ -45,7 +44,7 @@ defmodule Prima.Authority.RootIngressTest do
 
     {:ok, auth} =
       Authority.root(
-        Fixtures.profile(%{source_ref: @callee, activation: %{@callee => "sha256:c"}}),
+        Fixtures.spec(%{source_ref: @callee, activation: %{@callee => "sha256:c"}}),
         blob,
         ceiling: Fixtures.ceiling()
       )
@@ -54,8 +53,10 @@ defmodule Prima.Authority.RootIngressTest do
 
     assert auth.cursor == {:bound, @callee}
     assert auth.resources == ingress_edge
-    assert auth.resources.vault.entry_id == "vault-direct"
-    assert auth.resources.vault.binding_key == "#{@callee}|@ingress|default"
+
+    assert %{provider: "supabase.com", attach: %{name: "Authorization"}} =
+             auth.resources.needs["key"]
+
     assert auth.resources.egress.domains == ["prod.supabase.co"]
     assert Authority.limits(auth).timeout == "30s"
 
@@ -78,7 +79,7 @@ defmodule Prima.Authority.RootIngressTest do
 
     assert {:error, {:missing_ingress, @callee}} =
              Authority.root(
-               Fixtures.profile(%{source_ref: @callee, activation: %{@callee => "sha256:c"}}),
+               Fixtures.spec(%{source_ref: @callee, activation: %{@callee => "sha256:c"}}),
                blob,
                ceiling: Fixtures.ceiling()
              )

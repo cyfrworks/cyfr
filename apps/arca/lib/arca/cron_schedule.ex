@@ -256,9 +256,9 @@ defmodule Arca.CronSchedule do
 
   @doc """
   A digest of what a schedule is defined to do: its name, time (and
-  whether it fires once), reference, profile, input and missed-run policy. What the scheduler
-  records of its fires (the run times and counts, the last error) and its
-  status are not part of it, so a fire or a pause between
+  whether it fires once), reference, input and missed-run policy. What
+  the scheduler records of its fires (the run times and counts, the last
+  error) and its status are not part of it, so a fire or a pause between
   a read and a write does not change it.
   """
   @spec definition(map()) :: String.t()
@@ -268,7 +268,6 @@ defmodule Arca.CronSchedule do
       row.cron_expression,
       Map.get(row, :once, false),
       row.reference,
-      row.profile_id,
       row.input,
       row.missed_runs,
       row.catch_up_limit
@@ -710,9 +709,9 @@ defmodule Arca.CronSchedule do
 
   @doc """
   Binds a feed in the actor's athanor: `binding` (a `Prima.Feed.Binding`),
-  the pinned version the caller resolved for it (`resolved_reference`), the
-  profile it fires under (`profile_id`), and `cap`, the most live feeds the
-  athanor may hold, which the caller names (`Opus.Feeds`), and 0 no ceiling.
+  the pinned version the caller resolved for it (`resolved_reference`), and
+  `cap`, the most live feeds the athanor may hold, which the caller names
+  (`Opus.Feeds`), and 0 no ceiling.
 
   The row's id is a new binding id (`Prima.UUID7.generate_id("feed")`). It
   runs `Prima.Feed.input/1` on `Prima.Feed.cron/1`, never overlapping
@@ -1019,10 +1018,7 @@ defmodule Arca.CronSchedule do
   # own transaction reads. It is checked before any lock is taken, so a
   # malformed bind waits on nothing. The binding is read back from its own
   # JSON, so a hand-built struct its grammar refuses is refused here too.
-  defp feed_row(
-         actor,
-         %{binding: binding, resolved_reference: resolved, profile_id: profile} = attrs
-       ) do
+  defp feed_row(actor, %{binding: binding, resolved_reference: resolved} = attrs) do
     with {:ok, binding} <- feed_binding(binding),
          {:ok, cap} <- feed_cap(Map.get(attrs, :cap)),
          {:ok, input} <- json_text(Prima.Feed.input(binding)),
@@ -1035,7 +1031,6 @@ defmodule Arca.CronSchedule do
           cron_expression: Prima.Feed.cron(binding),
           reference: binding.reference,
           resolved_reference: resolved,
-          profile_id: profile,
           input: input,
           concurrency: "forbid",
           feed_spec: spec
@@ -1053,8 +1048,7 @@ defmodule Arca.CronSchedule do
   end
 
   defp feed_row(_actor, _attrs) do
-    {:error,
-     {:validation, %{binding: ["binding, resolved_reference and profile_id are required"]}}}
+    {:error, {:validation, %{binding: ["binding and resolved_reference are required"]}}}
   end
 
   defp feed_binding(%Binding{} = binding) do

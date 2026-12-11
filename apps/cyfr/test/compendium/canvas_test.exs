@@ -11,14 +11,14 @@ defmodule Compendium.CanvasTest do
   get distinct versions or one conflict. A refused file, a missing builds
   service, a refused, failed or timed-out build and a cancelled write
   allocate nothing. An activation spends
-  the trial's validation credential first, whatever the outcome, re-checks
-  the tincture's grant for `ready`, and publishes the versions document at
+  the trial's validation credential first, whatever the outcome, reads no
+  grant, and publishes the versions document at
   the revision it read: two activations over one revision publish one, a
   member that lost its slot activates nothing, and `ready` for the version
   already working changes nothing; only `ready` activates, and a failure
   is recorded as `not_ready` or `died`. A restore makes the kept version the
-  working one under today's grant. The catalog is what a canvas may read,
-  derived from the stream table.
+  working one, with no grant read either. The catalog is what a canvas may
+  read, derived from the stream table.
 
   Racing writers are held after they read the versions document, observed
   through the repository's query telemetry, and released together: both
@@ -40,7 +40,6 @@ defmodule Compendium.CanvasTest do
   alias Compendium.EntryPath
   alias Cyfr.Test.ScriptedBuilder
   alias Sanctum.Context
-  alias Sanctum.Test.ConsentFixtures
   alias Sanctum.TinctureAuth
 
   @name "markets"
@@ -743,29 +742,19 @@ defmodule Compendium.CanvasTest do
       assert %{document: ^before, revision: ^revision} = versions!(ctx)
     end
 
-    test "activation re-checks the grant though validation ran under it", %{ctx: ctx} do
+    test "activation reads no grant: a canvas no one granted activates", %{ctx: ctx} do
+      # The athanor holds no grant of any kind: the version, its trial and
+      # its activation stand on the release alone.
       v1 = write!(ctx)
-      owner_profile!(ctx, :active)
-      assert {:ok, 1} = Compendium.tincture_grant_revision(ctx, "#{@reference}:#{v1}")
       trial = trial!(ctx, v1)
-
-      # The owner profile waits for the person again: nothing activates.
-      owner_profile!(ctx, :needs_consent)
-      assert {:error, :ungranted} = Compendium.tincture_grant_revision(ctx, "#{@reference}:#{v1}")
-
       %{revision: revision} = versions!(ctx)
-      assert {:error, :consent_required} = activate(ctx, v1, trial.frame)
-      assert %{document: %{working: nil}, revision: ^revision} = versions!(ctx)
 
-      # The credential was spent first, so a second report needs a trial.
+      assert {:ok, %{activated: true, version: ^v1, revision: published}} =
+               activate(ctx, v1, trial.frame)
+
+      assert published == revision + 1
+      assert %{document: %{working: ^v1}} = versions!(ctx)
       assert %FrameCredential{state: "revoked"} = Arca.Repo.get(FrameCredential, trial.id)
-
-      # A failed trial records its failure whatever the grant.
-      failed = trial!(ctx, v1, 1)
-      assert {:ok, %{activated: false}} = activate(ctx, v1, failed.frame, "not_ready")
-
-      owner_profile!(ctx, :active)
-      assert {:ok, %{activated: true}} = activate(ctx, v1, trial!(ctx, v1).frame)
     end
 
     test "activation names a frame id, never a bearer, in its arguments, its audit record and " <>
@@ -932,21 +921,15 @@ defmodule Compendium.CanvasTest do
   # ---------------------------------------------------------------------------
 
   describe "restore" do
-    test "a kept version whose grant moved answers consent_required", %{ctx: ctx} do
-      owner_profile!(ctx, :active)
+    test "a kept version restores with no grant read", %{ctx: ctx} do
+      # The athanor holds no grant of any kind.
       v1 = write!(ctx)
-      {:ok, _} = activate(ctx, v1, trial!(ctx, v1, 1).frame)
+      {:ok, _} = activate(ctx, v1, trial!(ctx, v1).frame)
       v2 = write!(ctx)
-      {:ok, _} = activate(ctx, v2, trial!(ctx, v2, 1).frame)
+      {:ok, _} = activate(ctx, v2, trial!(ctx, v2).frame)
       %{document: before, revision: revision} = versions!(ctx)
       assert %{working: ^v2, kept: ^v1} = before
 
-      # The grant the kept version was kept under is not today's.
-      owner_profile!(ctx, :needs_consent)
-      assert {:error, :consent_required} = Canvas.restore(ctx, @reference)
-      assert %{document: ^before, revision: ^revision} = versions!(ctx)
-
-      owner_profile!(ctx, :active)
       assert {:ok, %{document: restored, revision: published}} = Canvas.restore(ctx, @reference)
       assert %{working: ^v1, kept: ^v2} = restored
       assert published == revision + 1
@@ -975,27 +958,21 @@ defmodule Compendium.CanvasTest do
       assert {:error, {:invalid_argument, _}} = Canvas.restore(ctx, "../markets")
     end
 
-    test "a kept version no longer installed is not found, whether or not its grant waits, " <>
-           "and the document stays",
+    test "a kept version no longer installed is not found, and the document stays",
          %{ctx: ctx} do
-      owner_profile!(ctx, :active)
       v1 = write!(ctx)
-      {:ok, _} = activate(ctx, v1, trial!(ctx, v1, 1).frame)
+      {:ok, _} = activate(ctx, v1, trial!(ctx, v1).frame)
       v2 = write!(ctx)
-      {:ok, _} = activate(ctx, v2, trial!(ctx, v2, 1).frame)
+      {:ok, _} = activate(ctx, v2, trial!(ctx, v2).frame)
       {:ok, :deleted} = Compendium.Registry.delete(ctx, @name, v1, "local", "t")
 
       %{document: before, revision: revision} = versions!(ctx)
       assert %{working: ^v2, kept: ^v1} = before
 
-      for status <- [:active, :needs_consent] do
-        owner_profile!(ctx, status)
+      assert {:error, {:not_found, "Canvas version", "t:local.markets:" <> ^v1}} =
+               Canvas.restore(ctx, @reference)
 
-        assert {:error, {:not_found, "Canvas version", "t:local.markets:" <> ^v1}} =
-                 Canvas.restore(ctx, @reference)
-
-        assert %{document: ^before, revision: ^revision} = versions!(ctx)
-      end
+      assert %{document: ^before, revision: ^revision} = versions!(ctx)
     end
 
     test "a restore racing an activation is one conflict", %{ctx: ctx} do
@@ -1038,7 +1015,6 @@ defmodule Compendium.CanvasTest do
 
       shared!(ctx, "1.0.0")
       shared!(ctx, "1.1.0")
-      owner_profile!(ctx, :active, @shared)
 
       assert {:ok, %{canvas: @shared, activated: true}} =
                activate_of(ctx, @shared, "1.0.0", trial_of!(ctx, @shared, "1.0.0").frame)
@@ -1081,8 +1057,6 @@ defmodule Compendium.CanvasTest do
                Compendium.inspect_entry(ctx, "#{@reference}:1.0.0")
 
       shared!(ctx, "1.0.0", artifact)
-      owner_profile!(ctx, :active)
-      owner_profile!(ctx, :active, @shared)
 
       assert {:ok, %{"release_digest" => ^digest}} =
                Compendium.inspect_entry(ctx, "#{@shared}:1.0.0")
@@ -1108,8 +1082,6 @@ defmodule Compendium.CanvasTest do
       for version <- ["1.0.0", "1.1.0-rc.1", "1.1.0"],
           do: shared!(ctx, version)
 
-      owner_profile!(ctx, :active, @shared)
-
       for version <- ["1.0.0", "1.1.0-rc.1", "1.1.0"] do
         assert {:ok, %{activated: true, document: %{working: ^version}}} =
                  activate_of(ctx, @shared, version, trial_of!(ctx, @shared, version).frame)
@@ -1129,8 +1101,6 @@ defmodule Compendium.CanvasTest do
       for {working, candidate} <- [{"1.1.0+a", "1.1.0+b"}, {"2.1.0+b", "2.1.0+a"}] do
         for version <- [working, candidate],
             do: shared!(ctx, version)
-
-        owner_profile!(ctx, :active, @shared)
 
         {:ok, _} = activate_of(ctx, @shared, working, trial_of!(ctx, @shared, working).frame)
         {:ok, before} = Canvas.versions(ctx, @shared)
@@ -1315,7 +1285,7 @@ defmodule Compendium.CanvasTest do
              ] = streams
 
       assert Enum.sort(Map.keys(entry_fields)) ==
-               ~w(at grant_current icon kind name ref revision update_available version)
+               ~w(at icon kind name ref revision update_available version)
 
       assert Enum.sort(Map.keys(vault_fields)) == ~w(at kind name revision status type)
 
@@ -1420,9 +1390,8 @@ defmodule Compendium.CanvasTest do
     )
   end
 
-  # A canvas version as a write leaves it, granted as the person would
-  # grant it, at revision 1 (`owner_profile!/2`): the next patch allocated
-  # in its versions document, then its page installed and registered.
+  # A canvas version as a write leaves it: the next patch allocated in its
+  # versions document, then its page installed and registered.
   defp write!(ctx) do
     {document, revision} =
       case CanvasVersions.get(actor(ctx), @key) do
@@ -1440,7 +1409,6 @@ defmodule Compendium.CanvasTest do
       CanvasVersions.publish(actor(ctx), @key, %{document | allocated: version}, revision)
 
     install!(ctx, @name, version, canvas_manifest(version)["tincture"])
-    owner_profile!(ctx, :active)
     version
   end
 
@@ -1543,21 +1511,14 @@ defmodule Compendium.CanvasTest do
   end
 
   # A glass's trial of `version`: a hidden frame's validation credential,
-  # minted for the version's release digest under the grant revision a
-  # frame opens under.
-  defp trial!(ctx, version, revision \\ nil), do: trial_of!(ctx, @reference, version, revision)
+  # minted for the version's release digest.
+  defp trial!(ctx, version), do: trial_of!(ctx, @reference, version)
 
-  defp trial_of!(ctx, reference, version, revision \\ nil) do
+  defp trial_of!(ctx, reference, version) do
     {:ok, %Prima.EntryRef{namespace: publisher, name: name}} = Prima.EntryRef.parse(reference)
 
     {:ok, %{"release_digest" => digest}} =
       Compendium.inspect_entry(ctx, "#{reference}:#{version}")
-
-    revision =
-      revision ||
-        case Compendium.tincture_grant_revision(ctx, "#{reference}:#{version}") do
-          {:ok, revision} -> revision
-        end
 
     frame = "frm_#{System.unique_integer([:positive])}_trial"
 
@@ -1566,41 +1527,10 @@ defmodule Compendium.CanvasTest do
         ctx,
         %{publisher: publisher, name: name, version: version},
         digest,
-        revision,
         frame
       )
 
     %{frame: frame, bearer: bearer, id: id}
-  end
-
-  # The canvas's one owner profile, active or waiting for the person.
-  defp owner_profile!(ctx, status, reference \\ @reference) do
-    policy = ConsentFixtures.empty_policy(reference)
-    id = binary_part(Prima.Digest.sha256_hex(reference), 0, 12)
-
-    :ok =
-      ConsentFixtures.seed_head!(
-        ctx,
-        %{
-          id: "prof_" <> id,
-          kind: :owner,
-          source_ref: reference,
-          label: "owner",
-          status: status
-        },
-        %{
-          id: "cons_" <> id,
-          revision: 1,
-          scope: :versionless,
-          pinned_version: "",
-          invoke_mode: :open_inert,
-          shape_digest: :live,
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256(policy),
-          resolved_policy: policy,
-          activation: %{reference => "sha256:act"}
-        }
-      )
   end
 
   # ---- racing on one read ----------------------------------------------------

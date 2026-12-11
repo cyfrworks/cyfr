@@ -159,10 +159,8 @@ defmodule Enterprise.Hosting.RemovalTest do
         },
         schedule: %{
           id: "sched_removal",
-          profile_id: "prof_removal",
           updated_at: ~U[2026-10-16 12:00:01.000001Z]
         },
-        consent_revision: 3,
         keep: {true, "nightly"},
         output: %{"rows" => 1}
       })

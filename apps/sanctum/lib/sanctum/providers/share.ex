@@ -164,8 +164,8 @@ defmodule Sanctum.Providers.Share do
         Operation.new(
           "share",
           "revoke",
-          "Revoke a share: the next request through it is refused, and every grant that " <>
-            "binds it must be given again",
+          "Revoke a share: the next request through it is refused, and a reagent that used " <>
+            "it asks again at its next use",
           [share_id],
           [kind: :destructive, reduces_authority: true] ++ owner
         ),
@@ -197,7 +197,7 @@ defmodule Sanctum.Providers.Share do
         )
       ],
       description:
-        "Keys shared between people on this CYFR: one of your attach-only vault entries offered to a shared thread you sit in or to everyone, which the people it is offered to grant to their own reagents; CYFR attaches the key to each request and never discloses it. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
+        "Keys shared between people on this CYFR: one of your attach-only vault entries offered to a shared thread you sit in or to everyone, which the people it is offered to may use in what they run; CYFR attaches the key to each request and never discloses it. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
       title: "Shares"
     )
   end
@@ -255,11 +255,9 @@ defmodule Sanctum.Providers.Share do
     end
   end
 
-  # The profiles the revoke blocked are other athanors' rows, so the answer
-  # names the share alone.
   def handle(%Context{} = ctx, %{"action" => "revoke", "share_id" => id}) when is_binary(id) do
     case Shares.revoke(ctx, id) do
-      {:ok, _blocked} -> {:ok, %{status: "revoked", share_id: id}}
+      :ok -> {:ok, %{status: "revoked", share_id: id}}
       {:error, reason} -> {:error, fmt(reason)}
     end
   end
@@ -310,7 +308,9 @@ defmodule Sanctum.Providers.Share do
 
   # The confirmation signal, whose id the surface confirms, and the typed
   # refusals the gate's vocabulary renders pass as they are.
-  defp fmt({tag, payload} = signal) when Prima.ConsentSignal.is_signal(tag, payload), do: signal
+  defp fmt({:confirmation_required, payload} = signal)
+       when Prima.ConsentSignal.is_signal(:confirmation_required, payload),
+       do: signal
 
   defp fmt(reason) when reason in [:not_found, :unavailable, :denied], do: reason
 

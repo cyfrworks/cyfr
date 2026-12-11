@@ -42,7 +42,6 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     ]
 
   alias Cyfr.Test.TwoServices
-  alias Sanctum.Consent.{Commit, Plan}
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
@@ -157,6 +156,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
     ref = publish_probe!(ctx, %{"egress" => @loopback})
+    always!(ctx, ref, "http 127.0.0.1")
     id = Prima.UUID7.execution_id()
     hold_first_answer!(:push_deltas, id)
     hold!(:complete, id, once: true)
@@ -365,6 +365,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
     ref = publish_probe!(ctx, %{"storage" => %{"paths" => ["data/"], "actions" => ["write"]}})
+    always!(ctx, ref, "storage write data/")
     id = Prima.UUID7.execution_id()
     write = %{"write" => ["data/unknown.txt", Base.encode64("x")]}
     input = %{"function" => @in_turn, "args" => %{"ops" => [write]}}
@@ -456,7 +457,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
 
     Task.async(fn ->
       Process.put(:"$callers", callers)
-      Opus.run_root(ctx, :default, ref, input, execution_id: id)
+      Opus.run_root(ctx, ref, input, execution_id: id)
     end)
   end
 
@@ -527,8 +528,24 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     %{"function" => @in_turn, "args" => %{"ops" => ops}}
   end
 
+  # The person's standing always for the probe's `line`, for the runs
+  # they start: its fetch's pin runs unasked.
+  defp always!(ctx, ref, line) do
+    {:ok, %Prima.EntryRef{name: name}} = Prima.EntryRef.parse(ref)
+
+    {:ok, _standing} =
+      Sanctum.Questions.set(
+        ctx,
+        "local",
+        name,
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: :person}
+      )
+  end
+
   # The probe, published as a reagent of the person's own that asks for
-  # `caps`, under the person's consent.
+  # `caps`.
   defp publish_probe!(ctx, caps) do
     name = "uncertain-probe-#{System.unique_integer([:positive])}"
     manifest = %{"name" => name, "version" => "1.0.0", "caps" => caps}
@@ -541,21 +558,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
         unit_files: probe_wit()
       )
 
-    ref = "r:local." <> name
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = %{ref: ref, bindings: %{}}
-    {:ok, preview} = Commit.preview(ctx, decisions)
-
-    {:ok, _committed} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    ref
+    "r:local." <> name
   end
 
   # The probe's WIT folder as registration reads it beside the component.

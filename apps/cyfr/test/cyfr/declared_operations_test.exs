@@ -3,10 +3,8 @@
 
 defmodule Cyfr.DeclaredOperationsTest do
   @moduledoc """
-  The identity, device and grant operations: each is on the operation
-  table with the annotations it is admitted under, and each argument that
-  names a subject or narrows a grant is decided, never dropped, so nothing
-  reads as narrower, bounded or admitted when it is not.
+  The identity and device operations: each is on the operation table
+  with the annotations it is admitted under.
   """
 
   use ExUnit.Case, async: false
@@ -35,9 +33,6 @@ defmodule Cyfr.DeclaredOperationsTest do
     Enum.find(meta.operations, &(&1.action == action)) ||
       flunk("#{tool}.#{action} is not declared")
   end
-
-  defp call(ctx, tool, action, args),
-    do: Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action))
 
   describe "the declared operations" do
     test "each that can ask a confirmation declares what a person reads of it, and no other" do
@@ -106,65 +101,6 @@ defmodule Cyfr.DeclaredOperationsTest do
 
       refute inspect(sanitized) =~ @seed
       refute inspect(sanitized) =~ code
-    end
-  end
-
-  describe "an argument that names, narrows or bounds" do
-    test "a grant's narrowing is decided, and a grant names no origins", %{ctx: ctx} do
-      decisions = %{
-        "ref" => "r:local.no-such-entry",
-        "subset" => %{"r:local.x" => %{"egress" => %{"domains" => []}}}
-      }
-
-      # Decoded and carried into the walk, which finds no such entry.
-      assert call(ctx, "profile", "preview", %{"decisions" => decisions}) ==
-               {:error, "entry_not_found"}
-
-      origins = Map.put(decisions, "origins", ["interactive"])
-
-      assert call(ctx, "profile", "preview", %{"decisions" => origins}) ==
-               {:error,
-                %Prima.Refusal{
-                  class: :invalid_argument,
-                  reason: {:invalid_argument, "Unknown field: decisions.origins"},
-                  message: "Unknown field: decisions.origins",
-                  stage: :admission
-                }}
-    end
-
-    test "the grant and run reads are answered", %{ctx: ctx} do
-      # An athanor that granted nothing reaches nothing
-      # (`Sanctum.Providers.ProfileGrantsTest`).
-      assert call(ctx, "profile", "grants", %{"domain" => "api.example.com"}) ==
-               {:ok,
-                %{
-                  resource: %{kind: "domain", value: "api.example.com"},
-                  grants: [],
-                  count: 0,
-                  truncated: false
-                }}
-
-      # The profile is read first, so an unknown one is refused by name
-      # (`Opus.UsageTest`).
-      assert call(ctx, "execution", "usage", %{"profile_id" => "prf_1"}) ==
-               {:error, {:not_found, "Profile", "prf_1"}}
-    end
-
-    test "a narrowing names the limits in their own vocabulary, and the decisions no origins" do
-      decisions =
-        Enum.find(operation("profile", "preview").args, &(&1.name == "decisions"))
-
-      {:record, fields} = decisions.type
-      refute Enum.any?(fields, &(&1.name == "origins"))
-
-      subset = Enum.find(fields, &(&1.name == "subset"))
-      assert {:map, %{type: {:record, kinds}}} = subset.type
-      assert Enum.map(kinds, & &1.name) == ~w(egress storage tools limits)
-
-      {:record, limits} = Enum.find(kinds, &(&1.name == "limits")).type
-
-      assert Enum.map(limits, & &1.name) ==
-               Enum.map(Prima.Limits.fields(), &Atom.to_string/1)
     end
   end
 end

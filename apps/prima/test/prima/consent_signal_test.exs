@@ -3,9 +3,9 @@
 
 defmodule Prima.ConsentSignalTest do
   @moduledoc """
-  The consent signal's shape: four tags, a map payload, a sentence,
-  `error.data` and a refusal class for each; `confirmation_required`
-  names its confirmation's id or is no signal, and its sentence never
+  The consent signal's shape: the one tag `confirmation_required`, a map
+  payload, a sentence, `error.data` and a refusal class; the payload
+  names its confirmation's id or is no signal, and the sentence never
   names that secret. The shared vector's signal
   (`tests/fixtures/confirmation.json`'s `signal`) is what this module
   writes, byte for byte.
@@ -30,12 +30,7 @@ defmodule Prima.ConsentSignalTest do
      %{id: payload["id"], operation: payload["operation"], expires_at: expires_at}}
   end
 
-  @classes %{
-    setup_required: :setup_required,
-    consent_required: :consent_required,
-    consent_conflict: :conflict,
-    confirmation_required: :confirmation_required
-  }
+  @classes %{confirmation_required: :confirmation_required}
 
   @confirmation %{
     id: "confirmation-7f3a",
@@ -45,19 +40,12 @@ defmodule Prima.ConsentSignalTest do
 
   # A payload each tag accepts.
   defp payload(:confirmation_required), do: %{"id" => "confirmation-7f3a"}
-  defp payload(_tag), do: %{"node_ref" => "r:local.x:1.0.0"}
 
   defp guarded?({tag, payload}) when ConsentSignal.is_signal(tag, payload), do: true
   defp guarded?(_term), do: false
 
-  test "the roster is the four tags" do
-    assert ConsentSignal.tags() ==
-             [
-               :setup_required,
-               :consent_required,
-               :consent_conflict,
-               :confirmation_required
-             ]
+  test "the roster is the one tag" do
+    assert ConsentSignal.tags() == [:confirmation_required]
   end
 
   test "a signal is a tag with a map payload, and nothing else is" do
@@ -127,33 +115,6 @@ defmodule Prima.ConsentSignalTest do
       assert Prima.Refusal.classify(signal).class == Map.fetch!(@classes, tag)
       assert Prima.Refusal.classify(signal).message == ConsentSignal.message(signal)
     end
-  end
-
-  test "the setup sentence names what the payload names" do
-    assert ConsentSignal.message(
-             {:setup_required, %{"need" => "API_KEY", "node_ref" => "r:local.x:1.0.0"}}
-           ) =~ ~s(needs a vault entry for "API_KEY")
-  end
-
-  test "the consent sentence names its cause and the entry, read from either key form" do
-    ref = "r:local.city-greeting"
-
-    for {cause, sentence} <- [
-          {:no_grant, "Consent required: #{ref} has not been granted — grant it to run it"},
-          {:revoked,
-           "Consent required: the grant for #{ref} was revoked — grant it again to run it"},
-          {:shape_moved,
-           "Consent required: #{ref} asks for more than its grant holds — review and grant again"}
-        ] do
-      assert ConsentSignal.message({:consent_required, %{cause: cause, ref: ref}}) == sentence
-
-      assert ConsentSignal.message(
-               {:consent_required, %{"cause" => Atom.to_string(cause), "ref" => ref}}
-             ) == sentence
-    end
-
-    assert ConsentSignal.message({:consent_required, %{}}) ==
-             "Consent required: this entry has no grant to run under — grant it to run it"
   end
 
   test "the confirmation sentence names the change, never its secret id, and sends the person to Prism" do

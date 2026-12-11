@@ -37,10 +37,10 @@ func TestRemovedCommandsAreUnknown(t *testing.T) {
 }
 
 // `cyfr notify --help` says what it sends and to whom: the whole body,
-// the person's id in it, a public target only, and no grant.
+// the person's id in it, a public target only, and the permission it needs.
 func TestNotifyHelpSaysWhatItSends(t *testing.T) {
 	for _, want := range []string{`"event"`, `"payload"`, `"source": "cyfr"`, `"user_id"`, `"timestamp"`,
-		"the target learns your\nperson's id", "public address", "no grant"} {
+		"the target learns your\nperson's id", "public address", "admin permission"} {
 		if !strings.Contains(notifyCmd.Long, want) {
 			t.Errorf("cyfr notify --help does not say %q:\n%s", want, notifyCmd.Long)
 		}

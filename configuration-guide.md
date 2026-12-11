@@ -13,8 +13,8 @@ stored in its database, and a platform admin changes it on Prism's
 Settings page or through the `settings` tool.
 
 Several names below concern the reagents and tinctures the server runs and
-opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
-A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it.
+opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call.
+A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call.
 The Compendium is the catalogue of everything you can run or open here.
 An entry is anything in the Compendium: a reagent or a tincture.
 An entry's name begins with its kind: r: for a reagent, t: for a tincture.
@@ -221,7 +221,6 @@ assigns one.
 | `CYFR_PROOF_CACHE` | the test harness: where the install proof keeps its base image |
 | `CYFR_RESTORE_INCOMPLETE` | the Codex CLI and the image's entrypoint: the restore's bar, which `cyfr restore` sets in the `.env` of CYFR's folder (the cyfr service's `env_file`) until the restore is declared and sets empty for its own offline evals; the entrypoint refuses to start anything while it is non-empty |
 | `CYFR_TEST_…` (every name it begins) | the test harness: its partition, run root and object-store fixtures |
-| `CYFR_GOLDEN_RECORD` | the test harness: rewrites the consent bootstrap's golden file |
 
 ## Recovery without the console
 

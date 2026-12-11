@@ -6,9 +6,16 @@ defmodule Opus.Host.AttachedFetchTest do
   A guest's request that names a connection is made by the control plane
   (`Opus.Host.AttachedFetch`), end to end through the host and its
   listener (`Opus.HostListener`) against a loopback upstream: a
-  reagent published with an attach rule, its entry consented through
-  `Sanctum.Consent.Plan` and `Commit`, an attempt of it under the
-  authority that consent grants.
+  reagent published with a credential need and its attach rule, the
+  person's own entry fitting it, and an attempt of it under the authority
+  its manifest grants.
+
+  The need is checked before any card: a need the manifest does not
+  declare asks nobody. Its line `credential <need> <host>` comes next,
+  and the entry the answer chose is held to the request after it: the
+  entry a standing answer allows is used unasked, the one a run names
+  where it is allowed, and otherwise the card asks, listing the allowed
+  entries first; an allowed entry deleted asks again.
 
   Admitted, the upstream receives the request with the credential the
   rule attaches, and the answer streams back as sealed frames with the
@@ -18,8 +25,7 @@ defmodule Opus.Host.AttachedFetchTest do
   recorded against that reference, and nothing reaches the
   upstream: a connection the edge does not bind, a header or query member
   the rule owns, a URL outside the destination, a URL outside the grant's
-  egress, a private upstream the grant does not name, an expired or spent
-  binding, and the rate. The address connected to is the address pinned,
+  egress, a private upstream the grant does not name, and the rate. The address connected to is the address pinned,
   whatever the resolver answers after; a redirect is answered and never
   followed; a body past the node's bound, the attempt's deadline and a
   runner connection that closes each end the stream and close the
@@ -28,13 +34,10 @@ defmodule Opus.Host.AttachedFetchTest do
 
   use ExUnit.Case, async: false
 
-  import Ecto.Query, only: [from: 2]
-
   alias Opus.Host.AttachedFetch
   alias Opus.HostListener
   alias Cyfr.Test.AttemptFixtures
   alias Prima.{AttachedRequest, WorkerAuth, WorkerWire}
-  alias Sanctum.Consent.{Commit, Plan}
 
   @secret "sk-attached-canary-0123456789"
   @header_rule %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
@@ -456,14 +459,15 @@ defmodule Opus.Host.AttachedFetchTest do
       )
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(upstream)
-    {:ok, ctx: Sanctum.TestContext.local(:prism), port: port}
+    {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    {:ok, ctx: ctx, port: port}
   end
 
   # ---------------------------------------------------------------------------
   # Scenarios
   # ---------------------------------------------------------------------------
 
-  # The egress a reagent asks for and its consent grants: the loopback
+  # The egress a reagent declares: the loopback
   # upstream, by address and by name, and its private address.
   defp egress(over \\ %{}) do
     Map.merge(
@@ -479,10 +483,12 @@ defmodule Opus.Host.AttachedFetchTest do
 
   # A reagent whose manifest declares the need `api_key` attached by
   # `:rule`, calling `:hosts` (the default egress domains), and asks for
-  # `:egress`; an attach-only entry of its provider to `:destination`,
-  # bound to the need through the consent walk with `:lifetime`; and an
-  # attempt of the reagent under the authority that consent grants, with
-  # `:limits` and `:timeout_ms` when a case names them.
+  # `:egress`; the person's own entry of its provider to `:destination`;
+  # and an attempt of the reagent under the authority its manifest grants,
+  # with `:limits` and `:timeout_ms` when a case names them. Unless
+  # `:answered` is false, the person's standing always for the need's line
+  # at each of its hosts names that entry, so the case's calls run
+  # unasked.
   defp scenario!(ctx, port, opts \\ []) do
     name = "attached-#{System.unique_integer([:positive])}"
     ref = "r:local." <> name
@@ -510,12 +516,8 @@ defmodule Opus.Host.AttachedFetchTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    {:ok, entry} =
-      Sanctum.TestContext.create_vault(ctx, %{
-        name: "#{name} key",
-        kind: "api_key",
-        provider_hint: "upstream.test",
-        fields: %{"KEY" => Keyword.get(opts, :secret, @secret)},
+    entry =
+      entry!(ctx, "#{name} key", Keyword.get(opts, :secret, @secret),
         destination:
           Keyword.get(opts, :destination, %{
             "hosts" => ["127.0.0.1", "upstream.test"],
@@ -523,59 +525,127 @@ defmodule Opus.Host.AttachedFetchTest do
             "port" => port,
             "methods" => ["GET", "POST"]
           })
-      })
+      )
 
-    binding =
-      %{need: "api_key", entry_id: entry.id}
-      |> Prima.MapUtil.put_present(:lifetime, Keyword.get(opts, :lifetime))
-
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = %{ref: ref, bindings: [binding]}
-    {:ok, preview} = Commit.preview(ctx, decisions)
-
-    {:ok, committed} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    {:ok, authority} = Opus.authority_for(ctx, :default, ref)
-
-    {:ok, entry_ref, _entry} = Opus.Admission.inspect_entry(ctx, ref <> ":1.0.0")
-
+    {:ok, entry_ref, row} = Opus.Admission.inspect_entry(ctx, ref <> ":1.0.0")
+    authority = authority(manifest)
     limits = Map.merge(Prima.Authority.limits(authority), Keyword.get(opts, :limits, %{}))
 
-    %{
+    scenario = %{
+      name: name,
       ref: ref,
       entry_ref: entry_ref,
+      release_digest: row["release_digest"],
       authority: authority,
       entry: entry,
-      profile_id: committed.profile_id,
-      limits: limits,
-      fixture: attempt!(ctx, authority, entry_ref, limits, opts)
+      limits: limits
+    }
+
+    fixture = attempt!(ctx, scenario, opts)
+
+    if Keyword.get(opts, :answered, true) do
+      for host <- ["127.0.0.1", "upstream.test"],
+          do: always!(fixture, name, "credential api_key #{host}", entry.id)
+    end
+
+    Map.put(scenario, :fixture, fixture)
+  end
+
+  # The person's own entry of the need's provider named `name`, holding
+  # `secret`, to `:destination`.
+  defp entry!(ctx, name, secret, opts) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: name,
+        kind: "api_key",
+        provider_hint: "upstream.test",
+        fields: %{"KEY" => secret},
+        destination: Keyword.fetch!(opts, :destination)
+      })
+
+    entry
+  end
+
+  # The authority a root of the manifest is admitted under
+  # (`Sanctum.Authority.Manifest`): its declared egress, and each
+  # credential need unbound, with its provider, fields and attach rule.
+  defp authority(manifest) do
+    egress = manifest["caps"]["egress"]
+
+    needs =
+      for need <- Prima.Manifest.Needs.from_manifest(manifest), into: %{} do
+        {need.name,
+         %{
+           provider: need.qualifier,
+           fields: need.fields,
+           scopes: need.scopes,
+           attach: need.attach
+         }}
+      end
+
+    %{
+      Prima.Authority.zero()
+      | resources: %Prima.Authority.Blob.Edge{
+          egress: %{
+            domains: egress["domains"],
+            methods: egress["methods"],
+            schemes: egress["schemes"],
+            private_ips: egress["private_ips"]
+          },
+          needs: needs
+        }
     }
   end
 
-  defp attempt!(ctx, authority, entry_ref, limits, opts) do
+  # A root of the scenario's reagent at its release, naming the entry
+  # `:connection` names, or none.
+  defp attempt!(ctx, scenario, opts) do
     AttemptFixtures.attached!(
       ctx: ctx,
-      authority: authority,
-      entry_ref: entry_ref,
-      limits: limits,
+      authority: scenario.authority,
+      entry_ref: scenario.entry_ref,
+      release_digest: scenario.release_digest,
+      limits: scenario.limits,
+      connection: Keyword.get(opts, :connection),
       timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
     )
   end
 
-  # Another root of the same reagent under the same consent.
-  defp another_root!(ctx, scenario),
-    do: attempt!(ctx, scenario.authority, scenario.entry_ref, scenario.limits, [])
+  # The person's standing always for the reagent's `line` and the run's
+  # caller, naming the entry `entry_id`.
+  defp always!(fixture, name, line, entry_id) do
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    assert {:ok, _standing} =
+             Sanctum.Questions.set(
+               fixture.ctx,
+               "local",
+               name,
+               line,
+               Sanctum.Questions.line_digest(line),
+               %Prima.Question.Standing{effect: :allow, caller: caller},
+               %{vault_entry_id: entry_id}
+             )
+  end
+
+  # The questions waiting for the person.
+  defp waiting(ctx) do
+    {:ok, waiting} = Sanctum.Questions.pending(ctx)
+    waiting
+  end
+
+  # The person's answer `json` to the question waiting for `line`, naming
+  # `entry`.
+  defp answer!(ctx, line, json, entry) do
+    [%{ref: ref}] = Enum.filter(waiting(ctx), &(&1.preview.line == line))
+    {:ok, answer} = Prima.Question.Answer.decode(json)
+    assert {:ok, _answered} = Sanctum.Questions.answer(ctx, ref, answer, entry)
+  end
 
   defp request(url, opts \\ []) do
     %AttachedRequest{
       call_id: AttachedRequest.call_id(:crypto.strong_rand_bytes(16)),
+      ask_no: Keyword.get_lazy(opts, :ask_no, fn -> System.unique_integer([:positive]) end),
       connection: Keyword.get(opts, :connection, "api_key"),
       method: Keyword.get(opts, :method, "GET"),
       url: url,
@@ -890,16 +960,6 @@ defmodule Opus.Host.AttachedFetchTest do
     ) == :ok
   end
 
-  # The root a `once` binding of the scenario's consent was consumed by.
-  defp consumed_by(scenario) do
-    Arca.Repo.one!(
-      from(r in Arca.Schemas.ConsentVaultRef,
-        where: r.consent_id == ^scenario.authority.consent_id,
-        select: r.consumed_by_root
-      )
-    )
-  end
-
   defp refused!(answer, type) do
     assert {:error, {:guest_error, ^type, message}} = answer
     message
@@ -965,7 +1025,7 @@ defmodule Opus.Host.AttachedFetchTest do
       assert audit.entry_ref == fixture.entry_ref
 
       assert Enum.sort(Map.keys(audit)) ==
-               ~w(athanor_id attempt connection consent_id destination entry_ref execution_id
+               ~w(athanor_id attempt connection destination entry_ref execution_id
                   fence field runner service user_id)a
 
       refute inspect(audit) =~ @secret
@@ -1344,11 +1404,9 @@ defmodule Opus.Host.AttachedFetchTest do
   # ---------------------------------------------------------------------------
 
   describe "a request refused before admission" do
-    test "a connection the edge does not bind, or a header the rule owns, reaches nothing", %{
-      ctx: ctx,
-      port: port
-    } do
-      %{fixture: fixture} = scenario!(ctx, port)
+    test "a need the manifest does not declare, or a header the rule owns, is refused before any card",
+         %{ctx: ctx, port: port} do
+      %{fixture: fixture} = scenario!(ctx, port, answered: false)
       url = "http://127.0.0.1:#{port}/x"
 
       fixture
@@ -1362,13 +1420,17 @@ defmodule Opus.Host.AttachedFetchTest do
       refute_received {:upstream, _, _}
       refute_received {:frame, _, _}
       assert length(denials(fixture)) == 2
+      assert waiting(ctx) == []
     end
 
     test "a URL outside the entry's destination is refused, by port, scheme or method", %{
       ctx: ctx,
       port: port
     } do
-      %{fixture: fixture} = scenario!(ctx, port)
+      # The grant's egress takes both schemes, so the entry's destination
+      # decides each.
+      %{fixture: fixture} =
+        scenario!(ctx, port, egress: egress(%{"schemes" => ["http", "https"]}))
 
       for {url, method} <- [
             {"http://127.0.0.1:#{port + 1}/x", "GET"},
@@ -1451,50 +1513,20 @@ defmodule Opus.Host.AttachedFetchTest do
       refute_received {:upstream, _, _}
     end
 
-    test "a node not at its trusted digest is refused before the vault is asked", %{
+    test "a destination mismatch spends no number, charges no rate and makes no pin", %{
       ctx: ctx,
       port: port
     } do
-      scenario =
-        scenario!(ctx, port,
-          lifetime: %{kind: "once"},
-          limits: %{rate_limit: %{requests: 1, window: "1m"}}
-        )
+      scenario = scenario!(ctx, port, limits: %{rate_limit: %{requests: 1, window: "1m"}})
+      request = request("http://127.0.0.1:#{port + 1}/x")
 
-      # The activation graph the run was admitted under pins another digest
-      # for the node than the release the registry answers.
-      authority = %{
-        scenario.authority
-        | activation: Map.put(scenario.authority.activation, scenario.ref, "sha256:not-it")
-      }
+      # The same number refused twice: the refusal spent nothing.
+      for _try <- 1..2 do
+        scenario.fixture
+        |> fetched(%{request | call_id: AttachedRequest.call_id(:crypto.strong_rand_bytes(16))})
+        |> refused!("destination_mismatch")
+      end
 
-      fixture = attempt!(ctx, authority, scenario.entry_ref, scenario.limits, [])
-
-      fixture
-      |> fetched(request("http://127.0.0.1:#{port}/x"))
-      |> refused!("connection_not_granted")
-
-      assert consumed_by(scenario) == nil
-      assert pins(fixture) == []
-      assert rate_left?(%{scenario | fixture: fixture})
-      refute_received {:upstream, _, _}
-    end
-
-    test "a destination mismatch consumes no once, charges no rate and makes no pin", %{
-      ctx: ctx,
-      port: port
-    } do
-      scenario =
-        scenario!(ctx, port,
-          lifetime: %{kind: "once"},
-          limits: %{rate_limit: %{requests: 1, window: "1m"}}
-        )
-
-      scenario.fixture
-      |> fetched(request("http://127.0.0.1:#{port + 1}/x"))
-      |> refused!("destination_mismatch")
-
-      assert consumed_by(scenario) == nil
       assert pins(scenario.fixture) == []
       assert rate_left?(scenario)
       refute_received {:upstream, _, _}
@@ -1574,54 +1606,152 @@ defmodule Opus.Host.AttachedFetchTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Lifetimes
+  # The line and the entry
   # ---------------------------------------------------------------------------
 
-  describe "a binding's lifetime" do
-    test "a once binding admits its root again and refuses another root", %{
+  @other_secret "sk-other-canary-9876543210"
+  @line "credential api_key 127.0.0.1"
+  @once %{"effect" => "allow", "lasts" => "once"}
+
+  describe "the credential line" do
+    test "is asked after the need check and before the chosen entry is held to the request", %{
       ctx: ctx,
       port: port
     } do
-      scenario = scenario!(ctx, port, lifetime: %{kind: "once"})
-      %{fixture: fixture} = scenario
+      %{fixture: fixture, entry: entry} =
+        scenario!(ctx, port,
+          answered: false,
+          destination: %{
+            "hosts" => ["127.0.0.1", "upstream.test"],
+            "scheme" => "http",
+            "port" => port + 1,
+            "methods" => ["GET"]
+          }
+        )
 
-      for path <- ["/first", "/again"] do
-        request = request("http://127.0.0.1:#{port}#{path}")
-        assert :ok = fetched(fixture, request)
-        assert List.last(frames(fixture, request.call_id)).kind == :end
-        assert received_upstream().path == path
-      end
+      request = request("http://127.0.0.1:#{port}/x")
+      assert {:error, :asked} = fetched(fixture, request)
+      assert [%{preview: %{line: @line}}] = waiting(ctx)
+      assert pins(fixture) == []
 
-      ctx
-      |> another_root!(scenario)
-      |> fetched(request("http://127.0.0.1:#{port}/other-root"))
-      |> refused!("grant_expired")
-
-      refute_received {:upstream, _, _}
-    end
-
-    test "an until binding is refused once its instant passes", %{ctx: ctx, port: port} do
-      until = DateTime.utc_now() |> DateTime.add(600, :second) |> DateTime.truncate(:second)
-
-      %{fixture: fixture, profile_id: profile_id} =
-        scenario!(ctx, port, lifetime: %{kind: "until", until: DateTime.to_iso8601(until)})
-
-      request = request("http://127.0.0.1:#{port}/before")
-      assert :ok = fetched(fixture, request)
-      assert List.last(frames(fixture, request.call_id)).kind == :end
-      assert received_upstream().path == "/before"
-
-      # The instant passes on the binding's row, which each use reads. The
-      # wall clock passing it is waited out once, end to end, by
-      # `Cyfr.AttachedFetchTest`.
-      Sanctum.Test.ConsentFixtures.lapse_bindings!(ctx, profile_id)
+      answer!(ctx, @line, @once, %{vault_entry_id: entry.id})
 
       fixture
-      |> fetched(request("http://127.0.0.1:#{port}/after"))
-      |> refused!("grant_expired")
+      |> fetched(%{request | call_id: AttachedRequest.call_id(:crypto.strong_rand_bytes(16))})
+      |> refused!("destination_mismatch")
 
       refute_received {:upstream, _, _}
     end
+
+    test "uses the one of two fitting entries the answer names", %{ctx: ctx, port: port} do
+      scenario = scenario!(ctx, port, answered: false)
+      other = other_entry!(ctx, scenario, port)
+      request = request("http://127.0.0.1:#{port}/x")
+
+      assert {:error, :asked} = fetched(scenario.fixture, request)
+      assert [%{entries: entries}] = waiting(ctx)
+
+      assert entries |> Enum.map(& &1.vault_entry_id) |> Enum.sort() ==
+               Enum.sort([scenario.entry.id, other.id])
+
+      answer!(ctx, @line, @once, %{vault_entry_id: other.id})
+
+      assert :ok =
+               fetched(scenario.fixture, %{
+                 request
+                 | call_id: AttachedRequest.call_id(:crypto.strong_rand_bytes(16))
+               })
+
+      assert header(received_upstream(), "x-api-key") == [@other_secret]
+    end
+
+    test "with both entries allowed, a run naming one uses it unasked, one naming none asks " <>
+           "with both allowed first, and forgetting one leaves the other used unasked",
+         %{ctx: ctx, port: port} do
+      scenario = scenario!(ctx, port, answered: false)
+      other = other_entry!(ctx, scenario, port)
+
+      for entry <- [scenario.entry, other],
+          do: always!(scenario.fixture, scenario.name, @line, entry.id)
+
+      named = attempt!(ctx, scenario, connection: other.name)
+      assert :ok = fetched(named, request("http://127.0.0.1:#{port}/named"))
+      assert header(received_upstream(), "x-api-key") == [@other_secret]
+
+      assert {:error, :asked} = fetched(scenario.fixture, request("http://127.0.0.1:#{port}/x"))
+      assert [%{entries: [first, second | _]}] = waiting(ctx)
+      assert first.allowed and second.allowed
+
+      [forgotten] =
+        ctx
+        |> Cyfr.Test.QuestionFixtures.standing(scenario.name)
+        |> Enum.filter(&(&1.vault_entry_id == other.id))
+
+      assert :ok = Sanctum.Questions.forget(ctx, forgotten.id)
+
+      unnamed = attempt!(ctx, scenario, [])
+      assert :ok = fetched(unnamed, request("http://127.0.0.1:#{port}/unnamed"))
+      assert header(received_upstream(), "x-api-key") == [@secret]
+    end
+
+    test "a run naming an entry its person has not allowed asks for it", %{ctx: ctx, port: port} do
+      scenario = scenario!(ctx, port, answered: false)
+      other = other_entry!(ctx, scenario, port)
+      always!(scenario.fixture, scenario.name, @line, scenario.entry.id)
+
+      named = attempt!(ctx, scenario, connection: other.name)
+      assert {:error, :asked} = fetched(named, request("http://127.0.0.1:#{port}/x"))
+      assert [%{preview: %{line: @line}}] = waiting(ctx)
+      refute_received {:upstream, _, _}
+    end
+
+    test "asks again once its allowed entry is deleted", %{ctx: ctx, port: port} do
+      %{fixture: fixture, entry: entry} = scenario!(ctx, port)
+
+      assert :ok = fetched(fixture, request("http://127.0.0.1:#{port}/before"))
+      assert received_upstream().path == "/before"
+
+      assert :ok = Sanctum.Vault.delete(ctx, entry.id)
+
+      assert {:error, :asked} = fetched(fixture, request("http://127.0.0.1:#{port}/after"))
+      refute_received {:upstream, _, _}
+    end
+
+    test "binds its number to one request and spends it at admission", %{ctx: ctx, port: port} do
+      %{fixture: fixture} = scenario!(ctx, port)
+      request = request("http://127.0.0.1:#{port}/one")
+
+      assert :ok = fetched(fixture, request)
+      assert received_upstream().path == "/one"
+
+      assert {:error, :spent} =
+               fetched(fixture, %{
+                 request
+                 | call_id: AttachedRequest.call_id(:crypto.strong_rand_bytes(16))
+               })
+
+      assert {:error, :call_mismatch} =
+               fetched(fixture, %{
+                 request
+                 | call_id: AttachedRequest.call_id(:crypto.strong_rand_bytes(16)),
+                   url: "http://127.0.0.1:#{port}/two"
+               })
+
+      refute_received {:upstream, _, _}
+    end
+  end
+
+  # A second entry of the person's fitting the scenario's need, holding
+  # `@other_secret`, to the scenario's destination.
+  defp other_entry!(ctx, scenario, port) do
+    entry!(ctx, "#{scenario.name} other", @other_secret,
+      destination: %{
+        "hosts" => ["127.0.0.1", "upstream.test"],
+        "scheme" => "http",
+        "port" => port,
+        "methods" => ["GET", "POST"]
+      }
+    )
   end
 
   # ---------------------------------------------------------------------------
@@ -2066,6 +2196,30 @@ defmodule Opus.Host.AttachedFetchTest do
                Jason.decode!(json)
 
       assert id == request.call_id
+      refute_received {:upstream, _, _}
+    end
+
+    test "an asked request is one sealed answer naming its number and its call id", %{
+      ctx: ctx,
+      port: port,
+      url: url
+    } do
+      %{fixture: fixture} = scenario!(ctx, port, answered: false)
+      request = request("http://127.0.0.1:#{port}/x")
+
+      response = post(url, fixture, request)
+      assert response.status == 200
+
+      {:ok, json} =
+        WorkerAuth.open_call(fixture.keys.seal, :answer, response.private.fields, response.body)
+
+      assert Jason.decode!(json) == %{
+               "v" => 4,
+               "error" => "asked",
+               "ask_no" => request.ask_no,
+               "call_id" => request.call_id
+             }
+
       refute_received {:upstream, _, _}
     end
 

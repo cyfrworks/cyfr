@@ -32,15 +32,13 @@ defmodule Compendium.Canvas do
     * `activate/2` spends the validation credential of the frame a
       candidate version was trialled in, minted for that canvas's
       publisher, name and version, whatever the trial's outcome.
-      `ready` activates the version once its tincture's grant is current
-      (`Compendium.tincture_grant_revision/2`), keeping the version it
-      replaces. `ready` changes nothing for a version of the working
-      one's precedence, and for an older version it publishes nothing
-      and answers `conflict`. Any other outcome records the failure and
+      `ready` activates the version, keeping the version it replaces.
+      `ready` changes nothing for a version of the working one's
+      precedence, and for an older version it publishes nothing and
+      answers `conflict`. Any other outcome records the failure and
       nothing else.
     * `restore/2` makes the kept version the working one again, while it
-      is still installed and under today's grant, and keeps the one it
-      replaces.
+      is still installed, and keeps the one it replaces.
 
   A canvas never writes its own source, so nothing it reads reaches a
   version: it declares no system action and its credential reaches no
@@ -49,9 +47,8 @@ defmodule Compendium.Canvas do
 
   The refusals are `Prima.Refusal`'s classes: a `forbidden` one carries
   its code at the end of its sentence (`not_validated`, `not_primary`);
-  `consent_required` and `not_owner` are the table's fixed answers. A
-  frame is named by its frame id alone, and no answer, refusal or log
-  line here repeats it.
+  `not_owner` is the table's fixed answer. A frame is named by its frame
+  id alone, and no answer, refusal or log line here repeats it.
   """
 
   require Logger
@@ -208,11 +205,9 @@ defmodule Compendium.Canvas do
   credential minted for another canvas's trial is not spent and
   activates nothing. `forbidden` (`not_validated`) for a frame holding none,
   `not_owner` on a member that lost its slot, `forbidden`
-  (`not_primary`) from a frame's own context. For `ready` the version's
-  tincture grant is then checked as a frame's opening checks it, though
-  validation already ran under it: `consent_required` while it waits
-  for the person. Then the document is published at the revision read,
-  `working` the version and `kept` the one it replaces, the failure
+  (`not_primary`) from a frame's own context. Then the document is
+  published at the revision read, `working` the version and `kept` the
+  one it replaces, the failure
   cleared; or, for any other outcome, `failed` the version, the outcome
   and now, and nothing else. `ready` for a version of the working one's
   precedence, the working version itself or another build of it,
@@ -234,7 +229,6 @@ defmodule Compendium.Canvas do
          {:ok, outcome} <- outcome(Map.get(args, "outcome")),
          {:ok, digest} <- release_digest(ctx, canvas, version),
          :ok <- consume(ctx, frame, canvas, version, digest),
-         :ok <- granted(ctx, canvas, version, outcome),
          {:ok, stored, revision} <- document(ctx, canvas),
          {:ok, document, published} <- trial(ctx, canvas, stored, revision, version, outcome) do
       {:ok,
@@ -256,10 +250,8 @@ defmodule Compendium.Canvas do
   versionless reference, its working one again, and keep the version it
   replaces. A canvas with no kept version, or whose kept
   version is no longer an installed canvas version, is `not_found`.
-  The kept version opens under today's grant, never the grant it was
-  kept under: the check is activation's, `consent_required` while the
-  grant waits for the person. The document is published at the revision
-  read, so a restore racing an activation is one `conflict`.
+  The document is published at the revision read, so a restore racing
+  an activation is one `conflict`.
 
   Answers `%{canvas, revision, document}`.
   """
@@ -270,7 +262,6 @@ defmodule Compendium.Canvas do
          {:ok, kept} <- kept(stored, canvas),
          {:ok, installed} <- installed(ctx, canvas),
          :ok <- still_installed(installed, canvas, kept),
-         :ok <- granted(ctx, canvas, kept, "ready"),
          restored = %{stored | working: kept, kept: stored.working},
          {:ok, published} <- publish(ctx, canvas, restored, revision) do
       {:ok, %{canvas: canvas.reference, revision: published, document: restored}}
@@ -351,12 +342,12 @@ defmodule Compendium.Canvas do
       cannot be read now, with when it is tried again; `stale`, the
       picture is `stale_after` old and no fresh one came, whatever its
       read does, and it stays so until a fresh picture comes; `denied`, the frame's
-      grant no longer covers the stream, which ends and opens again only
-      under a new grant. A stream of a hidden canvas is `suspended`, told
+      credential no longer covers the stream, which ends and opens again
+      only under a new credential. A stream of a hidden canvas is `suspended`, told
       nothing: the endpoint ends it with its frame's suspended credential,
       saying so (`Prima.TinctureWire.ended_reasons/0`), and the SDK opens
       it again once the canvas is shown, its fresh picture a resync; it is
-      denied only if its grant no longer covers it then.
+      denied only if its credential no longer covers it then.
 
   The delivery fields carry no content: `key` names a field the stream
   projects already, `revision` is a number and `at` a time.
@@ -806,20 +797,6 @@ defmodule Compendium.Canvas do
         {:error, {:unavailable, "Validation credential"}}
     end
   end
-
-  # Only `ready` activates, and a version activates only under the grant
-  # its tincture holds now, held to that version: one that reads more than
-  # the grant names waits for the person as one with no grant does.
-  defp granted(ctx, canvas, version, "ready") do
-    case Compendium.tincture_grant_revision(ctx, pinned(canvas, version)) do
-      {:ok, _revision} -> :ok
-      {:error, :ungranted} -> {:error, :consent_required}
-      {:error, :unavailable} -> {:error, {:unavailable, "Consent"}}
-      {:error, {:refused, reason}} -> {:error, reason}
-    end
-  end
-
-  defp granted(_ctx, _canvas, _version, _outcome), do: :ok
 
   # `ready` for a version of the working one's precedence changes nothing:
   # publishing the working version would make it its own kept one and lose

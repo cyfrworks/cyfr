@@ -31,6 +31,12 @@ type frameVectors struct {
 	Call struct {
 		MaxBody int `json:"max_body"`
 	} `json:"call"`
+	// PageEvent is how a page hears an event of its call's run: a DOM
+	// event of Type whose detail is Detail's JSON text.
+	PageEvent struct {
+		Type   string          `json:"type"`
+		Detail json.RawMessage `json:"detail"`
+	} `json:"page_event"`
 	Messages map[string]struct {
 		From    string          `json:"from"`
 		Fields  []string        `json:"fields"`
@@ -168,6 +174,23 @@ func TestPageMessages(t *testing.T) {
 	if !ok || got.kind != "answer" || got.id != 3 || got.status != 200 || got.body != `{"ok":true}` {
 		t.Errorf("the answer's example parses to %+v", got)
 	}
+	var detail struct {
+		Ev    string          `json:"ev"`
+		Event json.RawMessage `json:"event"`
+	}
+	if err := json.Unmarshal(v.PageEvent.Detail, &detail); err != nil || v.PageEvent.Type != pageEventType {
+		t.Fatalf("the page's event is %s of %s; the driver dispatches %s", v.PageEvent.Type, v.PageEvent.Detail, pageEventType)
+	}
+	if got, ok := parse([]byte(examples["event"])); !ok || got.kind != "event" || got.id != 3 || got.ev != detail.Ev ||
+		!jsonSame(got.text, detail.Event) {
+		t.Errorf("the event's example parses to %+v, not the page event's token and event", got)
+	}
+	for _, bad := range []string{`{"t":"event","id":3,"event":{}}`, `{"t":"event","id":3,"ev":"x"}`,
+		`{"t":"event","id":3,"ev":"x","event":[1]}`} {
+		if _, ok := parse([]byte(bad)); ok {
+			t.Errorf("%s parses", bad)
+		}
+	}
 	req, ok := parse([]byte(examples["req"]))
 	if !ok || req.kind != "req" || req.req.Of != 0 {
 		t.Errorf("the request's example parses to %+v", req)
@@ -176,6 +199,12 @@ func TestPageMessages(t *testing.T) {
 	if !ok || put.req.Of != 3 || put.req.Op != "page" {
 		t.Errorf("a put's request parses to %+v", put)
 	}
+}
+
+// jsonSame says two JSON texts hold the same value.
+func jsonSame(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 func sorted(list []string) []string {

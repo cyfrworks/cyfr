@@ -39,24 +39,25 @@ defmodule Opus.GuestStorage do
        edge allow nothing.
     7. A write or append's decoded content is within the node's
        `max_request_size`.
-    8. For a public profile, a write or append keeps its scope within the
-       public quota (`config :cyfr, :public_storage_quota`); usage that
-       cannot be read refuses the write as `storage_unavailable`.
-    9. A write or append that adds a file finds its scope under 100,000
+    8. A write or append that adds a file finds its scope under 100,000
        files; a count that cannot be read refuses the write as
        `storage_unavailable`.
 
-  The quota and the ceiling read what the scope visibly holds
-  (`Arca.Usage.scope_usage/2`) and admit the visible delta: an append its
-  suffix, a write its bytes less those of the file it replaces. Only a
-  write or append that adds a visible file counts against a file limit,
-  so a file at the limit can still be replaced or extended. Both read and
-  then write without a lock, as the athanor byte cap does
-  (`Sanctum.Tenancy.Caps`): writes in flight at once each read the same
-  usage and can together pass the quota or the ceiling. Once they have
-  landed the usage reads them, so the next write is refused, unless a
-  usage walk that overlapped them cached what it read before they landed
-  (`Arca.Usage`).
+  `check/3` runs these checks alone and answers the declared storage
+  entry the path falls under (`Prima.EntryPath.covering_grant/2`), which
+  the call's line names (`storage <act> <declared path>`); `run/3` runs
+  them again before the operation, so what the line was raised for is
+  what runs.
+
+  The ceiling reads what the scope visibly holds
+  (`Arca.Usage.scope_usage/2`). Only a write or append that adds a
+  visible file counts against it, so a file at the ceiling can still be
+  replaced or extended. It reads and then writes without a lock, as the
+  athanor byte cap does (`Sanctum.Tenancy.Caps`): writes in flight at
+  once each read the same usage and can together pass the ceiling. Once
+  they have landed the usage reads them, so the next write is refused,
+  unless a usage walk that overlapped them cached what it read before
+  they landed (`Arca.Usage`).
 
   ## Guest objects
 
@@ -123,9 +124,6 @@ defmodule Opus.GuestStorage do
   @typedoc "An operation a guest asks of its storage."
   @type op :: Prima.HostAPI.storage_op()
 
-  @typedoc "The public profile's ceilings on one guest scope."
-  @type quota :: %{max_bytes: non_neg_integer(), max_files: non_neg_integer()}
-
   @typedoc """
   Runs a write for the calling attempt under its hold on its row, answering
   what became of it (`t:Arca.ExecutionAttempts.written/0`),
@@ -137,15 +135,13 @@ defmodule Opus.GuestStorage do
              {:ok, Arca.ExecutionAttempts.written()} | {:error, :lost | :unavailable})
 
   @typedoc """
-  What an operation runs under: the guest-plane context, the consent edge
-  (nil grants nothing), the node's limits, the public quota (nil for a
-  profile that is not public) and the attempt's hold.
+  What an operation runs under: the guest-plane context, the run's edge
+  (nil grants nothing), the node's limits and the attempt's hold.
   """
   @type scope :: %{
           ctx: Context.t(),
           edge: Edge.t() | nil,
           limits: Limits.t(),
-          quota: quota() | nil,
           hold: hold()
         }
 
@@ -164,8 +160,7 @@ defmodule Opus.GuestStorage do
 
   @doc """
   The scope an attempt's operations run under: `ctx` on the guest plane,
-  the edge and profile kind of `authority`, the node's `limits` and the
-  attempt's `hold`.
+  the edge of `authority`, the node's `limits` and the attempt's `hold`.
   """
   @spec scope(Context.t(), Authority.t(), Limits.t(), hold()) :: scope()
   def scope(%Context{} = ctx, %Authority{} = authority, %Limits{} = limits, hold)
@@ -174,19 +169,12 @@ defmodule Opus.GuestStorage do
       ctx: ctx,
       edge: edge(authority),
       limits: limits,
-      quota: quota(authority),
       hold: hold
     }
   end
 
   defp edge(%Authority{resources: %Edge{} = edge}), do: edge
   defp edge(%Authority{}), do: nil
-
-  # A public profile's guest writes are held to the configured quota.
-  defp quota(%Authority{profile_kind: :public}),
-    do: Application.fetch_env!(:cyfr, :public_storage_quota)
-
-  defp quota(%Authority{}), do: nil
 
   @doc """
   Run one guest storage operation `op` with `args` (`"path"`, and
@@ -204,8 +192,35 @@ defmodule Opus.GuestStorage do
     end
   end
 
+  @doc """
+  Run the checks of one guest storage operation `op` with `args` under
+  `scope` and run nothing: the declared storage entry the path falls
+  under, or the refusal `run/3` would answer.
+  """
+  @spec check(scope(), op(), map()) :: {:ok, String.t()} | {:error, refusal()}
+  def check(%{ctx: %Context{}} = scope, op, %{"path" => path} = args)
+      when op in [:read, :write, :append, :list, :delete, :exists] and is_binary(path) do
+    content = Map.get(args, "content")
+
+    if is_nil(content) or is_binary(content) do
+      check(scope, op, path, content)
+    else
+      guest_error(:invalid_request, "'content' must be a base64 string.")
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "[Opus.GuestStorage] #{op} check raised: " <>
+          Prima.LogFilter.format_exception(:error, exception, __STACKTRACE__)
+      )
+
+      guest_error(:storage_error, "Internal storage error.")
+  end
+
   defp caught(scope, op, path, content) do
-    checked(scope, op, path, content)
+    with {:ok, _declared} <- check(scope, op, path, content) do
+      dispatch(op, path, content, scope)
+    end
   rescue
     exception ->
       Logger.error(
@@ -216,17 +231,16 @@ defmodule Opus.GuestStorage do
       guest_error(:storage_error, "Internal storage error.")
   end
 
-  defp checked(scope, op, path, content) do
+  defp check(scope, op, path, content) do
     with :ok <- athanor(scope.ctx),
          :ok <- action_allowed(scope.edge, op),
          :ok <- path_scope(path),
          :ok <- mutable_depth(op, path),
          :ok <- path_safe(path),
-         :ok <- path_allowed(scope.edge, path),
+         {:ok, declared} <- path_allowed(scope.edge, path),
          :ok <- write_size(op, content, scope.limits),
-         :ok <- public_quota(op, path, content, scope),
          :ok <- scope_files(op, path, scope.ctx) do
-      dispatch(op, path, content, scope)
+      {:ok, declared}
     end
   end
 
@@ -327,12 +341,16 @@ defmodule Opus.GuestStorage do
     end
   end
 
-  # The grant's reading is `Prima.EntryPath.path_granted?/2`'s, the
-  # one every reader of a storage grant shares.
+  # The declared entry the path falls under, as every reader of a storage
+  # grant reads one (`Prima.EntryPath.covering_grant/2`).
   defp path_allowed(edge, path) do
-    if Prima.EntryPath.path_granted?(path, Edge.paths(edge)),
-      do: :ok,
-      else: guest_error(:storage_path_denied, "Storage path '#{path}' is not allowed by policy.")
+    case Prima.EntryPath.covering_grant(path, Edge.paths(edge)) do
+      {:ok, declared} ->
+        {:ok, declared}
+
+      :none ->
+        guest_error(:storage_path_denied, "Storage path '#{path}' is not allowed by policy.")
+    end
   end
 
   # Measured on the decoded content; content that does not decode is
@@ -352,61 +370,6 @@ defmodule Opus.GuestStorage do
   end
 
   defp write_size(_op, _content, %Limits{}), do: :ok
-
-  # Usage is what the write's scope visibly holds, and the incoming size is
-  # the visible delta of the decoded content: what it adds to the file it
-  # extends or replaces.
-  defp public_quota(op, path, content, %{quota: %{} = quota, ctx: ctx}) when op in @writing do
-    %{max_files: max_files, max_bytes: max_bytes} = quota
-
-    incoming =
-      case Base.decode64(content || "") do
-        {:ok, decoded} -> byte_size(decoded)
-        :error -> byte_size(content || "")
-      end
-
-    with {:ok, file} <- file_usage(ctx, path),
-         {:ok, usage} <- scope_usage(ctx, path) do
-      within_quota(usage, delta(op, incoming, file), file.files == 0, max_files, max_bytes)
-    else
-      _unreadable ->
-        Logger.warning(
-          "[Opus.GuestStorage] public-quota usage unreadable for " <>
-            "#{ctx.athanor_id}; refusing the write"
-        )
-
-        guest_error(
-          :storage_unavailable,
-          "Storage usage could not be read — nothing was written."
-        )
-    end
-  end
-
-  defp public_quota(_op, _path, _content, _scope), do: :ok
-
-  defp within_quota(usage, delta, adds_file?, max_files, max_bytes) do
-    case usage do
-      %{files: files} when adds_file? and files >= max_files ->
-        guest_error(
-          :storage_quota_exceeded,
-          "Public profile file quota reached (#{max_files} files)"
-        )
-
-      %{bytes: used} when used + delta > max_bytes ->
-        guest_error(
-          :storage_quota_exceeded,
-          "Public profile storage quota reached (#{max_bytes} bytes)"
-        )
-
-      _within ->
-        :ok
-    end
-  end
-
-  # What the write adds to what its scope visibly holds: an append its
-  # suffix, a write its bytes less the file it replaces.
-  defp delta(:append, incoming, _file), do: incoming
-  defp delta(:write, incoming, %{bytes: replaced}), do: incoming - replaced
 
   # Only a write that adds a file is held to the ceiling.
   defp scope_files(op, path, ctx) when op in @writing do

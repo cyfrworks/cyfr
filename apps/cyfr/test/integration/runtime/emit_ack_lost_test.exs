@@ -16,10 +16,9 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
 
   use ExUnit.Case, async: false
 
-  import Cyfr.Test.TwoServices, only: [arm!: 2, lay_seed!: 1, plan!: 2, seen: 1, settled!: 0]
+  import Cyfr.Test.TwoServices, only: [lay_seed!: 1, plan!: 2, seen: 1, settled!: 0]
 
   alias Cyfr.Test.TwoServices
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
@@ -55,21 +54,18 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Aqua.Files.Index.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @stub in minted
 
     {:ok, ctx: ctx}
   end
 
   test "an accepted emit whose acknowledgement is lost is on the stream once and charged once",
        %{ctx: ctx} do
-    _secrets = arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
     plan!(:push_deltas, [:forward_then_drop])
 
     id = Prima.UUID7.execution_id()
     :ok = Opus.subscribe_events(id, ctx)
 
-    assert {:ok, result} = Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
+    assert {:ok, result} = Opus.run_root(ctx, @stub, chat(), execution_id: id)
     assert %{"ok" => %{"content" => [%{"text" => @stub_text}]}} = result.output
 
     settled!()

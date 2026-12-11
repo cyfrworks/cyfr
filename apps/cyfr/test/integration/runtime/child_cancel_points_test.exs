@@ -38,12 +38,10 @@ defmodule Cyfr.ChildCancelPointsTest do
   alias Cyfr.Test.{RuntimeService, TwoServices}
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Opus.Attempt
-  alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000
   @moduletag :capture_log
 
-  @probe_node "r:local.nested-probe"
   @terminal Arca.ExecutionEvents.terminal_types()
   @slots Opus.Slots
   @settled %{
@@ -74,8 +72,6 @@ defmodule Cyfr.ChildCancelPointsTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Probe.publish_probe!(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @probe_node in minted
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     {:ok, ctx: ctx, children: Prima.Slots.status(@slots).child_active}
@@ -260,7 +256,7 @@ defmodule Cyfr.ChildCancelPointsTest do
     test_pid = self()
 
     spawn(fn ->
-      answered = Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: root_id)
+      answered = Opus.run_root(ctx, Probe.probe_ref(), input, execution_id: root_id)
       send(test_pid, {:root, root_id, answered})
     end)
 

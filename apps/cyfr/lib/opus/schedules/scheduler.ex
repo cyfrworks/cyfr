@@ -5,7 +5,7 @@ defmodule Opus.Schedules.Scheduler do
   @moduledoc """
   The scheduler of recurring runs of a reagent's function: a timer per active
   schedule (`Process.send_after/3`), each firing claiming one occurrence
-  and running it as a root (`Opus.run_root/5`).
+  and running it as a root (`Opus.run_root/4`).
 
   One scheduler serves every open CYFR of the BEAM
   (`Cyfr.Instances.open_instances/0`): each of its passes walks them, and
@@ -204,7 +204,7 @@ defmodule Opus.Schedules.Scheduler do
   `remove/2`, `pause/2`) is the fast path.
 
   A row of kind `feed` (`Opus.Feeds`) fires through the same claim,
-  decision, run, profile and options as a schedule, its first occurrence
+  decision, run and options as a schedule, its first occurrence
   included, and its claim is refused `:not_owner` and deferred as a
   schedule's is. Its run task first claims the feed's next seq
   (`Arca.CronSchedule.claim_feed_seq/2`) under the opening's lease it reads
@@ -1832,17 +1832,17 @@ defmodule Opus.Schedules.Scheduler do
       }
     )
 
-    # A schedule fires under its bound profile's consent, through the one
-    # door into "start a root", whoever is knocking.
+    # A schedule fires on its reagent's manifest, through the one door into
+    # "start a root", whoever is knocking: its run is unwatched, and a line
+    # no answer of its creator's covers ends it there.
     run_result =
-      Opus.run_root(ctx, {:id, schedule.profile_id}, exec_reference, input,
+      Opus.run_root(ctx, exec_reference, input,
         execution_id: execution_id,
         occurrence_id: occurrence.id,
         schedule_id: schedule.id,
         class: :background,
         retention_class: "schedule"
       )
-      |> pinned_grant(ctx, schedule, exec_reference)
 
     duration_ms =
       System.convert_time_unit(System.monotonic_time() - start_native, :native, :millisecond)
@@ -2256,7 +2256,6 @@ defmodule Opus.Schedules.Scheduler do
       Prima.OutboxRecord.schedule_outcome(%{
         occurrence: bound_read(occurrence, read_before, finished.schedule),
         schedule: finished.schedule,
-        consent_revision: finished.consent_revision,
         keep: keep_outcome(finished.schedule.metadata),
         output: output
       })
@@ -2623,41 +2622,10 @@ defmodule Opus.Schedules.Scheduler do
     })
   end
 
-  # A schedule's run stands on the grant its row pins by id. A grant that
-  # no longer stands is no candidate of the selection, which refuses it as
-  # `{:not_found, id}`, a term no refusal table reads; it is refused as the
-  # reagent's consent signal, revoked when its person revoked that very
-  # grant (`Opus.ungranted/2`), in the schedule's own words. A direct run's
-  # words would tell the person to grant it again, which makes a new grant
-  # the schedule never moves onto by itself: only its Edit binds another.
-  # An answer the store could not give leaves the refusal as it came.
-  defp pinned_grant({:error, {:not_found, id}} = refused, ctx, %{profile_id: id}, reference)
-       when is_binary(id) do
-    with {:ok, name_ref} <- Prima.EntryRef.to_name_ref(reference),
-         {:ok, cause} <- Opus.ungranted(ctx, {:profile, id}) do
-      signal = {:consent_required, %{cause: cause, ref: name_ref}}
-      {:error, %{Prima.Refusal.classify(signal) | message: pinned_said(cause, name_ref)}}
-    else
-      _unread -> refused
-    end
-  end
-
-  defp pinned_grant(answer, _ctx, _schedule, _reference), do: answer
-
-  defp pinned_said(:revoked, ref),
-    do:
-      "the grant this schedule runs on, for #{ref}, was revoked — grant it again, then " <>
-        "choose that grant in this schedule's Edit on the Schedules page"
-
-  defp pinned_said(:no_grant, ref),
-    do:
-      "the grant this schedule runs on, for #{ref}, no longer stands — choose a grant in " <>
-        "this schedule's Edit on the Schedules page"
-
   # A fire acts as the person the row names (the schedule's maker, or the
   # person who bound the feed) in the athanor the row is in, so its run is
-  # attributed to them and charged to that athanor; its grant is the row's
-  # bound profile.
+  # attributed to them, its questions asked of them, and charged to that
+  # athanor.
   defp context_of(instance, schedule),
     do: Sanctum.Context.for_scheduled(instance, schedule.user_id, athanor_id: schedule.athanor_id)
 

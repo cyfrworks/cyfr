@@ -39,8 +39,8 @@ defmodule Arca.SecurityTransitions do
   standing, retires every session, suspends every key, webhook and active
   paired client, revokes every device certificate and every open
   invitation to become a person here (`Arca.Invitations`), blocks every
-  profile and stored credential, revokes every share, drops every
-  standing allow, once binding and pending confirmation, and settles
+  stored credential, revokes every share, drops every standing allow and
+  pending confirmation, and settles
   every open run terminal. It suspends this home's own bindings and no
   account key, which no home holds: a device comes back by a fresh hello,
   a browser by a fresh sign-in, and a key or webhook by its owner's
@@ -62,8 +62,7 @@ defmodule Arca.SecurityTransitions do
   then device certificates, admission invitations
   (`Arca.Invitations`) and pending confirmations, then file
   offers by offer and file name (`Arca.FileOffers`), then shares by id
-  and the profiles that depend on them, by athanor and id (`Arca.Shares`,
-  `Arca.ConsentStorage`).
+  (`Arca.Shares`).
   A file offer is written under its two
   people's locks and its athanor's, shared, so it waits for a denial
   holding them, and either sees an offer that landed first.
@@ -151,7 +150,6 @@ defmodule Arca.SecurityTransitions do
   alias Arca.Schemas.{
     ApiKey,
     Athanor,
-    ConsentVaultRef,
     DeviceCertificate,
     Execution,
     ExecutionAttempt,
@@ -161,7 +159,6 @@ defmodule Arca.SecurityTransitions do
     PairedClient,
     PendingConfirmation,
     PersonIdentity,
-    Profile,
     Question,
     QuestionAnswer,
     ServerMeta,
@@ -434,15 +431,11 @@ defmodule Arca.SecurityTransitions do
     {Enum.sort(ids), Enum.sort(ended || [])}
   end
 
-  # Every share of the athanors `athanor_ids` revoked and their dependents
-  # blocked, last in the transition, after every row the standing order
-  # takes before the shares.
+  # Every share of the athanors `athanor_ids` revoked, last in the
+  # transition, after every row the standing order takes before the shares.
   defp revoke_shares(instance, athanor_ids) do
     Enum.reduce_while(athanor_ids, {:ok, []}, fn athanor_id, {:ok, acc} ->
-      case Arca.Shares.revoke_by_athanor(
-             Prima.Actor.in_athanor(instance, athanor_id),
-             StatusTransitions.blocked_profile_status()
-           ) do
+      case Arca.Shares.revoke_by_athanor(Prima.Actor.in_athanor(instance, athanor_id)) do
         {:ok, %{share_ids: ids}} -> {:cont, {:ok, acc ++ ids}}
         {:error, _} = error -> {:halt, error}
       end
@@ -727,14 +720,12 @@ defmodule Arca.SecurityTransitions do
   credential, every device certificate (`Arca.DeviceCertificates`) and
   every open admission invitation (`Arca.Invitations.revoke_all!/0`);
   deletes every pending confirmation
-  (`Arca.PendingConfirmations.delete_all!/0`); moves every active profile
-  to `needs_consent`, every active vault entry to `needs_reauth` and every
-  active share to `revoked` (`Arca.StatusTransitions.restored/1`),
+  (`Arca.PendingConfirmations.delete_all!/0`); moves every active vault
+  entry to `needs_reauth` and every active share to `revoked`
+  (`Arca.StatusTransitions.restored/1`),
   answering the shares in `revoked_share_ids`; deletes every standing
   allow (`question_answers` rows of effect `allow`, answered in
-  `dropped_question_answer_ids`; denies stay);
-  drops every unconsumed once binding by consuming it under the restore
-  (`consumed_by_root` `restore:<restore id>`); spends the current setup
+  `dropped_question_answer_ids`; denies stay); spends the current setup
   token (`Arca.InstallationClaims.spend_current!/0`); and settles every open run
   terminal under
   `Prima.ExecutionState` and `Prima.TurnState`: an execution `failed`,
@@ -770,10 +761,9 @@ defmodule Arca.SecurityTransitions do
 
   @doc """
   The person's restore checklist: every API key and webhook they created
-  that a declared restore holds suspended, and every profile needing
-  consent and every vault entry needing re-authentication in their
-  athanor. Each item is a plain map of the fields the checklist shows,
-  never a hash, a secret or sealed bytes.
+  that a declared restore holds suspended, and every vault entry needing
+  re-authentication in their athanor. Each item is a plain map of the
+  fields the checklist shows, never a hash, a secret or sealed bytes.
   """
   @spec restore_checklist(Prima.Actor.t(), String.t()) ::
           {:ok, map()} | {:error, :cross_tenant | :database_error | :instance_closed}
@@ -864,25 +854,10 @@ defmodule Arca.SecurityTransitions do
 
     confirmation_refs = PendingConfirmations.delete_all!()
 
-    {profile_from, profile_to} = StatusTransitions.restored(:profiles)
     {entry_from, entry_to} = StatusTransitions.restored(:credentials)
-
-    profile_ids =
-      updated(from(p in Profile, where: p.status == ^profile_from, select: p.id),
-        status: profile_to,
-        updated_at: now
-      )
 
     {_count, question_answer_ids} =
       Arca.Repo.delete_all(from(a in QuestionAnswer, where: a.effect == "allow", select: a.id))
-
-    {bindings, _} =
-      Arca.Repo.update_all(
-        from(r in ConsentVaultRef,
-          where: r.lifetime_kind == "once" and is_nil(r.consumed_by_root)
-        ),
-        set: [consumed_by_root: "restore:" <> restore_id]
-      )
 
     vault_ids =
       updated(from(v in VaultEntry, where: v.status == ^entry_from, select: v.id),
@@ -918,9 +893,7 @@ defmodule Arca.SecurityTransitions do
       revoked_device_certificate_ids: certificate_ids,
       revoked_admission_invitation_ids: admission_invitation_ids,
       deleted_confirmation_refs: confirmation_refs,
-      needs_consent_profile_ids: profile_ids,
       dropped_question_answer_ids: Enum.sort(question_answer_ids || []),
-      dropped_once_bindings: bindings,
       needs_reauth_vault_entry_ids: vault_ids,
       revoked_share_ids: share_ids
     })
@@ -1009,7 +982,6 @@ defmodule Arca.SecurityTransitions do
   # moves is left standing, and its marker is gone.
   # arca:unscoped-ok the postconditions of a declared restore, read across the server.
   defp restore_holds do
-    {profile_from, _} = StatusTransitions.restored(:profiles)
     {entry_from, _} = StatusTransitions.restored(:credentials)
     {share_from, _} = StatusTransitions.restored(:shares)
 
@@ -1022,10 +994,8 @@ defmodule Arca.SecurityTransitions do
       from(c in DeviceCertificate, where: c.state != "revoked"),
       from(i in Invitation, where: is_nil(i.redeemed_at) and is_nil(i.revoked_at)),
       PendingConfirmation,
-      from(p in Profile, where: p.status == ^profile_from),
       from(a in QuestionAnswer, where: a.effect == "allow"),
       from(q in Question, where: q.state == "open"),
-      from(r in ConsentVaultRef, where: r.lifetime_kind == "once" and is_nil(r.consumed_by_root)),
       from(v in VaultEntry, where: v.status == ^entry_from),
       from(s in Share, where: s.status == ^share_from),
       from(e in Execution, where: e.status in ^Prima.ExecutionState.open_statuses()),
@@ -1047,7 +1017,6 @@ defmodule Arca.SecurityTransitions do
     athanor_ids =
       from(a in Athanor, where: a.owner_user_id == ^user_id, select: a.id)
 
-    {_, profile_status} = StatusTransitions.restored(:profiles)
     {_, entry_status} = StatusTransitions.restored(:credentials)
 
     %{
@@ -1065,19 +1034,6 @@ defmodule Arca.SecurityTransitions do
             where: w.created_by == ^user_id and w.suspended == true,
             order_by: [asc: w.id],
             select: %{id: w.id, name: w.name, athanor_id: w.athanor_id}
-          )
-        ),
-      profiles:
-        Arca.Repo.all(
-          from(p in Profile,
-            where: p.athanor_id in subquery(athanor_ids) and p.status == ^profile_status,
-            order_by: [asc: p.athanor_id, asc: p.id],
-            select: %{
-              id: p.id,
-              athanor_id: p.athanor_id,
-              source_ref: p.source_ref,
-              label: p.label
-            }
           )
         ),
       vault_entries:

@@ -9,13 +9,10 @@ defmodule Prism.TinctureRegistry do
   athanor's own context — for the cyfr-manifest.json at each `t` version
   directory (`entries/{publisher}/t/{name}/{version}/`) whose blocks make
   it a tincture (`Prima.Manifest.kind/1`), and provides lookup APIs
-  for the shell and public tincture controllers. Each row carries the
-  athanor's route segment (`athanor_segment`) so callers can build public
-  URLs without a lookup per render, the frame its manifest declares
+  for the shell. Each row carries the frame its manifest declares
   (`frame`: capabilities, background and size hint, or nil for a
   declaration the rules refuse), read through the frame's rules
-  (`Compendium.tincture_declaration/1`), which the shell grants from, and
-  a desktop's chrome (`chrome`): the tokens its chrome declaration reads
+  (`Compendium.tincture_declaration/1`), and a desktop's chrome (`chrome`): the tokens its chrome declaration reads
   as, from the version's own files through the check publish ran
   (`Compendium.tincture_check_chrome/2`), nil for a tincture that names
   none or whose chrome no longer holds, which then wears the default.
@@ -25,10 +22,9 @@ defmodule Prism.TinctureRegistry do
   an object-store backend). The table is named after the registered
   process name, so `server` must be that name (an atom), not a pid.
 
-  A shell-plane UI cache, for signed-in people only: the public `/t/` route is
-  served by `Sanctum.TinctureAccess`, not this table, so `list_tinctures/2`
-  takes the signed-in person's `Sanctum.Context` like every other storage-derived
-  reader. The table exists from `init/1` on (readers never crash) and
+  A shell-plane UI cache, for signed-in people only: `list_tinctures/2`
+  takes the signed-in person's `Sanctum.Context` like every other
+  storage-derived reader. The table exists from `init/1` on (readers never crash) and
   populates LAZILY, one athanor at a time: the first `list_tinctures/2`
   for an athanor scans exactly that athanor (a `{:scanned, instance_id,
   athanor_id}` marker row remembers it), so boot never walks every
@@ -337,8 +333,8 @@ defmodule Prism.TinctureRegistry do
          do: {:ok, pick_latest_versions(tinctures)}
   end
 
-  # One athanor's tinctures, each carrying its route segment. An unreadable
-  # tree logs and is `:unreadable`, which keeps what was listed before.
+  # One athanor's tinctures. An unreadable tree logs and is `:unreadable`,
+  # which keeps what was listed before.
   defp scan_athanor(instance, athanor) do
     ctx = scan_context(instance, athanor.id)
 
@@ -347,13 +343,10 @@ defmodule Prism.TinctureRegistry do
            Prima.EntryPath.base_prefix()
          ) do
       {:ok, leaves} ->
-        segment = Sanctum.Tenancy.Athanors.route_slug(athanor)
-
         {:ok,
          leaves
          |> Compendium.manifest_leaves()
-         |> Enum.flat_map(fn manifest_segs -> read_and_parse(ctx, manifest_segs, athanor.id) end)
-         |> Enum.map(&put_segment(&1, segment))}
+         |> Enum.flat_map(fn manifest_segs -> read_and_parse(ctx, manifest_segs, athanor.id) end)}
 
       {:error, reason} ->
         Logger.warning(
@@ -377,17 +370,11 @@ defmodule Prism.TinctureRegistry do
     )
   end
 
-  defp put_segment(tincture, segment) do
-    entry_url = Prima.TinctureUrl.path(segment, tincture.publisher, tincture.name)
-    %{tincture | athanor_segment: segment, entry_url: entry_url}
-  end
-
   defp read_and_parse(ctx, manifest_segs, athanor_id) do
     # Only a manifest exactly at a tincture's version directory counts, as
     # the one parser reads the path: entries/ also holds the reagents, which
     # are not shown here, and a manifest nested below a version directory
-    # would be indexed with the wrong segments. The seed bundle is not an
-    # athanor and carries no route.
+    # would be indexed with the wrong segments.
     with {:ok, %{kind: "t", rest: [_manifest]} = path} <-
            Compendium.parse_entry_path(manifest_segs) do
       case Arca.get(Sanctum.Context.actor(ctx), manifest_segs) do
@@ -454,9 +441,6 @@ defmodule Prism.TinctureRegistry do
               publisher: publisher,
               version: version,
               athanor_id: athanor_id,
-              # Filled by the enumerating scan (scan_athanor/1).
-              athanor_segment: nil,
-              entry_url: nil,
               title: manifest["description"] || name,
               tagline: tagline,
               icon: icon,
@@ -496,8 +480,8 @@ defmodule Prism.TinctureRegistry do
 
   # The declared frame — its capabilities, whether it runs in the
   # background and its size hint — as the frame's rules read it
-  # (`Compendium.tincture_declaration/1`), for the shell to grant from; nil
-  # when the rules refuse the declaration. Such a tincture is still listed:
+  # (`Compendium.tincture_declaration/1`); nil when the rules refuse the
+  # declaration. Such a tincture is still listed:
   # the publish check keeps it from being installed, and the shell opening
   # one reads the declaration again and renders its refusal, never a frame.
   defp declared_frame(manifest, manifest_segs) do

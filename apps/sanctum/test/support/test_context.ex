@@ -154,7 +154,7 @@ defmodule Sanctum.TestContext do
 
   @doc """
   Mark `athanor_id` filled, as a fill's last write marks it, and nothing
-  more — what a test says when it roots a run, which `Opus.run_root/5`
+  more — what a test says when it roots a run, which `Opus.run_root/4`
   admits only in a ready athanor (`Sanctum.Provisioning.ready/1`). The
   row is made first when the test named an athanor no fixture made.
   It copies no shipped tree in.
@@ -634,6 +634,34 @@ defmodule Sanctum.TestContext do
     |> Sanctum.Webhook.rotate(name)
   end
 
+  @doc """
+  Enter a key for `ref` as a person does: a new vault entry holding
+  `fields` that fits the reagent's declared `api_key` need, so the card
+  for its credential line offers it and a turn on it reads ready. The
+  entry is created disclosed (`disclose: true`), to `opts[:destination]`
+  or the hosts the need calls, labelled with the provider it names,
+  named `opts[:name]` or a fresh name. Answers the entry.
+  """
+  def key!(%Context{} = ctx, ref, fields, opts \\ []) when is_map(fields) do
+    {:ok, cref} = Prima.EntryRef.parse(ref)
+    {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, cref.name, cref.namespace, cref.kind)
+    {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(row, :manifest))
+    need = Enum.find(Prima.Manifest.Needs.from_manifest(manifest), &(&1.name == "api_key"))
+
+    {:ok, entry} =
+      create_vault(ctx, %{
+        name: Keyword.get(opts, :name, "key #{System.unique_integer([:positive])}"),
+        kind: "api_key",
+        provider_hint: need.qualifier,
+        fields: fields,
+        destination:
+          Keyword.get(opts, :destination, %{"hosts" => need.hosts, "scheme" => "https"}),
+        disclose: true
+      })
+
+    entry
+  end
+
   @doc "`Sanctum.Vault.create/2` under the confirmation it needs (`confirmed_change/4`)."
   def create_vault(%Context{} = ctx, params) do
     ctx
@@ -820,7 +848,7 @@ defmodule Sanctum.TestContext do
   # authenticated context that asked: where a confirmation is proven,
   # whatever surface asked for it.
   defp interactive(%Context{} = ctx),
-    do: %{ctx | auth_method: :session, client_id: nil, plane: :external, anonymous: false}
+    do: %{ctx | auth_method: :session, client_id: nil, plane: :external}
 
   @doc """
   The person `user_id`'s account, made once and the same in every process

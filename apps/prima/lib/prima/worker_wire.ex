@@ -44,12 +44,15 @@ defmodule Prima.WorkerWire do
     * An answer is the JSON `{"v": 4, "ok": value}` on success and
       `{"v": 4, "error": <name>, ...}` on a refusal, where `name` is the
       refusal (`lost`, `ended`, `unavailable`, `replayed`, `malformed`,
-      `bad_mac`, `unknown_version`, `claim_expired`, `not_found`, and for
+      `bad_mac`, `unknown_version`, `claim_expired`, `not_found`; `asked`,
+      `line_denied`, `spent` and `call_mismatch`, a guarded call's
+      refusals by its number, with `ask_no`
+      (`t:Prima.HostAPI.line_refusal/0`); and for
       `c:Prima.HostAPI.egress_pin/3` the refusals
       `Prima.PinnedTarget.refusals/0` names), `guest_error` with `type`,
-      `message` and an optional `remediation`, `setup_required` with
-      `payload`, `failed` with `message`, or, for a start refused for room,
-      `no_memory` with `held` (`Prima.LocusPool.encode_held/1`). A host call's answer is sealed
+      `message` and an optional `remediation`, `failed` with `message`, or,
+      for a start refused for room, `no_memory` with `held`
+      (`Prima.LocusPool.encode_held/1`). A host call's answer is sealed
       as `Prima.WorkerAuth.seal_call/5` seals an answer; a worker service's
       exit report is answered plain, and so is every WorkerAPI request.
       `ok/1` and `error/2` build answers and `read_answer/1` reads one; an

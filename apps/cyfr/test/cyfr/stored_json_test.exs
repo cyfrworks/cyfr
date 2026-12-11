@@ -95,7 +95,6 @@ defmodule Cyfr.StoredJsonTest do
           metadata: "",
           status: "active",
           athanor_id: ctx.athanor_id,
-          profile_id: "prof_stored",
           concurrency: "forbid",
           created_at: now,
           updated_at: now

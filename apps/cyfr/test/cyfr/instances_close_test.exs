@@ -299,7 +299,6 @@ defmodule Cyfr.InstancesCloseTest do
               reference: "r:local.test:1.0.0",
               resolved_reference: "r:local.test:1.0.0",
               input: Jason.encode!(%{"function" => "api#run", "args" => %{}}),
-              profile_id: "prof_test",
               next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
               cap: 1_000
             },
@@ -1886,12 +1885,7 @@ defmodule Cyfr.InstancesCloseTest do
             execution_id: "exec_close",
             note_revision_read: nil
           },
-          schedule: %{
-            id: "sched_close",
-            profile_id: "prof_close",
-            updated_at: ~U[2026-10-16 12:00:01.000001Z]
-          },
-          consent_revision: 3,
+          schedule: %{id: "sched_close", updated_at: ~U[2026-10-16 12:00:01.000001Z]},
           keep: {true, "nightly"},
           output: %{"rows" => 1}
         })
@@ -1941,8 +1935,7 @@ defmodule Cyfr.InstancesCloseTest do
             execution_id: Prima.UUID7.execution_id(),
             note_revision_read: nil
           },
-          schedule: %{id: "sched_unkept", profile_id: "prof_unkept", updated_at: now},
-          consent_revision: nil,
+          schedule: %{id: "sched_unkept", updated_at: now},
           keep: {false, nil},
           output: "not for keeping"
         })

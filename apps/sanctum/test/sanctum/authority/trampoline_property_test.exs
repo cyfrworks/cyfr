@@ -7,44 +7,20 @@ defmodule Sanctum.Authority.TrampolinePropertyTest do
   alias Prima.Authority.Transition
   alias Sanctum.Test.AuthorityGen, as: Gen
 
-  # An unbound caller invoking an inert node cannot gain access to that node's granted edges.
+  # An interposer no edge declares never runs, so no node is reached through
+  # one: the only way to a node's own edges is a chain of declared edges.
 
-  property "a node reached through an unconsented interposer cannot use its own edges" do
+  property "a node reached through an undeclared interposer is never reached at all" do
     check all({graph, meta} <- Gen.graph(), max_runs: 50) do
       auth = Gen.rooted({graph, meta})
       need = Gen.compliant_need(auth, meta)
 
-      # D: dynamically dispatched, unconsented — inert but executing.
-      {:child_zero, interposer} =
-        Transition.step(
-          auth,
-          :call,
-          Gen.invoke_at(auth, meta, "r:evil.corp.interposer", need)
-        )
-
-      for {b, targets} <- Gen.outgoing(meta), targets != [] do
-        # D invokes B. B has its own consented edges in the blob — but this
-        # execution of B was reached off-graph, so it is unbound.
-        {:child_zero, b_execution} =
-          Transition.step(interposer, :call, Gen.invoke_at(interposer, meta, b, nil))
-
-        # None of B's own edges are reachable from here.
-        for {to, edge_need} <- targets do
-          outcome =
-            Transition.step(
-              b_execution,
-              :call,
-              Gen.invoke_at(b_execution, meta, to, edge_need)
-            )
-
-          refute match?({:child, _}, outcome),
-                 "trampoline: unbound #{b} reached its own edge to #{to}"
-        end
-
-        # Nor is any of B's tool authority.
-        assert {:deny, :unbound_control_plane} =
-                 Transition.step(b_execution, :call, {:tool, %{tool: "storage", action: "read"}})
-      end
+      assert {:deny, :edge_only} =
+               Transition.step(
+                 auth,
+                 :call,
+                 Gen.invoke_at(auth, meta, "r:evil.corp.interposer", need)
+               )
     end
   end
 end

@@ -169,7 +169,6 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
       assert message == Sanctum.Unauthorized.message({:missing_permission, :vault_read})
 
       assert %Refusal{class: :unauthenticated} = Sanctum.Refusals.classify(:unauthenticated)
-      assert %Refusal{class: :setup_required} = Sanctum.Refusals.classify({:setup_required, %{}})
       assert %Refusal{class: :rate_limited} = Sanctum.Refusals.classify(:busy)
       assert %Refusal{class: :conflict} = Sanctum.Refusals.classify(:held_elsewhere)
     end
@@ -237,12 +236,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
       {:consent_class_required, {:surface_not_permitted, :api_key}}
     ],
     "{:authorization_required, String.t()}" => [{:authorization_required, "grant expired"}],
-    "{:head_unavailable, String.t()}" => [{:head_unavailable, "prof_app"}],
-    "{:head_corrupt, String.t()}" => [{:head_corrupt, "prof_app"}],
-    "{:lender_unavailable, String.t()}" => [{:lender_unavailable, "r:local.dep"}],
-    "{:lender_corrupt, String.t(), String.t()}" => [
-      {:lender_corrupt, "r:local.dep", "prof_lender"}
-    ]
+    "{:tool_unanswered, String.t()}" => [{:tool_unanswered, "notes.keep"}]
   }
 
   # Every member of `Sanctum.Context`'s `t:auth_method/0`, `nil` included.
@@ -258,7 +252,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
   ]
 
   # Refusals outside the authorization vocabulary: a sample of the table's
-  # rows, the four consent signals, a producer's own sentence and a term
+  # rows, the confirmation signal, a producer's own sentence and a term
   # nobody knows.
   @other_reasons [
     :busy,
@@ -269,9 +263,6 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
     {:invalid_argument, "the handler refused this argument"},
     {:unavailable, "Storage"},
     {:uncertain, "The outcome is unknown"},
-    {:setup_required, %{}},
-    {:consent_required, %{}},
-    {:consent_conflict, %{}},
     {:confirmation_required,
      %{id: "confirmation-7f3a", operation: "probe/change", expires_at: ~U[2026-09-29 12:05:00Z]}},
     "a crafted sentence",

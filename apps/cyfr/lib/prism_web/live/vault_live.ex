@@ -26,12 +26,7 @@ defmodule PrismWeb.VaultLive do
   types, and where its material may go. What a need is offered is decided
   by its hosts against the entry's destination; the label only ranks an
   entry for a need of that provider and names the default an entry
-  becomes. The label input suggests the providers the installed
-  entries' `api_key` and `bundle` needs name, read when the form opens
-  from each entry's grant plan (`profile.plan` on its name-level
-  ref): its own needs and its dependencies' at the versions it pins. An
-  entry list or plan that cannot be read, or a list cut at the most
-  one read answers, suggests fewer and blocks nothing.
+  becomes.
 
   Every new entry names where its material may go — the destination's
   hosts, and optionally its scheme, port, methods and paths — and whether
@@ -54,11 +49,12 @@ defmodule PrismWeb.VaultLive do
   list they saw. A list that cannot be read is no empty list: the form
   says it cannot tell who reads the entry, and nothing is renamed until a
   read succeeds. Each
-  row names the grants that use it, `Used by <entry>` for each active
-  grant whose head binds it (`vault.list`'s `used_by`), with the grant's
-  label when it is not `default`, or `Nothing uses it yet.`; when those
-  grants cannot be read the page says so once above the rows and says
-  neither. The programs and tool servers that read an entry by its name
+  row names what uses it, `Used by <reagent>` for each standing allow
+  that names it (`vault.list`'s `used_by`), with the caller it was given
+  for when it is not every caller, named as a question's card names it
+  (`PrismWeb.SystemLayer.Question.caller_words/1`), or `Nothing uses it
+  yet.`; when those answers cannot be read the page says so once above
+  the rows and says neither. The programs and tool servers that read an entry by its name
   (a `vault:` header or environment value) are named on its row too, each
   as the Programs page names its kind.
 
@@ -149,7 +145,6 @@ defmodule PrismWeb.VaultLive do
       |> assign(:rebinding, nil)
       |> assign(:renaming, nil)
       |> assign(:show_add, nil)
-      |> assign(:labels, [])
       |> assign(:pending_grant, nil)
       |> assign(:rotating, nil)
       |> assign(:loading, true)
@@ -168,20 +163,16 @@ defmodule PrismWeb.VaultLive do
   # Events — create
   # ---------------------------------------------------------------------------
 
-  # The create form reads the labels it suggests each time it opens, so a
-  # entry installed since is suggested and one removed is not.
   @impl true
   def handle_event("show_add", %{"mode" => mode} = params, socket) do
     shown = if socket.assigns.show_add == mode, do: nil, else: mode
 
-    socket =
-      assign(socket,
-        show_add: shown,
-        client_provider: if(shown == "client", do: params["provider"]),
-        client_needed: if(shown == "client", do: socket.assigns.client_needed)
-      )
-
-    {:noreply, if(shown == "fields", do: fetch_labels(socket), else: assign(socket, :labels, []))}
+    {:noreply,
+     assign(socket,
+       show_add: shown,
+       client_provider: if(shown == "client", do: params["provider"]),
+       client_needed: if(shown == "client", do: socket.assigns.client_needed)
+     )}
   end
 
   # The operator's OAuth app for a provider — the client id/secret an
@@ -269,7 +260,7 @@ defmodule PrismWeb.VaultLive do
           {:noreply,
            socket
            |> fetch_entries()
-           |> assign(show_add: nil, labels: [])
+           |> assign(show_add: nil)
            |> put_flash(:info, "Entry created.")}
 
         {:asked, socket} ->
@@ -366,7 +357,7 @@ defmodule PrismWeb.VaultLive do
            socket
            |> fetch_entries()
            |> assign(:rotating, nil)
-           |> put_flash(:info, "Material rotated — no re-consent needed.")}
+           |> put_flash(:info, "Material rotated.")}
 
         {:asked, socket} ->
           {:noreply, socket}
@@ -472,7 +463,7 @@ defmodule PrismWeb.VaultLive do
         message =
           case affected do
             [] -> "Entry revoked."
-            list -> "Entry revoked — #{length(list)} profile(s) lose access at next run."
+            list -> "Entry revoked — #{length(list)} reagent(s) ask again at their next use."
           end
 
         {:noreply, socket |> fetch_entries() |> put_flash(:info, message)}
@@ -520,7 +511,7 @@ defmodule PrismWeb.VaultLive do
      SystemLayer.ask(socket, %{
        title: "Revoke this share?",
        sentence:
-         "The next request through it is refused, and everyone who granted it must grant it again.",
+         "The next request through it is refused, and what was allowed to use it asks again.",
        label: "Revoke share",
        event: "share_revoke",
        params: %{"id" => id}
@@ -648,12 +639,12 @@ defmodule PrismWeb.VaultLive do
 
   defp rebind(socket, %{"id" => id} = args) do
     case SystemLayer.call(socket, {:rebind, id}, "vault/rebind", args) do
-      {:ok, result, socket} ->
+      {:ok, _result, socket} ->
         {:noreply,
          socket
          |> fetch_entries()
          |> assign(:rebinding, nil)
-         |> put_flash(:info, rebound(result[:affected] || []))}
+         |> put_flash(:info, "Destination changed.")}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -662,11 +653,6 @@ defmodule PrismWeb.VaultLive do
         {:noreply, put_flash(socket, :error, "Not changed: #{fmt(reason)}")}
     end
   end
-
-  defp rebound([]), do: "Destination changed."
-
-  defp rebound(affected),
-    do: "Destination changed — #{length(affected)} grant(s) must be given again."
 
   defp client_stored(provider, true),
     do: "Client credentials stored for #{provider}. Start authorization again."
@@ -841,80 +827,6 @@ defmodule PrismWeb.VaultLive do
   end
 
   defp form_kinds, do: @form_kinds
-
-  # The most rows one `entry.list` answers.
-  @list_limit 1000
-
-  # The labels the create form suggests: the provider of each `api_key`
-  # and `bundle` need the grant plan (`profile.plan`) of each installed
-  # entry answers, by its name-level ref as the grant prompt asks it,
-  # its own needs and, under `dependency_needs`, each dependency's at the
-  # version the entry pins. Each label once, sorted. A list or a plan
-  # that cannot be read suggests what the rest name, and blocks nothing:
-  # a label is never required.
-  defp fetch_labels(socket) do
-    labels =
-      case fetch_list(socket, "entry/list", :entries, %{"limit" => @list_limit}) do
-        {:ok, rows} ->
-          rows
-          |> name_refs()
-          |> Enum.flat_map(&plan_labels(socket, &1))
-          |> Enum.uniq()
-          |> Enum.sort()
-
-        {:error, message} ->
-          Logger.warning("[VaultLive] the installed entries could not be read: #{message}")
-          []
-      end
-
-    assign(socket, :labels, labels)
-  end
-
-  # Each entry once, by its name-level ref.
-  defp name_refs(rows) do
-    rows
-    |> Enum.flat_map(fn row ->
-      with ref when is_binary(ref) <- row[:entry_ref],
-           {:ok, name_ref} <- Prima.EntryRef.to_name_ref(ref) do
-        [name_ref]
-      else
-        _unnamed -> []
-      end
-    end)
-    |> Enum.uniq()
-  end
-
-  defp plan_labels(socket, ref) do
-    case call_tool(socket, "profile/plan", %{"ref" => ref}) do
-      {:ok, %{} = plan} ->
-        form_labels(plan)
-
-      {:ok, other} ->
-        Logger.warning(
-          "[VaultLive] the plan of #{ref} could not be read: #{fmt({:unexpected_shape, other})}"
-        )
-
-        []
-
-      {:error, reason} ->
-        Logger.warning("[VaultLive] the plan of #{ref} could not be read: #{fmt(reason)}")
-        []
-    end
-  end
-
-  # The providers of the plan's need rows of the kinds this form makes:
-  # the entry's own and its dependencies'. The `@ingress` row of a
-  # manifest declaring no needs names no kind, so it suggests nothing.
-  defp form_labels(plan) do
-    own = List.wrap(plan[:needs])
-
-    dependencies =
-      for %{needs: rows} <- List.wrap(plan[:dependency_needs]), row <- rows, do: row
-
-    for %{kind: kind, provider: provider} <- own ++ dependencies,
-        List.keymember?(@form_kinds, kind, 0) and is_binary(provider) and provider != "",
-        do: provider
-  end
 
   # Which programs and tool servers draw on each entry by its name (a
   # tool server's headers, a program's environment), each with its kind
@@ -1154,9 +1066,6 @@ defmodule PrismWeb.VaultLive do
 
       <!-- Add: sealed fields -->
       <.card :if={@show_add == "fields"}>
-        <datalist id="vault-create-labels">
-          <option :for={label <- @labels} value={label}></option>
-        </datalist>
         <form
           id={create_form()}
           phx-update="ignore"
@@ -1184,7 +1093,6 @@ defmodule PrismWeb.VaultLive do
             <input
               type="text"
               name="provider_hint"
-              list="vault-create-labels"
               placeholder="x.ai"
               class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             />
@@ -1268,7 +1176,7 @@ defmodule PrismWeb.VaultLive do
           class="mb-2 text-sm text-amber-400"
           data-test="entry-uses-unread"
         >
-          Which grants use these entries could not be read right now.
+          What uses these entries could not be read right now.
         </p>
         <.table :if={!@loading && @entries != []} id="vault-entries" rows={@entries}>
           <:col :let={entry} label="Name" sticky>
@@ -1458,7 +1366,7 @@ defmodule PrismWeb.VaultLive do
         <section data-test="shared-by-you" class="space-y-2">
           <h3 class="text-sm font-medium text-gray-400">Shared by you</h3>
           <p class="text-xs text-gray-500">
-            Keys of yours that others on this CYFR may grant to what they run. No one sees a
+            Keys of yours that others on this CYFR may use in what they run. No one sees a
             key: CYFR attaches it to their requests bound for its destination. Today's use counts
             everyone's requests; a day ends at midnight UTC. An empty cap is no limit, and 0 admits
             no use.
@@ -1575,7 +1483,7 @@ defmodule PrismWeb.VaultLive do
         <section data-test="shared-with-you" class="space-y-2">
           <h3 class="text-sm font-medium text-gray-400">Shared with you</h3>
           <p class="text-xs text-gray-500">
-            Keys others on this CYFR share with you, which you may grant to what you run. You
+            Keys others on this CYFR share with you, which you may use in what you run. You
             never see a key: CYFR attaches it to your requests bound for its destination. Your use today
             counts your own requests alone.
           </p>
@@ -1642,7 +1550,7 @@ defmodule PrismWeb.VaultLive do
             ></textarea>
           </div>
           <p class="text-xs text-gray-500">
-            Rotation replaces material only — bindings and consents are untouched.
+            Rotation replaces material only — what uses this entry goes on using it.
           </p>
           <.button type="submit">Rotate material</.button>
         </form>
@@ -1660,8 +1568,7 @@ defmodule PrismWeb.VaultLive do
         >
           <input type="hidden" name="entry_id" value={entry.id} />
           <p class="text-sm">
-            Where {entry.name} may go. Every grant that uses it must be given again after the
-            change.
+            Where {entry.name} may go. A use it no longer fits asks again after the change.
           </p>
           <.destination_inputs
             prefix="rebind"
@@ -1835,19 +1742,19 @@ defmodule PrismWeb.VaultLive do
     """
   end
 
-  # A grant that binds an entry: what it is for, by name, and its label
-  # when it is not the default one.
+  # A standing allow that names an entry: the reagent it was given to, by
+  # name, and its caller when it is not every caller, in the words a
+  # question's card names a caller by.
   defp use_words(use) do
     named =
-      case Prima.EntryRef.parse(use[:source_ref] || "") do
+      case Prima.EntryRef.parse(use[:asker] || "") do
         {:ok, %{name: name}} when is_binary(name) -> name
-        _unparsed -> use[:source_ref]
+        _unparsed -> use[:asker]
       end
 
-    case use[:label] do
-      label when label in [nil, "", "default"] -> named
-      label -> "#{named} (#{label})"
-    end
+    if use[:caller] in [nil, Prima.Question.Caller.any()],
+      do: named,
+      else: "#{named} (#{SystemLayer.Question.caller_words(use[:caller])})"
   end
 
   # Grants that could not be read leave every entry's `used_by` nil.
@@ -1890,7 +1797,8 @@ defmodule PrismWeb.VaultLive do
   defp entry_name(_gone), do: "this entry"
 
   defp revoke_sentence(entry, used_by) do
-    base = "Profiles bound to this entry stop receiving it at their next run."
+    base =
+      "Reagents allowed to use this entry stop receiving it at their next use, and ask again."
 
     case readers_named(used_by, entry_name(entry)) do
       :unread ->

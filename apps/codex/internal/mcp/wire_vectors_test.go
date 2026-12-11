@@ -198,7 +198,7 @@ func TestWireVectors_ConsentErrors(t *testing.T) {
 			t.Errorf("%s: id %v, the vector says %v", c.Why, resp.ID, want.ID)
 		}
 
-		var consent *ConsentError
+		var consent *ConfirmationError
 		if !errors.As(rpcError(resp.Error), &consent) {
 			t.Fatalf("%s: read as %v, not a consent error", c.Why, rpcError(resp.Error))
 		}

@@ -4,10 +4,6 @@
 defmodule Sanctum.VaultTest do
   use ExUnit.Case, async: false
 
-  # What a dispense is made for, as an attempt names it. These resources
-  # carry no binding key, so no binding lifetime is read for them.
-  @dispense %{root_execution_id: "exec_reader_test", profile_id: nil, consent_id: nil}
-
   import Ecto.Query, only: [from: 2]
 
   alias Sanctum.Vault
@@ -105,55 +101,49 @@ defmodule Sanctum.VaultTest do
     row
   end
 
-  defp resource_for(ctx, id) do
-    {:ok, entry} = Arca.VaultStorage.get(actor(ctx), id)
-    {:ok, digest} = VaultReader.binding_digest(entry)
-    fields = entry.field_names |> Jason.decode!() |> Map.new(&{&1, &1})
-    %{entry_id: id, binding_digest: digest, projection: %{fields: fields, scopes: []}}
+  # The binding digest the entry `id` derives now.
+  defp digest!(ctx, id) do
+    {:ok, digest} = VaultReader.binding_digest(row!(ctx, id))
+    digest
   end
 
-  # A profile of its own consumer, so a case may mint one per entry.
-  defp mint_profile_with_ref(ctx, entry_id, binding_digest) do
-    consumer = "r:local.consumer-#{System.unique_integer([:positive])}"
+  # The entry's fields as a run's credential line that chose it reads
+  # them: the entry chosen for a need of every field it holds, its
+  # material opened.
+  defp read(ctx, id) do
+    {:ok, entry} = Arca.VaultStorage.get(actor(ctx), id)
+    fields = Jason.decode!(entry.field_names)
+    need = %{provider: entry.provider_hint, fields: fields, scopes: [], attach: nil}
 
-    {:ok, profile} =
-      Arca.Test.Writers.put_profile(%{
-        athanor_id: ctx.athanor_id,
-        source_ref: consumer,
-        kind: "owner",
-        label: "default",
-        status: "active"
-      })
+    with {:ok, chosen} <- VaultReader.chosen(ctx, id, need),
+         {:ok, %{"fields" => material}} <- VaultReader.open(ctx, chosen),
+         do: {:ok, material}
+  end
 
-    {:ok, _consent} =
-      Arca.ConsentStorage.insert_revision(
-        ctx.instance,
+  # A standing allow of the context's person for the reagent
+  # `r:local.<name>`'s credential line, naming the entry `entry_id`, for
+  # `caller`, until `until` (`nil`: always).
+  defp allow!(ctx, entry_id, name, caller \\ "any", until \\ nil) do
+    line = "credential key db.example"
+
+    {:ok, _} =
+      Arca.Questions.put_standing(
+        actor(ctx),
         %{
-          athanor_id: ctx.athanor_id,
-          profile_id: profile.id,
-          revision: 1,
-          scope: "versionless",
-          pinned_version: "",
-          invoke_mode: "open_inert",
-          shape_digest: "sha256:shape",
-          commit_digest: "sha256:commit",
-          blob_digest: Prima.Digest.sha256("{}"),
-          resolved_policy: "{}",
-          activation: "{}",
-          granted_by: "test",
-          granted_via: "bootstrap"
+          publisher: "local",
+          kind: "r",
+          name: name,
+          line: line,
+          declaration_digest: Sanctum.Questions.line_digest(line),
+          caller: caller,
+          effect: "allow",
+          vault_entry_id: entry_id,
+          until: until
         },
-        [
-          %{
-            binding_key: consumer <> "|@ingress|default",
-            vault_entry_id: entry_id,
-            binding_digest: binding_digest
-          }
-        ],
-        nil
+        verify: fn -> :ok end
       )
 
-    profile
+    "r:local." <> name
   end
 
   # A telemetry handler on every repo statement: the test process runs the
@@ -255,8 +245,7 @@ defmodule Sanctum.VaultTest do
       assert {:error, {:confirmation_required, %{operation: "vault.rotate"}}} =
                Vault.rotate(person, params)
 
-      assert {:ok, %{"key" => "before"}} =
-               VaultReader.fetch(person, resource_for(person, view.id), @dispense)
+      assert {:ok, %{"key" => "before"}} = read(person, view.id)
     end
 
     test "a grant started, or client credentials stored, from a session with no proof ask first; " <>
@@ -420,38 +409,41 @@ defmodule Sanctum.VaultTest do
       assert Enum.any?(listed, &(&1.id == view.id))
 
       # The material actually resolves through the reader.
-      assert {:ok, %{"url" => "https://db.example", "anon_key" => "anon"}} =
-               VaultReader.fetch(ctx, resource_for(ctx, view.id), @dispense)
+      assert {:ok, %{"url" => "https://db.example", "anon_key" => "anon"}} = read(ctx, view.id)
     end
 
-    test "`list/1` names each entry's uses", %{ctx: ctx} do
+    test "`list/1` and `status/1` name the standing allows that name each entry",
+         %{ctx: ctx} do
       bound = create!(ctx)
       unbound = create!(ctx)
-      digest = resource_for(ctx, bound.id).binding_digest
-      first = mint_profile_with_ref(ctx, bound.id, digest)
-      second = mint_profile_with_ref(ctx, bound.id, digest)
-      use_of = &%{profile_id: &1.id, source_ref: &1.source_ref, label: "default"}
+      first = allow!(ctx, bound.id, "first")
+      second = allow!(ctx, bound.id, "second", "person")
+      # An allow whose time has passed draws on nothing.
+      allow!(ctx, unbound.id, "lapsed", "any", DateTime.add(DateTime.utc_now(), -60, :second))
 
       used_by = fn ->
         {:ok, listed} = Vault.list(ctx)
         Map.new(listed, &{&1.id, &1.used_by})
       end
 
+      bound_ids = fn ->
+        {:ok, entries} = Vault.status(ctx)
+        Map.new(entries, &{&1.id, &1.bound})
+      end
+
       assert used_by.() == %{
-               bound.id => Enum.sort_by([use_of.(first), use_of.(second)], & &1.source_ref),
+               bound.id => [%{asker: first, caller: "any"}, %{asker: second, caller: "person"}],
                unbound.id => []
              }
 
-      # A grant revoked is no longer a use.
-      :ok = Arca.ProfileStorage.revoke_by_person(actor(ctx), first.id)
-      assert used_by.() == %{bound.id => [use_of.(second)], unbound.id => []}
+      assert bound_ids.() == %{bound.id => true, unbound.id => false}
 
-      # Grants that cannot be read leave every entry's uses unknown, never
+      # Answers that cannot be read leave every entry's uses unknown, never
       # none, and the entries are still listed.
-      Arca.Repo.query!("ALTER TABLE consent_vault_refs RENAME TO consent_vault_refs_unavailable")
+      Arca.Repo.query!("ALTER TABLE question_answers RENAME TO question_answers_unavailable")
 
       {unread, _log} = ExUnit.CaptureLog.with_log(used_by)
-      Arca.Repo.query!("ALTER TABLE consent_vault_refs_unavailable RENAME TO consent_vault_refs")
+      Arca.Repo.query!("ALTER TABLE question_answers_unavailable RENAME TO question_answers")
 
       assert unread == %{bound.id => nil, unbound.id => nil}
     end
@@ -679,7 +671,7 @@ defmodule Sanctum.VaultTest do
     end
 
     test "set_default moves a provider's default to an entry of the athanor, and moves no " <>
-           "consent",
+           "answer",
          %{ctx: ctx} do
       {person, _user} = Sanctum.TestContext.person!(ctx)
       first = create!(person, %{provider_hint: "openai.com"})
@@ -691,17 +683,15 @@ defmodule Sanctum.VaultTest do
       assert id == second.id
       assert {:ok, %{"openai.com" => %{vault_entry_id: ^id}}} = Vault.defaults(person)
 
-      # A profile bound to the first entry stays bound to it.
-      profile = mint_profile_with_ref(person, first.id, "sha256:bound")
-      {:ok, head, _refs} = Arca.ConsentStorage.get_head(actor(person), profile.id)
+      # An answer naming the second entry keeps naming it.
+      asker = allow!(person, second.id, "openai-caller")
 
       assert {:ok, _} =
                Vault.set_default(person, %{provider_hint: "openai.com", entry_id: first.id})
 
-      {:ok, still, refs} = Arca.ConsentStorage.get_head(actor(person), profile.id)
-      assert still.id == head.id
-      assert [%{vault_entry_id: bound}] = refs
-      assert bound == first.id
+      {:ok, listed} = Vault.list(person)
+      uses = Map.new(listed, &{&1.id, &1.used_by})
+      assert uses == %{first.id => [], second.id => [%{asker: asker, caller: "any"}]}
     end
 
     test "set_default refuses an entry of another provider or not active, a share and the " <>
@@ -752,10 +742,10 @@ defmodule Sanctum.VaultTest do
     end
   end
 
-  describe "rotate changes material without requiring re-consent" do
+  describe "rotate changes material and not the binding" do
     test "replaces material under CAS; the binding digest does not move", %{ctx: ctx} do
       view = create!(ctx, %{fields: %{"key" => "old-material"}})
-      resource = resource_for(ctx, view.id)
+      digest = digest!(ctx, view.id)
 
       assert {:ok, 1} =
                rotate(ctx, %{
@@ -764,10 +754,9 @@ defmodule Sanctum.VaultTest do
                  expected_payload_rev: 0
                })
 
-      # The consent's copy of the binding digest still verifies — rotation
-      # never forces a re-consent.
-      assert {:ok, %{"key" => "new-material"}} = VaultReader.fetch(ctx, resource, @dispense)
-      assert resource_for(ctx, view.id).binding_digest == resource.binding_digest
+      # The binding digest stays: a rotation is no rebind.
+      assert {:ok, %{"key" => "new-material"}} = read(ctx, view.id)
+      assert digest!(ctx, view.id) == digest
     end
 
     test "a stale expected_payload_rev loses the race", %{ctx: ctx} do
@@ -805,7 +794,6 @@ defmodule Sanctum.VaultTest do
 
     test "a rotate that loses its compare-and-set leaves the entry whole", %{ctx: ctx} do
       view = create!(ctx, %{fields: %{"key" => "before"}})
-      resource = resource_for(ctx, view.id)
       {:ok, _} = Arca.VaultStorage.set_status(actor(ctx), view.id, "needs_reauth")
 
       # The material write and the reactivation that goes with it are one
@@ -823,30 +811,27 @@ defmodule Sanctum.VaultTest do
       assert entry.payload_rev == 0
 
       {:ok, _} = Arca.VaultStorage.set_status(actor(ctx), view.id, "active")
-      assert {:ok, %{"key" => "before"}} = VaultReader.fetch(ctx, resource, @dispense)
+      assert {:ok, %{"key" => "before"}} = read(ctx, view.id)
     end
   end
 
-  describe "rebind requires re-consent" do
-    test "moves the derived digest and blocks affected head profiles", %{ctx: ctx} do
+  describe "rebind" do
+    test "moves the derived digest, and the answers naming the entry stay", %{ctx: ctx} do
       view = create!(ctx)
-      old_resource = resource_for(ctx, view.id)
-      profile = mint_profile_with_ref(ctx, view.id, old_resource.binding_digest)
+      old_digest = digest!(ctx, view.id)
+      asker = allow!(ctx, view.id, "consumer")
 
-      assert {:ok, %{binding_digest: new_digest, affected: affected}} =
+      assert {:ok, %{binding_digest: new_digest} = rebound} =
                rebind_confirmed(ctx, %{
                  id: view.id,
                  field_names: ["anon_key", "service_key", "url"]
                })
 
-      assert new_digest != old_resource.binding_digest
-      assert affected == [profile.id]
+      assert new_digest != old_digest
+      assert Map.keys(rebound) == [:binding_digest]
 
-      # The old consent's digest no longer verifies.
-      assert {:error, :binding_mismatch} = VaultReader.fetch(ctx, old_resource, @dispense)
-
-      {:ok, reloaded} = Arca.ProfileStorage.get(Sanctum.Context.actor(ctx), profile.id)
-      assert reloaded.status == "needs_consent"
+      {:ok, [listed]} = Vault.list(ctx)
+      assert listed.used_by == [%{asker: asker, caller: "any"}]
     end
 
     test "a binding moves only from the digest it was read at, and a rebind derives its digest " <>
@@ -861,8 +846,7 @@ defmodule Sanctum.VaultTest do
                  actor(ctx),
                  view.id,
                  "sha256:stale",
-                 %{field_names: ~s(["x"])},
-                 Vault.blocked_profile_status()
+                 %{field_names: ~s(["x"])}
                )
 
       assert {:ok, %{binding_digest: first}} =
@@ -881,20 +865,18 @@ defmodule Sanctum.VaultTest do
       assert {:ok, ^digest} = VaultReader.binding_digest(row)
     end
 
-    test "moving the destination or the disclosure is a rebind: the digest moves, dependents block",
+    test "moving the destination or the disclosure is a rebind: the digest moves",
          %{ctx: ctx} do
       view = create!(ctx)
-      old_resource = resource_for(ctx, view.id)
-      profile = mint_profile_with_ref(ctx, view.id, old_resource.binding_digest)
+      old_digest = digest!(ctx, view.id)
 
-      assert {:ok, %{binding_digest: moved, affected: [affected]}} =
+      assert {:ok, %{binding_digest: moved}} =
                Vault.rebind(ctx, %{
                  id: view.id,
                  destination: %{"hosts" => ["db.example"], "paths" => ["/rest/v1/"]}
                })
 
-      assert affected == profile.id
-      refute moved == old_resource.binding_digest
+      refute moved == old_digest
 
       assert row!(ctx, view.id).destination ==
                ~s({"hosts":["db.example"],"paths":["/rest/v1/"],"scheme":"https"})
@@ -920,7 +902,6 @@ defmodule Sanctum.VaultTest do
     test "rebind refuses changed OAuth endpoints before unsealing", %{ctx: ctx} do
       view = create!(ctx, oauth_params(%{oauth: %{"access_token" => "tok-live"}}))
       before = row!(ctx, view.id)
-      profile = mint_profile_with_ref(ctx, view.id, before.binding_digest)
 
       elsewhere = %{
         "authorize_url" => "https://accounts.google.com/o/oauth2/v2/auth",
@@ -944,9 +925,6 @@ defmodule Sanctum.VaultTest do
       assert after_row.oauth_scopes == before.oauth_scopes
       assert after_row.payload_rev == before.payload_rev
       assert after_row.last_used_at == before.last_used_at
-
-      {:ok, unblocked} = Arca.ProfileStorage.get(actor(ctx), profile.id)
-      assert unblocked.status == "active"
 
       # Refused before the entry is read: an id that names nothing answers
       # the same refusal, not that nothing is there.
@@ -976,16 +954,10 @@ defmodule Sanctum.VaultTest do
       assert after_row.oauth_scopes == before.oauth_scopes
       assert after_row.binding_digest == before.binding_digest
 
-      # So a consent naming the one scope is still a narrower projection of
-      # the entry, refused, and never served the broad token.
-      narrower = %{
-        entry_id: view.id,
-        binding_digest: after_row.binding_digest,
-        projection: %{fields: %{}, scopes: ["gmail.readonly"]}
-      }
-
-      assert {:error, :scope_not_attenuable} =
-               VaultReader.oauth_token(ctx, narrower, "google", @dispense)
+      # So a need naming the one scope does not fit the entry, and is never
+      # served the broad token.
+      narrower = %{provider: "google", fields: [], scopes: ["gmail.readonly"], attach: nil}
+      assert {:error, :entry_unfit} = VaultReader.token(ctx, view.id, narrower)
 
       # Refused before the entry is read, and whatever else the rebind names.
       assert {:error, :scopes_need_reauthorization} =
@@ -1039,7 +1011,6 @@ defmodule Sanctum.VaultTest do
           ] do
         view = create!(person, stored)
         before = row!(person, view.id)
-        profile = mint_profile_with_ref(person, view.id, before.binding_digest)
 
         assert {:error, {:confirmation_required, %{id: id, operation: "vault.rebind"}}} =
                  Vault.rebind(person, Map.put(params, :id, view.id)),
@@ -1047,9 +1018,6 @@ defmodule Sanctum.VaultTest do
 
         assert confirmation!(person, id).state == "pending"
         assert row!(person, view.id) == before, inspect(params)
-
-        assert {:ok, %{status: "active"}} =
-                 Arca.ProfileStorage.get(actor(person), profile.id)
       end
     end
 
@@ -1123,7 +1091,6 @@ defmodule Sanctum.VaultTest do
         })
 
       before = row!(person, view.id)
-      profile = mint_profile_with_ref(person, view.id, before.binding_digest)
 
       params = %{
         id: view.id,
@@ -1159,10 +1126,9 @@ defmodule Sanctum.VaultTest do
 
       Sanctum.TestContext.prove!(person, id)
 
-      assert {:ok, %{binding_digest: digest, affected: [affected]}} =
+      assert {:ok, %{binding_digest: digest}} =
                Vault.rebind(%{person | confirmation_id: id}, params)
 
-      assert affected == profile.id
       assert confirmation!(person, id).state == "consumed"
 
       # What moved is what the preview showed, and what it did not show did
@@ -1191,9 +1157,6 @@ defmodule Sanctum.VaultTest do
 
       assert Vault.rebind_details(before, moved) == preview["details"]
       assert {:ok, ^digest} = VaultReader.binding_digest(moved)
-
-      {:ok, blocked} = Arca.ProfileStorage.get(actor(person), profile.id)
-      assert blocked.status == "needs_consent"
     end
 
     test "a proof moves its one binding: another entry, another destination, or a binding " <>
@@ -1305,16 +1268,8 @@ defmodule Sanctum.VaultTest do
 
       assert Jason.decode!(row!(ctx, view.id).oauth_endpoints) == preset
 
-      {:ok, entry} = Arca.VaultStorage.get(actor(ctx), view.id)
-      {:ok, digest} = VaultReader.binding_digest(entry)
-
-      resource = %{
-        entry_id: view.id,
-        binding_digest: digest,
-        projection: %{fields: %{}, scopes: ["gmail.readonly"]}
-      }
-
-      assert {:ok, "tok-live"} = VaultReader.oauth_token(ctx, resource, "google", @dispense)
+      need = %{provider: "google", fields: [], scopes: ["gmail.readonly"], attach: nil}
+      assert {:ok, "tok-live"} = VaultReader.token(ctx, view.id, need)
     end
 
     test "a provider with a preset and endpoints of its own, or one with neither, is refused",
@@ -1476,17 +1431,19 @@ defmodule Sanctum.VaultTest do
   end
 
   describe "revoke + delete" do
-    test "revoke reports affected head profiles; the reader refuses next retrieval",
+    test "revoke names the reagents whose standing allow names the entry; the reader " <>
+           "refuses next retrieval",
          %{ctx: ctx} do
       view = create!(ctx)
-      resource = resource_for(ctx, view.id)
-      profile = mint_profile_with_ref(ctx, view.id, resource.binding_digest)
+      other = create!(ctx)
+      second = allow!(ctx, view.id, "second")
+      first = allow!(ctx, view.id, "first")
+      allow!(ctx, view.id, "first", "person")
+      allow!(ctx, other.id, "elsewhere")
 
-      assert {:ok, %{affected: [profile_id]}} = Vault.revoke(ctx, view.id)
-      assert profile_id == profile.id
+      assert {:ok, %{affected: [^first, ^second]}} = Vault.revoke(ctx, view.id)
 
-      assert {:error, {:entry_unavailable, "revoked"}} =
-               VaultReader.fetch(ctx, resource, @dispense)
+      assert {:error, {:entry_unavailable, "revoked"}} = read(ctx, view.id)
     end
 
     test "delete tombstones, erases material, and frees the name", %{ctx: ctx} do
@@ -1571,7 +1528,7 @@ defmodule Sanctum.VaultTest do
       revoked =
         Arca.Test.Shares.share!(terry.actor, view.id, %{audience: "thread", thread_id: traders.id})
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id, Vault.blocked_profile_status())
+      {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id)
 
       other = create!(ctx, %{fields: %{"key" => "v1"}, destination: @shared, disclose: false})
       elsewhere = Arca.Test.Shares.share!(terry.actor, other.id)

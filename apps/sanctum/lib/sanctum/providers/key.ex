@@ -43,7 +43,7 @@ defmodule Sanctum.Providers.Key do
               description:
                 "The only tools the key may run, each an entry named without its version " <>
                   "(r:local.my-tool) or an outside server's tool (server:tool), fixed once it is " <>
-                  "made; omitted, it runs any tool you granted"
+                  "made; omitted, it runs any tool"
             ),
             Arg.new("ip_allowlist", {:array, Arg.new(nil, :string)},
               description: "List of allowed IPs/CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])"
@@ -227,7 +227,8 @@ defmodule Sanctum.Providers.Key do
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}
 
-      {:error, {tag, payload} = signal} when Prima.ConsentSignal.is_signal(tag, payload) ->
+      {:error, {:confirmation_required, payload} = signal}
+      when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
       {:error, reason} when reason in @confirmation_refusals ->
@@ -279,18 +280,14 @@ defmodule Sanctum.Providers.Key do
       {:error, :not_found} ->
         {:error, {:not_found, "Key", name}}
 
-      {:error, :capability_key_immutable} ->
-        {:error,
-         "#{name} carries a consent capability and cannot be rotated — " <>
-           "revoke it and mint a new key, which asks for consent again"}
-
       {:error, :suspended} ->
         {:error, suspended_refusal()}
 
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}
 
-      {:error, {tag, payload} = signal} when Prima.ConsentSignal.is_signal(tag, payload) ->
+      {:error, {:confirmation_required, payload} = signal}
+      when Prima.ConsentSignal.is_signal(:confirmation_required, payload) ->
         {:error, signal}
 
       {:error, reason} when reason in @confirmation_refusals ->

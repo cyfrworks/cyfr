@@ -331,8 +331,9 @@ defmodule Aqua.Tape do
   @doc """
   End a turn: the one terminal transaction (`TurnStorage.finish/4`),
   under the stamp the turn stores, which cancels every run of the turn
-  still open; once it commits, Opus stops them
-  (`Opus.descendants_settled/2`). Every program session the
+  still open and closes its open step questions; once it commits, Opus
+  stops the runs (`Opus.descendants_settled/2`) and announces the
+  questions (`Opus.questions_closed/3`). Every program session the
   turn started ends with it (`Opus.end_turn_programs/2`). A completion needs that
   grant to stand; a turn that fails, is cancelled or ends uncertain
   retires work and needs only the stored stamp. A turn with a reply
@@ -351,6 +352,7 @@ defmodule Aqua.Tape do
              |> standing(if(status == "completed", do: {:current, ctx.instance}, else: :retiring))
            ) do
       Opus.descendants_settled(ctx.instance, finished.settled)
+      Opus.questions_closed(ctx.instance, finished.athanor_id, finished.closed_questions)
       Opus.end_turn_programs(ctx.instance, finished.athanor_id, finished.id)
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       broadcast(ctx, turn.thread_id, :turn_finished, nil)
@@ -1391,34 +1393,6 @@ defmodule Aqua.Tape do
   @spec message(Context.t(), String.t()) :: {:ok, row()} | {:error, term()}
   def message(%Context{} = ctx, message_id),
     do: Threads.get_message(Sanctum.Context.actor(ctx), message_id)
-
-  @doc """
-  Whether `row` is `person`'s own line: a text message they sent
-  (`sent_by` `"person"`) and wrote (`author` theirs). A schedule's line,
-  sent in the person's name and written by the server, is not, nor a
-  crew member's reply, nor a workspace's opening, which names the person
-  who asked as its author whoever wrote its words.
-  """
-  @spec own_line?(row(), String.t() | nil) :: boolean()
-  def own_line?(%{kind: "text", sent_by: "person", author: person}, person)
-      when is_binary(person),
-      do: true
-
-  def own_line?(_row, _person), do: false
-
-  @doc """
-  The words `row` offers `viewer` to send again, as a new turn, or nil:
-  only `viewer`'s own line (`own_line?/2`) with words and no files, since
-  a send again carries its words alone. Every offer to send a stored line
-  again reads this: the consent restart (`Aqua.Runner`) and a grant's
-  retry (`PrismWeb.ThreadPaneLive`).
-  """
-  @spec again_text(row(), String.t() | nil) :: String.t() | nil
-  def again_text(%{content: text} = row, viewer) when is_binary(text) and text != "" do
-    if own_line?(row, viewer) and Aqua.Attachments.refs_of(row) == [], do: text
-  end
-
-  def again_text(_row, _viewer), do: nil
 
   @doc "The thread a turn belongs to."
   @spec thread(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}

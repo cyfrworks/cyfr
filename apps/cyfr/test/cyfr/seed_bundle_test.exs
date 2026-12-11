@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.10.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.10.1 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.10.0"
+    assert canvas.version == "0.10.1"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -525,9 +525,9 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert kinds == ["r", "t"]
   end
 
-  # A run names its function and its arguments, and a setup form its
-  # entry: the scrolls teach the calls as the tools take them.
-  test "the scrolls run a reagent by function and args, and open setup by entry_ref" do
+  # A run names its function and its arguments: the scrolls teach the
+  # call as the tool takes it, and nothing teaches a setup form.
+  test "the scrolls run a reagent by function and args, and open no setup form" do
     texts = aqua_texts()
 
     runs =
@@ -535,29 +535,22 @@ defmodule Cyfr.Test.SeedBundleTest do
           [call] <- Regex.scan(~r/execution\(action: "run",[^)]*\)/s, text),
           do: {path, call}
 
-    setups =
-      for {path, text} <- texts,
-          [call] <- Regex.scan(~r/request_setup\([^)]*\)/, text),
-          do: {path, call}
-
     assert length(runs) >= 4
-    assert length(setups) >= 4
 
     for {path, call} <- runs do
       assert call =~ "function: " and call =~ "args: ", "#{path}: #{call}"
       refute call =~ ~r/\b(input|type): /, "#{path}: #{call}"
     end
 
-    for {path, call} <- setups,
-        do: assert(call =~ ~r/\Arequest_setup\(entry_ref: "/, "#{path}: #{call}")
+    for {path, text} <- texts, do: refute(text =~ "request_setup", path)
 
     # The soul is offered the entry tool, and the scrolls teach it.
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", texts["aqua.md"])
 
     assert Enum.filter(soul.tools, &String.starts_with?(&1, "entry.")) ==
-             ~w(entry.create entry.inspect entry.list entry.pull entry.search entry.setup_plan)
+             ~w(entry.create entry.inspect entry.list entry.pull entry.search)
 
-    for action <- ~w(create inspect list pull search setup_plan),
+    for action <- ~w(create inspect list pull search),
         do:
           assert(
             Enum.any?(texts, fn {_path, text} -> text =~ ~s|entry(action: "#{action}"| end),

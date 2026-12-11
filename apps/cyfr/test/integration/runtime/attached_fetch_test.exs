@@ -8,34 +8,34 @@ defmodule Cyfr.AttachedFetchTest do
   over the suite's wire (`Cyfr.Test.TwoServices`), through CYFR's host and
   a loopback upstream. Its `in-turn` makes the one request its call names
   and answers what it got, a refusal included: a request refused is the
-  reagent's answer, and its run completes with it.
+  reagent's answer, and its run completes with it. The request asks the
+  line `credential api_key 127.0.0.1`, which the person's standing
+  always covers, naming the entry or share it uses.
 
   The credential reaches the upstream, attached by CYFR, and nothing of it
-  reaches the runner: for an athanor's own attach-only entry, for a value
-  an app provides its dependency, and for a key another person shares
-  with a thread the person sits in, bound to a reagent of the person's
-  own. A redirect through a shared key is answered and never followed. A
-  URL outside the entry's destination, or outside the grant's egress,
-  reaches no upstream and counts no use. A credential the upstream
-  reflects is masked across the answer's frames, in the guest's output
-  and everywhere the execution leaves a trace. A `once` binding, an
-  `until` binding past its instant and a revoked entry each refuse the
-  next root before an upstream request.
+  reaches the runner: for an athanor's own attach-only entry, and for a
+  key another person shares with a thread the person sits in, which the
+  person's always names for a reagent of their own. A redirect through a
+  shared key is answered and never followed. A URL outside the entry's
+  destination, or outside the egress the manifest declares, reaches no
+  upstream and counts no use. A credential the upstream reflects is
+  masked across the answer's frames, in the guest's output and everywhere
+  the execution leaves a trace. A revoked entry stands for no answer: its
+  line is asked again, and a run nobody watches stops there before an
+  upstream request.
 
-  After a declared restore a share stands revoked and the run of the
-  person it was shared with is refused before an upstream request, until
-  its owner rotates the key, shares it again and the person grants it
-  again; and a newcomer's first sign-in binds nothing until the
-  platform administrator has shared their key with everyone again.
+  After a declared restore a share stands revoked, and a run of the person
+  it was shared with asks its line again and stops before an upstream
+  request, until its owner rotates the key and shares it again and the
+  person allows the new share.
   """
 
   use ExUnit.Case, async: false
 
+  import Ecto.Query
   import ExUnit.CaptureLog
-  import Prima.Test.Wait
 
   alias Cyfr.Test.{ChatFixture, TwoServices}
-  alias Sanctum.Consent.{Commit, Plan}
 
   @moduletag timeout: 300_000
 
@@ -48,8 +48,10 @@ defmodule Cyfr.AttachedFetchTest do
   @secret "sk-attached-e1-canary-7f3a9c21d0"
   @shared_secret "sk-shared-e1-canary-5a7e2b90d4"
   @rotated_secret "sk-shared-e1-rotated-3c81f6a2e9"
-  @model_secret "sk-model-e1-canary-9d42b7c1a6"
   @rule %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+
+  # The line the probe's request to the loopback upstream asks.
+  @line "credential api_key 127.0.0.1"
 
   defmodule Upstream do
     @moduledoc """
@@ -145,8 +147,8 @@ defmodule Cyfr.AttachedFetchTest do
   # Seeding
   # ---------------------------------------------------------------------------
 
-  # The egress the probe asks for and its consent grants: the loopback
-  # upstream by address, its private address, and the methods below.
+  # The egress the probe's manifest declares: the loopback upstream by
+  # address, its private address, and the methods below.
   defp egress do
     %{
       "domains" => ["127.0.0.1"],
@@ -190,42 +192,6 @@ defmodule Cyfr.AttachedFetchTest do
         File.read!(@probe),
         %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
         unit_files: wit(@probe_wit)
-      )
-
-    "r:local." <> name
-  end
-
-  # An app of the person's own whose reagent runs the probe as its child,
-  # providing the probe's need with a public `value` to the upstream:
-  # `nested_probe`'s bytes under the app's own reference.
-  defp publish_app!(ctx, probe, port, value) do
-    name = "attached-app-#{System.unique_integer([:positive])}"
-
-    manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "dependencies" => %{"static" => [%{"ref" => probe}]},
-      "provides" => %{
-        probe => %{
-          "api_key" => %{
-            "destination" => %{
-              "hosts" => ["127.0.0.1"],
-              "scheme" => "http",
-              "port" => port,
-              "methods" => ["GET", "POST"]
-            },
-            "values" => %{"KEY" => value}
-          }
-        }
-      }
-    }
-
-    {:ok, _entry} =
-      Compendium.Registry.publish_bytes(
-        ctx,
-        Cyfr.Test.Guests.wasm(:nested_probe),
-        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
-        unit_files: Cyfr.Test.Guests.unit_files(:nested_probe)
       )
 
     "r:local." <> name
@@ -323,22 +289,19 @@ defmodule Cyfr.AttachedFetchTest do
     Map.new(people, &{&1.user_id, &1.count})
   end
 
-  # `ref`'s owner consent, binding `bindings`, through the consent walk.
-  defp consent!(ctx, ref, bindings, over \\ %{}) do
-    {:ok, plan} = Plan.plan(ctx, %{ref: ref})
-    decisions = Map.merge(%{ref: ref, bindings: bindings}, over)
-    {:ok, preview} = Commit.preview(ctx, decisions)
-
-    {:ok, %{profile_id: profile_id}} =
-      Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    profile_id
+  # `ctx`'s person's standing always, for their own runs, for the line of
+  # `probe`'s need at the loopback upstream, naming `entry`: an own entry
+  # (`%{vault_entry_id: id}`) or a share offered to them (`%{share_id: id}`).
+  defp always!(ctx, "r:local." <> name, entry) do
+    Sanctum.Questions.set(
+      ctx,
+      "local",
+      name,
+      @line,
+      Sanctum.Questions.line_digest(@line),
+      %Prima.Question.Standing{effect: :allow, caller: :person},
+      entry
+    )
   end
 
   # The probe's call that makes one request of `path` on the upstream's
@@ -363,8 +326,9 @@ defmodule Cyfr.AttachedFetchTest do
     )
   end
 
-  # A root of `ref` under its owner consent, run by the runtime, with
-  # what its stream and the executions topic carried and the log.
+  # A root of `ref` under the authority its manifest grants, run by the
+  # runtime, with what its stream and the executions topic carried and the
+  # log.
   defp run!(ctx, ref, input) do
     id = Prima.UUID7.execution_id()
     :ok = Opus.subscribe_events(id, ctx)
@@ -373,7 +337,7 @@ defmodule Cyfr.AttachedFetchTest do
 
     {result, log} =
       with_log(fn ->
-        Opus.run_root(ctx, :default, ref <> ":1.0.0", input, execution_id: id)
+        Opus.run_root(ctx, ref <> ":1.0.0", input, execution_id: id)
       end)
 
     TwoServices.settled!()
@@ -430,14 +394,6 @@ defmodule Cyfr.AttachedFetchTest do
     message
   end
 
-  # What the app's reagent was answered for its child: the child's result,
-  # the probe's answer to its one request.
-  defp child_output!(played) do
-    assert {:ok, %{status: :completed, output: [%{"ok" => child}]}} = played.result
-    assert %{"results" => [one]} = Jason.decode!(child)
-    fetched_of!(one)
-  end
-
   defp upstream! do
     receive do
       {:upstream, request} -> request
@@ -459,17 +415,35 @@ defmodule Cyfr.AttachedFetchTest do
            ) == []
   end
 
+  # A run nobody watches that met its line with no live answer: it stopped
+  # there, its row failed with `Opus.Close.stopped_at_line/0`'s sentence,
+  # its request never reached the upstream, and its question is left for
+  # its person.
+  defp stopped_at_line!(played) do
+    stopped = Opus.Close.stopped_at_line()
+    assert played.result == {:error, stopped}
+
+    assert %{status: "failed", error_message: ^stopped} =
+             Arca.Repo.get!(Arca.Schemas.Execution, played.id)
+
+    refute_received {:upstream, _request}
+    assert [%{state: "left", line: @line}] = questions(played.id)
+  end
+
+  defp questions(id),
+    do: Arca.Repo.all(from(q in Arca.Schemas.Question, where: q.execution_id == ^id))
+
   # ---------------------------------------------------------------------------
   # E1
   # ---------------------------------------------------------------------------
 
-  test "own and provided connections reach the pinned upstream without entering the runner", %{
+  test "an own connection reaches the pinned upstream without entering the runner", %{
     ctx: ctx,
     port: port
   } do
     probe = publish_probe!(ctx)
     entry = entry!(ctx, port)
-    consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id}])
+    assert {:ok, _standing} = always!(ctx, probe, %{vault_entry_id: entry.id})
 
     played = run!(ctx, probe, request(port, "/hello"))
     assert %{"status" => 200, "body" => "hello from upstream"} = fetched!(played)
@@ -486,47 +460,14 @@ defmodule Cyfr.AttachedFetchTest do
 
     refute Enum.any?(headers, fn [name, _value] -> String.downcase(name) == "x-api-key" end)
     assert_never_in_runner(played, @secret)
-
-    # A value the app provides its dependency is attached the same way: the
-    # probe runs as the app's child, on the edge the app provides.
-    provided = "pk-provided-public-4b2e"
-    app = publish_app!(ctx, probe, port, provided)
-    consent!(ctx, app, [])
-
-    # The app's one step: run the probe as its child, making the same
-    # request, and wait for its result.
-    probe_call = %{
-      "reference" => probe <> ":1.0.0",
-      "function" => @in_turn,
-      "args" => Jason.encode!(request(port, "/hello")["args"]),
-      "need" => nil,
-      "connection" => nil
-    }
-
-    played =
-      run!(ctx, app, %{
-        "function" => "api#steps",
-        "args" => %{"steps" => [%{"call" => %{"run" => probe_call}}]}
-      })
-
-    assert %{"status" => 200, "body" => "hello from upstream"} = child_output!(played)
-
-    sent = upstream!()
-    assert sent.path == "/hello" and header(sent, "x-api-key") == [provided]
-
-    assert %{fields: %{execution_id: child}, args: %{"headers" => headers}} =
-             TwoServices.calls() |> Enum.filter(&(&1.callback == :attached_fetch)) |> List.last()
-
-    assert child != played.id
-    refute Enum.any?(headers, fn [name, _value] -> String.downcase(name) == "x-api-key" end)
   end
 
   test "destination and egress refusals contact no upstream", %{ctx: ctx, port: port} do
     probe = publish_probe!(ctx)
     entry = entry!(ctx, port)
-    consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id}])
+    assert {:ok, _standing} = always!(ctx, probe, %{vault_entry_id: entry.id})
 
-    # Inside the grant's egress, outside the entry's destination: another
+    # Inside the manifest's egress, outside the entry's destination: another
     # port, and a method the destination does not name.
     for input <- [
           request(port + 1, "/hello"),
@@ -538,7 +479,7 @@ defmodule Cyfr.AttachedFetchTest do
                Prima.Refusal.message(:destination_mismatch)
     end
 
-    # Inside the destination, outside the grant's egress: refused by the
+    # Inside the destination, outside the manifest's egress: refused by the
     # worker service's check on the relay and recorded, never sent.
     played =
       run!(ctx, probe, request(port, "/hello", %{"url" => "http://upstream.test:#{port}/hello"}))
@@ -563,13 +504,13 @@ defmodule Cyfr.AttachedFetchTest do
     refute_received {:upstream, _request}
   end
 
-  test "a request through a grant of a shared key carries its owner's key to the source's " <>
-         "host, a redirect is answered and never followed, and a request off the destination " <>
-         "or the grant's egress is refused with nothing counted",
+  test "a request through a shared key its person allows carries its owner's key to the " <>
+         "source's host, a redirect is answered and never followed, and a request off the " <>
+         "destination or the manifest's egress is refused with nothing counted",
        %{port: port} do
     # Terry and Alice, each in their own athanor, are in the thread Traders,
-    # and Terry shares his key with it. Alice grants her own reagent the
-    # share through the consent walk.
+    # and Terry shares his key with it. Alice's standing always for her own
+    # reagent's line names the share.
     terry = person!("Terry")
     alice = person!("Alice")
     traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id, alice.user.id])
@@ -585,7 +526,7 @@ defmodule Cyfr.AttachedFetchTest do
 
     share = shared!(terry, port, traders)
     probe = publish_probe!(alice.ctx)
-    consent!(alice.ctx, probe, [%{need: "api_key", share_id: share.id}])
+    assert {:ok, _standing} = always!(alice.ctx, probe, %{share_id: share.id})
 
     played = run!(alice.ctx, probe, request(port, "/hello"))
     assert %{"status" => 200, "body" => "hello from upstream"} = fetched!(played)
@@ -624,9 +565,9 @@ defmodule Cyfr.AttachedFetchTest do
                Prima.Refusal.message(:destination_mismatch)
     end
 
-    # Inside the source's destination, outside the grant's egress: refused
-    # by the worker service's check on the relay, never sent and never
-    # counted.
+    # Inside the source's destination, outside the manifest's egress:
+    # refused by the worker service's check on the relay, never sent and
+    # never counted.
     played =
       run!(
         alice.ctx,
@@ -643,74 +584,6 @@ defmodule Cyfr.AttachedFetchTest do
   # ---------------------------------------------------------------------------
   # A share across a declared restore
   # ---------------------------------------------------------------------------
-
-  @model "r:local.restore-model"
-  @inference %{
-    "hosts" => ["api.openai.com"],
-    "scheme" => "https",
-    "methods" => ["POST"],
-    "paths" => ["/v1/"]
-  }
-
-  # A shipped reagent a newcomer's athanor is filled with, whose one need
-  # attaches an openai.com key: the need a first sign-in binds the
-  # administrator's share to everyone for. The seed tree is the test's own.
-  defp ship_model! do
-    seed = Cyfr.Test.SeedBundle.isolate!()
-    File.cp_r!(Path.expand("../../../../../seed/aqua", __DIR__), Path.join(seed, "aqua"))
-
-    Arca.Test.UnitFixtures.seed_entry!("r", "local", "restore-model", "1.0.0",
-      wasm: Cyfr.Test.Guests.wasm(:reagent),
-      manifest: %{
-        "name" => "restore-model",
-        "version" => "1.0.0",
-        "needs" => %{
-          "api_key" => %{
-            "type" => "api_key:openai.com",
-            "hosts" => ["api.openai.com"],
-            "reason" => "to call the model",
-            "fields" => ["OPENAI_API_KEY"],
-            "attach" => %{
-              "in" => "header",
-              "name" => "Authorization",
-              "template" => "Bearer {value}"
-            }
-          }
-        },
-        "caps" => %{"egress" => %{"domains" => ["api.openai.com"]}}
-      }
-    )
-  end
-
-  # A newcomer's first sign-in (`Sanctum.Provisioning.after_sign_in/2`):
-  # their athanor filled and the model reagent minted. Answers the
-  # reagent's head and its binding rows, as stored.
-  defp first_sign_in!(name) do
-    newcomer = person!(name)
-    assert :ok = Sanctum.Provisioning.after_sign_in(newcomer.ctx.instance, newcomer.user.id)
-    {:ok, [profile]} = Arca.ProfileStorage.list_for_source(newcomer.actor, @model)
-    {:ok, head, refs} = Arca.ConsentStorage.get_head(newcomer.actor, profile.id)
-    {newcomer, head, refs}
-  end
-
-  # The first sign-in's one binding row: the administrator's share in the
-  # reagent's default slot, standing, at the digest its entry derives.
-  defp model_bound(newcomer, head, share, entry) do
-    [
-      %{
-        consent_id: head.id,
-        athanor_id: newcomer.athanor.id,
-        binding_key: "#{@model}|@ingress|default",
-        vault_entry_id: nil,
-        share_id: share.id,
-        via_label: nil,
-        binding_digest: entry.binding_digest,
-        lifetime_kind: "standing",
-        expires_at: nil,
-        consumed_by_root: nil
-      }
-    ]
-  end
 
   # `person`'s call of the gate's tool `tool`, as a person at Prism makes it.
   defp gate!(person, tool, args) do
@@ -767,28 +640,13 @@ defmodule Cyfr.AttachedFetchTest do
     id
   end
 
-  # A run the restore left without a grant: refused at admission, since
-  # the restore blocked the profile the grant is held by, before its guest
-  # made any request; nothing reached the upstream, and nothing of either
-  # key crossed into the runner.
-  defp refused_before_request!(played) do
-    assert played.result == {:error, {:profile_unavailable, :needs_consent}}
-    assert TwoServices.calls(:attached_fetch, played.id) == []
-    refute_received {:upstream, _request}
-    assert_never_in_runner(played, @shared_secret)
-    assert_never_in_runner(played, @rotated_secret)
-  end
-
-  test "after a declared restore a share is revoked and its run refused until the key is " <>
-         "rotated, shared and granted again; a first sign-in binds nothing until it is shared",
+  test "after a declared restore a share is revoked, and a run that used it asks its line " <>
+         "again until the key is rotated, shared again and the new share allowed",
        %{port: port} do
-    ship_model!()
-
-    # Terry, the platform administrator, shares his key to the upstream
-    # with Traders, Alice's thread and his, and his model key with
-    # everyone. Alice grants her own reagent his share and runs it.
+    # Terry shares his key to the upstream with Traders, Alice's thread and
+    # his. Alice's standing always for her own reagent names his share, and
+    # her run uses it.
     terry = person!("Terry")
-    {:ok, _admin} = Sanctum.TestContext.ensure_platform(terry.user.id)
     alice = person!("Alice")
     traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id, alice.user.id])
 
@@ -804,31 +662,14 @@ defmodule Cyfr.AttachedFetchTest do
     share = shared!(terry, port, traders)
     {:ok, entry} = Arca.VaultStorage.get(terry.actor, share.entry_id)
 
-    {:ok, model} =
-      Sanctum.TestContext.create_vault(terry.ctx, %{
-        name: "model-#{System.unique_integer([:positive])}",
-        kind: "api_key",
-        provider_hint: "openai.com",
-        fields: %{"OPENAI_API_KEY" => @model_secret},
-        destination: @inference
-      })
-
-    {:ok, model} = Arca.VaultStorage.get(terry.actor, model.id)
-    model_share = share_again!(terry, model, %{"audience" => "everyone"})
-
     probe = publish_probe!(alice.ctx)
-    consent!(alice.ctx, probe, [%{need: "api_key", share_id: share.id}])
+    assert {:ok, _standing} = always!(alice.ctx, probe, %{share_id: share.id})
 
     played = run!(alice.ctx, probe, request(port, "/hello"))
     assert %{"status" => 200} = fetched!(played)
     sent = upstream!()
     assert sent.path == "/hello" and header(sent, "x-api-key") == [@shared_secret]
     assert share_used(terry, share) == %{alice.user.id => 1}
-
-    # Before the restore a newcomer's first sign-in binds the
-    # administrator's share to everyone.
-    {pia, head, refs} = first_sign_in!("Pia")
-    assert refs == model_bound(pia, head, %{id: model_share}, model)
 
     # The restore is declared as `cyfr restore` declares it in a held
     # file (`Cyfr.Release.mark_restore/1`), and the opening's step before
@@ -840,54 +681,40 @@ defmodule Cyfr.AttachedFetchTest do
 
     assert :ok = Cyfr.Instances.Owner.declare_restore(instance)
 
-    # Both shares read revoked to their owner, nothing is offered to Alice,
-    # and her run is refused before its guest makes a request: no key is
-    # attached, counted or sent.
-    assert share_statuses(terry) == %{share.id => "revoked", model_share => "revoked"}
+    # The share reads revoked to its owner and nothing is offered to Alice.
+    # Her answer names a share she is offered no more, so a run of hers
+    # that nobody watches stops at its line before its guest's request
+    # reaches the upstream: no key is attached, counted or sent.
+    unwatched = Sanctum.TestContext.via(alice.ctx, :api)
+
+    assert share_statuses(terry) == %{share.id => "revoked"}
     assert offered_ids(alice) == []
-    refused_before_request!(run!(alice.ctx, probe, request(port, "/hello")))
+    stopped_unsent!(run!(unwatched, probe, request(port, "/hello")))
     assert share_used(terry, share) == %{alice.user.id => 1}
 
-    # A first sign-in binds nothing: the administrator's share is revoked.
-    {_nia, _head, refs} = first_sign_in!("Nia")
-    assert refs == []
-
-    # Terry rotates both keys, confirmed by his account. A rotation
-    # revives neither share nor Alice's grant: the shares stay revoked, her
-    # run is refused, a first sign-in still binds nothing, and the revoked
-    # share cannot be granted again.
+    # Terry rotates his key, confirmed by his account. A rotation revives
+    # neither the share nor Alice's answer: the share stays revoked, her
+    # run stops at its line, and no answer of hers can name the share.
     :ok = rotate!(terry, entry, %{"KEY" => @rotated_secret})
-    :ok = rotate!(terry, model, %{"OPENAI_API_KEY" => @model_secret <> "-rotated"})
 
-    assert share_statuses(terry) == %{share.id => "revoked", model_share => "revoked"}
+    assert share_statuses(terry) == %{share.id => "revoked"}
     assert offered_ids(alice) == []
-    refused_before_request!(run!(alice.ctx, probe, request(port, "/hello")))
-    {_ned, _head, refs} = first_sign_in!("Ned")
-    assert refs == []
-
-    assert Commit.preview(alice.ctx, %{
-             ref: probe,
-             bindings: [%{need: "api_key", share_id: share.id}]
-           }) == {:error, {:share_not_offered, "api_key"}}
+    stopped_unsent!(run!(unwatched, probe, request(port, "/hello")))
+    assert {:error, _not_offered} = always!(alice.ctx, probe, %{share_id: share.id})
 
     # Terry shares the key with Traders again: a new share, offered to
-    # Alice. Her grant still names the one the restore revoked, so her run
-    # is refused until she grants the new one.
+    # Alice. Her answer still names the one the restore revoked, so her run
+    # stops at its line until she allows the new one.
     again = share_again!(terry, entry, %{"audience" => "thread", "thread_id" => traders.id})
     refute again == share.id
 
-    assert share_statuses(terry) == %{
-             share.id => "revoked",
-             model_share => "revoked",
-             again => "active"
-           }
-
+    assert share_statuses(terry) == %{share.id => "revoked", again => "active"}
     assert offered_ids(alice) == [again]
-    refused_before_request!(run!(alice.ctx, probe, request(port, "/hello")))
+    stopped_unsent!(run!(unwatched, probe, request(port, "/hello")))
 
-    # Alice grants again, and her run carries the rotated key to the
-    # source's host, counted on the new share alone.
-    consent!(alice.ctx, probe, [%{need: "api_key", share_id: again}])
+    # Alice allows the new share, and her run carries the rotated key to
+    # the source's host, counted on the new share alone.
+    assert {:ok, _standing} = always!(alice.ctx, probe, %{share_id: again})
     played = run!(alice.ctx, probe, request(port, "/hello"))
     assert %{"status" => 200, "body" => "hello from upstream"} = fetched!(played)
     sent = upstream!()
@@ -895,15 +722,14 @@ defmodule Cyfr.AttachedFetchTest do
     assert_never_in_runner(played, @rotated_secret)
     assert share_used(terry, %{id: again}) == %{alice.user.id => 1}
     assert share_used(terry, share) == %{alice.user.id => 1}
+  end
 
-    # Until the administrator shares the model key with everyone again a
-    # first sign-in binds nothing; once shared, the next binds the new share.
-    {_ida, _head, refs} = first_sign_in!("Ida")
-    assert refs == []
-    model_again = share_again!(terry, model, %{"audience" => "everyone"})
-    {noa, head, refs} = first_sign_in!("Noa")
-    {:ok, model} = Arca.VaultStorage.get(terry.actor, model.id)
-    assert refs == model_bound(noa, head, %{id: model_again}, model)
+  # A run of Alice's the restore left with no live answer: stopped at its
+  # line, and nothing of either key crossed into the runner.
+  defp stopped_unsent!(played) do
+    stopped_at_line!(played)
+    assert_never_in_runner(played, @shared_secret)
+    assert_never_in_runner(played, @rotated_secret)
   end
 
   # ---------------------------------------------------------------------------
@@ -916,7 +742,7 @@ defmodule Cyfr.AttachedFetchTest do
   } do
     probe = publish_probe!(ctx)
     entry = entry!(ctx, port)
-    consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id}])
+    assert {:ok, _standing} = always!(ctx, probe, %{vault_entry_id: entry.id})
 
     played = run!(ctx, probe, request(port, "/echo"))
     sent = upstream!()
@@ -938,64 +764,20 @@ defmodule Cyfr.AttachedFetchTest do
   # E7
   # ---------------------------------------------------------------------------
 
-  test "once expiry and revocation refuse subsequent roots before an upstream request", %{
-    ctx: ctx,
-    port: port
-  } do
-    # A once binding is spent by the first root that uses it.
+  test "a revoked entry asks its line again, and a run nobody watches stops there before an " <>
+         "upstream request",
+       %{ctx: ctx, port: port} do
     probe = publish_probe!(ctx)
     entry = entry!(ctx, port)
-    consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id, lifetime: %{kind: "once"}}])
+    assert {:ok, _standing} = always!(ctx, probe, %{vault_entry_id: entry.id})
+    unwatched = Sanctum.TestContext.via(ctx, :api)
 
-    assert %{"status" => 200} = fetched!(run!(ctx, probe, request(port, "/once")))
-    assert upstream!().path == "/once"
-
-    assert refused!(run!(ctx, probe, request(port, "/once-again")), "grant_expired") ==
-             Prima.Refusal.message(:grant_expired)
-
-    refute_received {:upstream, _request}
-
-    # An until binding is refused once its instant passes.
-    until = DateTime.utc_now() |> DateTime.add(5, :second) |> DateTime.truncate(:second)
-    probe = publish_probe!(ctx)
-    entry = entry!(ctx, port)
-
-    consent!(ctx, probe, [
-      %{
-        need: "api_key",
-        entry_id: entry.id,
-        lifetime: %{kind: "until", until: DateTime.to_iso8601(until)}
-      }
-    ])
-
-    assert %{"status" => 200} = fetched!(run!(ctx, probe, request(port, "/before")))
-    assert upstream!().path == "/before"
-
-    wait_until(
-      fn -> DateTime.compare(DateTime.utc_now(), until) == :gt end,
-      10_000,
-      "the binding's instant to pass"
-    )
-
-    assert refused!(run!(ctx, probe, request(port, "/after")), "grant_expired") ==
-             Prima.Refusal.message(:grant_expired)
-
-    refute_received {:upstream, _request}
-
-    # A revoked entry dispenses nothing, attached or not.
-    probe = publish_probe!(ctx)
-    entry = entry!(ctx, port)
-    consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id}])
-
-    assert %{"status" => 200} = fetched!(run!(ctx, probe, request(port, "/standing")))
+    assert %{"status" => 200} = fetched!(run!(unwatched, probe, request(port, "/standing")))
     assert upstream!().path == "/standing"
     {:ok, _affected} = Sanctum.Vault.revoke(ctx, entry.id)
 
-    # The next root is refused at its attach, before its guest runs.
-    played = run!(ctx, probe, request(port, "/revoked"))
-
-    assert {:error, {:setup_required, %{reason: "vault_entry_revoked"}}} = played.result
-    assert TwoServices.calls(:attached_fetch, played.id) == []
-    refute_received {:upstream, _request}
+    # A revoked entry dispenses nothing, attached or not: the next root's
+    # request meets its line with no live answer and stops there.
+    stopped_at_line!(run!(unwatched, probe, request(port, "/revoked")))
   end
 end

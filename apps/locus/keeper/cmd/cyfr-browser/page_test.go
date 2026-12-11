@@ -64,6 +64,18 @@ type pageChrome struct {
 	// "run <session>", in the order the driver asked them; closed, the
 	// targets it closed.
 	order, closed []string
+	// worlds holds each isolated world the driver made, by its context's
+	// id, with its session and frame; handed carries each event the driver
+	// dispatched in one, and dispatched counts them.
+	worlds     map[int64][2]string
+	handed     chan pageHanded
+	dispatched int
+}
+
+// pageHanded is an event the driver dispatched on a frame's window: the
+// DOM event's type and its detail.
+type pageHanded struct {
+	session, frame, typ, detail string
 }
 
 type navigation struct {
@@ -93,13 +105,15 @@ type pageAnswer struct {
 	body                     []byte
 	// nav says the request was a window's navigation.
 	nav bool
+	// after counts the events dispatched before it.
+	after int
 }
 
 func newPageChrome(t *testing.T, commands io.Reader, answers io.Writer) *pageChrome {
 	f := &pageChrome{t: t, w: answers, origins: map[string]map[string][2]string{}, address: map[string]string{},
 		navs: map[string]navigation{}, open: map[string]bool{}, answers: make(chan pageAnswer, 64), runs: make(chan string, 16),
 		left: map[string]string{}, fails: map[string]navFail{}, loaders: map[string]string{},
-		callerOrigin: map[string]string{}}
+		callerOrigin: map[string]string{}, worlds: map[int64][2]string{}, handed: make(chan pageHanded, 64)}
 	go f.serve(commands)
 	return f
 }
@@ -383,6 +397,28 @@ func (f *pageChrome) drop(id string) {
 	f.held = kept
 }
 
+// handedNext waits for the next event the driver dispatched.
+func (f *pageChrome) handedNext(what string) pageHanded {
+	f.t.Helper()
+	select {
+	case h := <-f.handed:
+		return h
+	case <-time.After(5 * time.Second):
+		f.t.Fatalf("%s was never dispatched", what)
+	}
+	return pageHanded{}
+}
+
+// noneHanded says that no event is dispatched for a while.
+func (f *pageChrome) noneHanded(what string) {
+	f.t.Helper()
+	select {
+	case h := <-f.handed:
+		f.t.Fatalf("%s: an event was dispatched: %+v", what, h)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 // none says that no request is answered for a while.
 func (f *pageChrome) none(what string) {
 	f.t.Helper()
@@ -535,8 +571,49 @@ func (f *pageChrome) serve(commands io.Reader) {
 				continue
 			}
 			reply(map[string]any{"currentIndex": 0, "entries": []any{map[string]any{"url": address, "title": "Put"}}})
+		case "Page.createIsolatedWorld":
+			var q struct {
+				FrameID   string `json:"frameId"`
+				WorldName string `json:"worldName"`
+			}
+			_ = json.Unmarshal(m.Params, &q)
+			f.mu.Lock()
+			_, known := f.origins[m.SessionID][q.FrameID]
+			f.paused++
+			world := int64(f.paused)
+			f.worlds[world] = [2]string{m.SessionID, q.FrameID}
+			f.mu.Unlock()
+			if !known || q.WorldName == "" {
+				f.write(map[string]any{"id": m.ID, "sessionId": m.SessionID,
+					"error": map[string]any{"code": -32602, "message": "No frame for given id found"}})
+				continue
+			}
+			reply(map[string]any{"executionContextId": world})
+		case "Runtime.callFunctionOn":
+			var q struct {
+				FunctionDeclaration string `json:"functionDeclaration"`
+				ExecutionContextID  int64  `json:"executionContextId"`
+				Arguments           []struct {
+					Value string `json:"value"`
+				} `json:"arguments"`
+			}
+			_ = json.Unmarshal(m.Params, &q)
+			f.mu.Lock()
+			world, ok := f.worlds[q.ExecutionContextID]
+			if ok && world[0] == m.SessionID && len(q.Arguments) == 2 && q.FunctionDeclaration == dispatchEvent {
+				f.dispatched++
+			}
+			f.mu.Unlock()
+			if !ok || world[0] != m.SessionID || len(q.Arguments) != 2 || q.FunctionDeclaration != dispatchEvent {
+				f.write(map[string]any{"id": m.ID, "sessionId": m.SessionID,
+					"error": map[string]any{"code": -32000, "message": "Cannot find context with specified id"}})
+				continue
+			}
+			reply(map[string]any{"result": map[string]any{"type": "undefined"}})
+			f.handed <- pageHanded{session: m.SessionID, frame: world[1], typ: q.Arguments[0].Value, detail: q.Arguments[1].Value}
 		case "Fetch.fulfillRequest", "Fetch.failRequest":
 			f.mu.Lock()
+			after := f.dispatched
 			open := f.open[p.RequestID]
 			delete(f.open, p.RequestID)
 			nav, isNav := f.navs[p.RequestID]
@@ -579,7 +656,7 @@ func (f *pageChrome) serve(commands io.Reader) {
 				}
 			}
 			f.answers <- pageAnswer{method: m.Method, session: m.SessionID, request: p.RequestID,
-				status: p.ResponseCode, headers: headers, body: body, nav: isNav && !nav.link}
+				status: p.ResponseCode, headers: headers, body: body, nav: isNav && !nav.link, after: after}
 		case "Target.closeTarget":
 			session := "S" + strings.TrimPrefix(p.TargetID, "T")
 			f.mu.Lock()
@@ -1267,6 +1344,135 @@ func TestCallsEndWithTheirDocument(t *testing.T) {
 		t.Fatalf("the close answered %v", got)
 	}
 	ended(request, id, "its window closed", true)
+}
+
+// The events of a held call's run reach the document that made the call,
+// and no other: each dispatched on that document's window as the page's
+// event, its detail the call's token and the event, in the order the host
+// sent them and each before the answer that follows it; two calls at once
+// each reach their own. None reaches a document once its window shows
+// another page, nor once its call was answered or given up.
+func TestARunsEventsReachTheDocumentThatMadeItsCall(t *testing.T) {
+	v := loadFrameVectors(t)
+	var example map[string]any
+	if err := json.Unmarshal(v.Messages["event"].Example, &example); err != nil {
+		t.Fatal(err)
+	}
+	r := newPageRig(t)
+	defer r.close()
+	if shown := r.h.put(1, "thr_01", testRoot, "index.html", testSite, 64); shown["ok"] == nil {
+		t.Fatalf("the put answered %v", shown)
+	}
+	r.f.navigated()
+	r.f.frame("S1", "F2", "M1", reservedOrigin)
+	call := func(frame string) (string, float64) {
+		t.Helper()
+		request := r.f.pause("S1", "POST", reservedOrigin+"/_f/v1/invoke", frame, true, `{}`)
+		m := r.h.take(func(m map[string]any) bool { return m["t"] == "call" }, "a call")
+		return request, m["id"].(float64)
+	}
+	event := func(id float64, ev string, n int) {
+		r.h.send(map[string]any{"t": "event", "id": id, "ev": ev, "event": map[string]any{"sequence": fmt.Sprint(n)}})
+	}
+	handed := func(frame, ev string, n int) {
+		t.Helper()
+		h := r.f.handedNext(fmt.Sprintf("event %d of %s", n, frame))
+		want := fmt.Sprintf(`{"ev":%q,"event":{"sequence":"%d"}}`, ev, n)
+		if h.session != "S1" || h.frame != frame || h.typ != v.PageEvent.Type || !jsonSame([]byte(h.detail), []byte(want)) {
+			t.Fatalf("event %d was dispatched as %+v, want %s on %s", n, h, want, frame)
+		}
+	}
+	mainRequest, mainID := call("M1")
+	innerRequest, innerID := call("F2")
+
+	// The vector's event, for the frame's call: its page event is the
+	// vector's.
+	example["id"] = innerID
+	r.h.send(example)
+	if h := r.f.handedNext("the vector's event"); h.frame != "F2" || h.typ != v.PageEvent.Type ||
+		!jsonSame([]byte(h.detail), v.PageEvent.Detail) {
+		t.Fatalf("the vector's event was dispatched as %+v", h)
+	}
+
+	// Two calls at once, their events interleaved: each reaches its own
+	// document, in order, and the answer comes after its call's events.
+	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	event(mainID, a, 1)
+	handed("M1", a, 1)
+	event(innerID, b, 2)
+	handed("F2", b, 2)
+	event(mainID, a, 3)
+	event(mainID, a, 4)
+	r.h.send(map[string]any{"t": "answer", "id": mainID, "status": 200, "body": `{"ok":true}`})
+	handed("M1", a, 3)
+	handed("M1", a, 4)
+	if answered := r.f.answer(mainRequest); answered.status != 200 || answered.after != 5 {
+		t.Fatalf("the call was answered %+v, after %d events, not all 5 sent before it", answered, answered.after)
+	}
+
+	// The answered call's run reaches nothing more, nor does a call no
+	// driver numbered.
+	event(mainID, a, 5)
+	event(99, a, 6)
+	r.f.noneHanded("an answered call's event, or an unknown call's")
+
+	// Another page in the window gives the frame's call up: its events
+	// reach nothing after.
+	if shown := r.h.put(2, "thr_01", testRoot, "index.html", testSite, 64); shown["ok"] == nil {
+		t.Fatalf("the second put answered %v", shown)
+	}
+	r.f.navigated()
+	if m := r.h.take(func(m map[string]any) bool { return m["t"] == "callend" }, "the callend"); m["id"] != innerID {
+		t.Fatalf("the driver ended call %v, want %v", m["id"], innerID)
+	}
+	if answered := r.f.answer(innerRequest); answered.method != "Fetch.failRequest" {
+		t.Fatalf("the given-up call was answered %+v", answered)
+	}
+	event(innerID, b, 7)
+	r.f.noneHanded("a given-up call's event")
+}
+
+// An event is dispatched only while the window shows the page it showed
+// when the call was admitted and the calling frame the document that made
+// it: a call held under another generation, or another document of its
+// frame, is handed nothing.
+func TestAnEventReachesItsCallsDocumentAlone(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	if shown := r.h.put(1, "thr_01", testRoot, "index.html", testSite, 64); shown["ok"] == nil {
+		t.Fatalf("the put answered %v", shown)
+	}
+	r.f.navigated()
+	r.f.frame("S1", "F2", "M1", reservedOrigin)
+	r.f.pause("S1", "POST", reservedOrigin+"/_f/v1/invoke", "F2", true, `{}`)
+	r.h.take(func(m map[string]any) bool { return m["t"] == "call" }, "the frame's call")
+	w := r.b.windows["thr_01"]
+	w.mu.Lock()
+	gen, loader := w.gen, w.docs.current["F2"]
+	w.mu.Unlock()
+	r.f.mu.Lock()
+	made := r.f.loaders["F2"]
+	r.f.mu.Unlock()
+	if loader != made {
+		t.Fatalf("the frame's document is %q, Chrome's %q", loader, made)
+	}
+
+	for _, c := range []struct {
+		what   string
+		gen    int64
+		loader string
+	}{
+		{"a call of the window's earlier page", gen - 1, loader},
+		{"a call of the frame's earlier document", gen, "Lframe-earlier"},
+		{"a call that names no document", gen, ""},
+	} {
+		r.b.dispatch(&heldCall{win: w, gen: c.gen, session: "S1", frame: "F2", loader: c.loader}, `{}`)
+		r.f.noneHanded(c.what)
+	}
+	r.b.dispatch(&heldCall{win: w, gen: gen, session: "S1", frame: "F2", loader: loader}, `{"ev":"x"}`)
+	if h := r.f.handedNext("the call's own document"); h.frame != "F2" || h.detail != `{"ev":"x"}` {
+		t.Fatalf("the call's own document was handed %+v", h)
+	}
 }
 
 // A call is a script's fetch from an admitted document, named by the frame

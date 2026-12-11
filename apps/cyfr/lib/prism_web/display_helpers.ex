@@ -23,8 +23,8 @@ defmodule PrismWeb.DisplayHelpers do
   A short human label for a principal id as it appears on executions, logs
   and messages: a person of `instance` (`PrismWeb.People.label/2`, with
   nobody in particular looking) or one of the server's synthetic principals —
-  `system`, `_seed`, `_health_probe`, `_system_scan`, `webhook:<slug>`,
-  `_tincture` — and the assistant's own reserved author, which are never
+  `system`, `_seed`, `_health_probe`, `_system_scan`, `webhook:<slug>` —
+  and the assistant's own reserved author, which are never
   people and read as what they are.
   """
   @spec principal_label(Prima.Instance.t(), String.t() | nil) :: String.t()
@@ -32,7 +32,6 @@ defmodule PrismWeb.DisplayHelpers do
   def principal_label(_instance, "_seed"), do: "System (seed)"
   def principal_label(_instance, "_health_probe"), do: "System (health probe)"
   def principal_label(_instance, "_system_scan"), do: "System (scan)"
-  def principal_label(_instance, "_tincture"), do: "Public tincture"
   def principal_label(_instance, "webhook:" <> slug), do: "Webhook " <> slug
 
   def principal_label(%Prima.Instance{} = instance, author) when is_binary(author) do

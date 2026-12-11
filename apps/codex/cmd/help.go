@@ -24,11 +24,10 @@ var groupCommandOrder = map[string][]string{
 	"server":   {"setup", "up", "access", "down", "update", "backup", "restore", "uninstall", "apparmor-profile"},
 	"identity": {"whoami", "status", "athanor"},
 	"entries": {
-		"new", "build", "search", "list", "inspect", "pull", "register",
+		"new", "build", "search", "list", "inspect", "pull",
 		"run", "fork", "remove", "schedule",
-		"tincture",
 	},
-	"security": {"key", "profile", "webhook"},
+	"security": {"key", "webhook"},
 	"admin": {
 		"log", "decision", "retention", "aqua", "mcp", "registry",
 		"notify", "context", "call",

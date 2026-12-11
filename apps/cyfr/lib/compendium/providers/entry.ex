@@ -5,7 +5,10 @@ defmodule Compendium.Providers.Entry do
   @moduledoc """
   The `entry` tool of the Compendium's MCP provider: discovery and registry
   operations on its entries, reagents and tinctures (search, inspect, pull,
-  push, register, create, fork, list, delete, deprecate, yank, etc.).
+  push, create, fork, list, delete, deprecate, yank, etc.). An entry of
+  the athanor's own is registered as it is written: every change of its
+  unit under `entries/` registers it (`Compendium.Registry`), with no step
+  anyone performs.
 
   An entry is named by its reference, its kind's letter first
   (`Prima.EntryRef`): `r:` a reagent, `t:` a tincture, and the two may
@@ -140,24 +143,6 @@ defmodule Compendium.Providers.Entry do
           consent: :interactive,
           permission: :entry_manage
         ),
-        # Registration indexes the athanor's entry tree without granting
-        # consent. It requires a console or CLI caller: staging consent refuses
-        # guests, and omitting :in_chain excludes a reagent's and Aqua's call.
-        # Operation planes and Context.plane are separate checks.
-        Operation.new(
-          "entry",
-          "register",
-          "Register entries",
-          [
-            Arg.new("register_id", :string,
-              description: "Correlation ID for registration progress events"
-            )
-          ],
-          kind: :write,
-          planes: [:external],
-          consent: :staging,
-          permission: :entry_manage
-        ),
         Operation.new("entry", "categories", "Entry categories", [],
           kind: :read,
           planes: [:external, :in_chain]
@@ -189,19 +174,6 @@ defmodule Compendium.Providers.Entry do
           kind: :read,
           planes: [:external, :in_chain],
           permission: :entry_read
-        ),
-        Operation.new(
-          "entry",
-          "setup_plan",
-          "An entry's setup plan",
-          [
-            Arg.new("reference", :string,
-              required: true,
-              description: @reference_doc
-            )
-          ],
-          kind: :read,
-          planes: [:external, :in_chain]
         ),
         Operation.new(
           "entry",
@@ -379,9 +351,8 @@ defmodule Compendium.Providers.Entry do
           Prima.Glossary.sentence(:reference) <>
           " Discovery and registry operations. Search/list results include an entry_ref " <>
           "field (format: kind:publisher.name:version, e.g. r:moonmoon69.airtable:0.1.0) " <>
-          "usable directly as the reference argument for pull, inspect, setup_plan, and " <>
-          "request_setup. Inspect lists a reagent's functions, each with the JSON Schemas of " <>
-          "its arguments and result.",
+          "usable directly as the reference argument for pull and inspect. Inspect lists a " <>
+          "reagent's functions, each with the JSON Schemas of its arguments and result.",
       title: "Entry"
     )
   end
@@ -564,37 +535,6 @@ defmodule Compendium.Providers.Entry do
     end
 
     result
-  end
-
-  # Register action - scan and register every local entry
-  def handle(%Context{} = ctx, %{"action" => "register"} = args) do
-    register_id = args["register_id"]
-
-    broadcast_register_progress(
-      ctx,
-      register_id,
-      :scanning,
-      "Scanning the entry tree..."
-    )
-
-    case Compendium.AutoIndexer.scan(ctx: ctx) do
-      {:ok, result} ->
-        finish_register(ctx, register_id, result)
-
-      {:error, {:discovery_failed, reason}} ->
-        broadcast_register_progress(ctx, register_id, :error, "Entry scan failed")
-        Logger.error("[Compendium.Providers.Entry] entry scan failed: #{inspect(reason)}")
-        {:error, {:unavailable, "Entry storage"}}
-
-      {:error, :projection_unavailable} ->
-        broadcast_register_progress(ctx, register_id, :error, "Entry index unavailable")
-        index_unavailable()
-
-      {:error, reason} ->
-        broadcast_register_progress(ctx, register_id, :error, "Entry scan failed")
-        Logger.error("[Compendium.Providers.Entry] entry scan failed: #{inspect(reason)}")
-        {:error, {:unavailable, "Entry storage"}}
-    end
   end
 
   # List action - list every installed entry (local-only, no remote search)
@@ -870,14 +810,6 @@ defmodule Compendium.Providers.Entry do
     end
   end
 
-  # ============================================================================
-  # Setup Plan Action
-  # ============================================================================
-
-  def handle(%Context{} = ctx, %{"action" => "setup_plan", "reference" => reference}) do
-    Compendium.Entry.setup_plan(ctx, reference)
-  end
-
   # Fork action - fork a published entry to the local namespace, its kind kept
   def handle(
         %Context{} = ctx,
@@ -1025,99 +957,6 @@ defmodule Compendium.Providers.Entry do
     if String.ends_with?(message, "."), do: message, else: message <> "."
   end
 
-  defp finish_register(ctx, register_id, result) do
-    # Broadcast per-entry status
-    Enum.each(result.entries, fn entry ->
-      %{status: status, name: name, version: version} = entry
-
-      case status do
-        "registered" ->
-          broadcast_register_progress(
-            ctx,
-            register_id,
-            :registered,
-            "Registered #{name}:#{version}"
-          )
-
-        "unchanged" ->
-          broadcast_register_progress(
-            ctx,
-            register_id,
-            :unchanged,
-            "Unchanged #{name}:#{version}"
-          )
-
-        _ ->
-          :ok
-      end
-    end)
-
-    if result.pruned > 0 do
-      broadcast_register_progress(
-        ctx,
-        register_id,
-        :pruning,
-        "Pruned #{result.pruned} stale #{if result.pruned == 1, do: "entry", else: "entries"}"
-      )
-    end
-
-    broadcast_register_progress(
-      ctx,
-      register_id,
-      :checking_deps,
-      "Checking dependencies..."
-    )
-
-    dep_info = check_register_deps(ctx, result.entries, register_id)
-
-    broadcast_register_progress(
-      ctx,
-      register_id,
-      :complete,
-      "Complete — #{result.registered} registered, #{result.unchanged} unchanged, #{result.total} total"
-    )
-
-    broadcast_entries_changed(ctx)
-
-    # Registration does not mint consent. Registered entries require a
-    # consent walk; provisioning bootstraps consent only for the seed bundle.
-    dep_fields =
-      case dep_info do
-        {:error, {:dependency_check_failed, reason}} ->
-          %{
-            pulled_dependencies: [],
-            failed_pulls: [],
-            missing_local_deps: [],
-            optional_missing: [],
-            dependency_check_error: reason
-          }
-
-        %{} = info ->
-          Map.take(info, [
-            :pulled_dependencies,
-            :failed_pulls,
-            :missing_local_deps,
-            :optional_missing
-          ])
-      end
-
-    {:ok,
-     Map.merge(
-       %{
-         status: "scanned",
-         entries: result.entries,
-         registered: result.registered,
-         unchanged: result.unchanged,
-         pruned: result.pruned,
-         errors: result.errors,
-         total: result.total,
-         elapsed_ms: result.elapsed_ms,
-         scanned_dirs: result.scanned_dirs
-       },
-       dep_fields
-     )}
-  end
-
   # A remote row has no seed counterpart to catalog; everything else asks
   # the seed tree, and a listing fault propagates into the status error.
   defp status_shipped_versions(_instance, %{provenance: :remote}, _entry, _cref), do: {:ok, []}
@@ -1162,165 +1001,6 @@ defmodule Compendium.Providers.Entry do
       end
     end
   end
-
-  # ============================================================================
-  # Register Dependency Checking
-  # ============================================================================
-
-  # After registration, check what the registered entries' manifests
-  # declare in `dependencies` for missing ones, whatever their kind.
-  # Local deps (local/agent namespaces) produce warnings; published deps are auto-pulled.
-  defp check_register_deps(ctx, entries, register_id) do
-    empty = %{
-      pulled_dependencies: [],
-      failed_pulls: [],
-      missing_local_deps: [],
-      optional_missing: []
-    }
-
-    to_check =
-      Enum.filter(entries, fn %{status: status} ->
-        status in ["registered", "unchanged"]
-      end)
-
-    with false <- to_check == [],
-         {:ok, all_deps} <- registered_deps(ctx, to_check) do
-      if all_deps == [] do
-        empty
-      else
-        availability = Compendium.DependencyResolver.classify_availability(ctx, all_deps)
-
-        optional_refs = Enum.map(availability.optional_missing, & &1[:dependency_ref])
-
-        {local_missing, published_missing} =
-          Enum.split_with(availability.missing, fn dep ->
-            # Local/on-disk namespaces are never pullable from OCI — the
-            # grammar is EntryPath's, one spelling.
-            Compendium.EntryPath.local_publisher?(dep.dep_namespace)
-          end)
-
-        local_refs = Enum.map(local_missing, & &1[:dependency_ref])
-
-        {pulled_refs, failed_refs} =
-          auto_pull_published_deps(ctx, published_missing, register_id)
-
-        %{
-          pulled_dependencies: pulled_refs,
-          failed_pulls: failed_refs,
-          missing_local_deps: local_refs,
-          optional_missing: optional_refs
-        }
-      end
-    else
-      true ->
-        empty
-
-      # An entry whose stored manifest does not decode is damage, and the
-      # register's answer says so instead of reading it as declaring nothing.
-      {:error, reason} ->
-        {:error, {:dependency_check_failed, Sanctum.Refusals.render(reason)}}
-    end
-  rescue
-    e in [
-      Mint.TransportError,
-      Mint.HTTPError,
-      Jason.DecodeError,
-      MatchError,
-      KeyError,
-      Ecto.QueryError,
-      DBConnection.ConnectionError
-    ] ->
-      Logger.error(
-        "[Compendium.Providers.Entry] Exception in check_register_deps: #{Exception.message(e)}"
-      )
-
-      {:error, {:dependency_check_failed, Exception.message(e)}}
-  end
-
-  # The dependencies the registered entries declare, one item per
-  # reference, or the damage that stops one from being read. A reference
-  # any of them requires is required, whichever declared it first.
-  defp registered_deps(ctx, entries) do
-    entries
-    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, acc} ->
-      case resolve_manifest_for_deps(ctx, entry) do
-        {:ok, deps} -> {:cont, {:ok, acc ++ deps}}
-        :skip -> {:cont, {:ok, acc}}
-        {:error, _} = damaged -> {:halt, damaged}
-      end
-    end)
-    |> case do
-      {:ok, deps} -> {:ok, one_per_reference(deps)}
-      damaged -> damaged
-    end
-  end
-
-  defp one_per_reference(deps) do
-    declared = Enum.group_by(deps, & &1.dependency_ref)
-
-    deps
-    |> Enum.map(& &1.dependency_ref)
-    |> Enum.uniq()
-    |> Enum.map(fn ref ->
-      group = Map.fetch!(declared, ref)
-      Enum.find(group, &(&1.optional != true)) || hd(group)
-    end)
-  end
-
-  # Look up a freshly registered entry and extract its dependencies.
-  # A registered entry is the local namespace's: only it registers from the
-  # tree (`Compendium.AutoIndexer.discover/1`).
-  defp resolve_manifest_for_deps(ctx, %{name: name, version: version, kind: kind}) do
-    publisher = Compendium.EntryPath.default_publisher()
-
-    case Registry.get(ctx, name, version, publisher, kind) do
-      {:ok, entry} ->
-        ref = Prima.EntryRef.build(kind, publisher, name, version)
-
-        with {:ok, manifest} <- decode_manifest(entry.manifest, ref) do
-          case Compendium.DependencyResolver.extract_from_manifest(manifest, ref) do
-            {:ok, []} -> :skip
-            {:ok, deps} -> {:ok, deps}
-            {:error, _} -> :skip
-          end
-        end
-
-      _ ->
-        :skip
-    end
-  end
-
-  # Auto-pull published (non-local) missing dependencies — the closure walk
-  # is `Compendium.Pull`'s, the same one provisioning uses; this only relays
-  # its progress to the console and the CLI.
-  defp auto_pull_published_deps(ctx, published_missing, register_id) do
-    refs = Enum.map(published_missing, & &1[:dependency_ref])
-
-    on_progress = fn
-      ref, :pulling ->
-        Logger.info("[Compendium.Providers.Entry] Auto-pulling dependency after register: #{ref}")
-
-        broadcast_register_progress(ctx, register_id, :pulling, "Pulling #{ref}...")
-
-      ref, :pulled ->
-        broadcast_register_progress(ctx, register_id, :pulled, "Pulled #{ref}")
-
-      ref, {:failed, _reason} ->
-        broadcast_register_progress(ctx, register_id, :pull_failed, "Failed to pull #{ref}")
-    end
-
-    %{pulled: pulled, failed: failed} =
-      Compendium.Pull.ensure_published_deps(ctx, refs, on_progress: on_progress)
-
-    {pulled, Enum.map(failed, fn {ref, _reason} -> ref end)}
-  end
-
-  # Register progress on the registration's topic (the console) and the
-  # calling request's (the CLI's response stream).
-  defp broadcast_register_progress(_ctx, nil, _phase, _message), do: :ok
-
-  defp broadcast_register_progress(ctx, register_id, phase, message),
-    do: publish_progress(ctx, {:register, register_id}, phase, message)
 
   # A push is a person's act from an athanor under a namespace they hold:
   # record all three. The namespace is the one the push resolved to
@@ -1369,7 +1049,7 @@ defmodule Compendium.Providers.Entry do
   end
 
   # The registry changed after a state-changing entry operation (pull,
-  # register, delete, new, publish) committed: every console view of it
+  # delete, new, publish) committed: every console view of it
   # re-reads.
   defp broadcast_entries_changed(ctx) do
     actor = Sanctum.Context.actor(ctx)
@@ -1415,8 +1095,8 @@ defmodule Compendium.Providers.Entry do
   # binding refusal lives in `OCI.Client.pull/2`.
   defp shipped_pull_error(reference, :not_shipped),
     do:
-      "#{reference} is not a version the server ships — a local entry is " <>
-        "registered from your tree (`cyfr register`); only shipped versions are pulled from the seed"
+      "#{reference} is not a version the server ships — a local entry comes from " <>
+        "your tree, never pulled; only shipped versions are pulled from the seed"
 
   # The athanor is being filled by a background attempt, a sign-in retry or a
   # boot sync. The copy mints consent, so it waits for none of them — and a
@@ -1802,16 +1482,13 @@ defmodule Compendium.Providers.Entry do
   installed version by its versionless `ref`, whose letter is its kind
   (`r:` a reagent, `t:` a tincture), its `name` and `version`,
   `installed`, `removed` or `pushed` as the registry's own events name
-  it, and `changed` when a reader should open the stream again: naming
-  the entry when its grant was committed or revoked, so whether its grant
-  is current moved, and naming none after any other operation that
-  changed the registry.
+  it, and `changed` when a reader should open the stream again after any
+  other operation that changed the registry.
   Its refresh is every installed version as the `list` action reads it,
-  each `installed`, with its `icon` (a tincture's declared icon hint),
-  whether a newer shipped version exists (`update_available`) and whether
-  a tincture's grant is current (`grant_current`; nil for a reagent, whose
-  grant is a profile's rather than its own). The live events carry what
-  the registry event names, so those three are nil there, and the
+  each `installed`, with its `icon` (a tincture's declared icon hint) and
+  whether a newer shipped version exists (`update_available`). The live
+  events carry what the registry event names, so those two are nil there,
+  and the
   delivery contract (`Compendium.Canvas.catalog/1`) answers every one but
   a removal with a fresh picture (`reread`): a canvas holds each version
   whole, by its `ref`, and its picture is read again after fifteen
@@ -1828,14 +1505,13 @@ defmodule Compendium.Providers.Entry do
           "name",
           "icon",
           "version",
-          "update_available",
-          "grant_current" | Prima.Provider.Stream.delivery_fields()
+          "update_available" | Prima.Provider.Stream.delivery_fields()
         ],
         deadline_bound: 86_400,
         shape: Prima.Provider.Stream.delivered(entries_shape()),
         reads:
           "reads what is installed here: each one's name, icon and version, and whether an update " <>
-            "or a new grant waits",
+            "waits",
         refresh: {__MODULE__, :installed},
         key: "ref",
         removal: "removed",
@@ -1858,21 +1534,20 @@ defmodule Compendium.Providers.Entry do
 
     with {:ok, result} <- Registry.search(ctx, %{kind: nil, limit: 1000}),
          {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.entries) do
-      {:ok, Enum.map(annotated, &Prima.Provider.Stream.stamped(installed_item(ctx, &1), began))}
+      {:ok, Enum.map(annotated, &Prima.Provider.Stream.stamped(installed_item(&1), began))}
     end
   end
 
   def installed(%Context{}, _subject), do: {:error, :no_athanor}
 
-  defp installed_item(ctx, %{entry: row} = annotation) do
+  defp installed_item(%{entry: row} = annotation) do
     %{
       kind: :installed,
       ref: Prima.EntryRef.build(row.kind, row.publisher, row.name),
       name: row.name,
       icon: icon_hint(row),
       version: row.version,
-      update_available: annotation.superseded == true or annotation.upstream_superseded == true,
-      grant_current: grant_current(ctx, row)
+      update_available: annotation.superseded == true or annotation.upstream_superseded == true
     }
   end
 
@@ -1883,15 +1558,6 @@ defmodule Compendium.Providers.Entry do
        do: icon
 
   defp icon_hint(_row), do: nil
-
-  # A tincture holds a grant of its own, which its frames open under; a
-  # reagent is granted through the profiles that run it.
-  defp grant_current(ctx, %{kind: "t"} = row) do
-    reference = Prima.EntryRef.build("t", row.publisher, row.name, row.version)
-    match?({:ok, _revision}, Compendium.tincture_grant_revision(ctx, reference))
-  end
-
-  defp grant_current(_ctx, _row), do: nil
 
   defp entries_shape do
     {:ok, shape} =
@@ -1906,8 +1572,7 @@ defmodule Compendium.Providers.Entry do
           "name" => %{"type" => "string", "nullable" => true},
           "icon" => %{"type" => "string", "max" => 64, "nullable" => true},
           "version" => %{"type" => "string", "nullable" => true},
-          "update_available" => %{"type" => "boolean", "nullable" => true},
-          "grant_current" => %{"type" => "boolean", "nullable" => true}
+          "update_available" => %{"type" => "boolean", "nullable" => true}
         },
         "required" => ["kind"]
       })

@@ -3,44 +3,24 @@
 
 defmodule Compendium.ConsentFacts do
   @moduledoc """
-  What the Compendium answers consent with: the implementation of
-  `Sanctum.Consent.Entries`, the facts port.
+  What the Compendium answers identity with: the implementation of
+  `Sanctum.Consent.Entries`, the entry-facts port.
 
-  Consent decides what an entry may do; deciding it means reading what
-  the athanor holds, which is this domain's to know. Most answers are one
-  call each — the activation, the verified activation, the row a ref
-  names (its kind given as the reference's letter), the newest shipped
-  version, and a tincture's kind, desktop or app, under the frame's
-  rules. `shipped_nodes/2` is the seed-vouching
-  fact the consent bootstrap mints over: the release digest the **install
-  media** ships at a row's path, never the athanor's copy. Its two cases
-  are this domain's own layout — a tincture whose artifact is its
-  directory and must be unedited, a reagent whose seed release is
-  recomputed from the media — and consent must not learn either.
-
-  A row the seed does not ship, or ships in a form that cannot be read, is
-  simply absent from the map: absent means "not vouched for by the
-  operator", which is what the bootstrap walk does with it.
-
-  `fill/4` is the one answer that writes: filling an athanor with its
-  entries, which `Compendium.Provisioning.request/4` does.
+  Each answer is one call: the row a ref names (its kind given as the
+  reference's letter), and a tincture's kind, desktop or app, under the
+  frame's rules. `fill/4` is the one answer that writes: filling an
+  athanor with its entries, which `Compendium.Provisioning.request/4`
+  does.
   """
 
   @behaviour Sanctum.Consent.Entries
 
-  alias Compendium.{Activation, EntryPath, Provenance, Registry}
+  alias Compendium.Registry
   alias Sanctum.Context
 
-  @impl Sanctum.Consent.Entries
-  def resolve(%Context{} = ctx, entry), do: Activation.resolve(ctx, entry)
-
-  @impl Sanctum.Consent.Entries
-  def resolve_verified(%Context{} = ctx, entry),
-    do: Activation.resolve_verified(ctx, entry)
-
   # The row with its manifest as storage holds it when it does not decode:
-  # consent refuses that as corrupt (`{:corrupt, {:manifest, ref}}`), where
-  # a manifest read as none would derive the empty ask.
+  # a reader refuses that as corrupt, where a manifest read as none would
+  # read as asking for nothing.
   @impl Sanctum.Consent.Entries
   def get_entry(%Context{} = ctx, name, nil, publisher, kind),
     do: Registry.get_latest(ctx, name, publisher, kind)
@@ -51,33 +31,6 @@ defmodule Compendium.ConsentFacts do
   @impl Sanctum.Consent.Entries
   def fill(instance, athanor, acting_ctx, entry_kind),
     do: Compendium.Provisioning.request(instance, athanor, acting_ctx, entry_kind)
-
-  @impl Sanctum.Consent.Entries
-  def shipped_nodes(%Context{} = ctx, rows) do
-    {:ok,
-     Enum.reduce(rows, %{}, fn row, acc ->
-       case shipped_digest(ctx, row) do
-         {:ok, digest} when is_binary(digest) ->
-           Map.put(acc, Prima.EntryRow.node_key(row), digest)
-
-         _not_shipped ->
-           acc
-       end
-     end)}
-  end
-
-  # The head of the shipped catalog when the release carries a version
-  # strictly newer than the row's (`Compendium.Provenance.annotate/2`'s
-  # `superseded`); a remote row and a name the media does not ship have
-  # none.
-  @impl Sanctum.Consent.Entries
-  def newer_shipped(%Context{} = ctx, row) do
-    case Provenance.annotate(ctx, [row]) do
-      {:ok, [%{superseded: true, shipped_versions: [newest | _]}]} -> {:ok, newest}
-      {:ok, [_annotated]} -> {:ok, nil}
-      {:error, _} = error -> error
-    end
-  end
 
   # The frame's rules' verdict on a tincture row's declaration
   # (`Compendium.tincture_declaration/1`): a desktop or an app, or
@@ -91,36 +44,6 @@ defmodule Compendium.ConsentFacts do
       {:ok, if(Prima.Manifest.Tincture.canvas?(declaration), do: :desktop, else: :app)}
     else
       _refused -> {:error, :refused}
-    end
-  end
-
-  defp shipped_digest(ctx, row) do
-    case Map.get(row, :kind) do
-      "t" -> pristine_tincture_digest(ctx, row)
-      "r" -> Provenance.shipped_release_digest(ctx.instance, row)
-      _other -> :error
-    end
-  end
-
-  # A tincture's artifact is its directory; vouch only an unedited
-  # shipped copy.
-  defp pristine_tincture_digest(ctx, row) do
-    unit =
-      EntryPath.version_dir(
-        "t",
-        Map.get(row, :publisher),
-        Map.get(row, :name),
-        Map.get(row, :version)
-      )
-
-    actor = Context.actor(ctx)
-
-    with {:ok, :shipped} <- Arca.Overlay.unit_status(actor, unit),
-         {:ok, false} <- Arca.Overlay.edited?(actor, unit),
-         digest when is_binary(digest) <- Map.get(row, :release_digest) do
-      {:ok, digest}
-    else
-      _ -> :error
     end
   end
 end

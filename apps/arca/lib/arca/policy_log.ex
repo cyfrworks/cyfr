@@ -47,7 +47,6 @@ defmodule Arca.PolicyLog do
   - `:request_id` - Filter by request ID
   - `:execution_id` - Filter by execution ID
   - `:event_type` - Filter by event type
-  - `:with_consent` - Join each row's consent attribution (default: false)
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
@@ -78,46 +77,7 @@ defmodule Arca.PolicyLog do
     query = if execution_id, do: where(query, [l], l.execution_id == ^execution_id), else: query
     query = if event_type, do: where(query, [l], l.event_type == ^event_type), else: query
 
-    rows = Arca.Repo.all(query)
-
-    if Keyword.get(opts, :with_consent, false), do: join_consents(rows, athanor_id), else: rows
-  end
-
-  # Join attribution from immutable consent rows. Rows without consent_id
-  # are returned unchanged.
-  defp join_consents(rows, athanor_id) do
-    consent_ids = rows |> Enum.map(& &1.consent_id) |> Enum.reject(&is_nil/1) |> Enum.uniq()
-
-    if consent_ids == [] do
-      rows
-    else
-      attribution =
-        from(c in Arca.Schemas.Consent,
-          join: p in Arca.Schemas.Profile,
-          on: p.id == c.profile_id and p.athanor_id == c.athanor_id,
-          where: c.id in ^consent_ids and c.athanor_id == ^athanor_id,
-          select:
-            {c.id,
-             %{
-               granted_by: c.granted_by,
-               granted_via: c.granted_via,
-               granted_at: c.granted_at,
-               revision: c.revision,
-               scope: c.scope,
-               profile_kind: p.kind,
-               source_ref: p.source_ref
-             }}
-        )
-        |> Arca.Repo.all()
-        |> Map.new()
-
-      Enum.map(rows, fn row ->
-        case Map.get(attribution, row.consent_id) do
-          nil -> row
-          consent -> Map.put(row, :consent, consent)
-        end
-      end)
-    end
+    Arca.Repo.all(query)
   end
 
   @doc """

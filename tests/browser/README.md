@@ -47,10 +47,8 @@ or `/_c/v1/[credential]`; an `SFMyNTY.` signed token becomes
 
 `run.sh` starts the release as the home `cyfr.test` (`browser_cell`),
 signs a person in (`tests/release-boot/fixture.exs`), publishes the two
-tinctures under `tinctures/` publicly in that person's athanor, grants
-`frame-probe` as that person (the fixture's `grant`: a tincture's frame
-opens only under its owner's grant), and runs `frame-facts.mjs` against
-it. The person's layout names a canvas nobody
+tinctures under `tinctures/` in that person's athanor, and runs
+`frame-facts.mjs` against it. The person's layout names a canvas nobody
 installed (`browser_picker_layout`), so the shell runs none and draws the
 picker;
 the frame experiments open each tincture by the shell's address that
@@ -244,7 +242,7 @@ and where the `browser` job of `.github/workflows/test.yml` runs it. The
 job is eight shards, each a runner of its own (its matrix names each
 shard's proofs); a shard runs its proofs in this table's order, its first
 release-backed proof building the release and the rest reusing it
-(`RELEASE_BOOT_SKIP_BUILD=1`). The grant, share, approval and
+(`RELEASE_BOOT_SKIP_BUILD=1`). The share, approval and
 file-offer proofs refuse to build one, so a shard that runs them opens
 with a proof that builds or with the release's own build
 (`tests/release-boot/build.sh`), and the markdown proof starts no release. The approval and canvas proofs
@@ -269,9 +267,8 @@ proof's own README holds how to run it and its steps.
 | multi-home smoke | `tests/multi-home-smoke/` | two homes, `alpha.test` and `beta.test` | Chromium, Firefox and WebKit; the passkey in Chromium | d; all three |
 | identity | `tests/identity-proof/` | the directory `dir.test` and the home `a.test` | Chromium | b; Chromium |
 | join | `tests/join-proof/` | the directory `dir.test` and the home `h.test` | Chromium | b; Chromium |
-| grant | `tests/grant-proof/` | one home, `home.test` | Chromium | d; Chromium |
 | shares | `tests/share-proof/` | the home `home.test` and the directory `dir.test`; SQLite release decisions, claims and administrator boundary | Chromium, desktop (1280×900) and 720×720 | d; Chromium, both viewports |
-| approvals | `tests/approval-proof/` | the home `home.test` and the directory `dir.test`; SQLite grant rows, binding lifetimes and named-account prompt | Chromium, desktop (1280×900) and 720×720 | e (desktop) and f (720×720); Chromium |
+| approvals | `tests/approval-proof/` | the home `home.test` and the directory `dir.test`; SQLite questions, standing answers and the entries a line uses | Chromium, desktop (1280×900) and 720×720 | e (desktop) and f (720×720); Chromium |
 | file offers | `tests/file-offer-proof/` | one home, `home.test`; offers, recipient acceptance and actual snapshot readback | Chromium, desktop (1280×900) and 720×720 | c; Chromium, both viewports |
 | canvas | `tests/canvas-proof/` | one home, `cyfr.test`, and the attacker's `attacker.test`; SQLite only, no passkey step | Chromium, Firefox and WebKit, desktop (1280×900) and 720×720 | g (desktop) and h (720×720); all three |
 
@@ -325,7 +322,7 @@ The fixture's person, signed in (`session.exs` signs the session's cookie as
 a sign-in's response does), opens `frame-probe` from the Prism shell at
 `/a/<athanor>`, the shell, on the site origin. The shell creates the frame as
 it creates every frame: the probe declares no capability, so
-`sandbox="allow-scripts"`, at the probe's public address, whose document
+`sandbox="allow-scripts"`, at the page's address under its asset credential, whose document
 carries the policy the frame's rules derive
 (`Compendium.Tincture.Rules.csp/2`, with `frame-ancestors` naming the
 site origin, `connect-src` paths of it and a `sandbox allow-scripts`
