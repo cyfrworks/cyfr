@@ -26,7 +26,10 @@ defmodule PrismWeb.McpServersLive do
 
   `?name=` (the `ui.mcp_server.focus` intent) opens one row's Settings.
   The page hears `Cyfr.Bus.program_rows/1` and `Cyfr.Bus.connections/1`
-  and reads its list again on each.
+  and reads its list again on each. After every read of the list the open
+  row is checked against it: details at another revision are read again,
+  and an Edit opened at another epoch is closed, saying the row changed.
+  An answer read before what is shown is not applied.
 
   A row added or saved whose connect is refused, and a Test whose connect
   is refused, say why in the flash.
@@ -154,13 +157,14 @@ defmodule PrismWeb.McpServersLive do
     end
   end
 
-  # Every member the form does not show is kept as it was read; a header
-  # line left at [set] keeps its stored value.
+  # Every member the form does not show is kept as it was read, and so is
+  # a reach field left as shown; a header line left at [set] keeps its
+  # stored value.
   def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
     %{name: name, epoch: epoch, config: read} = socket.assigns.editing
 
     with {:ok, headers} <- parse_headers(text),
-         {:ok, reach} <- reach(params) do
+         {:ok, reach} <- reach(params, read) do
       {kept, given} = Enum.split_with(headers, fn {_name, value} -> value == @kept end)
 
       config =
@@ -231,7 +235,7 @@ defmodule PrismWeb.McpServersLive do
   @impl true
   def handle_info(:load, socket) do
     {rows, unread} = rows(socket)
-    {:noreply, assign(socket, rows: rows, unread: unread, loading: false)}
+    {:noreply, socket |> assign(rows: rows, unread: unread, loading: false) |> open_row()}
   end
 
   def handle_info({:focus, name}, socket) do
@@ -240,7 +244,8 @@ defmodule PrismWeb.McpServersLive do
       else: {:noreply, expand(socket, name)}
   end
 
-  # A row expanded here and disabled elsewhere has its details read again.
+  # A change elsewhere reads the list again, and the open row is checked
+  # against it.
   def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: {:noreply, moved(socket)}
   def handle_info(%Cyfr.Bus.Connections{}, socket), do: {:noreply, moved(socket)}
 
@@ -305,20 +310,22 @@ defmodule PrismWeb.McpServersLive do
 
   defp called(socket, call, {:error, _crashed} = result), do: settle(socket, call, result)
 
-  # The details read after the call are the row's that was open when it
-  # started: they apply while that row is still the open one, and are
-  # dropped once another is.
+  # What the call read applies only where it is not older than what is
+  # shown: the list unless it holds a row at an earlier epoch than the
+  # list shown, the details only while the row they were read for is the
+  # open one and not at an earlier epoch than the details shown.
   defp called(socket, call, {result, {rows, unread}, {read_for, detail}}) do
-    socket = assign(socket, rows: rows, unread: unread)
+    %{rows: shown, detail: shown_detail, expanded_name: open} = socket.assigns
 
     socket =
-      case socket.assigns.expanded_name do
-        nil -> assign(socket, :detail, nil)
-        ^read_for -> assign(socket, :detail, detail)
-        _another -> socket
-      end
+      if older?(rows, shown), do: socket, else: assign(socket, rows: rows, unread: unread)
 
-    settle(socket, call, result)
+    socket =
+      if open == read_for and not older?(detail, shown_detail),
+        do: assign(socket, :detail, detail),
+        else: socket
+
+    socket |> settle(call, result) |> open_row()
   end
 
   defp settle(socket, {answer, tool, args}, result) do
@@ -333,9 +340,11 @@ defmodule PrismWeb.McpServersLive do
     end
   end
 
+  # An Add's form is closed; an Edit opened while it ran keeps its own.
   defp answered(socket, {:create, name}, {:ok, result}) do
     socket
-    |> assign(show_add: false, form_error: nil, prefill: %{})
+    |> assign(:show_add, false)
+    |> add_cleared()
     |> done_flash(name, "added", result)
     |> warnings_flash(result)
   end
@@ -381,6 +390,9 @@ defmodule PrismWeb.McpServersLive do
 
   defp answered(socket, {:refresh, _name}, {:error, reason}),
     do: put_flash(socket, :error, "Refresh failed: #{error_message(reason)}")
+
+  defp add_cleared(%{assigns: %{editing: %{}}} = socket), do: socket
+  defp add_cleared(socket), do: assign(socket, form_error: nil, prefill: %{})
 
   # A row saved whose connect was refused says why.
   defp done_flash(socket, name, done, %{error: sentence}) when is_binary(sentence),
@@ -450,21 +462,54 @@ defmodule PrismWeb.McpServersLive do
     end
   end
 
-  # A change elsewhere reads the list again; the open row is read again
-  # only when the change is its own and leaves it disabled, so a change to
-  # another row leaves an open edit as it is.
   defp moved(socket) do
-    name = socket.assigns.expanded_name
-    before = Enum.find(socket.assigns.rows, &(&1[:name] == name))
     {rows, unread} = rows(socket)
-    socket = assign(socket, rows: rows, unread: unread)
+    socket |> assign(rows: rows, unread: unread) |> open_row()
+  end
 
-    case Enum.find(rows, &(&1[:name] == name)) do
-      ^before -> socket
-      %{enabled: false} -> expand(socket, name)
-      _other -> socket
+  # The one check of the open row against the list shown, after every
+  # read of the list: details read at another revision than the row's
+  # listed one are read again, and an Edit opened at another epoch is
+  # closed, saying the row changed, so nothing is saved over a change not
+  # seen. A change to another row leaves both as they are. While the
+  # page's own call runs, the Edit waits for its answer, which closes it;
+  # a list that could not be read checks nothing.
+  defp open_row(%{assigns: %{expanded_name: nil}} = socket), do: socket
+  defp open_row(%{assigns: %{unread: true}} = socket), do: socket
+
+  defp open_row(socket) do
+    %{expanded_name: name, rows: rows, detail: detail} = socket.assigns
+    listed = Enum.find(rows, &(&1[:name] == name))
+    listed_epoch = listed[:epoch]
+
+    socket =
+      if revision(listed) == revision(detail),
+        do: socket,
+        else: assign(socket, :detail, detail(socket, rows, name))
+
+    case socket.assigns do
+      %{editing: %{name: ^name, epoch: epoch}, working: nil} when epoch != listed_epoch ->
+        socket
+        |> assign(editing: nil, form_error: nil, prefill: %{})
+        |> put_flash(:info, "'#{name}' changed, so its Edit is closed.")
+
+      _same_or_settling ->
+        socket
     end
   end
+
+  defp revision(nil), do: nil
+  defp revision(row), do: {row[:id], row[:epoch]}
+
+  # Whether a read holds a row at an earlier epoch than the same row (by
+  # id) shown: every write raises a row's epoch.
+  defp older?(read, shown) when is_list(read), do: Enum.any?(read, &older?(&1, shown))
+
+  defp older?(%{id: id, epoch: epoch}, shown) when is_list(shown),
+    do: Enum.any?(shown, &match?(%{id: ^id, epoch: later} when later > epoch, &1))
+
+  defp older?(%{id: id, epoch: epoch}, %{id: id, epoch: shown}), do: epoch < shown
+  defp older?(_read, _shown), do: false
 
   # One `Name: value` per line; blank lines are skipped.
   defp parse_headers(text) do
@@ -494,51 +539,64 @@ defmodule PrismWeb.McpServersLive do
 
   @doc """
   How an MCP server's tools are reached, from a form `reach_fields/1`
-  drew: `console`, true when it may be called from the command line;
-  `tool_patterns`, the tool names or patterns it offers, one per line;
-  `timeout_ms`, its request timeout. Each is nil when left empty, which
-  is the stored default: not callable, every tool, the default timeout.
-  Used by this page's connection Edit and the Programs page's form for a
-  program whose talk is mcp.
+  drew for `read`, the stored config (`%{}` for a new one): `console`,
+  true when it may be called from the command line; `tool_patterns`, the
+  tool names or patterns it offers, one per line; `timeout_ms`, its
+  request timeout. A field left as `reach_prefill(read)` showed it is
+  `read`'s own, exactly (an empty filter stays empty, an absent one
+  absent); a changed one left empty is left out, which is the stored
+  default: not callable, every tool, the default timeout. Used by this
+  page's connection Edit and the Programs page's form for a program whose
+  talk is mcp.
   """
-  @spec reach(map()) :: {:ok, map()} | {:error, String.t()}
-  def reach(params) do
-    case String.trim(params["timeout_ms"] || "") do
-      "" ->
-        {:ok, reach(params, nil)}
+  @spec reach(map(), map()) :: {:ok, map()} | {:error, String.t()}
+  def reach(params, read) do
+    shown = reach_prefill(read)
 
-      typed ->
-        case Integer.parse(typed) do
-          {ms, ""} when ms > 0 ->
-            {:ok, reach(params, ms)}
+    Enum.reduce_while(@reach, {:ok, %{}}, fn key, {:ok, reach} ->
+      typed = lines(params[key])
 
-          _other ->
-            {:error, "Timeout is a whole number of milliseconds, or empty for the default."}
+      if typed == lines(shown[key]) do
+        {:cont, {:ok, kept(reach, key, read)}}
+      else
+        case setting(key, typed) do
+          {:ok, nil} -> {:cont, {:ok, reach}}
+          {:ok, value} -> {:cont, {:ok, Map.put(reach, key, value)}}
+          {:error, message} -> {:halt, {:error, message}}
         end
+      end
+    end)
+  end
+
+  defp lines(text) do
+    (text || "")
+    |> String.split(~r/\R/)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp kept(reach, key, read) do
+    case Map.fetch(read, key) do
+      {:ok, value} -> Map.put(reach, key, value)
+      :error -> reach
     end
   end
 
-  defp reach(params, timeout) do
-    patterns = String.split(params["tool_patterns"] || "", ~r/\R/, trim: true)
+  defp setting("console", typed), do: {:ok, if(typed == ["true"], do: true)}
+  defp setting("tool_patterns", []), do: {:ok, nil}
+  defp setting("tool_patterns", patterns), do: {:ok, patterns}
+  defp setting("timeout_ms", []), do: {:ok, nil}
 
-    %{
-      "console" => if(params["console"] == "true", do: true),
-      "tool_patterns" => if(patterns != [], do: Enum.map(patterns, &String.trim/1)),
-      "timeout_ms" => timeout
-    }
+  defp setting("timeout_ms", typed) do
+    case Integer.parse(Enum.join(typed)) do
+      {ms, ""} when ms > 0 -> {:ok, ms}
+      _other -> {:error, "Timeout is a whole number of milliseconds, or empty for the default."}
+    end
   end
 
-  @doc """
-  `config` with what `reach/1` read in place of its own reach: a setting
-  left empty is left out, which writes its default.
-  """
+  @doc "`config` with `reach/2`'s answer in place of its own reach."
   @spec with_reach(map(), map()) :: map()
-  def with_reach(config, reach) do
-    Enum.reduce(reach, Map.drop(config, @reach), fn
-      {_key, nil}, config -> config
-      {key, value}, config -> Map.put(config, key, value)
-    end)
-  end
+  def with_reach(config, reach), do: config |> Map.drop(@reach) |> Map.merge(reach)
 
   @doc "A stored config's reach as `reach_fields/1` shows it."
   @spec reach_prefill(map()) :: map()
