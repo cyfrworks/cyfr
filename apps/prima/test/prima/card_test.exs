@@ -431,6 +431,71 @@ defmodule Prima.CardTest do
     end
   end
 
+  describe "each row's member" do
+    # In a shared thread a canvas's act names the member whose screen sent
+    # it, and an Aqua's row the member whose Aqua wrote it.
+    defp by(row, member) do
+      case row.payload do
+        %{"card" => act} -> %{row | payload: %{"card" => Map.put(act, "by", member)}}
+        payload -> %{row | payload: Map.put(payload, "by", member)}
+      end
+    end
+
+    test "names each field's member, and whether an act or an Aqua set it" do
+      card =
+        fold!([
+          by(first("c1", %{"title" => "Plan", "kind" => "task"}), "usr_ada"),
+          by(put("c2", "c1", 2, %{"text" => "Book the train"}), "usr_ben"),
+          by(canvas("c3", "c1", 3, change(%{"params" => %{"column" => "doing"}})), "usr_cy")
+        ])
+
+      assert card.field_by == %{
+               "title" => %{by: "usr_ada", kind: :aqua},
+               "kind" => %{by: "usr_ada", kind: :aqua},
+               "text" => %{by: "usr_ben", kind: :aqua},
+               "params" => %{by: "usr_cy", kind: :person}
+             }
+
+      # A later act takes the field over, naming its own member.
+      card =
+        fold!([
+          by(first("c1", %{"title" => "Plan", "kind" => "task"}), "usr_ada"),
+          by(canvas("c2", "c1", 2, change(%{"title" => "Plan B"})), "usr_ben"),
+          by(put("c3", "c1", 3, %{"text" => "Ask Cy"}), "usr_cy")
+        ])
+
+      assert card.field_by["title"] == %{by: "usr_ben", kind: :person}
+      assert card.field_by["text"] == %{by: "usr_cy", kind: :aqua}
+      assert card.fields["title"] == "Plan B"
+    end
+
+    test "an own thread's rows name no member" do
+      card =
+        fold!([
+          first("c1", %{"title" => "Plan", "kind" => "task"}),
+          person("c2", "c1", 2, change(%{"title" => "Plan B"}))
+        ])
+
+      assert card.field_by == %{
+               "title" => %{by: nil, kind: :person},
+               "kind" => %{by: nil, kind: :aqua}
+             }
+    end
+
+    test "a member that is no person's id is no card row" do
+      for member <- ["", 7, nil] do
+        assert {:error, {:invalid_row, "c1", {"by", :invalid}}} =
+                 Card.fold([by(first("c1", %{"title" => "Plan"}), member)])
+
+        assert {:error, {:invalid_row, "c2", {"by", :invalid}}} =
+                 Card.fold([
+                   first("c1", %{"title" => "Plan"}),
+                   by(canvas("c2", "c1", 2, change(%{"title" => "x"})), member)
+                 ])
+      end
+    end
+  end
+
   describe "params, whole" do
     test "params of an empty list or an empty string are values, and only the empty object clears them" do
       for empty <- [[], ""] do

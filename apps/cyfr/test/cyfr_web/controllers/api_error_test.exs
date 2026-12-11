@@ -40,6 +40,7 @@ defmodule CyfrWeb.ApiErrorTest do
     confirmation_required: 428,
     not_found: 404,
     conflict: 409,
+    stale: 409,
     not_owner: 409,
     rate_limited: 429,
     setup_required: 503,

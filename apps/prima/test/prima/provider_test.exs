@@ -119,6 +119,48 @@ defmodule Prima.ProviderTest do
       ]
   end
 
+  defmodule Pictured do
+    @moduledoc false
+    # A frame's state: bound to the frame's scope, its refresh answering its
+    # picture's revision, which an empty picture carries too.
+    def streams,
+      do: [
+        %Prima.Provider.Stream{
+          name: "frame.state",
+          topic: :frame_state,
+          projection: ~w(kind key value by by_kind revision at),
+          subject: ~S"\A[a-z]+:[A-Za-z0-9_.:-]{1,200}\z",
+          bind: :frame,
+          deadline_bound: 86_400,
+          shape: shape(),
+          reads: "reads the values the canvas keeps for this thread",
+          refresh: {__MODULE__, :picture},
+          key: "key",
+          removal: "removed",
+          stale_after: 900
+        }
+      ]
+
+    def picture(_ctx, _scope), do: {:ok, [], %{revision: 7}}
+
+    defp shape do
+      {:ok, shape} =
+        Prima.Canvas.Shape.validate(%{
+          "type" => "object",
+          "fields" => %{
+            "kind" => %{"type" => "enum", "values" => ["removed", "set"]},
+            "key" => %{"type" => "string"},
+            "value" => %{"type" => "json", "nullable" => true},
+            "by" => %{"type" => "string"},
+            "by_kind" => %{"type" => "enum", "values" => ["agent", "person"]}
+          },
+          "required" => ["by", "by_kind", "key", "kind"]
+        })
+
+      Prima.Provider.Stream.delivered(shape)
+    end
+  end
+
   defmodule Misshapen do
     @moduledoc false
     # A shape not yet normalized: a declaration promises the normalized one.
@@ -186,6 +228,13 @@ defmodule Prima.ProviderTest do
     refute ProviderStream.valid?(%{threaded | subject: nil})
     refute ProviderStream.valid?(%{@deltas | bind: :anyone})
     refute ProviderStream.valid?(%{@deltas | bind: "holder"})
+  end
+
+  test "a stream binds its subject to its frame's scope, which the gate supplies, only with a grammar" do
+    framed = %{@deltas | bind: :frame}
+    assert ProviderStream.valid?(framed)
+    assert ProviderStream.bound?(framed)
+    refute ProviderStream.valid?(%{framed | subject: nil})
   end
 
   test "a malformed argument is refused, and the report never prints it" do
@@ -394,6 +443,17 @@ defmodule Prima.ProviderTest do
              ] = Provider.streams(Readable)
 
       assert_raise ArgumentError, ~r/well-formed/, fn -> Provider.streams(Misshapen) end
+    end
+
+    test "a frame-bound stream declares, and its refresh may answer its picture's revision" do
+      assert [%ProviderStream{bind: :frame, refresh: {Pictured, :picture}} = stream] =
+               Provider.streams(Pictured)
+
+      assert ProviderStream.bound?(stream)
+
+      # The second form: an empty picture that still carries its revision.
+      {module, function} = stream.refresh
+      assert {:ok, [], %{revision: 7}} = apply(module, function, [nil, "thread:sth_1"])
     end
   end
 
