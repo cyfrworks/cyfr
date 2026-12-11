@@ -9,10 +9,12 @@ import {
   CREDENTIAL,
   FINAL_CLOSE_CODES,
   HANDSHAKE,
+  MAX_STATE_VALUE_BYTES,
   NO_ANSWER_CLASSES,
   REFUSAL_EVENT,
   ROUTES,
   SOCKET_PATH,
+  STATE_KEY,
   VERSION,
   answerLines,
   bearer,
@@ -27,6 +29,7 @@ import {
   isReagentRef,
   isRequest,
   isSubject,
+  jsonBytes,
   links,
   pairKey,
   publicIdentity,
@@ -77,6 +80,12 @@ const UNKNOWN = Object.freeze({outcome: "unknown"})
 // The outcomes a put's answer carries on the stream connection; the third,
 // `unknown`, is the SDK's own and never an answer's.
 const PUT_OUTCOMES = Object.freeze(["saved", "refused"])
+// A put refused in the page, before it is sent, with the reason the socket
+// would answer.
+const putRefused = (reason) => Object.freeze({outcome: "refused", reason})
+// A value a put or a tell cannot carry.
+const NOT_JSON =
+  "a value is JSON as it is given, null removing a key: NaN, an infinity, undefined, a function, a symbol, a bigint and a cycle are none"
 
 // The streams of a frame's scope: its kept keys and its tells. Each keeps
 // the delivery contract on every frame, a canvas's or not, and a tell's
@@ -722,7 +731,9 @@ export function createClient({
       if (message.type === "snapshot") Object.assign(subscription, {delivery: "live", tries: 0})
       if (message.type === "snapshot" && "revision" in message) subscription.picture = message.revision
       if (message.type === "stale") subscription.delivery = "stale"
-      told(subscription, message.type, null, "at" in message ? message.at : null)
+      // A picture's revision reaches the page: the base of its next put.
+      const revision = message.type === "snapshot" && "revision" in message ? message.revision : null
+      told(subscription, message.type, null, "at" in message ? message.at : null, revision)
     }
   }
 
@@ -769,11 +780,12 @@ export function createClient({
     return {id, event: stream, data, revision, at}
   }
 
-  // A delivery event the page hears, `name` one of `DELIVERY_EVENTS`. A
-  // fresh picture replaces the one the page holds, its revision and items.
-  function told(subscription, name, data = null, at = null) {
+  // A delivery event the page hears, `name` one of `DELIVERY_EVENTS`, a
+  // `snapshot` with its picture's revision when it carries one. A fresh
+  // picture replaces the one the page holds, its revision and items.
+  function told(subscription, name, data = null, at = null, revision = null) {
     if (name === "resync") Object.assign(subscription, {picture: null, seen: new Map()})
-    hear(subscription, {id: null, event: name, data, revision: null, at})
+    hear(subscription, {id: null, event: name, data, revision, at})
   }
 
   // A put's answer settles the put waiting under its call on this
@@ -1071,8 +1083,8 @@ export function createClient({
      *   opens again once the canvas is shown, its fresh picture announced by `resync`.
      *   `frame.state` and `frame.told`, the frame's scope's kept keys and tells, keep the
      *   same contract on every frame. `frame.state`'s items are `{kind: "set" | "removed",
-     *   key, value, revision, by, by_kind, at}`, its `snapshot` naming the picture's
-     *   revision; a tell is heard as `{id: null, event: "told", data: {value, from, at},
+     *   key, value, revision, by, by_kind, at}`, its `snapshot` heard with the picture's
+     *   revision as `revision`, an empty picture's too: the base of a next put; a tell is heard as `{id: null, event: "told", data: {value, from, at},
      *   revision: null, at}`. Of `frame.state`'s keys and `cards.changes`' cards the
      *   handler hears only the newer of two items, and nothing at or below the revision
      *   of the picture it holds
@@ -1107,7 +1119,12 @@ export function createClient({
      * a `stale` one with the key's `revision` and, when the key stands, its
      * `value`, to edit again from; or `{outcome: "unknown"}` when the
      * connection was lost before the answer: it may have been saved, and it
-     * is never sent again.
+     * is never sent again. A key outside 1 to 128 bytes of
+     * `[A-Za-z0-9_.:/-]` is refused `invalid_argument`, and a value over
+     * 3,072 bytes of compact JSON `too_big`, without being sent. A value
+     * that is not JSON as given (NaN, an infinity, undefined, a function, a
+     * symbol, a bigint, a cycle, anywhere in it) rejects `invalid_argument`
+     * and nothing is sent.
      * @param {string} key
      * @param {any} value - any JSON, null removing the key
      * @param {{base: number, send?: boolean}} options
@@ -1115,12 +1132,16 @@ export function createClient({
      */
     put(key, value, options) {
       if (typeof key !== "string") return invalid("a key is a string")
-      if (value === undefined) return invalid("a value is JSON, null removing the key")
+      const bytes = jsonBytes(value)
+      if (bytes === null) return invalid(NOT_JSON)
       if (!isPlainObject(options)) return invalid("a put names its base")
       const {base, send = false} = options
       if (!Number.isInteger(base) || base < 0) return invalid("base is the key's revision the edit began on, 0 for a key never there")
       if (typeof send !== "boolean") return invalid("send is a boolean")
       if (!framed) return Promise.reject(noFrame())
+      // Past the wire's bounds, the socket's answer, and nothing is sent.
+      if (!STATE_KEY.test(key)) return Promise.resolve(putRefused("invalid_argument"))
+      if (bytes > MAX_STATE_VALUE_BYTES) return Promise.resolve(putRefused("too_big"))
       return onConnection(putMessage(nextPut++, key, value, base, send))
     },
 
@@ -1128,13 +1149,19 @@ export function createClient({
      * Tell the other screens of the frame's scope that hear `frame.told`
      * a value, any JSON: never kept, never answered, and never heard by
      * the frame that told it. Sent over the frame's stream connection,
-     * which must carry its open `frame.told` stream.
+     * which must carry its open `frame.told` stream. A value that is not
+     * JSON as given rejects `invalid_argument`, and one over 3,072 bytes of
+     * compact JSON `too_big`; neither is sent.
      * @param {any} value
      * @returns {Promise<void>} once it is on its way
      */
     tell(value) {
-      if (value === undefined) return invalid("a tell is a JSON value")
+      const bytes = jsonBytes(value)
+      if (bytes === null) return invalid(NOT_JSON)
       if (!framed) return Promise.reject(noFrame())
+      if (bytes > MAX_STATE_VALUE_BYTES) {
+        return Promise.reject(new CyfrError(`A tell's value is at most ${MAX_STATE_VALUE_BYTES} bytes of compact JSON.`, "too_big"))
+      }
       return onConnection(tellMessage(value)).then(() => undefined)
     },
 
@@ -1163,10 +1190,13 @@ export function createClient({
     /**
      * The links of a text, e.g. a card's, for the page to draw, in order:
      * each `http` or `https` address standing as a word of its own, the
-     * punctuation around it left out. A `javascript:` address, a word that
-     * only resembles an address and one that names a user stay text.
+     * punctuation around it left out, as `{url, start, end}`, its place in
+     * the text, so `text.slice(start, end)` is `url` and no two overlap:
+     * the page draws each where it stands and searches nothing. A
+     * `javascript:` address, a word that only resembles an address and one
+     * that names a user stay text.
      * @param {string} text
-     * @returns {string[]}
+     * @returns {{url: string, start: number, end: number}[]}
      */
     links(text) {
       return links(text)
@@ -1175,7 +1205,7 @@ export function createClient({
     /**
      * Ask the shell to open a link drawn from a card's text: the card's id,
      * the revision whose text the page read it from, and the link as
-     * `links` found it. CYFR opens it only when it finds that link in the
+     * `url` of what `links` found. CYFR opens it only when it finds that link in the
      * card's stored text at that revision, on a card the canvas is shown;
      * while the person's press still counts it opens at once, and otherwise
      * CYFR draws the link for the person to press. Answers what came of it
