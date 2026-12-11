@@ -90,9 +90,11 @@ a canvas frame credential for the `policy` step, each workspace thread
 Aqua would open and name a canvas for, made through the stores Aqua's
 `workspace.open` and `workspace.canvas` write through, and a shared
 thread's cards, put as Aqua's `card.put` puts them. A shared thread's
-page is the copy its making takes of its maker's default canvas: a step
-publishes the person's layout naming the canvas it wants as the default
-before it makes the chat, and the proof's own layout again after. `proof.mjs`
+page is the copy its making takes of its maker's default canvas's working
+version: a step opens that canvas once on a workspace thread where it has
+none yet, so it is validated, then publishes the person's layout naming it
+as the default before it makes the chat, and the proof's own layout again
+after. `proof.mjs`
 asks for each mid-run through the output directory (`ask-N.json`, each the
 command and its non-secret arguments), and `run.sh`, which holds both
 session tokens, answers `answer-N.json`.

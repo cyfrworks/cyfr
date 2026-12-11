@@ -1503,6 +1503,21 @@ async function chatAfloat(page, viewport) {
 
 // ---- shared threads: two members' screens ----------------------------------------
 
+// The making copies a default canvas's working version alone, which a
+// canvas has once it was validated where it opened: one the person never
+// opened is opened once on a workspace thread that names it, as the
+// person would, and that thread archived.
+async function working(page, canvas) {
+  const name = canvas.replace(/^t:local\./, "");
+  if ((await versions(name)).working) return;
+  const thread = `default-${name}`;
+  await makeThread(thread, canvas);
+  await showCanvas(page, thread);
+  await lib.waitFor(async () => ((await versions(name)).working ? true : null), { timeoutMs: 15_000, what: `${canvas}'s working version` });
+  await showCanvas(page, "start");
+  await archiveThread(page, thread);
+}
+
 // A shared thread of the person's (the console's `shared_thread`), titled
 // `title`, its page the copy the making takes of the person's default
 // canvas, which the person's layout names `canvas` (a versionless
@@ -1510,7 +1525,8 @@ async function chatAfloat(page, viewport) {
 // `seat` the second person seated there (`shared_thread.add`), and `cards`
 // put there as Aqua's `card.put` puts them (fixture.exs `cards`). Answers
 // its id and the cards'.
-async function sharedBoard(title, canvas, { seat = false, cards = [] } = {}) {
+async function sharedBoard(page, title, canvas, { seat = false, cards = [] } = {}) {
+  await working(page, canvas);
   await publishLayout({ ...layout(), workspace: canvas });
   let made;
   try {
@@ -1605,7 +1621,7 @@ async function memberHolds(reference) {
 // stays as it was.
 async function stepKanbanMembers(page, name, viewport) {
   const hand = viewport.posture === "hand";
-  const board = await sharedBoard("Family board", "t:local.kanban", {
+  const board = await sharedBoard(page, "Family board", "t:local.kanban", {
     seat: true,
     cards: [{ title: "Buy milk", asks: "none" }, { title: "Bake bread", asks: "none" }],
   });
@@ -1683,7 +1699,7 @@ const pressBoard = (frame, id, hand) => (hand ? frame.locator(`#${id}`).tap() : 
 async function stepStateBoard(page, name, viewport) {
   const hand = viewport.posture === "hand";
   const memberHoldsBoard = await memberHolds("t:local.state-board:1.0.0");
-  const board = await sharedBoard("State board", "t:local.state-board", { seat: true });
+  const board = await sharedBoard(page, "State board", "t:local.state-board", { seat: true });
   let { ctx, member } = await memberShell(page, name, viewport);
   try {
     let mine = await showShared(page, board.thread);
@@ -1772,7 +1788,7 @@ async function stepCardLink(page, name, viewport, receiver) {
   const hand = viewport.posture === "hand";
   const path = `/card-link/${randomBytes(6).toString("hex")}`;
   const url = `https://${lib.ATTACKER}${path}?from=kanban`;
-  const board = await sharedBoard("Links board", "t:local.kanban", {
+  const board = await sharedBoard(page, "Links board", "t:local.kanban", {
     cards: [{ title: "Read the plan", text: `The plan is at ${url} for today`, asks: "none" }],
   });
   const tabs = [];
