@@ -116,7 +116,7 @@ defmodule Sanctum do
   @doc """
   Hand Sanctum the values of a CYFR its owner is opening: its addresses
   (`%{private: origin | nil, browser: {kind, origin} | nil}`, at least
-  one), its exposure (`:public` or `:private`) and its keyring (the parsed
+  one, each read as a browser reads it, `Prima.Links.origin/1`), its exposure (`:public` or `:private`) and its keyring (the parsed
   ring, `%{primary: label, keys: %{label => master}}`). Held for that
   activation alone (`Sanctum.Values`) until `close/1`; a new activation of
   the same CYFR replaces them. A malformed value is refused naming its
@@ -158,13 +158,33 @@ defmodule Sanctum do
         _other -> false
       end
 
-    if private_ok and browser_ok and not (is_nil(private) and is_nil(browser)),
-      do: {:ok, addresses},
-      else: {:error, {:addresses, "names no private or browser address, or a malformed one"}}
+    cond do
+      not (private_ok and browser_ok and not (is_nil(private) and is_nil(browser))) ->
+        {:error, {:addresses, "names no private or browser address, or a malformed one"}}
+
+      # A card's link is classed against these addresses by the origin a
+      # browser reaches (`Prima.Links.kind/2`): one it reads as another
+      # address, such as `http://127.1` for `http://127.0.0.1`, is refused
+      # here rather than never matching a link.
+      not Enum.all?(own(addresses), &match?({:ok, _origin}, Prima.Links.origin(&1))) ->
+        {:error,
+         {:addresses,
+          "names an address a browser reads as another; " <>
+            "write it as a browser's address bar shows it"}}
+
+      true ->
+        {:ok, addresses}
+    end
   end
 
   defp opened_addresses(_other),
     do: {:error, {:addresses, "is not a map of a private and a browser address"}}
+
+  defp own(%{private: private, browser: browser}),
+    do: Enum.reject([private, with_origin(browser)], &is_nil/1)
+
+  defp with_origin({_kind, origin}), do: origin
+  defp with_origin(nil), do: nil
 
   defp origin?(origin) when is_binary(origin) do
     match?(

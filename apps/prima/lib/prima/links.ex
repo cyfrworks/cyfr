@@ -105,7 +105,9 @@ defmodule Prima.Links do
   `{:visit, share}` for an address of one of `origins` whose path is
   exactly `/visit/` and a share's id (`shr_`), with no query and no
   fragment; `:web` for a readable address of another origin; `:none` for
-  any other.
+  any other. An origin of `origins` that cannot be read so raises: the
+  CYFR's own addresses are refused where it opens (`Sanctum.open/2`),
+  never dropped here.
 
       iex> Prima.Links.kind("https://cyfr.example/visit/shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f", ["https://cyfr.example"])
       {:visit, "shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f"}
@@ -120,21 +122,43 @@ defmodule Prima.Links do
   def kind(link, origins) when is_binary(link) and is_list(origins) do
     case normalise(link) do
       {:ok, origin, uri} ->
-        if origin in Enum.flat_map(origins, &origin/1), do: visit(uri), else: :web
+        if origin in Enum.map(origins, &own_origin!/1), do: visit(uri), else: :web
 
       :error ->
         :none
     end
   end
 
-  defp origin(text) when is_binary(text) do
-    case normalise(text) do
-      {:ok, origin, _uri} -> [origin]
-      :error -> []
+  # An origin of this CYFR is never dropped: one that cannot be read is
+  # refused where the CYFR opens (`Sanctum.open/2`), so meeting one here
+  # is a caller's error.
+  defp own_origin!(text) do
+    case origin(text) do
+      {:ok, origin} -> origin
+      :error -> raise ArgumentError, "an origin of this CYFR that a browser reads as another"
     end
   end
 
-  defp origin(_other), do: []
+  @doc """
+  The origin a browser reaches for `address`, `{scheme, host, port}`, read
+  as `kind/2` reads a link's, or `:error` for an address whose origin
+  cannot be read so. Two spellings of one origin answer the same.
+
+      iex> Prima.Links.origin("HTTPS://Cyfr.Example:443")
+      {:ok, {"https", "cyfr.example", 443}}
+
+      iex> Prima.Links.origin("http://127.1")
+      :error
+  """
+  @spec origin(term()) :: {:ok, {String.t(), String.t(), 0..65_535}} | :error
+  def origin(address) when is_binary(address) do
+    case normalise(address) do
+      {:ok, origin, _uri} -> {:ok, origin}
+      :error -> :error
+    end
+  end
+
+  def origin(_other), do: :error
 
   # The origin, `{scheme, host, port}`, a browser reaches, and the address
   # with its path normalised; `:error` for an address whose origin cannot
