@@ -71,9 +71,10 @@
 #       The cards CARDS_JSON (`card.put`'s entries, each asking nobody)
 #       put into the shared thread THREAD as Aqua's `card.put` with its
 #       `thread` puts them (`Aqua.Tape.put_cards/3`), under a turn of the
-#       person's daily thread held at its fence: the person's ask accepted
-#       there as in `thread`, which nothing runs. Answers each card's id,
-#       key and revision.
+#       person's daily thread held at its fence and started under the
+#       athanor's standing, as the loop starts one: the person's ask
+#       accepted there as in `thread`, which ends once the cards are put.
+#       Answers each card's id, key and revision.
 #
 #   write TOKEN CANVAS KIND DESKTOP_JSON
 #       A new version of the canvas CANVAS written with `canvas.write`,
@@ -687,7 +688,11 @@ fn args ->
 
       ["cards", token, thread, cards] ->
         ctx = establish.(token)
-        %{turn: turn} = daily_ask.(ctx, "Put these on the shared board")
+        %{turn: accepted} = daily_ask.(ctx, "Put these on the shared board")
+        # Started as the loop starts a turn, under the athanor's standing
+        # it captures: Aqua writes a shared thread's cards only so.
+        {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+        {:ok, turn} = Aqua.Tape.start_turn(ctx, accepted, %{recovery_limit: 3, grant: grant})
 
         {:ok, results} =
           Aqua.Tape.put_cards(ctx, turn, %{
@@ -696,6 +701,7 @@ fn args ->
             cards: Jason.decode!(cards)
           })
 
+        {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled", %{error: "stopped"})
         answer.(%{ok: %{cards: Enum.map(results, &Map.take(&1, [:id, :key, :revision]))}})
 
       ["write", token, canvas, kind, desktop] ->
