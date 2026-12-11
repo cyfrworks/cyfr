@@ -19,6 +19,7 @@ const (
 	Canvas       = "canvas"
 	Card         = "card"
 	Confirmation = "confirmation"
+	Connections  = "connections"
 	Decision     = "decision"
 	Door         = "door"
 	Entry        = "entry"
@@ -29,11 +30,11 @@ const (
 	Key          = "key"
 	Layout       = "layout"
 	McpLog       = "mcp_log"
-	McpServers   = "mcp_servers"
 	Notes        = "notes"
 	Oauth        = "oauth"
 	Pairing      = "pairing"
 	PolicyLog    = "policy_log"
+	Programs     = "programs"
 	Question     = "question"
 	Record       = "record"
 	Registry     = "registry"
@@ -89,6 +90,15 @@ const (
 	ConfirmationConfirm     = "confirm"
 	ConfirmationPending     = "pending"
 	ConfirmationRequest     = "request"
+	ConnectionsCreate       = "create"
+	ConnectionsDelete       = "delete"
+	ConnectionsDisable      = "disable"
+	ConnectionsEnable       = "enable"
+	ConnectionsGet          = "get"
+	ConnectionsList         = "list"
+	ConnectionsRefresh      = "refresh"
+	ConnectionsTest         = "test"
+	ConnectionsUpdate       = "update"
 	DecisionCorrelate       = "correlate"
 	DecisionGet             = "get"
 	DecisionGetGlobal       = "get_global"
@@ -156,22 +166,6 @@ const (
 	McpLogGet               = "get"
 	McpLogList              = "list"
 	McpLogStats             = "stats"
-	McpServersCreate        = "create"
-	McpServersDelete        = "delete"
-	McpServersDisable       = "disable"
-	McpServersEnable        = "enable"
-	McpServersGet           = "get"
-	McpServersList          = "list"
-	McpServersOpen          = "open"
-	McpServersRefresh       = "refresh"
-	McpServersRemoveDisk    = "remove_disk"
-	McpServersResetHome     = "reset_home"
-	McpServersRestart       = "restart"
-	McpServersSignIn        = "sign_in"
-	McpServersSignInCode    = "sign_in_code"
-	McpServersTest          = "test"
-	McpServersUpdate        = "update"
-	McpServersUpgrade       = "upgrade"
 	NotesForget             = "forget"
 	NotesKeep               = "keep"
 	NotesList               = "list"
@@ -192,6 +186,22 @@ const (
 	PolicyLogCorrelate      = "correlate"
 	PolicyLogGet            = "get"
 	PolicyLogList           = "list"
+	ProgramsCreate          = "create"
+	ProgramsDelete          = "delete"
+	ProgramsDisable         = "disable"
+	ProgramsEnable          = "enable"
+	ProgramsGet             = "get"
+	ProgramsList            = "list"
+	ProgramsOpen            = "open"
+	ProgramsRefresh         = "refresh"
+	ProgramsRemoveDisk      = "remove_disk"
+	ProgramsResetHome       = "reset_home"
+	ProgramsRestart         = "restart"
+	ProgramsSignIn          = "sign_in"
+	ProgramsSignInCode      = "sign_in_code"
+	ProgramsTest            = "test"
+	ProgramsUpdate          = "update"
+	ProgramsUpgrade         = "upgrade"
 	QuestionAnswer          = "answer"
 	QuestionAnswers         = "answers"
 	QuestionForget          = "forget"
@@ -309,6 +319,7 @@ var Actions = map[string][]string{
 	"canvas":        {"activate", "catalog", "restore", "versions", "write"},
 	"card":          {"act"},
 	"confirmation":  {"cancel", "confirm", "pending", "request"},
+	"connections":   {"create", "delete", "disable", "enable", "get", "list", "refresh", "test", "update"},
 	"decision":      {"correlate", "get", "get_global", "list", "list_global"},
 	"door":          {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
 	"entry":         {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "reset", "search", "status", "yank"},
@@ -319,11 +330,11 @@ var Actions = map[string][]string{
 	"key":           {"create", "get", "list", "reenable", "revoke", "rotate"},
 	"layout":        {"arrange", "edit", "get"},
 	"mcp_log":       {"correlate", "get", "list", "stats"},
-	"mcp_servers":   {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "test", "update", "upgrade"},
 	"notes":         {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":         {"delete_client", "list", "set_client"},
 	"pairing":       {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
 	"policy_log":    {"correlate", "get", "list"},
+	"programs":      {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "test", "update", "upgrade"},
 	"question":      {"answer", "answers", "forget", "pending", "set"},
 	"record":        {"get", "list", "payload"},
 	"registry":      {"appeal", "claim_publisher", "get_namespace", "legal_page", "legal_version", "list_my_reports", "members_add", "members_list", "members_remove", "members_update", "report", "sync", "tokens_issue", "tokens_list", "tokens_revoke", "verify_publisher", "whoami"},
@@ -381,7 +392,7 @@ type AquaCreateArgs struct {
 	Description Field[string] `json:"description,omitzero"`
 	// The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)
 	BrainRef Field[string] `json:"brain_ref,omitzero"`
-	// The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
+	// The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
 	Program Field[string] `json:"program,omitzero"`
 	// Model identifier (for create/update actions)
 	Model Field[string] `json:"model,omitzero"`
@@ -599,7 +610,7 @@ type AquaUpdateArgs struct {
 	Description Field[*string] `json:"description,omitzero"`
 	// The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)
 	BrainRef Field[*string] `json:"brain_ref,omitzero"`
-	// The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
+	// The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
 	Program Field[*string] `json:"program,omitzero"`
 	// Model identifier (for create/update actions)
 	Model Field[*string] `json:"model,omitzero"`
@@ -1019,6 +1030,195 @@ func (args ConfirmationRequestArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ConfirmationRequest, fields: fields(args)})
+}
+
+// ConnectionsCreateArgs carries arguments for connections.create.
+type ConnectionsCreateArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name string `json:"name"`
+	// The connection's configuration (required for create; update replaces it whole)
+	Config ConnectionsCreateArgsConfig `json:"config"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsCreateArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsCreateArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsCreate, fields: fields(args)})
+}
+
+type ConnectionsCreateArgsConfig struct {
+	// The MCP server's endpoint URL
+	Url Field[string] `json:"url,omitzero"`
+	// HTTP headers. Use 'vault:ENTRY' or 'Bearer vault:ENTRY' to reference a single-field vault entry whose destination covers this connection's URL.
+	Headers Field[map[string]string] `json:"headers,omitzero"`
+	// Request timeout in milliseconds (default: 30000)
+	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
+	// The tools the connection may offer (default: all)
+	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// Allow this connection's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
+	Console Field[bool] `json:"console,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsCreateArgsConfig) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsCreateArgsConfig
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsCreateArgsConfig(value)
+	return nil
+}
+
+// ConnectionsDeleteArgs carries arguments for connections.delete.
+type ConnectionsDeleteArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsDeleteArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsDeleteArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsDelete, fields: fields(args)})
+}
+
+// ConnectionsDisableArgs carries arguments for connections.disable.
+type ConnectionsDisableArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsDisableArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsDisableArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsDisable, fields: fields(args)})
+}
+
+// ConnectionsEnableArgs carries arguments for connections.enable.
+type ConnectionsEnableArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsEnableArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsEnableArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsEnable, fields: fields(args)})
+}
+
+// ConnectionsGetArgs carries arguments for connections.get.
+type ConnectionsGetArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsGetArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsGetArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsGet, fields: fields(args)})
+}
+
+// ConnectionsListArgs carries arguments for connections.list.
+type ConnectionsListArgs struct {
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsListArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsListArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsList, fields: fields(args)})
+}
+
+// ConnectionsRefreshArgs carries arguments for connections.refresh.
+type ConnectionsRefreshArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name Field[string] `json:"name,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsRefreshArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsRefreshArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsRefresh, fields: fields(args)})
+}
+
+// ConnectionsTestArgs carries arguments for connections.test.
+type ConnectionsTestArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsTestArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsTestArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsTest, fields: fields(args)})
+}
+
+// ConnectionsUpdateArgs carries arguments for connections.update.
+type ConnectionsUpdateArgs struct {
+	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	Name string `json:"name"`
+	// The connection's configuration (required for create; update replaces it whole)
+	Config ConnectionsUpdateArgsConfig `json:"config"`
+	// The epoch the caller read with get (required for update; refused when the connection has changed since)
+	Epoch int `json:"epoch"`
+	// Headers that keep the value stored at that epoch, which get shows as [set] and never answers; a name kept is not also given in config.headers
+	KeepHeaders Field[[]string] `json:"keep_headers,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ConnectionsUpdateArgs) MarshalJSON() ([]byte, error) {
+	type fields ConnectionsUpdateArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ConnectionsUpdate, fields: fields(args)})
+}
+
+type ConnectionsUpdateArgsConfig struct {
+	// The MCP server's endpoint URL
+	Url Field[string] `json:"url,omitzero"`
+	// HTTP headers. Use 'vault:ENTRY' or 'Bearer vault:ENTRY' to reference a single-field vault entry whose destination covers this connection's URL.
+	Headers Field[map[string]string] `json:"headers,omitzero"`
+	// Request timeout in milliseconds (default: 30000)
+	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
+	// The tools the connection may offer (default: all)
+	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// Allow this connection's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
+	Console Field[bool] `json:"console,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ConnectionsUpdateArgsConfig) UnmarshalJSON(data []byte) error {
+	type fields ConnectionsUpdateArgsConfig
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ConnectionsUpdateArgsConfig(value)
+	return nil
 }
 
 // DecisionCorrelateArgs carries arguments for decision.correlate.
@@ -2184,348 +2384,6 @@ func (args McpLogStatsArgs) MarshalJSON() ([]byte, error) {
 	}{Action: McpLogStats, fields: fields(args)})
 }
 
-// McpServersCreateArgs carries arguments for mcp_servers.create.
-type McpServersCreateArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-	// Server configuration (required for create; update replaces it whole)
-	Config McpServersCreateArgsConfig `json:"config"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersCreateArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersCreateArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersCreate, fields: fields(args)})
-}
-
-type McpServersCreateArgsConfig struct {
-	// A program's command, run by a shell on the backends service. It never names a vault entry.
-	Command Field[string] `json:"command,omitzero"`
-	// A program's environment. Every value is 'vault:ENTRY' naming a disclosed entry except NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG, which may be literals.
-	Env Field[map[string]string] `json:"env,omitzero"`
-	// Allow this server's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
-	Console Field[bool] `json:"console,omitzero"`
-	// HTTP headers (http). Use 'vault:ENTRY' or 'Bearer vault:ENTRY' to reference a single-field vault entry whose destination covers this server's URL.
-	Headers Field[map[string]string] `json:"headers,omitzero"`
-	// Request timeout in milliseconds (default: 30000)
-	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools the server may offer (default: all)
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
-	// http (default): a tool server elsewhere, at a URL. program: a program CYFR runs on the backends service.
-	Transport Field[string] `json:"transport,omitzero"`
-	// How a program is spoken to: mcp, CYFR speaks MCP to it and offers its tools; driven, a person or a brain runs it.
-	Mark Field[string] `json:"mark,omitzero"`
-	// A program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
-	Home Field[string] `json:"home,omitzero"`
-	// A kept home's disk bound in bytes (default: none beyond the homes volume).
-	HomeMaxBytes Field[int] `json:"home_max_bytes,omitzero"`
-	// A program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host.
-	Hosts Field[[]string] `json:"hosts,omitzero"`
-	// MCP server endpoint URL (http)
-	Url Field[string] `json:"url,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *McpServersCreateArgsConfig) UnmarshalJSON(data []byte) error {
-	type fields McpServersCreateArgsConfig
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = McpServersCreateArgsConfig(value)
-	return nil
-}
-
-// McpServersDeleteArgs carries arguments for mcp_servers.delete.
-type McpServersDeleteArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersDeleteArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersDeleteArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersDelete, fields: fields(args)})
-}
-
-// McpServersDisableArgs carries arguments for mcp_servers.disable.
-type McpServersDisableArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersDisableArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersDisableArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersDisable, fields: fields(args)})
-}
-
-// McpServersEnableArgs carries arguments for mcp_servers.enable.
-type McpServersEnableArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersEnableArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersEnableArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersEnable, fields: fields(args)})
-}
-
-// McpServersGetArgs carries arguments for mcp_servers.get.
-type McpServersGetArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersGetArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersGetArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersGet, fields: fields(args)})
-}
-
-// McpServersListArgs carries arguments for mcp_servers.list.
-type McpServersListArgs struct {
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersListArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersListArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersList, fields: fields(args)})
-}
-
-// McpServersOpenArgs carries arguments for mcp_servers.open.
-type McpServersOpenArgs struct {
-	// The program's server name; its command runs in its own folder
-	Name string `json:"name"`
-	// Words to follow the program's command, as a person typed them (at most 64)
-	TerminalArgs Field[[]string] `json:"terminal_args,omitzero"`
-	// The terminal's rows, 1 to 1000 (default 24)
-	Rows Field[int] `json:"rows,omitzero"`
-	// The terminal's columns, 1 to 1000 (default 80)
-	Cols Field[int] `json:"cols,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersOpenArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersOpenArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersOpen, fields: fields(args)})
-}
-
-// McpServersRefreshArgs carries arguments for mcp_servers.refresh.
-type McpServersRefreshArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name Field[string] `json:"name,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersRefreshArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersRefreshArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersRefresh, fields: fields(args)})
-}
-
-// McpServersRemoveDiskArgs carries arguments for mcp_servers.remove_disk.
-type McpServersRemoveDiskArgs struct {
-	// The id (usr_…) of a person whose athanor is archived; their files in /work, every program's folder and those programs' sign-ins are removed
-	Person string `json:"person"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersRemoveDiskArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersRemoveDiskArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersRemoveDisk, fields: fields(args)})
-}
-
-// McpServersResetHomeArgs carries arguments for mcp_servers.reset_home.
-type McpServersResetHomeArgs struct {
-	// The program's server name; its kept home is emptied, under the same uid
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersResetHomeArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersResetHomeArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersResetHome, fields: fields(args)})
-}
-
-// McpServersRestartArgs carries arguments for mcp_servers.restart.
-type McpServersRestartArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersRestartArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersRestartArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersRestart, fields: fields(args)})
-}
-
-// McpServersSignInArgs carries arguments for mcp_servers.sign_in.
-type McpServersSignInArgs struct {
-	// The program's server name; a program CYFR drives
-	Name string `json:"name"`
-	// The row's id as the caller read it; another row of the name is refused
-	Id string `json:"id"`
-	// The row's epoch as the caller read it; a row changed since is refused
-	Epoch int `json:"epoch"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersSignInArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersSignInArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersSignIn, fields: fields(args)})
-}
-
-// McpServersSignInCodeArgs carries arguments for mcp_servers.sign_in_code.
-type McpServersSignInCodeArgs struct {
-	// The program's server name, whose sign-in this caller started
-	Name string `json:"name"`
-	// The row's id as the caller read it; another row of the name is refused
-	Id string `json:"id"`
-	// The row's epoch as the caller read it; a row changed since is refused
-	Epoch int `json:"epoch"`
-	// The code the sign-in page showed, for a sign-in that takes one; none for the others
-	Code Field[string] `json:"code,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersSignInCodeArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersSignInCodeArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersSignInCode, fields: fields(args)})
-}
-
-// McpServersTestArgs carries arguments for mcp_servers.test.
-type McpServersTestArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersTestArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersTestArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersTest, fields: fields(args)})
-}
-
-// McpServersUpdateArgs carries arguments for mcp_servers.update.
-type McpServersUpdateArgs struct {
-	// Server name (required for every action but list; refresh without one refreshes every enabled server)
-	Name string `json:"name"`
-	// Server configuration (required for create; update replaces it whole)
-	Config McpServersUpdateArgsConfig `json:"config"`
-	// The epoch the caller read with get (required for update; refused when the server has changed since)
-	Epoch int `json:"epoch"`
-	// Headers of a tool server that keep the value stored at that epoch, which get shows as [set] and never answers; a name kept is not also given in config.headers
-	KeepHeaders Field[[]string] `json:"keep_headers,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersUpdateArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersUpdateArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersUpdate, fields: fields(args)})
-}
-
-type McpServersUpdateArgsConfig struct {
-	// A program's command, run by a shell on the backends service. It never names a vault entry.
-	Command Field[string] `json:"command,omitzero"`
-	// A program's environment. Every value is 'vault:ENTRY' naming a disclosed entry except NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG, which may be literals.
-	Env Field[map[string]string] `json:"env,omitzero"`
-	// Allow this server's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
-	Console Field[bool] `json:"console,omitzero"`
-	// HTTP headers (http). Use 'vault:ENTRY' or 'Bearer vault:ENTRY' to reference a single-field vault entry whose destination covers this server's URL.
-	Headers Field[map[string]string] `json:"headers,omitzero"`
-	// Request timeout in milliseconds (default: 30000)
-	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools the server may offer (default: all)
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
-	// http (default): a tool server elsewhere, at a URL. program: a program CYFR runs on the backends service.
-	Transport Field[string] `json:"transport,omitzero"`
-	// How a program is spoken to: mcp, CYFR speaks MCP to it and offers its tools; driven, a person or a brain runs it.
-	Mark Field[string] `json:"mark,omitzero"`
-	// A program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
-	Home Field[string] `json:"home,omitzero"`
-	// A kept home's disk bound in bytes (default: none beyond the homes volume).
-	HomeMaxBytes Field[int] `json:"home_max_bytes,omitzero"`
-	// A program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host.
-	Hosts Field[[]string] `json:"hosts,omitzero"`
-	// MCP server endpoint URL (http)
-	Url Field[string] `json:"url,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *McpServersUpdateArgsConfig) UnmarshalJSON(data []byte) error {
-	type fields McpServersUpdateArgsConfig
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = McpServersUpdateArgsConfig(value)
-	return nil
-}
-
-// McpServersUpgradeArgs carries arguments for mcp_servers.upgrade.
-type McpServersUpgradeArgs struct {
-	// The program's server name; a program CYFR drives
-	Name string `json:"name"`
-	// The row's id as the caller read it; another row of the name is refused
-	Id string `json:"id"`
-	// The row's epoch as the caller read it; a row changed since is refused
-	Epoch int `json:"epoch"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpServersUpgradeArgs) MarshalJSON() ([]byte, error) {
-	type fields McpServersUpgradeArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpServersUpgrade, fields: fields(args)})
-}
-
 // NotesForgetArgs carries arguments for notes.forget.
 type NotesForgetArgs struct {
 	// What the note is called (keep, pin, read, forget)
@@ -2877,6 +2735,334 @@ func (args PolicyLogListArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PolicyLogList, fields: fields(args)})
+}
+
+// ProgramsCreateArgs carries arguments for programs.create.
+type ProgramsCreateArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+	// The program's configuration (update replaces it whole)
+	Config ProgramsCreateArgsConfig `json:"config"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsCreateArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsCreateArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsCreate, fields: fields(args)})
+}
+
+type ProgramsCreateArgsConfig struct {
+	// How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required to add one; an update names none, since it never changes.
+	Talk Field[string] `json:"talk,omitzero"`
+	// The program's command, run by a shell on the backends service. It never names a vault entry.
+	Command Field[string] `json:"command,omitzero"`
+	// The program's environment. Every value is 'vault:ENTRY' naming a disclosed entry except NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG, which may be literals.
+	Env Field[map[string]string] `json:"env,omitzero"`
+	// Allow an mcp program's tools to be called from the console (external plane). Default false: they are reachable only from inside a chain.
+	Console Field[bool] `json:"console,omitzero"`
+	// Request timeout in milliseconds (default: 30000)
+	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
+	// The tools an mcp program may offer (default: all)
+	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// The program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
+	Home Field[string] `json:"home,omitzero"`
+	// A kept home's disk bound in bytes (default: none beyond the homes volume).
+	HomeMaxBytes Field[int] `json:"home_max_bytes,omitzero"`
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host.
+	Hosts Field[[]string] `json:"hosts,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsCreateArgsConfig) UnmarshalJSON(data []byte) error {
+	type fields ProgramsCreateArgsConfig
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsCreateArgsConfig(value)
+	return nil
+}
+
+// ProgramsDeleteArgs carries arguments for programs.delete.
+type ProgramsDeleteArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsDeleteArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsDeleteArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsDelete, fields: fields(args)})
+}
+
+// ProgramsDisableArgs carries arguments for programs.disable.
+type ProgramsDisableArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsDisableArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsDisableArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsDisable, fields: fields(args)})
+}
+
+// ProgramsEnableArgs carries arguments for programs.enable.
+type ProgramsEnableArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsEnableArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsEnableArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsEnable, fields: fields(args)})
+}
+
+// ProgramsGetArgs carries arguments for programs.get.
+type ProgramsGetArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsGetArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsGetArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsGet, fields: fields(args)})
+}
+
+// ProgramsListArgs carries arguments for programs.list.
+type ProgramsListArgs struct {
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsListArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsListArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsList, fields: fields(args)})
+}
+
+// ProgramsOpenArgs carries arguments for programs.open.
+type ProgramsOpenArgs struct {
+	// The program's name; its command runs in its own folder
+	Name string `json:"name"`
+	// Words to follow the program's command, as a person typed them (at most 64)
+	TerminalArgs Field[[]string] `json:"terminal_args,omitzero"`
+	// The terminal's rows, 1 to 1000 (default 24)
+	Rows Field[int] `json:"rows,omitzero"`
+	// The terminal's columns, 1 to 1000 (default 80)
+	Cols Field[int] `json:"cols,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsOpenArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsOpenArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsOpen, fields: fields(args)})
+}
+
+// ProgramsRefreshArgs carries arguments for programs.refresh.
+type ProgramsRefreshArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name Field[string] `json:"name,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsRefreshArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsRefreshArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsRefresh, fields: fields(args)})
+}
+
+// ProgramsRemoveDiskArgs carries arguments for programs.remove_disk.
+type ProgramsRemoveDiskArgs struct {
+	// The id (usr_…) of a person whose athanor is archived; their files in /work, every program's folder and those programs' sign-ins are removed
+	Person string `json:"person"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsRemoveDiskArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsRemoveDiskArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsRemoveDisk, fields: fields(args)})
+}
+
+// ProgramsResetHomeArgs carries arguments for programs.reset_home.
+type ProgramsResetHomeArgs struct {
+	// The program's name; its kept home is emptied, under the same uid
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsResetHomeArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsResetHomeArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsResetHome, fields: fields(args)})
+}
+
+// ProgramsRestartArgs carries arguments for programs.restart.
+type ProgramsRestartArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsRestartArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsRestartArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsRestart, fields: fields(args)})
+}
+
+// ProgramsSignInArgs carries arguments for programs.sign_in.
+type ProgramsSignInArgs struct {
+	// The program's name; a program a brain drives
+	Name string `json:"name"`
+	// The row's id as the caller read it; another row of the name is refused
+	Id string `json:"id"`
+	// The row's epoch as the caller read it; a row changed since is refused
+	Epoch int `json:"epoch"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsSignInArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsSignInArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsSignIn, fields: fields(args)})
+}
+
+// ProgramsSignInCodeArgs carries arguments for programs.sign_in_code.
+type ProgramsSignInCodeArgs struct {
+	// The program's name, whose sign-in this caller started
+	Name string `json:"name"`
+	// The row's id as the caller read it; another row of the name is refused
+	Id string `json:"id"`
+	// The row's epoch as the caller read it; a row changed since is refused
+	Epoch int `json:"epoch"`
+	// The code the sign-in page showed, for a sign-in that takes one; none for the others
+	Code Field[string] `json:"code,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsSignInCodeArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsSignInCodeArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsSignInCode, fields: fields(args)})
+}
+
+// ProgramsTestArgs carries arguments for programs.test.
+type ProgramsTestArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsTestArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsTestArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsTest, fields: fields(args)})
+}
+
+// ProgramsUpdateArgs carries arguments for programs.update.
+type ProgramsUpdateArgs struct {
+	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	Name string `json:"name"`
+	// The program's configuration (update replaces it whole)
+	Config ProgramsUpdateArgsConfig `json:"config"`
+	// The epoch the caller read with get (refused when the program has changed since)
+	Epoch int `json:"epoch"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsUpdateArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsUpdateArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsUpdate, fields: fields(args)})
+}
+
+type ProgramsUpdateArgsConfig struct {
+	// How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required to add one; an update names none, since it never changes.
+	Talk Field[string] `json:"talk,omitzero"`
+	// The program's command, run by a shell on the backends service. It never names a vault entry.
+	Command Field[string] `json:"command,omitzero"`
+	// The program's environment. Every value is 'vault:ENTRY' naming a disclosed entry except NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG, which may be literals.
+	Env Field[map[string]string] `json:"env,omitzero"`
+	// Allow an mcp program's tools to be called from the console (external plane). Default false: they are reachable only from inside a chain.
+	Console Field[bool] `json:"console,omitzero"`
+	// Request timeout in milliseconds (default: 30000)
+	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
+	// The tools an mcp program may offer (default: all)
+	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// The program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
+	Home Field[string] `json:"home,omitzero"`
+	// A kept home's disk bound in bytes (default: none beyond the homes volume).
+	HomeMaxBytes Field[int] `json:"home_max_bytes,omitzero"`
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host.
+	Hosts Field[[]string] `json:"hosts,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsUpdateArgsConfig) UnmarshalJSON(data []byte) error {
+	type fields ProgramsUpdateArgsConfig
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsUpdateArgsConfig(value)
+	return nil
+}
+
+// ProgramsUpgradeArgs carries arguments for programs.upgrade.
+type ProgramsUpgradeArgs struct {
+	// The program's name; a program a brain drives
+	Name string `json:"name"`
+	// The row's id as the caller read it; another row of the name is refused
+	Id string `json:"id"`
+	// The row's epoch as the caller read it; a row changed since is refused
+	Epoch int `json:"epoch"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsUpgradeArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsUpgradeArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsUpgrade, fields: fields(args)})
 }
 
 // QuestionAnswerArgs carries arguments for question.answer.
