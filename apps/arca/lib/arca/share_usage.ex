@@ -75,7 +75,7 @@ defmodule Arca.ShareUsage do
       when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
     Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.claim", fn ->
       Arca.Repo.locking_transaction(fn ->
-        athanor_id |> claim!(share_id, user_id, admitted) |> Arca.Repo.committed()
+        actor |> claim!(share_id, user_id, admitted) |> Arca.Repo.committed()
       end)
     end)
   end
@@ -86,12 +86,12 @@ defmodule Arca.ShareUsage do
 
   @doc """
   `claim/4` as a step of the caller's locking transaction, for the share
-  `share_id` of the athanor `athanor_id`: a run's admission
+  `share_id` of the actor's athanor: a run's admission
   (`Arca.Execution.admit/3`) counts a visit's use in its own transaction,
   so a run refused there counts nothing. Answers what `claim/4` answers;
   a refusal writes nothing, and the caller rolls back on it.
   """
-  @spec claim!(String.t(), String.t(), String.t(), Arca.Shares.audience()) ::
+  @spec claim!(Prima.Actor.t(), String.t(), String.t(), Arca.Shares.audience()) ::
           {:ok, %{day: Date.t(), person: pos_integer(), total: pos_integer()}}
           | {:error,
              {:connection_cap, DateTime.t()}
@@ -99,9 +99,9 @@ defmodule Arca.ShareUsage do
              | :audience_changed
              | :not_found}
   # arca:db-raise-ok a step inside the caller's transaction.
-  def claim!(athanor_id, share_id, user_id, %{} = admitted)
+  def claim!(%Prima.Actor{athanor_id: athanor_id} = actor, share_id, user_id, %{} = admitted)
       when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
-    Arca.Repo.Errors.bound!()
+    Arca.Repo.Errors.bound!(actor)
 
     with {:ok, {person_cap, total_cap}} <- claimable(athanor_id, share_id, user_id, admitted) do
       day = DateTime.to_date(Arca.ServerMetaStorage.now!())

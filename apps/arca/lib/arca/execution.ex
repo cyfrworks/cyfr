@@ -290,7 +290,7 @@ defmodule Arca.Execution do
       # A visit's use of its share, read and counted here, after the
       # standing: who may start a visit's run is the share as this
       # transaction reads it, never an earlier read.
-      share_used!(athanor_id, Keyword.get(opts, :share_use))
+      share_used!(actor, Keyword.get(opts, :share_use))
 
       # Who holds the attempt: a worker service's boot, or, held here, the
       # owner of the slot this transaction verifies, which a `:boot_id` the
@@ -402,11 +402,11 @@ defmodule Arca.Execution do
   # rollback: a share that no longer admits the visitor, or a set cap
   # reached.
   # arca:db-raise-ok inside admit's transaction
-  defp share_used!(_athanor_id, nil), do: :ok
+  defp share_used!(_actor, nil), do: :ok
 
-  defp share_used!(athanor_id, %{share_id: share_id, user_id: user_id, admitted: admitted})
+  defp share_used!(actor, %{share_id: share_id, user_id: user_id, admitted: admitted})
        when is_binary(share_id) and is_binary(user_id) do
-    case Arca.ShareUsage.claim!(athanor_id, share_id, user_id, admitted) do
+    case Arca.ShareUsage.claim!(actor, share_id, user_id, admitted) do
       {:ok, _counted} -> :ok
       {:error, {:connection_cap, _reset_at}} -> Arca.Repo.rollback(:connection_cap)
       {:error, _not_admitted} -> Arca.Repo.rollback(:share_not_admitted)
