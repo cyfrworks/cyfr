@@ -10,7 +10,7 @@ defmodule Opus.Programs.Mcp do
 
   One process per program row in use, keyed by its CYFR, name and athanor
   (`key/3`), its registration naming the opening it serves and the digest
-  of what it runs (`registration/1`), under this module's registry and
+  of what it runs, under this module's registry and
   dynamic supervisor in `Opus.Supervisor`. It is started on demand
   (`started/2`, `ensure_started/2`) and never restarted by its supervisor:
   one that stops is started again by its next use, so no program's failures
@@ -198,16 +198,13 @@ defmodule Opus.Programs.Mcp do
   @spec key(Prima.Instance.t(), String.t(), String.t()) :: {String.t(), String.t(), String.t()}
   def key(%Prima.Instance{id: id}, name, athanor_id), do: {id, name, athanor_id}
 
-  @doc """
-  A client's registry value: the activation of the opening it serves and
-  a SHA-256 over what it runs — the row, its epoch, its command, its env
-  templates (names and vault references, never resolved values), its
-  timeout and its kept home. Every write to a row raises its epoch, so a
-  changed row, a row deleted and made again under its name, or a later
-  opening of the CYFR replaces the process before the next call.
-  """
-  @spec registration(keyword()) :: {String.t(), binary()}
-  def registration(config) do
+  # A client's registry value: the activation of the opening it serves and
+  # a SHA-256 over what it runs — the row, its epoch, its command, its env
+  # templates (names and vault references, never resolved values), its
+  # timeout and its kept home. Every write to a row raises its epoch, so a
+  # changed row, a row deleted and made again under its name, or a later
+  # opening of the CYFR replaces the process before the next call.
+  defp registration(config) do
     fields =
       {config[:id], config[:epoch], config[:command], config[:env] || %{}, config[:timeout_ms],
        config[:home_id]}
@@ -282,12 +279,10 @@ defmodule Opus.Programs.Mcp do
     end
   end
 
-  @doc false
   # What a client runs, from its stored row: its id, name, epoch, command,
   # env templates (resolved by the backends service at its start), its
   # kept home and its timeout; `registration/1` digests it.
-  @spec config(map(), Sanctum.Context.t()) :: keyword()
-  def config(row, ctx) do
+  defp config(row, ctx) do
     [
       id: row.id,
       name: row.name,
