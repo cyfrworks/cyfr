@@ -605,13 +605,42 @@ describe("shell verbs go over the port", () => {
     }
   })
 
+  test("a link is answered with its place in the text, so a page draws what the SDK found and searches nothing", async () => {
+    const {api} = await frameClient()
+    for (const [text, urls] of [
+      // An address found again inside a longer one before it, and one inside a word before it.
+      ["see https://example.org/a and https://example.org", ["https://example.org/a", "https://example.org"]],
+      ["xhttps://example.org then https://example.org", ["https://example.org"]],
+      // A repeated address at each place, punctuation and a wide character before it.
+      ['(https://a.example), é "https://a.example" https://a.example.', ["https://a.example", "https://a.example", "https://a.example"]]
+    ]) {
+      const found = api.links(text)
+      assert.deepEqual(
+        found.map(({url}) => url),
+        urls,
+        text
+      )
+      let end = 0
+      for (const link of found) {
+        assert.deepEqual(Object.keys(link), ["url", "start", "end"], text)
+        assert.equal(text.slice(link.start, link.end), link.url, text)
+        assert.ok(link.start >= end, text)
+        end = link.end
+      }
+    }
+    assert.deepEqual(api.links("see https://example.org/a and https://example.org"), [
+      {url: "https://example.org/a", start: 4, end: 25},
+      {url: "https://example.org", start: 30, end: 49}
+    ])
+  })
+
   test("a card's link is found in its text and opened by the card, its revision and the link", async () => {
     const {api, handshake} = await frameClient()
     const shell = handshake()
     await eventually(() => api.frame === FRAME)
 
     const text = "Book it (https://example.com/plan?week=12), not javascript:alert(1) or https://a@b.example."
-    assert.deepEqual(api.links(text), ["https://example.com/plan?week=12"])
+    assert.deepEqual(api.links(text), [{url: "https://example.com/plan?week=12", start: 9, end: 41}])
     assert.deepEqual(api.links(42), [])
 
     const received = nextMessage(shell)

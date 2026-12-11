@@ -212,13 +212,25 @@
       }
     };
   }
-  var WHITE_SPACE = /[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/;
+  var WORD = /[^\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g;
   var LEADING = /^[([<"']+/;
   var TRAILING = /[.,;:!?)\]>"']+$/;
   var LINK = /^https?:\/\/((?:\[[^\]/]*\]|[^:[\]/?#@]+)(?::[0-9]*)?)(?:[/?#]|$)/i;
   function links(text) {
+    var _a, _b;
     if (!isText(text)) return [];
-    return text.split(WHITE_SPACE).map((word) => word.replace(LEADING, "").replace(TRAILING, "")).filter((word) => !word.includes("\\") && LINK.test(word));
+    const found = [];
+    const words = new RegExp(WORD);
+    for (let match = words.exec(text); match !== null; match = words.exec(text)) {
+      const [word] = match;
+      const { index } = match;
+      const lead = (_b = (_a = word.match(LEADING)) == null ? void 0 : _a[0].length) != null ? _b : 0;
+      const url = word.slice(lead).replace(TRAILING, "");
+      if (url.includes("\\") || !LINK.test(url)) continue;
+      const start = index + lead;
+      found.push(Object.freeze({ url, start, end: start + url.length }));
+    }
+    return found;
   }
   var EVENT_TOKEN = /^[0-9a-f]{32}$/;
   var isEventToken = (token) => typeof token === "string" && EVENT_TOKEN.test(token);
@@ -1247,10 +1259,13 @@
       /**
        * The links of a text, e.g. a card's, for the page to draw, in order:
        * each `http` or `https` address standing as a word of its own, the
-       * punctuation around it left out. A `javascript:` address, a word that
-       * only resembles an address and one that names a user stay text.
+       * punctuation around it left out, as `{url, start, end}`, its place in
+       * the text, so `text.slice(start, end)` is `url` and no two overlap:
+       * the page draws each where it stands and searches nothing. A
+       * `javascript:` address, a word that only resembles an address and one
+       * that names a user stay text.
        * @param {string} text
-       * @returns {string[]}
+       * @returns {{url: string, start: number, end: number}[]}
        */
       links(text) {
         return links(text);
@@ -1258,7 +1273,7 @@
       /**
        * Ask the shell to open a link drawn from a card's text: the card's id,
        * the revision whose text the page read it from, and the link as
-       * `links` found it. CYFR opens it only when it finds that link in the
+       * `url` of what `links` found. CYFR opens it only when it finds that link in the
        * card's stored text at that revision, on a card the canvas is shown;
        * while the person's press still counts it opens at once, and otherwise
        * CYFR draws the link for the person to press. Answers what came of it

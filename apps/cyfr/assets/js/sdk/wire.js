@@ -416,24 +416,34 @@ export function answerLines(kind) {
 // ---- links in a card's text ---------------------------------------------------
 
 // The links of a text for a canvas to draw, in order, a repeated one at each
-// place: the text split at Unicode's White_Space characters (U+FEFF is not
-// one), each word stripped of a leading run of `( [ < " '` and a trailing
-// run of `. , ; : ! ? ) ] > " '`, and kept when it begins `http://` or
-// `https://` in any case, names a host, and holds no userinfo and no
-// backslash. It is `Prima.Links.of/1`'s grammar for drawing alone: the shell
-// opens a card's link only when its own check finds it in the card's stored
-// text, so no vector ties the two.
-const WHITE_SPACE = /[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/
+// place, each with its place in the text: `{url, start, end}`, the offsets
+// into the string given, so `text.slice(start, end)` is `url` and no two
+// overlap. A word is a run of the text between Unicode's White_Space
+// characters (U+FEFF is not one), stripped of a leading run of `( [ < " '`
+// and a trailing run of `. , ; : ! ? ) ] > " '`, and is a link when it
+// begins `http://` or `https://` in any case, names a host, and holds no
+// userinfo and no backslash. It is `Prima.Links.of/1`'s grammar for drawing
+// alone: the shell opens a card's link only when its own check finds it in
+// the card's stored text, so no vector ties the two.
+const WORD = /[^\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g
 const LEADING = /^[([<"']+/
 const TRAILING = /[.,;:!?)\]>"']+$/
 const LINK = /^https?:\/\/((?:\[[^\]/]*\]|[^:[\]/?#@]+)(?::[0-9]*)?)(?:[/?#]|$)/i
 
 export function links(text) {
   if (!isText(text)) return []
-  return text
-    .split(WHITE_SPACE)
-    .map((word) => word.replace(LEADING, "").replace(TRAILING, ""))
-    .filter((word) => !word.includes("\\") && LINK.test(word))
+  const found = []
+  const words = new RegExp(WORD)
+  for (let match = words.exec(text); match !== null; match = words.exec(text)) {
+    const [word] = match
+    const {index} = match
+    const lead = word.match(LEADING)?.[0].length ?? 0
+    const url = word.slice(lead).replace(TRAILING, "")
+    if (url.includes("\\") || !LINK.test(url)) continue
+    const start = index + lead
+    found.push(Object.freeze({url, start, end: start + url.length}))
+  }
+  return found
 }
 
 // ---- a run's events pushed to a page ---------------------------------------

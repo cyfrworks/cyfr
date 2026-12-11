@@ -358,7 +358,10 @@ describe("a card's change and its link agree with the fixture", () => {
     assert.ok(opens.length > 0)
     for (const {message} of opens) {
       assert.ok(isLinkOpen(message.args))
-      assert.deepEqual(links(message.args.url), [message.args.url])
+      assert.deepEqual(
+        links(message.args.url).map(({url}) => url),
+        [message.args.url]
+      )
     }
     const refused = fixture.shell_invalid.filter(({message}) => message?.verb === "open")
     assert.ok(refused.some(({why}) => why === "an open naming both a tincture and a card's link"))

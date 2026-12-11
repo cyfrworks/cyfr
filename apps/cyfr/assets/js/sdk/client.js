@@ -1163,10 +1163,13 @@ export function createClient({
     /**
      * The links of a text, e.g. a card's, for the page to draw, in order:
      * each `http` or `https` address standing as a word of its own, the
-     * punctuation around it left out. A `javascript:` address, a word that
-     * only resembles an address and one that names a user stay text.
+     * punctuation around it left out, as `{url, start, end}`, its place in
+     * the text, so `text.slice(start, end)` is `url` and no two overlap:
+     * the page draws each where it stands and searches nothing. A
+     * `javascript:` address, a word that only resembles an address and one
+     * that names a user stay text.
      * @param {string} text
-     * @returns {string[]}
+     * @returns {{url: string, start: number, end: number}[]}
      */
     links(text) {
       return links(text)
@@ -1175,7 +1178,7 @@ export function createClient({
     /**
      * Ask the shell to open a link drawn from a card's text: the card's id,
      * the revision whose text the page read it from, and the link as
-     * `links` found it. CYFR opens it only when it finds that link in the
+     * `url` of what `links` found. CYFR opens it only when it finds that link in the
      * card's stored text at that revision, on a card the canvas is shown;
      * while the person's press still counts it opens at once, and otherwise
      * CYFR draws the link for the person to press. Answers what came of it
