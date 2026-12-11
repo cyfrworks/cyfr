@@ -2504,7 +2504,8 @@ defmodule PrismWeb.ShellCanvasTest do
         canvas: "t:local.board:1.0.0",
         acts: [%{"card" => card, "act" => "dismiss"}],
         person_id: actor.user_id,
-        origin: :interactive
+        origin: :interactive,
+        frame_credential: Arca.Test.Cards.frame!(actor, thread.id, actor.user_id).id
       })
   end
 

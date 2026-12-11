@@ -556,7 +556,8 @@ defmodule Arca.OneStoreFenceTest do
           canvas: "t:alice.board:1.2.0",
           acts: [%{"card" => card, "act" => "dismiss"}],
           person_id: ann,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(a, id, ann).id
         })
       end
 

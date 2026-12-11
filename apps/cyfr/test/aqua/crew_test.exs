@@ -4057,12 +4057,15 @@ defmodule Aqua.CrewTest do
     defp question!(ctx, thread, key), do: card!(ctx, thread, key).card.question
 
     # A canvas's send through the gate, under the context the shell's
-    # dispatcher gives it: the frame's thread and the canvas's reference.
+    # dispatcher gives it: the frame's thread, the canvas's reference and
+    # the frame's credential, a live row the act reads at its commit.
     defp sent!(ctx, frame, acts, canvas \\ @canvas) do
+      credential = Arca.Test.Cards.frame!(actor(ctx), frame, ctx.user_id).id
+
       assert {:ok, %{acts: [_ | _]}} =
                Sanctum.Gate.call_external(
                  "card",
-                 %{ctx | frame_thread: frame, frame_ref: canvas},
+                 %{ctx | frame_thread: frame, frame_ref: canvas, frame_credential: credential},
                  %{"action" => "act", "acts" => acts}
                )
 

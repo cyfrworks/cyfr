@@ -796,7 +796,8 @@ defmodule Aqua.Providers.WorkspaceTest do
           canvas: "t:alice.board:1.0.0",
           acts: [%{"card" => card.id, "act" => "dismiss"}],
           person_id: ctx.user_id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(actor(ctx), workspace.id, ctx.user_id).id
         })
 
       assert thread(ctx, workspace.id).workspace_state == "open"

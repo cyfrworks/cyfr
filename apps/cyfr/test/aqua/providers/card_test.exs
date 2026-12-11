@@ -225,7 +225,15 @@ defmodule Aqua.Providers.CardTest do
   defp act(ctx, acts),
     do: Sanctum.Gate.call_external("card", ctx, %{"action" => "act", "acts" => acts})
 
-  defp framed(ctx, frame), do: %{ctx | frame_thread: frame, frame_ref: @canvas}
+  # A canvas's frame bound to `frame`, its credential a live row the act
+  # reads at its commit (none for a frame bound to no thread).
+  defp framed(ctx, frame) do
+    credential =
+      if is_binary(frame),
+        do: Arca.Test.Cards.frame!(Sanctum.Context.actor(ctx), frame, ctx.user_id).id
+
+    %{ctx | frame_thread: frame, frame_ref: @canvas, frame_credential: credential}
+  end
 
   # The dismissal of a card, sent from the canvas of `thread`.
   defp dismiss!(ctx, thread, card_id) do

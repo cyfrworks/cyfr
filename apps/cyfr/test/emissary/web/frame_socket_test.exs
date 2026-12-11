@@ -2099,10 +2099,19 @@ defmodule Emissary.Web.FrameSocketTest do
       actor = Sanctum.Context.actor(alice)
       {:ok, day} = Arca.Test.Days.thread(actor)
 
-      {:ok, %{turn: turn}} =
+      {:ok, %{turn: accepted}} =
         Arca.TurnStorage.accept_message(actor, day.id, %{
           message: %{author: alice.user_id, sent_by: "person", content: "go"},
           turn: %{agent: "aqua", requested_by: alice.user_id, origin: :interactive}
+        })
+
+      # Started, as the loop starts one: Aqua writes there under its stamp.
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, accepted.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: accepted.fence
         })
 
       {:ok, [%{id: card, revision: base}]} =

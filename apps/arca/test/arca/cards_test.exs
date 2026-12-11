@@ -170,14 +170,43 @@ defmodule Arca.CardsTest do
     })
   end
 
+  # A send from a live frame of the actor's person bound to `frame`, the
+  # thread's own binding unless named.
   defp canvas(actor, thread, acts, frame \\ nil) do
+    binding = frame || thread.id
+
     Cards.send(actor, thread.id, %{
-      frame: frame || thread.id,
+      frame: binding,
       canvas: @canvas,
       acts: acts,
       person_id: actor.user_id,
-      origin: :interactive
+      origin: :interactive,
+      frame_credential: if(is_binary(binding), do: own_frame!(actor, binding).id)
     })
+  end
+
+  # A send from the frame `frame`, a credential row, bound to `binding`.
+  defp own_send(actor, thread, frame, acts, binding \\ nil) do
+    Cards.send(actor, thread.id, %{
+      frame: binding || thread.id,
+      canvas: @canvas,
+      acts: acts,
+      person_id: actor.user_id,
+      origin: :interactive,
+      frame_credential: frame.id
+    })
+  end
+
+  defp own_frame!(actor, binding), do: Arca.Test.Cards.frame!(actor, binding)
+
+  # The workspace thread's own canvas named, by a turn that then ends.
+  defp name!(actor, workspace, canvas) do
+    turn = turn!(actor, workspace)
+
+    {:ok, _} =
+      Threads.name_workspace(actor, turn.id, workspace.id, %{fence: turn.fence, canvas: canvas})
+
+    cancel!(actor, turn)
   end
 
   defp card(actor, thread, id) do
@@ -959,6 +988,46 @@ defmodule Arca.CardsTest do
   # ---- a canvas's send -----------------------------------------------------
 
   describe "a canvas's send" do
+    # The provider names the frame's credential; every end of an own
+    # thread's frame (its canvas named anew, the person's layout
+    # published) revokes it, so it is read live at the act's commit, as a
+    # shared thread's act reads it.
+    test "in an own thread needs its frame's credential live at commit: a canvas named anew " <>
+           "and a layout published each revoke it, and nothing lands",
+         %{actor: actor} do
+      workspace = workspace!(actor)
+      [%{id: id}] = aqua!(actor, workspace, [%{"title" => "Plan"}])
+      named = own_frame!(actor, workspace.id)
+      name!(actor, workspace, "t:bob.kanban")
+      before = length(rows(workspace.id))
+
+      assert {:error, :revoked} =
+               own_send(actor, workspace, named, [change(id, %{"text" => "x"}, 1)])
+
+      assert length(rows(workspace.id)) == before
+
+      # A person whose id a layout names.
+      person = %{actor | user_id: "usr_cards_layout"}
+      day = day!(person)
+      [%{id: daily_card}] = aqua!(person, day, [%{"title" => "Today"}])
+      drawn = own_frame!(person, "daily")
+
+      {:ok, _} =
+        Arca.Layouts.publish(
+          person,
+          person.user_id,
+          %Prima.Layout{Prima.Layout.default() | daily: "t:bob.day", workspace: "t:bob.work"},
+          0
+        )
+
+      before = length(rows(day.id))
+
+      assert {:error, :revoked} =
+               own_send(person, day, drawn, [change(daily_card, %{"text" => "x"}, 1)], "daily")
+
+      assert length(rows(day.id)) == before
+    end
+
     test "every act or none: three changes write three rows in the server's voice, of no turn, each naming the canvas",
          %{actor: actor} do
       workspace = workspace!(actor)
@@ -1021,7 +1090,8 @@ defmodule Arca.CardsTest do
                  canvas: "not a reference",
                  acts: [change.(a, "x")],
                  person_id: actor.user_id,
-                 origin: :interactive
+                 origin: :interactive,
+                 frame_credential: own_frame!(actor, workspace.id).id
                })
     end
 

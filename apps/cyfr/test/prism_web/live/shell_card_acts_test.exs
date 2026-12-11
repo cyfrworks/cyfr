@@ -626,7 +626,8 @@ defmodule PrismWeb.ShellCardActsTest do
           canvas: "t:alice.board:1.0.0",
           acts: [%{"card" => group.id, "act" => "dismiss"}],
           person_id: actor.user_id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(actor, daily.id, actor.user_id).id
         })
 
       # A card the stream publishes for another thread alone.

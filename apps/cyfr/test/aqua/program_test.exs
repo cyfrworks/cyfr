@@ -9157,7 +9157,8 @@ defmodule Aqua.ProgramTest do
         canvas: canvas,
         acts: [Map.put(act, "base", base)],
         person_id: ctx.user_id,
-        origin: :interactive
+        origin: :interactive,
+        frame_credential: Arca.Test.Cards.frame!(actor, thread.id, ctx.user_id).id
       })
 
     Map.merge(act, %{"key" => key, "title" => "Groceries", "canvas" => canvas})

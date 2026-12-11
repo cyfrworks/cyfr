@@ -667,7 +667,11 @@ defmodule Arca.Cards do
   `:unbound`); `:canvas`, the pinned reference of the canvas whose frame
   sent it; `:acts`, each an entry as `card.act` takes one (`card`, `act`
   and that act's fields); `:person_id` and
-  `:origin`, whose session sent it. A frame bound to no thread is
+  `:origin`, whose session sent it; `:frame_credential`, the frame's
+  credential row, read live in the send's transaction after the thread's
+  lock, the person's, bound to the frame's binding (`{:error, :revoked}`
+  otherwise, as a canvas named anew or a layout published leaves a frame
+  that no longer draws the thread). A frame bound to no thread is
   `{:error, :unbound}`, one bound to another thread than `thread_id`
   `{:error, :frame_mismatch}`, and a list of no act `{:error, :no_acts}`,
   each with nothing written or announced. Each entry is checked in order
@@ -791,6 +795,7 @@ defmodule Arca.Cards do
     unless frame == thread.id or (frame == "daily" and thread.kind == "daily"),
       do: Repo.rollback(:frame_mismatch)
 
+    own_live!(actor, attrs, frame)
     scope = scope!(actor, thread)
     sent = plan_acts!(attrs, scope, thread, DateTime.utc_now(), nil)
     rows = Enum.reverse(sent.written)
@@ -1860,13 +1865,37 @@ defmodule Arca.Cards do
   # this one read stands for each.
   # arca:unscoped-ok a shared thread's frame credential is read by its id, bound to the thread and its person.
   # arca:db-raise-ok inside the caller's transaction
-  defp live!(id, thread_id, person) do
+  defp live!(id, thread_id, person),
+    do: standing_frame!(FrameCredential, id, thread_id, person)
+
+  # An own thread's act's frame credential, read so in the actor's
+  # athanor, bound to the frame's binding (`"daily"` or the workspace
+  # thread's id): a canvas named anew and a layout published revoke the
+  # frames that no longer draw the thread (`Arca.ThreadStorage`,
+  # `Arca.Layouts`), so this one read stands for each.
+  # arca:db-raise-ok inside the caller's transaction
+  defp own_live!(%Prima.Actor{athanor_id: athanor_id}, attrs, frame) do
+    with {:ok, id} <- frame_credential(attrs),
+         person when is_binary(person) and person != "" <- Map.get(attrs, :person_id) do
+      standing_frame!(
+        from(f in FrameCredential, where: f.athanor_id == ^athanor_id),
+        id,
+        frame,
+        person
+      )
+    else
+      _none -> Repo.rollback(:revoked)
+    end
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp standing_frame!(credentials, id, binding, person) do
     now = DateTime.utc_now()
 
     live =
-      from(f in FrameCredential,
+      from(f in credentials,
         where: f.id == ^id,
-        where: f.thread == ^thread_id and f.user_id == ^person,
+        where: f.thread == ^binding and f.user_id == ^person,
         where: f.state == "active" and f.purpose == "live" and f.deadline > ^now
       )
       |> Repo.exists?()

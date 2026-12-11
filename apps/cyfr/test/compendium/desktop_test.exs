@@ -105,7 +105,8 @@ defmodule Compendium.DesktopTest do
           canvas: "t:local.board:1.0.0",
           acts: [%{"card" => dismissed, "act" => "dismiss"}],
           person_id: ada.actor.user_id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(ada.actor, daily.id, ada.actor.user_id).id
         })
 
       assert Compendium.desktop_link(ctx, dismissed, dismissed_at) == {:error, :not_found}

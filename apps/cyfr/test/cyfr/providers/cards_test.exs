@@ -176,7 +176,8 @@ defmodule Cyfr.Providers.CardsTest do
         canvas: "t:alice.board:1.0.0",
         acts: [act],
         person_id: actor.user_id,
-        origin: :interactive
+        origin: :interactive,
+        frame_credential: Arca.Test.Cards.frame!(actor, thread.id).id
       })
 
     :ok
@@ -1028,7 +1029,8 @@ defmodule Cyfr.Providers.CardsTest do
                  canvas: "t:alice.board:1.2.0",
                  acts: [base_change(id, item["revision"], "Plan 2")],
                  person_id: actor.user_id,
-                 origin: :interactive
+                 origin: :interactive,
+                 frame_credential: Arca.Test.Cards.frame!(actor, ws.id, actor.user_id).id
                })
 
       {:ok, %{cards: [%{card: stored}]}} = Cards.read(actor, ws.id)
