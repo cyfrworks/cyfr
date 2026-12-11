@@ -155,6 +155,50 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute has_element?(visitors, visitor_named)
   end
 
+  test "a load reads each distinct visitor's name once, however many rows they visited", %{
+    conn: conn,
+    user: user,
+    athanor: athanor
+  } do
+    visitor = test_user(%{name: "Vera Returning"})
+    ctx = owner_ctx(user, athanor)
+    n = System.unique_integer([:positive])
+    for run <- 1..2, do: root!(ctx, "r:local.returning-#{n}-#{run}:1.0.0", visitor.user_id)
+    {view, _html} = mount_athanor(conn, "/executions")
+
+    Prima.Test.Wait.wait_until(
+      fn -> has_element?(view, ~s([data-test="execution-visitor"]), "Vera Returning") end,
+      2_000,
+      "the visits' rows"
+    )
+
+    handler = {__MODULE__, make_ref()}
+    test = self()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        &__MODULE__.visitor_read/4,
+        {test, visitor.user_id}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    render_click(view, "refresh")
+    :telemetry.detach(handler)
+
+    assert_received :visitor_read
+    refute_received :visitor_read
+  end
+
+  # Each read of a person's row that names `visitor`, told to `test`.
+  def visitor_read(_event, _measurements, %{source: "users", params: params}, {test, visitor}) do
+    if visitor in params, do: send(test, :visitor_read)
+  end
+
+  def visitor_read(_event, _measurements, _meta, _config), do: :ok
+
   defp owner_ctx(user, athanor) do
     Sanctum.Context.build(
       instance: Arca.Test.SuiteBoot.instance(),
