@@ -44,7 +44,7 @@
 # entries below accept that reach for an archive whose code does not
 # run, until the image's npm bundles a tar that carries the fixes.
 #
-# One lives in the cosign binary the server image carries to verify a
+# Two live in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
 # its published checksum). cosign v3.1.6, the newest release on 2026-12-05,
 # is built with Go 1.27.3, whose net/http carries a denial of service in an
@@ -52,7 +52,8 @@
 # cosign in the image would ship a binary that is no longer the one
 # sigstore published and signed. The server runs cosign only to verify,
 # each run a process of its own under a deadline that serves nothing, and
-# a verification that does not answer refuses the component.
+# a verification that does not answer refuses the component. The other,
+# in its zstd decoder, the server is exposed to: its entry says how far.
 #
 # misconfigurations: read by the repository's misconfiguration scan in
 # .github/workflows/security.yml, which fails on every other HIGH or
@@ -253,6 +254,23 @@ vulnerabilities:
     paths:
       - "usr/local/bin/cosign"
     statement: the release cosign binary's Go standard library; no cosign release is built with the fix.
+
+  # klauspost/compress v1.20.1 inside cosign v3.1.6: crafted zstd input
+  # makes its decoder deny service, fixed at 1.20.2, and no stable v3
+  # cosign release is built with 1.20.2 or later. The server is exposed:
+  # cosign verify fetches the signed digest's bundle layers from the
+  # registry a pull names and decompresses them before it checks a
+  # signature, so whoever runs that registry supplies the bytes. Each
+  # verification is a process of its own that Compendium.Cosign ends at 30
+  # seconds, which bounds the time and not the memory. The user accepted
+  # that on 2026-12-12 until the first v3 cosign release built with the
+  # fix: then scripts/cosign.sh moves to it and this entry goes.
+  - id: CVE-2026-116591
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/bin/cosign"
+    statement: the release cosign binary's klauspost/compress; no cosign v3 release is built with the fix; the exposure is accepted.
 
 misconfigurations:
   # No USER line: both images start as root on purpose. The server's
