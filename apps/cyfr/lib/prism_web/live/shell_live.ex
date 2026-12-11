@@ -1572,17 +1572,21 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # A visit address refused, whichever check refuses it first, is
+  # `:visit_refused`, so the person is told the one sentence alike.
   defp admit_link(ctx, frame, %{card: card, revision: revision, url: url}) do
+    kind = Prima.Links.kind(url, Sanctum.addresses(ctx.instance))
+
     with {:ok, framed} <- framed(ctx, frame),
          {:ok, item} <- Compendium.desktop_link(framed, card, revision),
          true <- url in Prima.Links.of(card_text(item)) do
-      case Prima.Links.kind(url, Sanctum.addresses(ctx.instance)) do
+      case kind do
         :web -> :web
         {:visit, share_id} -> visit_link(ctx, framed.frame_thread, share_id)
         :none -> :refused
       end
     else
-      _refused -> :refused
+      _refused -> if match?({:visit, _}, kind), do: :visit_refused, else: :refused
     end
   end
 

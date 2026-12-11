@@ -2809,6 +2809,30 @@ defmodule PrismWeb.ShellCanvasTest do
       assert answers == [expected, expected, expected]
     end
 
+    test "a member who left the chat and presses a card's visit link before their shell hears " <>
+           "of it is answered not_found and told",
+         %{bob: bob, bob_conn: bob_conn, thread: thread, ada_person: ada_person} do
+      share = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
+      url = this_origin!() <> "/visit/" <> share.id
+
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [%{"title" => "Try", "text" => url}])
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      :ok = Cyfr.Test.ShareFixtures.leave!(thread, %{user: %{id: bob.user_id}})
+      link!(view, page.id, card, revision, url, 70)
+
+      assert answer!(view, page.id, "opened") ==
+               %{"call" => 70, "outcome" => "refused", "reason" => "not_found"}
+
+      assert flash(view) == "This tincture is no longer shared with you."
+      refute_push_event(view, "navigate", %{}, 50)
+      assert uses_of(share.id) == []
+    end
+
     test "a member with nothing installed acts on a card there, and a stale change is answered " <>
            "with the revision that stands",
          %{bob_conn: bob_conn, thread: thread, ada_person: ada_person, bob_person: bob_person} do
