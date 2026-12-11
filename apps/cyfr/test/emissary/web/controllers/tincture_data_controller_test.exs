@@ -968,8 +968,14 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
     # Revalidation reads the frame's credential row, then its share. The
     # revoke commits both at once, so it lands after both reads or between
-    # them; each order is taken here on purpose, the endpoint suspended
-    # while it waits in its receive, and the visit ends by one refusal.
+    # them; each order is taken here on purpose, and the visit ends by one
+    # refusal. Every event the run sent before its hold is in the
+    # endpoint's mailbox when the hold is heard, so once the endpoint
+    # waits in its listening receive it has read for each of them, and it
+    # reads again only on news the test causes: the revoke's own, or the
+    # test's invalidation once it has revoked the share's row alone. The
+    # endpoint is never suspended: one suspended while it waits for the
+    # sandbox's one connection keeps it from the test.
     test "a revoke mid-run ends its delivery by one refusal, after both of the revalidation's " <>
            "reads or between them",
          %{source: source, visitor: visitor, reference: reference} do
@@ -988,12 +994,15 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         assert_receive {:scripted_probe, player, execution_id}, @answer_ms
 
         Prima.Test.Wait.wait_until(
-          fn -> Process.info(endpoint.pid, :status) == {:status, :waiting} end,
+          fn ->
+            Process.info(endpoint.pid, [:current_function, :status]) == [
+              current_function: {Emissary.Web.TinctureDataController, :listen, 2},
+              status: :waiting
+            ]
+          end,
           @answer_ms,
-          "the endpoint waiting in its receive"
+          "the endpoint waiting in its listening receive"
         )
-
-        true = :erlang.suspend_process(endpoint.pid)
 
         case order do
           :after_both ->
@@ -1010,7 +1019,6 @@ defmodule Emissary.Web.TinctureDataControllerTest do
             send(endpoint.pid, Cyfr.Bus.CallerInvalidated.new("any"))
         end
 
-        true = :erlang.resume_process(endpoint.pid)
         conn = Task.await(endpoint, @answer_ms)
         send(player, :continue)
 
