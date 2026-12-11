@@ -43,6 +43,13 @@ defmodule PrismWeb.SystemLayer.Question do
   says instead that its run stopped there and the question waits for an
   answer.
 
+  A visit's card (a shared tincture run as its owner's for another
+  person, `Opus.Tincture`) starts its sentence with the person visiting,
+  "Vera is using weather, which wants ...", names them in Details, and,
+  left, says they wait rather than that nobody watched. A card of a
+  tincture shared now says that an answer that lasts serves everyone it
+  is shared with.
+
   A `credential` or `secret` line's card lists the entries that fit its
   need as the question's owner ranks them (`Sanctum.Questions`): the ones
   this caller's answers already allow first, each marked, and the
@@ -217,10 +224,12 @@ defmodule PrismWeb.SystemLayer.Question do
   """
   def headline(assigns) do
     line = line(assigns.subject)
-    {caller, verb} = subject(name(assigns.subject.caller), line)
+    visitor = visitor(assigns.subject)
+    {caller, verb} = said_by(name(assigns.subject.caller), line, visitor)
 
     assigns =
       assign(assigns,
+        visitor: visitor,
         caller: caller,
         verb: verb,
         line: line,
@@ -231,6 +240,9 @@ defmodule PrismWeb.SystemLayer.Question do
 
     ~H"""
     <span data-test="question-headline">
+      <%= if @visitor do %>
+        <em class="italic" data-test="question-visitor">{@visitor}</em> is using
+      <% end %>
       <em :if={@caller} class="italic" data-test="question-caller">{@caller}</em>{@verb}
       <%= case @line do %>
         <% {:http, host} -> %>
@@ -318,7 +330,16 @@ defmodule PrismWeb.SystemLayer.Question do
   # The sentence's subject and its verb: "You want", or the caller's
   # name, drawn apart, then " wants"; for a declared `ask`, "You are" or
   # " is" (trying to use). The card's own words for a caller start the
-  # sentence with a capital; a caller's own name is written as it is.
+  # sentence with a capital; a caller's own name is written as it is. A
+  # visit's sentence starts with its visitor ("Vera is using weather,
+  # which wants ...").
+  defp said_by(name, line, nil), do: subject(name, line)
+
+  defp said_by(name, line, _visitor) do
+    {caller, verb} = subject(name, line)
+    {caller, "," <> String.replace_prefix(verb, " ", " which ")}
+  end
+
   defp subject(name, {:ask, _action}), do: subject(name, "are", "is")
   defp subject(name, _line), do: subject(name, "want", "wants")
 
@@ -393,6 +414,12 @@ defmodule PrismWeb.SystemLayer.Question do
 
   defp known_caller?(%{caller: caller}), do: caller != Caller.encode(:unknown)
 
+  # The person whose visit of a shared tincture ran, by their name; nil
+  # for any other run.
+  defp visitor(subject), do: Map.get(subject, :visitor)
+
+  defp shared?(subject), do: Map.get(subject, :shared) == true
+
   attr :prompt, :map, required: true
 
   @doc """
@@ -430,7 +457,13 @@ defmodule PrismWeb.SystemLayer.Question do
         masked of the value. Allow it only for a reagent you trust with this secret.
       </p>
       <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
-        {left_words(@always)}
+        {left_words(@always, visitor(@subject))}
+      </p>
+      <%!-- An answer that lasts on a shared tincture's line serves
+        everyone it is shared with, so the card says so. --%>
+      <p :if={shared?(@subject)} class="mb-3 text-sm text-amber-200" data-test="question-shared">
+        This tincture is shared: an answer that lasts here also lets everyone you shared it with
+        through.
       </p>
       <div class="relative">
         <%!-- Closed as each card opens: a new question is a new element (its
@@ -483,6 +516,12 @@ defmodule PrismWeb.SystemLayer.Question do
               <dd class="[overflow-wrap:anywhere]" data-test="question-started-by">
                 {caller_words(@subject.caller)}
               </dd>
+              <%= if visitor(@subject) do %>
+                <dt class="text-gray-400">Visited by</dt>
+                <dd class="[overflow-wrap:anywhere]" data-test="question-visited-by">
+                  {visitor(@subject)}
+                </dd>
+              <% end %>
               <dt class="text-gray-400">Reagent</dt>
               <dd class="[overflow-wrap:anywhere]" data-test="question-reagent">
                 {@subject.publisher}.{@subject.name}
@@ -648,12 +687,20 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   # What a left card says of itself: Always only where the card offers it.
-  defp left_words(true = _always_offered),
+  defp left_words(true = _always_offered, nil),
     do:
       "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
         "Always lets its next run through."
 
-  defp left_words(false), do: "Nobody was watching this run, so it stopped here."
+  defp left_words(false, nil), do: "Nobody was watching this run, so it stopped here."
+
+  # A visit's run was watched by its visitor, who waits for the answer.
+  defp left_words(true, visitor),
+    do:
+      "#{visitor} is waiting for you, so the visit stopped here. Always lets their next " <>
+        "visit through."
+
+  defp left_words(false, visitor), do: "#{visitor} is waiting for you, so the visit stopped here."
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"

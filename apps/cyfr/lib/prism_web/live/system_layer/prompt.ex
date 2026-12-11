@@ -67,7 +67,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       cross (`Prima.Question.Line`'s text) and its `title`, the reagent's
       own `summary` and `operation`, the run's `caller` (a caller's text,
       `Prima.Question.Caller`), the `deadline` it waits until, and whether
-      a credential was `masked`. While it is held the layer keeps the
+      a credential was `masked`, the `visitor`'s name when the run is a
+      visit of a shared tincture (else nil) and whether the tincture is
+      `shared`. While it is held the layer keeps the
       card's choice on it as `choice` (`PrismWeb.SystemLayer.Question`),
       and as `said` why its answer was refused;
     * `:ask` — a page's own yes or no, with no record and no passkey
@@ -102,7 +104,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
     :operation,
     :caller,
     :deadline,
-    :masked
+    :masked,
+    :visitor,
+    :shared
   ]
   @question_ref ~r/\A[A-Za-z0-9_-]{1,64}\z/
 
@@ -337,11 +341,19 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   defp subject(
          :question,
-         %{ref: ref, state: state, entries: entries, deadline: %DateTime{}, masked: masked} =
-           subject
+         %{
+           ref: ref,
+           state: state,
+           entries: entries,
+           deadline: %DateTime{},
+           masked: masked,
+           visitor: visitor,
+           shared: shared
+         } = subject
        )
        when map_size(subject) == length(@question_fields) + 3 and is_binary(ref) and
-              state in ["open", "left"] and is_list(entries) and is_boolean(masked) do
+              state in ["open", "left"] and is_list(entries) and is_boolean(masked) and
+              (is_nil(visitor) or is_binary(visitor)) and is_boolean(shared) do
     named = Map.take(subject, [:publisher, :name, :title, :caller])
 
     if Regex.match?(@question_ref, ref) and Enum.all?(named, fn {_key, text} -> ref?(text) end) and

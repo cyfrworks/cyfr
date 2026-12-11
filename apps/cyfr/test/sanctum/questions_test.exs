@@ -1217,7 +1217,9 @@ defmodule Sanctum.QuestionsTest do
                "operation" => "DROP TABLE users;\n\t-- whole",
                "caller" => "person",
                "deadline" => DateTime.to_iso8601(row(person.ctx, ref).deadline),
-               "masked" => false
+               "masked" => false,
+               "visitor" => nil,
+               "shared" => false
              }
 
       assert {:ok, %{questions: [%{ref: ^ref}]}} = call(person.ctx, "pending", %{"ref" => ref})

@@ -169,9 +169,11 @@ defmodule Prima.Question.Preview do
   under the reader's own session: the reagent's `publisher`, `name` and
   `release_digest`; the `line` it asks to cross (`Prima.Question.Line`'s
   text) and its `title`; the reagent's own `summary` and `operation`; the
-  `caller` (its text, `Prima.Question.Caller`); the `deadline`; and
-  whether a credential was `masked` in the summary or the operation. It
-  carries no sentence: the words are the surface's, as
+  `caller` (its text, `Prima.Question.Caller`); the `deadline`;
+  whether a credential was `masked` in the summary or the operation; the
+  `visitor`, the name of the person whose visit of a shared tincture ran
+  (nil for any other run); and whether the tincture the run is of is
+  `shared` now. It carries no sentence: the words are the surface's, as
   `Prima.Confirmation.Preview`'s are.
   """
 
@@ -187,7 +189,9 @@ defmodule Prima.Question.Preview do
     :operation,
     :caller,
     :deadline,
-    :masked
+    :masked,
+    :visitor,
+    :shared
   ]
 
   @enforce_keys @fields
@@ -203,7 +207,9 @@ defmodule Prima.Question.Preview do
           operation: String.t(),
           caller: String.t(),
           deadline: DateTime.t(),
-          masked: boolean()
+          masked: boolean(),
+          visitor: String.t() | nil,
+          shared: boolean()
         }
 
   @doc "The preview's JSON map, its deadline in RFC 3339, UTC."

@@ -624,7 +624,10 @@ defmodule Sanctum.Questions do
   entries}` (`Prima.Question.Preview`); with `ref`, the one it names, if
   it is theirs and waiting. `entries` are, for a `credential` or
   `secret` line, the own entries and shares the card offers, ranked as
-  the module doc says, and `[]` for every other line.
+  the module doc says, and `[]` for every other line. A preview names
+  the person visiting when the question is a visit's, and says whether
+  the tincture the run is of is shared now: an "always" on its line
+  lets every visit through too.
   """
   @spec pending(Context.t(), String.t() | nil) :: {:ok, [map()]} | {:error, term()}
   def pending(%Context{} = ctx, ref \\ nil) when is_nil(ref) or is_binary(ref) do
@@ -638,12 +641,19 @@ defmodule Sanctum.Questions do
   end
 
   defp shown(ctx, rows) do
+    with {:ok, shared} <- shared_tinctures(ctx) do
+      visitors = visitor_names(ctx, rows)
+      shown(ctx, rows, &preview(&1, Map.get(visitors, &1.visitor_id), shared))
+    end
+  end
+
+  defp shown(ctx, rows, preview) do
     Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
       case offered(ctx, row) do
         {:ok, entries} ->
           {:cont,
            {:ok,
-            [%{ref: row.ref, state: row.state, preview: preview(row), entries: entries} | acc]}}
+            [%{ref: row.ref, state: row.state, preview: preview.(row), entries: entries} | acc]}}
 
         {:error, _} = refused ->
           {:halt, refused}
@@ -1832,7 +1842,39 @@ defmodule Sanctum.Questions do
   # Views and refusals
   # ---------------------------------------------------------------------------
 
-  defp preview(row) do
+  # The tinctures of the athanor shared now, by publisher and name: a
+  # person's "always" on a line of one also lets every visit through.
+  defp shared_tinctures(ctx) do
+    case Arca.Shares.list(Context.actor(ctx)) do
+      {:ok, shares} ->
+        {:ok,
+         for(%{status: "active", publisher: p, name: n} <- shares, is_binary(p), do: {p, n})
+         |> MapSet.new()}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
+
+  # Each distinct visitor's name, read once, as people are named.
+  defp visitor_names(ctx, rows) do
+    for %{visitor_id: id} <- rows, is_binary(id), uniq: true, into: %{} do
+      {id, Sanctum.Tenancy.Users.display_name(ctx.instance, id)}
+    end
+  end
+
+  # Whether the run's caller is a tincture of the athanor shared now.
+  defp shared?(caller, shared) do
+    with {:ok, {:tincture, ref}} <- Caller.decode(caller),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <-
+           Prima.EntryRef.parse("t:" <> ref) do
+      MapSet.member?(shared, {publisher, name})
+    else
+      _other -> false
+    end
+  end
+
+  defp preview(row, visitor, shared) do
     {:ok, asker} = Prima.EntryRef.parse(row.reagent_ref)
 
     %Preview{
@@ -1845,7 +1887,9 @@ defmodule Sanctum.Questions do
       operation: row.operation,
       caller: row.caller,
       deadline: row.deadline,
-      masked: row.masked
+      masked: row.masked,
+      visitor: visitor,
+      shared: shared?(row.caller, shared)
     }
   end
 
