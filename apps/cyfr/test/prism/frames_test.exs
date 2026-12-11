@@ -640,6 +640,50 @@ defmodule Prism.FramesTest do
       assert daily_thread == %{"kind" => "daily", "id" => "daily", "title" => "Today"}
     end
 
+    test "a shared thread's frame opens from its page for a member with nothing installed, bound to the thread and its page",
+         %{source: source, board: board} do
+      viewer =
+        person!(%{
+          Sanctum.TestContext.local()
+          | user_id: "frames-viewer-#{System.unique_integer([:positive])}"
+        })
+
+      {:ok, digest} = Frames.version_digest(source, board)
+      thread_id = Prima.UUID7.generate_id("sth")
+
+      {:ok, card} =
+        Frames.page_card(%{
+          reference: %{publisher: "local", name: "board", version: "1.0.0"},
+          version_digest: digest,
+          manifest: board.manifest
+        })
+
+      # Nothing of the viewer's registry is read: the page's digest is used.
+      assert {:error, :unregistered} = Frames.version_digest(viewer, card)
+
+      shared = %{kind: "shared", id: thread_id, title: "Board"}
+      t = shown(viewer, Frames.new(), shared, card)
+
+      assert %{state: :live, credential_id: id, src: src} =
+               frame = Frames.get(t, {:canvas, thread_id})
+
+      assert {:ok, %{thread: ^thread_id, version_digest: ^digest}} =
+               TinctureAuth.frame_binding(viewer, id)
+
+      # Its page is asked under an asset credential naming the thread.
+      ["", "_c", "v1", asset, _frame_id] = String.split(src, "/")
+
+      assert {:ok, %{thread: ^thread_id, version_digest: ^digest}} =
+               TinctureAuth.verify_asset_credential(Arca.Test.SuiteBoot.instance(), asset,
+                 entry: :loopback
+               )
+
+      assert {:ok, %{"canvas" => %{"thread" => handed}}, _frame, _t} =
+               Frames.handshake(t, frame.id, Map.delete(desktop(), "prefs"))
+
+      assert handed == %{"kind" => "shared", "id" => thread_id, "title" => "Board"}
+    end
+
     test "it runs the canvas it is handed and reads no layout, so a layout naming another canvas changes nothing",
          %{source: source, actor: actor, board: board, moon: moon} do
       {:ok, _revision} =

@@ -17,7 +17,7 @@ defmodule Arca.SharedThreadsTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{SharedMessages, SharedThreadMembers, SharedThreads}
-  alias Arca.Schemas.Thread
+  alias Arca.Schemas.{FrameCredential, Thread}
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -106,7 +106,7 @@ defmodule Arca.SharedThreadsTest do
       [a, b] = Enum.sort([person(), person()])
       together!([a, b])
 
-      assert {:ok, pair} = SharedThreads.pair(server(), b, a)
+      assert {:ok, {:made, pair}} = SharedThreads.pair(server(), b, a)
 
       assert %{kind: "pair", title: nil, archived_at: nil, created_by: ^b} = pair
       assert pair.pair_of == a <> ":" <> b
@@ -115,8 +115,8 @@ defmodule Arca.SharedThreadsTest do
       assert Enum.sort(Enum.map(seats, & &1.user_id)) == [a, b]
       assert Enum.all?(seats, &(&1.status == "active" and &1.added_by == b))
 
-      assert {:ok, ^pair} = SharedThreads.pair(server(), a, b)
-      assert {:ok, ^pair} = SharedThreads.pair(server(), b, a)
+      assert {:ok, {:found, ^pair}} = SharedThreads.pair(server(), a, b)
+      assert {:ok, {:found, ^pair}} = SharedThreads.pair(server(), b, a)
       assert active_pairs(pair.pair_of) == 1
     end
 
@@ -124,10 +124,10 @@ defmodule Arca.SharedThreadsTest do
       a = person()
       b = person()
       together!([a, b])
-      {:ok, old} = SharedThreads.pair(server(), a, b)
+      {:ok, {:made, old}} = SharedThreads.pair(server(), a, b)
       {:ok, _} = SharedThreads.archive(server(), old.id, old.created_by)
 
-      assert {:ok, new} = SharedThreads.pair(server(), b, a)
+      assert {:ok, {:made, new}} = SharedThreads.pair(server(), b, a)
       assert new.id != old.id
       assert new.pair_of == old.pair_of
       assert active_pairs(new.pair_of) == 1
@@ -139,7 +139,7 @@ defmodule Arca.SharedThreadsTest do
       assert {:error, :not_together} = SharedThreads.pair(server(), a, b)
 
       shared = together!([a, b])
-      {:ok, pair} = SharedThreads.pair(server(), a, b)
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), a, b)
 
       # The pair itself is a thread they share; once it ends and the other
       # thread is archived, they share none, and none is made again.
@@ -215,7 +215,7 @@ defmodule Arca.SharedThreadsTest do
     test "refuses a pair, an unknown thread and an empty title" do
       [a, b] = [person(), person()]
       together!([a, b])
-      {:ok, pair} = SharedThreads.pair(server(), a, b)
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), a, b)
       {thread, _} = thread!()
 
       assert {:error, :pair} = SharedThreads.rename(server(), pair.id, pair.created_by, "Trip")
@@ -232,10 +232,13 @@ defmodule Arca.SharedThreadsTest do
     test "close and reopen a thread, each once" do
       {thread, _} = thread!()
 
-      assert {:ok, archived} = SharedThreads.archive(server(), thread.id, thread.created_by)
+      assert {:ok, %{thread: archived}} =
+               SharedThreads.archive(server(), thread.id, thread.created_by)
+
       assert %DateTime{} = archived.archived_at
 
-      assert {:ok, ^archived} = SharedThreads.archive(server(), thread.id, thread.created_by)
+      assert {:ok, %{thread: ^archived, revoked: []}} =
+               SharedThreads.archive(server(), thread.id, thread.created_by)
 
       assert {:ok, reopened} = SharedThreads.unarchive(server(), thread.id, thread.created_by)
       assert %{archived_at: nil} = reopened
@@ -245,7 +248,7 @@ defmodule Arca.SharedThreadsTest do
     test "a pair stays ended, and an unknown thread is not found" do
       [a, b] = [person(), person()]
       together!([a, b])
-      {:ok, pair} = SharedThreads.pair(server(), a, b)
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), a, b)
       {:ok, _} = SharedThreads.archive(server(), pair.id, pair.created_by)
 
       assert {:error, :pair} = SharedThreads.unarchive(server(), pair.id, pair.created_by)
@@ -308,6 +311,188 @@ defmodule Arca.SharedThreadsTest do
         from(t in Thread, where: t.pair_of == ^pair_of and is_nil(t.archived_at)),
         :count
       )
+
+  describe "the page and the ends of a frame's right" do
+    @page_a "sha256:" <> String.duplicate("a", 64)
+    @page_b "sha256:" <> String.duplicate("b", 64)
+
+    # A frame of `user_id`'s, in an athanor of their own, bound to `thread`
+    # at the page `digest`: the row a viewer's shell mints for a thread's
+    # page, which stays the viewer's.
+    defp frame!(user_id, thread, digest \\ @page_a) do
+      athanor = "ath_g2_#{System.unique_integer([:positive])}"
+      actor = %{Arca.Test.Actor.in_athanor(athanor) | user_id: user_id}
+
+      {:ok, row} =
+        Arca.FrameCredentials.mint(actor, %{
+          user_id: user_id,
+          publisher: "acme",
+          name: "board",
+          version: "1.0.0",
+          version_digest: digest,
+          frame_id: "frm_#{System.unique_integer([:positive])}",
+          source_kind: "session",
+          source_id: "c2Vzc2lvbg",
+          deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+          thread: thread
+        })
+
+      row
+    end
+
+    defp state_of(id),
+      do: Arca.Repo.one!(from(f in FrameCredential, where: f.id == ^id, select: f.state))
+
+    # A canvas version's files in the placer's athanor, and the page that
+    # names them.
+    defp page!(by, digest \\ @page_a, files \\ %{"index.html" => "<p>board</p>"}) do
+      athanor = "ath_src_" <> by
+      source = %{Arca.Test.Actor.in_athanor(athanor) | user_id: by}
+      Arca.Test.Actor.ensure_athanor_row(athanor, owner_user_id: by)
+      segments = ["data", "versions", String.slice(digest, -8, 8)]
+
+      for {name, bytes} <- files,
+          do: :ok = Arca.put(source, segments ++ String.split(name, "/"), bytes)
+
+      %{
+        reference: "t:acme.board:1.0.0",
+        digest: digest,
+        manifest: %{"tincture" => %{"canvas" => %{}}},
+        source: source,
+        segments: segments
+      }
+    end
+
+    defp copies(thread_id) do
+      case Arca.list(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), [
+             "shared",
+             thread_id,
+             "page"
+           ]) do
+        {:ok, names} -> Enum.sort(names)
+        {:error, _} -> []
+      end
+    end
+
+    defp system, do: Prima.Actor.system(Arca.Test.SuiteBoot.instance())
+
+    test "a close revokes every frame bound to the thread, its members' each, and answers their owners; it reopens with none" do
+      {thread, by} = thread!()
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      mine = frame!(by, thread.id)
+      theirs = frame!(other, thread.id)
+      {elsewhere, _} = thread!("Elsewhere")
+      apart = frame!(by, elsewhere.id)
+      own = frame!(by, "daily")
+
+      assert {:ok, %{thread: %{archived_at: %DateTime{}}, revoked: revoked}} =
+               SharedThreads.archive(server(), thread.id, by)
+
+      assert revoked == Enum.sort_by([{by, mine.id}, {other, theirs.id}], &elem(&1, 1))
+      assert state_of(mine.id) == "revoked"
+      assert state_of(theirs.id) == "revoked"
+      assert state_of(apart.id) == "active"
+      assert state_of(own.id) == "active"
+
+      # Closed again it stands and revokes nothing; reopened, no frame of
+      # before stands.
+      assert {:ok, %{revoked: []}} = SharedThreads.archive(server(), thread.id, by)
+      assert {:ok, %{archived_at: nil}} = SharedThreads.unarchive(server(), thread.id, by)
+      assert state_of(theirs.id) == "revoked"
+    end
+
+    test "a placed page reads back fresh, copied whole, and a page replaced revokes every frame of the page before" do
+      {thread, by} = thread!()
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+
+      assert {:ok, %{placed: true, revoked: []}} =
+               SharedThreads.set_page(server(), thread.id, other, page!(other), nil)
+
+      assert {:ok, %{page_ref: "t:acme.board:1.0.0", page_digest: @page_a, page_by: ^other}} =
+               SharedThreads.get(server(), thread.id, by)
+
+      {:ok, dir} = SharedThreads.page_dir(thread.id, @page_a)
+      assert {:ok, "<p>board</p>"} = Arca.get(system(), dir ++ ["files", "index.html"])
+      assert {:ok, json} = Arca.get(system(), dir ++ ["manifest.json"])
+      assert %{"tincture" => %{"canvas" => %{}}} = Jason.decode!(json)
+
+      before = frame!(by, thread.id, @page_a)
+      apart = frame!(by, thread.id, "sha256:" <> String.duplicate("c", 64))
+
+      assert {:ok, %{placed: true, revoked: [{^by, before_id}]}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), nil)
+
+      assert before_id == before.id
+      assert state_of(before.id) == "revoked"
+      assert state_of(apart.id) == "active"
+      assert copies(thread.id) == [String.slice(@page_b, 7, 64)]
+
+      # The page already named copies nothing and changes nothing.
+      assert {:ok, %{placed: false, revoked: []}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), nil)
+
+      assert {:ok, %{page_by: ^by}} = SharedThreads.get(server(), thread.id, other)
+    end
+
+    test "a death mid-copy, and one after the row names the page and before the old is cleared, each leave the named page whole; the next placement leaves one copy" do
+      {thread, by} = thread!()
+      {:ok, %{placed: true}} = SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+      named = String.slice(@page_a, 7, 64)
+
+      # What a death mid-copy leaves: a copy with files and no manifest.
+      half = String.duplicate("d", 64)
+      :ok = Arca.put(system(), ["shared", thread.id, "page", half, "files", "index.html"], "<p>")
+      # What a death after the row moved and before the clearing leaves.
+      old = String.duplicate("e", 64)
+      :ok = Arca.put(system(), ["shared", thread.id, "page", old, "manifest.json"], "{}")
+
+      assert copies(thread.id) == Enum.sort([named, half, old])
+      {:ok, dir} = SharedThreads.page_dir(thread.id, @page_a)
+      assert {:ok, "<p>board</p>"} = Arca.get(system(), dir ++ ["files", "index.html"])
+
+      assert {:ok, %{placed: false}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+
+      assert copies(thread.id) == [named]
+
+      assert {:ok, %{placed: true}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), nil)
+
+      assert copies(thread.id) == [String.slice(@page_b, 7, 64)]
+    end
+
+    test "a placement needs the placer's seat and an open thread, and an Aqua's needs its turn held; a refused one writes nothing" do
+      {thread, by} = thread!()
+      stranger = person()
+
+      assert {:error, :not_member} =
+               SharedThreads.set_page(server(), thread.id, stranger, page!(stranger), nil)
+
+      turn = %{
+        actor: Arca.Test.Actor.in_athanor("ath_g2_turn"),
+        id: "trn_none",
+        attrs: %{fence: 1},
+        verify: fn _grant -> :ok end
+      }
+
+      assert {:error, _not_held} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by), turn)
+
+      {:ok, _} = SharedThreads.archive(server(), thread.id, by)
+      assert {:error, :archived} = SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+
+      assert {:error, :not_found} =
+               SharedThreads.set_page(server(), "sth_nobody", by, page!(by), nil)
+
+      assert {:ok, %{page_ref: nil, page_digest: nil}} = SharedThreads.get(server(), thread.id)
+      assert copies(thread.id) == []
+
+      assert {:error, :cross_tenant} =
+               SharedThreads.set_page(Arca.Test.Actor.local(), thread.id, by, page!(by), nil)
+    end
+  end
 end
 
 defmodule Arca.SharedThreadsCapsTest do
@@ -441,7 +626,7 @@ defmodule Arca.SharedThreadsCapsTest do
     [a, b, c, d] = for _ <- 1..4, do: person()
     together!([a, b, c, d])
     Ceilings.put(:max_pairs_per_person, 1)
-    {:ok, pair} = SharedThreads.pair(server(), a, b)
+    {:ok, {:made, pair}} = SharedThreads.pair(server(), a, b)
 
     assert {:error, {:limit_reached, :max_pairs_per_person, 1}} =
              SharedThreads.pair(server(), a, c)
@@ -457,9 +642,9 @@ defmodule Arca.SharedThreadsCapsTest do
              :count
            ) == 0
 
-    assert {:ok, ^pair} = SharedThreads.pair(server(), b, a)
-    assert {:ok, ^pair} = SharedThreads.pair(server(), a, b)
-    assert {:ok, %{kind: "pair"}} = SharedThreads.pair(server(), c, d)
+    assert {:ok, {:found, ^pair}} = SharedThreads.pair(server(), b, a)
+    assert {:ok, {:found, ^pair}} = SharedThreads.pair(server(), a, b)
+    assert {:ok, {:made, %{kind: "pair"}}} = SharedThreads.pair(server(), c, d)
   end
 end
 
@@ -522,8 +707,9 @@ defmodule Arca.SharedThreadsRaceTest do
       end)
       |> Task.await_many(30_000)
 
-    assert [{:ok, %{id: id}} | _] = answers
-    assert Enum.all?(answers, &match?({:ok, %{id: ^id}}, &1))
+    assert [{:ok, {_made_or_found, %{id: id}}} | _] = answers
+    assert Enum.all?(answers, &match?({:ok, {_, %{id: ^id}}}, &1))
+    assert Enum.count(answers, &match?({:ok, {:made, _}}, &1)) == 1
 
     unboxed(fn ->
       assert [^id] =

@@ -215,7 +215,7 @@ defmodule Arca.TenantTablesTest do
       Arca.SharedThreads.create(server, %{title: "Plans", created_by: purged.user_id})
 
     {:ok, _} = Arca.SharedThreadMembers.seat(server, shared.id, kept.user_id, purged.user_id)
-    {:ok, pair} = Arca.SharedThreads.pair(server, purged.user_id, kept.user_id)
+    {:ok, {:made, pair}} = Arca.SharedThreads.pair(server, purged.user_id, kept.user_id)
 
     for thread <- [shared, pair], %Prima.Actor{user_id: author} <- [purged, kept] do
       {:ok, _} = Arca.SharedMessages.append(server, thread.id, %{author: author, content: "ours"})

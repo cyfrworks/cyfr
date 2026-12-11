@@ -79,7 +79,7 @@ defmodule Emissary.Web.CanvasControllerTest do
 
   # A version's row in the source's athanor, as the registry records it.
   # Answers its release digest.
-  defp put_version!(ctx, name, tincture) do
+  defp put_version!(ctx, name, tincture, artifact \\ nil) do
     manifest = %{
       "name" => name,
       "version" => @version,
@@ -87,7 +87,7 @@ defmodule Emissary.Web.CanvasControllerTest do
       "tincture" => tincture
     }
 
-    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, artifact || name), case: :lower)
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -673,6 +673,151 @@ defmodule Emissary.Web.CanvasControllerTest do
   # ---------------------------------------------------------------------------
   # The SDK the page loads
   # ---------------------------------------------------------------------------
+
+  describe "a shared thread's page" do
+    # Another person signed in, with an athanor of their own and nothing
+    # installed: a session's context as the shell's requests carry it.
+    defp person_source!(name) do
+      issuer = Sanctum.TestContext.issuer!(%{Sanctum.TestContext.local() | user_id: name})
+      {:ok, session} = Sanctum.TestContext.create_session(issuer)
+
+      {:ok, source} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
+      source
+    end
+
+    # The version `name` of the placer's own registry, as a resolver reads
+    # it for `Sanctum.SharedThreads.set_page/4`.
+    defp page_version!(placer, name) do
+      ref = Prima.EntryRef.build("t", "local", name, @version)
+      {:ok, row} = Compendium.inspect_entry(placer, ref)
+
+      manifest =
+        if is_binary(row["manifest"]), do: Jason.decode!(row["manifest"]), else: row["manifest"]
+
+      {:ok, declaration} = Compendium.tincture_declaration(manifest)
+
+      %{
+        reference: %{publisher: "local", name: name, version: @version},
+        version_digest: row["release_digest"],
+        manifest: manifest,
+        declaration: declaration
+      }
+    end
+
+    defp viewer_frame!(viewer, name, digest, thread) do
+      frame = "frm_shared_#{System.unique_integer([:positive])}"
+      reference = %{publisher: "local", name: name, version: @version}
+
+      {:ok, %{id: id}} =
+        TinctureAuth.mint_frame_credential(viewer, reference, digest, frame, thread)
+
+      %{id: id, frame_id: frame}
+    end
+
+    setup %{source: alice, digest: digest} do
+      instance = Arca.Test.SuiteBoot.instance()
+      bob = person_source!("shared-page-bob-#{System.unique_integer([:positive])}")
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, alice.user_id, "Board")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, alice.user_id, thread.id, user_id: bob.user_id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.set_page(thread.id, alice, page_version!(alice, "page-canvas"), nil)
+
+      {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(bob, digest, thread.id)
+
+      {:ok,
+       bob: bob,
+       thread: thread,
+       asset: asset,
+       frame: viewer_frame!(bob, "page-canvas", digest, thread.id)}
+    end
+
+    test "is served with its files from the thread's copy, whatever the seat installed",
+         %{source: alice, bob: bob, asset: asset, frame: frame, digest: digest} do
+      conn = page(asset, frame.frame_id)
+      assert conn.status == 200
+      assert String.ends_with?(conn.resp_body, @entry)
+      assert served(asset, "page-canvas", "app.js").status == 200
+
+      # Another release of that name installed by the viewer changes
+      # nothing: the thread's copy is read.
+      bobs =
+        put_version!(bob, "page-canvas", %{"entry" => "index.html", "canvas" => %{}}, "bob's")
+
+      refute bobs == digest
+      assert page(asset, frame.frame_id).status == 200
+
+      # The placer's own files are no longer read: the copy stands.
+      Arca.delete_tree(
+        Sanctum.Context.actor(alice),
+        Prima.EntryPath.version_dir("t", "local", "page-canvas", @version)
+      )
+
+      assert served(asset, "page-canvas", "style.css").resp_body == "main { margin: 0; }"
+    end
+
+    # After a removal the old frame and the old asset credential are each
+    # refused with their own refusal; after a rejoin the old frame still
+    # is, the old credential is served and a fresh frame's page is; a page
+    # replaced refuses both.
+    test "a removal, a rejoin and a page replaced",
+         %{source: alice, bob: bob, thread: thread, asset: asset, frame: frame, digest: digest} do
+      instance = Arca.Test.SuiteBoot.instance()
+      :ok = Sanctum.SharedThreads.remove(instance, alice.user_id, thread.id, user_id: bob.user_id)
+
+      gone = page(asset, frame.frame_id)
+      assert {gone.status, gone.resp_body} == {404, ""}
+      file = served(asset, "page-canvas", "app.js")
+      assert file.status == 404
+      assert %{"code" => "not_found"} = Jason.decode!(file.resp_body)
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, alice.user_id, thread.id, user_id: bob.user_id)
+
+      assert page(asset, frame.frame_id).status == 404
+      assert served(asset, "page-canvas", "app.js").status == 200
+      fresh = viewer_frame!(bob, "page-canvas", digest, thread.id)
+      assert page(asset, fresh.frame_id).status == 200
+
+      # A page replaced by another release of the same version, so only its
+      # digest tells them apart: every frame and credential of the page
+      # before is refused.
+      replaced =
+        put_version!(alice, "page-canvas", %{"entry" => "index.html", "canvas" => %{}}, "again")
+
+      refute replaced == digest
+
+      {:ok, _} =
+        Sanctum.SharedThreads.set_page(thread.id, alice, page_version!(alice, "page-canvas"), nil)
+
+      assert page(asset, fresh.frame_id).status == 404
+      assert served(asset, "page-canvas", "app.js").status == 404
+    end
+
+    test "opens nothing for a person not seated, nor for a frame bound to another thread",
+         %{source: alice, thread: thread, digest: digest} do
+      stranger = person_source!("shared-page-stranger-#{System.unique_integer([:positive])}")
+
+      {:ok, %{credential: theirs}} =
+        TinctureAuth.mint_asset_credential(stranger, digest, thread.id)
+
+      frame = viewer_frame!(stranger, "page-canvas", digest, thread.id)
+      assert page(theirs, frame.frame_id).status == 404
+      assert served(theirs, "page-canvas", "app.js").status == 404
+
+      # The placer's own frame of their daily canvas, under a credential
+      # naming the thread: not the thread's frame, not served.
+      {:ok, %{credential: placer_asset}} =
+        TinctureAuth.mint_asset_credential(alice, digest, thread.id)
+
+      daily = viewer_frame!(alice, "page-canvas", digest, "daily")
+      assert page(placer_asset, daily.frame_id).status == 404
+    end
+  end
 
   describe "the SDK" do
     test "is served at the one path its digest names, the bundle's bytes as they are" do

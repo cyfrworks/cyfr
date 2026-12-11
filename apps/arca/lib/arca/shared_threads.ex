@@ -67,7 +67,18 @@ defmodule Arca.SharedThreads do
   conditional on its kind and `archived_at`, whose row count is its
   answer.
 
+  ## The page
+
+  A thread's page is one canvas version copied whole under its page
+  folder in global storage (`page_dir/2`) and named by the row's
+  `page_ref`, `page_digest` and `page_by` (`set_page/5`). A page is
+  replaced, never removed. Each transition that ends a frame's right to
+  the thread revokes those frames in its own transaction and answers
+  their owners (`revoke_frames!/2`): a close every frame bound to the
+  thread, a page replaced every frame of the page before.
+
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
+  `:archived` (a placement in a closed thread),
   `:pair` (a pair has no title and stays ended once archived),
   `:not_member` (the caller sits nowhere in the thread), `:not_together`,
   `{:invalid, %{field => [message]}}`, a cap's `{:limit_reached, key, cap}`
@@ -77,7 +88,7 @@ defmodule Arca.SharedThreads do
 
   import Ecto.Query
 
-  alias Arca.Schemas.{SharedThreadMember, Thread}
+  alias Arca.Schemas.{FrameCredential, SharedThreadMember, Thread}
   alias Arca.SharedThreadMembers
 
   @typedoc "A shared thread row, as a plain map."
@@ -143,10 +154,12 @@ defmodule Arca.SharedThreads do
   in id order, then their seats read again, so a removal, a leave or a
   denial of either seat waits for the pair or is read by it. Of two callers
   asking at once, one writes the pair and the other answers it, because
-  the baseline lets one open pair hold its `pair_of`.
+  the baseline lets one open pair hold its `pair_of`. Answers `{:made,
+  row}` for the call that wrote the pair and `{:found, row}` for one that
+  found it.
   """
   @spec pair(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_together | {:invalid, map()}} | refusal()
+          {:ok, {:made | :found, row()}} | {:error, :not_together | {:invalid, map()}} | refusal()
   def pair(%Prima.Actor{scope: :platform} = actor, by, other) do
     two? = Prima.PersonId.person?(by) and Prima.PersonId.person?(other) and by != other
 
@@ -169,7 +182,7 @@ defmodule Arca.SharedThreads do
   defp found_or_made(actor, pair_of, by, other) do
     case open_pair(pair_of) do
       %Thread{} = found ->
-        {:ok, found}
+        {:ok, {:found, found}}
 
       nil ->
         with :ok <- pairs_cap(actor, by),
@@ -239,13 +252,13 @@ defmodule Arca.SharedThreads do
          ) do
       {1, _} ->
         with :ok <- SharedThreadMembers.seat!(id, [by, other], by, now),
-             do: {:ok, Arca.Repo.one!(by_id(id))}
+             do: {:ok, {:made, Arca.Repo.one!(by_id(id))}}
 
       {0, _} ->
         # The pair another transaction committed first, unless it was
         # closed since: then this one is made after all.
         case open_pair(pair_of) do
-          %Thread{} = found -> {:ok, found}
+          %Thread{} = found -> {:ok, {:found, found}}
           nil -> make_pair(pair_of, by, other)
         end
     end
@@ -371,19 +384,28 @@ defmodule Arca.SharedThreads do
   def rename(%Prima.Actor{}, _id, _by, _title), do: {:error, :cross_tenant}
 
   @doc """
-  Close the thread `id`, as `by`, who sits in it: its `archived_at`. One
-  closed already answers as it stands.
+  Close the thread `id`, as `by`, who sits in it: its `archived_at`, and
+  every frame bound to the thread revoked in the same transaction, its
+  members left seated, so the thread reopens with no frame of before.
+  Answers the thread and the frames it revoked, `{user_id, id}` each. One
+  closed already answers as it stands, revoking nothing.
   """
   @spec archive(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :not_member} | refusal()
+          {:ok, %{thread: row(), revoked: [{String.t(), String.t()}]}}
+          | {:error, :not_found | :not_member}
+          | refusal()
   def archive(%Prima.Actor{scope: :platform} = actor, id, by) when is_binary(id) do
     with :ok <- valid([{:by, Prima.PersonId.person?(by)}]) do
       Arca.Repo.owned(actor.instance, "Arca.SharedThreads.archive", fn ->
         changes = [set: [archived_at: Arca.ServerMetaStorage.now!()]]
 
-        transition(id, by, dynamic([t], is_nil(t.archived_at)), changes, fn
-          %Thread{archived_at: %DateTime{}} = thread -> {:ok, thread}
-        end)
+        case transition(id, by, dynamic([t], is_nil(t.archived_at)), changes, fn
+               %Thread{archived_at: %DateTime{}} = thread -> {:ok, {:stood, thread}}
+             end) do
+          {:ok, {:stood, thread}} -> {:ok, %{thread: thread, revoked: []}}
+          {:ok, thread} -> {:ok, %{thread: thread, revoked: revoke_frames!(id, [])}}
+          refused -> refused
+        end
       end)
     end
   end
@@ -431,6 +453,243 @@ defmodule Arca.SharedThreads do
   end
 
   def unarchive(%Prima.Actor{}, _id, _by), do: {:error, :cross_tenant}
+
+  @typedoc """
+  A canvas version to place as a thread's page: its reference
+  (`t:<publisher>/<name>@<version>`), its release `digest`, its stored
+  `manifest`, and where its files lie, `segments` read by `source`, the
+  placer's athanor actor.
+  """
+  @type page :: %{
+          reference: String.t(),
+          digest: String.t(),
+          manifest: map(),
+          source: Prima.Actor.t(),
+          segments: [String.t()]
+        }
+
+  @typedoc """
+  The turn an Aqua's placement is checked against at its commit: `actor`
+  in the person's athanor, the turn `id`, the fence in `attrs`
+  (`Arca.TurnStorage.held!/3`) and `verify`, the identity domain's check
+  of the turn's stamp (`Sanctum.ExecutionStanding.verify/2`).
+  """
+  @type turn :: %{
+          actor: Prima.Actor.t(),
+          id: String.t(),
+          attrs: map(),
+          verify: (Prima.ExecutionGrant.t() -> :ok | {:error, term()})
+        }
+
+  @doc """
+  Place `page` as the thread `id`'s page, as `by`, who sits in it. In one
+  transaction: `turn`, when given, is held at its fence with its stamp
+  standing (an Aqua's placement); then the thread is locked, `by`'s seat
+  read under the lock and the thread held open (`:archived` otherwise);
+  the version is copied whole under the thread's page folder
+  (`page_dir/2`), its files and then its manifest, before the row names
+  it; the row names it (`page_ref`, `page_digest`, `page_by`); and every
+  frame of the page before is revoked. A page already named copies
+  nothing and changes nothing. Once that commits, whatever else lies under
+  the page folder is removed, under the lock again (`clear_pages/2`), so
+  a copy a death left half-written, or a page no longer named, goes at
+  the next placement and no sweeper runs.
+
+  Answers the thread, the frames revoked as `{user_id, id}` each, and
+  whether the row changed (`placed`).
+  """
+  @spec set_page(Prima.Actor.t(), String.t(), String.t(), page(), turn() | nil) ::
+          {:ok, %{thread: row(), revoked: [{String.t(), String.t()}], placed: boolean()}}
+          | {:error,
+             :not_found
+             | :not_member
+             | :archived
+             | :superseded
+             | :not_open
+             | :not_standing
+             | :missing_grant
+             | {:storage, term()}}
+          | refusal()
+  # arca:unscoped-ok a shared thread is no athanor's; its page is written under its lock and the placer's seat.
+  def set_page(
+        %Prima.Actor{scope: :platform} = actor,
+        id,
+        by,
+        %{reference: reference, digest: digest, manifest: manifest} = page,
+        turn
+      )
+      when is_binary(id) and is_binary(by) and is_binary(reference) and is_binary(digest) and
+             is_map(manifest) do
+    with {:ok, dir} <- digest_dir(digest),
+         {:ok, placed} <-
+           Arca.Repo.owned(actor.instance, "Arca.SharedThreads.set_page", fn ->
+             if turn, do: turn_stands!(turn)
+
+             with {:ok, thread} <- placeable(id, by) do
+               if thread.page_ref == reference and thread.page_digest == digest do
+                 {:ok, %{thread: thread, revoked: [], placed: false}}
+               else
+                 copy!(actor, page, id, dir)
+
+                 {1, _} =
+                   Arca.Repo.update_all(by_id(id),
+                     set: [page_ref: reference, page_digest: digest, page_by: by]
+                   )
+
+                 revoked =
+                   if thread.page_digest,
+                     do: revoke_frames!(id, digest: thread.page_digest),
+                     else: []
+
+                 {:ok, %{thread: Arca.Repo.one!(by_id(id)), revoked: revoked, placed: true}}
+               end
+             end
+           end) do
+      # The copies no longer named go once the placement committed: a
+      # failure here leaves them for the next placement, which clears them.
+      _cleared = clear_pages(actor, id)
+      {:ok, placed}
+    end
+  end
+
+  def set_page(%Prima.Actor{}, _id, _by, _page, _turn), do: {:error, :cross_tenant}
+
+  @doc """
+  Remove everything under the thread `id`'s page folder but the copy its
+  row names, under the thread's lock: a placement's last step
+  (`set_page/5`). Answers how many entries it removed.
+  """
+  @spec clear_pages(Prima.Actor.t(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, term()} | refusal()
+  # arca:unscoped-ok a shared thread is no athanor's; its page folder is cleared by its id.
+  def clear_pages(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.owned(actor.instance, "Arca.SharedThreads.clear_pages", fn ->
+      named =
+        case lock!(id) do
+          %Thread{page_digest: digest} when is_binary(digest) -> elem(digest_dir(digest), 1)
+          _none -> nil
+        end
+
+      case Arca.list(actor, page_root(id)) do
+        {:ok, entries} ->
+          gone = Enum.reject(entries, &(&1 == named))
+          {:ok, Enum.count(gone, &(Arca.delete_tree(actor, page_root(id) ++ [&1]) == :ok))}
+
+        {:error, reason} ->
+          {:error, {:storage, reason}}
+      end
+    end)
+  end
+
+  def clear_pages(%Prima.Actor{}, _id), do: {:error, :cross_tenant}
+
+  @doc """
+  Where the thread's copy of the page whose release digest is `digest`
+  lies in global storage: `shared/<thread>/page/<digest's hex>`, holding
+  `files/` (the version's files, as its own folder holds them) and
+  `manifest.json` (its stored manifest, written last, so a copy without
+  it is not whole). `:error` for a digest that is not one.
+  """
+  @spec page_dir(String.t(), String.t()) :: {:ok, [String.t()]} | :error
+  def page_dir(thread_id, digest) when is_binary(thread_id) do
+    case digest_dir(digest) do
+      {:ok, dir} -> {:ok, page_root(thread_id) ++ [dir]}
+      {:error, _} -> :error
+    end
+  end
+
+  defp page_root(thread_id), do: ["shared", thread_id, "page"]
+
+  defp digest_dir("sha256:" <> hex) when byte_size(hex) == 64 do
+    if hex =~ ~r/\A[0-9a-f]{64}\z/,
+      do: {:ok, hex},
+      else: {:error, {:invalid, %{digest: ["is malformed"]}}}
+  end
+
+  defp digest_dir(_digest), do: {:error, {:invalid, %{digest: ["is malformed"]}}}
+
+  # The thread a placement writes: locked, the placer seated in it under
+  # that lock, and open.
+  defp placeable(id, by) do
+    case lock!(id) do
+      nil -> {:error, :not_found}
+      %Thread{} = thread -> placeable(thread, id, by)
+    end
+  end
+
+  defp placeable(thread, id, by) do
+    cond do
+      not SharedThreadMembers.seated?(id, by) -> {:error, :not_member}
+      not is_nil(thread.archived_at) -> {:error, :archived}
+      true -> {:ok, thread}
+    end
+  end
+
+  # An Aqua's placement: its turn held at its fence, the first write of
+  # the transaction, and the turn's stamp standing under the identity
+  # domain's check, so a turn that ended or whose athanor's standing moved
+  # places nothing.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  defp turn_stands!(%{actor: turn_actor, id: turn_id, attrs: attrs, verify: verify}) do
+    turn = Arca.TurnStorage.held!(turn_actor, turn_id, attrs)
+
+    case Prima.ExecutionGrant.new(turn.athanor_id, turn.athanor_generation) do
+      {:ok, grant} -> Arca.ExecutionStanding.verify!(grant, verify)
+      {:error, _no_stamp} -> Arca.Repo.rollback(:missing_grant)
+    end
+  end
+
+  # The version copied whole under its page folder, one file at a time,
+  # its manifest last; a copy that fails rolls the placement back and
+  # leaves what it wrote for the next placement to clear.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  defp copy!(actor, %{source: source, segments: segments, manifest: manifest}, id, dir) do
+    target = page_root(id) ++ [dir]
+
+    with {:ok, leaves} <- Arca.list_recursive(source, segments),
+         :ok <- copy_each(actor, source, segments, leaves, target ++ ["files"]),
+         :ok <- Arca.put(actor, target ++ ["manifest.json"], Jason.encode!(manifest)) do
+      :ok
+    else
+      {:error, reason} -> Arca.Repo.rollback({:storage, reason})
+    end
+  end
+
+  defp copy_each(actor, source, segments, leaves, target) do
+    Enum.reduce_while(leaves, :ok, fn leaf, :ok ->
+      relative = Enum.drop(leaf, length(segments))
+
+      with {:ok, bytes} <- Arca.get(source, leaf),
+           :ok <- Arca.put(actor, target ++ relative, bytes) do
+        {:cont, :ok}
+      else
+        {:error, _} = refused -> {:halt, refused}
+      end
+    end)
+  end
+
+  @doc false
+  # Revoke every frame bound to the thread `thread_id` that `filters`
+  # name (`user_id:` a person's, `digest:` a page's), inside the caller's
+  # transaction under the thread's lock, and answer their owners, read
+  # first (`Arca.FrameCredentials.owners/1`). A frame's row is its
+  # viewer's, in their own athanor; the thread binds it.
+  @spec revoke_frames!(String.t(), keyword()) :: [{String.t(), String.t()}]
+  # arca:unscoped-ok every frame bound to one shared thread, in each viewer's athanor, revoked by the thread.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def revoke_frames!(thread_id, filters) when is_binary(thread_id) and is_list(filters) do
+    Arca.Repo.Errors.bound!()
+
+    query =
+      Enum.reduce(filters, from(f in FrameCredential, where: f.thread == ^thread_id), fn
+        {:user_id, user_id}, query -> where(query, [f], f.user_id == ^user_id)
+        {:digest, digest}, query -> where(query, [f], f.version_digest == ^digest)
+      end)
+
+    owners = Arca.FrameCredentials.owners(query)
+    Arca.FrameCredentials.revoke_all(query)
+    owners
+  end
 
   # Whose thread it is, which no write changes: the lock a reopening takes
   # before the thread's, so its count and a creation's serialize. It

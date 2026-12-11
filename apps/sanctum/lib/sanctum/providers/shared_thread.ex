@@ -48,6 +48,22 @@ defmodule Sanctum.Providers.SharedThread do
         op("leave", "Leave shared thread", [thread()], :write, reduces_authority: true),
         op("people", "People of shared thread", [thread()], :read),
         op(
+          "toggles",
+          "Tell my Aqua about canvas changes",
+          [
+            thread(),
+            Arg.new("mine", :boolean,
+              required: true,
+              description: "toggles: tell your Aqua when you change this thread's canvas"
+            ),
+            Arg.new("others", :boolean,
+              required: true,
+              description: "toggles: tell your Aqua when other people change this thread's canvas"
+            )
+          ],
+          :write
+        ),
+        op(
           "add",
           "Add to shared thread",
           [
@@ -178,6 +194,14 @@ defmodule Sanctum.Providers.SharedThread do
       "shared_thread.#{action} is a person's act — sign in; an API key cannot do it"}}
   end
 
+  # The toggles are the person's own act: a frame's context, which a
+  # page's call carries, and an in-chain caller are refused.
+  def handle(%Context{frame: frame, frame_credential: credential, plane: plane}, %{
+        "action" => "toggles"
+      })
+      when not is_nil(frame) or not is_nil(credential) or plane != :external,
+      do: {:error, {:invalid_argument, "shared_thread.toggles is a person's own act"}}
+
   def handle(%Context{user_id: user_id} = ctx, args) when is_binary(user_id),
     do: act(ctx, args)
 
@@ -213,6 +237,9 @@ defmodule Sanctum.Providers.SharedThread do
     with {:ok, %{ended: ended}} <- SharedThreads.leave(ctx.instance, ctx.user_id, id),
          do: {:ok, %{thread: id, state: "left", ended: ended}}
   end
+
+  defp act(ctx, %{"action" => "toggles", "thread" => id, "mine" => mine, "others" => others}),
+    do: SharedThreads.toggles(ctx.instance, ctx.user_id, id, mine, others)
 
   defp act(ctx, %{"action" => "people", "thread" => id}) do
     with {:ok, people} <- SharedThreads.people(ctx.instance, ctx.user_id, id),

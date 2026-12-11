@@ -13,7 +13,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
   alias Sanctum.Context
   alias Sanctum.Refusals
 
-  @actions ~w(create pair get list rename archive unarchive leave people add remove withdraw post messages attach)
+  @actions ~w(create pair get list rename archive unarchive leave people toggles add remove withdraw post messages attach)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -57,6 +57,44 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     thread
   end
 
+  test "toggles is the person's own act: refused from a frame's context and from an in-chain caller, writing nothing",
+       %{alice: alice} do
+    a = ctx(alice)
+    thread = thread!(a)
+    args = %{"action" => "toggles", "thread" => thread.id, "mine" => true, "others" => true}
+
+    framed =
+      Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: alice,
+        athanor_id: Sanctum.TestContext.athanor_id(),
+        provider: "github",
+        permissions: [:*],
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        frame_credential: "frc_page"
+      )
+
+    assert {:error, reason} = call(framed, args)
+    assert Refusals.render(reason) =~ "person's own act"
+
+    assert {:error, _refused} =
+             Sanctum.Gate.call_in_chain("shared_thread", a, args, %Prima.Authority{}, [])
+
+    toggles = fn ->
+      {:ok, %{people: people}} = call(a, %{"action" => "people", "thread" => thread.id})
+      for %{user_id: ^alice} = me <- people, do: Map.take(me, [:send_mine, :send_others])
+    end
+
+    assert toggles.() == [%{send_mine: false, send_others: false}]
+
+    assert {:ok, %{send_mine: true, send_others: false}} =
+             call(a, %{args | "others" => false})
+
+    assert toggles.() == [%{send_mine: true, send_others: false}]
+  end
+
   test "an API key is refused for every action", %{alice: alice, bob: bob} do
     a = ctx(alice)
     thread = thread!(a)
@@ -75,6 +113,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
       "unarchive" => t,
       "leave" => t,
       "people" => t,
+      "toggles" => Map.merge(t, %{"mine" => true, "others" => true}),
       "add" => Map.put(t, "user_id", bob),
       "remove" => Map.put(t, "user_id", alice),
       "withdraw" => Map.put(t, "identifier", identifier()),

@@ -650,7 +650,7 @@ defmodule Arca.SharesConcurrencyTest do
         })
       end)
 
-    assert {:ok, {:ok, %{archived_at: %DateTime{}}}} = release(held)
+    assert {:ok, {:ok, %{thread: %{archived_at: %DateTime{}}}}} = release(held)
     assert Task.await(move, 15_000) == {:error, :not_member}
 
     assert {:ok, %{audience: "everyone", thread_id: nil}} =
