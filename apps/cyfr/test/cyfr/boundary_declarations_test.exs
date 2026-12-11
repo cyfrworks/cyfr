@@ -111,7 +111,8 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(AgentRevisions AgentStorage BudgetReservations BuildRecords Cache Cache.Keys
           CipherRotation EntryStorage ConsumerReceipts ControlPlane CredentialBindings
           ConnectionStorage CronSchedule Execution ExecutionAttempts ExecutionEvents
-          ExecutionPayloads ExecutionStanding Health JobClaims MemoryRecord Outbox Overlay
+          ExecutionPayloads ExecutionStanding FrameState Health JobClaims MemoryRecord Outbox
+          Overlay
           PolicyLog ProgramStorage
           ProvisioningClaims RateWindows RecordSink ScheduleOccurrences SecurityTransitions
           ServerMetaStorage Storage StorageProjectionChanges StorageProjectionRoots TenantTables

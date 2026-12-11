@@ -561,7 +561,6 @@ defmodule Arca.SharedThreads do
   """
   @spec clear_pages(Prima.Actor.t(), String.t()) ::
           {:ok, non_neg_integer()} | {:error, term()} | refusal()
-  # arca:unscoped-ok a shared thread is no athanor's; its page folder is cleared by its id.
   def clear_pages(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
     Arca.Repo.owned(actor.instance, "Arca.SharedThreads.clear_pages", fn ->
       named =
@@ -675,7 +674,6 @@ defmodule Arca.SharedThreads do
   # first (`Arca.FrameCredentials.owners/1`). A frame's row is its
   # viewer's, in their own athanor; the thread binds it.
   @spec revoke_frames!(String.t(), keyword()) :: [{String.t(), String.t()}]
-  # arca:unscoped-ok every frame bound to one shared thread, in each viewer's athanor, revoked by the thread.
   # arca:db-raise-ok a step inside the caller's transaction.
   def revoke_frames!(thread_id, filters) when is_binary(thread_id) and is_list(filters) do
     Arca.Repo.Errors.bound!()

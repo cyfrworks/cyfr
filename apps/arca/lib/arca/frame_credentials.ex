@@ -497,7 +497,7 @@ defmodule Arca.FrameCredentials do
   # or its own statement, answering the ids it revoked, sorted. The one
   # revocation statement: `Arca.SecurityTransitions` runs it inside a
   # standing transition's transaction.
-  # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person or a source.
+  # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person, a source or a shared thread.
   # arca:db-raise-ok a transaction step: its callers rescue around it, so a raise rolls a transition back.
   def revoke_all(query) do
     Arca.Repo.Errors.bound!()
