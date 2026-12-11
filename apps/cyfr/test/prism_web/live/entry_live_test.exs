@@ -68,6 +68,81 @@ defmodule PrismWeb.EntryLiveTest do
     refute html =~ ~r{missing-dep:1\.0\.0</span>\s*<span[^>]*>optional</span>}
   end
 
+  # A tincture's page offers Share, which opens the sharing sheet on the
+  # page's layer with that tincture, every version of it; a reagent's page
+  # offers none.
+  test "a tincture's page's Share control opens the sheet with that tincture", %{
+    conn: conn,
+    ctx: ctx
+  } do
+    tincture!(ctx, "atlas")
+    publish!(ctx, "plain")
+
+    {reagent, _html} = mount_athanor(conn, "/compendium/r:local.plain:1.0.0")
+    refute has_element?(reagent, ~s([data-test="entry-share"]))
+
+    {view, _html} = mount_athanor(conn, "/compendium/t:local.atlas:1.0.0")
+    wait_until(fn -> has_element?(view, ~s([data-test="entry-share"])) end, @answered_ms, "Share")
+    view |> element(~s([data-test="entry-share"])) |> render_click()
+    render(view)
+
+    sheet = ~s(#system-layer-dialog [data-kind="share"] form#system-layer-share)
+
+    prompt_id =
+      PrismWeb.SystemLayer.Share.prompt(%{tincture: "t:local.atlas", name: "atlas"}, []).id
+
+    assert has_element?(view, sheet <> ~s( input[name="prompt_id"][value="#{prompt_id}"]))
+    assert has_element?(view, "#system-layer-title", "Share atlas")
+
+    assert has_element?(
+             view,
+             sheet <> ~s( [data-test="share-warning"]),
+             "Whoever visits it runs it as you"
+           )
+  end
+
+  # A tincture of the athanor, `t:local.<name>`, as the registry holds one
+  # installed.
+  defp tincture!(ctx, name) do
+    actor = Sanctum.Context.actor(ctx)
+    now = DateTime.utc_now()
+
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "tincture" => %{"entry" => "index.html"}
+    }
+
+    {:ok, _row} =
+      Arca.EntryStorage.put_entry(actor, %{
+        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: "1.0.0",
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: "sha256:" <> String.duplicate("d", 64),
+        release_digest: "sha256:" <> String.duplicate("e", 64),
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|entry",
+        source: "filesystem",
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+    :ok
+  end
+
   # `config/test.exs` configures a registry that is not cyfr.run: the
   # report goes to its moderators, named as the registry's.
   test "a report goes to the registry's moderators, never cyfr.run's", %{conn: conn, ctx: ctx} do

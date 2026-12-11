@@ -182,7 +182,9 @@ defmodule Opus.Close do
 
   `:asked` is a run that stopped at a line no answer covers, its question
   left waiting on its recipient's screens (`Opus.Attempt`): it is recorded
-  as `stopped_at_line/0`'s sentence, `confirmation_required`, and a run
+  as `stopped_at_line/0`'s sentence, or for a visit's run (its root names
+  a visitor, `Opus.Record.visitor/1`) as `visit_stopped_at_line/1`'s
+  naming the owner, `confirmation_required`, and a run
   that answers its caller answers that sentence as any failed run answers
   its error. A child that stopped so ends its root with the same sentence
   as its own row closes: the root's attempt is released
@@ -196,8 +198,9 @@ defmodule Opus.Close do
   end
 
   def fail(%__MODULE__{} = close, secrets, :asked) do
-    answer = close_failed(close, secrets, stopped_at_line(), :confirmation_required)
-    end_root(close.record)
+    sentence = stopped_sentence(close.record)
+    answer = close_failed(close, secrets, sentence, :confirmation_required)
+    end_root(close.record, sentence)
     answer
   end
 
@@ -328,21 +331,48 @@ defmodule Opus.Close do
       "The run stopped at a question no answer covers: its card waits on your screens, " <>
         "and \"always\" there lets the next run through."
 
-  # A child of the run's root, its own row closed, ends the root. The
-  # root's attempt is released by its id in this CYFR; one no longer open
-  # (it ended, or the root is this run) has nothing to end.
-  defp end_root(%Record{parent_execution_id: nil}), do: :ok
+  @doc """
+  What a visit's run that stopped at a line no answer covers says, on its
+  row and to the visitor whose page called it: its question went to the
+  owner, named `owner` as people are named
+  (`Sanctum.Tenancy.Users.display_name/2`), never "your screens".
+  """
+  @spec visit_stopped_at_line(String.t()) :: String.t()
+  def visit_stopped_at_line(owner) when is_binary(owner),
+    do:
+      "Waiting for #{owner}: the question went to them, and their \"always\" lets the " <>
+        "next visit through."
 
-  defp end_root(%Record{instance: instance, root_execution_id: root}) when is_binary(root) do
+  # The sentence a run that stopped at a line closes with: a visit's names
+  # its owner, read once here; a root that cannot be read keeps the
+  # common sentence, which names nobody.
+  defp stopped_sentence(%Record{} = record) do
+    case Record.visitor(record) do
+      {:ok, visitor} when is_binary(visitor) ->
+        visit_stopped_at_line(Sanctum.Tenancy.Users.display_name(record.instance, record.user_id))
+
+      _no_visit_or_unread ->
+        stopped_at_line()
+    end
+  end
+
+  # A child of the run's root, its own row closed, ends the root with the
+  # sentence its own row closed with. The root's attempt is released by
+  # its id in this CYFR; one no longer open (it ended, or the root is this
+  # run) has nothing to end.
+  defp end_root(%Record{parent_execution_id: nil}, _sentence), do: :ok
+
+  defp end_root(%Record{instance: instance, root_execution_id: root}, sentence)
+       when is_binary(root) do
     case Attempt.whereis(instance, root) do
       nil -> :ok
-      pid -> _closed = Attempt.release(pid, stopped_at_line())
+      pid -> _closed = Attempt.release(pid, sentence)
     end
 
     :ok
   end
 
-  defp end_root(%Record{}), do: :ok
+  defp end_root(%Record{}, _sentence), do: :ok
 
   @doc """
   The failure message for an exception raised while admitting, running or

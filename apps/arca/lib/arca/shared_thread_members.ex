@@ -50,9 +50,10 @@ defmodule Arca.SharedThreadMembers do
   toggle covers (`told_seq`, `told_revision`, `mark!/3`), which the
   crew's nudge takes (`take_marks!/2`) and a seat's end deletes with its
   row. Every end of a seat revokes its person's frames bound to the
-  thread in its own transaction (`Arca.SharedThreads.revoke_frames!/2`),
-  and a thread a leave closes drops every seat's marks and revokes every
-  frame bound to it (`Arca.SharedThreads.closed!/1`).
+  thread, and their visits through a share to it, in its own transaction
+  (`Arca.SharedThreads.revoke_frames!/2`), and a thread a leave closes
+  drops every seat's marks and revokes every frame bound to it and every
+  visit through a share to it (`Arca.SharedThreads.closed!/1`).
 
   ## Reads before a seat
 

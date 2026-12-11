@@ -697,6 +697,203 @@ defmodule PrismWeb.SharedThreadLiveTest do
     refute has_element?(pane, "#shared-composer")
   end
 
+  # A line's links, drawn whoever wrote them: a visit of this CYFR in its
+  # exact form as a live navigation to it, a web address in a new tab with
+  # no opener and no referrer, and every other word as the escaped text it
+  # was; the line reads as written.
+  test "a visit address of this CYFR and a web address in a line are links; every other " <>
+         "word stays escaped text",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    share = Prima.UUID7.generate_id("shr")
+    visit = Sanctum.Shares.link(instance, share)
+    other = "https://other.example/visit/" <> share
+
+    linked =
+      "Try #{visit} or is it #{visit}? See (https://example.com/page) and #{other}."
+
+    words =
+      Enum.join(
+        [
+          visit <> "?q=1",
+          visit <> "#top",
+          visit <> "/",
+          String.replace(visit, "/visit/", "/vault/"),
+          "javascript:alert(1)",
+          "data:text/html,hi",
+          "https://",
+          "https:///visit/" <> share,
+          "hxxps://example.com",
+          "example.com/visit/" <> share,
+          "<script>alert(1)</script>"
+        ],
+        " "
+      )
+
+    {:ok, with_links} = SharedThreads.post(instance, bob.user_id, thread.id, linked)
+    {:ok, no_links} = SharedThreads.post(instance, bob.user_id, thread.id, words)
+    pane = open!(conn, alice, thread.id)
+
+    words_of = fn msg ->
+      pane
+      |> element("#shared-m-#{msg.id} p.whitespace-pre-wrap")
+      |> render()
+      |> LazyHTML.from_fragment()
+    end
+
+    links = fn msg ->
+      for a <- LazyHTML.query(words_of.(msg), "a") do
+        {attribute(a, "href"), attribute(a, "data-phx-link"), attribute(a, "target"),
+         attribute(a, "rel"), LazyHTML.text(a)}
+      end
+    end
+
+    assert links.(with_links) == [
+             {"/visit/" <> share, "redirect", nil, nil, visit},
+             {"/visit/" <> share, "redirect", nil, nil, visit},
+             {"https://example.com/page", nil, "_blank", "noopener noreferrer",
+              "https://example.com/page"},
+             {other, nil, "_blank", "noopener noreferrer", other}
+           ]
+
+    assert links.(no_links) == []
+
+    for {msg, text} <- [{with_links, linked}, {no_links, words}],
+        do: assert(LazyHTML.text(words_of.(msg)) == text)
+
+    html = pane |> element("#shared-m-#{no_links.id}") |> render()
+    refute html =~ "<script>"
+    assert html =~ "&lt;script&gt;alert(1)&lt;/script&gt;"
+    refute html =~ ~s(href="javascript)
+    refute html =~ ~s(href="data)
+  end
+
+  # A link is drawn where the grammar found it: an earlier word that
+  # holds the same address inside it stays text.
+  test "a line links the address where it stands, not an earlier word that holds its text" do
+    address = "https://example.org"
+    before = "label=#{address} then "
+
+    html =
+      render_component(&PrismWeb.SharedThreadLive.line/1,
+        name: "Ana",
+        thread_id: "sth_line",
+        addresses: ["https://home.example"],
+        msg: %{
+          content: before <> address,
+          attachments: [],
+          shared_agent: false,
+          inserted_at: ~U[2026-01-01 00:00:00Z]
+        }
+      )
+
+    [{"p", _attributes, children}] =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("p.whitespace-pre-wrap")
+      |> LazyHTML.to_tree()
+
+    drawn =
+      Enum.map(children, fn
+        {"a", _attributes, text} -> {:link, Enum.join(text)}
+        text when is_binary(text) -> {:text, text}
+      end)
+
+    assert drawn == [{:text, before}, {:link, address}]
+  end
+
+  # A tincture of the person's own dropped on the chat, as the page's own
+  # drag pushes it (`ShareDrop`): the sharing sheet opens on the panel's
+  # layer preset with it and this thread, and shares nothing. A reference
+  # not among the person's own tinctures opens nothing; a person's own
+  # thread's pane takes no drop.
+  test "a tincture dropped on the chat opens the sheet preset with it and the thread; a " <>
+         "reference not among the person's own opens nothing",
+       %{conn: conn, alice: alice, thread: thread} do
+    own_tincture!(alice_ctx(alice), "atlas")
+    {panel, chat} = panel!(conn, alice, thread.id)
+    sheet = ~s(#system-layer-panel-dialog [data-kind="share"] form#system-layer-panel-share)
+
+    assert has_element?(
+             chat,
+             ~s(#shared-thread[phx-hook="LocalTimes"] #shared-drop[phx-hook="ShareDrop"])
+           )
+
+    assert has_element?(chat, ~s(#shared-drop #shared-messages[phx-hook="ScrollBottom"]))
+    refute has_element?(child!(panel, "aqua-panel-pane"), ~s([phx-hook="ShareDrop"]))
+
+    for reference <- ["t:local.nothing", "r:local.atlas", "t:local.atlas:1.0.0", "atlas", 7] do
+      render_hook(chat, "share_drop", %{"tincture" => reference})
+      refute has_element?(panel, sheet), inspect(reference)
+    end
+
+    render_hook(chat, "share_drop", %{"tincture" => "t:local.atlas"})
+
+    wait_until(
+      fn ->
+        has_element?(
+          panel,
+          sheet <> ~s( input[name="audience"][value="shared_thread:#{thread.id}"][checked])
+        )
+      end,
+      2_000,
+      "the sheet preset with the thread"
+    )
+
+    assert has_element?(panel, "#system-layer-panel-title", "Share atlas")
+    assert {:ok, []} = Sanctum.Shares.list(alice_ctx(alice))
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp attribute(node, name) do
+    case LazyHTML.attribute(node, name) do
+      [value] -> value
+      [] -> nil
+    end
+  end
+
+  # A tincture of `ctx`'s athanor, `t:local.<name>`, as the registry holds
+  # one installed.
+  defp own_tincture!(ctx, name) do
+    actor = Sanctum.Context.actor(ctx)
+    now = DateTime.utc_now()
+
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "tincture" => %{"entry" => "index.html"}
+    }
+
+    {:ok, _row} =
+      Arca.EntryStorage.put_entry(actor, %{
+        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: "1.0.0",
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: "sha256:" <> String.duplicate("d", 64),
+        release_digest: "sha256:" <> String.duplicate("e", 64),
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|chat",
+        source: "filesystem",
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+    :ok
+  end
+
   defp seated(user, thread) do
     {:ok, people} = SharedThreads.people(Arca.Test.SuiteBoot.instance(), user.user_id, thread.id)
 

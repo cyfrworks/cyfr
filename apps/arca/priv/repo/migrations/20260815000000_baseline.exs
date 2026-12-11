@@ -449,6 +449,10 @@ defmodule Arca.Repo.Migrations.Baseline do
       # frame of no thread. Read back from the row at every renewal and
       # resume, never taken from the frame.
       add :thread, :string
+      # The share a visit's frame opened its tincture through
+      # (`Arca.Shares`), in its owner's athanor; null for a frame of the
+      # person's own tincture.
+      add :share_id, :string
 
       timestamps(type: :utc_datetime_usec)
     end
@@ -1237,6 +1241,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       # admission; and the schedule that fired it.
       add :turn_id, :string
       add :schedule_id, :string
+      # The person visiting the run's tincture through a share, on a
+      # visit's root, whose run is its owner's; null otherwise.
+      add :visitor_id, :string
       # reagent | tool_call
       add :kind, :string, null: false, default: "reagent"
       # The attempt that currently owns the row (`execution_attempts`).
@@ -1585,6 +1592,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       # the one an allow chose once answered.
       add :vault_entry_id, :string
       add :share_id, :string
+      # The person visiting the tincture whose run asked, when its run is a
+      # visit's (its root's `visitor_id`); null otherwise.
+      add :visitor_id, :string
       # SHA-256 of the request before masking, lowercase hexadecimal: a
       # retry under the same key with other content is refused by it.
       add :request_digest, :string, null: false
@@ -1802,6 +1812,15 @@ defmodule Arca.Repo.Migrations.Baseline do
           "(audience = 'everyone' AND thread_id IS NULL)"
     }
 
+    # A share's source, exactly one: a vault entry, or a tincture by its
+    # publisher and name.
+    share_source = %{
+      name: "shares_source_one",
+      expr:
+        "(vault_entry_id IS NOT NULL AND publisher IS NULL AND name IS NULL) OR " <>
+          "(vault_entry_id IS NULL AND publisher IS NOT NULL AND name IS NOT NULL)"
+    }
+
     # One row per external account. The sealed payload arrives encrypted —
     # Arca stores bytes. `destination` is where its material may go
     # (`Prima.Destination`'s JCS text), required of every entry;
@@ -1853,13 +1872,16 @@ defmodule Arca.Repo.Migrations.Baseline do
     create unique_index(:vault_defaults, [:athanor_id, :provider_hint])
     create index(:vault_defaults, [:vault_entry_id, :athanor_id])
 
-    # One of an athanor's entries offered to an audience (`Arca.Shares`):
-    # `everyone`, or the people seated in the shared thread `thread_id`
-    # names, read at use. It holds no material and no name; the composite
-    # key keeps the entry its own athanor's, and one active share per entry
-    # and audience is its natural key (the index reads an absent thread as
-    # the empty one, since a unique index takes NULLs as distinct). A revoked
-    # share stays, so a reader that named it reads it no longer offered.
+    # One of an athanor's vault entries or installed tinctures offered to an
+    # audience (`Arca.Shares`): `everyone`, or the people seated in the
+    # shared thread `thread_id` names, read at use. Its source is exactly
+    # one: the entry `vault_entry_id`, or the tincture `publisher` and
+    # `name`, which its audience visits and runs as its owner. It holds no
+    # material; the composite key keeps the entry its own athanor's, and one
+    # active share per source and audience is its natural key (each index
+    # reads an absent thread as the empty one, since a unique index takes
+    # NULLs as distinct). A revoked share stays, so a reader that named it
+    # reads it no longer offered.
     # `person_daily` and `total_daily` are the share's caps, `nil` for no
     # limit.
     create table(:shares, primary_key: false) do
@@ -1867,9 +1889,10 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :athanor_id, :string, null: false
 
       add :vault_entry_id,
-          references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id]),
-          null: false
+          references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id])
 
+      add :publisher, :string
+      add :name, :string
       add :audience, :string, null: false
       add :thread_id, :string
       add :person_daily, :integer
@@ -1883,6 +1906,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     check(:shares, share_audience)
     check(:shares, share_thread)
     check(:shares, share_status)
+    check(:shares, share_source)
 
     create unique_index(:shares, [:athanor_id, :id])
 
@@ -1891,6 +1915,13 @@ defmodule Arca.Repo.Migrations.Baseline do
              [:athanor_id, :vault_entry_id, :audience, "COALESCE(thread_id, '')"],
              where: "status = 'active'",
              name: :shares_active_audience_index
+           )
+
+    create unique_index(
+             :shares,
+             [:athanor_id, :publisher, :name, :audience, "COALESCE(thread_id, '')"],
+             where: "status = 'active'",
+             name: :shares_active_tincture_index
            )
 
     create index(:shares, [:vault_entry_id, :athanor_id])

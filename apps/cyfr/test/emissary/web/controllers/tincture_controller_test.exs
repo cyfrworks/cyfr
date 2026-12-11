@@ -631,6 +631,126 @@ defmodule Emissary.Web.TinctureControllerTest do
     end
   end
 
+  # ── A visit's files: the owner's release, through the share ─────
+
+  describe "a visit's files" do
+    # Ada owns the versions and shares auth-dash; Bob visits it, from an
+    # athanor of his own.
+    setup do
+      ada = signed_in!()
+      bob = signed_in!()
+      %{auth: auth} = versions!(ada.ctx)
+      {:ok, ada: ada, bob: bob, auth: auth}
+    end
+
+    defp signed_in! do
+      {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+      own = Sanctum.Test.People.athanor!(user)
+      issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
+      {:ok, session} = Sanctum.TestContext.create_session(issuer)
+
+      {:ok, ctx} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
+      %{ctx: ctx, user: user}
+    end
+
+    defp share!(owner, audience) do
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          owner.ctx,
+          &Sanctum.Shares.create(&1, Map.put(audience, :tincture, "t:local.auth-dash"))
+        )
+
+      share
+    end
+
+    # The window a visit of `share` opens: its asset credential, naming
+    # the share, at the owner's release.
+    defp window(visitor, share) do
+      {:ok, %{credential: credential}} =
+        Sanctum.TinctureAuth.mint_asset_credential(
+          visitor.ctx,
+          release_digest("auth-dash"),
+          share.id
+        )
+
+      credential
+    end
+
+    defp page(credential),
+      do: get(build_conn(), served(credential, ["index.html"]))
+
+    test "a visitor with nothing installed, then with another release of that name, draws the " <>
+           "owner's release at the window's digest, from the owner's athanor",
+         %{ada: ada, bob: bob} do
+      window = window(bob, share!(ada, %{audience: "everyone"}))
+
+      assert %{status: 200, resp_body: body} = page(window)
+      assert body =~ "Auth"
+
+      assert %{status: 200, resp_body: "// auth app"} =
+               get(build_conn(), served(window, ["app.js"]))
+
+      # Bob installs a release of his own under that name and version: the
+      # window still reads Ada's.
+      stored_version!(
+        "auth-dash",
+        Jason.encode!(%{"name" => "auth-dash", "version" => "1.0.0", "publisher" => "local"}),
+        [{"index.html", "<html><head></head><body>Bobs</body></html>"}],
+        bob.ctx
+      )
+
+      assert %{status: 200, resp_body: body} = page(window)
+      assert body =~ "Auth"
+      refute body =~ "Bobs"
+
+      # Bob's own credential for that digest reads nothing of Ada's.
+      {:ok, %{credential: own}} =
+        Sanctum.TinctureAuth.mint_asset_credential(bob.ctx, release_digest("auth-dash"))
+
+      refute page(own).resp_body =~ "Auth"
+    end
+
+    test "revoking one of two shares of one tincture refuses its window's files while the " <>
+           "other's are served; so does an audience narrowed past the visitor and a seat ended",
+         %{ada: ada, bob: bob} do
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user.id, bob.user.id], "Visits")
+      apart = Cyfr.Test.ShareFixtures.thread!([ada.user.id], "Apart")
+      everyone = share!(ada, %{audience: "everyone"})
+      to_thread = share!(ada, %{audience: "thread", thread_id: thread.id})
+      [wide, narrow] = [window(bob, everyone), window(bob, to_thread)]
+
+      assert page(wide).status == 200
+      assert page(narrow).status == 200
+
+      :ok = Sanctum.Shares.revoke(ada.ctx, to_thread.id)
+      assert %{status: 404} = page(narrow)
+      assert page(wide).status == 200
+
+      # The everyone share narrowed onto a thread Bob has no seat in.
+      {:ok, :changed} =
+        Sanctum.Shares.set_audience(ada.ctx, %{
+          share_id: everyone.id,
+          audience: "thread",
+          thread_id: apart.id,
+          expected: %{audience: "everyone", thread_id: nil}
+        })
+
+      assert %{status: 404} = page(wide)
+
+      # A share to the thread Bob sits in, then Bob's seat ended.
+      seated = share!(ada, %{audience: "thread", thread_id: thread.id})
+      window = window(bob, seated)
+      assert page(window).status == 200
+      :ok = Cyfr.Test.ShareFixtures.leave!(thread, bob)
+      assert %{status: 404} = page(window)
+
+      # The owner's own credential for the release serves it all along.
+      assert page(credential(ada.ctx)).status == 200
+    end
+  end
+
   describe "transport rate limiting" do
     # The shipped ceiling of a version's files under one asset credential:
     # 300 requests a minute (`Emissary.Router`'s `:tincture_asset`

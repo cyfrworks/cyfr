@@ -117,7 +117,35 @@ defmodule Arca.ShareUsageTest do
                })
 
       assert {:ok, %{people: [], totals: []}} = ShareUsage.usage(terry.actor, share.id, 1)
-      assert {:ok, %{person: 1}} = ShareUsage.claim(terry.actor, share.id, "usr_alice", narrowed)
+
+      # The thread's audience holds the people seated in it: its creator.
+      assert {:ok, %{person: 1}} =
+               ShareUsage.claim(terry.actor, share.id, terry.user.id, narrowed)
+    end
+
+    test "a claim under a thread's audience reads the person's seat now: one never seated, " <>
+           "and one whose seat ended since, count nothing",
+         %{terry: terry, share: share} do
+      alice = person!()
+      thread = thread!([terry.user.id, alice.id])
+      narrowed = %{audience: "thread", thread_id: thread.id}
+      {:ok, _} = Arca.Shares.set_audience(terry.actor, share.id, @everyone, narrowed)
+
+      assert {:ok, %{person: 1}} = ShareUsage.claim(terry.actor, share.id, alice.id, narrowed)
+
+      assert {:error, :audience_changed} =
+               ShareUsage.claim(terry.actor, share.id, "usr_never_seated", narrowed)
+
+      {:ok, _left} =
+        Arca.SharedThreadMembers.leave(Arca.Test.Actor.platform(), thread.id, alice.id)
+
+      assert {:error, :audience_changed} =
+               ShareUsage.claim(terry.actor, share.id, alice.id, narrowed)
+
+      assert {:ok, %{people: [%{user_id: user_id, count: 1}], totals: [%{count: 1}]}} =
+               ShareUsage.usage(terry.actor, share.id, 1)
+
+      assert user_id == alice.id
     end
 
     test "a cap outside the rule is refused where caps are set, and an actor with no athanor " <>
@@ -250,20 +278,24 @@ defmodule Arca.ShareUsageRaceTest do
 
   @everyone %{audience: "everyone", thread_id: nil}
 
-  # The purge is registered before the owner is made, so a case stopped at
-  # its timeout leaves nothing behind.
+  # The purge is registered before the owner and the visitor are made, so
+  # a case stopped at its timeout leaves nothing behind. Alice visits
+  # Terry's share from a frame whose credential's row names it.
   setup do
-    {:ok, made} = Agent.start(fn -> nil end)
+    {:ok, made} = Agent.start(fn -> [] end)
 
     on_exit(fn ->
-      with %{} = owner <- Agent.get(made, & &1), do: unboxed(fn -> purge!(owner) end)
+      for person <- Agent.get(made, & &1), do: unboxed(fn -> purge!(person) end)
       Agent.stop(made)
     end)
 
     terry = unboxed(&Fixture.owner!/0)
-    :ok = Agent.update(made, fn _ -> terry end)
+    :ok = Agent.update(made, &[terry | &1])
+    alice = unboxed(&Fixture.owner!/0)
+    :ok = Agent.update(made, &[alice | &1])
     share = unboxed(fn -> Fixture.share!(terry.actor, Fixture.entry!(terry.actor).id) end)
-    {:ok, terry: terry, share: share}
+    frame = unboxed(fn -> Fixture.visit_frame!(alice, share) end)
+    {:ok, terry: terry, share: share, frame: frame}
   end
 
   # Unboxed on the suite's pool, the calling process (the test's or a
@@ -302,6 +334,59 @@ defmodule Arca.ShareUsageRaceTest do
 
     assert [{:error, {:connection_cap, _}}, {:ok, %{person: 1, total: 1}}] =
              Enum.sort_by(results, &match?({:ok, _}, &1))
+  end
+
+  # A visit's root as its admission is asked for it: one use of the share
+  # by the visitor of the frame credential `frame`, in the owner's athanor.
+  defp visit_root(terry, share, frame) do
+    id = "exec_visit_#{System.unique_integer([:positive])}"
+    visitor = frame.user_id
+
+    answer =
+      Arca.Execution.admit(
+        terry.actor.instance,
+        %{
+          id: id,
+          root_execution_id: id,
+          reference: "r:local.demo:1.0.0",
+          user_id: terry.user.id,
+          athanor_id: terry.athanor.id,
+          function: "api#run",
+          origin: :interactive,
+          visitor_id: visitor
+        },
+        grant: Arca.Test.Actor.grant(terry.athanor.id),
+        verify: &Arca.Test.Actor.admits/1,
+        share_use: %{
+          share_id: share.id,
+          user_id: visitor,
+          admitted: @everyone,
+          credential_id: frame.id
+        }
+      )
+
+    {answer, id}
+  end
+
+  test "two visits' admissions at once under a cap of one admit one root and count one use",
+       %{terry: terry, share: share, frame: frame} do
+    :ok = capped!(terry, share, 1, nil)
+
+    results =
+      for _visit <- 1..2 do
+        Task.async(fn -> unboxed(fn -> visit_root(terry, share, frame) end) end)
+      end
+      |> Task.await_many(30_000)
+
+    assert [{{:error, :connection_cap}, refused}, {{:ok, %{execution: admitted}}, _}] =
+             Enum.sort_by(results, &match?({{:ok, _}, _}, &1))
+
+    assert admitted.visitor_id == frame.user_id
+
+    unboxed(fn ->
+      assert Arca.Repo.get(Arca.Schemas.Execution, refused) == nil
+      assert {:ok, %{totals: [%{count: 1}]}} = ShareUsage.usage(terry.actor, share.id, 1)
+    end)
   end
 
   test "two people racing for the last request of the share's day admit one",

@@ -38,6 +38,7 @@ defmodule Aqua.FacadeTest do
     models: 2,
     note_pinned?: 1,
     offered_pack_sheet: 2,
+    offered_share: 2,
     offerings: 3,
     pack_archive_bound: 0,
     pack_dir: 1,
@@ -142,6 +143,7 @@ defmodule Aqua.FacadeTest do
              "skill_file" => "Write a file beside a scroll",
              "skill_delete" => "Remove a scroll",
              "skill_pack" => "Offer a pack from a GitHub repository",
+             "share_offer" => "Offer to share a tincture with a chat",
              "wait" => "Wait until a time"
            }
   end

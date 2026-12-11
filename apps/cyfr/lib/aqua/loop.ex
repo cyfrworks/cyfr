@@ -2231,6 +2231,25 @@ defmodule Aqua.Loop do
     })
   end
 
+  # A share of one of the person's tinctures with a shared thread, which a
+  # chain's `aqua.share_offer` offered, kept on its result row from the
+  # provider's answer: the tincture by its publisher and name, and the
+  # thread, which the person's own sheet shares it with on their confirm.
+  defp proposed(
+         %Call{kind: :catalog, tool: "aqua", action: "share_offer"},
+         {:ok, %{} = answer},
+         payload
+       ) do
+    case answer |> Jason.encode!() |> Jason.decode!() do
+      %{"offered" => tincture, "thread" => thread}
+      when is_binary(tincture) and is_binary(thread) ->
+        Map.put(payload, "proposal", %{"share" => %{"tincture" => tincture, "thread" => thread}})
+
+      _not_offered ->
+        payload
+    end
+  end
+
   defp proposed(_call, _result, payload), do: payload
 
   # A page is handed a hand's result as a page's call of a reagent is

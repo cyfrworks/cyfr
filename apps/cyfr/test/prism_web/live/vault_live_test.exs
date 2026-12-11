@@ -1271,7 +1271,7 @@ defmodule PrismWeb.VaultLiveTest do
                "Shared with everyone and no cap, anyone on this CYFR may use it without limit."
              ]
 
-      prompt_id = "share-" <> market.id
+      prompt_id = PrismWeb.SystemLayer.Share.prompt(%{id: market.id, name: "market key"}, []).id
 
       for change <- [
             %{"audience" => "everyone", "person_daily" => %{"x" => "bad"}},
@@ -1516,6 +1516,99 @@ defmodule PrismWeb.VaultLiveTest do
         "the widened audience"
       )
 
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A tincture of the owner's own athanor, `t:local.<name>`, as the
+    # registry holds one installed.
+    defp vault_tincture!(%{ctx: ctx}, name) do
+      actor = Sanctum.Context.actor(ctx)
+      now = DateTime.utc_now()
+
+      manifest = %{
+        "name" => name,
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "tincture" => %{"entry" => "index.html"}
+      }
+
+      {:ok, _row} =
+        Arca.EntryStorage.put_entry(actor, %{
+          id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+          name: name,
+          version: "1.0.0",
+          kind: "t",
+          description: name,
+          tags: "[]",
+          digest: "sha256:" <> String.duplicate("d", 64),
+          release_digest: "sha256:" <> String.duplicate("e", 64),
+          size: 100,
+          exports: "[]",
+          manifest: Jason.encode!(manifest),
+          publisher: "local",
+          publisher_id: "local|local|vault",
+          source: "filesystem",
+          signature_verified: false,
+          inserted_at: now,
+          updated_at: now
+        })
+
+      "t:local." <> name
+    end
+
+    test "a tincture's share names its tincture on its row; widened there it is asked with " <>
+           "its card and made once confirmed, and revoked there it ends" do
+      %{terry: terry, traders: traders} = traders!()
+      reference = vault_tincture!(terry, "atlas")
+
+      {:ok, %{share: share}} =
+        Sanctum.TestContext.confirming(
+          terry.ctx,
+          &Sanctum.Gate.call_external("share", &1, %{
+            "action" => "create",
+            "tincture" => reference,
+            "audience" => "thread",
+            "thread_id" => traders.id
+          })
+        )
+
+      {view, _} = vault!(terry)
+      line = by_you(share) <> ~s( [data-test="share-line"])
+      assert texts(view, line) == ["the tincture atlas, shared with Traders, 0 today, no cap"]
+
+      view
+      |> element(by_you(share) <> ~s( form[data-test="share-audience-form"]))
+      |> render_submit(%{"audience" => "everyone"})
+
+      assert {:ok, [%{ref: ref, operation: "share.set_audience"}]} =
+               Arca.PendingConfirmations.list_open(
+                 Sanctum.Context.actor(terry.ctx),
+                 terry.user.user_id
+               )
+
+      preview =
+        ~s([data-test="confirmation"][data-ref="#{ref}"] [data-test="confirmation-preview"])
+
+      wait_until(fn -> has_element?(view, preview) end, 2_000, "the widening's card")
+      assert has_element?(view, preview, "atlas")
+      assert has_element?(view, preview, "Whoever visits it runs it as you")
+      assert texts(view, line) == ["the tincture atlas, shared with Traders, 0 today, no cap"]
+
+      Sanctum.TestContext.prove!(terry.ctx, ref)
+
+      wait_until(
+        fn ->
+          texts(view, line) == ["the tincture atlas, shared with everyone, 0 today, no cap"]
+        end,
+        2_000,
+        "the widened audience"
+      )
+
+      view |> element(by_you(share) <> ~s( [data-test="share-revoke"])) |> render_click()
+      answer_ask(view)
+
+      assert has_element?(view, by_you(share) <> ~s([data-status="revoked"]))
+      assert texts(view, line) == ["the tincture atlas, shared with everyone, revoked"]
       Cyfr.Test.Sandbox.end_views()
     end
 

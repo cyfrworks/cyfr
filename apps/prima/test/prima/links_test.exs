@@ -17,9 +17,29 @@ defmodule Prima.LinksTest do
 
   @origins ["https://cyfr.example"]
 
+  # Links in prose and their places, which the SDK's cyfr.links answers too.
+  @vector "../../../../tests/fixtures/prose_links.json"
+          |> Path.expand(__DIR__)
+          |> File.read!()
+          |> Jason.decode!()
+  @external_resource Path.expand("../../../../tests/fixtures/prose_links.json", __DIR__)
+
   defp cp(code), do: <<code::utf8>>
 
   defp share, do: Prima.UUID7.generate_id("shr")
+
+  describe "places/1" do
+    test "answers every text of the shared vector with its links and their places" do
+      for %{"text" => text, "links" => links} <- @vector["texts"] do
+        expected =
+          for %{"url" => url, "start" => start, "end" => stop} <- links,
+              do: %{url: url, start: start, end: stop}
+
+        assert Links.places(text) == expected, text
+        assert Links.of(text) == Enum.map(expected, & &1.url), text
+      end
+    end
+  end
 
   describe "of/1" do
     test "finds a text's links in order, stripped of the punctuation around them" do

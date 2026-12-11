@@ -631,7 +631,8 @@ defmodule Opus.Provider do
             started_at: DateTime.to_iso8601(record.started_at),
             completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
             duration_ms: record.duration_ms,
-            error: record.error
+            error: record.error,
+            visitor_id: record.visitor_id
           }
         end)
 

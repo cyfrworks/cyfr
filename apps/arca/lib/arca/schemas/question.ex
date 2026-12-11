@@ -17,6 +17,8 @@ defmodule Arca.Schemas.Question do
   credential or secret question names at most one entry, an own entry
   (`vault_entry_id`) or a share (`share_id`): the one its run's
   connection named when asked, and the one an allow chose once answered.
+  `visitor_id` names the person visiting a shared tincture when the run
+  that asked is a visit's (its root's `visitor_id`), nil otherwise.
   `Arca.Questions` is its store; `Sanctum.Questions` its only reader.
   """
 
@@ -45,6 +47,7 @@ defmodule Arca.Schemas.Question do
     field :step_id, :string
     field :vault_entry_id, :string
     field :share_id, :string
+    field :visitor_id, :string
     field :request_digest, :string
     field :reagent_ref, :string
     field :release_digest, :string
@@ -75,6 +78,7 @@ defmodule Arca.Schemas.Question do
     :step_id,
     :vault_entry_id,
     :share_id,
+    :visitor_id,
     :request_digest,
     :reagent_ref,
     :release_digest,
@@ -98,7 +102,14 @@ defmodule Arca.Schemas.Question do
   @turn [:turn_id, :step_id]
 
   @required @fields --
-              ([:none_reason, :standing_answer_id, :decided_at, :vault_entry_id, :share_id] ++
+              ([
+                 :none_reason,
+                 :standing_answer_id,
+                 :decided_at,
+                 :vault_entry_id,
+                 :share_id,
+                 :visitor_id
+               ] ++
                  @run ++ @turn)
 
   @doc "Every state a question can carry."

@@ -820,8 +820,14 @@ defmodule Cyfr.BoundariesTest do
     # retention cycle's usage sweep, which names no share and no person,
     # and for an opening's announcement of the shares a declared restore
     # revoked.
-    test "the host reaches the shares for the usage sweep and the restore's announcement alone" do
-      assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [announce_each: 4, sweep_usage: 1]
+    test "the host reaches the shares for the usage sweep, the restore's announcement, the " <>
+           "shell's list of the tinctures shared with the person and a card's visit link alone" do
+      assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [
+               announce_each: 4,
+               offered: 1,
+               sweep_usage: 1,
+               visit_in: 3
+             ]
 
       reached =
         for path <- beams(:cyfr),
@@ -832,23 +838,46 @@ defmodule Cyfr.BoundariesTest do
 
       assert Enum.sort(reached) == [
                {"Cyfr.Instances.Owner", :announce_each, 4},
-               {"Cyfr.RetentionScheduler", :sweep_usage, 1}
+               {"Cyfr.RetentionScheduler", :sweep_usage, 1},
+               {"PrismWeb.ShellLive", :offered, 1},
+               {"PrismWeb.ShellLive", :visit_in, 3}
              ]
 
-      assert [row] =
+      assert [cyfr, console] =
                for(
                  %{into: "Sanctum", allow: allow} = row <- Boundaries.surfaces(),
                  "Sanctum.Shares" in allow,
                  do: row
                )
 
-      assert "apps/cyfr/lib/cyfr/**/*.ex" in row.from
+      assert "apps/cyfr/lib/cyfr/**/*.ex" in cyfr.from
 
-      assert row.reason =~
+      assert cyfr.reason =~
                "`Sanctum.Shares` is `Cyfr.RetentionScheduler`'s periodic sweep of share usage days"
 
-      assert row.reason =~ "sweep of share usage days (`sweep_usage/0`)"
-      assert row.reason =~ "a declared restore revoked"
+      assert cyfr.reason =~ "sweep of share usage days (`sweep_usage/0`)"
+      assert cyfr.reason =~ "a declared restore revoked"
+
+      # The console reaches a visit's read and the list, nothing else of
+      # either: the visit's frame is minted by Prism.Frames.
+      assert "apps/cyfr/lib/prism_web/**/*.ex" in console.from
+
+      assert console.reason =~
+               "the shell's list of the tinctures shared with the person (`offered/1`)"
+
+      assert console.reason =~
+               "visit link with the person's seat in the card's thread (`visit_in/3`)"
+
+      access =
+        for path <- beams(:cyfr),
+            Beams.production?(path),
+            String.starts_with?(Path.basename(path, ".beam"), "Elixir.PrismWeb."),
+            {"Sanctum.TinctureAccess", function, arity} <-
+              sanctum_reaches(String.to_charlist(path)),
+            uniq: true,
+            do: {module_name(path), function, arity}
+
+      assert access == [{"PrismWeb.ShellLive", :get_shared, 3}]
     end
 
     # The vault decides the value an attached request carries; the control
@@ -906,6 +935,20 @@ defmodule Cyfr.BoundariesTest do
             do: {function, arity}
 
       assert compendium == [consume_validation: 3]
+
+      # A visit's frame reads its release through its share, and the
+      # Compendium domain reaches nothing else of the tincture access.
+      access =
+        for path <- beams(:cyfr),
+            Beams.production?(path),
+            name = Path.basename(path, ".beam"),
+            name == "Elixir.Compendium" or String.starts_with?(name, "Elixir.Compendium."),
+            {"Sanctum.TinctureAccess", function, arity} <-
+              sanctum_reaches(String.to_charlist(path)),
+            uniq: true,
+            do: {function, arity}
+
+      assert access == [get_shared: 3]
 
       assert [row] =
                for(

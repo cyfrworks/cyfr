@@ -798,7 +798,7 @@ defmodule Prima.RefusalTest do
       # owner who does not stand lends nothing, and the sentence says
       # nothing of their account.
       assert Refusal.message(:not_offered) == "This key is not offered to you."
-      assert Refusal.message(:connection_cap) == "This key's request cap for today is reached."
+      assert Refusal.message(:connection_cap) == "This share's request cap for today is reached."
 
       assert %Refusal{class: :forbidden, message: lent} = Refusal.classify(:owner_not_standing)
       assert lent == "This key is not available."

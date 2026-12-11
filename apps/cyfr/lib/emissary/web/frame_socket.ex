@@ -112,6 +112,13 @@ defmodule Emissary.Web.FrameSocket do
   context is established again once it is past the session-freshness
   bound, so a frame whose right ended is refused within that bound.
 
+  A frame bound to no thread keeps its tincture's state, one scope in
+  the tincture's owner's athanor (`Sanctum.Streams.scope/1`): the owner's
+  window and a visit's frame put, tell and hear the same scope, on the
+  tincture's instance rows. A visit's frame, whose credential row names
+  a share, opens those two streams alone, and the gate refuses it any
+  other; its put takes no use of the share and no seat's allowance.
+
   A put is charged one request of the frame's invocation rate, which its
   invokes share, and in a shared thread one of the seat's allowance
   (`{:frame_seat, instance, thread, person}`, on the frame's settings),
@@ -584,7 +591,8 @@ defmodule Emissary.Web.FrameSocket do
   end
 
   # Published on the grant's row: the scope's tenant row for an own thread
-  # or the shelf, the shared thread's instance row. Its revision is above
+  # or the shelf, the shared thread's instance row, or the tincture's
+  # instance row for a frame of no thread, a visit's among them. Its revision is above
   # the frame's last, so a receiver keeps its tells in order; it names
   # this connection as its sender, which hears none of its own back.
   defp told(value, %StreamGrant{topic: topic, subject: scope}, %{caller: %{ctx: ctx}} = state) do
@@ -619,6 +627,14 @@ defmodule Emissary.Web.FrameSocket do
       Cyfr.Bus.broadcast_global(
         ctx.instance,
         Cyfr.Bus.shared_thread_told(thread),
+        FrameTold.global(:told, fields)
+      )
+
+  defp publish_told(:tincture_told, ctx, scope, fields),
+    do:
+      Cyfr.Bus.broadcast_global(
+        ctx.instance,
+        Cyfr.Bus.tincture_told(scope),
         FrameTold.global(:told, fields)
       )
 
@@ -1237,7 +1253,8 @@ defmodule Emissary.Web.FrameSocket do
     case FrameAdmission.frame(state.instance, caller.bearer, state.client_ip,
            path: state.path,
            entry: state.entry,
-           held: true
+           held: true,
+           share: FrameAdmission.held_share(caller.ctx)
          ) do
       {:ok, held} ->
         state = %{state | caller: held}

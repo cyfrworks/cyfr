@@ -21,6 +21,8 @@ defmodule Opus.Host.SecretTest do
 
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Cyfr.Test.AttemptFixtures
 
   @secret "sk-secret-canary-0123456789"
@@ -89,8 +91,10 @@ defmodule Opus.Host.SecretTest do
 
   # A reagent declaring `@needs`, shipped into the person's athanor, and a
   # watched run of it under the authority its manifest grants: each need
-  # unbound, as `Sanctum.Authority.Manifest` offers it.
-  defp run!(ctx) do
+  # unbound, as `Sanctum.Authority.Manifest` offers it. With `:visitor_id`
+  # a visit's root, and with `:parent_execution_id` and
+  # `:root_execution_id` that root's child (`AttemptFixtures.attached!/1`).
+  defp run!(ctx, opts \\ []) do
     name = "secret-#{System.unique_integer([:positive])}"
 
     manifest = %{
@@ -128,13 +132,15 @@ defmodule Opus.Host.SecretTest do
     ctx
     |> then(
       &AttemptFixtures.attached!(
-        ctx: &1,
-        authority: %{
-          Prima.Authority.zero()
-          | resources: %Prima.Authority.Blob.Edge{needs: needs}
-        },
-        entry_ref: Prima.EntryRef.build("r", "local", name, "1.0.0"),
-        release_digest: reagent.release_digest
+        [
+          ctx: &1,
+          authority: %{
+            Prima.Authority.zero()
+            | resources: %Prima.Authority.Blob.Edge{needs: needs}
+          },
+          entry_ref: Prima.EntryRef.build("r", "local", name, "1.0.0"),
+          release_digest: reagent.release_digest
+        ] ++ Keyword.take(opts, [:visitor_id, :parent_execution_id, :root_execution_id])
       )
     )
     |> Map.put(:reagent, reagent)
@@ -389,5 +395,102 @@ defmodule Opus.Host.SecretTest do
              AttemptFixtures.call(fixture, "oauth_token", %{"ask_no" => 1, "provider" => "google"})
 
     assert get(fixture, 2, "KEY") == %{"v" => 4, "ok" => @secret}
+  end
+
+  # A visit's run is its owner's (`Opus.Tincture`): a key another person
+  # shared with the owner is never passed on to the person visiting, not
+  # as a field nor as a token. No door lets an answer naming a share stand
+  # for a line the reagent reads itself, so the answers are written to the
+  # store as any could have been.
+  test "a visit's root and its child, each with an answer naming a share, are refused the " <>
+         "share's field and token, stopping at once with the visitor named",
+       %{ctx: ctx} do
+    third = someone_else!(ctx)
+    visitor = someone_else!(ctx)
+
+    {:ok, theirs} =
+      Sanctum.TestContext.create_vault(third, %{
+        name: "theirs",
+        kind: "api_key",
+        provider_hint: "upstream.test",
+        fields: %{"KEY" => @secret},
+        destination: %{
+          "hosts" => ["upstream.test"],
+          "scheme" => "https",
+          "methods" => ["GET"],
+          "paths" => ["/"]
+        }
+      })
+
+    share = Arca.Test.Shares.share!(Sanctum.Context.actor(third), theirs.id)
+    root = run!(ctx, visitor_id: visitor.user_id)
+    parent = run!(ctx, visitor_id: visitor.user_id)
+
+    child =
+      run!(ctx, parent_execution_id: parent.execution_id, root_execution_id: parent.execution_id)
+
+    for fixture <- [root, child], line <- ["secret api", "credential gh google"] do
+      {:ok, caller} = Opus.Record.caller(fixture.record)
+
+      {:ok, _standing} =
+        Arca.Questions.put_standing(
+          Sanctum.Context.actor(ctx),
+          %{
+            publisher: "local",
+            kind: "r",
+            name: fixture.reagent.name,
+            line: line,
+            declaration_digest: Sanctum.Questions.line_digest(line),
+            caller: Prima.Question.Caller.encode(caller),
+            effect: "allow",
+            share_id: share.id,
+            until: nil
+          },
+          verify: fn -> :ok end
+        )
+    end
+
+    assert get(child, 1, "KEY") == %{"v" => 4, "error" => "asked", "ask_no" => 1}
+
+    assert AttemptFixtures.call(root, "oauth_token", %{"ask_no" => 1, "provider" => "google"}) ==
+             %{"v" => 4, "error" => "asked", "ask_no" => 1}
+
+    # Each stopped its run at once, its question left to the owner and
+    # naming the visitor, and named no entry.
+    lines =
+      for fixture <- [child, root] do
+        assert {:error, "Waiting for " <> _} =
+                 Cyfr.Test.AttemptWaiter.await(fixture.pid, fixture.close)
+
+        assert [%{state: "left", visitor_id: visiting, share_id: nil, line: line}] =
+                 Arca.Repo.all(
+                   from(q in Arca.Schemas.Question, where: q.attempt_id == ^fixture.attempt)
+                 )
+
+        assert visiting == visitor.user_id
+        line
+      end
+
+    assert lines == ["secret api", "credential gh google"]
+
+    # The child's stop ended its root with the same words.
+    assert {:error, "Waiting for " <> _} =
+             Cyfr.Test.AttemptWaiter.await(parent.pid, parent.close)
+  end
+
+  # Another person of the CYFR, in an athanor of their own, as `ctx`
+  # would be theirs.
+  defp someone_else!(ctx) do
+    n = System.unique_integer([:positive])
+
+    {:ok, user} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|secret-#{n}",
+        provider: "github",
+        email: "secret#{n}@example.com",
+        verified: true
+      })
+
+    %{ctx | user_id: user.id, athanor_id: Sanctum.Test.People.athanor!(user).id}
   end
 end

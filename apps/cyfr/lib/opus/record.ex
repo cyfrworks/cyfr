@@ -96,6 +96,7 @@ defmodule Opus.Record do
           kind: kind(),
           turn_id: String.t() | nil,
           schedule_id: String.t() | nil,
+          visitor_id: String.t() | nil,
           uncertain_posts: [Prima.Outcome.post()] | nil,
           read_threads: [String.t()]
         }
@@ -152,6 +153,9 @@ defmodule Opus.Record do
     # The schedule or feed this root runs for (`Opus.Schedules`), when
     # the scheduler fired it; nil otherwise.
     :schedule_id,
+    # The person who visited the share a visit's root runs through
+    # (`Opus.Tincture`); nil for any other run, and for every child.
+    :visitor_id,
     # The posts a runner's close named uncertain (`Opus.Close.recording/2`),
     # which its terminal write records; nil for an end no runner reported.
     :uncertain_posts,
@@ -188,6 +192,8 @@ defmodule Opus.Record do
     the row carries so a repeated admission under it answers this child.
   - `:root_execution_id` - The chain's root execution ID. A root stamps
     itself, so every row in a chain carries the same value.
+  - `:visitor_id` - The person a visit's root runs for, in its owner's
+    athanor (`Opus.Tincture`); a child names none.
 
   A root's read threads are seeded from what admitted it: a launch's stamp
   (`:launch`, `%{read_threads}`, which `Opus.Admission` takes off the
@@ -248,6 +254,7 @@ defmodule Opus.Record do
       kind: Keyword.get(opts, :kind, "reagent"),
       turn_id: Keyword.get(opts, :turn_id),
       schedule_id: Keyword.get(opts, :schedule_id),
+      visitor_id: if(is_nil(parent_execution_id), do: Keyword.get(opts, :visitor_id)),
       read_threads: if(is_nil(parent_execution_id), do: root_seed(opts), else: [])
     }
   end
@@ -468,7 +475,11 @@ defmodule Opus.Record do
   barriers a child
   passes through (`:charge`, `:step`, and `:parent_attempt`, the attempt of
   its parent it is admitted under), a scheduled run's `:occurrence_id`, a
-  root's `:reservation` (`%{budget_id, cap}`, minted with the row), and
+  visit's root's `:share_use` (the use of its share it counts, refused
+  unless the frame's credential row is still live, the visitor's and
+  naming that share, and the share still admits its visitor:
+  `Arca.Execution.admit/3`), a root's `:reservation`
+  (`%{budget_id, cap}`, minted with the row), and
   the worker side holding the attempt: `:service_id`, the worker service it
   is dispatched to (absent when this control plane holds it), and
   `:boot_id`, the worker service's boot holding it. Absent, the attempt is
@@ -579,6 +590,7 @@ defmodule Opus.Record do
              kind: record.kind,
              turn_id: record.turn_id,
              schedule_id: record.schedule_id,
+             visitor_id: record.visitor_id,
              origin: origin,
              read_threads: record.read_threads,
              caller:
@@ -597,6 +609,7 @@ defmodule Opus.Record do
                :step,
                :parent_attempt,
                :occurrence_id,
+               :share_use,
                :service_id,
                :boot_id,
                :claimant
@@ -1070,6 +1083,23 @@ defmodule Opus.Record do
   end
 
   @doc """
+  The person a visit's run is for (`Opus.Tincture`): a root's own
+  `visitor_id`, and a child's root's, read from the root's row as
+  `caller/1` reads it, since a child names none. `{:ok, nil}` for a run
+  that is no visit. A root that cannot be read answers its refusal.
+  """
+  @spec visitor(t()) :: {:ok, String.t() | nil} | {:error, term()}
+  def visitor(%__MODULE__{parent_execution_id: nil, visitor_id: visitor}), do: {:ok, visitor}
+
+  def visitor(%__MODULE__{root_execution_id: root} = record) when is_binary(root) do
+    case reread(%{record | id: root}) do
+      {:ok, %__MODULE__{parent_execution_id: nil} = read} -> visitor(read)
+      {:ok, %__MODULE__{}} -> {:error, {:corrupt, {:execution, root}}}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  @doc """
   List execution records for the context's athanor.
 
   This returns the athanor's executions, whichever of its credentials
@@ -1248,6 +1278,7 @@ defmodule Opus.Record do
       kind: kind,
       turn_id: result[:turn_id],
       schedule_id: result[:schedule_id],
+      visitor_id: result[:visitor_id],
       uncertain_posts: json.uncertain_posts,
       read_threads: Arca.Execution.row_threads(result)
     }

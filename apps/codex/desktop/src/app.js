@@ -692,13 +692,15 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     ends(contents, {failed: (code, url) => heard({type: "load-failed", code, url}), lost: () => heard({type: "lost"})})
     confine(contents, "content")
     // The window handler opens only the device's two loopback confirmation
-    // routes and the confirmation hop (step's open-window). Electron does
-    // not say which frame asked; Prism's own frame rules refuse every frame
-    // it serves a window and the top frame (Compendium.Tincture.Rules), and
+    // routes, and asks for the confirmation hop and a web link of the CYFR
+    // open's page in the person's browser (step's open-window), as the
+    // document committed in the top frame (`by`). Electron does not say
+    // which frame asked; Prism's own frame rules refuse every frame it
+    // serves a window and the top frame (Compendium.Tincture.Rules), and
     // the asker check refuses a frame's navigation of the top frame.
     let opening = null
     contents.setWindowOpenHandler(({url}) => {
-      if (on({type: "open-window", url}).open !== "child") return {action: "deny"}
+      if (on({type: "open-window", url, by: contents.mainFrame.url}).open !== "child") return {action: "deny"}
       opening = url
       return {action: "allow", overrideBrowserWindowOptions: {
         ...overContent(520, 640), parent: frame, autoHideMenuBar: true, webPreferences: {...SECURE, session: ses}

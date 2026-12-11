@@ -106,7 +106,12 @@ defmodule Opus.Admission do
          :ok <- connection(ctx, Keyword.get(opts, :connection)),
          {:ok, entry_ref, entry} <- inspect_entry(ctx, reference),
          {:ok, running} <- verified_activation(ctx, entry_ref, entry),
-         {:ok, blob} <- Sanctum.Authority.Manifest.build(ctx, running.graph, name_ref),
+         # The rows walked from the release the activation was resolved
+         # from: a pinned reference's own version, never the newest.
+         {:ok, blob} <-
+           Sanctum.Authority.Manifest.build(ctx, running.graph, name_ref,
+             source_row: activation_row(entry)
+           ),
          {:ok, authority} <-
            Authority.root(%{source_ref: name_ref, activation: running.graph}, blob,
              ceiling: Sanctum.Policy.Ceiling.platform_ceiling(),
@@ -348,7 +353,10 @@ defmodule Opus.Admission do
   `:turn_id` (the turn of Aqua's a root runs for, which its row names)
   and `:read_threads` (that turn's, which the root is seeded with),
   `:caller` (the tincture or webhook a root records as its caller, which
-  only its ingress hands in: `Opus.Record.new/4`), `:activation_stamp`,
+  only its ingress hands in: `Opus.Record.new/4`), `:visitor_id` and
+  `:share_use` (a visit's root's visitor, which its row names, and the
+  share use its admission counts, `Arca.Execution.admit/3`, which only
+  `Opus.Tincture` hands in), `:activation_stamp`,
   `:activation_digest`, `:dep_ref`, `:need`, the barriers
   `:charge`, `:step` (`%{id, generation}`, the loop step a child or a
   turn's run is bound to), `:occurrence_id` and `:parent_attempt` (the attempt
@@ -435,6 +443,7 @@ defmodule Opus.Admission do
               :step,
               :parent_attempt,
               :occurrence_id,
+              :share_use,
               :service_id,
               :boot_id
             ])
@@ -578,6 +587,8 @@ defmodule Opus.Admission do
       |> maybe_put(:launch, opts[:launch])
       |> maybe_put(:caller, opts[:caller])
       |> maybe_put(:aqua, if(is_nil(opts[:parent_execution_id]), do: opts[:aqua]))
+      # A visit's root names its visitor (`Opus.Tincture`); a child none.
+      |> maybe_put(:visitor_id, if(is_nil(opts[:parent_execution_id]), do: opts[:visitor_id]))
 
     ctx
     |> Record.new(reference, call, record_opts)

@@ -531,6 +531,55 @@ defmodule Cyfr.TelemetryBridgeTest do
       refute_receive %Cyfr.Bus.FrameState{}, 200
     end
 
+    # A tincture's state is its owner's and every visitor's: a committed put
+    # rides the scope's row of its CYFR alone, never the owner's tenant row,
+    # which no visitor hears; a put the store refused announces nothing.
+    test "a committed put at a tincture's scope goes out once on tincture_state, never on the " <>
+           "owner's tenant row, and a rolled-back one nowhere" do
+      owner = Arca.Test.Shares.owner!()
+      actor = owner.actor
+      scope = Arca.FrameState.tincture_scope(owner.actor, "alice", "board")
+      now = DateTime.utc_now()
+
+      window =
+        Arca.Repo.insert!(%Arca.Schemas.FrameCredential{
+          id: Prima.UUID7.generate_id("frc"),
+          athanor_id: owner.athanor.id,
+          user_id: owner.user.id,
+          publisher: "alice",
+          name: "board",
+          version: "1.0.0",
+          version_digest: "sha256:" <> String.duplicate("a", 64),
+          frame_id: "frm_bridge",
+          source_kind: "session",
+          source_id: "c2Vzc2lvbg",
+          state: "active",
+          purpose: "live",
+          deadline: DateTime.add(now, 600, :second),
+          inserted_at: now,
+          updated_at: now
+        })
+
+      :ok = Bus.subscribe(actor, Bus.granted_topic(actor, grant(:tincture_state, scope)))
+      :ok = Bus.subscribe(actor, Bus.frame_state(actor, scope))
+      put = &Arca.FrameState.put(actor, {:frame, window.id}, scope, &1)
+
+      assert {:ok, %{revision: 1}} = put.(%{key: "k", value: "v", base: 0})
+
+      assert_receive %Cyfr.Bus.FrameState{
+                       kind: :set,
+                       scope: ^scope,
+                       key: "k",
+                       value: "v",
+                       revision: 1,
+                       athanor_id: nil
+                     },
+                     1_000
+
+      assert {:error, {:stale, 1, "v"}} = put.(%{key: "k", value: "w", base: 0})
+      refute_receive %Cyfr.Bus.FrameState{}, 200
+    end
+
     # A thread's cards moved: a reset on its own binding and on the daily
     # binding, read from nothing, so a thread gone by then is told too.
     test "a thread's cards moved reach its binding and the daily binding as a reset" do
@@ -775,6 +824,40 @@ defmodule Cyfr.TelemetryBridgeTest do
       }
 
       refute_received %Notify{}
+    end
+
+    # A visit runs in its owner's athanor (`Opus.Tincture`): its start
+    # names its visitor on the owner's executions topic, and the visitor's
+    # own athanor, as any other, hears nothing of it.
+    test "a visit's start names its visitor on its owner's executions topic alone" do
+      listen(Bus.executions(actor()))
+      visitors = Prima.Actor.in_athanor(instance(), "ath_visitor")
+      :ok = Bus.subscribe(visitors, Bus.executions(visitors))
+
+      record = %Opus.Record{
+        instance: instance(),
+        id: "exec_visit",
+        athanor_id: @athanor,
+        user_id: @user,
+        reference: "r:local.x:1.0.0",
+        function: "api#run",
+        status: :running,
+        started_at: ~U[2026-11-09 10:00:00.000001Z],
+        visitor_id: "user_visitor"
+      }
+
+      :ok = Opus.Telemetry.execute_start(record)
+      :ok = Opus.Telemetry.execute_start(%{record | id: "exec_own", visitor_id: nil})
+
+      assert_receive %Execution{
+        kind: :started,
+        athanor_id: @athanor,
+        execution_id: "exec_visit",
+        visitor_id: "user_visitor"
+      }
+
+      assert_receive %Execution{kind: :started, execution_id: "exec_own", visitor_id: nil}
+      refute_received %Execution{athanor_id: "ath_visitor"}
     end
 
     test "a failure carries the class its record keeps, its sentence never, and its times" do

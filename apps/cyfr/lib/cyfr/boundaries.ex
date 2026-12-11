@@ -438,7 +438,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
         Sanctum.RegistryCredentials Sanctum.SharedThreads Sanctum.SignIn Sanctum.Streams
-        Sanctum.TinctureAuth Sanctum.Webhook
+        Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Webhook
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
@@ -469,6 +469,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Refusals` renders a refusal's one sentence. " <>
           "A shared thread's frame reads its release from the thread's page as the " <>
           "viewer's seat reads it (`Sanctum.SharedThreads.page/3`). " <>
+          "A visit's frame reads its release from the share's owner as the share admits " <>
+          "the visitor now (`Sanctum.TinctureAccess.get_shared/3`, from " <>
+          "`Compendium.frame_version/2`), and nothing else of `Sanctum.TinctureAccess`. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -648,8 +651,9 @@ defmodule Cyfr.Boundaries do
         Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
         Sanctum.Refusals Sanctum.RequestLog Sanctum.Session
-        Sanctum.SharedThreads Sanctum.SignIn
-        Sanctum.Tenancy Sanctum.TinctureAuth Sanctum.Unauthorized Sanctum.Webhook
+        Sanctum.Shares Sanctum.SharedThreads Sanctum.SignIn
+        Sanctum.Tenancy Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Unauthorized
+        Sanctum.Webhook
       ),
       reason:
         "the console, its browser sign-in (`PrismWeb.LoginLive`, which mints a request " <>
@@ -673,6 +677,13 @@ defmodule Cyfr.Boundaries do
           "files page's read of the people a person shares a thread with " <>
           "(`people_in_threads_with/1`), and the pane's per-file bound (`limits/0`); every " <>
           "change of a thread goes through the `shared_thread` tool. " <>
+          "`Sanctum.TinctureAccess` is the shell's read of a visit as the person may " <>
+          "make it now (`get_shared/3` at `:active`, `PrismWeb.ShellLive`), at a visit's " <>
+          "address, and `Sanctum.Shares` the shell's list of " <>
+          "the tinctures shared with the person (`offered/1`) and its read of a card's " <>
+          "visit link with the person's seat in the card's thread (`visit_in/3`); " <>
+          "each reads and grants " <>
+          "nothing more: the visit's frame is minted by `Prism.Frames`. " <>
           "`Sanctum.Pairing` is the system layer's reading of the action table and of " <>
           "whether this client has a person behind it who can confirm, which hides a " <>
           "control and never decides: the operation a confirmation dispatches decides; " <>
@@ -1924,7 +1935,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
     "Sanctum.Attach" => [attach: 5, check: 4],
     "Sanctum.Authority" => [release_invoke: 3, step: 5, take_over_invoke: 4],
-    "Sanctum.Authority.Manifest" => [build: 3],
+    "Sanctum.Authority.Manifest" => [build: 4],
     "Sanctum.BearerToken" => [read: 1],
     # `stands?/1`: a program's terminal session belongs to a person, not
     # to a browser credential, and ends when that person no longer stands,
@@ -2151,7 +2162,7 @@ defmodule Cyfr.Boundaries do
       retire_elsewhere: 1,
       token_hash: 1
     ],
-    "Sanctum.Shares" => [announce_each: 4, sweep_usage: 1],
+    "Sanctum.Shares" => [announce_each: 4, offered: 1, sweep_usage: 1, visit_in: 3],
     "Sanctum.SharedThreads" => [
       attachment: 5,
       get: 3,
@@ -2203,7 +2214,7 @@ defmodule Cyfr.Boundaries do
       public_name: 2,
       put_prefs: 3
     ],
-    "Sanctum.TinctureAccess" => [get_private: 3],
+    "Sanctum.TinctureAccess" => [get_private: 3, get_shared: 3],
     "Sanctum.TinctureAuth" => [
       consume_validation: 3,
       frame_binding: 2,

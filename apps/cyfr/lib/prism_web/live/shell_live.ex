@@ -261,8 +261,16 @@ defmodule PrismWeb.ShellLive do
   `Sanctum.addresses/1`); the canvas hook opens it in a new tab with no
   opener and no referrer while the shell's page holds the person's
   activation, and otherwise this view draws it as its own link over the
-  canvas, opening nothing. A visit address is refused until visits are
-  built, and every other refusal of a card's link is `not_found`.
+  canvas, opening nothing. A visit address (`{:visit, share}`) in the
+  card opens only when the share's audience is the frame's thread and the
+  person is seated there, read in one statement with the seat
+  (`Sanctum.Shares.visit_in/3`), the person's own share to that thread
+  among them: no new tab and nothing drawn, the view moves its own page to the
+  visit's address through its hook's `navigate`, a live move that needs
+  no activation, and the address opens it there (below). Every other
+  refusal of a card's link is `not_found`, and the refusal of a visit
+  address in the card also tells the person, on this view, that the
+  tincture is no longer shared with them, as a refused visit does.
   `show` opens a file of a card of the
   thread the frame's credential is bound to, a picture in the shell's
   large view over the canvas and any other file as a download, and is
@@ -282,6 +290,27 @@ defmodule PrismWeb.ShellLive do
   did not act on them (an app's open too, `opened`, and a `card` from any
   frame but the canvas shown live). No verb of a canvas's waits on an
   input of the person's.
+
+  ## Visits
+
+  A visit's address, `/visit/<share>` (`PrismWeb.DesktopLive`), reaches
+  this view from its hook as `open_visit`. The share is read as the person
+  may visit it now (`Sanctum.TinctureAccess.get_shared/3` at `:active`):
+  admitted, the visit opens as the active full launch, the frame
+  `Prism.Frames.visit/4` mints, its credential naming the share; the
+  share's owner gets their own window of the tincture, as a pick of
+  their list opens it (`focus_named/3`), with no frame naming the share
+  and no use of it; and every refusal, whatever its cause, opens nothing
+  and says "This tincture is no longer shared with you.". A visit's frame
+  asks the person nothing: its `request` and `credential` are dropped as
+  a hidden frame's are (`app_ask/3`).
+
+  The view lists the tinctures shared with the person
+  (`Sanctum.Shares.offered/1`, read at its connected mount), each
+  "‹tincture›, ‹owner›'s", a link to its visit's address. A tincture the
+  shell draws of the person's own, the picker's, carries the drag's mark
+  (`draggable` and `data-share-tincture`, its reference), as the shelf's
+  chips do (`PrismWeb.CanvasLive`).
 
   A canvas frame bound to a shared thread (`sth_`) runs that thread's
   page, which no person's preferences or listing reach: its handshake
@@ -518,6 +547,7 @@ defmodule PrismWeb.ShellLive do
   # title of a workspace thread whose own reads as nothing; and the bound
   # of a title on the handshake (`Prima.TinctureWire`).
   @daily_title "Today"
+  @no_longer_shared "This tincture is no longer shared with you."
   @workspace_title "Workspace thread"
   @max_handshake_title 120
 
@@ -589,6 +619,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:covered, false)
       |> assign(:programs, [])
       |> assign(:programs_retry, nil)
+      |> assign(:shared_tinctures, [])
 
     socket =
       if connected?(socket) do
@@ -632,6 +663,7 @@ defmodule PrismWeb.ShellLive do
         |> assign(:person, %{"name" => Prism.Appearance.person_name(ctx.instance, ctx.user_id)})
         |> load_tinctures()
         |> load_programs()
+        |> load_shared()
       else
         socket
       end
@@ -694,6 +726,11 @@ defmodule PrismWeb.ShellLive do
       subject -> {:noreply, shown_asked(socket, subject)}
     end
   end
+
+  # A visit's address, `/visit/<share>`, which the hook hands here once
+  # for each time the page reaches it (`open_visit/2`).
+  def handle_event("open_visit", %{"share" => share_id}, socket) when is_binary(share_id),
+    do: {:noreply, open_visit(socket, share_id)}
 
   def handle_event("focus_tincture", %{"index" => idx_str}, socket) do
     case Integer.parse(to_string(idx_str)) do
@@ -823,7 +860,7 @@ defmodule PrismWeb.ShellLive do
 
     with %{frame: frame_id, url: url} <- drawn,
          {:ok, frame} <- Frames.attribute(frames, frame_id),
-         :ok <- admit_link(ctx, frame, drawn) do
+         :web <- admit_link(ctx, frame, drawn) do
       {:noreply, push_event(socket, "canvas_link", %{frame: frame_id, url: url})}
     else
       _refused -> {:noreply, assign(socket, :link_admitted, nil)}
@@ -857,11 +894,13 @@ defmodule PrismWeb.ShellLive do
   # this view holds live, or, for a canvas's `ready` or `failed`, holds
   # live or frozen (`reporting/3`). A canvas or validation frame's verb is
   # a canvas's; any other frame's is a tincture's, its request and its
-  # credential asked only from a frame the person sees (`app_ask/3`).
+  # credential asked only from a frame the person sees (`app_ask/3`). A
+  # visit's frame frozen when its verb arrives, posted while it showed, is
+  # answered as not run: no call of a visit's page waits forever.
   def handle_event("frame_verb", %{"frame" => frame_id, "message" => message}, socket)
       when is_binary(frame_id) do
     with {:ok, %{frame: ^frame_id} = decoded} <- Prima.TinctureWire.decode_shell_message(message),
-         {:ok, %{key: key} = frame} <- reporting(socket.assigns.frames, frame_id, decoded.verb) do
+         {:ok, %{key: key} = frame} <- reporting(socket.assigns.frames, frame_id, decoded) do
       cond do
         Frames.canvas_key?(key) ->
           {:noreply, canvas_verb(socket, frame, decoded)}
@@ -873,7 +912,11 @@ defmodule PrismWeb.ShellLive do
           {:noreply, shell_verb(socket, frame, decoded)}
       end
     else
-      _ -> {:noreply, drop_message(socket)}
+      {:not_run, frame, decoded} ->
+        {:noreply, socket |> drop_message() |> not_run(frame, decoded)}
+
+      _ ->
+        {:noreply, drop_message(socket)}
     end
   end
 
@@ -1282,20 +1325,25 @@ defmodule PrismWeb.ShellLive do
   # for a canvas's `ready` or `failed`, which report how its page loaded
   # and runs rather than act, a canvas frame held frozen too, since a
   # hidden canvas's page still loads and can fail; and for its `card`,
-  # which a frozen canvas is told did not run.
-  defp reporting(frames, frame_id, verb) do
+  # which a frozen canvas is told did not run. A visit's frame held frozen
+  # is `{:not_run, frame, decoded}`: whatever it posted is answered as not
+  # run.
+  defp reporting(frames, frame_id, %{verb: verb} = decoded) do
     case Frames.attribute(frames, frame_id) do
       {:ok, frame} ->
         {:ok, frame}
 
-      :error when verb in [:ready, :failed, :card] ->
-        case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
-          %{key: {:canvas, _}, state: :frozen} = frame -> {:ok, frame}
-          _another -> :error
-        end
-
       :error ->
-        :error
+        case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
+          %{key: {:canvas, _}, state: :frozen} = frame when verb in [:ready, :failed, :card] ->
+            {:ok, frame}
+
+          %{share: share, state: :frozen} = frame when is_binary(share) ->
+            {:not_run, frame, decoded}
+
+          _another ->
+            :error
+        end
     end
   end
 
@@ -1379,9 +1427,10 @@ defmodule PrismWeb.ShellLive do
 
   defp live_canvas_verb(socket, _frame, _another_verb), do: drop_message(socket)
 
-  # An open, a write of the preferences, a request or a send of acts on
-  # cards the shell did not act on is answered so, never left waiting: it
-  # did not run.
+  # An open, a write of the preferences, a request, a send of acts on
+  # cards or a credential prompt the shell did not act on is answered so,
+  # never left waiting: it did not run, the prompt closing with nothing
+  # saved, as one never drawn does (`credential_closed/4`).
   defp not_run(socket, frame, %{verb: :open, args: %{"call" => call}}),
     do: opened(socket, frame, call, "cancelled")
 
@@ -1393,6 +1442,9 @@ defmodule PrismWeb.ShellLive do
 
   defp not_run(socket, frame, %{verb: :card, args: %{"call" => call}}),
     do: answer(socket, frame, "card", Prima.TinctureWire.card_answer(call, "cancelled"))
+
+  defp not_run(socket, %{id: frame_id}, %{verb: :credential}),
+    do: push_event(socket, "frame_credential", %{frame: frame_id, saved: false})
 
   defp not_run(socket, _frame, _decoded), do: socket
 
@@ -1481,12 +1533,13 @@ defmodule PrismWeb.ShellLive do
   # A canvas's `open` of a link it draws from a card's text. The shell
   # opens only an address standing in a stored card the frame's thread
   # publishes now, at the revision the canvas read, found there by the
-  # shell's own grammar, and of the web: never one the page composed, a
-  # visit address (none is built yet, and no share names an own thread)
-  # or any other address of this CYFR. Admitted, the address goes to the
-  # canvas hook, which opens it within the page's activation or asks for
-  # it drawn (`canvas_link_draw`); the frame hears `opened` either way and
-  # `not_found` for every refusal, whatever failed.
+  # shell's own grammar: an address of the web, or a visit of a share
+  # whose audience is that thread and holds the person (`visit_link/3`);
+  # never one the page composed or any other address of this CYFR.
+  # Admitted, a web address goes to the canvas hook, which opens it within
+  # the page's activation or asks for it drawn (`canvas_link_draw`), and a
+  # visit moves the page to its address; the frame hears `opened` either
+  # way and `not_found` for every refusal, whatever failed.
   defp open_link(socket, frame, %{
          "card" => card,
          "revision" => revision,
@@ -1496,26 +1549,91 @@ defmodule PrismWeb.ShellLive do
     link = %{frame: frame.id, card: card, revision: revision, url: url}
 
     case admit_link(socket.assigns.context, frame, link) do
-      :ok ->
+      :web ->
         socket
         |> assign(:link_admitted, link)
         |> assign(:link_drawn, nil)
         |> push_event("canvas_link", %{frame: frame.id, url: url})
         |> opened(frame, call, "opened")
 
+      {:visit, share_id} ->
+        socket
+        |> push_event("navigate", %{to: visit_path(share_id)})
+        |> opened(frame, call, "opened")
+
+      :visit_refused ->
+        socket
+        |> drop_message()
+        |> put_flash(:error, @no_longer_shared)
+        |> opened(frame, call, "refused", "not_found")
+
       :refused ->
         socket |> drop_message() |> opened(frame, call, "refused", "not_found")
     end
   end
 
+  # A visit address refused, whichever check refuses it first, is
+  # `:visit_refused`, so the person is told the one sentence alike.
   defp admit_link(ctx, frame, %{card: card, revision: revision, url: url}) do
-    with {:ok, ctx} <- framed(ctx, frame),
-         {:ok, item} <- Compendium.desktop_link(ctx, card, revision),
-         true <- url in Prima.Links.of(card_text(item)),
-         :web <- Prima.Links.kind(url, Sanctum.addresses(ctx.instance)) do
-      :ok
+    kind = Prima.Links.kind(url, Sanctum.addresses(ctx.instance))
+
+    with {:ok, framed} <- framed(ctx, frame),
+         {:ok, item} <- Compendium.desktop_link(framed, card, revision),
+         true <- url in Prima.Links.of(card_text(item)) do
+      case kind do
+        :web -> :web
+        {:visit, share_id} -> visit_link(ctx, framed.frame_thread, share_id)
+        :none -> :refused
+      end
     else
-      _refused -> :refused
+      _refused -> if match?({:visit, _}, kind), do: :visit_refused, else: :refused
+    end
+  end
+
+  # A card's visit link, read with the person's seat in the share's
+  # audience in one statement: admitted only for a share to the card's own
+  # thread, `thread`, that the person sits in now, never from the address
+  # alone, so a share to everyone or to another thread, the person's own
+  # among them, is no card's to open. The share's owner moves to its
+  # address too, which opens their own window (`open_visit/2`); a visit
+  # is admitted again there.
+  defp visit_link(ctx, thread, share_id) when is_binary(thread) do
+    case Sanctum.Shares.visit_in(ctx, share_id, thread) do
+      admitted when admitted in [:visit, :own] -> {:visit, share_id}
+      {:error, _refused} -> :visit_refused
+    end
+  end
+
+  defp visit_link(_ctx, _unbound, _share_id), do: :visit_refused
+
+  # The visit `share_id` as the person may visit it now: its frame opened
+  # as the active full launch; the owner's own window of the tincture, as
+  # their list opens it, with no frame naming the share and no use of it;
+  # or nothing, in one sentence whatever refused it, the read, the
+  # frame's opening after it or a held frame's resume, which forgets it.
+  defp open_visit(socket, share_id) do
+    ctx = socket.assigns.context
+
+    with {:ok, visit} <- Sanctum.TinctureAccess.get_shared(ctx, share_id, :active) do
+      later = Frames.visit(ctx, socket.assigns.frames, share_id, visit)
+      socket = put_frames(socket, later)
+
+      if Frames.get(later, {:full, share_id}),
+        do: socket,
+        else: put_flash(socket, :error, @no_longer_shared)
+    else
+      {:own, %{publisher: publisher, name: name}} -> focus_named(socket, publisher, name)
+      _refused -> put_flash(socket, :error, @no_longer_shared)
+    end
+  end
+
+  defp visit_path(share_id), do: "/visit/" <> URI.encode(share_id, &URI.char_unreserved?/1)
+
+  # The tinctures shared with the person; a read that fails keeps the list.
+  defp load_shared(socket) do
+    case Sanctum.Shares.offered(socket.assigns.context) do
+      {:ok, shared} -> assign(socket, :shared_tinctures, shared)
+      {:error, _unanswered} -> socket
     end
   end
 
@@ -1652,7 +1770,11 @@ defmodule PrismWeb.ShellLive do
   @request_ttl_ms 300_000
 
   # An app's request and its credential ask the person, so they are asked
-  # only from a frame the person sees.
+  # only from a frame the person sees, and never from a visit's, which
+  # runs another person's tincture on its owner's means.
+  defp app_ask(socket, %{share: share} = frame, decoded) when is_binary(share),
+    do: socket |> drop_message() |> not_run(frame, decoded)
+
   defp app_ask(socket, %{visible: true} = frame, %{verb: :request, args: args}),
     do: request(socket, frame, args)
 
@@ -4400,6 +4522,24 @@ defmodule PrismWeb.ShellLive do
         Devices
       </button>
 
+      <%!-- The tinctures shared with the person, each a link to its
+           visit's address, which the hook hands this view. --%>
+      <nav
+        :if={@shared_tinctures != []}
+        id="shell-shared"
+        aria-label="Shared with you"
+        class="absolute bottom-10 left-2 z-[67] flex max-w-xs flex-col gap-1 rounded-md bg-black/60 px-2 py-1 text-xs text-white/80"
+      >
+        <.link
+          :for={shared <- @shared_tinctures}
+          navigate={visit_path(shared.id)}
+          data-shared-visit={shared.id}
+          class="truncate hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+        >
+          {shared.name}, {shared.owner_name}'s
+        </.link>
+      </nav>
+
       <%!-- The shelf's right end: the gear and Aqua's panel, the shell's
            own, drawn above the shelf and outside it (whose backdrop filter
            would make it the containing block of the panel's fixed boxes).
@@ -4571,6 +4711,8 @@ defmodule PrismWeb.ShellLive do
       <button
         phx-click="select_tincture"
         phx-value-tincture={@tincture.id}
+        draggable="true"
+        data-share-tincture={Frames.ref_of(@tincture)}
         class="group relative block aspect-video w-full overflow-hidden rounded-2xl bg-black/40 ring-1 ring-white/10 shadow-2xl transition-all hover:ring-accent-primary/60"
       >
         <%= if @preview_url do %>

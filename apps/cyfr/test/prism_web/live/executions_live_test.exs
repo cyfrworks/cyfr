@@ -109,4 +109,173 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute view |> element(detail) |> render() =~ ">#{started}<"
     refute render(view) =~ ~r/title="\d{4}-\d\d-\d\dT/
   end
+
+  # A visit's run is its owner's, in the owner's athanor (`Opus.Tincture`):
+  # the owner's page names who visited; the visitor's own page, of their
+  # own athanor, holds no row of it.
+  test "the owner's row of a visit's run names the visitor, a run of their own names none, " <>
+         "and the visitor's own page lists nothing of it",
+       %{conn: conn, user: user, athanor: athanor} do
+    visitor = test_user(%{name: "Vera Visitor"})
+    n = System.unique_integer([:positive])
+    ctx = owner_ctx(user, athanor)
+    root!(ctx, "r:local.visited-#{n}:1.0.0", visitor.user_id)
+    root!(ctx, "r:local.own-#{n}:1.0.0", nil)
+
+    {view, _html} = mount_athanor(conn, "/executions")
+    visitor_named = ~s([data-test="execution-visitor"])
+
+    Prima.Test.Wait.wait_until(
+      fn -> has_element?(view, visitor_named, "Vera Visitor") end,
+      2_000,
+      "the visit's row"
+    )
+
+    assert render(view) =~ "own-#{n}"
+
+    assert [_one] =
+             view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(visitor_named)
+             |> Enum.to_list()
+
+    refute render(view) =~ visitor.user_id
+
+    theirs = log_in_user(Phoenix.ConnTest.build_conn(), visitor)
+    {visitors, _html} = mount_athanor(theirs, "/executions")
+
+    Prima.Test.Wait.wait_until(
+      fn -> not (render(visitors) =~ "Loading executions") end,
+      2_000,
+      "the visitor's page"
+    )
+
+    refute render(visitors) =~ "visited-#{n}"
+    refute has_element?(visitors, visitor_named)
+  end
+
+  test "a visit's run that starts while the owner's page is open names its visitor as it arrives",
+       %{conn: conn, actor: actor, user: user, athanor: athanor} do
+    visitor = test_user(%{name: "Vera Arriving"})
+    reference = "r:local.arriving-#{System.unique_integer([:positive])}:1.0.0"
+    {view, _html} = mount_athanor(conn, "/executions")
+
+    Prima.Test.Wait.wait_until(
+      fn -> not (render(view) =~ "Loading executions") end,
+      2_000,
+      "the page's list"
+    )
+
+    id = root!(owner_ctx(user, athanor), reference, visitor.user_id)
+
+    # The page's own subscription delivers the start as the bridge builds it.
+
+    send(
+      view.pid,
+      Cyfr.Bus.Execution.new(actor, :started,
+        execution_id: id,
+        request_id: "req_arriving",
+        reference: reference,
+        function: "api#run",
+        visitor_id: visitor.user_id
+      )
+    )
+
+    Prima.Test.Wait.wait_until(
+      fn -> render(view) =~ reference end,
+      2_000,
+      "the visit's row"
+    )
+
+    assert has_element?(view, ~s([data-test="execution-visitor"]), "Vera Arriving")
+  end
+
+  test "a load reads each distinct visitor's name once, however many rows they visited", %{
+    conn: conn,
+    user: user,
+    athanor: athanor
+  } do
+    visitor = test_user(%{name: "Vera Returning"})
+    ctx = owner_ctx(user, athanor)
+    n = System.unique_integer([:positive])
+    for run <- 1..2, do: root!(ctx, "r:local.returning-#{n}-#{run}:1.0.0", visitor.user_id)
+    {view, _html} = mount_athanor(conn, "/executions")
+
+    Prima.Test.Wait.wait_until(
+      fn -> has_element?(view, ~s([data-test="execution-visitor"]), "Vera Returning") end,
+      2_000,
+      "the visits' rows"
+    )
+
+    handler = {__MODULE__, make_ref()}
+    test = self()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        &__MODULE__.visitor_read/4,
+        {test, visitor.user_id}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    render_click(view, "refresh")
+    :telemetry.detach(handler)
+
+    assert_received :visitor_read
+    refute_received :visitor_read
+  end
+
+  # Each read of a person's row that names `visitor`, told to `test`.
+  def visitor_read(_event, _measurements, %{source: "users", params: params}, {test, visitor}) do
+    if visitor in params, do: send(test, :visitor_read)
+  end
+
+  def visitor_read(_event, _measurements, _meta, _config), do: :ok
+
+  defp owner_ctx(user, athanor) do
+    Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
+      user_id: user.user_id,
+      athanor_id: athanor.id,
+      permissions: Sanctum.Context.person_permissions(),
+      scope: :athanor,
+      auth_method: :session,
+      authenticated: true
+    )
+  end
+
+  # A running root of `reference` in `ctx`'s athanor: a visit's when
+  # `visitor_id` names its visitor.
+  defp root!(ctx, reference, visitor_id) do
+    id = Prima.UUID7.execution_id()
+
+    {:ok, grant} =
+      Sanctum.ExecutionStanding.capture(
+        Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+      )
+
+    {:ok, _admitted} =
+      Arca.Execution.admit(
+        ctx.instance,
+        %{
+          id: id,
+          root_execution_id: id,
+          reference: reference,
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          function: "api#run",
+          origin: :interactive,
+          visitor_id: visitor_id
+        },
+        boot_id: "node@test",
+        lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
+        grant: grant,
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+      )
+
+    id
+  end
 end

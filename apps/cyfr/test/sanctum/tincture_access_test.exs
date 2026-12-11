@@ -191,6 +191,148 @@ defmodule Sanctum.TinctureAccessTest do
     end
   end
 
+  describe "get_shared/3" do
+    # Terry shares a tincture of Terry's athanor; Alice visits it.
+    setup do
+      terry = person!("Terry")
+      alice = person!("Alice")
+      _row = shared_tincture!(terry, "shared-dash", "1.0.0")
+      {:ok, terry: terry, alice: alice, share: share!(terry, "t:local.shared-dash")}
+    end
+
+    # A person signed in, in their own athanor.
+    defp person!(name) do
+      n = System.unique_integer([:positive])
+
+      {:ok, user} =
+        Sanctum.Test.People.linked(%{id: "local|local|ta-#{n}", provider: "local", name: name})
+
+      Sanctum.Context.build(
+        instance: Sanctum.TestContext.bound_instance(),
+        user_id: user.id,
+        provider: "local",
+        namespace: "ta#{n}",
+        athanor_id: Sanctum.Test.People.athanor!(user).id,
+        permissions: Sanctum.Context.person_permissions(),
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true
+      )
+      |> Sanctum.TestContext.via(:prism)
+    end
+
+    # The owner's tincture `name` at `version`, registered in their athanor.
+    defp shared_tincture!(owner, name, version) do
+      manifest = %{
+        "name" => name,
+        "version" => version,
+        "publisher" => "local",
+        "tincture" => %{"entry" => "index.html"}
+      }
+
+      digest = "sha256:shared_#{name}_#{version}"
+      now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+      {:ok, row} =
+        Arca.EntryStorage.put_entry(Sanctum.Context.actor(owner), %{
+          id: "test_#{name}_#{System.unique_integer([:positive])}",
+          name: name,
+          version: version,
+          kind: "t",
+          description: name,
+          tags: "[]",
+          digest: digest,
+          release_digest: release_digest!(digest, manifest),
+          size: 100,
+          exports: "[]",
+          manifest: Jason.encode!(manifest),
+          publisher: "local",
+          publisher_id: "local|local|testns",
+          source: Compendium.Source.filesystem(),
+          signature_verified: false,
+          inserted_at: now,
+          updated_at: now
+        })
+
+      row
+    end
+
+    defp share!(owner, reference, audience \\ %{audience: "everyone"}) do
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          owner,
+          &Sanctum.Shares.create(&1, Map.put(audience, :tincture, reference))
+        )
+
+      share
+    end
+
+    defp pin(owner, version) do
+      {:ok, row} =
+        Sanctum.Consent.Entries.get_entry(owner, "shared-dash", version, "local", "t")
+
+      %{version: version, version_digest: row.release_digest}
+    end
+
+    test "answers the share's tincture, read in the owner's athanor as the owner, at its " <>
+           "newest version or at a pin carrying its release",
+         %{terry: terry, alice: alice, share: share} do
+      at_open = pin(terry, "1.0.0")
+      _newer = shared_tincture!(terry, "shared-dash", "2.0.0")
+
+      assert {:ok, %{tincture: newest, owner: owner, share: %{id: id}}} =
+               TinctureAccess.get_shared(alice, share.id, :active)
+
+      assert {newest.version, id} == {"2.0.0", share.id}
+      assert {owner.user_id, owner.athanor_id} == {terry.user_id, terry.athanor_id}
+
+      assert {:ok, %{tincture: pinned}} = TinctureAccess.get_shared(alice, share.id, at_open)
+      assert {pinned.version, pinned.name} == {"1.0.0", "shared-dash"}
+      assert pinned.manifest["name"] == "shared-dash"
+    end
+
+    test "refuses a tincture shared with nobody, a share revoked or one to a chat the person " <>
+           "is not in, each answering as a missing tincture",
+         %{terry: terry, alice: alice, share: share} do
+      assert {:error, :not_found} =
+               TinctureAccess.get_shared(alice, Prima.UUID7.generate_id("shr"), :active)
+
+      {:ok, thread} = Sanctum.SharedThreads.create(terry.instance, terry.user_id, "Traders")
+      _ = shared_tincture!(terry, "chat-dash", "1.0.0")
+
+      to_chat =
+        share!(terry, "t:local.chat-dash", %{audience: "thread", thread_id: thread.id})
+
+      assert {:error, :not_found} = TinctureAccess.get_shared(alice, to_chat.id, :active)
+
+      :ok = Sanctum.Shares.revoke(terry, share.id)
+      assert {:error, :not_found} = TinctureAccess.get_shared(alice, share.id, :active)
+    end
+
+    test "refuses a pin whose release digest is not the owner's version's",
+         %{terry: terry, alice: alice, share: share} do
+      %{version_digest: digest} = pin(terry, "1.0.0")
+
+      assert {:error, :not_found} =
+               TinctureAccess.get_shared(alice, share.id, %{
+                 version: "1.0.0",
+                 version_digest: "sha256:" <> String.duplicate("0", 64)
+               })
+
+      # A version the owner does not hold, whatever digest it names.
+      assert {:error, :not_found} =
+               TinctureAccess.get_shared(alice, share.id, %{
+                 version: "9.9.9",
+                 version_digest: digest
+               })
+    end
+
+    test "answers :own to the share's owner", %{terry: terry, share: share} do
+      assert {:own, %{publisher: "local", name: "shared-dash"}} =
+               TinctureAccess.get_shared(terry, share.id, :active)
+    end
+  end
+
   describe "a version whose stored manifest does not decode to a JSON object" do
     # Text that is not JSON, JSON that is no object, and none at all: each
     # a declaration refused, so the version is not found.

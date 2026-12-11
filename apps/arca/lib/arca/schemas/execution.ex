@@ -103,6 +103,9 @@ defmodule Arca.Schemas.Execution do
     # The schedule that fired it.
     field :turn_id, :string
     field :schedule_id, :string
+    # The person visiting the run's tincture through a share, on a
+    # visit's root, whose run is its owner's; nil otherwise.
+    field :visitor_id, :string
     # The attempt that owns the row (`Arca.ExecutionAttempts`): every
     # attempt-scoped write names it, and a successor moves it in the same
     # transaction that retires the predecessor.
@@ -154,6 +157,7 @@ defmodule Arca.Schemas.Execution do
     :kind,
     :turn_id,
     :schedule_id,
+    :visitor_id,
     :current_attempt,
     :event_seq,
     :call_id,

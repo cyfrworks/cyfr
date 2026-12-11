@@ -3,11 +3,13 @@
 
 defmodule Sanctum.Providers.Share do
   @moduledoc """
-  The `share` tool: one of a person's attach-only vault entries offered to
-  a shared thread they sit in or to everyone on this CYFR, so the people it is
-  offered to grant it to their own reagents, which use it with CYFR
-  attaching the key to each request and never disclosing it. Thin
-  argument mapping over `Sanctum.Shares`, which owns every rule.
+  The `share` tool: one of a person's attach-only vault entries, or one of
+  their tinctures, offered to a shared thread they sit in or to everyone on
+  this CYFR. The people a key is offered to grant it to their own
+  reagents, which use it with CYFR attaching the key to each request and
+  never disclosing it; the people a tincture is offered to visit it at
+  its link, running it as its owner. Thin argument mapping over
+  `Sanctum.Shares`, which owns every rule.
 
   `list`, `usage` and `offered` are reads on both planes, so the assistant
   reads them in a chain. `create`, `set_audience`, `set_caps` and `revoke`
@@ -99,14 +101,19 @@ defmodule Sanctum.Providers.Share do
         Operation.new(
           "share",
           "create",
-          "Share a key: one attach-only entry of your own athanor, of kind " <>
+          "Share a key or a tincture, offered to everyone or to a shared thread you sit in, " <>
+            "with optional daily caps: name exactly one of entry_id, an attach-only entry " <>
+            "of your own athanor of kind " <>
             Enum.join(Prima.CredentialKinds.shareable(), " or ") <>
-            ", whose destination names its methods and paths, offered to everyone or to a " <>
-            "shared thread you sit in, with optional daily caps",
+            " whose destination names its methods and paths, and tincture, one of your " <>
+            "tinctures, whose visitors run it as you; a tincture shared with a thread " <>
+            "posts its link there",
           [
             Arg.new("entry_id", :string,
-              required: true,
-              description: "Vault entry id (vlt_…) of your own athanor"
+              description: "Vault entry id (vlt_…) of your own athanor; none for a tincture"
+            ),
+            Arg.new("tincture", :string,
+              description: "A tincture of yours, as t:<publisher>.<name>; none for an entry"
             ),
             audience,
             thread_id,
@@ -115,24 +122,27 @@ defmodule Sanctum.Providers.Share do
           ],
           [
             kind: :write,
+            # A key's share and a tincture's alike: the name after the
+            # title says which, here and on the sharing sheet's heading.
             words: %{
-              title: "Share the key",
+              title: "Share",
               sentence:
                 "Those you share it with act as you when they use it, within its daily caps.",
-              labels: %{
-                "audience" => "Shared with",
-                "person_daily" => "Each person's daily cap",
-                "total_daily" => "Daily cap for everyone",
-                "warnings" => "Before you share"
-              }
+              labels:
+                Map.merge(card_labels(), %{
+                  "person_daily" => "Each person's daily cap",
+                  "total_daily" => "Daily cap for everyone",
+                  "warnings" => "Before you share"
+                })
             }
           ] ++ owner
         ),
         Operation.new(
           "share",
           "list",
-          "Your shares, active and revoked, oldest first: each names its entry, its " <>
-            "audience and its caps, with today's total use (used_today)",
+          "Your shares, active and revoked, oldest first: each names its entry or its " <>
+            "tincture, a tincture's share its link, its audience and its caps, with " <>
+            "today's total use (used_today)",
           [],
           read
         ),
@@ -145,11 +155,9 @@ defmodule Sanctum.Providers.Share do
           [
             kind: :write,
             words: %{
-              title: "Let more people use the key",
+              title: "Let more people use",
               sentence: "More people may use it, each acting as you within its daily caps.",
-              labels: %{
-                "audience" => "Shared with"
-              }
+              labels: Map.put(card_labels(), "warnings", "Before you share")
             }
           ] ++ owner
         ),
@@ -197,7 +205,7 @@ defmodule Sanctum.Providers.Share do
         )
       ],
       description:
-        "Keys shared between people on this CYFR: one of your attach-only vault entries offered to a shared thread you sit in or to everyone, which the people it is offered to may use in what they run; CYFR attaches the key to each request and never discloses it. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
+        "Keys shared between people on this CYFR, and tinctures: one of your attach-only vault entries, or one of your tinctures, offered to a shared thread you sit in or to everyone. A key's people may use it in what they run; CYFR attaches the key to each request and never discloses it. A tincture's people visit it at its link and run it as you. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
       title: "Shares"
     )
   end
@@ -205,6 +213,7 @@ defmodule Sanctum.Providers.Share do
   def handle(%Context{} = ctx, %{"action" => "create"} = args) do
     params = %{
       entry_id: args["entry_id"],
+      tincture: args["tincture"],
       audience: args["audience"],
       thread_id: args["thread_id"],
       person_daily: args["person_daily"],
@@ -288,6 +297,26 @@ defmodule Sanctum.Providers.Share do
 
   # ---------------------------------------------------------------------------
 
+  # The names a share's card shows (`Sanctum.Shares`): the audience and
+  # its chat, and a tincture's reagents and its owner's standing answers by
+  # kind.
+  defp card_labels do
+    %{
+      "audience" => "Shared with",
+      "chat" => "The chat",
+      "reagents" => "Reagents it runs",
+      "reagents_more" => "More reagents",
+      "addresses" => "Addresses it may reach",
+      "addresses_more" => "More addresses",
+      "keys" => "Keys it may use",
+      "keys_more" => "More keys",
+      "storage" => "Storage it may use",
+      "storage_more" => "More storage",
+      "secrets" => "Secrets it is handed",
+      "secrets_more" => "More secrets"
+    }
+  end
+
   # The audience a set_audience call was decided against, held to its
   # shape before Sanctum is called: present and a record. Whether it is an
   # audience a share may hold is Sanctum's (`:invalid_expected`).
@@ -336,8 +365,14 @@ defmodule Sanctum.Providers.Share do
        "not_own_athanor: a key is shared, and its shares read and managed, from your own " <>
          "athanor"}
 
-  defp fmt(:entry_required),
-    do: {:invalid_argument, "entry_required: name the entry to share by its id"}
+  defp fmt(:source_required),
+    do:
+      {:invalid_argument,
+       "source_required: name exactly one of entry_id, the entry to share, and tincture, " <>
+         "the tincture to share"}
+
+  defp fmt(:invalid_tincture),
+    do: {:invalid_argument, "invalid_tincture: name the tincture as t:<publisher>.<name>"}
 
   defp fmt(:share_required), do: {:invalid_argument, "share_required: name the share by its id"}
 
@@ -359,7 +394,7 @@ defmodule Sanctum.Providers.Share do
        "not_member: a thread audience names an active shared thread you sit in"}
 
   defp fmt(:already_shared),
-    do: {:conflict, "already_shared: the entry is already shared with that audience"}
+    do: {:conflict, "already_shared: the entry or tincture is already shared with that audience"}
 
   defp fmt(:invalid_caps),
     do:

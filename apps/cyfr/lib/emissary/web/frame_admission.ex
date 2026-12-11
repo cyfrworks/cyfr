@@ -15,7 +15,9 @@ defmodule Emissary.Web.FrameAdmission do
   request (`frame/3`). The context it builds is the frame's person in the
   frame's athanor, bound to the tincture version the frame opened, which
   must still stand: the thread's copy of its page for a frame bound to a
-  shared thread, the installed release for any other
+  shared thread, the owner's release through the share for a visit's
+  frame (one whose row names a tincture share), while the share admits
+  the person, the installed release for any other
   (`Compendium.frame_version/2`, given the frame's binding, the one
   comparison the shell's dispatcher of a canvas's acts makes too): a
   credential presented for another release is refused. A bearer copied out of its frame carries
@@ -72,7 +74,8 @@ defmodule Emissary.Web.FrameAdmission do
   `held: true` reads the credential for what it already holds open, held
   to its row rather than to the bearer's own deadline
   (`Sanctum.TinctureAuth.verify_frame_credential/2`), never for a new
-  request.
+  request; `share:`, the share a held visit's frame was admitted under,
+  ends it by one refusal (`visit_ended/1`).
   """
   @spec frame(Prima.Instance.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, caller()} | {:error, Prima.Refusal.t()}
@@ -91,7 +94,34 @@ defmodule Emissary.Web.FrameAdmission do
          client_ip: client_ip,
          rate_key: {:frame, ctx.frame.id}
        })}
+    else
+      {:error, refusal} -> {:error, visit_ended(refusal, opts)}
     end
+  end
+
+  @doc """
+  The share a held frame was admitted under, which its holder passes as
+  `share:` when it establishes the frame again: a visit's, or nil.
+  """
+  @spec held_share(Context.t()) :: String.t() | nil
+  def held_share(%Context{frame: frame}) when is_map(frame), do: Map.get(frame, :share_id)
+  def held_share(%Context{}), do: nil
+
+  # A held visit's frame ends by one refusal whatever ended it: its
+  # credential revoked, its share refusing or its release moved. Each end
+  # of a visit's right commits the share's change and the revocation of
+  # its credentials together, and `frame/4` reads the credential and then
+  # the share, so a revoke landing between the two reads and one landing
+  # after both would otherwise answer two refusals; a visitor learns
+  # nothing of why. An outage and a suspension are not ends: each keeps
+  # its own refusal, which the frame acts on.
+  defp visit_ended(%Prima.Refusal{class: :unavailable} = refusal, _opts), do: refusal
+  defp visit_ended(%Prima.Refusal{reason: :frame_suspended} = refusal, _opts), do: refusal
+
+  defp visit_ended(%Prima.Refusal{} = refusal, opts) do
+    if Keyword.get(opts, :held, false) and is_binary(Keyword.get(opts, :share)),
+      do: Compendium.frame_moved(),
+      else: refusal
   end
 
   # The context carries the frame path's origin from here on, which the
@@ -116,15 +146,22 @@ defmodule Emissary.Web.FrameAdmission do
 
   # The frame's release, read by the one function that decides it from
   # the frame's binding: a shared thread's copy for a frame bound to a
-  # shared thread, the registry for any other.
+  # shared thread, the owner's release through the share for a visit's,
+  # the registry for any other.
   defp frame_version(
          %Context{frame: %{reference: reference, version_digest: digest}, frame_thread: thread} =
            ctx
        ) do
     # The binding as `Sanctum.TinctureAuth.frame_binding/2` answers it: no
-    # thread for a frame bound to none.
+    # thread for a frame bound to none, and a visit's share.
     thread = if thread == :unbound, do: nil, else: thread
-    binding = %{thread: thread, reference: reference, version_digest: digest}
+
+    binding = %{
+      thread: thread,
+      share: Map.get(ctx.frame, :share_id),
+      reference: reference,
+      version_digest: digest
+    }
 
     with {:ok, manifest} <- Compendium.frame_version(ctx, binding),
          {:ok, declaration} <- declaration(manifest) do

@@ -127,6 +127,29 @@ defmodule Arca.Test.Shares do
     share
   end
 
+  @doc """
+  The live frame credential of a visit through `share` by `visitor` (an
+  `owner!/0`'s), in the visitor's own athanor.
+  """
+  @spec visit_frame!(map(), map()) :: map()
+  def visit_frame!(visitor, share) do
+    {:ok, frame} =
+      Arca.FrameCredentials.mint(visitor.actor, %{
+        user_id: visitor.user.id,
+        publisher: "local",
+        name: "board",
+        version: "1.0.0",
+        version_digest: "sha256:" <> String.duplicate("b", 64),
+        frame_id: "frm_#{uniq()}",
+        source_kind: "session",
+        source_id: "c2Vzc2lvbg",
+        deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+        share_id: share.id
+      })
+
+    frame
+  end
+
   @doc "The status of the share `share_id` of the actor's athanor."
   @spec share_status(Prima.Actor.t(), String.t()) :: String.t()
   def share_status(actor, share_id) do

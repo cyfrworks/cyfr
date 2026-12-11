@@ -3939,8 +3939,10 @@ func (args SettingsSetArgs) MarshalJSON() ([]byte, error) {
 
 // ShareCreateArgs carries arguments for share.create.
 type ShareCreateArgs struct {
-	// Vault entry id (vlt_…) of your own athanor
-	EntryId string `json:"entry_id"`
+	// Vault entry id (vlt_…) of your own athanor; none for a tincture
+	EntryId Field[string] `json:"entry_id,omitzero"`
+	// A tincture of yours, as t:<publisher>.<name>; none for an entry
+	Tincture Field[string] `json:"tincture,omitzero"`
 	// Who it is offered to: everyone on this CYFR, or the people of one shared thread
 	Audience string `json:"audience"`
 	// The shared thread a thread audience names, one you sit in; none for everyone

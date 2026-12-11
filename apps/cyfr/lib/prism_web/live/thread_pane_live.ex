@@ -890,6 +890,29 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
+  # A share a turn offered opens the person's sharing sheet on the host's
+  # layer, preset with the tincture and the chat, each read again from the
+  # row under the person's own actor (`Aqua.offered_share/2`): one gone
+  # since opens nothing and says so. Nothing is shared until the person
+  # confirms the sheet.
+  def handle_event("open_share_sheet", %{"id" => id}, socket) do
+    case Aqua.offered_share(socket.assigns.context, id) do
+      {:ok, %{tincture: tincture, name: name, thread: thread}} ->
+        prompt =
+          PrismWeb.SystemLayer.Share.prompt(
+            %{tincture: tincture, name: name},
+            PrismWeb.SystemLayer.Share.threads(socket),
+            {:thread, thread}
+          )
+
+        tell_host(socket, {:prompt, self(), prompt})
+        {:noreply, socket}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, offer_gone(reason))}
+    end
+  end
+
   # A scroll a turn proposed, saved from the person's own session through
   # the action the Scrolls editor saves with: exactly the name, description
   # and body the card shows, read again from the row, and what the
@@ -1605,6 +1628,15 @@ defmodule PrismWeb.ThreadPaneLive do
 
       {:error, :attachments_unreadable}
   end
+
+  defp offer_gone({:not_found, "Tincture", _reference}),
+    do: "That tincture is no longer one of yours, so no sheet opened."
+
+  defp offer_gone({:not_found, "Thread", _id}),
+    do: "You are no longer in that chat, so no sheet opened."
+
+  defp offer_gone({:not_found, "Offer", _id}), do: "That offer is gone, so no sheet opened."
+  defp offer_gone(reason), do: "Could not open the sheet: #{error_message(reason)}"
 
   # A yes or no of the pane's, asked on its host's layer.
   defp ask(socket, ask) do
@@ -2353,6 +2385,12 @@ defmodule PrismWeb.ThreadPaneLive do
           reply={@msg}
           athanor_route={@athanor_route}
         />
+      <% share_offer?(@msg) -> %>
+        <.share_offer
+          id={@dom <> "-proposal-" <> @msg.id}
+          msg={@msg}
+          chats={@paste_to}
+        />
       <% pack_offer?(@msg) -> %>
         <.pack_offer
           id={@dom <> "-proposal-" <> @msg.id}
@@ -2619,6 +2657,56 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
     </div>
     """
+  end
+
+  attr :id, :string, required: true
+  attr :msg, :map, required: true
+  attr :chats, :list, required: true
+
+  # A share of the person's tincture a turn offered for a chat: the
+  # tincture by its name, the chat by the name the person reads it under
+  # (`chats`, the person's External threads), and one act, Open the sheet.
+  # The offer shares nothing; the person's confirm on the sheet does.
+  defp share_offer(assigns) do
+    %{"share" => %{"tincture" => tincture, "thread" => thread}} = proposal(assigns.msg)
+
+    assigns =
+      assigns
+      |> assign(:tincture, tincture_name(tincture))
+      |> assign(:chat, chat_name(assigns.chats, thread))
+
+    ~H"""
+    <div id={@id} class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs">
+      <p id={@id <> "-offer"} class="text-gray-300">
+        Aqua offers to share {@tincture} with {@chat}
+      </p>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <button
+          id={@id <> "-sheet"}
+          type="button"
+          phx-click="open_share_sheet"
+          phx-value-id={@msg.id}
+          class="min-h-6 rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 font-medium text-white"
+        >
+          Open the sheet
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp tincture_name(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %{name: name}} -> name
+      {:error, _unread} -> reference
+    end
+  end
+
+  defp chat_name(chats, thread) do
+    case Enum.find(chats, &(shared_id(&1) == thread)) do
+      nil -> "a chat of yours"
+      chat -> label(chat)
+    end
   end
 
   # A scroll a turn proposed: exactly the name, description and body that
@@ -3231,8 +3319,14 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pack_offer?(row), do: match?(%{"repo" => _}, proposal(row))
 
+  defp share_offer?(row), do: match?(%{"share" => _}, proposal(row))
+
   defp proposal(%{kind: "tool_result"} = row) do
     case Threads.payload(row)["proposal"] do
+      %{"share" => %{"tincture" => tincture, "thread" => thread}} = offer
+      when is_binary(tincture) and is_binary(thread) ->
+        offer
+
       %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder} =
           offer
       when is_binary(pack) and is_binary(owner) and is_binary(repo) and is_binary(ref) and

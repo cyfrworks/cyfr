@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, test} from "node:test"
 
-import ShellPage, {desktopKey, focusOf, heldOf, shellKeyOf, threadOf} from "../../js/hooks/shell_page.js"
+import ShellPage, {desktopKey, focusOf, heldOf, shellKeyOf, threadOf, visitOf} from "../../js/hooks/shell_page.js"
 
 const ORIGIN = "https://cyfr.example"
 let windowListeners
@@ -246,6 +246,95 @@ describe("a workspace thread's address", () => {
     const {pushed} = mount()
     windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
     assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_02"}}])
+  })
+})
+
+describe("a visit's address", () => {
+  test("is handed to the shell as open_visit, once, when the hook mounts on it", () => {
+    at("/visit/shr_01")
+    const {pushed} = mount()
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to: ORIGIN + "/visit/shr_01"}})
+    assert.deepEqual(pushed, [{event: "open_visit", payload: {share: "shr_01"}}])
+  })
+
+  test("is handed once at a navigation to it, both its stops, and again after the page left it", () => {
+    const {pushed} = mount()
+    const stop = (kind, path) => {
+      window.location.href = ORIGIN + path
+      windowListeners["phx:page-loading-stop"]({detail: {kind, to: ORIGIN + path}})
+    }
+    stop("redirect", "/visit/shr_02")
+    stop("initial", "/visit/shr_02")
+    stop("redirect", "/a/@alice")
+    stop("redirect", "/visit/shr_02")
+    assert.deepEqual(
+      pushed.map(({event, payload}) => [event, payload.share]),
+      [
+        ["open_visit", "shr_02"],
+        ["open_visit", "shr_02"]
+      ]
+    )
+  })
+
+  // A reconnect is a new shell with no window open: it is handed the
+  // visit once more, whichever comes first of the rejoin and the stop
+  // LiveView replays for it.
+  test("is handed once to the shell joining again at it, the replayed stop before or after", () => {
+    for (const replayedFirst of [false, true]) {
+      at("/visit/shr_04")
+      const {hook, pushed} = mount()
+      const replay = () =>
+        windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to: ORIGIN + "/visit/shr_04"}})
+      hook.disconnected()
+      pushed.length = 0
+      if (replayedFirst) replay()
+      hook.reconnected()
+      if (!replayedFirst) replay()
+      assert.deepEqual(
+        pushed.filter(({event}) => event === "open_visit").map(({payload}) => payload.share),
+        ["shr_04"]
+      )
+    }
+  })
+
+  test("of another origin, or with any other path after /visit/, is not handed", () => {
+    const {pushed} = mount()
+    for (const to of [
+      "https://other.example/visit/shr_03",
+      ORIGIN + "/visit/",
+      ORIGIN + "/visit/shr_03/more",
+      ORIGIN + "/visit/shr_03/",
+      ORIGIN + "/a/@alice/visit/shr_03"
+    ]) {
+      windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to}})
+    }
+    assert.deepEqual(
+      pushed.filter(({event}) => event === "open_visit"),
+      []
+    )
+  })
+})
+
+describe("visitOf", () => {
+  test("reads the share a visit's address of this origin names, decoded", () => {
+    assert.equal(visitOf("/visit/shr_01", ORIGIN), "shr_01")
+    assert.equal(visitOf(ORIGIN + "/visit/shr_01?x=1", ORIGIN), "shr_01")
+    assert.equal(visitOf("/visit/shr%5F01", ORIGIN), "shr_01")
+  })
+
+  test("names none on any other address, another origin's or one that does not decode", () => {
+    for (const href of [
+      "/",
+      "/visit",
+      "/visit/",
+      "/visit/shr_01/",
+      "/visit/shr_01/more",
+      "/a/@alice/visit/shr_01",
+      "https://other.example/visit/shr_01",
+      "/visit/%E0%A4%A"
+    ]) {
+      assert.equal(visitOf(href, ORIGIN), null, href)
+    }
   })
 })
 

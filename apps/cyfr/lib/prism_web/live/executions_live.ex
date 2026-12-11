@@ -19,6 +19,10 @@ defmodule PrismWeb.ExecutionsLive do
 
   Both subscribe to `bus:executions` for live updates.
 
+  A visit's run (a tincture shared by the athanor's person and run as
+  theirs, `Opus.Tincture`) names who visited on its row, read once per
+  fetch from the id the listing hands on.
+
   ## Data shape
 
   Executions form a 3-level hierarchy at the data layer:
@@ -175,10 +179,12 @@ defmodule PrismWeb.ExecutionsLive do
         status: "running",
         started_at: DateTime.utc_now() |> DateTime.to_iso8601(),
         duration_ms: nil,
-        error: nil
+        error: nil,
+        visitor_id: started.visitor_id
       }
 
       if matches?(entry, socket.assigns.status_filter) do
+        [entry] = visitors_named(socket, [entry])
         executions = [entry | socket.assigns.executions] |> Enum.take(@page_size)
         {:noreply, socket |> assign(:executions, executions) |> regroup()}
       else
@@ -226,7 +232,7 @@ defmodule PrismWeb.ExecutionsLive do
     case call_tool(socket, "execution", args) do
       {:ok, %{executions: list}} when is_list(list) ->
         socket
-        |> assign(:executions, list)
+        |> assign(:executions, visitors_named(socket, list))
         |> assign(:loading, false)
         |> assign(:error, nil)
         |> regroup()
@@ -246,6 +252,23 @@ defmodule PrismWeb.ExecutionsLive do
         |> assign(:groups, [])
         |> assign(:loading, false)
     end
+  end
+
+  # A visit's run names the person visiting by id alone
+  # (`Opus.Tincture`): each distinct visitor's name is read once per
+  # fetch, or once as a visit's row arrives, and put on their rows.
+  defp visitors_named(socket, list) do
+    instance = socket.assigns.context.instance
+
+    visitors = for exec <- list, id = f(exec, :visitor_id), is_binary(id), uniq: true, do: id
+    names = Map.new(visitors, &{&1, Sanctum.Tenancy.Users.display_name(instance, &1)})
+
+    Enum.map(list, fn exec ->
+      case Map.fetch(names, f(exec, :visitor_id)) do
+        {:ok, name} -> Map.put(exec, :visitor, name)
+        :error -> exec
+      end
+    end)
   end
 
   defp update_execution(socket, %Execution{} = ended, status) do
@@ -494,6 +517,13 @@ defmodule PrismWeb.ExecutionsLive do
                     >
                       <span :if={depth > 0} class="text-gray-600 mr-1">↳</span>
                       {format_ref(f(exec, :reference))}
+                      <span
+                        :if={f(exec, :visitor)}
+                        class="ml-2 text-xs text-gray-400"
+                        data-test="execution-visitor"
+                      >
+                        visited by {f(exec, :visitor)}
+                      </span>
                     </td>
                     <td
                       class="px-4 py-2 font-mono text-xs text-gray-300 truncate max-w-0"

@@ -191,6 +191,11 @@ defmodule Prism.Router do
           live "/a", DesktopLive, :index, metadata: %{auth: :browser_authenticated}
           live "/chat", ChatRedirectLive, :index, metadata: %{auth: :browser_authenticated}
 
+          # A visit of a tincture shared with the person: one address for
+          # every person the share reaches, naming no athanor; the shell
+          # opens it (`PrismWeb.DesktopLive`).
+          live "/visit/:share", DesktopLive, :visit, metadata: %{auth: :browser_authenticated}
+
           scope "/a/:athanor" do
             live "/", DesktopLive, :index, metadata: %{auth: :browser_authenticated}
             live "/aqua", AquaLive, :index, metadata: %{auth: :browser_authenticated}

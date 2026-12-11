@@ -37,7 +37,8 @@ defmodule Arca.FrameCredentials do
   and a revoke only narrow, and are never refused for ownership: a server
   that lost its slot may still close what it opened.
 
-  Every function takes the actor first. An athanor actor reads and writes
+  Every function takes the actor first but `visiting?/3`, a visit's
+  admission's read of one row by its id. An athanor actor reads and writes
   its own athanor's rows, and `get_by_frame_id/2` reads only its own
   person's among them. Rows are answered as plain maps (`Arca.Data`).
   """
@@ -48,7 +49,7 @@ defmodule Arca.FrameCredentials do
   alias Arca.Schemas.FrameCredential
 
   @required ~w(user_id publisher name version version_digest frame_id source_kind source_id deadline)a
-  @optional ~w(purpose thread)a
+  @optional ~w(purpose thread share_id)a
 
   @typedoc "A frame credential row, as a plain map."
   @type row :: %{
@@ -65,6 +66,7 @@ defmodule Arca.FrameCredentials do
           state: String.t(),
           purpose: String.t(),
           thread: String.t() | nil,
+          share_id: String.t() | nil,
           deadline: DateTime.t(),
           inserted_at: DateTime.t(),
           updated_at: DateTime.t()
@@ -83,19 +85,27 @@ defmodule Arca.FrameCredentials do
   `frame_id`, `source_kind` (`"session"` or `"api_key"`), `source_id` and
   `deadline`, each required; `purpose`, one of
   `Arca.Schemas.FrameCredential.purposes/0`, `"live"` when absent; and
-  `thread`, the thread the frame draws, absent for a frame of no thread.
-  No later write moves the thread. The row starts `active`.
+  `thread`, the thread the frame draws, absent for a frame of no thread;
+  and `share_id`, the tincture share a visit's frame was opened from,
+  absent for every other frame. No later write moves the thread or the
+  share. The row starts `active`.
 
   A frame of a shared thread is minted under the thread's lock, only
   while the person sits in it, it is open and its page is the version
   `version_digest` names: so a removal, a close or a page replaced
   either revokes the row with the thread's other frames or comes first
-  and leaves nothing minted (`:not_found`).
+  and leaves nothing minted (`:not_found`). A visit's frame is minted
+  only while its share admits its person (`Arca.Shares.admits?/2`), read
+  in the mint's own transaction, which a revocation, an audience moved
+  and a seat's end each take before they revoke the share's visits: so
+  one of them either revokes the row with the share's other visits or
+  comes first and leaves nothing minted (`:not_found`).
 
   Refused with `:no_athanor` for an actor that names none, `{:invalid,
   errors}` for a missing or malformed field, `:conflict` for a frame id
   the athanor already holds, `:not_found` for a shared thread's frame
-  whose seat, open thread or page does not stand, `:not_owner` on a
+  whose seat, open thread or page does not stand and for a visit's
+  frame whose share does not admit its person, `:not_owner` on a
   server that does not own its slot, and `:database_error` when the
   store cannot answer.
   """
@@ -309,6 +319,37 @@ defmodule Arca.FrameCredentials do
   def revoke(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
   @doc """
+  Whether the row `id` is a live visit of the share `share_id` by
+  `user_id`, read as `Arca.FrameState` reads a frame's credential at a
+  put: `active`, of purpose `live`, before its deadline on the database's
+  clock, and naming that person and that share. The row is the visitor's,
+  in their athanor, read by its id from the share owner's transaction, as
+  `Arca.Shares.admits?/2` reads a share: a step of the caller's
+  transaction, a visit's admission (`Arca.Execution.admit/3`), so a frame
+  that ended before it starts no run.
+  """
+  @spec visiting?(String.t(), String.t(), String.t()) :: boolean()
+  # arca:unscoped-ok a visit's frame credential row is its visitor's athanor's, read by the id the gate read from it, in the admission's transaction in the share owner's athanor; the row must name the visitor and the share.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def visiting?(id, share_id, user_id)
+      when is_binary(id) and is_binary(share_id) and is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+    now = Arca.ServerMetaStorage.now!()
+
+    case Arca.Repo.one(
+           from(f in FrameCredential,
+             where: f.id == ^id and f.user_id == ^user_id and f.share_id == ^share_id
+           )
+         ) do
+      %FrameCredential{state: "active", purpose: "live", deadline: deadline} ->
+        DateTime.compare(deadline, now) == :gt
+
+      _absent_or_ended ->
+        false
+    end
+  end
+
+  @doc """
   Spend the validation row of the frame `frame_id` in the actor's
   athanor, once: revoke it, under the server's live ownership, only when
   it is a `validation` row, `active`, before its deadline on the
@@ -385,9 +426,28 @@ defmodule Arca.FrameCredentials do
   # A shared thread's frame stands on the person's seat, the open thread
   # and its page, read under the thread's lock, which every removal,
   # close and placement takes before it revokes the thread's frames. A
-  # frame of an athanor's own thread, or of none, is not asked.
+  # visit's frame stands on its share admitting the person, read in this
+  # transaction, whose write lock is the one a share's revocation, its
+  # audience's move and a seat's end each hold while they revoke the
+  # share's visits. A frame of an athanor's own thread, or of none, is
+  # not asked.
   # arca:db-raise-ok inside `owned/3`'s transaction.
   defp drawn(changeset) do
+    case Ecto.Changeset.get_field(changeset, :share_id) do
+      share_id when is_binary(share_id) -> visit_drawn(changeset, share_id)
+      nil -> thread_drawn(changeset)
+    end
+  end
+
+  # The share is another athanor's, read by its id for the row's own
+  # person (`Arca.Shares.admits?/2`, which carries the read's marker).
+  defp visit_drawn(changeset, share_id) do
+    if Arca.Shares.admits?(share_id, Ecto.Changeset.get_field(changeset, :user_id)),
+      do: :ok,
+      else: {:error, :not_found}
+  end
+
+  defp thread_drawn(changeset) do
     thread = Ecto.Changeset.get_field(changeset, :thread)
 
     case is_binary(thread) && Arca.SharedThreads.lock!(thread) do
@@ -415,6 +475,9 @@ defmodule Arca.FrameCredentials do
     |> Ecto.Changeset.validate_inclusion(:purpose, FrameCredential.purposes())
     |> Ecto.Changeset.validate_length(:frame_id, min: 1, max: 64)
     |> Ecto.Changeset.validate_length(:thread, min: 1, max: 64)
+    |> Ecto.Changeset.validate_change(:share_id, fn :share_id, id ->
+      if Prima.UUID7.id?(id, "shr"), do: [], else: [share_id: "is not a share's id"]
+    end)
     |> Ecto.Changeset.unique_constraint([:athanor_id, :frame_id])
   end
 
@@ -518,7 +581,7 @@ defmodule Arca.FrameCredentials do
   # in the caller's transaction before `revoke_all/1` revokes them: a
   # transition that ends a frame's right to a shared thread answers each
   # owner, so its caller announces each revocation once it committed.
-  # arca:unscoped-ok the caller's query carries its own scope: a person, a thread or a page.
+  # arca:unscoped-ok the caller's query carries its own scope: a person, a thread, a page or a share.
   # arca:db-raise-ok a transaction step: its callers rescue around it, so a raise rolls a transition back.
   def owners(query) do
     Arca.Repo.Errors.bound!()
@@ -533,7 +596,7 @@ defmodule Arca.FrameCredentials do
   # or its own statement, answering the ids it revoked, sorted. The one
   # revocation statement: `Arca.SecurityTransitions` runs it inside a
   # standing transition's transaction.
-  # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person, a source or a shared thread.
+  # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person, a source, a shared thread or a share.
   # arca:db-raise-ok a transaction step: its callers rescue around it, so a raise rolls a transition back.
   def revoke_all(query) do
     Arca.Repo.Errors.bound!()

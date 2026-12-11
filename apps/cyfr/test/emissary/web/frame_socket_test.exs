@@ -463,15 +463,24 @@ defmodule Emissary.Web.FrameSocketTest do
   # A suspended frame is the shell's to show again, and its end says so
   # beside the refusal, so the SDK opens its streams again once shown; a
   # revoked bearer opens nothing, and its end names no reason.
+  # A frame of the person's own and a shared thread's answer so alike: a
+  # visit's end is the visit's alone.
   for {act, class, reason} <- [
         {:suspend_frame, "forbidden", "frame_suspended"},
         {:revoke_frame, "unauthenticated", nil}
-      ] do
-    @tag act: act, class: class, reason: reason
-    test "a frame's #{act} ends every subscription at its announcement",
-         %{source: source, act: act, class: class, reason: reason} do
+      ],
+      thread <- [nil, "thread_x"] do
+    @tag act: act, class: class, reason: reason, thread: thread
+    test "a frame's #{act} ends every subscription at its announcement (thread #{inspect(thread)})",
+         %{source: source, act: act, class: class, reason: reason, thread: thread} do
       fresh_for_the_case!()
-      frame = canvas_frame!(source)
+      name = "sock-canvas-#{System.unique_integer([:positive])}"
+
+      frame =
+        frame!(source, name, canvas!(source, name, %{"data" => ["connections.changes"]}),
+          thread: thread
+        )
+
       socket = Socket.connect({:canvas, frame.frame_id})
 
       for sub <- [1, 2] do
@@ -2265,6 +2274,212 @@ defmodule Emissary.Web.FrameSocketTest do
       :ok = Cyfr.Bus.broadcast(actor, topic, Cyfr.Bus.FrameState.new(actor, :set, newer))
       next = removed + 1
       assert %{"data" => %{"value" => "new", "revision" => ^next}} = answer(socket, 1)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A tincture's state, and a visit's
+  # ---------------------------------------------------------------------------
+
+  describe "a tincture's state and its visits" do
+    # An app keeping its state, owned by the case's person (`source`), and
+    # its share to everyone: a visitor in an athanor of their own opens it
+    # from a frame whose credential row names the share.
+    defp visited_app!(source) do
+      name = "sock-visit-#{System.unique_integer([:positive])}"
+
+      digest =
+        app!(source, name, [
+          %{"name" => "frame.state"},
+          %{"name" => "frame.told"},
+          %{"name" => "connections.changes"}
+        ])
+
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          source,
+          &Sanctum.Shares.create(&1, %{audience: "everyone", tincture: "t:local.#{name}"})
+        )
+
+      %{name: name, digest: digest, share: share}
+    end
+
+    defp visit_frame!(visitor, share) do
+      {:ok, %{tincture: tincture}} = Sanctum.TinctureAccess.get_shared(visitor, share.id, :active)
+      reference = %{publisher: tincture.publisher, name: tincture.name, version: tincture.version}
+      frame_id = "frm_sock_#{System.unique_integer([:positive])}"
+
+      {:ok, %{credential: bearer, id: id}} =
+        TinctureAuth.mint_frame_credential(
+          visitor,
+          reference,
+          tincture.release_digest,
+          frame_id,
+          share.id
+        )
+
+      %{bearer: bearer, id: id, frame_id: frame_id}
+    end
+
+    # A window of an app (the shared path) subscribed to `streams`,
+    # numbered from 1, each past its picture.
+    defp window!(frame, streams) do
+      socket = Socket.connect(:shared)
+
+      for {stream, sub} <- Enum.with_index(streams, 1) do
+        Socket.subscribe(socket, sub, frame.bearer, stream)
+        assert %{"type" => "subscribed"} = answer(socket, sub)
+        picture_of(socket, sub)
+      end
+
+      socket
+    end
+
+    # Revalidation reads the frame's credential row, then its share, and a
+    # revoke commits both at once: it lands after both reads or between
+    # them, each order taken here on purpose. Either way the visit ends by
+    # the one refusal.
+    for order <- [:after_both, :between] do
+      @tag order: order
+      test "a revoke ends a visit's subscriptions by one refusal, #{order} of the reads",
+           %{source: source, order: order} do
+        fresh_for_the_case!()
+        visitor = person!("visitor-#{System.unique_integer([:positive])}")
+        %{share: share} = visited_app!(source)
+        frame = visit_frame!(visitor, share)
+        socket = window!(frame, ["frame.state"])
+
+        case order do
+          :after_both ->
+            :ok = Sanctum.Shares.revoke(source, share.id)
+
+          :between ->
+            {1, _} =
+              Arca.Repo.update_all(from(s in Arca.Schemas.Share, where: s.id == ^share.id),
+                set: [status: "revoked"]
+              )
+
+            :ok =
+              Cyfr.Bus.broadcast_global(
+                Arca.Test.SuiteBoot.instance(),
+                Cyfr.Bus.caller_invalidated_global(),
+                Cyfr.Bus.CallerInvalidated.new("any")
+              )
+        end
+
+        moved = Compendium.frame_moved()
+
+        assert %{"type" => "ended", "error" => %{"class" => "forbidden", "message" => message}} =
+                 answer(socket, 1)
+
+        assert message == moved.message
+      end
+    end
+
+    test "the owner's window and a visit put, tell and hear one state, `by` and `from` naming " <>
+           "each; a visit's put with send is refused and one without saves",
+         %{source: source} do
+      fresh_for_the_case!()
+      visitor = person!("visitor-#{System.unique_integer([:positive])}")
+      %{name: name, digest: digest, share: share} = visited_app!(source)
+
+      owner = window!(frame!(source, name, digest), ["frame.state", "frame.told"])
+      visit = window!(visit_frame!(visitor, share), ["frame.state", "frame.told"])
+
+      assert %{"type" => "saved", "revision" => mine} = put!(owner, 1, "plan", "porto", 0)
+
+      for socket <- [owner, visit] do
+        assert %{"data" => %{"key" => "plan", "revision" => ^mine, "by" => by}} =
+                 answer(socket, 1)
+
+        assert by == source.user_id
+      end
+
+      assert %{"type" => "refused", "reason" => "invalid_argument"} =
+               put!(visit, 2, "plan", "lisbon", mine, true)
+
+      assert %{"type" => "saved", "revision" => theirs} = put!(visit, 3, "plan", "lisbon", mine)
+
+      for socket <- [owner, visit] do
+        assert %{"data" => %{"value" => "lisbon", "revision" => ^theirs, "by" => by}} =
+                 answer(socket, 1)
+
+        assert by == visitor.user_id
+      end
+
+      tell(visit, "hello")
+      assert %{"data" => %{"value" => "hello", "from" => from}} = answer(owner, 2)
+      assert from == visitor.user_id
+
+      # The state is the owner's athanor's, under the tincture's scope.
+      scope = Arca.FrameState.tincture_scope(Sanctum.Context.actor(source), "local", name)
+
+      assert [%{athanor_id: athanor}] =
+               Arca.Repo.all(
+                 from(f in Arca.Schemas.FrameState, where: f.scope == ^scope and f.key == "plan")
+               )
+
+      assert athanor == source.athanor_id
+    end
+
+    test "a visit's frame is refused every subscription but its share's state and tells, with " <>
+           "the tincture installed in the visitor's athanor too, and hears nothing of either athanor",
+         %{source: source} do
+      fresh_for_the_case!()
+      visitor = person!("visitor-#{System.unique_integer([:positive])}")
+      %{name: name, share: share} = visited_app!(source)
+
+      # The visitor installed the same app: their own window keeps its own
+      # scope and opens their own athanor's stream.
+      mine =
+        app!(visitor, name, [
+          %{"name" => "frame.state"},
+          %{"name" => "frame.told"},
+          %{"name" => "connections.changes"}
+        ])
+
+      own_frame = frame!(visitor, name, mine)
+      own = window!(own_frame, ["frame.state"])
+      Socket.subscribe(own, 2, own_frame.bearer, "connections.changes")
+      assert answer(own, 2) == TinctureWire.subscribed(2)
+      wait_until(fn -> listeners(visitor) == 1 end, @answer_ms)
+
+      frame = visit_frame!(visitor, share)
+      visit = window!(frame, ["frame.state", "frame.told"])
+      Socket.subscribe(visit, 3, frame.bearer, "connections.changes")
+
+      assert %{"type" => "ended", "error" => %{"class" => "forbidden"}} = answer(visit, 3)
+
+      changed(source)
+      changed(visitor)
+      assert %{"stream" => "connections.changes"} = answer(own, 2)
+
+      assert %{"type" => "saved"} = put!(own, 1, "plan", "mine", 0)
+      assert %{"data" => %{"value" => "mine"}} = answer(own, 1)
+      refute_receive {:socket, ^visit, %{"type" => "event"}}, 300
+    end
+
+    test "a visiting window disconnected while the owner removes a key gets, on reconnecting, a " <>
+           "picture without it",
+         %{source: source} do
+      fresh_for_the_case!()
+      visitor = person!("visitor-#{System.unique_integer([:positive])}")
+      %{name: name, digest: digest, share: share} = visited_app!(source)
+
+      owner = window!(frame!(source, name, digest), ["frame.state"])
+      frame = visit_frame!(visitor, share)
+      visit = window!(frame, ["frame.state"])
+
+      assert %{"type" => "saved", "revision" => set} = put!(owner, 1, "plan", "porto", 0)
+      assert %{"data" => %{"key" => "plan"}} = answer(visit, 1)
+      Socket.stop(visit)
+
+      assert %{"type" => "saved"} = put!(owner, 2, "plan", nil, set)
+
+      again = Socket.connect(:shared)
+      Socket.subscribe(again, 1, frame.bearer, "frame.state")
+      assert %{"type" => "subscribed"} = answer(again, 1)
+      assert {[], %{"type" => "snapshot"}} = picture_of(again, 1)
     end
   end
 

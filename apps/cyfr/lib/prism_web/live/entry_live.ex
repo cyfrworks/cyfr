@@ -39,6 +39,11 @@ defmodule PrismWeb.EntryLive do
   action always, for anyone, needs a fresh confirmation: the page asks
   for it through its system layer (`PrismWeb.SystemLayer.call/5`) and
   sets the answer again, once, when it is confirmed.
+
+  A tincture's page offers Share, which opens the sharing sheet
+  (`PrismWeb.SystemLayer.Share`) with that tincture on the page's layer:
+  the person's confirm there is the share, and the operation decides
+  whether the tincture is theirs to share.
   """
 
   use PrismWeb, :live_view
@@ -50,6 +55,7 @@ defmodule PrismWeb.EntryLive do
   alias Prima.Question.Line
   alias PrismWeb.SystemLayer
   alias PrismWeb.SystemLayer.Question
+  alias PrismWeb.SystemLayer.Share
 
   require Logger
 
@@ -301,6 +307,19 @@ defmodule PrismWeb.EntryLive do
     end
   end
 
+  # The sharing sheet, opened with this tincture: a share of the tincture,
+  # every version, so the reference drops the page's version.
+  def handle_event("share", _params, %{assigns: %{kind: "t", entry: %{}}} = socket) do
+    with {:ok, ref} <- Prima.EntryRef.parse(socket.assigns.ref) do
+      tincture = %{tincture: Prima.EntryRef.to_name_ref(ref), name: ref.name}
+      SystemLayer.show(SystemLayer.layer_id(), Share.prompt(tincture, Share.threads(socket)))
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("share", _params, socket), do: {:noreply, socket}
+
   def handle_event("open_report", _params, socket) do
     PrismWeb.ReportComponent.open("report", socket.assigns.ref)
     {:noreply, socket}
@@ -423,14 +442,24 @@ defmodule PrismWeb.EntryLive do
             {Prima.Glossary.sentence(:reference)}
           </p>
         </div>
-        <button
-          :if={!@loading && @entry}
-          phx-click="open_report"
-          class="shrink-0 px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-red-900/40 hover:text-red-200 hover:border-red-800"
-          title="Report this entry to the registry's moderators"
-        >
-          Report
-        </button>
+        <div :if={!@loading && @entry} class="flex shrink-0 items-center gap-2">
+          <button
+            :if={@kind == "t"}
+            type="button"
+            phx-click="share"
+            data-test="entry-share"
+            class="px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-white"
+          >
+            Share
+          </button>
+          <button
+            phx-click="open_report"
+            class="px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-red-900/40 hover:text-red-200 hover:border-red-800"
+            title="Report this entry to the registry's moderators"
+          >
+            Report
+          </button>
+        </div>
       </div>
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>

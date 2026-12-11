@@ -11,7 +11,11 @@ defmodule Emissary.Web.TinctureController do
   shared thread serves that thread's page from the thread's copy, while
   its person holds a seat there and its digest is the page's
   (`Sanctum.TinctureAuth.shared_page/3`); a failed seat or digest answers
-  the structured 404 `not_found`, never `not_member`'s 403. No other credential opens a
+  the structured 404 `not_found`, never `not_member`'s 403. A credential
+  that names a tincture share, a visit's, serves the share's owner's
+  release at its digest from the owner's athanor, while the share admits
+  its person now (`Sanctum.TinctureAuth.shared_page/3`), and answers a
+  share no longer offered, or a release moved, the same 404. No other credential opens a
   tincture's files: the credential names the person, the version and its
   window, so the path is the whole of the authority a frame carries. A
   tincture opens for a person signed in to this CYFR; its `/t/` address
@@ -82,10 +86,16 @@ defmodule Emissary.Web.TinctureController do
   end
 
   # The version the path names: a shared thread's page from the thread's
-  # copy (`Sanctum.TinctureAuth.shared_page/3`), any other from the
+  # copy, a share's from its owner's athanor
+  # (`Sanctum.TinctureAuth.shared_page/3`), any other from the
   # credential's athanor.
   defp served_version(instance, %{thread: thread} = authority, reference, _client_ip, _entry)
        when is_binary(thread) do
+    Sanctum.TinctureAuth.shared_page(instance, authority, reference)
+  end
+
+  defp served_version(instance, %{share: share} = authority, reference, _client_ip, _entry)
+       when is_binary(share) do
     Sanctum.TinctureAuth.shared_page(instance, authority, reference)
   end
 

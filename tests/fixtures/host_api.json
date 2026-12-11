@@ -763,11 +763,11 @@
           "why": "the URL or the method is outside the bound entry's destination"
         },
         {
-          "answer": "{\"v\":4,\"error\":\"guest_error\",\"call_id\":\"EBESExQVFhcYGRobHB0eHw\",\"message\":\"This key's request cap for today is reached.\",\"type\":\"connection_cap\"}",
+          "answer": "{\"v\":4,\"error\":\"guest_error\",\"call_id\":\"EBESExQVFhcYGRobHB0eHw\",\"message\":\"This share's request cap for today is reached.\",\"type\":\"connection_cap\"}",
           "answer_iv_hex": "a1a2a3a4a5a6a7a8a9aaab03",
-          "answer_sealed": "oaKjpKWmp6ipqqsDbBM3cyYkDeFDbTmurX7213ntBvK_OYHUaPCo0TagjvcJu3WZ8J8RJGRCHr0GqbG7WkiD6P3Xwt6GCjbiPpFougSXrv94SKvWWEfPb2BczO2Ha5YIuFegLZWD8pe9qdIm1T3mfNx-02iG0iRsCSQMki_-qTCFQJG6lDugfkuCFL0PuxNxBJju_8OK6uQj-CHwOeiA8OtQ99x9y0dQkcOQgPs",
+          "answer_sealed": "oaKjpKWmp6ipqqsD4_bc77lLt7UZCTpaSv1AfHntBvK_OYHUaPCo0TagjvcJu3WZ8J8RJGRCHr0GqbG7WkiD6P3Xwt6GCjbiPpFougSXrv94SKvWWEfPb2BczO2Ha5YIuFegLZWD8pe9qdImzTD-Kcp50i2FwjBqGHcb0zy_v3-RD5f1hDW9P1vRXbxKqBV4ApSlucGKsr8n5HOvObHN_epb-s130EBgnP2Dw_ZeeA",
           "call_id": "EBESExQVFhcYGRobHB0eHw",
-          "why": "the key's request cap for today is reached"
+          "why": "the share's request cap for today is reached"
         },
         {
           "answer": "{\"v\":4,\"error\":\"guest_error\",\"call_id\":\"EBESExQVFhcYGRobHB0eHw\",\"message\":\"HTTP egress refused: api.example.com is not in the egress domains\",\"type\":\"domain_blocked\"}",

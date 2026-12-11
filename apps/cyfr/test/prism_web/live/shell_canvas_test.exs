@@ -1982,6 +1982,18 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
+    test "an app's chip on the shelf carries the drag's mark, its reference", %{conn: conn} do
+      view = shell!(conn)
+      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.loose-dash"})
+      settle!(view, fn -> Frames.get(frames(view), {:app, "daily", "t:local.loose-dash"}) end)
+
+      assert has_element?(
+               view,
+               ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.loose-dash"][draggable="true"]) <>
+                 ~s([data-share-tincture="t:local.loose-dash"])
+             )
+    end
+
     test "opens full in the hand", %{conn: conn} do
       view = shell!(conn)
       view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
@@ -2281,6 +2293,225 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
+  describe "a visit" do
+    # Ada (the owner, another person with an athanor of her own) shares her
+    # tincture `keeper`, which declares acts that ask the person; the
+    # setup's person, signed in on `conn`, visits it, with nothing installed
+    # but `clock`.
+    setup %{ctx: ctx} do
+      tincture!(ctx, "clock")
+      ada = test_user(%{name: "Ada"})
+      ada_conn = log_in_user(Phoenix.ConnTest.build_conn(), ada)
+      ada_athanor = seated_athanor()
+      ada_ctx = %{Sanctum.TestContext.local() | athanor_id: ada_athanor.id}
+      tincture!(ada_ctx, "keeper", %{"actions" => ["vault.create", "vault.list"]})
+      ada_person = person(ada, ada_athanor)
+      everyone = tincture_share!(ada_person, "keeper", %{audience: "everyone"})
+
+      {:ok, ada: ada, ada_conn: ada_conn, ada_person: ada_person, everyone: everyone}
+    end
+
+    test "opens for the person offered it as a window naming the share, whose request and " <>
+           "credential are answered as not run, the person asked nothing",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      share_id = share.id
+      render_hook(view, "open_visit", %{"share" => share_id})
+
+      assert %{state: :live, visible: true, share: ^share_id, id: frame_id} =
+               Frames.get(frames(view), {:full, share_id})
+
+      assert flash(view) == nil
+      dropped_before = dropped(view)
+
+      canvas_verb!(view, frame_id, :credential, %{"name" => "api"})
+      assert_push_event(view, "frame_credential", %{frame: ^frame_id, saved: false})
+      refute_push_event(view, "frame_credential", %{}, 50)
+      assert assigns(view).credential_prompts == %{}
+      assert dropped(view) == dropped_before + 1
+
+      canvas_verb!(view, frame_id, :request, %{
+        "operation" => "vault.list",
+        "args" => %{},
+        "call" => 7
+      })
+
+      assert answer!(view, frame_id, "decided") == %{"call" => 7, "outcome" => "cancelled"}
+      assert assigns(view).requests == %{}
+      refute render(view) =~ ~s(data-kind="credential_entry")
+      refute render(view) =~ ~s(data-kind="request")
+    end
+
+    test "a visit's credential and request that reach the shell after its window went behind " <>
+           "another are each answered as not run, once",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      share_id = share.id
+      render_hook(view, "open_visit", %{"share" => share_id})
+      %{state: :live, id: frame_id} = Frames.get(frames(view), {:full, share_id})
+
+      # Both were posted while the visit showed; the shell hears them after
+      # the person moved to their own clock, which froze the visit.
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+
+      assert %{state: :frozen, visible: false} = Frames.get(frames(view), {:full, share_id})
+
+      canvas_verb!(view, frame_id, :credential, %{"name" => "api"})
+      assert_push_event(view, "frame_credential", %{frame: ^frame_id, saved: false})
+
+      canvas_verb!(view, frame_id, :request, %{
+        "operation" => "vault.list",
+        "args" => %{},
+        "call" => 9
+      })
+
+      assert answer!(view, frame_id, "decided") == %{"call" => 9, "outcome" => "cancelled"}
+      assert assigns(view).credential_prompts == %{}
+      assert assigns(view).requests == %{}
+
+      render_click(view, "close_active_tincture", %{})
+
+      assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share_id})
+      refute_push_event(view, "frame_credential", %{}, 50)
+      refute_push_event(view, "canvas_answer", %{}, 50)
+    end
+
+    test "a revoked share, an ended seat, one never offered and a made-up address each open " <>
+           "nothing and say the same words",
+         %{conn: conn, user: user, ada: ada, ada_person: ada_person, everyone: everyone} do
+      seated = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id], "Seated")
+      apart = Cyfr.Test.ShareFixtures.thread!([ada.user_id], "Apart")
+
+      to_seated =
+        tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: seated.id})
+
+      never = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: apart.id})
+
+      :ok = Sanctum.Shares.revoke(ada_person, everyone.id)
+      :ok = Cyfr.Test.ShareFixtures.leave!(seated, %{user: %{id: user.user_id}})
+      view = shell!(conn)
+
+      for share_id <- [
+            everyone.id,
+            to_seated.id,
+            never.id,
+            Prima.UUID7.generate_id("shr"),
+            "nothing"
+          ] do
+        render_hook(view, "open_visit", %{"share" => share_id})
+        assert flash(view) == "This tincture is no longer shared with you.", share_id
+        assert Frames.get(frames(view), {:full, share_id}) == nil, share_id
+        refute Enum.any?(opened(view), &(&1.share != nil)), share_id
+        assert credentials_naming(share_id) == [], share_id
+        render_click(view, "lv:clear-flash", %{"key" => "error"})
+      end
+    end
+
+    test "the owner's own address opens their own window, no frame naming the share and no use",
+         %{ada_conn: ada_conn, everyone: share} do
+      view = shell!(ada_conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+
+      %{id: own} = Enum.find(assigns(view).tinctures, &(&1.name == "keeper"))
+      assert %{state: :live, visible: true, share: nil} = Frames.get(frames(view), {:full, own})
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute Enum.any?(opened(view), &(&1.share != nil))
+      assert flash(view) == nil
+      assert credentials_naming(share.id) == []
+      assert uses_of(share.id) == []
+    end
+
+    test "its address names no athanor: signed out it goes to sign in; signed in a visit opens " <>
+           "and a missing one says the words",
+         %{conn: conn, everyone: share} do
+      signed_out = get(Phoenix.ConnTest.build_conn(), "/visit/" <> share.id)
+      assert redirected_to(signed_out) =~ "/login"
+
+      for share_id <- [share.id, Prima.UUID7.generate_id("shr")] do
+        assert {:ok, _page, _html} = live(conn, "/visit/" <> share_id)
+      end
+
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
+
+      missing = Prima.UUID7.generate_id("shr")
+      render_hook(view, "open_visit", %{"share" => missing})
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert Frames.get(frames(view), {:full, missing}) == nil
+    end
+
+    test "the list names each tincture shared with the person, the owner's, and opens its " <>
+           "visit; the picker's own tincture carries the drag's mark",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      link = ~s(#shell-shared a[data-shared-visit="#{share.id}"])
+
+      assert has_element?(
+               view,
+               ~s(#shell-picker button[draggable="true"][data-share-tincture="t:local.clock"])
+             )
+
+      assert view |> element(link) |> render() =~ "keeper, Ada&#39;s"
+      assert {:error, {:live_redirect, %{to: to}}} = view |> element(link) |> render_click()
+      assert to == "/visit/" <> share.id
+    end
+  end
+
+  # Ada's share of her tincture `name` to `audience`, confirmed as a
+  # person confirms it.
+  defp tincture_share!(person, name, audience) do
+    {:ok, share} =
+      Sanctum.TestContext.confirming(
+        person,
+        &Sanctum.Shares.create(&1, Map.put(audience, :tincture, "t:local." <> name))
+      )
+
+    share
+  end
+
+  defp flash(view), do: Phoenix.Flash.get(assigns(view).flash, :error)
+
+  defp credentials_naming(share_id),
+    do: Arca.Repo.all(from(f in Arca.Schemas.FrameCredential, where: f.share_id == ^share_id))
+
+  defp uses_of(share_id),
+    do: Arca.Repo.all(from(u in Arca.Schemas.ShareUsage, where: u.share_id == ^share_id))
+
+  # Whether a statement the store ran during `fun` read the shares and the
+  # seats of a chat together: a share's audience and the presser's seat
+  # are one read, never two a revoke or a leave can fall between.
+  defp share_read_with_seat?(fun) do
+    ref = make_ref()
+    me = self()
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:arca, :repo, :query],
+        fn _event, _measures, meta, _config ->
+          query = meta[:query] || ""
+
+          if String.contains?(query, ~s("shares")) and
+               String.contains?(query, ~s("thread_members")),
+             do: send(me, {ref, :together})
+        end,
+        nil
+      )
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(ref)
+    end
+
+    receive do
+      {^ref, :together} -> true
+    after
+      0 -> false
+    end
+  end
+
   describe "a shared thread's page" do
     # Unrun on G1b's branch: the page is placed by G2's
     # `Sanctum.SharedThreads.set_page/4` and drawn by G2's
@@ -2390,6 +2621,216 @@ defmodule PrismWeb.ShellCanvasTest do
 
         refute Enum.any?(opened(view), &match?(%{key: {:app, _, _}}, &1))
       end
+    end
+
+    test "a card's visit link of a share to the chat opens it for a seated member by a page " <>
+           "move, no tab or drawn link; its owner gets their own window",
+         %{conn: conn, user: ada, bob_conn: bob_conn, thread: thread, ada_person: ada_person} do
+      share = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
+      share_id = share.id
+      url = this_origin!() <> "/visit/" <> share_id
+      web = "https://example.com/plan"
+
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [
+          %{"title" => "Plan", "text" => "Try #{url}? Or #{web}"}
+        ])
+
+      # Bob, seated, with a clock of his own installed.
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      assert share_read_with_seat?(fn ->
+               link!(view, page.id, card, revision, url, 31)
+               assert answer!(view, page.id, "opened") == %{"call" => 31, "outcome" => "opened"}
+             end)
+
+      assert_push_event(view, "navigate", %{to: to})
+      assert to == "/visit/" <> share_id
+      refute_push_event(view, "canvas_link", %{}, 50)
+      render_hook(view, "canvas_link_draw", %{})
+      refute has_element?(view, "#shell-link")
+      assert flash(view) == nil
+
+      link!(view, page.id, card, revision, web, 32)
+      assert answer!(view, page.id, "opened") == %{"call" => 32, "outcome" => "opened"}
+      assert_push_event(view, "canvas_link", %{frame: _, url: ^web})
+
+      # The address the page moved to opens the visit, full over the chat.
+      render_hook(view, "open_visit", %{"share" => share_id})
+      assert %{state: :live, share: ^share_id} = Frames.get(frames(view), {:full, share_id})
+
+      # Ada, the owner: her press moves her page there too, where her own
+      # window opens and no frame names the share.
+      view = shell!(conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      assert share_read_with_seat?(fn ->
+               link!(view, page.id, card, revision, url, 33)
+               assert answer!(view, page.id, "opened") == %{"call" => 33, "outcome" => "opened"}
+             end)
+
+      assert_push_event(view, "navigate", %{to: ^to})
+      render_hook(view, "open_visit", %{"share" => share_id})
+
+      %{id: own} = Enum.find(assigns(view).tinctures, &(&1.name == "clock"))
+      assert %{state: :live, share: nil} = Frames.get(frames(view), {:full, own})
+      refute Enum.any?(opened(view), &(&1.share != nil))
+      refute Enum.any?(credentials_naming(share_id), &(&1.user_id == ada.user_id))
+      assert uses_of(share_id) == []
+    end
+
+    test "a card's visit address opens as written and in look-alike spellings; with a query, " <>
+           "a fragment or a trailing slash it is no link",
+         %{bob_conn: bob_conn, thread: thread, ada_person: ada_person} do
+      share = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
+      origin = this_origin!()
+      %URI{scheme: scheme, host: host} = URI.parse(origin)
+      path = "/visit/" <> share.id
+      "shr_" <> rest = share.id
+
+      admitted = [
+        origin <> path,
+        String.replace_prefix(
+          origin,
+          "#{scheme}://#{host}",
+          "#{String.upcase(scheme)}://#{String.upcase(host)}"
+        ) <> path,
+        origin <> "/x/.." <> path,
+        origin <> "/visit/%73hr_" <> rest
+      ]
+
+      refused = [origin <> path <> "?x=1", origin <> path <> "#top", origin <> path <> "/"]
+
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [
+          %{"title" => "Plan", "text" => Enum.join(admitted ++ refused, " ")}
+        ])
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      for {url, call} <- Enum.with_index(admitted, 40) do
+        link!(view, page.id, card, revision, url, call)
+        assert answer!(view, page.id, "opened") == %{"call" => call, "outcome" => "opened"}, url
+        assert_push_event(view, "navigate", %{to: ^path})
+      end
+
+      for {url, call} <- Enum.with_index(refused, 50) do
+        link!(view, page.id, card, revision, url, call)
+
+        assert answer!(view, page.id, "opened") ==
+                 %{"call" => call, "outcome" => "refused", "reason" => "not_found"},
+               url
+      end
+
+      refute_push_event(view, "navigate", %{}, 50)
+      refute_push_event(view, "canvas_link", %{}, 50)
+    end
+
+    test "a card's visit link to everyone's, another chat's, a key's, a revoked or a made-up " <>
+           "share is not_found alike for two members and the shares' owner, who are told",
+         %{conn: conn, bob_conn: bob_conn, bob: bob, thread: thread, ada_person: ada_person} =
+           context do
+      instance = Arca.Test.SuiteBoot.instance()
+      ada = context.user
+      carol = test_user()
+      carol_conn = log_in_user(Phoenix.ConnTest.build_conn(), carol)
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, ada.user_id, thread.id, user_id: carol.user_id)
+
+      # Another chat of the three, a share offered to Bob and Carol there.
+      {:ok, elsewhere} = Sanctum.SharedThreads.create(instance, ada.user_id, "Elsewhere")
+
+      for person <- [bob, carol],
+          do:
+            {:ok, :added} =
+              Sanctum.SharedThreads.add(instance, ada.user_id, elsewhere.id,
+                user_id: person.user_id
+              )
+
+      actor = Sanctum.Context.actor(ada_person)
+      everyone = tincture_share!(ada_person, "clock", %{audience: "everyone"})
+
+      other_chat =
+        tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: elsewhere.id})
+
+      key =
+        Arca.Test.Shares.share!(actor, Cyfr.Test.ShareFixtures.key!(%{actor: actor}).id, %{
+          audience: "thread",
+          thread_id: thread.id
+        })
+
+      revoked = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
+      :ok = Sanctum.Shares.revoke(ada_person, revoked.id)
+      made_up = Prima.UUID7.generate_id("shr")
+      origin = this_origin!()
+
+      urls =
+        for share_id <- [everyone.id, other_chat.id, key.id, revoked.id, made_up],
+            do: origin <> "/visit/" <> share_id
+
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [%{"title" => "Plan", "text" => Enum.join(urls, " ")}])
+
+      # Bob holds a clock of his own and the share to everyone is offered
+      # to him; Carol installed nothing; Ada owns each share but the made-up
+      # one, and none of hers is an open share to this chat.
+      answers =
+        for viewer <- [bob_conn, carol_conn, conn] do
+          view = shell!(viewer)
+          page = pick_page!(view, thread.id)
+          handshake!(view, page.id)
+
+          for {url, call} <- Enum.with_index(urls, 60) do
+            link!(view, page.id, card, revision, url, call)
+            answer = answer!(view, page.id, "opened")
+
+            assert flash(view) == "This tincture is no longer shared with you.", url
+
+            render_click(view, "lv:clear-flash", %{"key" => "error"})
+            answer
+          end
+          |> tap(fn _answers ->
+            refute_push_event(view, "navigate", %{}, 50)
+            refute_push_event(view, "canvas_link", %{}, 50)
+            refute Enum.any?(opened(view), &(&1.share != nil))
+          end)
+        end
+
+      expected =
+        for call <- 60..64,
+            do: %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
+
+      assert answers == [expected, expected, expected]
+    end
+
+    test "a member who left the chat and presses a card's visit link before their shell hears " <>
+           "of it is answered not_found and told",
+         %{bob: bob, bob_conn: bob_conn, thread: thread, ada_person: ada_person} do
+      share = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
+      url = this_origin!() <> "/visit/" <> share.id
+
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [%{"title" => "Try", "text" => url}])
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      :ok = Cyfr.Test.ShareFixtures.leave!(thread, %{user: %{id: bob.user_id}})
+      link!(view, page.id, card, revision, url, 70)
+
+      assert answer!(view, page.id, "opened") ==
+               %{"call" => 70, "outcome" => "refused", "reason" => "not_found"}
+
+      assert flash(view) == "This tincture is no longer shared with you."
+      refute_push_event(view, "navigate", %{}, 50)
+      assert uses_of(share.id) == []
     end
 
     test "a member with nothing installed acts on a card there, and a stale change is answered " <>

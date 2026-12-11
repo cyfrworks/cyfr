@@ -21,7 +21,8 @@ defmodule Prism.Frames do
       that thread's canvas where the thread's arrangement places it
       (`show_thread/6`);
     * `{:full, tincture_id}` — a tincture launched from the picker
-      (`launch/3`).
+      (`launch/3`), or a visit of a tincture shared with the person,
+      under the share's id (`visit/4`).
 
   A tincture belongs to the canvas it was opened on. Only this module's own
   open path makes a frame under a canvas or a validation key.
@@ -46,6 +47,18 @@ defmodule Prism.Frames do
   the post under the person's context. A daily thread's canvas reaches
   the cards of every daily thread of the athanor, as its stream does
   (`Arca.Cards`).
+
+  ## A visit
+
+  A visit's frame is the visitor's, in the visitor's athanor, as every
+  frame is: it opens the share's owner's active release as the share's
+  read answered it (`Sanctum.TinctureAccess.get_shared/3` at `:active`),
+  its release digest pinned on its credential's row, which names the
+  share (`Sanctum.TinctureAuth.mint_frame_credential/5`, the share's id in
+  the thread's argument), and its files are served under an asset
+  credential naming the share, read in the owner's athanor. It renews,
+  resumes, suspends and closes under the visitor's own context. An
+  owner's new version reaches a visit only through a new frame.
 
   ## Opening
 
@@ -255,7 +268,8 @@ defmodule Prism.Frames do
           chrome: map() | nil,
           asset: String.t() | nil,
           subject: %{String.t() => String.t()} | nil,
-          thread: %{String.t() => String.t()} | nil
+          thread: %{String.t() => String.t()} | nil,
+          share: String.t() | nil
         }
 
   @typedoc "What the view signals a frame: its id and `frozen` or `live`."
@@ -781,6 +795,70 @@ defmodule Prism.Frames do
   end
 
   @doc """
+  Show the visit of the tincture share `share_id` as the active `full`
+  launch, opening it first when none is held, and settle visibility.
+  `visit` is what `Sanctum.TinctureAccess.get_shared(ctx, share_id,
+  :active)` answered: the owner's active release, whose digest the
+  frame's credential pins and whose files its asset credential reads
+  through the share. A visit's frame is held under `{:full, share_id}`,
+  so it is apart from the person's own launch of a tincture of the same
+  name, and names the share (`share`). A visit refused at its opening,
+  the share withdrawn since its read among the causes, holds no frame and
+  changes nothing shown: `t` is answered as it was, and the caller tells
+  the person the refusal. A visit held frozen is resumed before it is
+  shown, so one refused at its resume is alike: its credential is
+  revoked, its frame forgotten, and the window shown stays as it was.
+  """
+  @spec visit(Context.t(), t(), String.t(), %{
+          required(:tincture) => map(),
+          optional(atom()) => term()
+        }) ::
+          t()
+  def visit(%Context{} = ctx, %__MODULE__{} = t, share_id, %{tincture: tincture})
+      when is_binary(share_id) do
+    key = {:full, share_id}
+
+    case get(t, key) do
+      %{state: :frozen} ->
+        case resume(ctx, t, key) do
+          {:ok, t} -> settle(ctx, activate(t, key))
+          {:error, _refused} -> forget(t, key)
+        end
+
+      %{} ->
+        settle(ctx, activate(t, key))
+
+      nil ->
+        case open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id) do
+          %{state: :live} = frame ->
+            t = t |> hold(%{frame | share: share_id}) |> remember_mint(frame)
+            settle(ctx, activate(t, key))
+
+          _refused ->
+            t
+        end
+    end
+  end
+
+  # The card a visit opens: the owner's release as the share's read
+  # answered it, its digest the one its frame pins.
+  defp visit_card(share_id, tincture) do
+    %{
+      id: share_id,
+      publisher: tincture.publisher,
+      name: tincture.name,
+      version: tincture.version,
+      manifest: tincture.manifest,
+      entry:
+        case Compendium.tincture_entry(tincture.manifest) do
+          {:ok, entry} -> entry
+          _no_entry -> nil
+        end,
+      version_digest: tincture.release_digest
+    }
+  end
+
+  @doc """
   Open the live frame of `thread`'s canvas for `card`, the version the
   shell chose of the canvas it decided for that thread, under
   `{:canvas, subject}`, unless one is held under it, and settle
@@ -942,8 +1020,9 @@ defmodule Prism.Frames do
     do: transition(t, key, &%{&1 | placement: placement, stack: stack, minimised: minimised})
 
   @doc """
-  Discard every frame whose tincture `cards` no longer lists, and settle
-  visibility.
+  Discard every frame whose tincture `cards`, the person's own, no longer
+  lists, and settle visibility. A visit's frame is the share's, never the
+  person's registry's: what ends it is the share's end.
   """
   @spec prune(Context.t(), t(), [card()]) :: t()
   def prune(%Context{} = ctx, %__MODULE__{} = t, cards) do
@@ -951,7 +1030,7 @@ defmodule Prism.Frames do
 
     t
     |> list()
-    |> Enum.reject(&MapSet.member?(listed, &1.tincture_id))
+    |> Enum.reject(&(&1.share != nil or MapSet.member?(listed, &1.tincture_id)))
     |> Enum.reduce(t, &drop(ctx, &2, &1.key))
     |> then(&settle(ctx, &1))
   end
@@ -975,17 +1054,24 @@ defmodule Prism.Frames do
         end
 
       {:thaw, key}, t ->
-        frame = get(t, key)
-
-        case TinctureAuth.resume_frame(ctx, frame.credential_id) do
-          {:ok, minted} ->
-            t |> thaw(key) |> rotated(key, minted)
-
-          {:error, reason} ->
-            revoke(ctx, frame.credential_id)
-            refuse(t, key, refusal(reason))
-        end
+        {_resumed, t} = resume(ctx, t, key)
+        t
     end)
+  end
+
+  # The frozen frame under `key` resumed: live with its bearer rotated, or,
+  # refused, its credential revoked and the frame showing the refusal.
+  defp resume(ctx, t, key) do
+    frame = get(t, key)
+
+    case TinctureAuth.resume_frame(ctx, frame.credential_id) do
+      {:ok, minted} ->
+        {:ok, t |> thaw(key) |> rotated(key, minted)}
+
+      {:error, reason} ->
+        revoke(ctx, frame.credential_id)
+        {:error, refuse(t, key, refusal(reason))}
+    end
   end
 
   @doc """
@@ -1253,7 +1339,7 @@ defmodule Prism.Frames do
     if Map.has_key?(t.frames, key) do
       t
     else
-      frame = open_frame(ctx, key, card, placement, stack, minimised)
+      frame = open_frame(ctx, key, card, placement, stack, minimised, nil)
       t |> hold(frame) |> remember_mint(frame)
     end
   end
@@ -1314,23 +1400,26 @@ defmodule Prism.Frames do
       chrome: nil,
       asset: nil,
       subject: nil,
-      thread: nil
+      thread: nil,
+      share: nil
     }
   end
 
   # One open of a frame that is not a canvas's: the declaration, the
   # attributes it derives, the page's address and the frame's credential.
-  defp open_frame(ctx, key, card, placement, stack, minimised) do
+  # A visit's (`share`, its share's id) takes the digest its card carries,
+  # the owner's release, and names the share on both credentials.
+  defp open_frame(ctx, key, card, placement, stack, minimised, share) do
     frame_id = new_frame_id()
     base = base_frame(key, frame_id, card, placement, stack, minimised)
 
     with {:ok, declaration} <- Compendium.tincture_declaration(card.manifest),
          :ok <- opened_as_declared(declaration, key),
          {:ok, attributes} <- frame_attributes(declaration, declaration.frame.capabilities),
-         {:ok, digest} <- version_digest(ctx, card),
-         {:ok, src} <- frame_src(ctx, card, digest),
+         {:ok, digest} <- frame_digest(ctx, card, share),
+         {:ok, src} <- frame_src(ctx, card, digest, share),
          {:ok, minted} <-
-           TinctureAuth.mint_frame_credential(ctx, base.reference, digest, frame_id) do
+           mint_frame(ctx, base.reference, digest, frame_id, share) do
       %{
         base
         | src: src,
@@ -1386,8 +1475,15 @@ defmodule Prism.Frames do
     end
   end
 
-  # A shared thread's page carries its own digest; every other version's
-  # is read from the viewer's registry.
+  # A frame's credential: a visit's names its share.
+  defp mint_frame(ctx, reference, digest, frame_id, nil),
+    do: TinctureAuth.mint_frame_credential(ctx, reference, digest, frame_id)
+
+  defp mint_frame(ctx, reference, digest, frame_id, share),
+    do: TinctureAuth.mint_frame_credential(ctx, reference, digest, frame_id, share)
+
+  # A shared thread's page and a visit's release carry their own digest;
+  # every other version's is read from the viewer's registry.
   defp frame_digest(_ctx, %{version_digest: digest}, shared) when is_binary(shared),
     do: {:ok, digest}
 
@@ -1405,9 +1501,10 @@ defmodule Prism.Frames do
   end
 
   # A tincture's page, under an asset credential in its path, which opens
-  # nothing but the version's files.
-  defp frame_src(ctx, card, digest) do
-    with {:ok, %{credential: credential}} <- TinctureAuth.mint_asset_credential(ctx, digest) do
+  # nothing but the version's files: a visit's names its share.
+  defp frame_src(ctx, card, digest, share) do
+    with {:ok, %{credential: credential}} <-
+           TinctureAuth.mint_asset_credential(ctx, digest, share) do
       {:ok, asset_path(credential, card, String.split(card.entry, "/"))}
     end
   end

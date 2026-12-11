@@ -96,8 +96,10 @@ defmodule Arca.Execution do
   Whether `reason` is the refusal of one of `admit/3`'s barriers: an
   expired hold, a superseded step, a parent that ended, an occurrence not
   claimed, a grant whose athanor no longer stands at its generation, an
-  admission that named no grant, or a server that no longer holds its
-  slot when the admission checks it in its own transaction (`:not_owner`).
+  admission that named no grant, a server that no longer holds its
+  slot when the admission checks it in its own transaction (`:not_owner`),
+  or a visit's share that no longer admits its visitor
+  (`:share_not_admitted`) or whose set cap is reached (`:connection_cap`).
   """
   @spec barrier_refusal?(term()) :: boolean()
   def barrier_refusal?(reason),
@@ -109,7 +111,9 @@ defmodule Arca.Execution do
         :occurrence_not_claimed,
         :not_standing,
         :missing_grant,
-        :not_owner
+        :not_owner,
+        :share_not_admitted,
+        :connection_cap
       ]
 
   @doc """
@@ -161,6 +165,21 @@ defmodule Arca.Execution do
     claimant's slow admission starts nothing. A row that names a
     `schedule_id` runs an occurrence, and is refused the same way
     without one.
+  - `:share_use` — `%{share_id, user_id, admitted, credential_id}` of a
+    visit's root: the share of the root's athanor its visitor `user_id` was
+    admitted through, under the audience `admitted`, from the frame whose
+    credential row, in the visitor's athanor, has the id `credential_id`.
+    Right after the standing check, in the same transaction, the row is
+    read (`Arca.FrameCredentials.visiting?/3`) and one use is counted
+    (`Arca.ShareUsage.claim!/4`), so a root refused later counts nothing.
+    A frame credential no longer live, not the visitor's or naming
+    another share, and a share absent, no longer active, whose audience
+    moved or no longer holds the visitor, are refused
+    `{:error, :share_not_admitted}`, and a share whose set cap is reached
+    `{:error, :connection_cap}`, each with nothing written.
+
+  A root's `:visitor_id` attr names the person who visited the share its
+  run was admitted through (`:share_use`); no other row names one.
 
   A row that names no parent is a root, and its tree's root is itself
   unless it names one; a child names its tree's root
@@ -272,6 +291,12 @@ defmodule Arca.Execution do
       # is written or locked; a child's grant is its parent's stamp.
       Arca.ExecutionStanding.verify!(grant, verify)
 
+      # A visit's frame and its use of its share, read and counted here,
+      # after the standing: who may start a visit's run is the frame's
+      # credential and the share as this transaction reads them, never an
+      # earlier read.
+      share_used!(actor, Keyword.get(opts, :share_use))
+
       # Who holds the attempt: a worker service's boot, or, held here, the
       # owner of the slot this transaction verifies, which a `:boot_id` the
       # caller names must be. The occurrence starts for that owner too.
@@ -376,6 +401,30 @@ defmodule Arca.Execution do
       }
     end)
     |> duplicate_child_key()
+  end
+
+  # One use of a visit's share, under its caps, or the admission's
+  # rollback: a frame whose credential row, in the visitor's athanor, no
+  # longer stands for a visit of the share by the visitor, a share that no
+  # longer admits the visitor, or a set cap reached.
+  # arca:db-raise-ok inside admit's transaction
+  defp share_used!(_actor, nil), do: :ok
+
+  defp share_used!(actor, %{
+         share_id: share_id,
+         user_id: user_id,
+         admitted: admitted,
+         credential_id: credential_id
+       })
+       when is_binary(share_id) and is_binary(user_id) and is_binary(credential_id) do
+    unless Arca.FrameCredentials.visiting?(credential_id, share_id, user_id),
+      do: Arca.Repo.rollback(:share_not_admitted)
+
+    case Arca.ShareUsage.claim!(actor, share_id, user_id, admitted) do
+      {:ok, _counted} -> :ok
+      {:error, {:connection_cap, _reset_at}} -> Arca.Repo.rollback(:connection_cap)
+      {:error, _not_admitted} -> Arca.Repo.rollback(:share_not_admitted)
+    end
   end
 
   # The attempt that owns `parent_id` now, read in the admission's
@@ -562,7 +611,8 @@ defmodule Arca.Execution do
             :schedule_id,
             :current_attempt,
             :caller,
-            :turn_id
+            :turn_id,
+            :visitor_id
           ])
       )
 

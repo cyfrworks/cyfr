@@ -6,13 +6,15 @@ defmodule Prima.Links do
   The one grammar of a link in prose: which words of a text are web
   addresses, and what an address is to this CYFR.
 
-  `of/1` splits a text into words at Unicode's `White_Space` characters
+  `places/1` splits a text into words at Unicode's `White_Space` characters
   (U+FEFF is not one). A word loses a leading run of `(`, `[`, `<`, `"`
   and `'` and a trailing run of `.`, `,`, `;`, `:`, `!`, `?`, `)`, `]`,
   `>`, `"` and `'`; what remains is a link when it begins `http://` or
   `https://` in any case, passes `address?/1`, and holds no userinfo and
   no backslash, so no authority reads two ways. Links come in order, a
-  repeated one at each place.
+  repeated one at each place, each with its place in the text, counted in
+  UTF-16 code units as a page's JavaScript counts a string; `of/1` is
+  their addresses alone.
 
   `kind/2` reads a link `of/1` found against this CYFR's origins: a visit
   of a share, an address of the web, or neither: another address of this
@@ -20,13 +22,16 @@ defmodule Prima.Links do
 
   The shell opens a card's link only when this grammar finds it in the
   card's stored text (`Prima.TinctureWire`'s `open`); the SDK's
-  `cyfr.links/1` finds links for a canvas to draw, and no vector ties the
-  two, since the shell's check is this module's alone.
+  `cyfr.links/1` finds links for a canvas to draw, with their places as
+  `places/1` answers them, and both answer the vector
+  `tests/fixtures/prose_links.json`; the shell's check is this module's
+  alone.
   """
 
-  # Unicode's White_Space property, every character of it: U+FEFF, the
-  # byte order mark, is not one.
-  @white_space ~r/[\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]+/u
+  # A word: a run of characters outside Unicode's White_Space property,
+  # every character of which is named here; U+FEFF, the byte order mark,
+  # is not one.
+  @word ~r/[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]+/u
   @leading ~r/\A[(\[<"']+/
   @trailing ~r/[.,;:!?)\]>"']+\z/
   @scheme ~r/\Ahttps?:\/\//i
@@ -43,6 +48,12 @@ defmodule Prima.Links do
   @unreserved ~c"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
   @visit "/visit/"
 
+  @typedoc """
+  A link of a text and its place: the text's slice from `start` to `end`,
+  in UTF-16 code units, is `url`.
+  """
+  @type place :: %{url: String.t(), start: non_neg_integer(), end: non_neg_integer()}
+
   @typedoc "What a link is to this CYFR (`kind/2`)."
   @type kind :: {:visit, String.t()} | :none | :web
 
@@ -58,19 +69,46 @@ defmodule Prima.Links do
       []
   """
   @spec of(String.t()) :: [String.t()]
-  def of(text) when is_binary(text) do
+  def of(text) when is_binary(text), do: Enum.map(places(text), & &1.url)
+
+  @doc """
+  The links of `text` as `of/1` finds them, each with its place: `start`
+  and `end` count UTF-16 code units from the text's start, the end
+  exclusive, as a page's JavaScript slices a string.
+
+      iex> Prima.Links.places("label=https://a.example then https://a.example")
+      [%{url: "https://a.example", start: 29, end: 46}]
+  """
+  @spec places(String.t()) :: [place()]
+  def places(text) when is_binary(text) do
     if String.valid?(text) do
-      for word <- String.split(text, @white_space, trim: true),
-          link <- [strip(word)],
-          link?(link),
-          do: link
+      {places, _byte, _unit} =
+        @word
+        |> Regex.scan(text, return: :index)
+        |> Enum.reduce({[], 0, 0}, fn [{at, length}], {places, byte, unit} ->
+          word = binary_part(text, at, length)
+          rest = Regex.replace(@leading, word, "")
+          link = Regex.replace(@trailing, rest, "")
+          start = at + byte_size(word) - byte_size(rest)
+          unit = unit + units(binary_part(text, byte, start - byte))
+
+          if link?(link),
+            do: {[%{url: link, start: unit, end: unit + units(link)} | places], start, unit},
+            else: {places, start, unit}
+        end)
+
+      Enum.reverse(places)
     else
       []
     end
   end
 
-  defp strip(word) do
-    Regex.replace(@trailing, Regex.replace(@leading, word, ""), "")
+  # A text's length in UTF-16 code units: two for a character outside the
+  # Basic Multilingual Plane, one for any other.
+  defp units(text) do
+    for <<char::utf8 <- text>>, reduce: 0 do
+      count -> count + if(char > 0xFFFF, do: 2, else: 1)
+    end
   end
 
   defp link?(word) do

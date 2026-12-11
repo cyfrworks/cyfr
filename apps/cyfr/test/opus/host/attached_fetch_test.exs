@@ -598,16 +598,20 @@ defmodule Opus.Host.AttachedFetchTest do
   end
 
   # A root of the scenario's reagent at its release, naming the entry
-  # `:connection` names, or none.
+  # `:connection` names, or none: a visit's when `:visitor_id` names its
+  # visitor, and a root's child with `:parent_execution_id` and
+  # `:root_execution_id`.
   defp attempt!(ctx, scenario, opts) do
     AttemptFixtures.attached!(
-      ctx: ctx,
-      authority: scenario.authority,
-      entry_ref: scenario.entry_ref,
-      release_digest: scenario.release_digest,
-      limits: scenario.limits,
-      connection: Keyword.get(opts, :connection),
-      timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
+      [
+        ctx: ctx,
+        authority: scenario.authority,
+        entry_ref: scenario.entry_ref,
+        release_digest: scenario.release_digest,
+        limits: scenario.limits,
+        connection: Keyword.get(opts, :connection),
+        timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
+      ] ++ Keyword.take(opts, [:visitor_id, :parent_execution_id, :root_execution_id])
     )
   end
 
@@ -1694,6 +1698,86 @@ defmodule Opus.Host.AttachedFetchTest do
       assert header(received_upstream(), "x-api-key") == [@secret]
     end
 
+    # A visit's run is its owner's (`Opus.Tincture`): a key another person
+    # shared with the owner is the owner's to use, never passed on to the
+    # person visiting.
+    test "a visit's run, root or child, is refused a share given to its owner, which the " <>
+           "owner's own run uses; with their own entry allowed beside it, the visit uses that",
+         %{ctx: ctx, port: port} do
+      scenario = scenario!(ctx, port, answered: false)
+      third = someone_else!(ctx)
+      visitor = someone_else!(ctx)
+
+      share = shared_key!(third, port)
+
+      assert {:ok, _standing} =
+               Sanctum.Questions.set(
+                 ctx,
+                 "local",
+                 scenario.name,
+                 @line,
+                 Sanctum.Questions.line_digest(@line),
+                 %Prima.Question.Standing{effect: :allow, caller: :person},
+                 %{share_id: share.id}
+               )
+
+      assert :ok = fetched(attempt!(ctx, scenario, []), request("http://127.0.0.1:#{port}/own"))
+      assert header(received_upstream(), "x-api-key") == [@other_secret]
+
+      visit = fn -> attempt!(ctx, scenario, visitor_id: visitor.user_id) end
+
+      child = fn ->
+        root = visit.()
+
+        attempt!(ctx, scenario,
+          parent_execution_id: root.execution_id,
+          root_execution_id: root.execution_id
+        )
+      end
+
+      for fixture <- [visit.(), child.()] do
+        assert {:error, :asked} = fetched(fixture, request("http://127.0.0.1:#{port}/visit"))
+        refute_received {:upstream, _, _}
+      end
+
+      always!(scenario.fixture, scenario.name, @line, scenario.entry.id)
+
+      for fixture <- [visit.(), child.()] do
+        assert :ok = fetched(fixture, request("http://127.0.0.1:#{port}/visit"))
+        assert header(received_upstream(), "x-api-key") == [@secret]
+      end
+    end
+
+    # The count above never decides a share for a visit; the attached
+    # request holds the rule again on its own, whatever decided the line.
+    test "a visit's request whose line was decided with a share is refused it before " <>
+           "anything is read, root and child alike",
+         %{ctx: ctx, port: port} do
+      scenario = scenario!(ctx, port, answered: false)
+      third = someone_else!(ctx)
+      visitor = someone_else!(ctx)
+      share = shared_key!(third, port)
+      root = attempt!(ctx, scenario, visitor_id: visitor.user_id)
+
+      child =
+        attempt!(ctx, scenario,
+          parent_execution_id: root.execution_id,
+          root_execution_id: root.execution_id
+        )
+
+      for fixture <- [child, root] do
+        request = request("http://127.0.0.1:#{port}/visit")
+        decided_with!(fixture, scenario, request, share.id)
+
+        fixture
+        |> fetched(request)
+        |> refused!("not_offered")
+
+        refute_received {:upstream, _, _}
+        assert pins(fixture) == []
+      end
+    end
+
     test "a run naming an entry its person has not allowed asks for it", %{ctx: ctx, port: port} do
       scenario = scenario!(ctx, port, answered: false)
       other = other_entry!(ctx, scenario, port)
@@ -1743,6 +1827,70 @@ defmodule Opus.Host.AttachedFetchTest do
 
   # A second entry of the person's fitting the scenario's need, holding
   # `@other_secret`, to the scenario's destination.
+  # Another person of the CYFR, in an athanor of their own, as `ctx`
+  # would be theirs.
+  defp someone_else!(ctx) do
+    n = System.unique_integer([:positive])
+
+    {:ok, user} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|attached-#{n}",
+        provider: "github",
+        email: "attached#{n}@example.com",
+        verified: true
+      })
+
+    %{ctx | user_id: user.id, athanor_id: Sanctum.Test.People.athanor!(user).id}
+  end
+
+  # The person's key holding `@other_secret`, shared with everyone on the
+  # CYFR; a shared entry names its methods and paths (`Arca.Shares`).
+  defp shared_key!(ctx, port) do
+    theirs =
+      entry!(ctx, "theirs", @other_secret,
+        destination: %{
+          "hosts" => ["127.0.0.1", "upstream.test"],
+          "scheme" => "http",
+          "port" => port,
+          "methods" => ["GET"],
+          "paths" => ["/"]
+        }
+      )
+
+    Arca.Test.Shares.share!(Sanctum.Context.actor(ctx), theirs.id)
+  end
+
+  # The credential line of `request` for `fixture`'s attempt, decided
+  # allowed with the share `share_id`, as the attempt's question row.
+  defp decided_with!(fixture, scenario, request, share_id) do
+    {:ok, caller} = Opus.Record.caller(fixture.record)
+
+    stable =
+      request |> AttachedRequest.to_args() |> Map.drop(["ask_no", "call_id"])
+
+    assert {:ok, %{state: "allowed"}} =
+             Arca.Questions.admit(Sanctum.Context.actor(fixture.ctx), %{
+               ref: "q_" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false),
+               user_id: fixture.ctx.user_id,
+               execution_id: fixture.execution_id,
+               attempt_id: fixture.attempt,
+               root_execution_id: fixture.record.root_execution_id,
+               ask_no: request.ask_no,
+               request_digest: Opus.Host.call_digest(:attached_fetch, stable),
+               reagent_ref: scenario.entry_ref,
+               release_digest: scenario.release_digest,
+               line: @line,
+               title: "credential",
+               summary: @line,
+               operation: @line,
+               masked: false,
+               caller: Prima.Question.Caller.encode(caller),
+               deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+               state: "allowed",
+               share_id: share_id
+             })
+  end
+
   defp other_entry!(ctx, scenario, port) do
     entry!(ctx, "#{scenario.name} other", @other_secret,
       destination: %{

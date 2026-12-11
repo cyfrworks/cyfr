@@ -5,10 +5,12 @@ defmodule Opus.Providers.Tincture do
   @moduledoc """
   The `tincture` tool: a tincture invoking one of its dependencies, one
   declared operation, `invoke_protected`, which roots the run at the
-  tincture's manifest and serves a person signed in to this CYFR under
-  Sanctum's private-access policy, in the caller's own athanor. Nothing in
-  the arguments selects a tenant or the run's caller: a frame's call is
-  its own tincture's, and any other caller's its own
+  tincture's manifest and serves a person signed in to this CYFR: under
+  Sanctum's private-access policy, in the caller's own athanor; or, for a
+  visit's frame, whose credential's row names a share, as the tincture's
+  owner, in the owner's athanor, while the share admits the visitor.
+  Nothing in the arguments selects a tenant, a share or the run's caller:
+  a frame's call is its own tincture's, and any other caller's its own
   (`Opus.Tincture`). Every surface — the HTTP tincture endpoint and
   `/mcp` — reaches the
   invocation through the gate, which authorizes, casts and logs the call
