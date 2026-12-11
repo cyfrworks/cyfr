@@ -27,7 +27,7 @@ defmodule Prima.WitResponseVectorsTest do
               guest_error invalid_objects lost message_too_long
               not_found not_member not_set_up ok oops revoked
               some_internal_state
-              stale_revision timeout type unavailable
+              stale stale_revision timeout type unavailable
               dispatch_error invalid_request resource_limit)a,
            &{Atom.to_string(&1), &1}
          )
@@ -121,7 +121,7 @@ defmodule Prima.WitResponseVectorsTest do
   end
 
   test "render answers every case's sentence, and nothing for a term it does not know" do
-    cases = cases!("render", 22, ~w(why reason sentence), ~w(class))
+    cases = cases!("render", 23, ~w(why reason sentence), ~w(class))
     assert Enum.any?(cases, &is_nil(&1["sentence"]))
 
     for vector <- cases do
@@ -132,7 +132,7 @@ defmodule Prima.WitResponseVectorsTest do
 
   test "the sample holds one refusal of each class but confirmation_required, of that class" do
     sampled =
-      for vector <- cases!("render", 22, ~w(why reason sentence), ~w(class)),
+      for vector <- cases!("render", 23, ~w(why reason sentence), ~w(class)),
           Map.has_key?(vector, "class"),
           do: {vector["class"], vector}
 
