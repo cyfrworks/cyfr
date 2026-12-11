@@ -13,6 +13,7 @@ import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
 import {links} from "../../js/sdk/wire.js"
+import {fixture} from "../sdk/support.mjs"
 
 import {
   BLANK,
@@ -428,10 +429,9 @@ describe("the acts", () => {
   })
 })
 
-// The shared thread of the wire's vector (tests/fixtures/tincture_wire.json):
-// a canvas's open on a chat of several people.
-const SHARED = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/tincture_wire.json", import.meta.url), "utf8"))
-  .shared.handshake.valid[0].reply.canvas.thread
+// The shared thread of the wire's vector, as the SDK's tests read it: a
+// canvas's open on a chat of several people.
+const SHARED = fixture.shared.handshake.valid[0].reply.canvas.thread
 
 describe("a shared thread", () => {
   test("is drawn as a workspace thread is, under the chat's title", () => {

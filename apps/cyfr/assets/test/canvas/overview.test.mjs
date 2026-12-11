@@ -11,6 +11,8 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
+import {fixture} from "../sdk/support.mjs"
+
 import {
   BLANK,
   CARDS,
@@ -162,10 +164,9 @@ describe("the streams", () => {
   })
 })
 
-// The shared thread of the wire's vector (tests/fixtures/tincture_wire.json):
-// a canvas's open on a chat of several people.
-const SHARED = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/tincture_wire.json", import.meta.url), "utf8"))
-  .shared.handshake.valid[0].reply.canvas.thread
+// The shared thread of the wire's vector, as the SDK's tests read it: a
+// canvas's open on a chat of several people.
+const SHARED = fixture.shared.handshake.valid[0].reply.canvas.thread
 
 describe("a shared thread", () => {
   test("is drawn under the chat's title, and the status its frame is refused leaves no crew size and says nothing of why", async () => {
