@@ -835,8 +835,8 @@ defmodule Sanctum.Consent.AuthzTest do
       entry = Sanctum.TestContext.confirmed(session_ctx, :credential_entry, change())
 
       program = %{
-        operation: "mcp_servers.create",
-        arguments: %{name: "prod-key", transport: "program", command: "prod-key serve"},
+        operation: "programs.create",
+        arguments: %{name: "prod-key", talk: "mcp", command: "prod-key serve"},
         resource: "prod-key"
       }
 
@@ -862,7 +862,13 @@ defmodule Sanctum.Consent.AuthzTest do
     # confirmed under the program action.
     test "a program's definition is confirmed for the three program operations alone",
          %{session_ctx: session_ctx} do
-      for operation <- ["vault.create", "profile.grant", "mcp_servers.enable"] do
+      for operation <- [
+            "vault.create",
+            "programs.enable",
+            "programs.remove_disk",
+            "connections.create",
+            "mcp_servers.create"
+          ] do
         change = %{operation: operation, arguments: %{name: "prod-key"}, resource: "prod-key"}
         confirmed = Sanctum.TestContext.confirmed(session_ctx, :program_definition, change)
 
@@ -875,6 +881,34 @@ defmodule Sanctum.Consent.AuthzTest do
 
       assert {:error, :invalid_request} =
                Sanctum.Consent.confirm_program_definition(session_ctx, %{arguments: %{}})
+    end
+
+    # A disk's removal is confirmed for its one operation alone.
+    test "a disk's removal is confirmed for programs.remove_disk alone",
+         %{session_ctx: session_ctx} do
+      for operation <- ["programs.delete", "mcp_servers.remove_disk", "vault.create"] do
+        change = %{operation: operation, arguments: %{person: "usr_gone"}, resource: "usr_gone"}
+        confirmed = Sanctum.TestContext.confirmed(session_ctx, :disk_removal, change)
+
+        assert {:error, :invalid_request} =
+                 Sanctum.Consent.confirm_disk_removal(confirmed, change),
+               operation
+
+        assert record(session_ctx, confirmed.confirmation_id).state == "confirmed"
+      end
+
+      change = %{
+        operation: "programs.remove_disk",
+        arguments: %{person: "usr_gone"},
+        resource: "usr_gone"
+      }
+
+      # Its operation is the removal's, so the confirmation decides it: this
+      # session's person is no platform administrator.
+      confirmed = Sanctum.TestContext.confirmed(session_ctx, :disk_removal, change)
+
+      assert Sanctum.Consent.confirm_disk_removal(confirmed, change) ==
+               {:error, :platform_admin_required}
     end
 
     test "check/3 consumes nothing, and consume/2 consumes inside the caller's transaction",

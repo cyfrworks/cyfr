@@ -1597,9 +1597,9 @@ defmodule Arca.ThreadStorage do
     row_ids = stored |> Map.values() |> Enum.uniq()
 
     kept =
-      from(r in Arca.Schemas.McpServer,
+      from(r in Arca.Schemas.Program,
         where: r.athanor_id == ^athanor_id and r.id in ^row_ids,
-        where: r.transport == "program" and r.mark == "driven" and r.home == "kept",
+        where: r.talk == "brain" and r.home == "kept",
         select: r.id
       )
       |> Repo.all()

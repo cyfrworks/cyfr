@@ -484,7 +484,7 @@ defmodule Cyfr.Boundaries do
         Sanctum.Link Sanctum.Network Sanctum.Newcomer Sanctum.Policy Sanctum.Provisioning
         Sanctum.Proxy Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
         Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Tenancy
-        Sanctum.TinctureAccess Sanctum.Vault Sanctum.VaultReader
+        Sanctum.TinctureAccess Sanctum.ToolServerDigest Sanctum.Vault Sanctum.VaultReader
       ),
       reason:
         "the glue and application namespace: boot wiring, the operation table, " <>
@@ -495,7 +495,9 @@ defmodule Cyfr.Boundaries do
           "and the boot's notice reads its state (`Sanctum.Newcomer`). The programs controller " <>
           "(`Opus.Programs`) posts to the backends service through `Sanctum.Egress` and " <>
           "checks a program's env templates from the vault's metadata " <>
-          "(`Sanctum.Vault.disclosed?/2`) before it unseals any. " <>
+          "(`Sanctum.Vault.disclosed?/2`) before it unseals any. A program's definition is a " <>
+          "fresh confirmation (`Sanctum.Consent.confirm_program_definition/2`), held to the " <>
+          "digest of its row (`Sanctum.ToolServerDigest.definition/1`). " <>
           "`Sanctum.Session` is the boot's sweep of the server's addresses before " <>
           "the endpoint serves (`Cyfr.Application`): the end of every session and " <>
           "certificate made at an address the server no longer has " <>
@@ -576,20 +578,16 @@ defmodule Cyfr.Boundaries do
         Sanctum.RunningTasks
         Sanctum.TinctureAuth Sanctum.ToolServerDigest Sanctum.Unauthorized
         Sanctum.UnauthorizedError Sanctum.Vault Sanctum.Vault.OAuthGrant Sanctum.VaultReader
-        Sanctum.Visibility Sanctum.Webhook Sanctum.Mount
+        Sanctum.Visibility Sanctum.Webhook
       ),
       reason:
         "the auth fabric's own entry point, where a wide roster is the entry point doing " <>
           "its job. The MCP transport carries tenancy, reads a server's vault edge, and " <>
-          "uses Sanctum.Network/Egress for external servers and the backends service. " <>
-          "`Sanctum.Vault` is the check of a server definition against the entries it " <>
-          "names, metadata only, which the external provider makes before storing one " <>
-          "and the server process and the backends controller make again before " <>
-          "unsealing any: a header's entry's destination covers the server's URL " <>
-          "(`destination_matches?/3`) and a backend env's entry is disclosed " <>
-          "(`disclosed?/2`). A program's definition is a fresh confirmation, decided " <>
-          "through `Sanctum.Consent.confirm_program_definition/2`, and the reconciler " <>
-          "reads the homes no program row holds any more (`Sanctum.Mount.orphaned_homes/2`). " <>
+          "uses Sanctum.Network/Egress for connections, the remote MCP servers. " <>
+          "`Sanctum.Vault` is the check of a connection's headers against the entries " <>
+          "they name, metadata only, which the provider makes before storing one and the " <>
+          "server process makes again before unsealing any: a header's entry's " <>
+          "destination covers the connection's URL (`destination_matches?/3`). " <>
           "An outbound call's row runs under its caller's grant, checked through " <>
           "Sanctum.ExecutionStanding as it is admitted and closed, and the MCP " <>
           "controller answers a `Sanctum.UnauthorizedError` raised in the request " <>
@@ -858,22 +856,20 @@ defmodule Cyfr.Boundaries do
         "apps/cyfr/lib/emissary.ex"
       ],
       into: "Opus",
-      allow: ~w(Opus Opus.Brain Opus.Programs),
+      allow: ~w(Opus Opus.Programs),
       reason:
         "Emissary follows executions, serves webhooks, keeps an outbound call's " <>
           "lease, reports health and reads an athanor's feeds for a canvas's " <>
           "validation answers (`Opus.feeds/1`) through the execution domain's " <>
-          "root facade; an mcp program holds its row's owner and speaks MCP over its " <>
-          "sessions through the programs controller (`Opus.Programs`, its session " <>
-          "client and the row definition it syncs), and the provider asks it for a " <>
-          "row's status, a person's start of it on a terminal and a kept home's reset; " <>
-          "for a brain's row it asks the brain holder (`Opus.Brain`) whether a row is " <>
-          "one (`brain_row?/1`), what is known of its program (`known/3`) and for a " <>
-          "person's update of it (`update/3`). " <>
+          "root facade. Its proxy lists and calls the tools of the programs CYFR talks " <>
+          "MCP to through their MCP client (`Opus.Programs.Mcp`), a connection's server " <>
+          "makes its calls through the call code that client holds, and the reconciler " <>
+          "stops a program's MCP process there and asks the programs controller which " <>
+          "kept homes no program holds (`Opus.Programs.orphaned_homes/2`). " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
-          "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
-          "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>
-          "`Supervisor` beside its " <>
+          "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Mcp`, " <>
+          "`Programs.Session`, `Programs.StatusRedaction`, `Programs.Words`, " <>
+          "`Schedules.Scheduler` and `Supervisor` beside its " <>
           "root to every boundary that lists it, so no declaration can say it."
     },
     %{
@@ -1975,7 +1971,7 @@ defmodule Cyfr.Boundaries do
     # runs once they approve it (`request_preview/4`).
     # Every other confirmed operation is decided inside the Sanctum module
     # that owns its data (vault, shares, api keys, pairing),
-    # while a program row is written by Emissary's provider through Arca,
+    # while a program row is written by `Opus.Programs.Operations` through Arca,
     # so no Sanctum module decides it; `confirm_program_definition/2` asks
     # for and consumes that one action only. A person's disk is removed by
     # `Opus.Programs.remove_disk/2`, which no Sanctum module may name;
@@ -2066,7 +2062,6 @@ defmodule Cyfr.Boundaries do
       track: 3
     ],
     "Sanctum.Namespace" => [lookup_status: 2],
-    "Sanctum.Mount" => [orphaned_homes: 2],
     "Sanctum.Network" => [pin: 2, validate_redirect_url: 2],
     # The setup page's and the not-set-up notice's reads of the setup token,
     # and the opening's and an operator's write of it (`Cyfr.Instances`).
@@ -2202,10 +2197,9 @@ defmodule Cyfr.Boundaries do
       verify_asset_credential: 3,
       verify_playground_credential: 3
     ],
-    # `definition/1`: the one digest a program's confirmation and its
-    # grants are both held to, which Emissary's provider compares to decide
-    # whether a program's definition moved and binds for the row a program
-    # becomes when it is made a tool server elsewhere.
+    # `definition/1`: the one digest a program's confirmation is held to,
+    # which `Opus.Programs.Operations` compares to decide whether a
+    # program's definition moved.
     "Sanctum.ToolServerDigest" => [
       definition: 1,
       from_server: 1,

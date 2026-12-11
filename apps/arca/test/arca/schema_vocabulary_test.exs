@@ -72,7 +72,8 @@ defmodule Arca.SchemaVocabularyTest do
        Arca.Schemas.SharedThreadMember.statuses()},
       # How a person was made here (`Arca.Users.mint/3`), written once.
       {"users", "users_admission_known", "admission", Arca.Schemas.User.admissions()},
-      {"mcp_servers", "mcp_servers_home_known", "home", Arca.Schemas.McpServer.homes()},
+      {"programs", "programs_talk_known", "talk", Arca.Schemas.Program.talks()},
+      {"programs", "programs_home_known", "home", Arca.Schemas.Program.homes()},
       {"threads", "threads_kind_known", "kind", Arca.Schemas.Thread.kinds()},
       {"threads", "threads_workspace_outcome_known", "workspace_outcome",
        Arca.Schemas.Thread.workspace_outcomes()},
@@ -274,14 +275,24 @@ defmodule Arca.SchemaVocabularyTest do
 
     test "lands every program home, scratch by default, and refuses any other", ctx do
       for home <- ~w(scratch kept) do
-        assert {1, _} = insert!("mcp_servers", mcp_server(ctx, %{home: home}))
+        assert {1, _} = insert!("programs", program(ctx, %{home: home}))
       end
 
-      row = mcp_server(ctx, %{})
-      assert {1, _} = insert!("mcp_servers", row)
-      assert column!("mcp_servers", "home", row.id) == "scratch"
+      row = program(ctx, %{})
+      assert {1, _} = insert!("programs", row)
+      assert column!("programs", "home", row.id) == "scratch"
 
-      refused!("mcp_servers", mcp_server(ctx, %{home: "bogus"}), "mcp_servers_home_known")
+      refused!("programs", program(ctx, %{home: "bogus"}), "programs_home_known")
+    end
+
+    test "lands every way a program is talked to, and refuses any other", ctx do
+      for talk <- ~w(terminal mcp brain browser) do
+        assert {1, _} = insert!("programs", program(ctx, %{talk: talk}))
+      end
+
+      for talk <- ~w(driven http) do
+        refused!("programs", program(ctx, %{talk: talk}), "programs_talk_known")
+      end
     end
 
     test "lands every thread kind with its own fields, and refuses any other", ctx do
@@ -857,14 +868,12 @@ defmodule Arca.SchemaVocabularyTest do
     }
   end
 
-  defp mcp_server(%{athanor: athanor}, attrs) do
+  defp program(%{athanor: athanor}, attrs) do
     Map.merge(
       %{
         id: id("mcp"),
-        name: id("server"),
-        transport: "program",
-        mark: "mcp",
-        config_json: "{}",
+        name: id("program"),
+        talk: "mcp",
         epoch: 1,
         created_by: "user_vocab",
         athanor_id: athanor,

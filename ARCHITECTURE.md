@@ -99,11 +99,11 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - Admission of executions, attempts and accounting, schedules and feeds.
 - The HostAPI server and the WorkerAPI client, its side of the wires to Locus.
 - Guest storage, guest egress (§5.6), the attached request (§5.5), the lines a guest's calls raise, a guest's ask and output masking.
-- Programs, their sessions and kept folders (`Opus.Programs`).
+- Programs, what runs in a person's space, each with how CYFR talks to it (its terminal, MCP, the brain wire or the browser driver), their sessions and kept folders (`Opus.Programs`).
 
 ### Emissary: external application protocols
 
-- MCP in both directions, the HTTP API, webhooks and the OAuth callback, carrying declared operations through the gate, or deciding at an entry of its own (§5.3).
+- MCP in both directions: CYFR's operations served, and connections, remote MCP servers reached at a URL; the HTTP API, webhooks and the OAuth callback, carrying declared operations through the gate, or deciding at an entry of its own (§5.3).
 - Tinctures' files, data and playground routes (§7) and the device channel (§9.3).
 
 ### Prism: the screen
@@ -155,7 +155,7 @@ Telemetry becomes a bus message only through Host's bridge.
 |---|---|---|
 | The storage and counted cap decision (`Prima.Caps`) | Prima | Sanctum |
 | Entry facts for the gate's stream admission and a tincture's kind, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
-| Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
+| Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's connections, with Opus's programs that talk MCP |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry grammar and Aqua's path grammar |
 | The packs a program session mounts (`Opus.Packs`) | Opus | Aqua |
 | Which CYFR a route reaches, and whether the machine is ready (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
@@ -215,7 +215,7 @@ Guest egress is a HostAPI operation: Opus decides it under the attempt's authori
 
 ### 5.7 Isolation of untrusted processes
 
-Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. The guard withdraws a lost keeper connection's routes; if it dies the keeper kills every routed space and ends. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. A machine's Locus work shares one memory bound, the services outside it; there the kernel may end any work, even one under its own. Work's processor bounds may together exceed the machine's, so full work slows the control plane. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone. Only the keeper's finding at its start says whether a machine gives that VM; CYFR shows it; a machine silent on it is taken to give spaces. An archive keeps a person's disk; a platform administrator's confirmed act may remove it.
+Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. The guard withdraws a lost keeper connection's routes; if it dies the keeper kills every routed space and ends. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone. Only the keeper's finding at its start says whether a machine gives that VM; CYFR shows it; a machine silent on it is taken to give spaces. An archive keeps a person's disk; a platform administrator's confirmed act may remove it.
 
 ### 5.8 Separate meanings
 

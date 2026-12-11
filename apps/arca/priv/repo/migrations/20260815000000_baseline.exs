@@ -2023,36 +2023,35 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp registrations do
-    # An `http` server has a url and no mark; a `program` has no url, runs
-    # on the backends service and is marked by how it is spoken to
-    # (`Arca.Schemas.McpServer.marks/0`). `epoch` is 1 on insert and rises
-    # in the same statement as every change to the row.
-    transport_check = %{
-      name: "mcp_servers_kind",
-      expr:
-        "(transport = 'http' AND url IS NOT NULL AND mark IS NULL) OR " <>
-          "(transport = 'program' AND url IS NULL AND mark IS NOT NULL AND " <>
-          "mark IN ('mcp', 'driven'))"
-    }
+    # A program runs on the backends service; how CYFR talks to it is its
+    # `talk`, set at create (`Arca.Schemas.Program.talks/0`). A connection
+    # is a remote MCP server reached at its `url`. The two tables share one
+    # name space and one cap per athanor (`Arca.ProgramStorage`). `epoch`
+    # is 1 on insert and rises in the same statement as every change to
+    # the row.
+    talk_known = known("programs_talk_known", "talk", ~w(terminal mcp brain browser))
 
-    # `Arca.Schemas.McpServer.homes/0`.
-    home_known = known("mcp_servers_home_known", "home", ~w(scratch kept))
+    # `Arca.Schemas.Program.homes/0`.
+    home_known = known("programs_home_known", "home", ~w(scratch kept))
 
-    create table(:mcp_servers, primary_key: false) do
+    create table(:programs, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :name, :string, null: false
-      add :transport, :string, null: false
-      # A program's mark: `mcp`, spoken to in MCP, or `driven`.
-      add :mark, :string
-      # A program's home: `scratch` is scrubbed at retirement, `kept` is the
-      # row's own folder, named by its id, under a uid of its own.
+      add :command, :string
+      # The program's env (a JSON object); its values may name vault entries.
+      add :env, :text
+      add :talk, :string, null: false
+      # `scratch` is scrubbed at retirement, `kept` is the row's own folder,
+      # named by its id, under a uid of its own.
       add :home, :string, null: false, default: "scratch"
       # A kept home's size cap.
       add :home_max_bytes, :bigint
-      # A program's network list (JSON).
+      # The program's network list (JSON).
       add :hosts, :text
-      add :url, :string
-      add :config_json, :text, null: false
+      add :timeout_ms, :bigint
+      # The tools offered (a JSON list of patterns); absent, every tool.
+      add :tool_patterns, :text
+      add :console, :boolean, null: false, default: false
       add :enabled, :boolean, default: true
       add :epoch, :bigint, null: false
       # The per-row counter a fenced publication compares and raises
@@ -2066,10 +2065,32 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    check(:mcp_servers, transport_check)
-    check(:mcp_servers, home_known)
+    check(:programs, talk_known)
+    check(:programs, home_known)
 
-    create unique_index(:mcp_servers, [:athanor_id, :name])
+    create unique_index(:programs, [:athanor_id, :name])
+
+    create table(:connections, primary_key: false) do
+      add :id, :string, primary_key: true, null: false
+      add :name, :string, null: false
+      add :url, :string, null: false
+      # The request headers (a JSON object); their values may name vault
+      # entries.
+      add :headers, :text
+      add :timeout_ms, :bigint
+      # The tools offered (a JSON list of patterns); absent, every tool.
+      add :tool_patterns, :text
+      add :console, :boolean, null: false, default: false
+      add :enabled, :boolean, default: true
+      add :epoch, :bigint, null: false
+      add :revision, :bigint, null: false, default: 0
+      add :created_by, :string, null: false
+      add :athanor_id, :string, null: false
+
+      timestamps(type: :utc_datetime_usec)
+    end
+
+    create unique_index(:connections, [:athanor_id, :name])
 
     create table(:webhooks, primary_key: false) do
       add :id, :string, primary_key: true, null: false

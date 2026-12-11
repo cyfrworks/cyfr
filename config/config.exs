@@ -75,10 +75,12 @@ config :sanctum,
     # `compendium`: a person's canvases, their versions and what a canvas
     # may read, beside the declaration a canvas version is held to.
     Compendium.Providers.Canvas,
-    # `emissary`: external MCP server management. `Emissary.External.Proxy`
-    # is not here: it owns no tool of its own — the tools it discovers are
-    # the upstream servers', reached through `Sanctum.Catalog` on a lookup
-    # miss.
+    # `opus`: an athanor's programs, each with how CYFR talks to it.
+    Opus.Programs.Operations,
+    # `emissary`: an athanor's connections, the remote MCP servers.
+    # `Emissary.External.Proxy` is not here: it owns no tool of its own —
+    # the tools it discovers are the connections' and the MCP programs',
+    # reached through `Sanctum.Catalog` on a lookup miss.
     Emissary.External.Provider,
     # `sanctum`: the gate's own `system` tool.
     Sanctum.Providers.System,

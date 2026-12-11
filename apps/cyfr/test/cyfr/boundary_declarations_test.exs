@@ -110,9 +110,9 @@ defmodule Cyfr.BoundaryDeclarationsTest do
          "`Cyfr.Boundaries`' security row"},
       {~w(AgentRevisions AgentStorage BudgetReservations BuildRecords Cache Cache.Keys
           CipherRotation EntryStorage ConsumerReceipts ControlPlane CredentialBindings
-          CronSchedule Execution ExecutionAttempts ExecutionEvents ExecutionPayloads
-          ExecutionStanding Health JobClaims McpServerStorage MemoryRecord Outbox Overlay
-          PolicyLog
+          ConnectionStorage CronSchedule Execution ExecutionAttempts ExecutionEvents
+          ExecutionPayloads ExecutionStanding Health JobClaims MemoryRecord Outbox Overlay
+          PolicyLog ProgramStorage
           ProvisioningClaims RateWindows RecordSink ScheduleOccurrences SecurityTransitions
           ServerMetaStorage Storage StorageProjectionChanges StorageProjectionRoots TenantTables
           ThreadStorage TurnStorage Usage VaultDefaults
@@ -183,10 +183,6 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Invitations),
        "the invitation page's read of who invited and to which athanor, before any " <>
          "ceremony, rostered for it in `Cyfr.Boundaries`' surface rows"},
-      {~w(Mount),
-       "a login entry's mount and its home, which the programs controller and Emissary's " <>
-         "stdio servers and reconciler read, never material, each rostered for its " <>
-         "callers in `Cyfr.Boundaries`' surface rows"},
       {~w(SharedThreads),
        "a shared thread read under the person's own seat: the download's seat check, the " <>
          "assistant's excerpt and say-aloud, and the people a person shares a thread with, " <>
@@ -208,6 +204,10 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Programs Programs.Definition Programs.Session Programs.StatusRedaction),
        "the programs controller and its session client, which Emissary's servers and " <>
          "the console's program terminal call downward, rostered in `Cyfr.Boundaries`"},
+      {~w(Programs.Mcp),
+       "the MCP client of a program CYFR talks MCP to, and the call code a connection's " <>
+         "server shares, which Emissary's proxy, servers and reconciler call, rostered in " <>
+         "`Cyfr.Boundaries`"},
       {~w(Programs.Words),
        "the words a person typed after a program's command, which the gate's open " <>
          "wraps as they enter so no status or crash report prints them"},

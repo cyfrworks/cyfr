@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Cyfr.Bus.McpServers do
+defmodule Cyfr.Bus.ProgramRows do
   @moduledoc """
-  The athanor's external MCP servers changed, on `Cyfr.Bus.mcp_servers/1`:
-  a row written, or a live server's tool list moved. Readers re-read
-  them; an MCP listener tells its client `tools/list_changed`.
+  The athanor's programs changed, on `Cyfr.Bus.program_rows/1`: a row
+  written, or the tool list of a program CYFR talks MCP to moved. Readers
+  re-read them; an MCP listener tells its client `tools/list_changed`.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.

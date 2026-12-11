@@ -301,14 +301,13 @@ defmodule Arca.OneStoreFenceTest do
   # stored sessions owe a removal when forgotten.
   defp ii_a_program!(actor) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: "claude-code-ii-a",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row
