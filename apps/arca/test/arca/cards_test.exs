@@ -2046,6 +2046,20 @@ defmodule Arca.CardsTest do
       assert records(other, %{id: thread.id}) == []
     end
 
+    test "an Aqua's card put marks no seat and stamps no send, every toggle on",
+         %{actor: actor, other: other, thread: thread, mine: mine, theirs: theirs} do
+      toggles!(thread, mine, send_mine: true, send_others: true)
+      toggles!(thread, theirs, send_mine: true, send_others: true)
+
+      # One member's Aqua makes a card and the other's edits it: an Aqua's
+      # own write tells nobody's Aqua.
+      [%{key: key}] = shared_aqua!(other, thread, [%{"title" => "Trip"}])
+      [_] = shared_aqua!(actor, thread, [%{"card" => key, "text" => "By train", "base" => 1}])
+
+      assert marks(thread) == %{mine => {nil, nil}, theirs => {nil, nil}}
+      assert is_nil(sent_at(thread))
+    end
+
     test "Aqua's put with its turn ended between admission and commit changes nothing",
          %{actor: actor, thread: thread} do
       turn = turn!(actor, day!(actor))
