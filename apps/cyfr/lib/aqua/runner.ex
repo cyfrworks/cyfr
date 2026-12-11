@@ -1188,11 +1188,14 @@ defmodule Aqua.Runner do
     end
   end
 
-  # A line the server writes: its own post, or a canvas's message, which
-  # it sends as the person. A batch is one where the acceptance judges it
-  # one (`if batch`), so the voice and the batch's receipt go together.
+  # A line the server writes: its own post, or a canvas's message or a
+  # page's nudge, which it sends as the person. A batch and a nudge are
+  # each one the acceptance judges (`if batch`, `if nudge`), so the voice
+  # and their check go together.
   defp servers?(opts),
-    do: Keyword.get(opts, :server) == true or Keyword.get(opts, :batch) not in [nil, false]
+    do:
+      Keyword.get(opts, :server) == true or
+        Enum.any?([:batch, :nudge], &(Keyword.get(opts, &1) not in [nil, false]))
 
   defp payload(opts) do
     attachments =
@@ -1220,6 +1223,7 @@ defmodule Aqua.Runner do
     |> put_present(:answers, opts |> Keyword.get(:reply) |> answers())
     |> put_present(:reply_address, opts |> Keyword.get(:request) |> reply_address())
     |> put_present(:batch, Keyword.get(opts, :batch))
+    |> put_present(:nudge, Keyword.get(opts, :nudge))
   end
 
   defp answers(%{answers: [_ | _] = ids}), do: ids

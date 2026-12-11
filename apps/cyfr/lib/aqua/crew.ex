@@ -116,6 +116,29 @@ defmodule Aqua.Crew do
   the thread's lock, which leaves the record pending for a thread opened
   again since.
 
+  And it tells Aqua that a page sent, as a nudge that carries no card,
+  key, sender or value: Aqua reads them with `card.read` and
+  `threads.state`, each with its true writer. A page's put marked a send
+  in an own thread or on the shelf leaves a `canvas_send` record in the
+  person's athanor; a send in a shared thread marks each seat its toggles
+  cover (`Arca.SharedThreadMembers.mark!/3`), which this consumer finds by
+  its tick (`Arca.SharedThreadMembers.marked_athanors/1`, then `marked/1`
+  in the drain): no wake reaches another person's athanor at a send. Once
+  the scope's sends pause, five seconds after its state head's `sent_at`
+  (`Arca.FrameState.read/4`), one message in the server's voice, sent as
+  the person and worded by `Aqua.Reader.nudged/1`, opens, steers or waits
+  as a canvas's message does: a record's in its workspace thread, or the
+  shelf's in the daily thread current when it is accepted, under the
+  record's origin, its receipt in the acceptance; a seat's in the daily
+  thread current when it is accepted, under `programmatic`, the marks
+  taken in the acceptance under the shared thread's lock. The thread's
+  title, which any member may set, rides in the row's payload and reaches
+  a model inside the outside-content frame alone. The acceptance reads
+  the quiet again (`Arca.TurnStorage.accept_message/3`'s `:nudge`); a
+  retry finds the receipt written or the marks clear and lands nothing.
+  An Aqua's own write is never a send, so it marks nothing and leaves no
+  record.
+
   A refusal that may pass (`:busy`, `:held_elsewhere`, `:unavailable`,
   and any other but those below) leaves the record pending for the next
   drain, and the records after it for the same thread wait behind it. A
@@ -144,7 +167,14 @@ defmodule Aqua.Crew do
   alias Sanctum.Context
 
   @consumer "crew_delivery"
-  @kinds ["crew_request", "crew_reply", "workspace_open", "workspace_report", "card_send"]
+  @kinds [
+    "crew_request",
+    "crew_reply",
+    "workspace_open",
+    "workspace_report",
+    "card_send",
+    "canvas_send"
+  ]
   @lease_ms 30_000
   @tick_ms 30_000
   @quiet_seconds 5
@@ -934,17 +964,20 @@ defmodule Aqua.Crew do
     |> Enum.map(&{&1, instance |> drain(&1, quiet) |> elem(1)})
   end
 
+  # The athanors holding a pending record, and those whose person holds a
+  # marked seat in a shared thread: no wake reaches another person's
+  # athanor at a send, so a tick finds a marked seat here.
   defp athanors(instance) do
     @kinds
-    |> Enum.flat_map(fn kind ->
-      case Arca.Outbox.pending_athanors(instance, @consumer, kind) do
-        {:ok, athanors} ->
-          athanors
+    |> Enum.map(&Arca.Outbox.pending_athanors(instance, @consumer, &1))
+    |> Enum.concat([Arca.SharedThreadMembers.marked_athanors(instance)])
+    |> Enum.flat_map(fn
+      {:ok, athanors} ->
+        athanors
 
-        {:error, reason} ->
-          Logger.warning("[Aqua.Crew] pending records not read: #{inspect(reason)}")
-          []
-      end
+      {:error, reason} ->
+        Logger.warning("[Aqua.Crew] pending records not read: #{inspect(reason)}")
+        []
     end)
     |> Enum.uniq()
   catch
@@ -1011,13 +1044,25 @@ defmodule Aqua.Crew do
       else: {:error, :not_owner}
   end
 
+  # The athanor's pending records, each kind oldest first, then its
+  # person's marked seats (`Arca.SharedThreadMembers.marked/1`).
   defp pending(actor) do
-    Enum.reduce_while(@kinds, {:ok, []}, fn kind, {:ok, acc} ->
+    @kinds
+    |> Enum.reduce_while({:ok, []}, fn kind, {:ok, acc} ->
       case Arca.Outbox.pending(actor, @consumer, kind) do
         {:ok, records} -> {:cont, {:ok, acc ++ records}}
         {:error, _} = refused -> {:halt, refused}
       end
     end)
+    |> case do
+      {:ok, records} -> with {:ok, seats} <- marked(actor), do: {:ok, records ++ seats}
+      refused -> refused
+    end
+  end
+
+  defp marked(actor) do
+    with {:ok, seats} <- Arca.SharedThreadMembers.marked(actor),
+         do: {:ok, Enum.map(seats, &%{kind: "seat", seat: &1})}
   end
 
   # The newest claim is given up at the end, whatever the drain did; a
@@ -1039,7 +1084,14 @@ defmodule Aqua.Crew do
   defp worked(actor, claim, drain) do
     with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
          {:ok, records} <- pending(actor) do
-      held = Map.merge(drain, %{instance: actor.instance, claim: claim, slot: slot})
+      held =
+        Map.merge(drain, %{
+          instance: actor.instance,
+          athanor_id: actor.athanor_id,
+          claim: claim,
+          slot: slot
+        })
+
       worked(records, held)
     else
       {:error, :not_owner} -> {{:stopped, :not_owner}, claim, nil}
@@ -1111,6 +1163,12 @@ defmodule Aqua.Crew do
   # A thread's canvas sends, in order.
   defp lane(%Prima.OutboxRecord{kind: "card_send", snapshot: snapshot}),
     do: {:card_send, snapshot["thread_id"]}
+
+  # A page's sends of one scope, and a shared thread's of one seat.
+  defp lane(%Prima.OutboxRecord{kind: "canvas_send", snapshot: snapshot}),
+    do: {:canvas_send, snapshot["scope"]}
+
+  defp lane(%{kind: "seat", seat: seat}), do: {:seat, seat.thread_id}
 
   # ---- one record ------------------------------------------------------------
 
@@ -1188,6 +1246,150 @@ defmodule Aqua.Crew do
       end
     else
       {:error, reason} -> refused(record, reason, held)
+    end
+  end
+
+  # A put marked a send in an own thread or on the shelf: once the
+  # scope's sends pause, one message in the server's voice, sent as the
+  # person under the record's origin, names the scope's state revision
+  # the send read, in the workspace thread the scope is or, for the
+  # shelf, the daily thread current when it is accepted. Its acceptance
+  # reads the quiet again and writes the record's receipt; a workspace
+  # thread deleted or archived first receipts it with nothing landed.
+  defp work(%Prima.OutboxRecord{kind: "canvas_send", snapshot: snapshot} = record, held) do
+    scope = snapshot["scope"]
+
+    with {:ok, ctx} <- continuation(held.instance, record),
+         :quiet <- quiet(Sanctum.Context.actor(ctx), :athanor, scope, held.quiet),
+         {:ok, thread_id, standing} <- landing(ctx, scope) do
+      nudge = %{"scope" => scope, "revision" => snapshot["revision"]}
+
+      ctx
+      |> Runner.send_message(thread_id, Aqua.Reader.nudged(nudge),
+        nudge: %{scope: scope, quiet: held.quiet},
+        standing: standing,
+        payload: %{"nudge" => nudge},
+        receipt: receipt(record, held, "applied")
+      )
+      |> case do
+        {:ok, _accepted} -> {:ok, "applied"}
+        {:error, :receipted} -> {:ok, "applied"}
+        {:error, lost} when lost in [:taken, :lapsed] -> {:stop, lost}
+        {:error, {:not_quiet, _ms} = not_quiet} -> {:wait, not_quiet}
+        {:error, gone} when gone in @thread_gone -> refused(record, :workspace_gone, held)
+        {:error, reason} -> refused(record, reason, held)
+      end
+    else
+      {:not_quiet, _ms} = not_quiet -> {:wait, not_quiet}
+      {:error, gone} when gone in @thread_gone -> refused(record, :workspace_gone, held)
+      {:error, reason} -> refused(record, reason, held)
+    end
+  end
+
+  # A shared thread's marked seat: once the thread's sends pause, one
+  # message in the person's daily thread current when it is accepted, in
+  # the server's voice, sent as the person under `programmatic`, naming
+  # the thread and the marks. Its acceptance takes the marks under the
+  # thread's lock and reads the quiet again; a seat that ended, or whose
+  # marks a landing already took, lands nothing, and marks set again
+  # since they were read are read again.
+  defp work(%{kind: "seat", seat: seat}, held) do
+    %{thread_id: thread_id, user_id: user_id} = seat
+
+    with {:ok, ctx} <-
+           Sanctum.Tenancy.continuation(held.instance, user_id, held.athanor_id, "programmatic"),
+         :quiet <- quiet(Sanctum.Context.actor(ctx), {:seat, user_id}, thread_id, held.quiet),
+         {:ok, thread} <- Sanctum.SharedThreads.get(held.instance, user_id, thread_id),
+         {:ok, daily} <- Aqua.Day.current(ctx) do
+      nudge = %{
+        "thread" => thread_id,
+        "seq" => seat.told_seq,
+        "revision" => seat.told_revision
+      }
+
+      ctx
+      |> Runner.send_message(daily.id, Aqua.Reader.nudged(nudge),
+        nudge: %{
+          thread: thread_id,
+          user_id: user_id,
+          seq: seat.told_seq,
+          revision: seat.told_revision,
+          quiet: held.quiet
+        },
+        payload: %{"nudge" => thread_titled(nudge, thread.title)},
+        claim: %{claim: held.claim, slot: held.slot}
+      )
+      |> case do
+        {:ok, _accepted} -> {:ok, "applied"}
+        {:error, lost} when lost in [:taken, :lapsed, :not_owner] -> {:stop, lost}
+        {:error, {:not_quiet, _ms} = not_quiet} -> {:wait, not_quiet}
+        {:error, :marks_moved} -> remarked(thread_id, held)
+        {:error, reason} -> unmarked(reason)
+      end
+    else
+      {:not_quiet, _ms} = not_quiet -> {:wait, not_quiet}
+      {:error, reason} -> unmarked(reason)
+    end
+  end
+
+  # The scope's sends paused: `:quiet` once `quiet` seconds passed since
+  # the head's `sent_at`, else `{:not_quiet, milliseconds_left}`.
+  defp quiet(actor, reader, scope, quiet) do
+    case Arca.FrameState.read(actor, reader, scope, :head) do
+      {:ok, %{sent_at: %DateTime{} = sent_at}} ->
+        left =
+          DateTime.diff(DateTime.add(sent_at, quiet, :second), DateTime.utc_now(), :millisecond)
+
+        if left > 0, do: {:not_quiet, left}, else: :quiet
+
+      {:ok, %{}} ->
+        :quiet
+
+      {:error, _} = refused ->
+        refused
+    end
+  end
+
+  # Where a page's send lands: the shelf's in the daily thread current
+  # now, made if there is none; a workspace thread's in that thread,
+  # which an archive refuses.
+  defp landing(ctx, "daily:" <> _athanor) do
+    with {:ok, daily} <- Aqua.Day.current(ctx), do: {:ok, daily.id, nil}
+  end
+
+  defp landing(_ctx, thread_id), do: {:ok, thread_id, true}
+
+  defp thread_titled(nudge, title) when is_binary(title) and title != "",
+    do: Map.put(nudge, "title", title)
+
+  defp thread_titled(nudge, _title), do: nudge
+
+  # Marks set again since they were read: the seat read again, and worked
+  # with the marks it holds now; a seat no longer marked lands nothing.
+  defp remarked(thread_id, held) do
+    actor = Prima.Actor.in_athanor(held.instance, held.athanor_id)
+
+    case marked(actor) do
+      {:ok, seats} ->
+        case Enum.find(seats, &(&1.seat.thread_id == thread_id)) do
+          nil -> {:ok, "refused"}
+          seat -> work(seat, held)
+        end
+
+      {:error, reason} ->
+        {:wait, reason}
+    end
+  end
+
+  # A seat that lands nothing has no receipt to write: one that ended or
+  # whose marks are clear is done, and a refusal that may pass waits for
+  # the next drain.
+  defp unmarked(reason) do
+    if reason in [:seat_gone, :unmarked] or undeliverable?(reason) do
+      Logger.info("[Aqua.Crew] a marked seat lands nothing: #{inspect(reason)}")
+      {:ok, "refused"}
+    else
+      {:wait, reason}
     end
   end
 
