@@ -29,7 +29,7 @@ var groupCommandOrder = map[string][]string{
 	},
 	"security": {"key", "webhook"},
 	"admin": {
-		"log", "decision", "retention", "aqua", "mcp", "registry",
+		"log", "decision", "retention", "aqua", "programs", "connections", "registry",
 		"notify", "context", "call",
 	},
 }

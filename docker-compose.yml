@@ -16,10 +16,10 @@
 #                            reagents and tinctures; on once `cyfr up`
 #                            mints its key, off with the key empty;
 #                   backends (:4101, CYFR_LOCUS_BACKENDS_KEY) runs the
-#                            programs CYFR registers (`mcp_servers` rows
-#                            with transport `stdio` or `pipe`), one owner
-#                            a row; its one state is the kept homes on its
-#                            `homes` volume, which every snapshot holds whole.
+#                            programs CYFR registers (`programs` rows),
+#                            one owner a row; its one state is the kept
+#                            homes on its `homes` volume, which every
+#                            snapshot holds whole.
 #                 No role holds tenant state, and none sees another's key,
 #                 processes, files, port or spawns.
 #   locus-guard — Locus's egress guard: the same image running

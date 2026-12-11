@@ -1132,8 +1132,8 @@ func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
 		"they installed there, and those programs' sign-ins are removed from this CYFR. This " +
 		"cannot be undone."
 	home.mu.Lock()
-	home.pending["cnr_2"] = map[string]any{"operation": "mcp_servers.remove_disk", "preview": map[string]any{
-		"operation": "mcp_servers.remove_disk", "resource": "@mira", "athanor": "Household",
+	home.pending["cnr_2"] = map[string]any{"operation": "programs.remove_disk", "preview": map[string]any{
+		"operation": "programs.remove_disk", "resource": "@mira", "athanor": "Household",
 		"details": map[string]any{"name": "@mira", "consequences": said},
 	}}
 	home.mu.Unlock()
