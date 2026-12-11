@@ -612,6 +612,23 @@ defmodule Opus.TinctureTest do
       assert ScriptedWorker.calls() == []
     end
 
+    test "a frame whose share is of another tincture runs nothing", %{
+      terry: terry,
+      alice: alice
+    } do
+      worker!([%{"answer" => 1}])
+      _other = tincture!(terry, "tinc-other")
+      other = share!(terry, "t:local.tinc-other")
+
+      assert {:error, %Prima.Refusal{class: :not_found}} =
+               Opus.Tincture.invoke(
+                 framed(alice, terry, other, "tinc-shared"),
+                 args("tinc-shared")
+               )
+
+      assert ScriptedWorker.calls() == []
+    end
+
     test "a share's cap reached refuses the visit at admission, and nothing runs",
          %{terry: terry, alice: alice, share: share} do
       worker!([%{"answer" => 1}])
