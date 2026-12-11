@@ -33,10 +33,12 @@ defmodule Opus.Tincture do
   so the owner's own answers, keys, budget, root slot and storage serve
   it, and the visitor chooses nothing of what it may reach. Its root
   names the visitor and counts one use of the share under its caps in its
-  admission's transaction, which reads the share again
+  admission's transaction, which reads the share again and the frame's
+  credential row, named by the id the context's frame carries
   (`Arca.Execution.admit/3`): a share revoked, narrowed or no longer
-  holding the visitor refuses the run, with nothing run or counted, as a
-  missing tincture.
+  holding the visitor, and a frame whose credential ended since the call
+  was admitted (the window closed or suspended, the visitor signed out),
+  refuse the run, with nothing run or counted, as a missing tincture.
 
   The arguments are the gate's cast of the declared operation's
   (`Opus.Providers.Tincture`); the gate is their one validator, and the
@@ -132,7 +134,8 @@ defmodule Opus.Tincture do
   # it. A visit's run is the owner's: the tincture's own context built
   # from the owner's, rooted at the release the frame pinned, its caller
   # the tincture, naming the visitor and the share's use its admission
-  # counts. Any other frame's run is its tincture's: the tincture's own
+  # counts, from the frame whose credential row the gate read, which the
+  # admission reads again. Any other frame's run is its tincture's: the tincture's own
   # context, correlated by the request the gate filed this call under and
   # started on the frame's admission path (the root's row records the
   # frame's origin), its caller the tincture the frame's credential pins.
@@ -152,7 +155,8 @@ defmodule Opus.Tincture do
        share_use: %{
          share_id: share.id,
          user_id: ctx.user_id,
-         admitted: %{audience: share.audience, thread_id: share.thread_id}
+         admitted: %{audience: share.audience, thread_id: share.thread_id},
+         credential_id: ctx.frame.id
        }
      ]}
   end

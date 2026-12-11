@@ -804,6 +804,8 @@ defmodule Arca.UnscopedQuerySeamTest do
     {"apps/arca/lib/arca/shares.ex", "revoke_all"} => "the declared restore revokes every share",
     {"apps/arca/lib/arca/frame_state.ex", "visited"} =>
       "one share, by the id a visit's frame credential row names, read in a caller's transaction",
+    {"apps/arca/lib/arca/frame_credentials.ex", "visiting?"} =>
+      "one visit's frame credential row, by the id its gate read, in the share owner's admission",
     {"apps/arca/lib/arca/share_usage.ex", "sweep"} => "use rows swept by age in every athanor"
   }
 

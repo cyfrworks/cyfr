@@ -165,14 +165,18 @@ defmodule Arca.Execution do
     claimant's slow admission starts nothing. A row that names a
     `schedule_id` runs an occurrence, and is refused the same way
     without one.
-  - `:share_use` — `%{share_id, user_id, admitted}` of a visit's root: the
-    share of the root's athanor its visitor `user_id` was admitted through,
-    under the audience `admitted`. One use is counted
-    (`Arca.ShareUsage.claim!/4`) right after the standing check, in the
-    same transaction, so a root refused later counts nothing. A share
-    absent, no longer active, whose audience moved or no longer holds the
-    visitor is refused `{:error, :share_not_admitted}`, and one whose set
-    cap is reached `{:error, :connection_cap}`, each with nothing written.
+  - `:share_use` — `%{share_id, user_id, admitted, credential_id}` of a
+    visit's root: the share of the root's athanor its visitor `user_id` was
+    admitted through, under the audience `admitted`, from the frame whose
+    credential row, in the visitor's athanor, has the id `credential_id`.
+    Right after the standing check, in the same transaction, the row is
+    read (`Arca.FrameCredentials.visiting?/3`) and one use is counted
+    (`Arca.ShareUsage.claim!/4`), so a root refused later counts nothing.
+    A frame credential no longer live, not the visitor's or naming
+    another share, and a share absent, no longer active, whose audience
+    moved or no longer holds the visitor, are refused
+    `{:error, :share_not_admitted}`, and a share whose set cap is reached
+    `{:error, :connection_cap}`, each with nothing written.
 
   A root's `:visitor_id` attr names the person who visited the share its
   run was admitted through (`:share_use`); no other row names one.
@@ -287,9 +291,10 @@ defmodule Arca.Execution do
       # is written or locked; a child's grant is its parent's stamp.
       Arca.ExecutionStanding.verify!(grant, verify)
 
-      # A visit's use of its share, read and counted here, after the
-      # standing: who may start a visit's run is the share as this
-      # transaction reads it, never an earlier read.
+      # A visit's frame and its use of its share, read and counted here,
+      # after the standing: who may start a visit's run is the frame's
+      # credential and the share as this transaction reads them, never an
+      # earlier read.
       share_used!(actor, Keyword.get(opts, :share_use))
 
       # Who holds the attempt: a worker service's boot, or, held here, the
@@ -399,13 +404,22 @@ defmodule Arca.Execution do
   end
 
   # One use of a visit's share, under its caps, or the admission's
-  # rollback: a share that no longer admits the visitor, or a set cap
-  # reached.
+  # rollback: a frame whose credential row, in the visitor's athanor, no
+  # longer stands for a visit of the share by the visitor, a share that no
+  # longer admits the visitor, or a set cap reached.
   # arca:db-raise-ok inside admit's transaction
   defp share_used!(_actor, nil), do: :ok
 
-  defp share_used!(actor, %{share_id: share_id, user_id: user_id, admitted: admitted})
-       when is_binary(share_id) and is_binary(user_id) do
+  defp share_used!(actor, %{
+         share_id: share_id,
+         user_id: user_id,
+         admitted: admitted,
+         credential_id: credential_id
+       })
+       when is_binary(share_id) and is_binary(user_id) and is_binary(credential_id) do
+    unless Arca.FrameCredentials.visiting?(credential_id, share_id, user_id),
+      do: Arca.Repo.rollback(:share_not_admitted)
+
     case Arca.ShareUsage.claim!(actor, share_id, user_id, admitted) do
       {:ok, _counted} -> :ok
       {:error, {:connection_cap, _reset_at}} -> Arca.Repo.rollback(:connection_cap)

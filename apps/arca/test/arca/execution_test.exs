@@ -1328,17 +1328,28 @@ defmodule Arca.ExecutionTest do
 
   describe "a visit's root" do
     # The owner Terry's tincture is visited by Alice, through a share of
-    # Terry's athanor: the root is Terry's, in Terry's athanor, naming Alice.
+    # Terry's athanor, from a frame whose credential's row, in Alice's own
+    # athanor, names the share: the root is Terry's, in Terry's athanor,
+    # naming Alice.
     setup do
       terry = Arca.Test.Shares.owner!()
-      alice = Arca.Test.Shares.person!()
+      visitor = Arca.Test.Shares.owner!()
       entry = Arca.Test.Shares.entry!(terry.actor)
       share = Arca.Test.Shares.share!(terry.actor, entry.id)
-      {:ok, terry: terry, alice: alice, share: share}
+
+      {:ok,
+       terry: terry,
+       visitor: visitor,
+       alice: visitor.user,
+       share: share,
+       frame: Arca.Test.Shares.visit_frame!(visitor, share)}
     end
 
-    defp visit_root(terry, share, visitor, admitted, opts \\ []) do
+    # The root of a visit from the frame credential `frame`, its visitor
+    # the frame's person.
+    defp visit_root(terry, share, frame, admitted, opts \\ []) do
       id = "exec_visit_#{System.unique_integer([:positive])}"
+      visitor = frame.user_id
 
       answer =
         Execution.admit(
@@ -1356,7 +1367,12 @@ defmodule Arca.ExecutionTest do
           [
             grant: Arca.Test.Actor.grant(terry.athanor.id),
             verify: &Arca.Test.Actor.admits/1,
-            share_use: %{share_id: share.id, user_id: visitor, admitted: admitted}
+            share_use: %{
+              share_id: share.id,
+              user_id: visitor,
+              admitted: admitted,
+              credential_id: frame.id
+            }
           ] ++ opts
         )
 
@@ -1380,8 +1396,8 @@ defmodule Arca.ExecutionTest do
     @everyone %{audience: "everyone", thread_id: nil}
 
     test "names its visitor and counts one use of the share in its admission",
-         %{terry: terry, alice: alice, share: share} do
-      assert {{:ok, %{execution: root}}, id} = visit_root(terry, share, alice.id, @everyone)
+         %{terry: terry, alice: alice, share: share, frame: frame} do
+      assert {{:ok, %{execution: root}}, id} = visit_root(terry, share, frame, @everyone)
 
       assert root.visitor_id == alice.id
       assert %{visitor_id: visitor, athanor_id: athanor} = Arca.Repo.get!(Row, id)
@@ -1390,13 +1406,13 @@ defmodule Arca.ExecutionTest do
     end
 
     test "refused at admission after its claim, it leaves the use: nothing written or counted",
-         %{terry: terry, alice: alice, share: share} do
+         %{terry: terry, share: share, frame: frame} do
       Arca.Test.Lease.hold!()
 
       # An attempt held for an opening that ended is refused after the
       # share was read and its use claimed, in the same transaction.
       {answer, id} =
-        visit_root(terry, share, alice.id, @everyone, boot_id: Prima.Instance.new_activation())
+        visit_root(terry, share, frame, @everyone, boot_id: Prima.Instance.new_activation())
 
       assert answer == {:error, :not_owner}
       no_run!(id)
@@ -1404,10 +1420,10 @@ defmodule Arca.ExecutionTest do
     end
 
     test "a revoke committed before admission refuses it, with no run and no charge",
-         %{terry: terry, alice: alice, share: share} do
+         %{terry: terry, share: share, frame: frame} do
       {:ok, _} = Arca.Shares.revoke(terry.actor, share.id)
 
-      {answer, id} = visit_root(terry, share, alice.id, @everyone)
+      {answer, id} = visit_root(terry, share, frame, @everyone)
 
       assert answer == {:error, :share_not_admitted}
       assert Execution.barrier_refusal?(:share_not_admitted)
@@ -1416,17 +1432,17 @@ defmodule Arca.ExecutionTest do
     end
 
     test "a thread share's seat ended before admission refuses it, with no run and no charge",
-         %{terry: terry, alice: alice, share: share} do
+         %{terry: terry, alice: alice, share: share, frame: frame} do
       thread = Arca.Test.Shares.thread!([terry.user.id, alice.id])
       to_thread = %{audience: "thread", thread_id: thread.id}
       {:ok, _} = Arca.Shares.set_audience(terry.actor, share.id, @everyone, to_thread)
 
-      assert {{:ok, _seated}, _id} = visit_root(terry, share, alice.id, to_thread)
+      assert {{:ok, _seated}, _id} = visit_root(terry, share, frame, to_thread)
 
       {:ok, _left} =
         Arca.SharedThreadMembers.leave(Arca.Test.Actor.platform(), thread.id, alice.id)
 
-      {answer, id} = visit_root(terry, share, alice.id, to_thread)
+      {answer, id} = visit_root(terry, share, frame, to_thread)
 
       assert answer == {:error, :share_not_admitted}
       no_run!(id)
@@ -1434,14 +1450,14 @@ defmodule Arca.ExecutionTest do
     end
 
     test "a share of another athanor admits no root here",
-         %{terry: terry, alice: alice, share: share} do
+         %{terry: terry, share: share, frame: frame} do
       other = Arca.Test.Shares.owner!()
 
       {answer, id} =
         visit_root(
           %{terry | athanor: other.athanor, user: other.user},
           share,
-          alice.id,
+          frame,
           @everyone
         )
 
@@ -1450,12 +1466,37 @@ defmodule Arca.ExecutionTest do
       assert used(terry, share) == 0
     end
 
+    test "a frame credential no longer live, or of another share, refuses it, with no run " <>
+           "and no charge, while the share still admits its visitor",
+         %{terry: terry, visitor: visitor, share: share, frame: frame} do
+      suspended = Arca.Test.Shares.visit_frame!(visitor, share)
+      other = Arca.Test.Shares.share!(terry.actor, Arca.Test.Shares.entry!(terry.actor).id)
+
+      {:ok, _} = Arca.FrameCredentials.revoke(visitor.actor, frame.id)
+      {:ok, _} = Arca.FrameCredentials.suspend(visitor.actor, suspended.id)
+
+      for ended <- [frame, suspended, Arca.Test.Shares.visit_frame!(visitor, other)] do
+        {answer, id} = visit_root(terry, share, ended, @everyone)
+
+        assert answer == {:error, :share_not_admitted}
+        no_run!(id)
+      end
+
+      assert used(terry, share) == 0
+
+      # The share admits Alice all along: her live frame's visit runs.
+      assert {{:ok, _root}, _id} =
+               visit_root(terry, share, Arca.Test.Shares.visit_frame!(visitor, share), @everyone)
+
+      assert used(terry, share) == 1
+    end
+
     test "a set cap reached refuses it as the cap, with no run",
-         %{terry: terry, alice: alice, share: share} do
+         %{terry: terry, share: share, frame: frame} do
       {:ok, _} = Arca.Shares.set_caps(terry.actor, share.id, 1, nil)
 
-      assert {{:ok, _first}, _id} = visit_root(terry, share, alice.id, @everyone)
-      {answer, id} = visit_root(terry, share, alice.id, @everyone)
+      assert {{:ok, _first}, _id} = visit_root(terry, share, frame, @everyone)
+      {answer, id} = visit_root(terry, share, frame, @everyone)
 
       assert answer == {:error, :connection_cap}
       no_run!(id)
