@@ -456,7 +456,7 @@ describe("a shared thread", () => {
 })
 
 describe("a change's base", () => {
-  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived, and a stale answer closes it on the card as it stands", async () => {
+  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived; a stale answer keeps it open on the person's words, now on revision 2, to save again or cancel", async () => {
     const first = card("vb_based", 1, {title: "Book the ferry", text: "Before Friday"})
     const later = {...first, text: "Before Thursday", revision: 2}
     const at = (...items) => village(pictured([...workspace.picture, ...items]), NOW).things.find((t) => t.card.id === "vb_based").card
@@ -464,11 +464,23 @@ describe("a change's base", () => {
     const edit = openEdit(at(first))
     assert.equal(edit.base, 1)
     assert.equal(at(first, later).text, "Before Thursday")
+    // Before the person saves, the Edit says the card changed.
+    assert.equal(model.editNote(edit, at(first, later)), model.CHANGED)
+    assert.equal(model.CHANGED, "Someone changed this card meanwhile. Your words stay here until you save or cancel.")
+    assert.equal(model.editNote(edit, at(first)), null)
+    const values = {title: "Book the early ferry", text: "Before Friday"}
     answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
-    assert.equal(await saveEdit(cyfr, edit, {title: "Book the early ferry", text: "Before Friday"}), STALE)
+    assert.equal(await saveEdit(cyfr, edit, values), model.UNSAVED)
+    assert.equal(model.UNSAVED, "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.")
     assert.deepEqual(calls.card, [[{card: "vb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
-    assert.equal(openEdit(at(first, later)).base, 2)
-    assert.match(page(), /if \(words === undefined\) return;[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if \(words === null \|\| words === STALE\) stop\(\);\s*if \(words !== null\) say\(words\);/)
+    // Told, the person saves again over revision 2.
+    assert.equal(edit.base, 2)
+    assert.equal(model.editNote(edit, at(first, later)), null)
+    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.deepEqual(calls.card[1], [{card: "vb_based", act: "change", set: {title: "Book the early ferry"}, base: 2}])
+    // Only a Save that stands closes Edit, and the open Edit says what changed.
+    assert.match(page(), /if \(words === undefined\) return;\s*(?:\/\/[^\n]*\n\s*)*if \(words === null\) stop\(\);\s*else say\(words\);/)
+    assert.match(page(), /\{editNote\(edit, card\) && <p className="reason">\{editNote\(edit, card\)\}<\/p>\}/)
   })
 })
 

@@ -1003,8 +1003,10 @@ const CARD_REFUSED = new Map([
   ["uncertain", "No answer came: the card shows what stands"],
 ]);
 
-async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {
+// `heard` hears the send's answer itself.
+async function sendCard(sdk: Sdk, act: Act, heard: (answer: Sent) => void = () => {}): Promise<string | null> {
   const answer = await sdk.card([act]);
+  heard(answer);
   if (answer.outcome === "accepted") return null;
   if (answer.outcome === "cancelled") return "Nothing was sent";
   return CARD_REFUSED.get(text(answer.reason)) ?? "Not sent";
@@ -1100,6 +1102,17 @@ export function openEdit(card: CardView): Edit {
   return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, sent: false };
 }
 
+// What an open Edit says once its card changed after the Edit began.
+export const CHANGED = "Someone changed this card meanwhile. Your words stay here until you save or cancel.";
+
+export function editNote(edit: Edit, card: CardView): string | null {
+  return card.revision > edit.base ? CHANGED : null;
+}
+
+// What a Save refused `stale` says: the person's words stay in Edit, which
+// now names the card's revision that stands as its base.
+export const UNSAVED = "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.";
+
 // The change Save makes: the fields the person changed from what they read
 // when Edit opened; null when they changed nothing.
 export function editAct(edit: Edit, values: { title: string; text: string }): Act | null {
@@ -1110,8 +1123,10 @@ export function editAct(edit: Edit, values: { title: string; text: string }): Ac
 }
 
 // Saves an Edit, for the person's Save. Its answer is null once the change
-// stands or nothing changed, the words said when it was not taken, and
-// undefined for a Save pressed while one is on its way or stands.
+// stands or nothing changed, the words said when it was not taken (UNSAVED
+// for one refused `stale`, the Edit then based on the revision that
+// stands), and undefined for a Save pressed while one is on its way or
+// stands.
 export function saveEdit(
   sdk: Sdk,
   edit: Edit,
@@ -1123,10 +1138,14 @@ export function saveEdit(
   if (act === null) return Promise.resolve(null);
   edit.sent = true;
   sending(true);
-  return sendCard(sdk, act).then((said) => {
+  // A stale Save's Edit takes the revision that stands as its base.
+  const heard = (answer: Sent) => {
+    if (text(answer.reason) === "stale" && typeof answer.revision === "number") edit.base = answer.revision;
+  };
+  return sendCard(sdk, act, heard).then((said) => {
     if (said !== null) edit.sent = false;
     sending(false);
-    return said;
+    return said === STALE ? UNSAVED : said;
   });
 }
 

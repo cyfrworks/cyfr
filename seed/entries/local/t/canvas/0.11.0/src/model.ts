@@ -869,8 +869,10 @@ const CARD_REFUSED = new Map([
   ["uncertain", "No answer came: the card shows what stands"],
 ]);
 
-async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {
+// `heard` hears the send's answer itself.
+async function sendCard(sdk: Sdk, act: Act, heard: (answer: Sent) => void = () => {}): Promise<string | null> {
   const answer = await sdk.card([act]);
+  heard(answer);
   if (answer.outcome === "accepted") return null;
   if (answer.outcome === "cancelled") return "Nothing was sent";
   return CARD_REFUSED.get(text(answer.reason)) ?? "Not sent";
@@ -975,6 +977,53 @@ export function openEdit(card: CardView): Edit {
   return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, sent: false };
 }
 
+// An open Edit and the words in it, kept per card here and not in the card
+// drawn: a change made on another screen can draw the card again elsewhere
+// (inside a group, or out of one), and the Edit drawn there finds the
+// person's words.
+export interface Editing {
+  edit: Edit;
+  values: { title: string; text: string };
+}
+
+const editing = new Map<string, Editing>();
+
+// The Edit open on `card`, or null.
+export function editingOf(card: CardView): Editing | null {
+  return editing.get(card.id) ?? null;
+}
+
+// Opens an Edit of `card`, for the person's press on Edit.
+export function beginEdit(card: CardView): Editing {
+  const edit = openEdit(card);
+  const open = { edit, values: edit.read };
+  editing.set(card.id, open);
+  return open;
+}
+
+// Keeps the words the person wrote in an open Edit, and answers it.
+export function keepWords(open: Editing, values: { title: string; text: string }): Editing {
+  const next = { ...open, values };
+  editing.set(open.edit.card, next);
+  return next;
+}
+
+// Closes an Edit, letting its words go: Cancel, or a Save that stands.
+export function endEdit(open: Editing): void {
+  editing.delete(open.edit.card);
+}
+
+// What an open Edit says once its card changed after the Edit began.
+export const CHANGED = "Someone changed this card meanwhile. Your words stay here until you save or cancel.";
+
+export function editNote(edit: Edit, card: CardView): string | null {
+  return card.revision > edit.base ? CHANGED : null;
+}
+
+// What a Save refused `stale` says: the person's words stay in Edit, which
+// now names the card's revision that stands as its base.
+export const UNSAVED = "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.";
+
 // The change Save makes of `edit`: the fields the person changed from what
 // they read when Edit opened, so a change of Aqua's to the other field
 // stands; null when they changed nothing.
@@ -989,7 +1038,8 @@ export function editAct(edit: Edit, values: { title: string; text: string }): Ac
 // once. Its answer is null once the change stands, or when nothing
 // changed and nothing is sent, which closes Edit; the words said when it
 // was not taken, Edit staying open on the person's text to be saved
-// again, but for STALE, which closes it on the card as it stands now; and
+// again (UNSAVED for one refused `stale`, the Edit then based on the
+// revision that stands); and
 // undefined for a Save pressed while one is on its way or
 // stands, which does nothing. `sending` hears when a send is on its way,
 // so Canvas.tsx offers no Save meanwhile.
@@ -1004,11 +1054,15 @@ export function saveEdit(
   if (act === null) return Promise.resolve(null);
   edit.sent = true;
   sending(true);
-  return sendCard(sdk, act).then((said) => {
+  // A stale Save's Edit takes the revision that stands as its base.
+  const heard = (answer: Sent) => {
+    if (text(answer.reason) === "stale" && typeof answer.revision === "number") edit.base = answer.revision;
+  };
+  return sendCard(sdk, act, heard).then((said) => {
     // A refused or dropped Save may be pressed again.
     if (said !== null) edit.sent = false;
     sending(false);
-    return said;
+    return said === STALE ? UNSAVED : said;
   });
 }
 

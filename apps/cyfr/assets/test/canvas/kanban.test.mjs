@@ -417,17 +417,49 @@ describe("a change's base", () => {
   const later = {...first, text: "Before Thursday", revision: 2}
   const at = (items) => card(board(pictured([...workspace.picture, ...items])), "Book the ferry")
 
-  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived, and a stale answer closes it on the card as it stands", async () => {
+  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived; a stale answer keeps it open on the person's words, now on revision 2, to save again or cancel", async () => {
     const {cyfr, calls, answers} = sdk()
     const edit = openEdit(at([first]))
     assert.equal(edit.base, 1)
     assert.equal(at([first, later]).text, "Before Thursday")
+    const values = {title: "Book the early ferry", text: "Before Friday"}
     answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
-    assert.equal(await saveEdit(cyfr, edit, {title: "Book the early ferry", text: "Before Friday"}), STALE)
+    assert.equal(await saveEdit(cyfr, edit, values), model.UNSAVED)
+    assert.equal(model.UNSAVED, "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.")
     assert.deepEqual(calls.card, [[{card: "kb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
-    // Drawn again, the card is edited from revision 2.
-    assert.equal(openEdit(at([first, later])).base, 2)
-    assert.match(component("CardItem"), /if \(reason === null \|\| reason === STALE\) setEdit\(null\);\s*say\(reason\);/)
+    // Told, the person saves again over revision 2.
+    assert.equal(edit.base, 2)
+    assert.equal(model.editNote(edit, at([first, later])), null)
+    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.deepEqual(calls.card[1], [{card: "kb_based", act: "change", set: {title: "Book the early ferry"}, base: 2}])
+    // Only a Save that stands closes Edit.
+    assert.match(component("CardItem"), /if \(reason === undefined\) return;\s*if \(reason === null\) close\(\);\s*say\(reason\);/)
+  })
+
+  test("an Edit open while its card is moved on another screen keeps the person's words where the card is drawn now, and says the card changed", () => {
+    const before = at([first])
+    const open = model.beginEdit(before)
+    assert.deepEqual(open.values, {title: "Book the ferry", text: "Before Friday"})
+    model.keepWords(open, {title: "Book the early ferry", text: "Before Friday"})
+    // Someone moves it to Doing: revision 2, drawn in another column.
+    const moved = card(board(pictured([...workspace.picture, first, {...first, revision: 2, params: {column: "doing"}}])), "Book the ferry")
+    assert.equal([before.column, moved.column].join(), "new,doing")
+    const found = model.editingOf(moved)
+    assert.deepEqual(found.values, {title: "Book the early ferry", text: "Before Friday"})
+    assert.equal(found.edit.base, 1)
+    assert.equal(model.editNote(found.edit, moved), model.CHANGED)
+    assert.equal(model.CHANGED, "Someone changed this card meanwhile. Your words stay here until you save or cancel.")
+    assert.equal(model.editNote(found.edit, before), null)
+    // The card drawn in its new column is a new CardItem: it takes the
+    // open Edit from the model, never from state of its own.
+    const item = component("CardItem")
+    assert.match(item, /const \[open, setOpen\] = useState<Editing \| null>\(\(\) => editingOf\(card\)\);/)
+    assert.doesNotMatch(item, /useState<Edit \| null>/)
+    assert.match(item, /onChange=\{\(event\) => write\(\{ \.\.\.open\.values, title: event\.target\.value \}\)\}/)
+    assert.match(item, /\{editNote\(open\.edit, card\) && <p className="reason">\{editNote\(open\.edit, card\)\}<\/p>\}/)
+    // Cancel lets the words go.
+    model.endEdit(found)
+    assert.equal(model.editingOf(moved), null)
   })
 
   test("a drag begun on revision 1 moves with base 1, and a stale answer lets the move go so the card stands where revision 2 keeps it", async () => {

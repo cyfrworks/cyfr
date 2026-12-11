@@ -6,12 +6,12 @@ import {
   LABEL,
   LOOKS,
   SAID_MS,
-  STALE,
   answerCard,
   boundWords,
   deliveryNote,
   dismissCard,
   draftOf,
+  editNote,
   emptyWords,
   keepDraft,
   layout,
@@ -557,10 +557,10 @@ function CardBody({
     edit &&
     saveEdit(cyfr, edit, values, setSending).then((words) => {
       if (words === undefined) return;
-      // A Save refused `stale` closes too: the card is drawn again as it
-      // stands now, to be edited from there.
-      if (words === null || words === STALE) stop();
-      if (words !== null) say(words);
+      // Only a Save that stands closes Edit; one refused keeps the person's
+      // words in it, to be saved again or cancelled.
+      if (words === null) stop();
+      else say(words);
     });
 
   const meta = [card.key, card.kindWord, thing.state].filter(Boolean).join(" · ");
@@ -575,6 +575,7 @@ function CardBody({
         <div className="edit">
           <input ref={titleInput} aria-label="Title" value={values.title} onChange={(event) => setValues({ ...values, title: event.target.value })} />
           <textarea aria-label="Text" rows={3} value={values.text} onChange={(event) => setValues({ ...values, text: event.target.value })} />
+          {editNote(edit, card) && <p className="reason">{editNote(edit, card)}</p>}
           <div className="a">
             {!sending && (
               <button type="button" className="btn primary" onClick={save}>
