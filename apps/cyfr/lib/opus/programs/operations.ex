@@ -442,8 +442,13 @@ defmodule Opus.Programs.Operations do
         {:ok, row} ->
           {:ok, ctx |> connect(row) |> with_warnings(row)}
 
+        # One name space holds programs and connections: the holder may be
+        # either, so the sentence names both.
         {:error, :exists} ->
-          {:error, {:conflict, "'#{name}' already exists — change it with update"}}
+          {:error,
+           {:conflict,
+            "'#{name}' is already used by a program or a connection: " <>
+              "change that one or choose another name"}}
 
         {:error, :server_cap} ->
           {:error, {:limit_reached, :max_external_servers_per_athanor, cap}}

@@ -317,6 +317,36 @@ defmodule Opus.Programs.OperationsTest do
     assert {:error, :not_found} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "third")
   end
 
+  test "an add whose name a connection holds is refused as a conflict naming both kinds",
+       %{ctx: ctx} do
+    _fake = backends!()
+
+    {:ok, _connection} =
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "claude-code",
+        url: "https://api.github.com/mcp"
+      })
+
+    assert {:error, {:conflict, sentence} = reason} =
+             Sanctum.TestContext.confirming(ctx, fn person ->
+               Operations.handle("programs", person, %{
+                 "action" => "create",
+                 "name" => "claude-code",
+                 "config" => @program_config
+               })
+             end)
+
+    assert sentence ==
+             "'claude-code' is already used by a program or a connection: " <>
+               "change that one or choose another name"
+
+    assert %Prima.Refusal{class: :conflict} = Prima.Refusal.classify(reason)
+
+    assert {:error, :not_found} =
+             Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "claude-code")
+  end
+
   test "list names the talk and the vault entries the env reads", %{ctx: ctx} do
     insert!(ctx, Map.merge(@program_row, %{name: "listed", talk: "mcp"}))
 
