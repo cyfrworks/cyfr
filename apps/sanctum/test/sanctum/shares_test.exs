@@ -1781,6 +1781,40 @@ defmodule Sanctum.SharesTest do
       assert byte_size(kept) == Prima.Confirmation.Preview.max_text() - byte_size("…") - 1
     end
 
+    # What is distinct is decided on the whole answer: answers that read
+    # alike only once cut are each shown, and the rest counted.
+    test "answers that differ only past the confirmation's bound are each shown, and the " <>
+           "count of the rest counts them",
+         %{terry: terry} do
+      reference = tincture!(terry, ["r:acme.tables"])
+      "t:local." <> name = reference
+      reagent!(terry, "acme", "tables")
+      prefix = Enum.join(List.duplicate(String.duplicate("a", 202), 5), "/") <> "/"
+
+      for n <- 1000..1065 do
+        path = prefix <> Integer.to_string(n)
+        assert byte_size(path) == 1019
+        line = "storage write " <> path
+
+        assert {:ok, _row} =
+                 Sanctum.Questions.set(
+                   terry,
+                   "acme",
+                   "tables",
+                   line,
+                   Sanctum.Questions.line_digest(line),
+                   %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local." <> name}}
+                 )
+      end
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+
+      details = Jason.decode!(confirmation!(terry, id).preview)["details"]
+      assert {length(details["storage"]), details["storage_more"]} == {64, "2 more"}
+      assert Enum.all?(details["storage"], &String.ends_with?(&1, "…"))
+    end
+
     # A visit's run uses its owner's own entries alone, and only answers
     # that stand: the card lists nothing else.
     test "a share's card lists what a visit's run can use now: no key shared with the owner, " <>

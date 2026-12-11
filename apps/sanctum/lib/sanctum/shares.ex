@@ -992,12 +992,13 @@ defmodule Sanctum.Shares do
 
   # A tincture share's card: the reagents its manifest names, the owner's
   # standing answers for them a visit's run would use now, by kind, never
-  # a value, and what a visit spends and opens.
+  # a value, and what a visit spends and opens. What is distinct is decided
+  # on the whole item, before any cut (`bounded/2`).
   defp card(reagents, answers, shared?) do
     by_kind =
       Enum.reduce(answers, %{}, fn answer, acc ->
         case answer_item(answer) do
-          {kind, item} -> Map.update(acc, kind, [fitted(item)], &[fitted(item) | &1])
+          {kind, item} -> Map.update(acc, kind, [item], &[item | &1])
           nil -> acc
         end
       end)
@@ -1031,15 +1032,13 @@ defmodule Sanctum.Shares do
     ]
   end
 
-  # A list past the confirmation's bound shows its first items and the
-  # count of the rest.
+  # A list of distinct items past the confirmation's bound shows its first
+  # items and the count of the rest; each shown item is cut last, so two
+  # that read alike once cut both show.
   defp bounded(name, items) do
-    max = Prima.Confirmation.Preview.max_list()
-
-    case Enum.split(items, max) do
-      {shown, []} -> [{name, shown}]
-      {shown, rest} -> [{name, shown}, {name <> "_more", "#{length(rest)} more"}]
-    end
+    {shown, rest} = Enum.split(items, Prima.Confirmation.Preview.max_list())
+    shown = {name, Enum.map(shown, &fitted/1)}
+    if rest == [], do: [shown], else: [shown, {name <> "_more", "#{length(rest)} more"}]
   end
 
   # An item the confirmation's bound cannot hold whole, cut to it at a
