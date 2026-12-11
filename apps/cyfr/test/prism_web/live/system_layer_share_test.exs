@@ -524,6 +524,7 @@ defmodule PrismWeb.SystemLayerShareTest do
       card = details(view, preview)
 
       assert card["Shared with"] == "thread"
+      assert card["The chat"] == plans.title
       assert card["Reagents it runs"] == "r:acme.weather"
       assert length(String.split(card["Addresses it may reach"], ", ")) == 64
       assert card["More addresses"] == "1 more"
