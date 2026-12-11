@@ -446,6 +446,22 @@ defmodule Aqua.ThreadListTest do
 
       digest = "sha256:" <> String.duplicate("c", 64)
       :ok = Arca.put(ada.actor, ["data", "board", "index.html"], "<p>board</p>")
+      # A started turn of the placer's: a page is placed in an Aqua's turn.
+      {:ok, day} = Arca.Test.Days.thread(ada.actor)
+
+      {:ok, %{turn: accepted}} =
+        Arca.TurnStorage.accept_message(ada.actor, day.id, %{
+          message: %{author: ada.actor.user_id, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: ada.actor.user_id, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(ada.actor, accepted.id, %{
+          grant: Arca.Test.Actor.grant(ada.actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: accepted.fence
+        })
 
       {:ok, %{placed: true}} =
         Arca.SharedThreads.set_page(
@@ -455,11 +471,16 @@ defmodule Aqua.ThreadListTest do
           %{
             reference: "t:acme.board:1.0.0",
             digest: digest,
-            manifest: %{"tincture" => %{"canvas" => %{}}},
+            manifest: %{"tincture" => %{"canvas" => %{}, "entry" => "index.html"}},
             source: ada.actor,
             segments: ["data", "board"]
           },
-          nil
+          %{
+            actor: ada.actor,
+            id: turn.id,
+            attrs: %{fence: turn.fence},
+            verify: &Arca.Test.Actor.admits/1
+          }
         )
 
       for who <- [ada, bob] do
