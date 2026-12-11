@@ -14,7 +14,8 @@
 // revision (`none` once removed or never kept) and, in `data-picture`,
 // whether what it draws is a whole picture the stream handed it
 // (`whole` from its `snapshot` until a `resync`, `pending` before), with
-// `data-pictures` counting the pictures it took; `#heard` one item per
+// `data-pictures` counting the pictures it took and `data-picture-revision`
+// the revision its `snapshot` named (`none` before one); `#heard` one item per
 // tell heard, `#waved` the last wave this page told, and `#said` the
 // last put's answer, with the revision it names: a put saved is saved at a
 // revision no other put's answer names.
@@ -23,7 +24,7 @@ const KEY = "spot"
 const root = document.getElementById("root")
 root.innerHTML = `
   <h1>state board</h1>
-  <p id="spot" data-value="none" data-revision="0" data-picture="pending" data-pictures="0">nothing kept</p>
+  <p id="spot" data-value="none" data-revision="0" data-picture="pending" data-pictures="0" data-picture-revision="none">nothing kept</p>
   <p>
     <button id="move" type="button">Move</button>
     <button id="clear" type="button">Clear</button>
@@ -69,9 +70,11 @@ function onState(event) {
   if (event.event === "resync") {
     held = { value: null, revision: 0 }
     spotEl.dataset.picture = "pending"
+    spotEl.dataset.pictureRevision = "none"
   }
   if (event.event === "snapshot") {
     spotEl.dataset.picture = "whole"
+    spotEl.dataset.pictureRevision = Number.isInteger(event.revision) ? String(event.revision) : "none"
     spotEl.dataset.pictures = String(Number(spotEl.dataset.pictures) + 1)
   }
   const item = event.data

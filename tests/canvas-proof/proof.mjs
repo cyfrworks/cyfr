@@ -1687,6 +1687,7 @@ const boardState = (frame) =>
       revision: Number(spot.dataset.revision),
       picture: spot.dataset.picture,
       pictures: Number(spot.dataset.pictures),
+      picture_revision: spot.dataset.pictureRevision === "none" ? null : Number(spot.dataset.pictureRevision),
       said: (({ outcome, revision }) => ({ outcome, revision: revision === "" ? null : Number(revision) }))(document.getElementById("said").dataset),
       waved: document.getElementById("waved").dataset.wave,
       heard: [...document.querySelectorAll("#heard li")].map((li) => ({ wave: li.dataset.wave, from: li.dataset.from })),
@@ -1704,7 +1705,8 @@ const pressBoard = (frame, id, hand) => (hand ? frame.locator(`#${id}`).tap() : 
 // reload draws it gone; a wave told on one screen reaches the other and
 // never its sender. Each put's answer is read as that put's own: saved at
 // the revision the other screen draws the put at, which no earlier put's
-// answer names. Broken, the other screen keeps its old value, a put's
+// answer names; a reload's picture names the revision of the last put
+// before it. Broken, the other screen keeps its old value, a put's
 // answer never comes, or the sender hears its own wave.
 async function stepStateBoard(page, name, viewport) {
   const hand = viewport.posture === "hand";
@@ -1782,9 +1784,9 @@ async function stepStateBoard(page, name, viewport) {
     note("state_board", name,
       !memberHoldsBoard &&
         saved(observed.first_kept.answer, observed.first_kept.second_sees) && saved(observed.second_kept.answer, observed.second_kept.first_sees) &&
-        observed.second_reloaded !== null &&
+        observed.second_reloaded !== null && observed.second_reloaded.picture_revision === observed.second_kept.answer.revision &&
         saved(observed.removed.answer, observed.removed.first_sees) && observed.removed.second && observed.removed.second.value === "none" &&
-        observed.first_reloaded !== null &&
+        observed.first_reloaded !== null && observed.first_reloaded.picture_revision === observed.removed.answer.revision &&
         saved(observed.created_again.answer, observed.created_again.first_sees) &&
         tellHeld(observed.first_waved) && tellHeld(observed.second_waved) && observed.first_waved.from !== observed.second_waved.from,
       observed);
