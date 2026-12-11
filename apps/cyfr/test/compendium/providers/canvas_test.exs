@@ -291,7 +291,7 @@ defmodule Compendium.Providers.CanvasTest do
                  "canvas",
                  ctx,
                  Map.put(
-                   write_args(%{"data" => ["mcp_servers.changes"]}),
+                   write_args(%{"data" => ["connections.changes"]}),
                    "action",
                    "write"
                  )
@@ -300,7 +300,7 @@ defmodule Compendium.Providers.CanvasTest do
       assert %Prima.Refusal{class: :invalid_argument, message: ^sentence} =
                Prima.Refusal.classify(unreadable)
 
-      assert sentence =~ "mcp_servers.changes, which a canvas cannot read"
+      assert sentence =~ "connections.changes, which a canvas cannot read"
     end
   end
 end

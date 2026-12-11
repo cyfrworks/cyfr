@@ -291,7 +291,7 @@ defmodule Compendium.TinctureTest do
                Tincture.check_version(
                  streams.([
                    %{"name" => "prompt.changes"},
-                   %{"name" => "mcp_servers.changes"}
+                   %{"name" => "connections.changes"}
                  ]),
                  files
                )
@@ -306,7 +306,7 @@ defmodule Compendium.TinctureTest do
       # holder, none for a stream that takes no subject.
       for {name, subject} <- [
             {"prompt.changes", "usr_someone"},
-            {"mcp_servers.changes", "x"}
+            {"connections.changes", "x"}
           ] do
         assert {:error, message} =
                  Tincture.check_version(
@@ -363,7 +363,7 @@ defmodule Compendium.TinctureTest do
       assert {:error, :not_found} = Registry.get(ctx, "app-feeds", "1.0.0", "local", "t")
 
       # The same tincture opening a stream that declares no shape registers.
-      unit = app!(ctx, "app-servers", [%{"name" => "mcp_servers.changes"}])
+      unit = app!(ctx, "app-servers", [%{"name" => "connections.changes"}])
       assert {:ok, %{name: "app-servers"}} = Registry.register_from_arca(ctx, unit)
     end
   end
@@ -464,16 +464,16 @@ defmodule Compendium.TinctureTest do
 
       # A stream every tincture may declare, but none whose declaration
       # carries a shape: a canvas cannot read it.
-      shapeless = %{"name" => "mcp_servers.changes"}
+      shapeless = %{"name" => "connections.changes"}
 
       assert {:error, message} =
                Tincture.check_version(
-                 canvas(%{"canvas" => %{"data" => ["mcp_servers.changes"]}}),
+                 canvas(%{"canvas" => %{"data" => ["connections.changes"]}}),
                  [{"index.html", 1}]
                )
 
       assert message ==
-               "tincture.canvas.data names mcp_servers.changes, " <>
+               "tincture.canvas.data names connections.changes, " <>
                  "which a canvas cannot read: the stream declares no shape"
 
       # A canvas runs no operation: one that declares controls is refused

@@ -1138,7 +1138,7 @@ defmodule Compendium.Tincture.RulesTest do
             {"schedule.pause", "names an operation that is not the person's own act"},
             {"execution.run", "names an operation that is not the person's own act"},
             {"schedule.delete", "names an operation that is not the person's own act"},
-            {"mcp_servers.create", "which is an administrator's"},
+            {"connections.create", "which is an administrator's"},
             {"thread.list", "which is a read"},
             {"source.write", "which runs only inside a run"}
           ] do
