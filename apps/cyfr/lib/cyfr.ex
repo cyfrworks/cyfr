@@ -38,6 +38,8 @@ defmodule Cyfr do
       Bus.FileListed,
       Bus.FileOffer,
       Bus.FrameCredential,
+      Bus.FrameState,
+      Bus.FrameTold,
       Bus.InstanceEvent,
       Bus.LayoutPublished,
       Bus.Notify,

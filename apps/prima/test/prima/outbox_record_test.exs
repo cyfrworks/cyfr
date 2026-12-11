@@ -54,7 +54,7 @@ defmodule Prima.OutboxRecordTest do
 
   test "the rosters are closed" do
     assert OutboxRecord.kinds() ==
-             ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send brain_forget)
+             ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send canvas_send brain_forget)
 
     assert OutboxRecord.source_kinds() == ~w(schedule_occurrence message turn thread)
     assert OutboxRecord.reply_outcomes() == ~w(done failed cancelled uncertain)
@@ -114,6 +114,51 @@ defmodule Prima.OutboxRecordTest do
              })
 
     assert map_size(snapshot) == 3
+  end
+
+  defp canvas_send(attrs \\ %{}),
+    do:
+      Map.merge(
+        %{
+          athanor_id: "ath_1",
+          scope: "daily:ath_1",
+          person_id: "usr_1",
+          origin: :interactive,
+          revision: 7
+        },
+        attrs
+      )
+
+  test "a put's send is a record of its scope and person at the head revision it read, naming no key" do
+    assert OutboxRecord.canvas_send(canvas_send()) == %OutboxRecord{
+             source_kind: "thread",
+             source_id: "daily:ath_1:usr_1",
+             source_revision: "7",
+             athanor_id: "ath_1",
+             kind: "canvas_send",
+             snapshot: %{
+               "scope" => "daily:ath_1",
+               "revision" => 7,
+               "person_id" => "usr_1",
+               "origin" => "interactive"
+             }
+           }
+
+    # One waits at a time for a person's scope: another person's send in
+    # the same scope is a record of its own.
+    assert OutboxRecord.canvas_send(canvas_send(%{scope: "thr_work", person_id: "usr_2"})).source_id ==
+             "thr_work:usr_2"
+
+    for bad <- [
+          %{athanor_id: ""},
+          %{scope: ""},
+          %{person_id: nil},
+          %{origin: "interactive"},
+          %{revision: -1},
+          %{revision: "7"}
+        ] do
+      assert_raise FunctionClauseError, fn -> OutboxRecord.canvas_send(canvas_send(bad)) end
+    end
   end
 
   defp report(attrs) do
@@ -348,6 +393,7 @@ defmodule Prima.OutboxRecordTest do
     for record <- [
           OutboxRecord.crew_request(request()),
           OutboxRecord.crew_reply(reply()),
+          OutboxRecord.canvas_send(canvas_send()),
           OutboxRecord.brain_forget(forget())
         ] do
       {:ok, text} = OutboxRecord.encode_snapshot(record)

@@ -91,7 +91,6 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - A person's daily, workspace and crew threads, each driven by one runner, and notes (`Aqua.Notes`).
 - The crew: the soul and a person's members, each on a model reagent or a program Opus holds, and their files (`Aqua.Files`).
 - A turn is Aqua's: admitted under its athanor's standing, slotted apart from reagents (`Aqua.Slots`) and reaching what the soul's tool list names; each reagent it runs is its own run.
-- Nothing leaves an athanor for a shared thread but what its person says aloud (`Aqua.Aloud`).
 - Opus never calls Aqua: schedules, page calls and canvas sends reach it as events, and a program session takes Aqua's packs through a port.
 
 ### Opus: execution
@@ -188,7 +187,7 @@ The person decides; Sanctum validates, records and checks; and the place that re
 - Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events, cache keys and ids sent to Locus; a session cookie counts only where issued.
 - Two widenings cross athanors: a share of a vault entry, which its audience uses only where their own answer names it and never sees the material of (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
 - A platform administrator holds a capability over one CYFR, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
-- A shared thread is a thread with no athanor in the store every thread uses, holding no assistant, execution or turn; every read and write checks its caller's seat in the same snapshot, but for the reads its module documents as made before a seat, and an athanor's reads never match it (`Sanctum.SharedThreads`).
+- A shared thread is a thread with no athanor in the store every thread uses, holding no assistant, execution or turn; every read and write checks its caller's seat in the same snapshot, but for the reads its module documents as made before a seat, and an athanor's reads never match it (`Sanctum.SharedThreads`); a frame bound to it reads that thread alone, whatever ends a frame's right to it revokes that frame, and an act lands only while its frame is live; nothing leaves an athanor for it but a line its person says aloud, their acts in its canvas, and what their Aqua writes or places there in its own step of a turn still standing (`Aqua.Aloud`, `card`, `threads`).
 - Outsiders learn nothing of an athanor's private resources: for those, anyone but its person gets the answer a missing athanor gets. What a person published is public.
 - Nothing lands in an athanor its person did not accept.
 - A hosting operator never reads a CYFR's content; a setup link is a credential.
@@ -215,7 +214,7 @@ Guest egress is a HostAPI operation: Opus decides it under the attempt's authori
 
 ### 5.7 Isolation of untrusted processes
 
-Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. The guard withdraws a lost keeper connection's routes; if it dies the keeper kills every routed space and ends. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone. Only the keeper's finding at its start says whether a machine gives that VM; CYFR shows it; a machine silent on it is taken to give spaces. An archive keeps a person's disk; a platform administrator's confirmed act may remove it.
+Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone.
 
 ### 5.8 Separate meanings
 
@@ -239,11 +238,11 @@ A row or document the host owns publishes fenced: staged immutable, committed on
 
 ### 6.4 Decision audit
 
-The gate records a decision for every admission but the reads its catalog lists as unrecorded, for every refusal, and a completion after. Audit traffic never consumes the capacity renewing ownership needs.
+The gate records a decision for every admission but the reads its catalog lists as unrecorded, for every refusal, and a completion after. A frame's tell reaches only the other open frames of the same binding that subscribe to tells, and is never stored or recorded. Audit traffic never consumes the capacity renewing ownership needs.
 
 ### 6.5 Attempts and outcomes
 
-Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order. A reagent's result completes its run; only CYFR's own errors fail one.
+Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order.
 
 ### 6.6 Revocation bounds
 
@@ -271,7 +270,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 
 - **The system layer** alone presents what is asked of the person, drawing every line, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`).
-- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice. Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
+- **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
 **Why.** Lines are answered on screen, so CYFR's own code confirms, asks and takes secrets, and the rest can fail without it.
@@ -291,7 +290,7 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 
 ### 9.1 Identity
 
-A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory outside every home (`Prima.Identity`), cyfr.run's by default or an operator's, with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, and no home holds a key of anyone's. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. It reads and verifies an account's log itself, fresh within a bound (`Sanctum.IdentityFreshness`). *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
+A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory outside every home (`Prima.Identity`), cyfr.run's by default or an operator's, with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, and no home holds a key of anyone's. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
 
 ### 9.2 Joining a home that is not your own
 
@@ -299,7 +298,7 @@ At sign-in the home mints a request bound to the browser that asked; a key of th
 
 ### 9.3 Devices and fresh confirmation
 
-Who a person is, which devices they connected and whether a change needs a fresh confirmation are separate facts; no client holds a rank. Everyday work, an answer and an approval need only the session. Which changes need a fresh confirmation is one table of Sanctum's (`Sanctum.Pairing`), and the deciding home decides each (§5.4). A home admits a device by its first hello over the device channel, verified against the account's log, and issues it a certificate no other home reads. One device key, bound to one account at one directory, is admitted at each home separately and, once removed there, stays out until readmitted; its shell refuses a home whose account directory is another.
+Who a person is, which devices they connected and whether a change needs a fresh confirmation are separate facts; no client holds a rank. Which changes need a fresh confirmation is one table of Sanctum's (`Sanctum.Pairing`), and the deciding home decides each (§5.4). One device key, bound to one account at one directory, is admitted at each home separately and, once removed there, stays out until readmitted; its shell refuses a home whose account directory is another.
 
 ### 9.4 Communication
 

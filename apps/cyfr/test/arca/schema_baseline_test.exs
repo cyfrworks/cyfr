@@ -9,8 +9,9 @@ defmodule Arca.SchemaBaselineTest do
   so a table or column added there is checked without a second list here.
 
   The athanor is the only tenant column: the tables that carry `athanor_id`
-  are exactly `Arca.TenantTables`'s roster, only `sessions` and
-  `decision_logs` may leave it null, and the tables without it are the
+  are exactly `Arca.TenantTables`'s roster, only `sessions`,
+  `decision_logs`, and a shared thread's `threads`, `messages` and
+  `frame_state` rows may leave it null, and the tables without it are the
   ones the roster names as not athanor-scoped or reached through a
   parent, the athanors themselves, and the server's people and door.
 
@@ -79,14 +80,21 @@ defmodule Arca.SchemaBaselineTest do
     end
   end
 
-  test "the tables carrying athanor_id are Arca.TenantTables's roster, NOT NULL but four",
+  test "the tables carrying athanor_id are Arca.TenantTables's roster, NOT NULL but five",
        %{declared: declared} do
     scoped = for {table, %{"athanor_id" => column}} <- declared, into: %{}, do: {table, column}
 
     assert Enum.sort(Map.keys(scoped)) == Enum.sort(Arca.TenantTables.roster())
 
     nullable = for {table, %{not_null?: false}} <- scoped, do: table
-    assert Enum.sort(nullable) == ["decision_logs", "messages", "sessions", "threads"]
+
+    assert Enum.sort(nullable) == [
+             "decision_logs",
+             "frame_state",
+             "messages",
+             "sessions",
+             "threads"
+           ]
 
     for table <- Map.keys(scoped) do
       athanor = Enum.find(columns(table), &(&1.name == "athanor_id"))
@@ -320,6 +328,36 @@ defmodule Arca.SchemaBaselineTest do
     assert insert_row("threads", Map.put(thread_row(), :canvas, canvas)) == :refused
   end
 
+  test "a frame's state is one row a scope and key, found by athanor and scope; a shared thread's page and a seat's toggles and marks have their columns" do
+    state = Map.new(columns("frame_state"), &{&1.name, &1})
+
+    for name <- ~w(scope key revision updated_at), do: assert(state[name].not_null?, name)
+
+    for name <- ~w(athanor_id value by by_kind sent_at),
+        do: refute(state[name].not_null?, name)
+
+    assert index_sql("frame_state_scope_key_index") =~
+             ~r/^CREATE UNIQUE INDEX "?frame_state_scope_key_index"? ON "?frame_state"? \("?scope"?, "?key"?\)$/
+
+    assert index_sql("frame_state_athanor_id_scope_index") =~
+             ~r/^CREATE INDEX "?frame_state_athanor_id_scope_index"? ON "?frame_state"? \("?athanor_id"?, "?scope"?\)$/
+
+    for name <- ~w(page_ref page_digest page_by) do
+      column = Enum.find(columns("threads"), &(&1.name == name))
+      assert column, "threads.#{name} is missing"
+      refute column.not_null?, "threads.#{name} is nullable"
+    end
+
+    seat = Map.new(columns("thread_members"), &{&1.name, &1})
+
+    for name <- ~w(send_mine send_others) do
+      assert seat[name].not_null?, "thread_members.#{name} is NOT NULL"
+      assert seat[name].default in ["false", "0"], "thread_members.#{name} defaults off"
+    end
+
+    for name <- ~w(told_seq told_revision), do: refute(seat[name].not_null?, name)
+  end
+
   test "a program row is talked to one of four ways, and a connection row has a url" do
     programs = Map.new(columns("programs"), &{&1.name, &1})
 
@@ -500,7 +538,9 @@ defmodule Arca.SchemaBaselineTest do
           Arca.Schemas.Connection,
           Arca.Schemas.Thread,
           Arca.Schemas.Turn,
-          Arca.Schemas.Message
+          Arca.Schemas.Message,
+          Arca.Schemas.SharedThreadMember,
+          Arca.Schemas.FrameState
         ] do
       table = schema.__schema__(:source)
       fields = schema.__schema__(:fields) |> Enum.map(&Atom.to_string/1) |> Enum.sort()

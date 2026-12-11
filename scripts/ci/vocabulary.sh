@@ -215,7 +215,8 @@ elif [ -n "$hits" ]; then
   fail=1
 fi
 # Check athanor_id constraints in every migration. Only the baseline's
-# sessions and decision_logs columns may be nullable.
+# sessions, decision_logs, threads, messages and frame_state columns may be
+# nullable.
 # `grep -c` exits 1 when the count is zero and the job's shell is
 # `bash -e`, so every count is guarded: an unguarded one on a
 # migration that adds no athanor_id column would end the job there,
@@ -223,15 +224,15 @@ fi
 m=apps/arca/priv/repo/migrations/20260815000000_baseline.exs
 nullable="$(grep -cE 'add :athanor_id' "$m" || true)"
 notnull="$(grep -cE 'add :athanor_id.*null: false' "$m" || true)"
-if [ "$((nullable - notnull))" -ne 4 ]; then
-  echo "::error::exactly four nullable athanor_id columns are allowed (sessions, decision_logs, threads, messages); found $((nullable - notnull))"; fail=1
+if [ "$((nullable - notnull))" -ne 5 ]; then
+  echo "::error::exactly five nullable athanor_id columns are allowed (sessions, decision_logs, threads, messages, frame_state); found $((nullable - notnull))"; fail=1
 fi
 for other in apps/arca/priv/repo/migrations/*.exs; do
   [ "$other" = "$m" ] && continue
   n="$(grep -cE 'add :athanor_id' "$other" || true)"
   nn="$(grep -cE 'add :athanor_id.*null: false' "$other" || true)"
   if [ "$n" -ne "$nn" ]; then
-    echo "::error file=$other::athanor_id must be null: false outside the baseline (the four nullable fabrics are baseline-only)"; fail=1
+    echo "::error file=$other::athanor_id must be null: false outside the baseline (the five nullable fabrics are baseline-only)"; fail=1
   fi
 done
 if grep -nE 'add :athanor_id.*default:' apps/arca/priv/repo/migrations/*.exs; then

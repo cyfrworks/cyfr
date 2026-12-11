@@ -75,6 +75,15 @@ defmodule Prima.OutboxRecord do
   no row: the batch is read from the thread's rows when it is delivered
   (`Arca.Cards.batch/2`).
 
+  `canvas_send` is a put marked a send in a person's own thread or on
+  their shelf, waiting to be told to their Aqua (`canvas_send/1`): its
+  source is `<scope>:<person>` (`thread`), the scope being the workspace
+  thread's id or the shelf's `daily:<athanor_id>`, so one waits at a time
+  for a person's scope, its revision the scope's head revision the first
+  send read, and its snapshot holds `scope`, `revision`, `person_id` and
+  `origin`. It names no key or value: Aqua reads the state when it is
+  told.
+
   `brain_forget` is one owed removal of a program's native session from
   its row's kept folder (`brain_forget/1`): a thread's `brain_session`
   cleared or its row deleted while a program held it. Its source is the
@@ -90,7 +99,7 @@ defmodule Prima.OutboxRecord do
   value is left out of the text and reads back as nil.
   """
 
-  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send brain_forget)
+  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send canvas_send brain_forget)
   @source_kinds ~w(schedule_occurrence message turn thread)
   @max_output_bytes 64 * 1024
   # A reply is delivered as a message to the asking thread, so it is cut
@@ -343,6 +352,38 @@ defmodule Prima.OutboxRecord do
           "person_id" => person_id,
           "origin" => Prima.Origin.to_wire(origin)
         })
+    }
+  end
+
+  @doc """
+  The record of a put marked a send in an own thread or on the shelf,
+  from what the put's transaction read: `athanor_id`, `scope`,
+  `person_id`, `origin` and `revision`, the scope's head revision read
+  before the put's write.
+  """
+  @spec canvas_send(map()) :: t()
+  def canvas_send(%{
+        athanor_id: athanor_id,
+        scope: scope,
+        person_id: person_id,
+        origin: origin,
+        revision: revision
+      })
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(scope) and scope != "" and
+             is_binary(person_id) and person_id != "" and origin in @origins and
+             is_integer(revision) and revision >= 0 do
+    %__MODULE__{
+      source_kind: "thread",
+      source_id: scope <> ":" <> person_id,
+      source_revision: Integer.to_string(revision),
+      athanor_id: athanor_id,
+      kind: "canvas_send",
+      snapshot: %{
+        "scope" => scope,
+        "revision" => revision,
+        "person_id" => person_id,
+        "origin" => Prima.Origin.to_wire(origin)
+      }
     }
   end
 

@@ -30,6 +30,8 @@ defmodule Cyfr.BusPayloadTest do
     FileListed,
     FileOffer,
     FrameCredential,
+    FrameState,
+    FrameTold,
     InstanceEvent,
     LayoutPublished,
     Notify,
@@ -58,6 +60,12 @@ defmodule Cyfr.BusPayloadTest do
     VaultEntryChanged,
     Webhooks
   }
+
+  # The one payload field the sanitizer's rule names that a payload carries:
+  # a frame's state key (`Cyfr.Bus.FrameState`), the page's own name for its
+  # value, which the page reads back and the `frame.state` stream keys its
+  # items by. The log still redacts it (`Prima.Sanitizer`'s exact keys).
+  @sanitized_fields [{FrameState, :key}]
 
   # A CYFR the payloads are built in: a constructor reads nothing of it,
   # and the bus names it as it publishes.
@@ -157,6 +165,21 @@ defmodule Cyfr.BusPayloadTest do
         destination: %{kind: "page", page: "runs"}
       ),
       Cards.new(@actor, :reset, id: "daily", revision: 1, at: ~U[2026-11-09 09:00:00Z]),
+      FrameState.new(@actor, :set,
+        scope: "daily:ath_payload",
+        key: "board",
+        value: %{"cards" => 2},
+        revision: 3,
+        by: "usr_payload",
+        by_kind: "person",
+        at: ~U[2026-11-09 09:00:00Z]
+      ),
+      FrameTold.new(@actor, :told,
+        scope: "daily:ath_payload",
+        value: %{"cursor" => [1, 2]},
+        from: "usr_payload",
+        at: ~U[2026-11-09 09:00:00Z]
+      ),
       FileListed.new(@actor, :file,
         id: "data/reports/q3.csv",
         name: "q3.csv",
@@ -209,10 +232,17 @@ defmodule Cyfr.BusPayloadTest do
         |> Map.new(fn {struct, rows} -> {struct, rows |> Enum.map(& &1.scope) |> Enum.sort()} end)
 
       # The two announcements that are one fact said twice: to the athanor,
-      # and to the server-wide reader that cannot know every athanor.
+      # and to the server-wide reader that cannot know every athanor. And a
+      # thread's cards, state and tells, which ride the athanor's row for an
+      # own thread and an instance row (scope `:global`) for what no
+      # athanor holds alone: a shared thread's, and a tincture's that its
+      # visitors share.
       assert shared == %{
                Notify => [:global, :tenant],
-               VaultEntryChanged => [:global, :tenant]
+               VaultEntryChanged => [:global, :tenant],
+               Cards => [:global, :tenant],
+               FrameState => [:global, :global, :tenant],
+               FrameTold => [:global, :global, :tenant]
              }
 
       keys = Enum.map(Bus.topics(), & &1.key)
@@ -313,6 +343,9 @@ defmodule Cyfr.BusPayloadTest do
                Webhooks,
                :producers
              )
+
+      # An instance row's payload is built by its constructor of no athanor.
+      assert names?("Cyfr.Bus.Cards.global(:reset, id: \"sth_1\")", Cards, :producers)
 
       refute names?("alias Cyfr.Bus.Webhooks\n%Webhooks{}", Webhooks, :producers)
       refute names?("Webhooks.new(actor, :changed)", Webhooks, :producers)
@@ -442,10 +475,17 @@ defmodule Cyfr.BusPayloadTest do
         fields = module.__struct__() |> Map.from_struct() |> Map.keys()
         refute :__meta__ in fields, "#{inspect(module)} is a schema"
 
-        for field <- fields do
+        for field <- fields, {module, field} not in @sanitized_fields do
           refute Prima.Sanitizer.sensitive_key?(field),
                  "#{inspect(module)}.#{field} is a field the sanitizer redacts"
         end
+      end
+
+      # The exception is exact: each field it names is one the sanitizer's
+      # rule does name.
+      for {module, field} <- @sanitized_fields do
+        assert field in Map.keys(module.__struct__())
+        assert Prima.Sanitizer.sensitive_key?(field)
       end
 
       for sample <- samples() do
@@ -458,8 +498,11 @@ defmodule Cyfr.BusPayloadTest do
     end
 
     test "passes the sanitizer unchanged" do
-      for sample <- samples() do
-        assert Prima.Sanitizer.sanitize(sample) == sample,
+      for %module{} = sample <- samples() do
+        excepted = for {^module, field} <- @sanitized_fields, do: field
+
+        assert Map.drop(Prima.Sanitizer.sanitize(sample), excepted) ==
+                 Map.drop(sample, excepted),
                "#{inspect(sample.__struct__)} is changed by the sanitizer"
       end
     end
@@ -483,6 +526,8 @@ defmodule Cyfr.BusPayloadTest do
             :prompts -> Bus.prompts(other, "usr_1")
             :attention -> Bus.attention(other, "usr_1")
             :cards -> Bus.cards(other, "thr")
+            :frame_state -> Bus.frame_state(other, "thr")
+            :frame_told -> Bus.frame_told(other, "thr")
             :threads -> Bus.threads(other, "usr_1")
             :programs -> Bus.programs(other, "usr_1")
             _ -> apply(Bus, key, [other])
@@ -724,7 +769,8 @@ defmodule Cyfr.BusPayloadTest do
       :producers ->
         Enum.any?(spellings, fn spelling ->
           String.contains?(source, spelling <> ".new(") or
-            String.contains?(source, spelling <> ".platform(")
+            String.contains?(source, spelling <> ".platform(") or
+            String.contains?(source, spelling <> ".global(")
         end)
     end
   end
