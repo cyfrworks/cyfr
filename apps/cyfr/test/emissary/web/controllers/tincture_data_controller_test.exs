@@ -987,6 +987,34 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         endpoint = Task.async(fn -> invoke!(frame, reference) end)
         assert_receive {:scripted_probe, player, execution_id}, @answer_ms
 
+        # REPRODUCTION (not for merge): the run's one connection held by a
+        # stand-in while the endpoint reads again, as a slow runner holds it
+        # while the endpoint still reads for the run's first event.
+        parent = self()
+
+        holder =
+          spawn(fn ->
+            Arca.Repo.checkout(fn ->
+              send(parent, :holding)
+
+              receive do
+                :release -> :ok
+              end
+            end)
+          end)
+
+        assert_receive :holding, @answer_ms
+        send(endpoint.pid, Cyfr.Bus.CallerInvalidated.new("any"))
+
+        Prima.Test.Wait.wait_until(
+          fn ->
+            {:current_stacktrace, stack} = Process.info(endpoint.pid, :current_stacktrace)
+            Enum.any?(stack, fn {module, _, _, _} -> module == DBConnection end)
+          end,
+          @answer_ms,
+          "the endpoint waiting for the connection"
+        )
+
         Prima.Test.Wait.wait_until(
           fn -> Process.info(endpoint.pid, :status) == {:status, :waiting} end,
           @answer_ms,
@@ -994,6 +1022,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         )
 
         true = :erlang.suspend_process(endpoint.pid)
+        send(holder, :release)
 
         case order do
           :after_both ->
