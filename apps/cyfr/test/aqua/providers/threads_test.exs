@@ -472,7 +472,9 @@ defmodule Aqua.Providers.ThreadsTest do
   defp state_rows(scope) do
     import Ecto.Query, only: [from: 2]
     # arca:unscoped-ok a test reads the rows its own call made at one scope
-    Arca.Repo.all(from(s in "frame_state", where: s.scope == ^scope, select: s.key))
+    Arca.Repo.all(
+      from(s in "frame_state", where: s.scope == ^scope and s.key != "", select: s.key)
+    )
   end
 
   # A canvas of the test's own seed, kanban 1.0.0, installed in the
@@ -742,7 +744,7 @@ defmodule Aqua.Providers.ThreadsTest do
           "action" => "put",
           "thread" => thread.id,
           "key" => "k1",
-          "value" => ~s("b"),
+          "value" => Jason.encode!(String.duplicate("b", 3_000)),
           "base" => revisions["k1"]
         },
         turn
@@ -751,7 +753,7 @@ defmodule Aqua.Providers.ThreadsTest do
     assert {:ok, %{items: items}} =
              threads(me, %{"action" => "state", "thread" => thread.id}, turn)
 
-    assert [%{key: "k1", value: "b"} | _] = items
+    assert [%{key: "k1", value: "bbb" <> _} | _] = items
     assert Enum.map(items, & &1.key) == ~w(k1 k6 k5 k4 k3)
     assert byte_size(Jason.encode!(items)) <= 16 * 1024
   end

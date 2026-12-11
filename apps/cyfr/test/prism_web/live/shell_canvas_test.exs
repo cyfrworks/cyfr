@@ -2363,7 +2363,9 @@ defmodule PrismWeb.ShellCanvasTest do
                %{"call" => 91, "outcome" => "accepted"}
 
       {:ok, %{cards: [%{card: stored}]}} =
-        Arca.Cards.read(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), thread.id)
+        Arca.Cards.read(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), thread.id,
+          user: bob_person.user_id
+        )
 
       assert stored.fields["title"] == "Plan it"
       current = stored.revision
@@ -2377,8 +2379,6 @@ defmodule PrismWeb.ShellCanvasTest do
                  "at" => 0,
                  "revision" => current
                }
-
-      _ = bob_person
     end
 
     test "picking the thread draws its page and no playground window, and the shell stays up",
