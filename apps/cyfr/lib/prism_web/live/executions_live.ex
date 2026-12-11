@@ -179,10 +179,12 @@ defmodule PrismWeb.ExecutionsLive do
         status: "running",
         started_at: DateTime.utc_now() |> DateTime.to_iso8601(),
         duration_ms: nil,
-        error: nil
+        error: nil,
+        visitor_id: started.visitor_id
       }
 
       if matches?(entry, socket.assigns.status_filter) do
+        [entry] = visitors_named(socket, [entry])
         executions = [entry | socket.assigns.executions] |> Enum.take(@page_size)
         {:noreply, socket |> assign(:executions, executions) |> regroup()}
       else
@@ -254,7 +256,7 @@ defmodule PrismWeb.ExecutionsLive do
 
   # A visit's run names the person visiting by id alone
   # (`Opus.Tincture`): each distinct visitor's name is read once per
-  # fetch, as people are named, and put on their rows.
+  # fetch, or once as a visit's row arrives, and put on their rows.
   defp visitors_named(socket, list) do
     instance = socket.assigns.context.instance
 

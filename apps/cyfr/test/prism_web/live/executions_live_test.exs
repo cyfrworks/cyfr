@@ -155,6 +155,42 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute has_element?(visitors, visitor_named)
   end
 
+  test "a visit's run that starts while the owner's page is open names its visitor as it arrives",
+       %{conn: conn, actor: actor, user: user, athanor: athanor} do
+    visitor = test_user(%{name: "Vera Arriving"})
+    reference = "r:local.arriving-#{System.unique_integer([:positive])}:1.0.0"
+    {view, _html} = mount_athanor(conn, "/executions")
+
+    Prima.Test.Wait.wait_until(
+      fn -> not (render(view) =~ "Loading executions") end,
+      2_000,
+      "the page's list"
+    )
+
+    id = root!(owner_ctx(user, athanor), reference, visitor.user_id)
+
+    # The page's own subscription delivers the start as the bridge builds it.
+
+    send(
+      view.pid,
+      Cyfr.Bus.Execution.new(actor, :started,
+        execution_id: id,
+        request_id: "req_arriving",
+        reference: reference,
+        function: "api#run",
+        visitor_id: visitor.user_id
+      )
+    )
+
+    Prima.Test.Wait.wait_until(
+      fn -> render(view) =~ reference end,
+      2_000,
+      "the visit's row"
+    )
+
+    assert has_element?(view, ~s([data-test="execution-visitor"]), "Vera Arriving")
+  end
+
   test "a load reads each distinct visitor's name once, however many rows they visited", %{
     conn: conn,
     user: user,

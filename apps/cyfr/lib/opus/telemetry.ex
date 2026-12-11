@@ -59,7 +59,8 @@ defmodule Opus.Telemetry do
 
   Measurements: `system_time`. Metadata: `execution_id`, `request_id`,
   `reference`, `function`, `user_id`, `athanor_id`, `started_at`,
-  `origin`, and `retryable: false`.
+  `origin`, `visitor_id` (the person a visit's root runs for, nil for a
+  run that is no visit) and `retryable: false`.
   """
   @spec execute_start(Record.t()) :: :ok
   def execute_start(%Record{} = record) do
@@ -76,6 +77,7 @@ defmodule Opus.Telemetry do
         athanor_id: record.athanor_id,
         started_at: record.started_at,
         origin: record.admitted.origin,
+        visitor_id: record.visitor_id,
         retryable: false
       }
     )
