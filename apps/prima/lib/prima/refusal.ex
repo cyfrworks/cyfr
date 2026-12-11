@@ -740,7 +740,9 @@ defmodule Prima.Refusal do
   # A change or a put that named an older revision than the one standing:
   # `revision` is the one standing now (`Prima.TinctureWire.card_answer/5`).
   defp row({:stale, revision}) when is_integer(revision) and revision >= 0,
-    do: {:stale, "Someone changed this since you read it — read it again and change it then"}
+    do:
+      {:stale,
+       "Someone changed this since you read it: revision #{revision} stands — read it again and change it from that revision"}
 
   defp row(:thread_retired),
     do: {:forbidden, "This crew member's thread is retired — ask the member again from its room"}

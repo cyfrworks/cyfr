@@ -692,7 +692,7 @@ defmodule Aqua.Providers.Thread do
     thread =
       Arg.new("thread", :string,
         description:
-          "page, state, put: a shared thread's id, as threads.list names it; state and put without it act on this thread's own state, the Daily shelf's from a daily thread"
+          "page, state, put: the id of a shared thread the person sits in, as threads.list names it; state and put without it act on this thread's own state, the Daily shelf's from a daily thread; any other thread named, this one among them, is not found"
       )
 
     # In a chain only; page, state and put from the soul's own step alone.
@@ -726,7 +726,7 @@ defmodule Aqua.Providers.Thread do
             Arg.new("canvas", :string,
               required: true,
               description:
-                "page: one of the person's canvas versions, its reference with its version, like t:publisher/name@1.0.0"
+                "the canvas page places: one of the person's canvas versions, its reference with its version, like t:publisher.name:1.0.0"
             )
           ],
           kind: :write,
@@ -738,7 +738,10 @@ defmodule Aqua.Providers.Thread do
           "Read a thread's state",
           [
             thread,
-            Arg.new("key", :string, description: "state: one key; none reads every key")
+            Arg.new("key", :string,
+              description:
+                "state: one key; none reads every key that fits the answer's 16 KiB, newest first"
+            )
           ],
           kind: :read,
           planes: [:in_chain],
@@ -768,7 +771,7 @@ defmodule Aqua.Providers.Thread do
         )
       ],
       description:
-        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved and how many of its messages the person has not seen; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
+        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved and how many of its messages the person has not seen; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua, as many as fit 16 KiB, an answer cut short naming in left_out how many keys it left out; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
       title: "Shared threads"
     )
   end
@@ -1721,7 +1724,7 @@ defmodule Aqua.Providers.Thread do
   # the thread's lock, the turn held at its fence and the person's seat.
   defp place_page(ctx, id, %{"canvas" => canvas} = args) when is_binary(canvas) do
     with {:ok, turn} <- soul_turn(ctx, args),
-         :ok <- not_own(ctx, turn, id),
+         :ok <- seated(ctx, turn, id),
          {:ok, version} <- page_version(ctx, canvas),
          {:ok, _thread} <-
            Sanctum.SharedThreads.set_page(id, ctx, version, %{turn_id: turn.id, fence: turn.fence}) do
@@ -1781,14 +1784,20 @@ defmodule Aqua.Providers.Thread do
 
   # A thread's state as Aqua reads it (`Arca.FrameState.read/4`): every
   # key or one, newest first, the head never among them, cut at the bytes
-  # a shared thread's excerpt holds, each with its revision and who set it.
+  # a shared thread's excerpt holds, each with its revision and who set it;
+  # an answer cut short names how many keys it left out.
   defp state(ctx, args) do
     with {:ok, turn} <- soul_turn(ctx, args),
          {:ok, scope, reader} <- state_scope(ctx, turn, args["thread"]),
          {:ok, selection} <- selection(args["key"]),
          {:ok, %{items: items}} <-
            read_state(Context.actor(ctx), reader, scope, selection, args["thread"]) do
-      {:ok, %{items: fit_state(items)}}
+      fitted = fit_state(items)
+
+      case length(items) - length(fitted) do
+        0 -> {:ok, %{items: fitted}}
+        left_out -> {:ok, %{items: fitted, left_out: left_out}}
+      end
     end
   end
 
@@ -1843,8 +1852,7 @@ defmodule Aqua.Providers.Thread do
 
   # The state a call reaches: without `thread`, the turn's own thread's,
   # the Daily shelf from a daily turn, read for the athanor; with it, a
-  # shared thread's, read under the person's seat. Another of the person's
-  # own threads is no thread these reach.
+  # shared thread's the person sits in, read under their seat.
   defp state_scope(ctx, turn, nil) do
     case Arca.ThreadStorage.get(Context.actor(ctx), turn.thread_id) do
       {:ok, %{kind: "daily"}} -> {:ok, "daily:" <> ctx.athanor_id, :athanor}
@@ -1856,26 +1864,26 @@ defmodule Aqua.Providers.Thread do
   end
 
   defp state_scope(ctx, turn, id) when is_binary(id) do
-    with :ok <- not_own(ctx, turn, id), do: {:ok, id, {:seat, turn.requested_by}}
+    with :ok <- seated(ctx, turn, id), do: {:ok, id, {:seat, turn.requested_by}}
   end
 
   defp state_scope(_ctx, _turn, _id),
     do: {:error, {:invalid_argument, "thread is a shared thread's id"}}
 
-  # A thread of the person's athanor is no shared thread: these name a
-  # shared thread alone.
-  defp not_own(ctx, _turn, id) do
-    case Arca.ThreadStorage.get(Context.actor(ctx), id) do
-      {:error, :not_found} ->
-        :ok
-
-      {:ok, _own} ->
-        {:error,
-         {:invalid_argument,
-          "thread names a shared thread; this thread's own state is read and written without it"}}
-
-      {:error, _} = unread ->
-        unread
+  @doc """
+  The one rule for the `thread` that `threads.page`, `threads.state`,
+  `threads.put` and `card.put` name: a shared thread the turn's person
+  sits in (`Sanctum.SharedThreads.get/3`). Every other target, another of
+  the person's own threads, the Daily shelf and the turn's own thread
+  among them, is `{:not_found, "Thread", id}`, as a thread without their
+  seat is; the caller's omitted `thread` is the turn's own, never this.
+  """
+  @spec seated(Context.t(), %{requested_by: String.t()}, String.t()) :: :ok | {:error, term()}
+  def seated(%Context{} = ctx, %{requested_by: person}, id) when is_binary(id) do
+    case Sanctum.SharedThreads.get(ctx.instance, person, id) do
+      {:ok, _thread} -> :ok
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", id}}
+      {:error, _} = unread -> unread
     end
   end
 

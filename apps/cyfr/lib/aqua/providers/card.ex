@@ -160,7 +160,7 @@ defmodule Aqua.Providers.Card do
     thread =
       Arg.new("thread", :string,
         description:
-          "a shared thread's id, as threads.list names it, for its cards; read also takes a workspace thread's id from a daily thread's turn; none is this thread's"
+          "the id of a shared thread the person sits in, as threads.list names it, for its cards; read also takes a workspace thread's id from a daily thread's turn; none is this thread's, and put refuses any other thread named, this one among them, as not found"
       )
 
     act =
@@ -253,7 +253,7 @@ defmodule Aqua.Providers.Card do
         )
       ],
       description:
-        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card, which Aqua is told, but a change of params alone, which Aqua reads with the card.",
+        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card. In the person's own thread Aqua is told of each, but of a change of params alone, which Aqua reads with the card; in a shared thread Aqua is told of a canvas's change only while the person's \"Tell my Aqua about canvas changes\" covers it: \"Mine\" for the person's own changes, \"Other people's\" for the rest, both off until the person turns them on.",
       title: "Cards"
     )
   end
@@ -307,23 +307,16 @@ defmodule Aqua.Providers.Card do
 
   defp put_answer({:error, reason}, _entries, refused), do: {:error, refused.(reason)}
 
-  # Where a put writes: the turn's own thread, or a shared thread `thread`
-  # names; another of the person's own threads is none a put reaches.
+  # Where a put writes: the turn's own thread without `thread`, else the
+  # shared thread it names, under `Aqua.Providers.Thread.seated/3`'s one
+  # rule; any other thread named, the turn's own among them, is not found.
   defp put_target(_ctx, _turn, nil), do: {:ok, :own}
-  defp put_target(_ctx, %{thread_id: own}, own), do: {:ok, :own}
 
-  defp put_target(ctx, _turn, id) when is_binary(id) do
-    case Arca.ThreadStorage.get(Context.actor(ctx), id) do
-      {:error, :not_found} ->
-        {:ok, {:shared, id}}
-
-      {:ok, _own} ->
-        {:error,
-         {:invalid_argument,
-          "card.put writes this thread's cards, or with thread a shared thread's"}}
-
-      {:error, reason} ->
-        {:error, turn_refusal(reason)}
+  defp put_target(ctx, turn, id) when is_binary(id) do
+    case Aqua.Providers.Thread.seated(ctx, turn, id) do
+      :ok -> {:ok, {:shared, id}}
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", id}}
+      {:error, reason} -> {:error, turn_refusal(reason)}
     end
   end
 
@@ -447,7 +440,7 @@ defmodule Aqua.Providers.Card do
   # (`Arca.TurnStorage.join_read/3`). Each field names the member who set
   # it, by their page or by their Aqua, and no turn or execution.
   defp of_shared(ctx, turn, thread_id, %{"card" => key}) when is_binary(key) do
-    with {:ok, _canvas} <- shared_page(ctx, turn, thread_id),
+    with {:ok, _page} <- shared_page(ctx, turn, thread_id),
          {:ok, %{cards: [entry]}} <- shared_cards(ctx, turn, thread_id, card: key),
          {:ok, keys} <- shared_related(ctx, turn, thread_id, entry.card) do
       {:ok, %{card: shared_whole(entry, keys), read_threads: []}}
@@ -459,21 +452,27 @@ defmodule Aqua.Providers.Card do
 
     with {:ok, cursor} <- cursor(args["cursor"], closed?),
          {:ok, %{cards: entries}} <- shared_cards(ctx, turn, thread_id, []),
-         {:ok, canvas} <- shared_page(ctx, turn, thread_id) do
+         {:ok, {canvas, params}} <- shared_page(ctx, turn, thread_id) do
       answer = page(entries, closed?, cursor, canvas, &shared_item/2)
-      {:ok, %{answer | read_threads: []}}
+      {:ok, Map.merge(answer, %{read_threads: [], params: params})}
     end
   end
 
-  # The thread's page, from its copy (`Sanctum.SharedThreads.page/3`):
-  # none for a thread whose page was never copied.
+  # The thread's page, from its copy (`Sanctum.SharedThreads.page/3`): its
+  # reference and what it reads of a card's `params`, as the copy's
+  # manifest lays them out, which a member who never installed the page
+  # has nowhere else (their own registry may lack the version, or hold
+  # another copy under its reference); none for a thread whose page was
+  # never copied.
   defp shared_page(ctx, turn, thread_id) do
     case Sanctum.SharedThreads.page(ctx.instance, turn.requested_by, thread_id) do
-      {:ok, %{reference: %{publisher: publisher, name: name, version: version}}} ->
-        {:ok, Prima.EntryRef.build("t", publisher, name, version)}
+      {:ok, %{reference: %{publisher: publisher, name: name, version: version}} = page} ->
+        {:ok,
+         {Prima.EntryRef.build("t", publisher, name, version),
+          get_in(page.manifest, ["tincture", "canvas", "params"])}}
 
       {:error, {:not_found, "Page", _thread_id}} ->
-        {:ok, nil}
+        {:ok, {nil, nil}}
 
       {:error, {:not_found, _what, _id}} ->
         {:error, {:not_found, "thread", thread_id}}

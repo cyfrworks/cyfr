@@ -479,7 +479,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   # A canvas of the test's own seed, kanban 1.0.0, installed in the
   # person's athanor as the Compendium page pulls a shipped version.
-  defp kanban!(ctx) do
+  defp kanban!(ctx, canvas \\ %{}) do
     Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
 
     Arca.Test.UnitFixtures.seed_entry!("t", "local", "kanban", "1.0.0",
@@ -487,7 +487,7 @@ defmodule Aqua.Providers.ThreadsTest do
         "name" => "kanban",
         "version" => "1.0.0",
         "publisher" => "local",
-        "tincture" => %{"canvas" => %{}, "entry" => "index.html"}
+        "tincture" => %{"canvas" => canvas, "entry" => "index.html"}
       },
       files: [{"index.html", "<!doctype html><title>kanban</title>"}]
     )
@@ -499,6 +499,22 @@ defmodule Aqua.Providers.ThreadsTest do
   end
 
   defp page_of(thread_id), do: Arca.Repo.get!(Arca.Schemas.Thread, thread_id).page_ref
+
+  test "threads.page's example canvas is a reference the operation takes: it parses with its version" do
+    %{operations: operations} = Aqua.Providers.Thread.threads_definition()
+    %{args: args} = Enum.find(operations, &(&1.action == "page"))
+    %{description: words} = Enum.find(args, &(&1.name == "canvas"))
+    [example] = Regex.run(~r/t:[^\s,;]+/, words)
+
+    assert {:ok, %Prima.EntryRef{kind: "t", version: version}} = Prima.EntryRef.parse(example)
+    assert is_binary(version), example
+  end
+
+  test "the card tool says what Aqua is told of a canvas's change in each kind of thread: in a shared one only under the person's switch" do
+    %{description: words} = Aqua.Providers.Card.definition()
+    assert words =~ "in a shared thread"
+    assert words =~ "Tell my Aqua about canvas changes"
+  end
 
   test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
     for {tool, action} <- [{"threads", "state"}, {"threads", "read"}, {"card", "read"}] do
@@ -593,25 +609,33 @@ defmodule Aqua.Providers.ThreadsTest do
     assert state_rows(thread.id) == []
   end
 
-  test "thread names a shared thread alone: another of the person's own threads is refused",
+  test "a named thread is a shared thread the person sits in: another of their own threads, the shelf and the turn's own are not found alike, for page, state, put and card.put",
        %{me: me, turn: turn} do
     {workspace, _workspace_turn} = workspace_turn!(me)
+    shelf = "daily:" <> me.athanor_id
 
-    for args <- [
-          %{"action" => "state", "thread" => workspace.id},
-          %{
-            "action" => "put",
-            "thread" => workspace.id,
-            "key" => "k",
-            "value" => "1",
-            "base" => 0
-          },
-          %{"action" => "page", "thread" => workspace.id, "canvas" => "t:local.kanban:1.0.0"}
-        ] do
-      assert {:error, {:invalid_argument, _}} = threads(me, args, turn)
+    for id <- [workspace.id, turn["thread_id"], shelf] do
+      for args <- [
+            %{"action" => "state", "thread" => id},
+            %{"action" => "put", "thread" => id, "key" => "k", "value" => "1", "base" => 0},
+            %{"action" => "page", "thread" => id, "canvas" => "t:local.kanban:1.0.0"}
+          ] do
+        assert threads(me, args, turn) == {:error, {:not_found, "Thread", id}},
+               inspect({id, args["action"]})
+      end
+
+      assert card(
+               me,
+               %{"action" => "put", "thread" => id, "cards" => [%{"title" => "Hall"}]},
+               turn
+             ) ==
+               {:error, {:not_found, "thread", id}},
+             id
+
+      assert state_rows(id) == []
     end
 
-    assert state_rows(workspace.id) == []
+    assert {:ok, %{cards: []}} = card(me, %{"action" => "read"}, turn)
   end
 
   test "state and put without thread reach the Daily shelf from a daily turn and the workspace thread from its own",
@@ -750,7 +774,7 @@ defmodule Aqua.Providers.ThreadsTest do
         turn
       )
 
-    assert {:ok, %{items: items}} =
+    assert {:ok, %{items: items, left_out: 1}} =
              threads(me, %{"action" => "state", "thread" => thread.id}, turn)
 
     assert [%{key: "k1", value: "bbb" <> _} | _] = items
@@ -925,6 +949,29 @@ defmodule Aqua.Providers.ThreadsTest do
     end
   end
 
+  test "card.read of a shared thread names its page and what the page reads of a card's params, from the thread's copy, to a member who never installed it",
+       %{me: me, other_ctx: other_ctx, thread: thread, turn: turn} do
+    params = %{
+      "type" => "object",
+      "fields" => %{"column" => %{"type" => "enum", "values" => ["new", "doing"]}}
+    }
+
+    kanban!(me, %{"params" => params})
+
+    {:ok, _placed} =
+      threads(
+        me,
+        %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+        turn
+      )
+
+    {otto, otto_turn} = otto!(other_ctx)
+    assert {:error, _not_installed} = Compendium.inspect_entry(otto, "t:local.kanban:1.0.0")
+
+    assert {:ok, %{canvas: "t:local.kanban:1.0.0", params: ^params}} =
+             card(otto, %{"action" => "read", "thread" => thread.id}, otto_turn)
+  end
+
   test "Aqua's edit of a shared thread's card on an old base after a member's move is refused stale",
        %{me: me, other_ctx: other_ctx, thread: thread, turn: turn} do
     {otto, otto_turn} = otto!(other_ctx)
@@ -1008,12 +1055,11 @@ defmodule Aqua.Providers.ThreadsTest do
 
     {workspace, _} = workspace_turn!(me)
 
-    assert {:error, {:invalid_argument, _}} =
-             card(
-               me,
-               %{"action" => "put", "thread" => workspace.id, "cards" => [%{"title" => "Hall"}]},
-               turn
-             )
+    assert card(
+             me,
+             %{"action" => "put", "thread" => workspace.id, "cards" => [%{"title" => "Hall"}]},
+             turn
+           ) == {:error, {:not_found, "thread", workspace.id}}
   end
 
   test "in a closed group a standing turn's card.put is refused and its second card.read finds nothing",
