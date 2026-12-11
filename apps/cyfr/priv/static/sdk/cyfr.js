@@ -474,6 +474,7 @@
   var UNCERTAIN = Object.freeze({ outcome: "refused", reason: "uncertain" });
   var CANCELLED = Object.freeze({ outcome: "cancelled" });
   var UNKNOWN = Object.freeze({ outcome: "unknown" });
+  var PUT_OUTCOMES = Object.freeze(["saved", "refused"]);
   var STATE_STREAM = "frame.state";
   var TOLD_STREAM = "frame.told";
   var SCOPE_STREAMS = Object.freeze([STATE_STREAM, TOLD_STREAM]);
@@ -879,7 +880,7 @@
         return;
       }
       const decoded = decodeConnectionMessage(message);
-      if (decoded.ok && (message.type === "saved" || message.type === "refused")) return putAnswered(held, message);
+      if (decoded.ok && PUT_OUTCOMES.includes(message.type)) return putAnswered(held, message);
       const subscription = decoded.ok ? held.subscriptions.get(decoded.message.sub) : void 0;
       if (subscription === void 0) return;
       if (message.type === "subscribed") {
@@ -934,8 +935,9 @@
       hear(subscription, { id: null, event: name, data, revision: null, at });
     }
     function putAnswered(held, message) {
+      if (!PUT_OUTCOMES.includes(message.type) || !held.puts.has(message.call)) return;
       const settle2 = held.puts.get(message.call);
-      if (!settle2) return;
+      if (typeof settle2 !== "function") return;
       held.puts.delete(message.call);
       const answer = { outcome: message.type };
       if (message.type === "saved") answer.revision = message.revision;

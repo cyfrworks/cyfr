@@ -74,6 +74,9 @@ const CANCELLED = Object.freeze({outcome: "cancelled"})
 // saved, and it is never sent again, since a create on `base` 0 sent again
 // could bring back a key removed since.
 const UNKNOWN = Object.freeze({outcome: "unknown"})
+// The outcomes a put's answer carries on the stream connection; the third,
+// `unknown`, is the SDK's own and never an answer's.
+const PUT_OUTCOMES = Object.freeze(["saved", "refused"])
 
 // The streams of a frame's scope: its kept keys and its tells. Each keeps
 // the delivery contract on every frame, a canvas's or not, and a tell's
@@ -696,7 +699,7 @@ export function createClient({
       return
     }
     const decoded = decodeConnectionMessage(message)
-    if (decoded.ok && (message.type === "saved" || message.type === "refused")) return putAnswered(held, message)
+    if (decoded.ok && PUT_OUTCOMES.includes(message.type)) return putAnswered(held, message)
     const subscription = decoded.ok ? held.subscriptions.get(decoded.message.sub) : undefined
     if (subscription === undefined) return
 
@@ -774,10 +777,14 @@ export function createClient({
   }
 
   // A put's answer settles the put waiting under its call on this
-  // connection; one for no such put settles nothing.
+  // connection, and nothing an answer names chooses what runs: its call is
+  // found only among the numbers this connection issued, and what runs is
+  // the resolver stored under it. An answer for no such put, or with an
+  // outcome a put's answer does not carry, settles nothing.
   function putAnswered(held, message) {
+    if (!PUT_OUTCOMES.includes(message.type) || !held.puts.has(message.call)) return
     const settle = held.puts.get(message.call)
-    if (!settle) return
+    if (typeof settle !== "function") return
     held.puts.delete(message.call)
     const answer = {outcome: message.type}
     if (message.type === "saved") answer.revision = message.revision

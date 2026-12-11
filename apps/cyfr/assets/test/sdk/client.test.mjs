@@ -2473,6 +2473,37 @@ describe("a frame keeps values of its scope and tells its other screens", () => 
     handle.close()
   })
 
+  test("an answer naming a put this connection never issued, or an outcome no put answers with, settles nothing and throws nothing", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint({puts: false})})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+
+    let settled = null
+    api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base}).then((answer) => (settled = answer))
+    await eventually(() => sockets[0].sent.some(({type}) => type === "put"))
+    const {call} = sockets[0].sent.find(({type}) => type === "put")
+
+    const names = ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]
+    const answers = [
+      {v: 1, type: "saved", call: call + 1, revision: 1},
+      {v: 1, type: "refused", call: call + 1, reason: "forbidden"},
+      ...names.map((name) => ({v: 1, type: "saved", call: name, revision: 1})),
+      ...names.map((name) => ({v: 1, type: name, call, revision: 1})),
+      ...names.map((name) => ({v: 1, type: name, sub: 1})),
+      {v: 1, type: "unknown", call},
+      `{"v":1,"type":"saved","call":${call},"revision":1,"__proto__":{"revision":2}}`
+    ]
+    for (const answer of answers) {
+      assert.doesNotThrow(() => sockets[0].say(answer), JSON.stringify(answer))
+    }
+
+    // The positive control: its own answer, by its call, settles it. A put
+    // settles once, so had any answer above settled it, this one would not.
+    sockets[0].say({v: 1, type: "saved", call, revision: 7})
+    await eventually(() => settled !== null)
+    assert.deepEqual({...settled}, {outcome: "saved", revision: 7})
+  })
+
   test("a page that is no frame keeps and tells nothing", async () => {
     const {api} = await frameClient({framed: false})
     await assert.rejects(api.put("draft", 1, {base: 0}), {code: "no_frame"})
