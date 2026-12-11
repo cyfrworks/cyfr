@@ -38,8 +38,9 @@ defmodule Cyfr.DocsDriftTest do
 
   # The MCP servers page adds a row from a name and one field, a URL or a
   # command, so README's outside server is a URL there and its headers go in
-  # through Edit, never a JSON definition pasted into that field. A
-  # connection's create asks no confirmation; a program's definition does.
+  # through Edit, never a JSON definition pasted into that field; Edit's
+  # tick lets its tools be called from the command line. A connection's
+  # create asks no confirmation; a program's definition does.
   test "README adds an outside MCP server as the MCP servers page takes it, and confirms only a program's definition" do
     doc = SourceTree.read(@readme)
 
@@ -52,6 +53,9 @@ defmodule Cyfr.DocsDriftTest do
     assert section =~ "under **URL or command**, its URL"
     assert page =~ ~r/>\s*Headers \(Name: value per line\)\s*</
     assert section =~ "one `Name: value` per line"
+    assert page =~ ~r/>\s*Its tools may be called from the command line \(/
+    assert section =~ "Edit's **Its tools may be called from the command line** is ticked"
+    refute section =~ "the page does not set"
     refute section =~ ~s({"url")
 
     refute doc =~ "You confirm every definition"

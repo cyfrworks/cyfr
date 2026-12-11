@@ -1243,7 +1243,7 @@ defmodule Emissary.External.Server do
   defp mask_credentials(term, state) do
     case sensitive_header_values(state) do
       [] -> term
-      values -> mask_values(term, values)
+      values -> mask_term(term, values)
     end
   end
 
@@ -1270,22 +1270,6 @@ defmodule Emissary.External.Server do
   defp mask_values(term, values) when is_binary(term) do
     Enum.reduce(values, term, &String.replace(&2, &1, "[REDACTED]"))
   end
-
-  defp mask_values(term, values) when is_map(term) do
-    Map.new(term, fn {k, v} -> {mask_values(k, values), mask_values(v, values)} end)
-  end
-
-  defp mask_values(term, values) when is_list(term) do
-    Enum.map(term, &mask_values(&1, values))
-  end
-
-  # A refusal carries the server's own words in a tagged tuple
-  # (`{:outside_error, words}`).
-  defp mask_values(term, values) when is_tuple(term) do
-    term |> Tuple.to_list() |> mask_values(values) |> List.to_tuple()
-  end
-
-  defp mask_values(term, _values), do: term
 
   # A reason as the log prints it. The injected values are masked in the
   # term's own binaries, wherever it holds them, before
