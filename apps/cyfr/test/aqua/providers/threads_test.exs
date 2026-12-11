@@ -479,7 +479,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   # A canvas of the test's own seed, kanban 1.0.0, installed in the
   # person's athanor as the Compendium page pulls a shipped version.
-  defp kanban!(ctx) do
+  defp kanban!(ctx, canvas \\ %{}) do
     Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
 
     Arca.Test.UnitFixtures.seed_entry!("t", "local", "kanban", "1.0.0",
@@ -487,7 +487,7 @@ defmodule Aqua.Providers.ThreadsTest do
         "name" => "kanban",
         "version" => "1.0.0",
         "publisher" => "local",
-        "tincture" => %{"canvas" => %{}, "entry" => "index.html"}
+        "tincture" => %{"canvas" => canvas, "entry" => "index.html"}
       },
       files: [{"index.html", "<!doctype html><title>kanban</title>"}]
     )
@@ -931,6 +931,29 @@ defmodule Aqua.Providers.ThreadsTest do
       refute Map.has_key?(whole, :jobs)
       refute inspect(whole) =~ turn["turn_id"]
     end
+  end
+
+  test "card.read of a shared thread names its page and what the page reads of a card's params, from the thread's copy, to a member who never installed it",
+       %{me: me, other_ctx: other_ctx, thread: thread, turn: turn} do
+    params = %{
+      "type" => "object",
+      "fields" => %{"column" => %{"type" => "enum", "values" => ["new", "doing"]}}
+    }
+
+    kanban!(me, %{"params" => params})
+
+    {:ok, _placed} =
+      threads(
+        me,
+        %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+        turn
+      )
+
+    {otto, otto_turn} = otto!(other_ctx)
+    assert {:error, _not_installed} = Compendium.inspect_entry(otto, "t:local.kanban:1.0.0")
+
+    assert {:ok, %{canvas: "t:local.kanban:1.0.0", params: ^params}} =
+             card(otto, %{"action" => "read", "thread" => thread.id}, otto_turn)
   end
 
   test "Aqua's edit of a shared thread's card on an old base after a member's move is refused stale",

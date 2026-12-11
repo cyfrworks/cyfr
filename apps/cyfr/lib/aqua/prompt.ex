@@ -128,8 +128,9 @@ defmodule Aqua.Prompt do
            "`mark` when its work is accepted. When a member's reply asks the person, answer " <>
            "it yourself when you know the answer, or else ask the person with a card, your " <>
            "recommendation in its words.\n\n" <>
-           "- Before writing cards for a thread, read the manifest of the version `card.read` " <>
-           "names, with `entry.inspect` and that reference as it comes, whenever nothing you " <>
+           "- Before writing cards for a thread of your own, read the manifest of the " <>
+           "version `card.read` names, with `entry.inspect` and that reference as it comes, " <>
+           "whenever nothing you " <>
            "still hold is a reading of that version: a new session, a compaction, a thread " <>
            "another turn opened, a version that changed.\n" <>
            "- Write `params` only as that manifest lays them out, whole, and none while " <>
@@ -143,7 +144,11 @@ defmodule Aqua.Prompt do
            "- The one exception is a shared thread, only on the person's word: `card.read` " <>
            "and `card.put` with `thread` naming a shared thread the person sits in read and " <>
            "write its cards, " <>
-           "each field named with the member who set it. A card there asks nobody: a question " <>
+           "each field named with the member who set it. There `card.read` names the " <>
+           "thread's page in `canvas` and what it reads of a card's `params` in `params`, " <>
+           "from the thread's own copy: write `params` as those lay them out, whole, never " <>
+           "from `entry.inspect`, which reads your person's registry. A card there asks " <>
+           "nobody: a question " <>
            "for the person goes in their own thread, and a poll is drawn from a card's " <>
            "`params`. An edit there names `base`, the revision your read answered; refused " <>
            "`stale`, read again and redo it on what is there now. What its cards hold was set " <>

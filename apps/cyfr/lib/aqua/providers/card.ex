@@ -440,7 +440,7 @@ defmodule Aqua.Providers.Card do
   # (`Arca.TurnStorage.join_read/3`). Each field names the member who set
   # it, by their page or by their Aqua, and no turn or execution.
   defp of_shared(ctx, turn, thread_id, %{"card" => key}) when is_binary(key) do
-    with {:ok, _canvas} <- shared_page(ctx, turn, thread_id),
+    with {:ok, _page} <- shared_page(ctx, turn, thread_id),
          {:ok, %{cards: [entry]}} <- shared_cards(ctx, turn, thread_id, card: key),
          {:ok, keys} <- shared_related(ctx, turn, thread_id, entry.card) do
       {:ok, %{card: shared_whole(entry, keys), read_threads: []}}
@@ -452,21 +452,27 @@ defmodule Aqua.Providers.Card do
 
     with {:ok, cursor} <- cursor(args["cursor"], closed?),
          {:ok, %{cards: entries}} <- shared_cards(ctx, turn, thread_id, []),
-         {:ok, canvas} <- shared_page(ctx, turn, thread_id) do
+         {:ok, {canvas, params}} <- shared_page(ctx, turn, thread_id) do
       answer = page(entries, closed?, cursor, canvas, &shared_item/2)
-      {:ok, %{answer | read_threads: []}}
+      {:ok, Map.merge(answer, %{read_threads: [], params: params})}
     end
   end
 
-  # The thread's page, from its copy (`Sanctum.SharedThreads.page/3`):
-  # none for a thread whose page was never copied.
+  # The thread's page, from its copy (`Sanctum.SharedThreads.page/3`): its
+  # reference and what it reads of a card's `params`, as the copy's
+  # manifest lays them out, which a member who never installed the page
+  # has nowhere else (their own registry may lack the version, or hold
+  # another copy under its reference); none for a thread whose page was
+  # never copied.
   defp shared_page(ctx, turn, thread_id) do
     case Sanctum.SharedThreads.page(ctx.instance, turn.requested_by, thread_id) do
-      {:ok, %{reference: %{publisher: publisher, name: name, version: version}}} ->
-        {:ok, Prima.EntryRef.build("t", publisher, name, version)}
+      {:ok, %{reference: %{publisher: publisher, name: name, version: version}} = page} ->
+        {:ok,
+         {Prima.EntryRef.build("t", publisher, name, version),
+          get_in(page.manifest, ["tincture", "canvas", "params"])}}
 
       {:error, {:not_found, "Page", _thread_id}} ->
-        {:ok, nil}
+        {:ok, {nil, nil}}
 
       {:error, {:not_found, _what, _id}} ->
         {:error, {:not_found, "thread", thread_id}}

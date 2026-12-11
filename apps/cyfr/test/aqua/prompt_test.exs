@@ -640,10 +640,10 @@ defmodule Aqua.PromptTest do
   describe "cards" do
     @cards "\n\n---\n\n## Cards\n\n"
     @two_rules [
-      "- Before writing cards for a thread, read the manifest of the version `card.read` " <>
-        "names, with `entry.inspect` and that reference as it comes, whenever nothing you " <>
-        "still hold is a reading of that version: a new session, a compaction, a thread " <>
-        "another turn opened, a version that changed.\n",
+      "- Before writing cards for a thread of your own, read the manifest of the version " <>
+        "`card.read` names, with `entry.inspect` and that reference as it comes, whenever " <>
+        "nothing you still hold is a reading of that version: a new session, a compaction, " <>
+        "a thread another turn opened, a version that changed.\n",
       "- Write `params` only as that manifest lays them out, whole, and none while " <>
         "`card.read` names no version.\n"
     ]
@@ -710,6 +710,13 @@ defmodule Aqua.PromptTest do
 
         for rule <- @two_rules, do: assert(cards =~ rule)
         assert cards =~ @other_thread
+
+        # A shared thread's page comes with its read, never from the person's registry.
+        assert cards =~
+                 "There `card.read` names the thread's page in `canvas` and what it reads of " <>
+                   "a card's `params` in `params`, from the thread's own copy: write `params` " <>
+                   "as those lay them out, whole, never from `entry.inspect`"
+
         assert String.ends_with?(cards, @canvas_message)
         refute composed.text =~ "## Plans"
         refute composed.text =~ "plans/"
