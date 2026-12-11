@@ -781,7 +781,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       test "a frame credential's #{act} mid-run ends the stream, and the run goes on to its end",
            %{source: source, act: act, class: class} do
         {reference, frame} =
-          streaming!(source, "stream-held-#{act}", [
+          streaming!(source, "stream-held-#{String.replace(to_string(act), "_", "-")}", [
             {:emit, [delta("before")]},
             {:hold, self()},
             {:output, %{"done" => true}}
