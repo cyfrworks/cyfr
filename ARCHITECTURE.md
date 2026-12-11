@@ -153,7 +153,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | Upward need | Declared by | Implemented by |
 |---|---|---|
 | The storage and counted cap decision (`Prima.Caps`) | Prima | Sanctum |
-| Entry facts for the gate's stream admission and a tincture's kind, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
+| Entry facts for the gate's stream admission and a new shared thread's canvas, and filling an athanor (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's connections, with Opus's programs that talk MCP |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry grammar and Aqua's path grammar |
 | The packs a program session mounts (`Opus.Packs`) | Opus | Aqua |
