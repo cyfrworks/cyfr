@@ -413,8 +413,11 @@ defmodule PrismWeb.SystemLayerShareTest do
           prompt.id
         end
 
-      assert ids == ["share-t:local.atlas-sth_traders", "share-t:local.atlas-sth_pair"]
-      assert prompt.id == "share-t:local.atlas"
+      # Two chats are two prompts, one chat asked again is the same one, and
+      # the sheet with no chat is a third.
+      assert [traders, pair] = ids
+      assert Enum.uniq([traders, pair, prompt.id]) == [traders, pair, prompt.id]
+      assert Share.prompt(@tincture, @threads, {:thread, "sth_pair"}).id == pair
 
       # One source alone, and a tincture's reference with no version.
       for subject <- [
@@ -426,6 +429,27 @@ defmodule PrismWeb.SystemLayerShareTest do
         assert PrismWeb.SystemLayer.Prompt.validate(%{prompt | subject: subject}) ==
                  {:error, :invalid_prompt},
                inspect(subject)
+      end
+    end
+
+    test "opens for a tincture whose reference is as long as a reference may be, alone or " <>
+           "preset with a chat" do
+      # A publisher of 253 bytes, the longest a hostname may be, and a name of 64.
+      labels = [String.duplicate("a", 63), String.duplicate("b", 63), String.duplicate("c", 63)]
+      publisher = Enum.join(labels ++ [String.duplicate("d", 61)], ".")
+      name = String.duplicate("n", 64)
+      reference = Prima.EntryRef.build("t", publisher, name)
+      assert {:ok, _} = Prima.EntryRef.parse(reference)
+
+      tincture = %{tincture: reference, name: name}
+      thread = Prima.UUID7.generate_id("sth")
+      threads = [%{id: thread, name: "Plans"}]
+
+      for prompt <- [
+            Share.prompt(tincture, []),
+            Share.prompt(tincture, threads, {:thread, thread})
+          ] do
+        assert {:ok, ^prompt} = PrismWeb.SystemLayer.Prompt.validate(prompt)
       end
     end
   end

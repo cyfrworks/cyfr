@@ -1271,7 +1271,7 @@ defmodule PrismWeb.VaultLiveTest do
                "Shared with everyone and no cap, anyone on this CYFR may use it without limit."
              ]
 
-      prompt_id = "share-" <> market.id
+      prompt_id = PrismWeb.SystemLayer.Share.prompt(%{id: market.id, name: "market key"}, []).id
 
       for change <- [
             %{"audience" => "everyone", "person_daily" => %{"x" => "bad"}},

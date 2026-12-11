@@ -87,7 +87,11 @@ defmodule PrismWeb.EntryLiveTest do
     render(view)
 
     sheet = ~s(#system-layer-dialog [data-kind="share"] form#system-layer-share)
-    assert has_element?(view, sheet <> ~s( input[name="prompt_id"][value="share-t:local.atlas"]))
+
+    prompt_id =
+      PrismWeb.SystemLayer.Share.prompt(%{tincture: "t:local.atlas", name: "atlas"}, []).id
+
+    assert has_element?(view, sheet <> ~s( input[name="prompt_id"][value="#{prompt_id}"]))
     assert has_element?(view, "#system-layer-title", "Share atlas")
 
     assert has_element?(
