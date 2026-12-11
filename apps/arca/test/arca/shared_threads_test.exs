@@ -448,6 +448,93 @@ defmodule Arca.SharedThreadsTest do
       assert state_of(theirs.id) == "revoked"
     end
 
+    # A share of a tincture of `owner`'s own athanor, the one a page of
+    # theirs is placed from, to the people of each thread of `threads`, as
+    # the store holds one.
+    defp shares!(owner, threads) do
+      athanor = "ath_src_" <> owner
+      Arca.Test.Actor.ensure_athanor_row(athanor, owner_user_id: owner)
+
+      for thread <- threads do
+        %{
+          id: Prima.UUID7.generate_id("shr"),
+          athanor_id: athanor,
+          publisher: "local",
+          name: "dash",
+          audience: "thread",
+          thread_id: thread,
+          created_by: owner
+        }
+        |> Arca.Schemas.Share.changeset()
+        |> Arca.Repo.insert!()
+      end
+    end
+
+    # A visit of `share` by `visitor` at the release `digest`: a live frame
+    # credential of theirs, in an athanor of their own, naming the share
+    # and bound to no thread, as a visit's frame holds one.
+    defp visit!(visitor, share, digest \\ @page_a) do
+      now = DateTime.utc_now()
+
+      Arca.Repo.insert!(%FrameCredential{
+        id: Prima.UUID7.generate_id("frc"),
+        athanor_id: "ath_v1e_#{System.unique_integer([:positive])}",
+        user_id: visitor,
+        publisher: "local",
+        name: "dash",
+        version: "1.0.0",
+        version_digest: digest,
+        frame_id: "frm_#{System.unique_integer([:positive])}",
+        source_kind: "session",
+        source_id: "c2Vzc2lvbg",
+        share_id: share.id,
+        deadline: DateTime.add(now, 600, :second),
+        inserted_at: now,
+        updated_at: now
+      })
+    end
+
+    test "a close revokes every visit through a share to the thread with its frames and answers their owners, and none through a share to another thread" do
+      {thread, by} = thread!()
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      {elsewhere, _} = thread!("Elsewhere")
+      [here, there] = shares!(by, [thread.id, elsewhere.id])
+      mine = frame!(by, thread.id)
+      by_visit = visit!(by, here)
+      other_visit = visit!(other, here)
+      apart = visit!(other, there)
+
+      assert {:ok, %{thread: %{archived_at: %DateTime{}}, revoked: revoked}} =
+               SharedThreads.archive(server(), thread.id, by)
+
+      assert revoked ==
+               Enum.sort_by(
+                 [{by, mine.id}, {by, by_visit.id}, {other, other_visit.id}],
+                 &elem(&1, 1)
+               )
+
+      for gone <- [mine, by_visit, other_visit], do: assert(state_of(gone.id) == "revoked")
+      assert state_of(apart.id) == "active"
+    end
+
+    test "a page replaced revokes no visit through a share to the thread, even of the page before's release" do
+      {thread, by} = thread!()
+
+      assert {:ok, %{placed: true, revoked: []}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by), turn!(by))
+
+      [here] = shares!(by, [thread.id])
+      visit = visit!(by, here, @page_a)
+      before = frame!(by, thread.id, @page_a)
+
+      assert {:ok, %{placed: true, revoked: [{^by, before_id}]}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), turn!(by))
+
+      assert before_id == before.id
+      assert state_of(visit.id) == "active"
+    end
+
     test "a placed page reads back fresh, copied whole, and a page replaced revokes every frame of the page before" do
       {thread, by} = thread!()
       other = person()
