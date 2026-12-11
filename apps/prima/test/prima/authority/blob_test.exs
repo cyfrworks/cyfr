@@ -122,7 +122,6 @@ defmodule Prima.Authority.BlobTest do
                    server_digest: "sha256:srv",
                    server_name: "github",
                    tool_patterns: ["github.*"],
-                   descriptions_digest: nil,
                    record: %{"address" => "https://api.github.example/mcp"}
                  }
                ]
@@ -431,6 +430,23 @@ defmodule Prima.Authority.BlobTest do
                golden()
                |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [
                  %{"tool_patterns" => ["a.*"]}
+               ])
+               |> Blob.parse()
+    end
+
+    test "a tool server carrying a description baseline is refused as an unknown key" do
+      assert {:error,
+              {:invalid_resource, @caller, _, :tool_servers,
+               "unknown key \"descriptions_digest\""}} =
+               golden()
+               |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [
+                 %{
+                   "server_digest" => "sha256:srv",
+                   "server_name" => "github",
+                   "tool_patterns" => ["github.*"],
+                   "descriptions_digest" => "sha256:descriptions",
+                   "record" => %{"address" => "https://api.github.example/mcp"}
+                 }
                ])
                |> Blob.parse()
     end

@@ -85,11 +85,13 @@ defmodule Sanctum.Proxy do
   @type target :: term()
 
   @doc """
-  The tools one of the caller's athanor's servers answers with now, as
-  its running process last listed them.
+  The row of the caller's athanor named `server_name`, from whichever of
+  its tables holds the name: a connection, or a program (of any `talk`;
+  `Sanctum.ToolServerDigest.from_server/1` refuses one that does not talk
+  MCP). `{:error, :not_found}` when neither holds it.
   """
-  @callback server_tools(Context.t(), server_name :: String.t()) ::
-              {:ok, [map()]} | {:error, term()}
+  @callback server_row(Context.t(), server_name :: String.t()) ::
+              {:ok, map()} | {:error, term()}
 
   @doc """
   Resolve `name` as a proxied `server:tool` a caller on `plane` may call:

@@ -3,13 +3,12 @@
 
 defmodule Emissary.External.Servers do
   @moduledoc """
-  What a stored `mcp_servers` row means as a live connection.
+  What a stored `connections` row means as a live connection.
 
-  One athanor's row is a name, a transport, a URL (http) or a program's
-  mark, command and env, an epoch and a config document; a running
-  `Emissary.External.Server` needs resolved headers, a timeout and the
-  athanor it belongs to. Turning one into the other is the only thing both
-  halves of the external-server subsystem share — the `mcp_servers` tool
+  A connection is a name, a URL, its header templates, an optional
+  timeout and an epoch; a running `Emissary.External.Server` needs those
+  and the athanor it belongs to. Turning one into the other is the only
+  thing both halves of the connections share — the `connections` tool
   (`Emissary.External.Provider`) builds a config to create, test or refresh
   a server, and `Emissary.External.Proxy` builds one to discover and
   dispatch its tools. They must build the same config from the same row, so
@@ -25,60 +24,45 @@ defmodule Emissary.External.Servers do
 
   @default_timeout_ms 30_000
 
-  @doc "The default upstream call timeout for a server whose config names none."
+  @doc "The default upstream call timeout for a connection whose row names none."
   @spec default_timeout_ms() :: pos_integer()
   def default_timeout_ms, do: @default_timeout_ms
 
   @doc """
   The keyword config `Emissary.External.ServerSupervisor.ensure_started/1`
-  takes, from a stored row: its id, name, transport, a program's mark,
-  command, env and kept home, epoch, url, header templates and timeout.
+  takes, from a stored connection: its id, name, epoch, url, header
+  templates and timeout.
   """
   @spec server_config(map(), Context.t()) :: keyword()
-  def server_config(%{id: id, name: name, url: url} = server, %Context{} = ctx) do
-    config = Arca.McpServerStorage.config(server)
-
+  def server_config(%{id: id, name: name, url: url} = connection, %Context{} = ctx) do
     [
       id: id,
       name: name,
-      transport: transport(server),
-      mark: mark(server),
-      epoch: Map.get(server, :epoch),
+      epoch: Map.get(connection, :epoch),
       url: url,
-      headers: config["headers"] || %{},
-      command: config["command"],
-      env: config["env"] || %{},
-      home_id: home_id(server),
-      timeout_ms: config["timeout_ms"] || @default_timeout_ms,
+      headers: Map.get(connection, :headers) || %{},
+      timeout_ms: Map.get(connection, :timeout_ms) || @default_timeout_ms,
       instance: ctx.instance,
       athanor_id: ctx.athanor_id
     ]
   end
 
-  defp transport(%{transport: "program"}), do: :program
-  defp transport(_server), do: :http
-
-  defp mark(%{transport: "program", mark: "mcp"}), do: :mcp
-  defp mark(%{transport: "program", mark: "driven"}), do: :driven
-  defp mark(_server), do: nil
-
-  # A kept program's sessions run in its row's own home.
-  defp home_id(%{transport: "program", home: "kept", id: id}), do: id
-  defp home_id(_server), do: nil
-
   @doc """
-  Start the server if it is not running, and return its tool catalogue.
+  Start the connection's process if it is not running, and return its
+  tool catalogue.
 
   Always a typed answer: a server stopped between the two halves — a vault
-  revocation, an archived athanor, a restart on a config change, or a
-  program whose claim moved to another opening — is
+  revocation, an archived athanor, a restart on a config change — is
   `{:error, {:server_exited, reason}}` and never an exit of this caller.
   """
   @spec ensure_started(map(), Context.t()) :: {:ok, [map()]} | {:error, term()}
-  def ensure_started(server, %Context{} = ctx) do
-    case Emissary.External.ServerSupervisor.ensure_started(server_config(server, ctx)) do
-      {:ok, _pid} -> Emissary.External.Server.get_tools(ctx.instance, server.name, ctx.athanor_id)
-      {:error, reason} -> {:error, reason}
+  def ensure_started(connection, %Context{} = ctx) do
+    case Emissary.External.ServerSupervisor.ensure_started(server_config(connection, ctx)) do
+      {:ok, _pid} ->
+        Emissary.External.Server.get_tools(ctx.instance, connection.name, ctx.athanor_id)
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 end

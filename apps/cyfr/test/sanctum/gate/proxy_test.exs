@@ -8,7 +8,7 @@ defmodule Sanctum.Gate.ProxyTest.Stub do
   @behaviour Sanctum.Proxy
 
   @impl true
-  def server_tools(_ctx, name), do: {:ok, [%{"name" => "#{name}-tool"}]}
+  def server_row(_ctx, _name), do: {:error, :not_found}
 
   @impl true
   def resolve("stub:closed", _ctx, _plane, _opts),
