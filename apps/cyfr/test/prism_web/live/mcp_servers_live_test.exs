@@ -920,7 +920,7 @@ defmodule PrismWeb.McpServersLiveTest do
       render(view)
 
       refute has_element?(view, "#edit-connection")
-      assert flash(view, "info") == "'moving' changed elsewhere, so its Edit is closed."
+      assert flash(view, "info") == "'moving' changed, so its Edit is closed."
 
       # Edit opens again at the row as it now stands.
       view |> element(~s(button[data-test="edit"])) |> render_click()

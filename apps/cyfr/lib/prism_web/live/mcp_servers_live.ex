@@ -28,8 +28,8 @@ defmodule PrismWeb.McpServersLive do
   The page hears `Cyfr.Bus.program_rows/1` and `Cyfr.Bus.connections/1`
   and reads its list again on each. After every read of the list the open
   row is checked against it: details at another revision are read again,
-  and an Edit opened at another epoch is closed, saying the row changed
-  elsewhere. An answer read before what is shown is not applied.
+  and an Edit opened at another epoch is closed, saying the row changed.
+  An answer read before what is shown is not applied.
 
   A row added or saved whose connect is refused, and a Test whose connect
   is refused, say why in the flash.
@@ -470,10 +470,10 @@ defmodule PrismWeb.McpServersLive do
   # The one check of the open row against the list shown, after every
   # read of the list: details read at another revision than the row's
   # listed one are read again, and an Edit opened at another epoch is
-  # closed, saying so, so nothing is saved over a change not seen. A
-  # change to another row leaves both as they are. While the page's own
-  # call runs, the Edit waits for its answer, which closes it; a list
-  # that could not be read checks nothing.
+  # closed, saying the row changed, so nothing is saved over a change not
+  # seen. A change to another row leaves both as they are. While the
+  # page's own call runs, the Edit waits for its answer, which closes it;
+  # a list that could not be read checks nothing.
   defp open_row(%{assigns: %{expanded_name: nil}} = socket), do: socket
   defp open_row(%{assigns: %{unread: true}} = socket), do: socket
 
@@ -491,7 +491,7 @@ defmodule PrismWeb.McpServersLive do
       %{editing: %{name: ^name, epoch: epoch}, working: nil} when epoch != listed_epoch ->
         socket
         |> assign(editing: nil, form_error: nil, prefill: %{})
-        |> put_flash(:info, "'#{name}' changed elsewhere, so its Edit is closed.")
+        |> put_flash(:info, "'#{name}' changed, so its Edit is closed.")
 
       _same_or_settling ->
         socket
