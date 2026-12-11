@@ -597,7 +597,8 @@ defmodule Arca.Execution do
             :schedule_id,
             :current_attempt,
             :caller,
-            :turn_id
+            :turn_id,
+            :visitor_id
           ])
       )
 

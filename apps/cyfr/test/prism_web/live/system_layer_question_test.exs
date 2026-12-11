@@ -573,6 +573,119 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
   end
 
+  # A visit of a shared tincture runs as its owner's, in their athanor
+  # (`Opus.Tincture`): its question goes to the owner, and their "always"
+  # on a shared tincture's line lets every later visit through too.
+  describe "a shared tincture's card" do
+    test "a visit's names the visitor beside the tincture, says it is shared and, left, that " <>
+           "the visitor waits; the owner's own run's says it is shared and names nobody",
+         setup do
+      view = screen!(setup)
+      visitor = test_user(%{name: "Vera Visitor"})
+
+      %{
+        id: Prima.UUID7.generate_id("shr"),
+        athanor_id: setup.athanor.id,
+        publisher: "local",
+        name: "board",
+        audience: "everyone",
+        created_by: setup.user.user_id
+      }
+      |> Arca.Schemas.Share.changeset()
+      |> Arca.Repo.insert!()
+
+      run = visit!(setup, visitor.user_id)
+      request = Q.request(%{summary: "drop the table users"})
+      assert {:answer, :asked} = Sanctum.Questions.ask(setup.ctx, run, 1, request)
+
+      {:ok, %{ref: ref}} =
+        Arca.Questions.by_key(Context.actor(setup.ctx), setup.user.user_id, run.attempt_id, 1)
+
+      shows!(view, Prompt.question_id(ref))
+
+      assert heading(view) ==
+               "Vera Visitor is using board, which is trying to use tables to delete a table " <>
+                 "and it will drop the table users."
+
+      assert has_element?(view, ~s([data-test="question-visited-by"]), "Vera Visitor")
+      assert has_element?(view, ~s([data-test="question-shared"]))
+
+      assert has_element?(
+               view,
+               ~s([data-test="question-left"]),
+               "Vera Visitor is waiting for you"
+             )
+
+      refute render(view) =~ "Nobody was watching"
+      assert offered(view) == ["allow_always_this_caller"]
+
+      # A left question outlives its run: no, once, puts it away.
+      {:ok, no} = Prima.Question.Answer.decode(%{"effect" => "deny", "lasts" => "once"})
+      assert {:ok, _denied} = Sanctum.Questions.answer(setup.ctx, ref, no)
+      wait_until(fn -> open_prompt(view) == nil end, 2_000, "the card gone")
+
+      {own, ref} = Q.open!(setup.ctx, setup.reagent, caller: "tincture:local.board")
+      shows!(view, Prompt.question_id(ref))
+      assert heading(view) =~ "board is trying to use tables"
+      assert has_element?(view, ~s([data-test="question-shared"]))
+      refute has_element?(view, ~s([data-test="question-visited-by"]))
+      refute has_element?(view, ~s([data-test="question-visitor"]))
+
+      Q.end!(setup.ctx, own, :withdrawn)
+      wait_until(fn -> open_prompt(view) == nil end, 2_000, "the card gone")
+
+      # A tincture shared with nobody: no word of sharing.
+      {other, ref} = Q.open!(setup.ctx, setup.reagent, caller: "tincture:local.notes")
+      shows!(view, Prompt.question_id(ref))
+      refute has_element?(view, ~s([data-test="question-shared"]))
+      Q.end!(setup.ctx, other, :withdrawn)
+
+      end_views()
+    end
+
+    # A running root of the fixture's reagent in the person's athanor, a
+    # visit of the tincture `local.board` by `visitor_id`.
+    defp visit!(setup, visitor_id) do
+      ctx = setup.ctx
+      id = Prima.UUID7.execution_id()
+      reference = Prima.EntryRef.build("r", "local", setup.reagent.name, setup.reagent.version)
+
+      {:ok, grant} =
+        Sanctum.ExecutionStanding.capture(
+          Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+        )
+
+      {:ok, %{attempt: attempt}} =
+        Arca.Execution.admit(
+          ctx.instance,
+          %{
+            id: id,
+            root_execution_id: id,
+            reference: reference,
+            user_id: ctx.user_id,
+            athanor_id: ctx.athanor_id,
+            function: "api#run",
+            origin: :interactive,
+            visitor_id: visitor_id
+          },
+          boot_id: "node@test",
+          lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
+          grant: grant,
+          verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+        )
+
+      %{
+        execution_id: id,
+        attempt_id: attempt.attempt,
+        root_execution_id: id,
+        reagent_ref: reference,
+        release_digest: setup.reagent.release_digest,
+        caller: "tincture:local.board",
+        deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+      }
+    end
+  end
+
   describe "the pages that draw it" do
     # Every signed-in page of the console, mounted while a question and
     # another client's confirmation both wait, draws each once, in its one
@@ -1798,7 +1911,9 @@ defmodule PrismWeb.SystemLayerQuestionTest do
               "operation" => "GET https://api.example.com/",
               "caller" => caller,
               "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
-              "masked" => false
+              "masked" => false,
+              "visitor" => nil,
+              "shared" => false
             }
           })
 

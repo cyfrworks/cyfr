@@ -38,7 +38,9 @@ defmodule Opus.Host.AttachedFetch do
     5. the chosen entry held to this use, nothing unsealed
        (`Sanctum.Attach.check/4`: the person's own entry active and
        fitting the need, or a share offered to the run's recipient, its
-       owner standing and its source fitting the need), and the URL and
+       owner standing and its source fitting the need, never to a visit's
+       run, root or child, which uses its owner's own entries alone), and
+       the URL and
        method inside that entry's own destination
        (`destination_mismatch`); an entry deleted, revoked or no longer
        fitting since the answer asks the line again;
@@ -385,11 +387,27 @@ defmodule Opus.Host.AttachedFetch do
   end
 
   # 5. The chosen entry held to this use, nothing unsealed: an entry
-  # deleted, revoked or no longer fitting asks the line again.
+  # deleted, revoked or no longer fitting asks the line again. A visit's
+  # run, root or child, is refused a share before anything is read.
   defp check(chain, recipient, credential) do
-    case Sanctum.Attach.check(chain.ctx, recipient, credential.need, credential.choice) do
-      {:ok, checked} -> {:ok, checked}
-      {:error, reason} -> attach_refusal(reason)
+    with :ok <- owners_own(chain, credential.choice) do
+      case Sanctum.Attach.check(chain.ctx, recipient, credential.need, credential.choice) do
+        {:ok, checked} -> {:ok, checked}
+        {:error, reason} -> attach_refusal(reason)
+      end
+    end
+  end
+
+  # A visit's run uses its owner's own entries alone: a share given to the
+  # owner is never passed on to the person visiting. The mark is the
+  # root's (`Opus.Record.visitor/1`), so a child of a visit is held to it.
+  defp owners_own(_chain, {:entry, _entry_id}), do: :ok
+
+  defp owners_own(chain, {:share, _share_id}) do
+    case Opus.Record.visitor(chain.record) do
+      {:ok, nil} -> :ok
+      {:ok, _visitor} -> refuse(:not_offered, :denied)
+      {:error, _unread} -> {:error, :unavailable}
     end
   end
 

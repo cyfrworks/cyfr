@@ -1080,6 +1080,23 @@ defmodule Opus.Record do
   end
 
   @doc """
+  The person a visit's run is for (`Opus.Tincture`): a root's own
+  `visitor_id`, and a child's root's, read from the root's row as
+  `caller/1` reads it, since a child names none. `{:ok, nil}` for a run
+  that is no visit. A root that cannot be read answers its refusal.
+  """
+  @spec visitor(t()) :: {:ok, String.t() | nil} | {:error, term()}
+  def visitor(%__MODULE__{parent_execution_id: nil, visitor_id: visitor}), do: {:ok, visitor}
+
+  def visitor(%__MODULE__{root_execution_id: root} = record) when is_binary(root) do
+    case reread(%{record | id: root}) do
+      {:ok, %__MODULE__{parent_execution_id: nil} = read} -> visitor(read)
+      {:ok, %__MODULE__{}} -> {:error, {:corrupt, {:execution, root}}}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  @doc """
   List execution records for the context's athanor.
 
   This returns the athanor's executions, whichever of its credentials
@@ -1258,6 +1275,7 @@ defmodule Opus.Record do
       kind: kind,
       turn_id: result[:turn_id],
       schedule_id: result[:schedule_id],
+      visitor_id: result[:visitor_id],
       uncertain_posts: json.uncertain_posts,
       read_threads: Arca.Execution.row_threads(result)
     }

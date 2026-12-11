@@ -136,9 +136,18 @@ defmodule Sanctum.QuestionsTest do
   end
 
   # A running root of the reagent in the person's athanor, with its
-  # current attempt, as the host hands it to an ask.
+  # current attempt, as the host hands it to an ask: a visit's when
+  # `visitor_id` names its visitor, and with `parent`, a running root's
+  # child, its row naming no visitor.
   defp run!(%{ctx: ctx, release: release}, opts \\ []) do
     id = Prima.UUID7.execution_id()
+    parent = Keyword.get(opts, :parent)
+    root = if parent, do: parent.root_execution_id, else: id
+
+    lineage =
+      if parent,
+        do: %{parent_execution_id: parent.execution_id},
+        else: %{visitor_id: Keyword.get(opts, :visitor_id)}
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
@@ -148,15 +157,15 @@ defmodule Sanctum.QuestionsTest do
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
         ctx.instance,
-        %{
+        Map.merge(lineage, %{
           id: id,
-          root_execution_id: id,
+          root_execution_id: root,
           reference: Keyword.get(opts, :reference, @reagent),
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           function: "api#run",
           origin: :interactive
-        },
+        }),
         boot_id: "node@test",
         lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
         grant: grant,
@@ -166,7 +175,7 @@ defmodule Sanctum.QuestionsTest do
     %{
       execution_id: id,
       attempt_id: attempt.attempt,
-      root_execution_id: id,
+      root_execution_id: root,
       reagent_ref: Keyword.get(opts, :reference, @reagent),
       release_digest: Keyword.get(opts, :release, release),
       caller: Keyword.get(opts, :caller, "person"),
@@ -303,6 +312,8 @@ defmodule Sanctum.QuestionsTest do
 
     slug
   end
+
+  defp execution(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
 
   defp by_key(person, run, n),
     do: Arca.Questions.by_key(Context.actor(person.ctx), person.ctx.user_id, run.attempt_id, n)
@@ -1206,7 +1217,9 @@ defmodule Sanctum.QuestionsTest do
                "operation" => "DROP TABLE users;\n\t-- whole",
                "caller" => "person",
                "deadline" => DateTime.to_iso8601(row(person.ctx, ref).deadline),
-               "masked" => false
+               "masked" => false,
+               "visitor" => nil,
+               "shared" => false
              }
 
       assert {:ok, %{questions: [%{ref: ^ref}]}} = call(person.ctx, "pending", %{"ref" => ref})
@@ -2077,6 +2090,147 @@ defmodule Sanctum.QuestionsTest do
   # ---------------------------------------------------------------------------
   # Run ends and removals
   # ---------------------------------------------------------------------------
+
+  describe "a visit's run" do
+    # A visit's run is its owner's, in the owner's athanor, and names the
+    # person visiting on its root's row (`Opus.Tincture`).
+    test "stops at once at a line nothing covers, its question left to the owner naming the " <>
+           "visitor, root and child alike, while the owner's own watched run waits on a card",
+         person do
+      visitor = person!("questions-visitor")
+      visit = run!(person, visitor_id: visitor.user.id)
+
+      for run <- [visit, run!(person, parent: visit)] do
+        assert {:answer, :asked} = Questions.ask(asking(person.ctx), run, 1, request())
+
+        assert {:ok, %{state: "left", user_id: owner, visitor_id: visiting}} =
+                 by_key(person, run, 1)
+
+        assert {owner, visiting} == {person.ctx.user_id, visitor.user.id}
+        assert_receive {:question, :opened, %{user_id: ^owner}, false}
+      end
+
+      own = run!(person)
+      assert {:pending, _ref} = Questions.ask(asking(person.ctx), own, 1, request())
+      assert {:ok, %{state: "open", visitor_id: nil}} = by_key(person, own, 1)
+    end
+
+    test "a stopped visit closes with the sentence naming its owner, and its child ends the " <>
+           "root with it; the owner's own unwatched run keeps the sentence of its screens",
+         person do
+      visitor = person!("questions-visitor")
+      owner = Sanctum.Tenancy.Users.display_name(person.ctx.instance, person.ctx.user_id)
+      sentence = Opus.Close.visit_stopped_at_line(owner)
+      assert sentence =~ "Waiting for #{owner}: the question went to them"
+      refute sentence =~ "your screens"
+
+      attached = fn opts ->
+        Cyfr.Test.AttemptFixtures.attached!(
+          opts ++ [ctx: asking(person.ctx), entry_ref: @reagent, release_digest: person.release]
+        )
+      end
+
+      ask = fn fixture ->
+        Cyfr.Test.AttemptFixtures.call(fixture, "question_ask", %{
+          "ask_no" => 1,
+          "action" => "delete_table",
+          "summary" => "Drop the table users",
+          "operation" => "DROP TABLE users"
+        })
+      end
+
+      root = attached.(visitor_id: visitor.user.id)
+      assert %{"error" => "asked"} = ask.(root)
+      assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(root.pid, root.close)
+      assert %{error_message: ^sentence} = execution(root.execution_id)
+
+      # A child names no visitor; its root's row does, and its stop ends
+      # the root with the same words.
+      parent = attached.(visitor_id: visitor.user.id)
+
+      child =
+        attached.(
+          parent_execution_id: parent.execution_id,
+          root_execution_id: parent.execution_id
+        )
+
+      assert %{"error" => "asked"} = ask.(child)
+      assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(child.pid, child.close)
+      assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(parent.pid, parent.close)
+      assert %{error_message: ^sentence} = execution(parent.execution_id)
+
+      own = attached.(ctx: asking(person.ctx, :programmatic))
+      assert %{"error" => "asked"} = ask.(own)
+      stopped = Opus.Close.stopped_at_line()
+      assert {:error, ^stopped} = Cyfr.Test.AttemptWaiter.await(own.pid, own.close)
+    end
+
+    test "a credential line counts no answer naming a share given to the owner, root and " <>
+           "child alike, and its card offers none; the owner's own run counts it",
+         person do
+      release = ship_needing!(person.ctx)
+      own = vault_entry!(person.ctx, "own")
+      line = {:credential, {"key", "api.example.com"}}
+      text = "credential key api.example.com"
+
+      # A third person's key, shared with everyone on the CYFR, so it is
+      # offered to the owner.
+      third = person!("questions-third")
+      theirs = vault_entry!(third.ctx, "theirs")
+      share = Arca.Test.Shares.share!(Context.actor(third.ctx), theirs.id)
+
+      visitor = person!("questions-visitor")
+
+      visit = fn ->
+        run!(person, reference: @mailer, release: release, visitor_id: visitor.user.id)
+      end
+
+      child = fn -> run!(person, reference: @mailer, release: release, parent: visit.()) end
+      owners = fn -> run!(person, reference: @mailer, release: release) end
+      ask = fn run -> credential(person, run, 1, line, nil) end
+
+      stand = fn entry ->
+        assert {:ok, _standing} =
+                 Questions.set(
+                   person.ctx,
+                   "local",
+                   "mailer",
+                   text,
+                   Questions.line_digest(text),
+                   %Prima.Question.Standing{effect: :allow, caller: :person},
+                   entry
+                 )
+      end
+
+      stand.(%{share_id: share.id})
+      share_id = share.id
+      assert {:answer, {:allowed, %{share_id: ^share_id}}} = ask.(owners.())
+
+      for run <- [visit.(), child.()] do
+        assert {:answer, :asked} = ask.(run)
+        assert {:ok, %{ref: ref, state: "left", share_id: nil}} = by_key(person, run, 1)
+
+        # The owner's card of the visit's line offers their own entry
+        # alone, and an answer naming the share is refused.
+        assert {:ok, [%{entries: entries}]} = Questions.pending(person.ctx, ref)
+        assert Enum.map(entries, &Map.get(&1, :vault_entry_id)) == [own.id]
+
+        assert {:error, %Prima.Refusal{reason: :entry_not_offered}} =
+                 Questions.answer(person.ctx, ref, always("allow"), %{share_id: share.id})
+      end
+
+      # With their own entry allowed beside the share, a visit uses it,
+      # where the owner's own run has two allowed and asks.
+      stand.(%{vault_entry_id: own.id})
+      own_id = own.id
+
+      for run <- [visit.(), child.()] do
+        assert {:answer, {:allowed, %{vault_entry_id: ^own_id}}} = ask.(run)
+      end
+
+      assert {:pending, _ref} = ask.(owners.())
+    end
+  end
 
   describe "a run's end" do
     test "is announced for each question its write closed, by how it ended", person do

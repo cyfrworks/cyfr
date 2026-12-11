@@ -2706,7 +2706,9 @@ defmodule PrismWeb.SystemLayerTest do
             "operation" => "DROP TABLE users;",
             "caller" => "person",
             "deadline" => DateTime.to_iso8601(DateTime.add(DateTime.utc_now(), 300)),
-            "masked" => false
+            "masked" => false,
+            "visitor" => nil,
+            "shared" => false
           }
         })
 

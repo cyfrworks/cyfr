@@ -52,7 +52,10 @@ defmodule Sanctum.Questions do
   question opens. It opens `open`, waiting until the run's deadline, for
   a watched run (a root of origin `interactive`, and its children); for
   any other run it opens `left` and is answered `asked`: nobody watches,
-  and the run stops there while the question waits for its recipient.
+  and the run stops there while the question waits for its recipient. A
+  visit's run (its root's row names a `visitor_id`, read for a child's
+  ask too) is watched by its visitor and answered by its owner, so its
+  question opens `left` whatever its origin, and carries the visitor.
   The row is inserted with its decision in a transaction that checks the
   attempt is current and the run open (`Arca.Questions.admit/2`); a run
   that ended leaves no row. A refusal at 1, 2 or 4 leaves none, and a
@@ -87,7 +90,10 @@ defmodule Sanctum.Questions do
   asks for it otherwise; unnamed, one allowed entry is used, and none or
   several ask. An allowed entry counts while it is live: an own entry
   still active, a share still offered to the recipient
-  (`Sanctum.Shares.offered_with_use/1`). The entries a card offers are
+  (`Sanctum.Shares.offered_with_use/1`). A visit's run uses the owner's
+  own entries alone: an answer naming a share given to the owner is not
+  counted for it, and its card offers no share, so no third person's key
+  passes to the visitor. The entries a card offers are
   every one whose kind and destination serve the need and that
   `Sanctum.VaultReader.fit/3` admits on the line (its fields and scopes,
   and its provider label for an OAuth need or a `secret` line), the
@@ -295,8 +301,10 @@ defmodule Sanctum.Questions do
          {:ok, recipient} <- asked(recipient(ctx)),
          :none <- find(ctx, run.attempt_id, ask_no, request.request_digest),
          {:ok, reagent} <- reagent(run.reagent_ref),
-         {:ok, declared} <- declared(ctx, reagent, run, request.line) do
-      admit(ctx, recipient, run_question(run, ask_no, request), request, reagent, declared)
+         {:ok, declared} <- declared(ctx, reagent, run, request.line),
+         {:ok, visitor} <- visitor(ctx, run.root_execution_id) do
+      question = run_question(run, ask_no, request, visitor)
+      admit(ctx, recipient, question, request, reagent, declared)
     else
       {:answer, _answer} = held -> held
       {:pending, _ref} = held -> held
@@ -616,7 +624,10 @@ defmodule Sanctum.Questions do
   entries}` (`Prima.Question.Preview`); with `ref`, the one it names, if
   it is theirs and waiting. `entries` are, for a `credential` or
   `secret` line, the own entries and shares the card offers, ranked as
-  the module doc says, and `[]` for every other line.
+  the module doc says, and `[]` for every other line. A preview names
+  the person visiting when the question is a visit's, and says whether
+  the tincture the run is of is shared now: an "always" on its line
+  lets every visit through too.
   """
   @spec pending(Context.t(), String.t() | nil) :: {:ok, [map()]} | {:error, term()}
   def pending(%Context{} = ctx, ref \\ nil) when is_nil(ref) or is_binary(ref) do
@@ -630,12 +641,19 @@ defmodule Sanctum.Questions do
   end
 
   defp shown(ctx, rows) do
+    with {:ok, shared} <- shared_tinctures(ctx) do
+      visitors = visitor_names(ctx, rows)
+      shown(ctx, rows, &preview(&1, Map.get(visitors, &1.visitor_id), shared))
+    end
+  end
+
+  defp shown(ctx, rows, preview) do
     Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
       case offered(ctx, row) do
         {:ok, entries} ->
           {:cont,
            {:ok,
-            [%{ref: row.ref, state: row.state, preview: preview(row), entries: entries} | acc]}}
+            [%{ref: row.ref, state: row.state, preview: preview.(row), entries: entries} | acc]}}
 
         {:error, _} = refused ->
           {:halt, refused}
@@ -1030,7 +1048,7 @@ defmodule Sanctum.Questions do
   defp need_name({:credential, {need, _target}}), do: need
   defp need_name({:secret, need}), do: need
 
-  defp run_question(run, ask_no, request) do
+  defp run_question(run, ask_no, request, visitor) do
     %{
       execution_id: run.execution_id,
       attempt_id: run.attempt_id,
@@ -1040,8 +1058,20 @@ defmodule Sanctum.Questions do
       reagent_ref: run.reagent_ref,
       caller: run.caller,
       deadline: run.deadline,
-      connection: Map.get(request, :connection)
+      connection: Map.get(request, :connection),
+      visitor_id: visitor
     }
+  end
+
+  # The person a visit's run is for: the root's row's `visitor_id`, read
+  # for every attempt of the run, a child's included, since a child's row
+  # names none (`Arca.Schemas.Execution`). A root that cannot be read in
+  # the context's athanor answers no ask.
+  defp visitor(ctx, root_execution_id) do
+    case Arca.Execution.get_tenant(Context.actor(ctx), root_execution_id) do
+      %{id: ^root_execution_id, parent_execution_id: nil} = root -> {:ok, root.visitor_id}
+      _unread -> {:error, :unavailable}
+    end
   end
 
   defp admit(ctx, recipient, question, request, asker, declared) do
@@ -1105,18 +1135,24 @@ defmodule Sanctum.Questions do
   defp first_state(ctx, recipient, asker, line, digest, question, declared) do
     with {:ok, rows} <- read(standing_rows(ctx, recipient, asker)),
          {:ok, covered} <- covered(ctx, recipient, rows, line, digest, question, declared) do
-      {:ok, first(covered, ctx)}
+      {:ok, first(covered, unanswered(ctx, visit(question)))}
     end
   end
 
   # A covered line is decided; an uncovered one opens, naming the entry a
   # credential card is for when the run named one.
-  defp first(%{state: _decided} = covered, _ctx), do: covered
-  defp first(nil, ctx), do: unanswered(ctx)
-  defp first(%{} = columns, ctx), do: Map.merge(unanswered(ctx), columns)
+  defp first(%{state: _decided} = covered, _unanswered), do: covered
+  defp first(nil, unanswered), do: unanswered
+  defp first(%{} = columns, unanswered), do: Map.merge(unanswered, columns)
 
-  defp unanswered(%Context{origin: :interactive}), do: %{state: "open"}
-  defp unanswered(%Context{}), do: %{state: "left"}
+  # A visit's run is watched by its visitor and answered by its owner, who
+  # is not watching: it stops at the line, as an unwatched run does.
+  defp unanswered(_ctx, visitor) when is_binary(visitor), do: %{state: "left"}
+  defp unanswered(%Context{origin: :interactive}, nil), do: %{state: "open"}
+  defp unanswered(%Context{}, nil), do: %{state: "left"}
+
+  # The visitor of the run a question is for, nil for any other run's.
+  defp visit(question), do: Map.get(question, :visitor_id)
 
   defp standing_rows(ctx, recipient, asker) do
     Store.standing(Context.actor(ctx), recipient, asker.namespace, asker.kind, asker.name)
@@ -1127,7 +1163,7 @@ defmodule Sanctum.Questions do
   defp covered(ctx, recipient, rows, {kind, _subject} = line, digest, question, declared)
        when kind in @with_entry do
     with {:ok, sources} <- sources(ctx, recipient) do
-      candidates = candidates(sources, declared.need, kind)
+      candidates = candidates(owned(sources, visit(question)), declared.need, kind)
       {:ok, pick(rows, line, digest, question, candidates)}
     end
   end
@@ -1265,6 +1301,12 @@ defmodule Sanctum.Questions do
       {:ok, %{own: Enum.filter(own, &(&1.status == "active")), shares: [], defaults: defaults}}
     end
   end
+
+  # A visit's run uses its owner's own entries alone: a share given to the
+  # owner is theirs to use, never passed on to the person visiting, so no
+  # answer naming one counts, and no card of it offers one.
+  defp owned(sources, nil), do: sources
+  defp owned(sources, _visitor), do: %{sources | shares: []}
 
   defp offered_shares(ctx) do
     case Sanctum.Shares.offered_with_use(ctx) do
@@ -1428,6 +1470,8 @@ defmodule Sanctum.Questions do
          {:ok, %{need: need}} <- declared(ctx, reagent, row, line),
          {:ok, sources} <- sources(ctx, ctx.user_id),
          {:ok, rows} <- read(standing_rows(ctx, ctx.user_id, reagent)) do
+      sources = owned(sources, row.visitor_id)
+
       allowed =
         for r <- live(rows, line, line_digest(row.line)),
             r.effect == "allow" and r.caller == row.caller,
@@ -1473,9 +1517,12 @@ defmodule Sanctum.Questions do
          {:ok, reagent} <- reagent(row.reagent_ref),
          {:ok, %{need: need}} <- fitting_declared(ctx, reagent, row, line),
          {:ok, sources} <- sources(ctx, ctx.user_id) do
-      if Enum.any?(candidates(sources, need, kind), &(identity(&1) == entry)),
-        do: {:ok, entry},
-        else: {:error, :entry_not_offered}
+      if Enum.any?(
+           candidates(owned(sources, row.visitor_id), need, kind),
+           &(identity(&1) == entry)
+         ),
+         do: {:ok, entry},
+         else: {:error, :entry_not_offered}
     end
   end
 
@@ -1795,7 +1842,39 @@ defmodule Sanctum.Questions do
   # Views and refusals
   # ---------------------------------------------------------------------------
 
-  defp preview(row) do
+  # The tinctures of the athanor shared now, by publisher and name: a
+  # person's "always" on a line of one also lets every visit through.
+  defp shared_tinctures(ctx) do
+    case Arca.Shares.list(Context.actor(ctx)) do
+      {:ok, shares} ->
+        {:ok,
+         for(%{status: "active", publisher: p, name: n} <- shares, is_binary(p), do: {p, n})
+         |> MapSet.new()}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
+
+  # Each distinct visitor's name, read once, as people are named.
+  defp visitor_names(ctx, rows) do
+    for %{visitor_id: id} <- rows, is_binary(id), uniq: true, into: %{} do
+      {id, Sanctum.Tenancy.Users.display_name(ctx.instance, id)}
+    end
+  end
+
+  # Whether the run's caller is a tincture of the athanor shared now.
+  defp shared?(caller, shared) do
+    with {:ok, {:tincture, ref}} <- Caller.decode(caller),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <-
+           Prima.EntryRef.parse("t:" <> ref) do
+      MapSet.member?(shared, {publisher, name})
+    else
+      _other -> false
+    end
+  end
+
+  defp preview(row, visitor, shared) do
     {:ok, asker} = Prima.EntryRef.parse(row.reagent_ref)
 
     %Preview{
@@ -1808,7 +1887,9 @@ defmodule Sanctum.Questions do
       operation: row.operation,
       caller: row.caller,
       deadline: row.deadline,
-      masked: row.masked
+      masked: row.masked,
+      visitor: visitor,
+      shared: shared?(row.caller, shared)
     }
   end
 
