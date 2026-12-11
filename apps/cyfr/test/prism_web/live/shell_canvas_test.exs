@@ -2312,7 +2312,7 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     test "opens for the person offered it as a window naming the share, whose request and " <>
-           "credential are dropped",
+           "credential are answered as not run, the person asked nothing",
          %{conn: conn, everyone: share} do
       view = shell!(conn)
       share_id = share.id
@@ -2325,6 +2325,8 @@ defmodule PrismWeb.ShellCanvasTest do
       dropped_before = dropped(view)
 
       canvas_verb!(view, frame_id, :credential, %{"name" => "api"})
+      assert_push_event(view, "frame_credential", %{frame: ^frame_id, saved: false})
+      refute_push_event(view, "frame_credential", %{}, 50)
       assert assigns(view).credential_prompts == %{}
       assert dropped(view) == dropped_before + 1
 

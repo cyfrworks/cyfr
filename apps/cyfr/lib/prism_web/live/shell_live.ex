@@ -1416,9 +1416,10 @@ defmodule PrismWeb.ShellLive do
 
   defp live_canvas_verb(socket, _frame, _another_verb), do: drop_message(socket)
 
-  # An open, a write of the preferences, a request or a send of acts on
-  # cards the shell did not act on is answered so, never left waiting: it
-  # did not run.
+  # An open, a write of the preferences, a request, a send of acts on
+  # cards or a credential prompt the shell did not act on is answered so,
+  # never left waiting: it did not run, the prompt closing with nothing
+  # saved, as one never drawn does (`credential_closed/4`).
   defp not_run(socket, frame, %{verb: :open, args: %{"call" => call}}),
     do: opened(socket, frame, call, "cancelled")
 
@@ -1430,6 +1431,9 @@ defmodule PrismWeb.ShellLive do
 
   defp not_run(socket, frame, %{verb: :card, args: %{"call" => call}}),
     do: answer(socket, frame, "card", Prima.TinctureWire.card_answer(call, "cancelled"))
+
+  defp not_run(socket, %{id: frame_id}, %{verb: :credential}),
+    do: push_event(socket, "frame_credential", %{frame: frame_id, saved: false})
 
   defp not_run(socket, _frame, _decoded), do: socket
 
