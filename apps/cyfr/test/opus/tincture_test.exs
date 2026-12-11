@@ -612,12 +612,44 @@ defmodule Opus.TinctureTest do
       assert ScriptedWorker.calls() == []
     end
 
-    test "a frame whose share is of another tincture runs nothing", %{
-      terry: terry,
-      alice: alice
-    } do
+    test "a frame whose share is of another tincture runs nothing, even one whose release " <>
+           "carries the frame's digest",
+         %{terry: terry, alice: alice} do
       worker!([%{"answer" => 1}])
-      _other = tincture!(terry, "tinc-other")
+      digest = release!(terry, "tinc-shared", "1.0.0")
+      now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+      # Another tincture of the owner's, written past the registry's own
+      # checks with the release digest of the frame's tincture.
+      {:ok, _row} =
+        Arca.EntryStorage.put_entry(Sanctum.Context.actor(terry), %{
+          id: "cmp_tinc-other_#{System.unique_integer([:positive])}",
+          name: "tinc-other",
+          version: "1.0.0",
+          kind: "t",
+          description: "tinc-other",
+          tags: "[]",
+          digest: "sha256:" <> String.duplicate("a", 64),
+          release_digest: digest,
+          size: 100,
+          exports: "[]",
+          manifest:
+            Jason.encode!(%{
+              "name" => "tinc-other",
+              "type" => "tincture",
+              "version" => "1.0.0",
+              "publisher" => "local",
+              "tincture" => %{"entry" => "index.html"},
+              "dependencies" => %{"static" => [%{"ref" => @dep, "reason" => "test"}]}
+            }),
+          publisher: "local",
+          publisher_id: "local|local|testns",
+          source: Compendium.Source.filesystem(),
+          signature_verified: false,
+          inserted_at: now,
+          updated_at: now
+        })
+
       other = share!(terry, "t:local.tinc-other")
 
       assert {:error, %Prima.Refusal{class: :not_found}} =
