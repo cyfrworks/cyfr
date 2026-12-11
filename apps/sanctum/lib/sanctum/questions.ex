@@ -568,24 +568,28 @@ defmodule Sanctum.Questions do
   an `http` or `storage` line by its one answer that stands now, for this
   caller exactly, under the line's own digest; a `credential` or `secret`
   line by this caller's deny, else by each allow that stands now and
-  names one of the recipient's own active entries that fits the need the
-  newest installed version declares, never a share given to the
-  recipient. An `ask` or `tool` line is no use. `{:ok, uses}`, each
-  `%{line: text, effect: "allow" | "deny", entry: nil | %{vault_entry_id:
-  id, name: name}}`; `{:ok, []}` for a reagent not installed or a context
-  with no recipient; `{:error, :invalid}` for a caller that is no
-  caller's text; `{:error, :unavailable}` for a store that cannot answer.
+  names one of the recipient's own active entries that fits the need
+  declared by the release a visit's root runs, never a share given to the
+  recipient. That release is the one the root's admission resolves for the
+  caller's dependency (`Sanctum.Consent.Entries.get_entry/5`): the version
+  `version` it pins, else the newest installed. An `ask` or `tool` line is
+  no use. `{:ok, uses}`, each `%{line: text, effect: "allow" | "deny",
+  entry: nil | %{vault_entry_id: id, name: name}}`; `{:ok, []}` for a
+  reagent or pinned release not installed or a context with no recipient;
+  `{:error, :invalid}` for a caller that is no caller's text;
+  `{:error, :unavailable}` for a store that cannot answer.
   What a share's card lists (`Sanctum.Shares`).
   """
-  @spec visit_uses(Context.t(), String.t(), String.t(), String.t()) ::
+  @spec visit_uses(Context.t(), String.t(), String.t(), String.t() | nil, String.t()) ::
           {:ok, [map()]} | {:error, :invalid | :unavailable}
-  def visit_uses(%Context{} = ctx, publisher, name, caller)
-      when is_binary(publisher) and is_binary(name) and is_binary(caller) do
+  def visit_uses(%Context{} = ctx, publisher, name, version, caller)
+      when is_binary(publisher) and is_binary(name) and (is_nil(version) or is_binary(version)) and
+             is_binary(caller) do
     asker = %Prima.EntryRef{kind: @reagent, namespace: publisher, name: name}
 
     with {:ok, _caller} <- Caller.decode(caller),
          {:ok, recipient} <- asked(recipient(ctx)),
-         {:ok, newest} <- installed(Entries.get_latest(ctx, name, publisher, @reagent)),
+         {:ok, release} <- installed(Entries.get_entry(ctx, name, version, publisher, @reagent)),
          {:ok, rows} <- read(standing_rows(ctx, recipient, asker)),
          {:ok, sources} <- sources(ctx, recipient) do
       visit = owned(sources, :visit)
@@ -594,7 +598,7 @@ defmodule Sanctum.Questions do
        rows
        |> Enum.map(& &1.line)
        |> Enum.uniq()
-       |> Enum.flat_map(&visit_use(rows, &1, caller, newest.manifest, visit))}
+       |> Enum.flat_map(&visit_use(rows, &1, caller, release.manifest, visit))}
     else
       {:error, :none} -> {:ok, []}
       {:error, :unavailable} -> {:error, :unavailable}

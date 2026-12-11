@@ -956,16 +956,17 @@ defmodule Sanctum.Shares do
     end
   end
 
-  # The reagents the tincture's manifest names, each `{publisher, name}`
-  # beside its reference.
+  # The reagents the tincture's manifest names, each `{publisher, name,
+  # version}`, the version it pins or nil, beside its reference.
   defp reagents(manifest) do
     case Prima.Manifest.Dependencies.from_manifest(manifest) do
       {:ok, dependencies} ->
         {:ok,
          for(
-           %{dep_kind: "r", dep_namespace: publisher, dep_name: name} <- dependencies,
+           %{dep_kind: "r", dep_namespace: publisher, dep_name: name, dep_version: version} <-
+             dependencies,
            uniq: true,
-           do: {Prima.EntryRef.build("r", publisher, name), publisher, name}
+           do: {Prima.EntryRef.build("r", publisher, name), publisher, name, version}
          )}
 
       {:error, _unread} ->
@@ -974,11 +975,11 @@ defmodule Sanctum.Shares do
   end
 
   # The owner's standing answers for those reagents that a visit's run of
-  # the tincture would use now, read by the rule the run reads them by
-  # (`Sanctum.Questions.visit_uses/4`).
+  # the tincture would use now, each at the release the tincture pins, read
+  # by the rule the run reads them by (`Sanctum.Questions.visit_uses/5`).
   defp standing(ctx, caller, reagents) do
-    collect(reagents, fn {_reference, publisher, name} ->
-      case Sanctum.Questions.visit_uses(ctx, publisher, name, caller) do
+    collect(reagents, fn {_reference, publisher, name, version} ->
+      case Sanctum.Questions.visit_uses(ctx, publisher, name, version, caller) do
         {:ok, uses} -> {:ok, uses}
         {:error, _unanswered} -> {:error, :unavailable}
       end
@@ -991,18 +992,19 @@ defmodule Sanctum.Shares do
 
   # A tincture share's card: the reagents its manifest names, the owner's
   # standing answers for them a visit's run would use now, by kind, never
-  # a value, and what a visit spends and opens.
+  # a value, and what a visit spends and opens. What is distinct is decided
+  # on the whole item, before any cut (`bounded/2`).
   defp card(reagents, answers, shared?) do
     by_kind =
       Enum.reduce(answers, %{}, fn answer, acc ->
         case answer_item(answer) do
-          {kind, item} -> Map.update(acc, kind, [fitted(item)], &[fitted(item) | &1])
+          {kind, item} -> Map.update(acc, kind, [item], &[item | &1])
           nil -> acc
         end
       end)
 
     lists =
-      [{"reagents", Enum.map(reagents, &elem(&1, 0))}] ++
+      [{"reagents", Enum.uniq(Enum.map(reagents, &elem(&1, 0)))}] ++
         for kind <- ~w(addresses keys storage secrets),
             items = Enum.uniq(Enum.reverse(Map.get(by_kind, kind, []))),
             items != [],
@@ -1030,15 +1032,13 @@ defmodule Sanctum.Shares do
     ]
   end
 
-  # A list past the confirmation's bound shows its first items and the
-  # count of the rest.
+  # A list of distinct items past the confirmation's bound shows its first
+  # items and the count of the rest; each shown item is cut last, so two
+  # that read alike once cut both show.
   defp bounded(name, items) do
-    max = Prima.Confirmation.Preview.max_list()
-
-    case Enum.split(items, max) do
-      {shown, []} -> [{name, shown}]
-      {shown, rest} -> [{name, shown}, {name <> "_more", "#{length(rest)} more"}]
-    end
+    {shown, rest} = Enum.split(items, Prima.Confirmation.Preview.max_list())
+    shown = {name, Enum.map(shown, &fitted/1)}
+    if rest == [], do: [shown], else: [shown, {name <> "_more", "#{length(rest)} more"}]
   end
 
   # An item the confirmation's bound cannot hold whole, cut to it at a
