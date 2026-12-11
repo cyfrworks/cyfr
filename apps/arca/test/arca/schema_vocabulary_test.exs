@@ -450,11 +450,9 @@ defmodule Arca.SchemaVocabularyTest do
       assert {1, _} = insert!("shares", share(ctx, "active", "everyone"))
       assert {1, _} = insert!("shares", tincture_share(ctx, tincture, "everyone"))
 
-      refused!(
-        "shares",
-        Map.merge(share(ctx, "active", "everyone"), tincture),
-        "shares_source_one"
-      )
+      # A tincture of its own, so that no index but the check can refuse it.
+      both = %{publisher: "acme", name: "both#{ctx.n}"}
+      refused!("shares", Map.merge(share(ctx, "active", "everyone"), both), "shares_source_one")
 
       refused!(
         "shares",
