@@ -524,10 +524,13 @@ defmodule Sanctum.Questions do
   `credential` or `secret` line's by the one allowed entry that is live
   and fits the need; `{:ok, false}` when it would ask or be denied, or
   the run would have no recipient. A reference that is no reagent's
-  release, a caller that is no caller's text, a turn's `tool` line or a
-  line the release does not declare is `{:error, :invalid}`, and a store
-  that cannot answer `{:error, :unavailable}`. What a reader asks before
-  it runs a reagent that must open no card.
+  release, a caller that is no caller's text, a turn's `tool` line, an
+  `ask` line whose action or a `credential` or `secret` line whose need
+  the release does not declare is `{:error, :invalid}`, and a store that
+  cannot answer `{:error, :unavailable}`. An `http` or `storage` line is
+  taken as given, as `ask/4` takes it: the host holds it to the manifest
+  before it asks. What a reader asks before it runs a reagent that must
+  open no card.
   """
   @spec allows(Context.t(), String.t(), String.t(), Line.t()) ::
           {:ok, boolean()} | {:error, :invalid | :unavailable}
@@ -573,6 +576,26 @@ defmodule Sanctum.Questions do
       {:ok, sources} -> {:ok, ranked(sources, need, kind, [])}
       {:error, _unanswered} -> {:error, :unavailable}
     end
+  end
+
+  @doc """
+  What a question's words may hold, the rule `ask/4` and `ask_step/3`
+  check a request's by: a `summary` of at most `summary_max` characters
+  (code points) in which `summary_refuses` matches nothing, and an
+  `operation` in which `operation_refuses` matches nothing. A caller that
+  writes a question's words writes them to this rule.
+  """
+  @spec text_rule() :: %{
+          summary_max: pos_integer(),
+          summary_refuses: Regex.t(),
+          operation_refuses: Regex.t()
+        }
+  def text_rule do
+    %{
+      summary_max: @summary_max,
+      summary_refuses: @not_one_line,
+      operation_refuses: @unprintable_but_lines
+    }
   end
 
   @doc """
@@ -912,14 +935,15 @@ defmodule Sanctum.Questions do
   defp text?(value), do: is_binary(value) and value != "" and String.valid?(value)
 
   defp summary?(summary) do
+    %{summary_max: limit, summary_refuses: refuses} = text_rule()
+
     is_binary(summary) and String.valid?(summary) and
-      length(String.codepoints(summary)) <= @summary_max and
-      not Regex.match?(@not_one_line, summary)
+      length(String.codepoints(summary)) <= limit and not Regex.match?(refuses, summary)
   end
 
   defp operation?(operation) do
-    is_binary(operation) and String.valid?(operation) and
-      not Regex.match?(@unprintable_but_lines, operation)
+    %{operation_refuses: refuses} = text_rule()
+    is_binary(operation) and String.valid?(operation) and not Regex.match?(refuses, operation)
   end
 
   # A run with no recipient asks nobody: its ask is refused with no row.

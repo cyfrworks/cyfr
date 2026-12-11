@@ -770,7 +770,7 @@ defmodule Sanctum.Webhook do
       {:error, :not_found} ->
         {:error,
          "Reagent '#{EntryRef.to_string(ref)}' is not in the Compendium. " <>
-           "Register or pull it first."}
+           "Build or pull it first."}
 
       {:error, reason} ->
         {:error, "Cannot use target_ref '#{target_ref}': #{Prima.Refusal.message(reason)}"}

@@ -59,6 +59,7 @@ defmodule Cyfr.ApplicationTest do
     Cyfr.Requests => 5_000,
     Prism.TaskSupervisor => 30_000,
     Cyfr.ReleaseChannel => 5_000,
+    Cyfr.StorageReserve.Readings => 5_000,
     Emissary.Web.TaskSupervisor => 30_000,
     Cyfr.SeedOffer => 5_000
   }

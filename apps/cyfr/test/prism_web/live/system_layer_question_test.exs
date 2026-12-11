@@ -73,7 +73,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   import Prima.Test.Wait
 
   alias Cyfr.Test.QuestionFixtures, as: Q
-  alias PrismWeb.SystemLayer.Prompt
+  alias PrismWeb.SystemLayer.{Prompt, Question}
   alias PrismWeb.SystemLayerQuestionTest.{GuestHost, Host}
   alias Sanctum.Context
 
@@ -1774,8 +1774,55 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       refute render(view) =~ "this time only"
       assert offered(view) == []
       assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+      refute has_element?(view, ~s([data-test="question-left"]), "Always")
       assert Q.standing(setup.ctx) == []
       end_views()
+    end
+
+    # A left card's words follow what it offers: one that offers no Always
+    # (after Always was refused, on a credential line no entry fits, for a
+    # caller it cannot name) says nothing of Always.
+    test "a left card that offers no Always says nothing of it" do
+      left = fn line, caller ->
+        {:ok, prompt} =
+          Prompt.question(%{
+            ref: "q_left_words",
+            state: "left",
+            entries: [],
+            preview: %{
+              "publisher" => "local",
+              "name" => "mailer",
+              "line" => line,
+              "title" => line,
+              "summary" => "",
+              "operation" => "GET https://api.example.com/",
+              "caller" => caller,
+              "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
+              "masked" => false
+            }
+          })
+
+        prompt
+      end
+
+      refused = left.("http api.example.com", "person")
+      refused = Map.put(refused, :choice, %{Question.choice(refused) | once_only: true})
+
+      for prompt <- [
+            refused,
+            left.("credential api_key api.example.com", "person"),
+            left.("http api.example.com", "unknown")
+          ] do
+        assert Question.offered(prompt) == []
+        html = render_component(&Question.card/1, prompt: prompt)
+        assert html =~ "Nobody was watching this run, so it stopped here."
+        refute html =~ "Always lets"
+      end
+
+      # One that offers Always still says what it does.
+      offering = left.("http api.example.com", "person")
+      assert Question.offered(offering) == ["allow_always_this_caller"]
+      assert render_component(&Question.card/1, prompt: offering) =~ "Always lets"
     end
   end
 end

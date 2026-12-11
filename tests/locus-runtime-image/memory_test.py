@@ -215,14 +215,15 @@ class FullShare(unittest.TestCase):
     def test_nothing_of_the_share_remains_once_the_witness_queues(self):
         share = memory.full_share(("held/1", "held/2"), "held/4")
         self.assertEqual(share["remainder"], 0)
-        self.assertEqual(share["built"] + memory.storage_room("read", "held/1", answer=5_242_880)
-                         + memory.storage_room("read", "held/2", answer=5_242_880) + share["write_room"]
+        self.assertEqual(share["built"] + memory.storage_room("read", "held/1", 1, answer=5_242_880)
+                         + memory.storage_room("read", "held/2", 2, answer=5_242_880) + share["write_room"]
                          + share["witness_argument"], share["share"])
         self.assertLess(0, share["contents"])
         self.assertLessEqual(share["contents"], 1_048_576)
         self.assertLess(share["after_write"], share["witness"])
-        # The review's arithmetic (post 10064): the two reads leave 3,304,552 bytes beside the call's arguments.
-        self.assertEqual(share["after_reads"] + share["built"], 3_304_552)
+        # The review's arithmetic (post 10064): the two reads leave 3,304,420 bytes beside the call's arguments, each
+        # read's number (`,"ask_no":1`, 11 bytes of its args) counted six times by call_room.
+        self.assertEqual(share["after_reads"] + share["built"], 3_304_420)
 
 
 class Plane:

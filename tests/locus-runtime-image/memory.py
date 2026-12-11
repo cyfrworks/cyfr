@@ -213,9 +213,10 @@ def call_room(lifted, args):
     return budget()[1](lifted, len(json.dumps(args, separators=(",", ":"))))
 
 
-def storage_room(action, path, contents=0, answer=None):
-    """A storage post's whole room, its argument's and its answer's, `contents` bytes written."""
-    args = {"action": action, "path": path}
+def storage_room(action, path, ask_no, contents=0, answer=None):
+    """A storage post's whole room, its argument's and its answer's, `contents` bytes written, under its call's
+    number `ask_no` (apps/locus/runner/src/imports/storage.rs, `first_poll`)."""
+    args = {"action": action, "ask_no": ask_no, "path": path}
     if contents:
         args["content"] = base64.b64encode(bytes(contents)).decode()
     return call_room(len(path) + contents, args) + (budget()[0]["SMALL_ANSWER_BYTES"] if answer is None else answer)
@@ -248,10 +249,13 @@ def full_share(reads, witness):
     """The write that fills the posts' share beside the call's arguments and the large `reads`, so that once the
     witness's argument is reserved nothing of it remains, and its answer waits in the line: the most contents each
     path of the write's admits, its path the shortest (held/3, held/03, ...) whose remainder is zero, or the least
-    remainder when none is. What each leaves."""
+    remainder when none is. What each leaves. Each storage op takes the run's next number in turn, the reads', the
+    write's, then the witness's."""
     figures = budget()[0]
-    reads_room = sum(storage_room("read", path, answer=figures["LARGE_ANSWER_BYTES"]) for path in reads)
-    argument = storage_room("exists", witness, answer=0)
+    reads_room = sum(storage_room("read", path, number, answer=figures["LARGE_ANSWER_BYTES"])
+                     for number, path in enumerate(reads, start=1))
+    number = len(reads) + 1
+    argument = storage_room("exists", witness, number + 1, answer=0)
     best = None
     for width in range(1, 17):
         write = "held/" + "3".rjust(width, "0")
@@ -260,12 +264,12 @@ def full_share(reads, witness):
         low, high = 0, room
         while low < high:
             middle = (low + high + 1) // 2
-            low, high = (middle, high) if storage_room("write", write, middle) <= room else (low, middle - 1)
-        remainder = room - storage_room("write", write, low)
+            low, high = (middle, high) if storage_room("write", write, number, middle) <= room else (low, middle - 1)
+        remainder = room - storage_room("write", write, number, low)
         if remainder >= 0 and (best is None or remainder < best["remainder"]):
             best = {"share": figures["RESERVE_BYTES"], "built": built, "reads_room": reads_room,
                     "after_reads": figures["RESERVE_BYTES"] - built - reads_room,
-                    "write": write, "contents": low, "write_room": storage_room("write", write, low),
+                    "write": write, "contents": low, "write_room": storage_room("write", write, number, low),
                     "witness_argument": argument, "witness": argument + figures["SMALL_ANSWER_BYTES"],
                     "remainder": remainder}
         if remainder == 0:

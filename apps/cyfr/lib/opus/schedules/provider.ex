@@ -998,7 +998,7 @@ defmodule Opus.Schedules.Provider do
 
       {:error, {:not_found, _}} ->
         {:error,
-         "Reagent '#{resolved_reference}' not found in the Compendium. Register or pull it first."}
+         "Reagent '#{resolved_reference}' not found in the Compendium. Build or pull it first."}
 
       {:error, _} = refused ->
         refused

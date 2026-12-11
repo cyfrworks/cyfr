@@ -294,7 +294,7 @@ defmodule Opus.Attempt do
           | {:complete, Outcome.t()}
           | {:fail, Outcome.t()}
           | {:push_deltas, [Delta.t()]}
-          | {:oauth_token, String.t()}
+          | {:oauth_token, pos_integer(), call(), Host.Question.credential()}
           | {:take_rate, String.t()}
           | {:attached, String.t()}
           | {:question, nil}

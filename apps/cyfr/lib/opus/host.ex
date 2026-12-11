@@ -155,7 +155,7 @@ defmodule Opus.Host do
   | `storage` | `ask_no`, `action`, `path`, optional `content` | the answer's members; nothing for a write, append or delete that may have landed |
   | `fetch_artifact` | `digest` | the artifact's bytes, base64 |
   | `record_denial` | `type`, `message` | `true` |
-  | `admit_child` | `reference`, optional `need`, `function` (a canonical name), `args` (object), `child_key`, optional `connection` (an account's name) | `assignment`, `attempt_keys` (sealed), `input` (the call document's JSON text) |
+  | `admit_child` | `reference`, optional `need`, `function` (a canonical name), `args` (object), `child_key`, optional `connection` (the name of one of the person's own live vault entries) | `assignment`, `attempt_keys` (sealed), `input` (the call document's JSON text) |
   | `tool_call` | `name`, `args` (object) | the tool's result; nothing for a handler that stopped once it may have acted |
   | `egress_pin` | `ask_no`, `url`, `purpose` (`fetch`, `stream` or `redirect`), `from` for a redirect, `recheck` on the keeper's recheck | the pin (`Prima.PinnedTarget`) |
   | `attached_fetch` | `Prima.AttachedRequest`'s members | sealed frames |
@@ -666,7 +666,7 @@ defmodule Opus.Host do
     call = {:oauth_token, call_digest(:oauth_token, %{"provider" => provider})}
 
     with {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain),
-         {:ok, name, need} <- provider_need(chain.authority, provider),
+         {:ok, name, need} <- provider_need(chain, provider),
          {:ok, credential} <-
            Question.credential(
              step(caller, "line"),
@@ -783,45 +783,50 @@ defmodule Opus.Host do
 
   defp numbered(answer, _ask_no), do: answer
 
-  # The need the manifest declares for an OAuth `provider`; a provider no
-  # declared need names dispenses nothing and asks nobody, and a need CYFR
-  # only attaches to requests, declaring no `disclose`, hands over no
-  # token: `disclosure_refused`, before any question, as `field_need/2`
-  # refuses its field.
-  defp provider_need(authority, provider) do
-    case authority |> needs() |> Enum.find(fn {_name, need} -> need.provider == provider end) do
-      {name, %{attach: nil} = need} ->
+  # The need an OAuth `provider`'s token is read under (`read_need/2`): a
+  # provider no declared need names dispenses nothing and asks nobody, and
+  # one whose every need CYFR only attaches is `disclosure_refused`,
+  # recorded for the attempt before any question, as a field's is.
+  defp provider_need(chain, provider) do
+    case read_need(chain.authority, &(&1.provider == provider)) do
+      {:ok, name, need} ->
         {:ok, name, need}
 
-      {name, %{disclose: true} = need} ->
-        {:ok, name, need}
+      :attach_only ->
+        refused(chain, %{provider: provider}, "disclosure_refused", provider)
 
-      {_name, _attach_only} ->
-        {:error, {:guest_error, "disclosure_refused", provider}}
-
-      nil ->
+      :none ->
         {:error,
          {:guest_error, "oauth_error", "no credential need for this provider is declared"}}
     end
   end
 
-  # The declared need whose fields hold `field`: none is `secret_denied`,
-  # and a need CYFR only attaches to requests, declaring no `disclose`, is
-  # `disclosure_refused`, each recorded for the attempt before any
-  # question. A need that both attaches and discloses is read.
+  # The need a `field` is read under (`read_need/2`): none holding it is
+  # `secret_denied`, and one whose every need holding it CYFR only
+  # attaches `disclosure_refused`, each recorded for the attempt before
+  # any question.
   defp field_need(chain, field) do
-    case chain.authority |> needs() |> Enum.find(fn {_name, need} -> field in need.fields end) do
-      {name, %{attach: nil} = need} ->
-        {:ok, name, need}
+    case read_need(chain.authority, &(field in &1.fields)) do
+      {:ok, name, need} -> {:ok, name, need}
+      :attach_only -> refused(chain, %{field: field}, "disclosure_refused", field)
+      :none -> refused(chain, %{field: field}, "secret_denied", field)
+    end
+  end
 
-      {name, %{disclose: true} = need} ->
-        {:ok, name, need}
+  # Of the declared needs `holds?` selects, the first by name the reagent
+  # reads itself: one declaring no `attach`, or `disclose` beside it. Two
+  # needs of one provider, or holding one field, may differ in that, and
+  # the one CYFR only attaches is passed over; of two the reagent reads,
+  # the first by name is read, as the contract names no other order.
+  # `:attach_only` when every need selected only attaches, `:none` when
+  # none is selected.
+  defp read_need(authority, holds?) do
+    held = authority |> needs() |> Enum.filter(fn {_name, need} -> holds?.(need) end)
 
-      {_name, _attach_only} ->
-        field_refused(chain, field, "disclosure_refused")
-
-      nil ->
-        field_refused(chain, field, "secret_denied")
+    case Enum.find(held, fn {_name, need} -> need.attach == nil or need.disclose == true end) do
+      {name, need} -> {:ok, name, need}
+      nil when held == [] -> :none
+      nil -> :attach_only
     end
   end
 
@@ -830,21 +835,25 @@ defmodule Opus.Host do
 
   defp needs(_authority), do: []
 
-  defp field_refused(chain, field, type) do
+  # A secret or token refused before any question, recorded for the
+  # attempt by what the guest asked for: its `field`, or its `provider`.
+  defp refused(chain, asked, type, message) do
     :telemetry.execute(
       [:cyfr, :opus, :secret, :denied],
       %{system_time: System.system_time()},
-      %{
-        athanor_id: chain.ctx.athanor_id,
-        user_id: chain.ctx.user_id,
-        entry_ref: chain.entry_ref,
-        root_execution_id: chain.root_execution_id,
-        field: field,
-        reason: type
-      }
+      Map.merge(
+        %{
+          athanor_id: chain.ctx.athanor_id,
+          user_id: chain.ctx.user_id,
+          entry_ref: chain.entry_ref,
+          root_execution_id: chain.root_execution_id,
+          reason: type
+        },
+        asked
+      )
     )
 
-    {:error, {:guest_error, type, field}}
+    {:error, {:guest_error, type, message}}
   end
 
   # A step of a call after its first attempt call presents a nonce of its

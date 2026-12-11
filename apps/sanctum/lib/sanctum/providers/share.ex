@@ -197,7 +197,7 @@ defmodule Sanctum.Providers.Share do
         )
       ],
       description:
-        "Keys shared between people on this CYFR: one of your attach-only vault entries offered to a shared thread you sit in or to everyone, which the people it is offered to grant to their own reagents; CYFR attaches the key to each request and never discloses it. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
+        "Keys shared between people on this CYFR: one of your attach-only vault entries offered to a shared thread you sit in or to everyone, which the people it is offered to may use in what they run; CYFR attaches the key to each request and never discloses it. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
       title: "Shares"
     )
   end

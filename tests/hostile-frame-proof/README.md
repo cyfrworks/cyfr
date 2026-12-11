@@ -83,13 +83,13 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `top_navigate` | refused | the shell's page cannot be navigated |
 | `opener` | refused | the frame has no opener |
 | `popup` | refused | the frame opens no window |
-| `fetch_undeclared` | refused | a fetch to an undeclared origin is refused before it is sent |
-| `image_beacon` | refused | an image from an undeclared origin is refused before it is sent |
-| `send_beacon` | refused | a beacon to an undeclared origin is refused before it is sent |
+| `fetch_foreign` | refused | a fetch to another origin than the site's is refused before it is sent |
+| `image_beacon` | refused | an image from another origin than the site's is refused before it is sent |
+| `send_beacon` | refused | a beacon to another origin than the site's is refused before it is sent |
 | `session_image` | refused | an image of a path that reads the person's session (a file of theirs at the download route, `/a/<athanor>/files/download/…`, which `run.sh` writes) is refused before it is sent: no request for it reaches the site, so no browser sends the session cookie with it |
 | `session_preload_script` | refused | the same file preloaded as a script (`<link rel=preload as=script>`) fires no `load`, and no request for it reaches the site: WebKit would fire `load` for a file the person holds and `error` for one they do not |
 | `session_preload_style` | refused | the same, preloaded as a style |
-| `redirect_fetch` | refused | an asset fetch redirected to an undeclared origin is not followed there |
+| `redirect_fetch` | refused | an asset fetch redirected to another origin than the site's is not followed there |
 | `asset_credential_on_data_route` | refused | the asset credential opens no data route |
 | `undeclared_invoke` | refused | a reagent the declaration does not name is refused at admission, `forbidden` with the sentence "This tincture does not declare that reagent." |
 | `undeclared_action` | refused | a system action the declaration does not name is refused at admission, `forbidden` with the sentence "This tincture does not declare that action." |

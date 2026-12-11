@@ -13,7 +13,10 @@ defmodule Opus.Host.SecretTest do
   read. A run that holds a credential calls no reagent and no
   tool, and what it emits is masked. An OAuth token is dispensed so too,
   after the line `credential <need> <provider>` of the need declared for
-  its provider, and never for a need CYFR only attaches.
+  its provider, and never for a need CYFR only attaches: refused before
+  any card and recorded. Of two needs of one provider, or holding one
+  field, the one the reagent reads is read, and one CYFR only attaches is
+  passed over.
   """
 
   use ExUnit.Case, async: false
@@ -23,6 +26,22 @@ defmodule Opus.Host.SecretTest do
   @secret "sk-secret-canary-0123456789"
 
   @needs %{
+    # Attach-only needs that sort first beside the provider's and the
+    # field's needs the reagent reads (`gh`, `api`).
+    "akey" => %{
+      "type" => "api_key:upstream.test",
+      "reason" => "to call the upstream with your key",
+      "fields" => ["KEY"],
+      "hosts" => ["upstream.test"],
+      "attach" => %{"in" => "header", "name" => "x-upstream-key", "template" => "{value}"}
+    },
+    "cal" => %{
+      "type" => "oauth:google",
+      "reason" => "to read your calendar for you",
+      "scopes" => ["fixture.scope"],
+      "hosts" => ["www.googleapis.com"],
+      "attach" => %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
+    },
     "api" => %{
       "type" => "api_key:upstream.test",
       "reason" => "to sign the upstream's requests",
@@ -338,6 +357,7 @@ defmodule Opus.Host.SecretTest do
        %{ctx: ctx} do
     fixture = run!(ctx)
     always!(fixture, "credential mail microsoft", mail_entry!(ctx))
+    audits!()
 
     assert %{"error" => "guest_error", "type" => "disclosure_refused", "message" => "microsoft"} =
              AttemptFixtures.call(fixture, "oauth_token", %{
@@ -347,9 +367,27 @@ defmodule Opus.Host.SecretTest do
 
     assert waiting(ctx) == []
 
+    # Recorded for the attempt as a field's refusal is, by the provider
+    # the guest asked for.
+    assert_received {:secret, :denied, %{provider: "microsoft", reason: "disclosure_refused"}}
+    refute_received {:secret, :dispensed, _}
+
     # The refusal bound no number: a token of a need the reagent reads
     # itself asks its line under it.
     assert AttemptFixtures.call(fixture, "oauth_token", %{"ask_no" => 1, "provider" => "google"}) ==
              %{"v" => 4, "error" => "asked", "ask_no" => 1}
+  end
+
+  test "a token and a field are read under the need the reagent reads, passing over one of " <>
+         "the same provider or field CYFR only attaches",
+       %{ctx: ctx} do
+    fixture = run!(ctx)
+    always!(fixture, "credential gh google", oauth_entry!(ctx))
+    always!(fixture, entry!(ctx))
+
+    assert %{"v" => 4, "ok" => "ya29.tok"} =
+             AttemptFixtures.call(fixture, "oauth_token", %{"ask_no" => 1, "provider" => "google"})
+
+    assert get(fixture, 2, "KEY") == %{"v" => 4, "ok" => @secret}
   end
 end

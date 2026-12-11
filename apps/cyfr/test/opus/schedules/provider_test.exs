@@ -51,6 +51,44 @@ defmodule Opus.Schedules.ProviderTest do
     {:ok, ctx: ctx}
   end
 
+  describe "who may schedule" do
+    # A plain API key's call, as a key's request reaches the tool.
+    defp key(ctx), do: %{ctx | auth_method: :api_key, api_key_id: "key_x", origin: :programmatic}
+
+    test "a plain key creates, changes and removes a reagent's schedule, and is refused a line " <>
+           "for Aqua",
+         %{ctx: ctx} do
+      key = key(ctx)
+
+      assert {:ok, %{schedule_id: id}} =
+               Provider.handle("schedule", key, %{
+                 "action" => "create",
+                 "name" => "by-key",
+                 "cron_expression" => "*/5 * * * *",
+                 "reference" => "r:local.test:1.0.0",
+                 "input" => @call
+               })
+
+      assert {:ok, %{cron_expression: "*/10 * * * *"}} =
+               Provider.handle("schedule", key, %{
+                 "action" => "update",
+                 "schedule_id" => id,
+                 "cron_expression" => "*/10 * * * *"
+               })
+
+      assert {:ok, _deleted} =
+               Provider.handle("schedule", key, %{"action" => "delete", "schedule_id" => id})
+
+      assert Provider.handle("schedule", key, %{
+               "action" => "create",
+               "name" => "aqua-by-key",
+               "cron_expression" => "*/5 * * * *",
+               "reference" => "agent:local.aqua",
+               "input" => %{"line" => "summarise"}
+             }) == {:error, :aqua_line_by_person}
+    end
+  end
+
   describe "the answer" do
     test "names no profile for a reagent's schedule", %{ctx: ctx} do
       {:ok, %{schedule_id: id} = created} =

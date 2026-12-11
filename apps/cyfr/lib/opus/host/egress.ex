@@ -35,10 +35,12 @@ defmodule Opus.Host.Egress do
        scheme's default, then the path (`/` for none) and the query as
        the guest wrote them, and no fragment. Every spelling of one
        request (a bare origin, an explicit default port, an upper-case
-       host, a fragment) so binds one digest, and two requests the
-       keeper would send apart never share one; the vectors'
+       host, a fragment) so binds one digest; the vectors'
        `pinned_urls` (`tests/fixtures/host_api.json`) hold the form on
-       every side. A line no answer covers is `asked`,
+       every side. The digest covers the URL, the purpose and a
+       redirect's `from`, and no method: a GET and a DELETE of one URL
+       share it, as the person's answer is to the line `http <host>`,
+       never to a method. A line no answer covers is `asked`,
        the person's no `line_denied`, and the number bound to another
        request `call_mismatch` or spent `spent`. An attached request's
        own pin raises none: its credential line was raised already

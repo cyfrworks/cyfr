@@ -397,9 +397,10 @@ defmodule Cyfr.Boundaries do
           "decision of a schedule's fire Aqua runs. `Sanctum.ExecutionStanding` is the " <>
           "athanor standing a turn starts under (`Aqua.Loop`) and `Aqua.Tape`'s check " <>
           "over the stamp the turn stores, handed to the turn's writes. " <>
-          "`Sanctum.Questions` asks a manual turn's step and reads its decision " <>
-          "(`Aqua.Loop`), and reads the entries a person's standing answers allow a " <>
-          "launch (`Aqua.Hands`) and those a card would offer a brain's need " <>
+          "`Sanctum.Questions` asks a manual turn's step, reads its decision and the " <>
+          "rule its card's words are written to (`Aqua.Loop`), and reads the entries a " <>
+          "person's standing answers allow a launch (`Aqua.Hands`) and those a card " <>
+          "would offer a brain's need " <>
           "(`Aqua.Models`), and asks whether the host would allow each line of a brain's " <>
           "console read at once (`Aqua.Models`); `Sanctum.Vault` is the launch's read of " <>
           "the person's own " <>
@@ -2115,7 +2116,8 @@ defmodule Cyfr.Boundaries do
     # it closed or left (`Opus.Record`); a person's open questions are attention's
     # refresh (`Cyfr.Providers.Attention`). Aqua reads the entries a
     # person's standing answers allow a launch (`Aqua.Hands`), asks a
-    # manual turn's step and reads its decision (`Aqua.Loop`), and reads
+    # manual turn's step and reads its decision and the rule its card's
+    # words are written to (`text_rule/0`, `Aqua.Loop`), and reads
     # the entries a card would offer a brain's need, the card's own rule,
     # for a model's row, and whether the host would allow each line of a
     # brain's console read at once (`allows/4`, `Aqua.Models`).
@@ -2129,6 +2131,7 @@ defmodule Cyfr.Boundaries do
       left: 3,
       offered_entries: 3,
       recipient: 1,
+      text_rule: 0,
       wait: 4,
       waiting: 1
     ],

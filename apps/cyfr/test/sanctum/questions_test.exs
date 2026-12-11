@@ -466,6 +466,52 @@ defmodule Sanctum.QuestionsTest do
       assert row(person.ctx, ref).operation == operation
     end
 
+    # The rule a caller writes a question's words to is the one an ask is
+    # checked by: a character of each kind is taken in a summary or an
+    # operation exactly when that rule does not refuse it there, and the
+    # summary's length is the rule's.
+    test "text_rule/0 is the rule an ask's words are checked by, character by character",
+         person do
+      run = run!(person)
+      rule = Questions.text_rule()
+
+      # A character of each general category, and the line characters.
+      samples =
+        Enum.map(
+          [?A, ?a, 0x01C5, 0x02B0, 0x05D0, 0x0301, 0x0903, 0x20DD, ?1, 0x2160, 0x00B2, ?_]
+          |> Enum.concat([?-, ?(, ?), 0x00AB, 0x00BB, ?!, ?+, ?$, ?^, 0x00A9, ?\s, 0x00A0])
+          |> Enum.concat([0x2028, 0x2029, 0x0000, 0x0007, ?\t, ?\n, ?\r, 0x007F, 0x0085])
+          |> Enum.concat([0x00AD, 0x200D, 0x202E, 0xFEFF, 0xE0001, 0xE000, 0xF0000, 0x0378])
+          |> Enum.concat([0xFFFF]),
+          &<<&1::utf8>>
+        )
+
+      # No empty rule: it refuses a format character and takes a letter.
+      assert <<0x200D::utf8>> =~ rule.summary_refuses and
+               <<0x200D::utf8>> =~ rule.operation_refuses
+
+      refute "a" =~ rule.summary_refuses or "a" =~ rule.operation_refuses
+
+      asks =
+        for char <- samples,
+            {field, refuses} <- [summary: rule.summary_refuses, operation: rule.operation_refuses],
+            do: {field, char, not (char =~ refuses)}
+
+      for {{field, char, taken}, n} <- Enum.with_index(asks, 1) do
+        decided =
+          Questions.ask(asking(person.ctx), run, n, request(%{field => "x" <> char <> "y"}))
+
+        assert match?({:pending, _ref}, decided) == taken,
+               "#{field} holding #{inspect(char)}: #{inspect(decided)}"
+      end
+
+      last = length(asks)
+      at_limit = request(%{summary: String.duplicate("é", rule.summary_max)})
+      over = request(%{summary: String.duplicate("é", rule.summary_max + 1)})
+      assert {:pending, _ref} = Questions.ask(asking(person.ctx), run, last + 1, at_limit)
+      assert {:answer, {:none, :invalid}} = Questions.ask(asking(person.ctx), run, last + 2, over)
+    end
+
     test "an action the running release does not declare is none(invalid)", person do
       run = run!(person)
 

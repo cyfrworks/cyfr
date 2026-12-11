@@ -39,7 +39,7 @@ import (
 //
 //	slow      streams a first part, waits for a second prompt, then replies naming it
 //	read      calls CYFR's `files` through the socket after its permission question
-//	tools     replies with the names the socket listed to this process
+//	tools     replies, once its listing has landed, with the names the socket listed to this process
 //	params    replies with what the session, its config options and the prompt were given
 //	own       runs its own tools, a person's server's, and two of CYFR's that are not asks
 //	twice     replies in two messages, each with its own messageId
@@ -240,7 +240,12 @@ func fakeACP() int {
 		callOpen        bool
 		unconfirmed     json.RawMessage
 		capabilities    map[string]any
+		// listing is closed once the last listing asked of the socket has
+		// landed in listed, answered or not.
+		listing chan struct{}
 	}
+	state.listing = make(chan struct{})
+	close(state.listing)
 	state.current = map[string]string{"model": "fake-neon", "thought_level": "high", "mode": "default"}
 	if oc {
 		state.current = map[string]string{"model": "opencode/big-pickle", "effort": "default", "mode": "build"}
@@ -321,7 +326,12 @@ func fakeACP() int {
 			return
 		}
 		socket := state.socket
+		landed := make(chan struct{})
+		state.Lock()
+		state.listing = landed
+		state.Unlock()
 		go func() {
+			defer close(landed)
 			time.Sleep(20 * time.Millisecond) // sleep-ok: the listing comes after the session's answer, as Antigravity's does
 			var listing toolsock.Listing
 			if toolsock.Ask(socket, toolsock.Request{Op: "list"}, &listing) == nil {
@@ -610,6 +620,13 @@ func fakeACP() int {
 			update(call)
 			reply(fmt.Sprintf("Read the steer: %s; the tool answered %q", steer, result.Text))
 		case strings.Contains(words, "tools"):
+			// The driver starts once it has written the listing's answer, and
+			// this process reads that answer in a goroutine of its own: the
+			// reply waits for it to land, so it names what the socket listed.
+			state.Lock()
+			landed := state.listing
+			state.Unlock()
+			<-landed
 			state.Lock()
 			listed := strings.Join(state.listed, ",")
 			state.Unlock()
