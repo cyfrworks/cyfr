@@ -2262,6 +2262,103 @@ defmodule Sanctum.QuestionsTest do
 
       assert {:pending, _ref} = ask.(owners.())
     end
+
+    # The owner's confirm on a share's card is the share: the card reads
+    # each line at the release a visit's root resolves, the tincture's own
+    # pin, not the newest installed.
+    test "a share's card reads a key at the release the tincture pins, as a visit's root " <>
+           "resolves it, when a newer release drops its need",
+         person do
+      ctx = person.ctx
+      pinned = ship_needing!(ctx)
+      office = vault_entry!(ctx, "office")
+      visitor = person!("questions-visitor")
+      now = DateTime.utc_now()
+
+      manifest = %{
+        "name" => "board",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "type" => "tincture",
+        "tincture" => %{"entry" => "index.html"},
+        "dependencies" => %{"static" => [%{"ref" => @mailer, "reason" => "mail"}]}
+      }
+
+      digest = "sha256:" <> String.duplicate("a", 64)
+      {:ok, release} = Compendium.ReleaseDigest.compute(digest, manifest)
+
+      {:ok, _row} =
+        Arca.EntryStorage.put_entry(Context.actor(ctx), %{
+          id: "cmp_board_#{System.unique_integer([:positive])}",
+          name: "board",
+          publisher: "local",
+          publisher_id: "local|local|testns",
+          version: "1.0.0",
+          kind: "t",
+          description: "board",
+          tags: "[]",
+          exports: "[]",
+          size: 100,
+          manifest: Jason.encode!(manifest),
+          digest: digest,
+          release_digest: release,
+          source: Compendium.Source.filesystem(),
+          signature_verified: false,
+          inserted_at: now,
+          updated_at: now
+        })
+
+      text = "credential key api.example.com"
+
+      assert {:ok, _standing} =
+               Questions.set(
+                 ctx,
+                 "local",
+                 "mailer",
+                 text,
+                 Questions.line_digest(text),
+                 %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local.board"}},
+                 %{vault_entry_id: office.id}
+               )
+
+      card_keys = fn ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Sanctum.Shares.create(ctx, %{tincture: "t:local.board", audience: "everyone"})
+
+        {:ok, row} = Arca.PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(id))
+        Jason.decode!(row.preview)["details"]["keys"]
+      end
+
+      keys = ["key for api.example.com: office"]
+      assert card_keys.() == keys
+
+      # A newer release that needs no key: the visit's root still runs the
+      # pinned one, and the key's allow serves it.
+      ship!(ctx, "mailer", "2.0.0", @asks)
+
+      assert {:ok, %{version: "2.0.0"}} =
+               Sanctum.Consent.Entries.get_latest(ctx, "mailer", "local", "r")
+
+      assert {:ok, %{decision: edge}} =
+               Opus.Admission.root_edge(ctx, "t:local.board", @mailer, [])
+
+      assert edge.entry["release_digest"] == pinned
+
+      visit =
+        run!(person,
+          reference: edge.reference,
+          release: edge.entry["release_digest"],
+          visitor_id: visitor.user.id,
+          caller: "tincture:local.board"
+        )
+
+      office_id = office.id
+
+      assert {:answer, {:allowed, %{vault_entry_id: ^office_id}}} =
+               credential(person, visit, 1, {:credential, {"key", "api.example.com"}}, nil)
+
+      assert card_keys.() == keys
+    end
   end
 
   describe "a run's end" do

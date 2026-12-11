@@ -956,16 +956,17 @@ defmodule Sanctum.Shares do
     end
   end
 
-  # The reagents the tincture's manifest names, each `{publisher, name}`
-  # beside its reference.
+  # The reagents the tincture's manifest names, each `{publisher, name,
+  # version}`, the version it pins or nil, beside its reference.
   defp reagents(manifest) do
     case Prima.Manifest.Dependencies.from_manifest(manifest) do
       {:ok, dependencies} ->
         {:ok,
          for(
-           %{dep_kind: "r", dep_namespace: publisher, dep_name: name} <- dependencies,
+           %{dep_kind: "r", dep_namespace: publisher, dep_name: name, dep_version: version} <-
+             dependencies,
            uniq: true,
-           do: {Prima.EntryRef.build("r", publisher, name), publisher, name}
+           do: {Prima.EntryRef.build("r", publisher, name), publisher, name, version}
          )}
 
       {:error, _unread} ->
@@ -974,11 +975,11 @@ defmodule Sanctum.Shares do
   end
 
   # The owner's standing answers for those reagents that a visit's run of
-  # the tincture would use now, read by the rule the run reads them by
-  # (`Sanctum.Questions.visit_uses/4`).
+  # the tincture would use now, each at the release the tincture pins, read
+  # by the rule the run reads them by (`Sanctum.Questions.visit_uses/5`).
   defp standing(ctx, caller, reagents) do
-    collect(reagents, fn {_reference, publisher, name} ->
-      case Sanctum.Questions.visit_uses(ctx, publisher, name, caller) do
+    collect(reagents, fn {_reference, publisher, name, version} ->
+      case Sanctum.Questions.visit_uses(ctx, publisher, name, version, caller) do
         {:ok, uses} -> {:ok, uses}
         {:error, _unanswered} -> {:error, :unavailable}
       end
@@ -1002,7 +1003,7 @@ defmodule Sanctum.Shares do
       end)
 
     lists =
-      [{"reagents", Enum.map(reagents, &elem(&1, 0))}] ++
+      [{"reagents", Enum.uniq(Enum.map(reagents, &elem(&1, 0)))}] ++
         for kind <- ~w(addresses keys storage secrets),
             items = Enum.uniq(Enum.reverse(Map.get(by_kind, kind, []))),
             items != [],
