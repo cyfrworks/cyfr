@@ -2115,6 +2115,38 @@ defmodule Sanctum.QuestionsTest do
       assert {:ok, %{state: "open", visitor_id: nil}} = by_key(person, own, 1)
     end
 
+    test "the owner's cards read each visitor's name once, however many of theirs wait", person do
+      visitor = person!("twice-visitor")
+
+      for _visit <- 1..2 do
+        run = run!(person, visitor_id: visitor.user.id)
+        assert {:answer, :asked} = Questions.ask(asking(person.ctx), run, 1, request())
+      end
+
+      id = visitor.user.id
+      reads = :counters.new(1, [])
+      handler = make_ref()
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measures, meta, _config ->
+            if meta.source == "users" and id in (meta.params || []),
+              do: :counters.add(reads, 1, 1)
+          end,
+          nil
+        )
+
+      assert {:ok, [%{preview: %{visitor: name}}, %{preview: %{visitor: name}}]} =
+               Questions.pending(person.ctx)
+
+      assert is_binary(name)
+      assert :counters.get(reads, 1) == 1
+    end
+
     test "a stopped visit closes with the sentence naming its owner, and its child ends the " <>
            "root with it; the owner's own unwatched run keeps the sentence of its screens",
          person do

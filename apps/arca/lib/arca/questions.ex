@@ -708,7 +708,9 @@ defmodule Arca.Questions do
   end
 
   # An allow naming an entry covers a question naming it or none; a deny,
-  # and an allow of a line with no entry, every one.
+  # and an allow of a line with no entry, every one. An allow naming a
+  # share covers no visit's question: a visit's run uses its owner's own
+  # entries alone (`Sanctum.Questions`, where a visit's run reads its line).
   defp of_entry(query, %{effect: "allow", vault_entry_id: id}) when is_binary(id),
     do:
       where(
@@ -718,7 +720,13 @@ defmodule Arca.Questions do
       )
 
   defp of_entry(query, %{effect: "allow", share_id: id}) when is_binary(id),
-    do: where(query, [q], q.share_id == ^id or (is_nil(q.vault_entry_id) and is_nil(q.share_id)))
+    do:
+      where(
+        query,
+        [q],
+        is_nil(q.visitor_id) and
+          (q.share_id == ^id or (is_nil(q.vault_entry_id) and is_nil(q.share_id)))
+      )
 
   defp of_entry(query, _deny_or_no_entry), do: query
 

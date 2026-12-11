@@ -102,6 +102,18 @@ defmodule Sanctum.TinctureAuth do
         }
 
   @typedoc """
+  A visit's frame as a request under it names it: the visitor, their
+  athanor, the share and the release digest the frame opened. The invoke
+  route reads the share's owner through it (`shared_page/3`).
+  """
+  @type visit_authority :: %{
+          user_id: String.t(),
+          athanor_id: String.t(),
+          share: String.t(),
+          version_digest: String.t()
+        }
+
+  @typedoc """
   What a verified playground credential opens: the person, the athanor,
   the thread whose page it serves, the source binding, its expiry and the
   seconds it has left.
@@ -1081,9 +1093,14 @@ defmodule Sanctum.TinctureAuth do
   never the person's own registry nor the owner's newest. It answers the
   owner's context, which the files are read under, and the release's
   segments, manifest and reference; a share not offered now, a tincture
-  of another name and a moved release are each `:not_found`.
+  of another name and a moved release are each `:not_found`. A visit's
+  frame (`visit_authority/0`) is read as such a credential is.
   """
-  @spec shared_page(Prima.Instance.t(), asset_authority(), [String.t()] | nil) ::
+  @spec shared_page(
+          Prima.Instance.t(),
+          asset_authority() | visit_authority(),
+          [String.t()] | nil
+        ) ::
           {:ok, Context.t(),
            %{segments: [String.t()], manifest: map(), reference: tincture_version()}}
           | {:error, :not_found | :unavailable}

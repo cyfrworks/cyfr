@@ -908,6 +908,28 @@ defmodule Arca.QuestionsTest do
       assert state(open.ref) == "open"
     end
 
+    test "an allow naming a share leaves a visit's left question waiting; one naming an own " <>
+           "entry closes it" do
+      line = "credential key api.example.com"
+      run = run!()
+      visit = admit!(run, %{line: line, state: "left", visitor_id: "usr_visitor"})
+
+      assert {:ok, %{covered: []}} =
+               Questions.put_standing(actor(), standing(%{line: line, share_id: "shr_1"}),
+                 verify: &ok/0
+               )
+
+      assert %{state: "left", share_id: nil} = Arca.Repo.get!(Question, visit.ref)
+
+      assert {:ok, %{covered: [%{ref: ref, state: "allowed"}]}} =
+               Questions.put_standing(actor(), standing(%{line: line, vault_entry_id: "ve_1"}),
+                 verify: &ok/0
+               )
+
+      assert ref == visit.ref
+      assert %{state: "allowed", vault_entry_id: "ve_1"} = Arca.Repo.get!(Question, visit.ref)
+    end
+
     test "a thread's deletion keeps its left turn questions and deletes the rest" do
       threads = Arca.Test.Actor.local()
       {:ok, day} = Arca.Test.Days.thread(threads)
