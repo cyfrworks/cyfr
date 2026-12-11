@@ -852,6 +852,20 @@ defmodule Emissary.Web.CanvasControllerTest do
       assert page(placer_asset, daily.frame_id).status == 404
     end
 
+    test "a credential of no thread opens no shared thread's frame, though the viewer installed that release",
+         %{bob: bob, frame: frame, digest: digest} do
+      # The same release in the viewer's own registry, its files laid.
+      assert canvas!(bob, "page-canvas") == digest
+      lay!(bob, "page-canvas", @files)
+      {:ok, %{credential: own}} = TinctureAuth.mint_asset_credential(bob, digest)
+
+      assert {page(own, frame.frame_id).status, page(own, frame.frame_id).resp_body} == {404, ""}
+
+      # Their own frame of that release under it is served as ever.
+      mine = frame!(bob, "page-canvas", digest)
+      assert page(own, mine.frame_id).status == 200
+    end
+
     test "a closed thread serves no page and no file of it",
          %{source: alice, asset: asset, frame: frame, thread: thread} do
       assert served(asset, "page-canvas", "app.js").status == 200
