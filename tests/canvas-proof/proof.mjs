@@ -1579,10 +1579,17 @@ async function memberShell(page, name, viewport) {
 }
 
 // The person archives the shared thread, and their shell shows the daily
-// thread again.
+// thread again. The archive's answer comes back before the shell hears of
+// it, so the shell is first seen to leave the archived thread's page: a
+// move asked for while it still shows that page would start from a thread
+// the proof does not know.
 async function endShared(page, thread) {
   const archived = await ask({ op: "shared", action: "archive", arguments: { thread } });
   if (!OK(archived)) throw new Error(`the shared thread was not archived: ${JSON.stringify(archived)}`);
+  await lib.waitFor(async () => {
+    const s = await shownThread(page);
+    return s && s.subject !== thread ? true : null;
+  }, { timeoutMs: 15_000, stepMs: 50, what: "the shell off the archived shared thread" });
   await showCanvas(page, "start");
 }
 
