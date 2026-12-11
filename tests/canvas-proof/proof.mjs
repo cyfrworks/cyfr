@@ -1674,7 +1674,8 @@ async function stepKanbanMembers(page, name, viewport) {
 }
 
 // The state board's facts on one screen: the value it holds and its
-// revision, the waves it heard and the last it told.
+// revision, the last answer a put of its heard and the revision that
+// names, the waves it heard and the last it told.
 const boardState = (frame) =>
   frame.evaluate(() => {
     const spot = document.getElementById("spot");
@@ -1686,7 +1687,7 @@ const boardState = (frame) =>
       revision: Number(spot.dataset.revision),
       picture: spot.dataset.picture,
       pictures: Number(spot.dataset.pictures),
-      said: document.getElementById("said").dataset.outcome,
+      said: (({ outcome, revision }) => ({ outcome, revision: revision === "" ? null : Number(revision) }))(document.getElementById("said").dataset),
       waved: document.getElementById("waved").dataset.wave,
       heard: [...document.querySelectorAll("#heard li")].map((li) => ({ wave: li.dataset.wave, from: li.dataset.from })),
     };
@@ -1701,8 +1702,10 @@ const pressBoard = (frame, id, hand) => (hand ? frame.locator(`#${id}`).tap() : 
 // nothing of it. A value kept on one screen shows on the other, each way;
 // a reload draws what is kept; a removal leaves it gone on both, and a
 // reload draws it gone; a wave told on one screen reaches the other and
-// never its sender. Broken, the other screen keeps its old value, or the
-// sender hears its own wave.
+// never its sender. Each put's answer is read as that put's own: saved at
+// the revision the other screen draws the put at, which no earlier put's
+// answer names. Broken, the other screen keeps its old value, a put's
+// answer never comes, or the sender hears its own wave.
 async function stepStateBoard(page, name, viewport) {
   const hand = viewport.posture === "hand";
   const memberHoldsBoard = await memberHolds("t:local.state-board:1.0.0");
@@ -1717,12 +1720,21 @@ async function stepStateBoard(page, name, viewport) {
     await Promise.all([ready(mine), ready(theirs)]);
     const observed = { viewport: `${viewport.width}x${viewport.height}`, member_holds_board: memberHoldsBoard };
     const shows = (s, value, what) => until(s.frame, boardState, (b) => b.value === value, what, { timeoutMs: 10_000 }).catch(async () => null);
+    // The answer screen `s` drew for its put that `drawn` shows on the other
+    // screen: the one saved at the revision drawn there, or, when none
+    // comes, the last it drew.
+    const answer = (s, drawn) =>
+      until(s.frame, boardState, (b) => !!drawn && b.said.outcome === "saved" && b.said.revision === drawn.revision, "the put's own answer", { timeoutMs: 10_000 })
+        .then((b) => b.said, async () => ((await boardState(s.frame)) || {}).said || null);
+    const saved = (put, drawn) => !!put && put.outcome === "saved" && !!drawn && put.revision === drawn.revision;
 
     // Kept on the first screen, shown on the second; then the other way.
     await pressBoard(mine.frame, "move", hand);
-    observed.first_kept = { second_sees: await shows(theirs, "1", "the first's value on the second's screen"), first: await boardState(mine.frame) };
+    observed.first_kept = { second_sees: await shows(theirs, "1", "the first's value on the second's screen") };
+    observed.first_kept.answer = await answer(mine, observed.first_kept.second_sees);
     await pressBoard(theirs.frame, "move", hand);
-    observed.second_kept = { first_sees: await shows(mine, "2", "the second's value on the first's screen"), second: await boardState(theirs.frame) };
+    observed.second_kept = { first_sees: await shows(mine, "2", "the second's value on the first's screen") };
+    observed.second_kept.answer = await answer(theirs, observed.second_kept.first_sees);
 
     // The second's reload draws what is kept.
     await member.reload();
@@ -1733,7 +1745,9 @@ async function stepStateBoard(page, name, viewport) {
     // Removed on the second screen, gone on both; the first's reload draws
     // it gone.
     await pressBoard(theirs.frame, "clear", hand);
-    observed.removed = { first_sees: await shows(mine, "none", "the removal on the first's screen"), second: await boardState(theirs.frame) };
+    observed.removed = { first_sees: await shows(mine, "none", "the removal on the first's screen") };
+    observed.removed.answer = await answer(theirs, observed.removed.first_sees);
+    observed.removed.second = await boardState(theirs.frame);
     await page.reload();
     await page.waitForSelector(".phx-connected", { timeout: 30_000 });
     mine = await showShared(page, board.thread);
@@ -1742,11 +1756,8 @@ async function stepStateBoard(page, name, viewport) {
     // Kept again after the removal on the screen that removed it: a create,
     // on base 0, saved and shown on the first's reloaded screen.
     await pressBoard(theirs.frame, "move", hand);
-    observed.created_again = {
-      first_sees: await shows(mine, "1", "the value kept again on the first's screen"),
-      second: null,
-    };
-    observed.created_again.second = await boardState(theirs.frame);
+    observed.created_again = { first_sees: await shows(mine, "1", "the value kept again on the first's screen") };
+    observed.created_again.answer = await answer(theirs, observed.created_again.first_sees);
 
     // A wave each way: it reaches the other screen, and the sender never
     // hears its own, read once the other has heard it and again a second
@@ -1769,10 +1780,12 @@ async function stepStateBoard(page, name, viewport) {
     observed.member_page_errors = member.__log.slice(0, 5);
     const tellHeld = (w) => w.heard_by_other && !w.echoed_to_sender && typeof w.from === "string" && w.from !== "";
     note("state_board", name,
-      !memberHoldsBoard && observed.first_kept.second_sees !== null && observed.second_kept.first_sees !== null &&
-        observed.second_reloaded !== null && observed.removed.first_sees !== null && observed.removed.second && observed.removed.second.value === "none" &&
+      !memberHoldsBoard &&
+        saved(observed.first_kept.answer, observed.first_kept.second_sees) && saved(observed.second_kept.answer, observed.second_kept.first_sees) &&
+        observed.second_reloaded !== null &&
+        saved(observed.removed.answer, observed.removed.first_sees) && observed.removed.second && observed.removed.second.value === "none" &&
         observed.first_reloaded !== null &&
-        observed.created_again.first_sees !== null && observed.created_again.second.said === "saved" &&
+        saved(observed.created_again.answer, observed.created_again.first_sees) &&
         tellHeld(observed.first_waved) && tellHeld(observed.second_waved) && observed.first_waved.from !== observed.second_waved.from,
       observed);
   } finally {

@@ -16,7 +16,8 @@
 // (`whole` from its `snapshot` until a `resync`, `pending` before), with
 // `data-pictures` counting the pictures it took; `#heard` one item per
 // tell heard, `#waved` the last wave this page told, and `#said` the
-// last put's answer.
+// last put's answer, with the revision it names: a put saved is saved at a
+// revision no other put's answer names.
 
 const KEY = "spot"
 const root = document.getElementById("root")
@@ -28,7 +29,7 @@ root.innerHTML = `
     <button id="clear" type="button">Clear</button>
     <button id="wave" type="button">Wave</button>
   </p>
-  <p id="said" data-outcome=""></p>
+  <p id="said" data-outcome="" data-revision=""></p>
   <p id="waved" data-wave=""></p>
   <ul id="heard"></ul>
 `
@@ -51,6 +52,7 @@ function draw() {
 
 function said(answer) {
   saidEl.dataset.outcome = answer && answer.outcome ? answer.outcome : "none"
+  saidEl.dataset.revision = answer && Number.isInteger(answer.revision) ? String(answer.revision) : ""
   saidEl.textContent = JSON.stringify(answer)
   // A stale put names the key as it stands: the page holds that and draws it.
   if (answer && answer.outcome === "refused" && answer.reason === "stale" && Number.isInteger(answer.revision)) {
