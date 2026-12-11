@@ -1083,6 +1083,40 @@ defmodule Sanctum.SharedThreads do
   def toggles(_instance, _user_id, _thread_id, _mine, _others),
     do: {:error, {:invalid_argument, "Each toggle is true or false"}}
 
+  @doc """
+  The athanors of `instance`'s CYFR whose owner holds a marked seat, in
+  id order (`Arca.SharedThreadMembers.marked_athanors/1`), handed on as
+  it answers. The crew (`Aqua.Crew`) is its one caller: it reads the
+  marks of its own CYFR to land each person's own message in their own
+  athanor, so no seat is checked here; nothing it answers reaches anyone
+  but the athanor it names.
+  """
+  @spec marked_athanors(Prima.Instance.t()) ::
+          {:ok, [String.t()]} | {:error, :database_error | :instance_closed}
+  def marked_athanors(%Prima.Instance{} = instance),
+    do: Arca.SharedThreadMembers.marked_athanors(instance)
+
+  @doc """
+  The marked seats of the person who owns the athanor `athanor_id` in
+  `instance`'s CYFR, each as `%{thread_id, told_seq, told_revision}`
+  (`Arca.SharedThreadMembers.marked/1`), handed on as it answers. The
+  crew (`Aqua.Crew`) is its one caller, draining that athanor: the seats
+  are the athanor's own owner's, so no other seat is checked.
+  """
+  @spec marked(Prima.Instance.t(), String.t()) ::
+          {:ok,
+           [
+             %{
+               thread_id: String.t(),
+               told_seq: non_neg_integer(),
+               told_revision: non_neg_integer()
+             }
+           ]}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def marked(%Prima.Instance{} = instance, athanor_id)
+      when is_binary(athanor_id) and athanor_id != "",
+      do: Arca.SharedThreadMembers.marked(Prima.Actor.in_athanor(instance, athanor_id))
+
   # Each frame a committed transition revoked, told to its owner, as a
   # frame's own revocation is (`Sanctum.TinctureAuth.revoke_frame/2`), so
   # its socket ends the frame's subscriptions at once.

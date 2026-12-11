@@ -467,3 +467,77 @@ defmodule Aqua.ThreadListTest do
     end
   end
 end
+
+defmodule Aqua.ThreadListMarksTwoCyfrsTest do
+  @moduledoc """
+  The crew's reads of marked seats (`Sanctum.SharedThreads.marked_athanors/1`
+  and `marked/2`, decisions.md §20) answer the marks of their own CYFR
+  alone: a marked seat of another CYFR, its athanor of the same id among
+  them, is not answered.
+  """
+
+  use ExUnit.Case, async: false
+
+  alias Cyfr.Test.Instances
+
+  setup_all do
+    Instances.open_b!()
+    :ok
+  end
+
+  setup tags do
+    Instances.checkout!(tags)
+    Arca.Cache.init()
+    :ok
+  end
+
+  # A person owning the athanor `athanor` in `instance`'s CYFR, seated in a
+  # thread there with both toggles on, and a send's marks on their seat.
+  defp marked!(instance, athanor) do
+    user = Prima.UUID7.generate_id(Prima.PersonId.prefix())
+    Arca.Test.Actor.ensure_athanor_row(athanor, owner_user_id: user, instance: instance)
+    system = Prima.Actor.system(instance)
+    {:ok, thread} = Arca.SharedThreads.create(system, %{title: "Board", created_by: user})
+
+    {:ok, _} =
+      Arca.SharedThreadMembers.toggles(system, thread.id, user, %{
+        send_mine: true,
+        send_others: true
+      })
+
+    {:ok, :ok} =
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.locking_transaction(fn ->
+          Arca.SharedThreads.lock!(thread.id)
+          Arca.SharedThreadMembers.mark!(thread.id, user, %{seq: 1, revision: 2})
+        end)
+      end)
+
+    thread.id
+  end
+
+  test "each CYFR's crew is answered its own marked athanors and seats, never another's" do
+    a = Instances.a()
+    b = Instances.b()
+    n = System.unique_integer([:positive])
+    only_a = "ath_marks_a_#{n}"
+    only_b = "ath_marks_b_#{n}"
+    a_thread = marked!(a, only_a)
+    b_thread = marked!(b, only_b)
+
+    assert {:ok, in_a} = Sanctum.SharedThreads.marked_athanors(a)
+    assert only_a in in_a
+    refute only_b in in_a
+
+    assert {:ok, in_b} = Sanctum.SharedThreads.marked_athanors(b)
+    assert only_b in in_b
+    refute only_a in in_b
+
+    assert {:ok, [%{thread_id: ^a_thread, told_seq: 1, told_revision: 2}]} =
+             Sanctum.SharedThreads.marked(a, only_a)
+
+    assert {:ok, []} = Sanctum.SharedThreads.marked(a, only_b)
+    assert {:ok, [%{thread_id: ^b_thread}]} = Sanctum.SharedThreads.marked(b, only_b)
+    assert {:ok, []} = Sanctum.SharedThreads.marked(b, only_a)
+  end
+end
