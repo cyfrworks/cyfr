@@ -438,7 +438,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
         Sanctum.RegistryCredentials Sanctum.SharedThreads Sanctum.SignIn Sanctum.Streams
-        Sanctum.TinctureAuth Sanctum.Webhook
+        Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Webhook
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
@@ -469,6 +469,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Refusals` renders a refusal's one sentence. " <>
           "A shared thread's frame reads its release from the thread's page as the " <>
           "viewer's seat reads it (`Sanctum.SharedThreads.page/3`). " <>
+          "A visit's frame reads its release from the share's owner as the share admits " <>
+          "the visitor now (`Sanctum.TinctureAccess.get_shared/3`, from " <>
+          "`Compendium.frame_version/2`), and nothing else of `Sanctum.TinctureAccess`. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
