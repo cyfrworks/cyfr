@@ -349,7 +349,7 @@ defmodule Aqua.Reader do
       # Before the reader's own speech: a line in the server's voice, a
       # schedule's or the server's own post, which a reading that names no
       # reader reads as its own.
-      server?(row) -> {:said, server_text(row)}
+      server?(row) -> {:said, server_text(row, frames(reading))}
       own?(row, me) -> {:own, row.content || ""}
       agent?(row) -> {:said, agent_text(row)}
       untaken?(row, reading) -> {:said, untaken_text(row, reading)}
@@ -481,7 +481,7 @@ defmodule Aqua.Reader do
   # schedule (`Aqua.ScheduleTurns`); a canvas's message names the canvas
   # (`Aqua.Crew`); any other line of the server's is its own
   # (`Aqua.Nudge`).
-  defp server_text(row) do
+  defp server_text(row, frames \\ nil) do
     case Tape.payload(row) do
       %{"schedule" => %{"id" => id, "name" => name}} when is_binary(id) and is_binary(name) ->
         "[The schedule \"#{name}\" (#{id}) fired with its line]\n#{row.content}"
@@ -489,10 +489,40 @@ defmodule Aqua.Reader do
       %{"card_send" => %{"acts" => [_ | _] = acts}} ->
         canvas_sent(acts)
 
+      # A nudge's title is a member's words, never the server's.
+      %{"nudge" => %{"title" => title}} when is_binary(title) ->
+        "[A line from the server, not the person]\n" <>
+          (row.content || "") <>
+          "\nThe thread's title, as a member set it:\n" <> outside(frames, "thread title", title)
+
       _own ->
         "[A line from the server, not the person]\n" <> (row.content || "")
     end
   end
+
+  @doc """
+  A nudge as its row's text holds it, in the server's voice
+  (`Aqua.Crew`): a change to a thread's canvas, the thread named by the
+  id `card.read` and `threads.state` take, with the marks it opened at,
+  a shared thread's row and state revision, an own thread's or the
+  shelf's state revision. It names no card, key, person or value, and
+  the thread's title is no part of it.
+  """
+  @spec nudged(map()) :: String.t()
+  def nudged(%{"thread" => thread_id, "seq" => seq, "revision" => revision}),
+    do:
+      "The canvas of shared thread #{thread_id} changed after row #{seq} and state revision " <>
+        "#{revision}. Read the changes with card.read and threads.state."
+
+  def nudged(%{"scope" => "daily:" <> _athanor, "revision" => revision}),
+    do:
+      "The Daily shelf's canvas changed after state revision #{revision}. " <>
+        "Read the changes with threads.state."
+
+  def nudged(%{"scope" => thread_id, "revision" => revision}),
+    do:
+      "The canvas of thread #{thread_id} changed after state revision #{revision}. " <>
+        "Read the changes with threads.state."
 
   @doc """
   A canvas's message as Aqua reads it and as its row's text holds it:
