@@ -3,30 +3,35 @@ import {
   COLUMNS,
   DONE_REFUSED,
   EMPTY,
-  STALE,
   STAYS,
   SAID_MS,
   answerCard,
+  beginEdit,
   board,
   boundWords,
   deliveryNote,
   dismissCard,
   draftOf,
   dropped,
+  editNote,
+  editingOf,
+  emptyWords,
+  endEdit,
   keepDraft,
+  keepWords,
   moveCard,
-  openEdit,
   openLink,
   paramsKey,
   pick,
   prose,
   saveEdit,
   showFile,
+  standing,
   start,
   type CardView,
   type Column,
   type Draft,
-  type Edit,
+  type Editing,
   type JobView,
   type Moving,
 } from "./model";
@@ -205,7 +210,7 @@ export default function Kanban() {
       </header>
       {note && <p className="note">{note}</p>}
       {state.refusal && <p className="refusal">{state.refusal}</p>}
-      {empty && <p className="empty">No cards yet. Aqua writes them here as you talk.</p>}
+      {empty && <p className="empty">{emptyWords(state.thread)}</p>}
       <div className="board">
         {view.columns.map((column) => (
           <section
@@ -272,9 +277,9 @@ function CardItem({
   press: (card: CardView, event: ReactPointerEvent<HTMLElement>) => void;
   move: (card: CardView, column: Column) => void;
 }) {
-  const [edit, setEdit] = useState<Edit | null>(null);
+  const [open, setOpen] = useState<Editing | null>(() => editingOf(card));
   const [sending, setSending] = useState(false);
-  const [values, setValues] = useState({ title: "", text: "" });
+  const now = open && standing(open.edit, card);
   const [choosing, setChoosing] = useState(false);
   const moveButton = useRef<HTMLButtonElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
@@ -291,16 +296,17 @@ function CardItem({
   }, [choosing]);
 
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", drag && "lifted"];
-  const begin = () => {
-    const opened = openEdit(card);
-    setEdit(opened);
-    setValues(opened.read);
+  const begin = () => setOpen(beginEdit(card));
+  const write = (values: { title: string; text: string }) => open && setOpen(keepWords(open, values));
+  const close = () => {
+    if (open) endEdit(open);
+    setOpen(null);
   };
-  // A Save that stands closes Edit, and so does one refused `stale`: the
-  // card is drawn again as it stands now, to be edited from there.
+  // A Save that stands closes Edit; one refused keeps the person's words in
+  // it, to be saved again or cancelled.
   const saved = (reason: string | null | undefined) => {
     if (reason === undefined) return;
-    if (reason === null || reason === STALE) setEdit(null);
+    if (reason === null) close();
     say(reason);
   };
   const choose = (column: Column) => {
@@ -319,22 +325,29 @@ function CardItem({
         {card.kind && <span>{card.kind[0].toUpperCase() + card.kind.slice(1)}</span>}
         {card.within && <span className="within">{card.within}</span>}
       </div>
-      {edit ? (
+      {open ? (
         <div className="edit">
-          <input aria-label="Title" value={values.title} onChange={(event) => setValues({ ...values, title: event.target.value })} />
+          {now && (
+            <p className="muted">
+              Now on the card: <b>{now.title}</b>
+              {now.text && ` · ${now.text}`}
+            </p>
+          )}
+          <input aria-label="Title" value={open.values.title} onChange={(event) => write({ ...open.values, title: event.target.value })} />
           <textarea
             aria-label="Text"
             rows={3}
-            value={values.text}
-            onChange={(event) => setValues({ ...values, text: event.target.value })}
+            value={open.values.text}
+            onChange={(event) => write({ ...open.values, text: event.target.value })}
           />
+          {editNote(open.edit, card) && <p className="reason">{editNote(open.edit, card)}</p>}
           <div className="acts">
             {!sending && (
-              <button type="button" className="chip action" onClick={() => saveEdit(cyfr, edit, values, setSending).then(saved)}>
+              <button type="button" className="chip action" onClick={() => saveEdit(cyfr, open.edit, open.values, setSending).then(saved)}>
                 <b>Save</b>
               </button>
             )}
-            <button type="button" className="chip" onClick={() => setEdit(null)}>
+            <button type="button" className="chip" onClick={close}>
               Cancel
             </button>
           </div>
@@ -379,7 +392,7 @@ function CardItem({
             Move
           </button>
         )}
-        {!edit && (
+        {!open && (
           <button type="button" className="chip" title="Change its title and text" onClick={begin}>
             Edit
           </button>
@@ -417,11 +430,16 @@ function CardItem({
 // nothing is said after the text.
 function Prose({ card }: { card: CardView }) {
   const [said, setSaid] = useState<string | null>(null);
+  // The card as the page holds it when a press's answer comes.
+  const latest = useRef(card);
+  useEffect(() => {
+    latest.current = card;
+  });
   return (
     <p className="text">
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link).then(setSaid)}>
+          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(setSaid)}>
             {piece.link}
           </button>
         ) : (

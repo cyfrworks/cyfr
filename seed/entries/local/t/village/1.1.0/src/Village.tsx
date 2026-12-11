@@ -6,12 +6,13 @@ import {
   LABEL,
   LOOKS,
   SAID_MS,
-  STALE,
   answerCard,
   boundWords,
   deliveryNote,
   dismissCard,
   draftOf,
+  editNote,
+  emptyWords,
   keepDraft,
   layout,
   memberLabel,
@@ -20,6 +21,7 @@ import {
   pick,
   prose,
   saveEdit,
+  standing,
   start,
   streetTop,
   village,
@@ -208,7 +210,7 @@ export default function Village() {
             </p>
           )}
           {view.unsent && <p className="note">{view.unsent}</p>}
-          {empty && <p className="note">No cards yet. Aqua writes them here as you talk.</p>}
+          {empty && <p className="note">{emptyWords(state.thread)}</p>}
           {note && <p className="note">{note}</p>}
           {state.refusal && <p className="refusal">{state.refusal}</p>}
         </header>
@@ -482,11 +484,16 @@ function Pop({
 // open it at the card's revision drawn; a press that opened nothing says
 // why where the card's acts are said.
 function Prose({ card, say }: { card: CardView; say: (words: string | null) => void }) {
+  // The card as the page holds it when a press's answer comes.
+  const latest = useRef(card);
+  useEffect(() => {
+    latest.current = card;
+  });
   return (
     <p>
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link).then(say)}>
+          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(say)}>
             {piece.link}
           </button>
         ) : (
@@ -521,6 +528,7 @@ function CardBody({
   const [edit, setEdit] = useState<Edit | null>(null);
   const [values, setValues] = useState({ title: "", text: "" });
   const [sending, setSending] = useState(false);
+  const now = edit && standing(edit, card);
   const editButton = useRef<HTMLButtonElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const open = card.stands === "open";
@@ -556,10 +564,10 @@ function CardBody({
     edit &&
     saveEdit(cyfr, edit, values, setSending).then((words) => {
       if (words === undefined) return;
-      // A Save refused `stale` closes too: the card is drawn again as it
-      // stands now, to be edited from there.
-      if (words === null || words === STALE) stop();
-      if (words !== null) say(words);
+      // Only a Save that stands closes Edit; one refused keeps the person's
+      // words in it, to be saved again or cancelled.
+      if (words === null) stop();
+      else say(words);
     });
 
   const meta = [card.key, card.kindWord, thing.state].filter(Boolean).join(" · ");
@@ -572,8 +580,15 @@ function CardBody({
       </div>
       {edit ? (
         <div className="edit">
+          {now && (
+            <p>
+              Now on the card: <b>{now.title}</b>
+              {now.text && ` · ${now.text}`}
+            </p>
+          )}
           <input ref={titleInput} aria-label="Title" value={values.title} onChange={(event) => setValues({ ...values, title: event.target.value })} />
           <textarea aria-label="Text" rows={3} value={values.text} onChange={(event) => setValues({ ...values, text: event.target.value })} />
+          {editNote(edit, card) && <p className="reason">{editNote(edit, card)}</p>}
           <div className="a">
             {!sending && (
               <button type="button" className="btn primary" onClick={save}>

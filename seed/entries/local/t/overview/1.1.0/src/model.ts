@@ -187,6 +187,15 @@ export function bound(state: State, thread: unknown): State {
   return { ...state, thread: { kind: thread.kind, id: thread.id, title: text(thread.title) } };
 }
 
+// What an empty board says once the cards are told. In a shared thread no
+// Aqua writes a card unasked, so there a card appears when someone adds
+// one or asks their Aqua to.
+export function emptyWords(thread: Thread | null): string {
+  return thread?.kind === "shared"
+    ? "No cards yet. A card appears here when someone adds one or asks their Aqua to."
+    : "No cards yet. Aqua writes them here as you talk.";
+}
+
 // The status as it now stands, or none.
 export function status(state: State, item: Item | null): State {
   return { ...state, system: item };
@@ -821,7 +830,7 @@ const CARD_REFUSED = new Map([
   ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
   ["rate_limited", "Too many at once: try again in a minute"],
-  ["uncertain", "No answer came: the card shows what stands"],
+  ["uncertain", "No answer came, so it is not known whether this took: check the card before trying again"],
 ]);
 
 async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {

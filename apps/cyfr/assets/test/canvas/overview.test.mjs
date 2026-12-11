@@ -29,6 +29,7 @@ import {
   start,
   status
 } from "../../../../../seed/entries/local/t/overview/1.1.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/overview/1.1.0/src/model.ts"
 
 const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.1.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
@@ -189,6 +190,15 @@ describe("a shared thread", () => {
     assert.equal(figure(view, "at_work").unit, "")
     assert.deepEqual(keys(view.open), keys(overview(pictured(workspace.picture, null), NOW).open))
     stop()
+  })
+
+  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+    assert.match(page(), /\{empty && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>\}/)
+    assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
+    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    // A thread of the person's own keeps its words.
+    assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
+    assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
   })
 })
 
@@ -477,3 +487,11 @@ function reactTemplatePackages() {
   }
   return {dependencies: group("dependencies"), devDependencies: group("devDependencies")}
 }
+
+describe("a press no answer came to", () => {
+  test("says it is not known whether it took, and to check the card before trying again", async () => {
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "uncertain"})
+    assert.equal(await clearNote(cyfr, overview(pictured(), NOW).open.find((c) => c.clears)), "No answer came, so it is not known whether this took: check the card before trying again")
+  })
+})

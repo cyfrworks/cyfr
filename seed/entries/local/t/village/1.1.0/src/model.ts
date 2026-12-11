@@ -16,8 +16,9 @@ export interface Sdk {
   readonly thread: Thread | null;
   // Acts on cards of that thread, written together or not at all.
   card(acts: Act[]): Promise<Sent>;
-  // The links of a text, a card's, for the page to draw, in order.
-  links(text: string): string[];
+  // The links of a text, a card's, for the page to draw, each with its
+  // place in it, in order and never overlapping.
+  links(text: string): Link[];
   // Asks CYFR to open a link drawn from a card's text, read at the card's
   // `revision`: CYFR opens it only when that card's stored text at that
   // revision holds it.
@@ -183,6 +184,15 @@ export function bound(state: State, thread: unknown): State {
   if (!isItem(thread) || typeof thread.id !== "string") return state;
   if (thread.kind !== "daily" && thread.kind !== "workspace" && thread.kind !== "shared") return state;
   return { ...state, thread: { kind: thread.kind, id: thread.id, title: text(thread.title) } };
+}
+
+// What an empty board says once the cards are told. In a shared thread no
+// Aqua writes a card unasked, so there a card appears when someone adds
+// one or asks their Aqua to.
+export function emptyWords(thread: Thread | null): string {
+  return thread?.kind === "shared"
+    ? "No cards yet. A card appears here when someone adds one or asks their Aqua to."
+    : "No cards yet. Aqua writes them here as you talk.";
 }
 
 // One change of the stream, whole, at `revision`: kept only above the
@@ -991,11 +1001,13 @@ const CARD_REFUSED = new Map([
   ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
   ["rate_limited", "Too many at once: try again in a minute"],
-  ["uncertain", "No answer came: the card shows what stands"],
+  ["uncertain", "No answer came, so it is not known whether this took: check the card before trying again"],
 ]);
 
-async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {
+// `heard` hears the send's answer itself.
+async function sendCard(sdk: Sdk, act: Act, heard: (answer: Sent) => void = () => {}): Promise<string | null> {
   const answer = await sdk.card([act]);
+  heard(answer);
   if (answer.outcome === "accepted") return null;
   if (answer.outcome === "cancelled") return "Nothing was sent";
   return CARD_REFUSED.get(text(answer.reason)) ?? "Not sent";
@@ -1084,12 +1096,33 @@ export interface Edit {
   card: string;
   read: { title: string; text: string };
   base: number;
+  // The revision Edit opened on, which a stale Save's new base leaves alone.
+  opened: number;
   sent: boolean;
 }
 
 export function openEdit(card: CardView): Edit {
-  return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, sent: false };
+  return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, opened: card.revision, sent: false };
 }
+
+// What an open Edit says once its card changed after the Edit began, the
+// card as it stands drawn above the person's words (`standing`).
+export const CHANGED = "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.";
+
+export function editNote(edit: Edit, card: CardView): string | null {
+  return card.revision > edit.base ? CHANGED : null;
+}
+
+// The card's title and text as they stand now, drawn above an open Edit's
+// words once the card changed after Edit opened, so the person sees what a
+// Save replaces; null while it has not.
+export function standing(edit: Edit, card: CardView): { title: string; text: string } | null {
+  return card.revision > edit.opened ? { title: card.title, text: card.text } : null;
+}
+
+// What a Save refused `stale` says: the person's words stay in Edit, which
+// now names the card's revision that stands as its base.
+export const UNSAVED = "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.";
 
 // The change Save makes: the fields the person changed from what they read
 // when Edit opened; null when they changed nothing.
@@ -1101,8 +1134,10 @@ export function editAct(edit: Edit, values: { title: string; text: string }): Ac
 }
 
 // Saves an Edit, for the person's Save. Its answer is null once the change
-// stands or nothing changed, the words said when it was not taken, and
-// undefined for a Save pressed while one is on its way or stands.
+// stands or nothing changed, the words said when it was not taken (UNSAVED
+// for one refused `stale`, the Edit then based on the revision that
+// stands), and undefined for a Save pressed while one is on its way or
+// stands.
 export function saveEdit(
   sdk: Sdk,
   edit: Edit,
@@ -1114,43 +1149,62 @@ export function saveEdit(
   if (act === null) return Promise.resolve(null);
   edit.sent = true;
   sending(true);
-  return sendCard(sdk, act).then((said) => {
+  // A stale Save's Edit takes the revision that stands as its base.
+  const heard = (answer: Sent) => {
+    if (text(answer.reason) === "stale" && typeof answer.revision === "number") edit.base = answer.revision;
+  };
+  return sendCard(sdk, act, heard).then((said) => {
     if (said !== null) edit.sent = false;
     sending(false);
-    return said;
+    return said === STALE ? UNSAVED : said;
   });
 }
 
+// A link `links` found in a text: its address, and where it stands there,
+// `text.slice(start, end)` being the address.
+export interface Link {
+  url: string;
+  start: number;
+  end: number;
+}
+
 // A card's text as it is drawn: its words, and each link `links` found in
-// it, in order, a link standing where it stands in the text.
+// it, drawn at the place the SDK answered, the text searched for nothing.
 export type Piece = { text: string } | { link: string };
 
-export function prose(words: string, links: string[]): Piece[] {
+export function prose(words: string, links: Link[]): Piece[] {
   const pieces: Piece[] = [];
   let from = 0;
-  for (const link of links) {
-    const at = words.indexOf(link, from);
-    if (at < 0) continue;
-    if (at > from) pieces.push({ text: words.slice(from, at) });
-    pieces.push({ link });
-    from = at + link.length;
+  for (const { url, start, end } of links) {
+    if (start > from) pieces.push({ text: words.slice(from, start) });
+    pieces.push({ link: url });
+    from = end;
   }
   if (from < words.length) pieces.push({ text: words.slice(from) });
   return pieces;
 }
 
-// What a link's press says when CYFR opened nothing: the card no longer
-// holds it at the revision drawn, or another refusal.
-export const LINK_GONE = "This link is no longer on the card";
+// What a link's press says when CYFR opened nothing: the card changed
+// after the revision drawn, so the link may be gone; the card holds it
+// still, but it is no link a card opens (an address of this CYFR, a
+// visit's among them); or another refusal.
+export const LINK_GONE = "This card just changed: press the link again if it is still there";
+export const LINK_REFUSED = "This link can't be opened from a card";
 export const LINK_NOT_OPENED = "Not opened";
 
 // Asks CYFR to open a link of a card's text, at the revision drawn, for the
-// person's press on it. Answers null once it opened, or the words said.
-export async function openLink(sdk: Sdk, card: CardView, url: string): Promise<string | null> {
+// person's press on it. Answers null once it opened, or the words said:
+// `now` answers the card's revision the page holds when the answer comes.
+export async function openLink(
+  sdk: Sdk,
+  card: CardView,
+  url: string,
+  now: () => number = () => card.revision,
+): Promise<string | null> {
   const answer = await sdk.openLink(card.id, card.revision, url);
   if (answer.outcome === "opened") return null;
-  if (answer.outcome === "refused" && answer.reason === "not_found") return LINK_GONE;
-  return LINK_NOT_OPENED;
+  if (answer.outcome !== "refused" || answer.reason !== "not_found") return LINK_NOT_OPENED;
+  return now() > card.revision ? LINK_GONE : LINK_REFUSED;
 }
 
 // Every value is drawn as text: a string as itself, a finite number as its

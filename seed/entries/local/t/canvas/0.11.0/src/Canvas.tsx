@@ -2,16 +2,21 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import {
   CARDS,
   EMPTY,
-  STALE,
   answerCard,
   boundWords,
   draftOf,
+  emptyWords,
   keepDraft,
   atWork,
   attentionColumn,
   board,
   dismissCard,
-  openEdit,
+  beginEdit,
+  editNote,
+  editingOf,
+  endEdit,
+  keepWords,
+  standing,
   openLink,
   pick,
   prose,
@@ -42,7 +47,7 @@ import {
   type CardView,
   type Cause,
   type Draft,
-  type Edit,
+  type Editing,
   type InstalledTincture,
   type JobView,
   type RunRow,
@@ -221,7 +226,7 @@ function Thread({ state }: { state: State }) {
         streams={[CARDS]}
       >
         {view.open.length === 0 && view.closed.length === 0 ? (
-          known && <p className="empty">No cards yet. Aqua writes them here as you talk.</p>
+          known && <p className="empty">{emptyWords(state.thread)}</p>
         ) : (
           <div className="items">
             {view.open.map((card) => (
@@ -282,54 +287,61 @@ function JobTimes({ job }: { job: JobView }) {
 // accepted one shows in the next picture.
 function CardItem({ card }: { card: CardView }) {
   const [said, say] = useSaid();
-  const [edit, setEdit] = useState<Edit | null>(null);
+  const [open, setOpen] = useState<Editing | null>(() => editingOf(card));
   const [sending, setSending] = useState(false);
-  const [values, setValues] = useState({ title: "", text: "" });
+  const now = open && standing(open.edit, card);
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", card.closed && "closed"];
   // Inside a finished card, which the person opened its line to see, every
   // card is drawn; inside an open one, the finished ones fold.
   const inside = card.closed ? card.inside : card.inside.filter((inner) => !inner.closed);
   const finished = card.closed ? [] : card.inside.filter((inner) => inner.closed);
-  const begin = () => {
-    const opened = openEdit(card);
-    setEdit(opened);
-    setValues(opened.read);
+  const begin = () => setOpen(beginEdit(card));
+  const write = (values: { title: string; text: string }) => open && setOpen(keepWords(open, values));
+  const close = () => {
+    if (open) endEdit(open);
+    setOpen(null);
   };
   // Save's answer: an Edit saved, or with nothing changed, closes; one
-  // not taken stays open with why; a Save that sent nothing does nothing.
-  // A Save refused `stale` closes too: the card is drawn again as it stands
-  // now, to be edited from there.
+  // not taken stays open on the person's words with why; a Save that sent
+  // nothing does nothing.
   const saved = (reason: string | null | undefined) => {
     if (reason === undefined) return;
-    if (reason === null || reason === STALE) setEdit(null);
+    if (reason === null) close();
     say(reason);
   };
   return (
     <article className={classes.filter(Boolean).join(" ")}>
-      {edit ? (
+      {open ? (
         <div className="edit">
+          {now && (
+            <p className="muted">
+              Now on the card: <b>{now.title}</b>
+              {now.text && ` · ${now.text}`}
+            </p>
+          )}
           <input
             aria-label="Title"
-            value={values.title}
-            onChange={(event) => setValues({ ...values, title: event.target.value })}
+            value={open.values.title}
+            onChange={(event) => write({ ...open.values, title: event.target.value })}
           />
           <textarea
             aria-label="Text"
             rows={3}
-            value={values.text}
-            onChange={(event) => setValues({ ...values, text: event.target.value })}
+            value={open.values.text}
+            onChange={(event) => write({ ...open.values, text: event.target.value })}
           />
+          {editNote(open.edit, card) && <p className="reason">{editNote(open.edit, card)}</p>}
           <div className="acts">
             {!sending && (
               <button
                 type="button"
                 className="chip action"
-                onClick={() => saveEdit(cyfr, edit, values, setSending).then(saved)}
+                onClick={() => saveEdit(cyfr, open.edit, open.values, setSending).then(saved)}
               >
                 <b>Save</b>
               </button>
             )}
-            <button type="button" className="chip" onClick={() => setEdit(null)}>
+            <button type="button" className="chip" onClick={close}>
               Cancel
             </button>
           </div>
@@ -382,7 +394,7 @@ function CardItem({ card }: { card: CardView }) {
       )}
       {!card.closed && (
         <footer className="acts">
-          {!edit && (
+          {!open && (
             <button className="chip" title="Change its title and text" onClick={begin}>
               Edit
             </button>
@@ -409,12 +421,17 @@ function CardItem({ card }: { card: CardView }) {
 // open it at the card's revision drawn; a press that opened nothing says
 // why after the text, for a moment.
 function Prose({ card }: { card: CardView }) {
+  // The card as the page holds it when a press's answer comes.
+  const latest = useRef(card);
+  useEffect(() => {
+    latest.current = card;
+  });
   const [said, say] = useSaid();
   return (
     <p className="text">
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} className="link" onClick={() => openLink(cyfr, card, piece.link).then(say)}>
+          <button key={index} className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(say)}>
             {piece.link}
           </button>
         ) : (
