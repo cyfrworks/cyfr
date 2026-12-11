@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, mock, test} from "node:test"
 
 import {AquaFloat, AquaPanel, AquaPanelKeys, FLOAT_MS, isToggle} from "../../js/aqua_panel/index.js"
+import {shownTime} from "../../js/local_time.js"
 
 // A window of `width` by `height`, with no document: no top bar and no
 // button, so the area is the whole viewport.
@@ -590,12 +591,18 @@ describe("the closed panel's floating lines", () => {
     delete globalThis.document
   })
 
-  // A line the server put (`[data-afloat-line]`): it is its own line, and
-  // its fade is an animation the test ends.
-  function line() {
-    const l = {nodeType: 1, removed: false, fades: []}
+  // A line the server put (`[data-afloat-line]`), of the chat `chat` if
+  // one is named (`data-afloat-chat`), holding the times `times`: it is its
+  // own line, and its fade is an animation the test ends.
+  let held
+  function line({chat = null, times = []} = {}) {
+    const l = {nodeType: 1, removed: false, fades: [], dataset: chat ? {afloatChat: chat} : {}}
     l.closest = (selector) => (selector === "[data-afloat-line]" ? l : null)
-    l.remove = () => (l.removed = true)
+    l.querySelectorAll = (selector) => (selector === "time[data-local]" ? times : [])
+    l.remove = () => {
+      l.removed = true
+      held = held.filter((h) => h !== l)
+    }
     l.getAnimations = () => l.fades.filter((fade) => !fade.over)
     l.animate = (frames, options) => {
       let end, stop
@@ -613,16 +620,21 @@ describe("the closed panel's floating lines", () => {
   const textOf = (l) => ({nodeType: 3, parentElement: l})
   const LIST = {nodeType: 1, closest: () => null}
 
+  // The layer, holding the lines put in it until each is removed; the
+  // server's events reach it through `serve`.
   function floating(dataset = {}, {lines = [], reduced = false} = {}) {
     const props = {}
+    const handlers = {}
+    held = [...lines]
     window.matchMedia = (query) => ({matches: reduced && query.includes("reduce")})
     const el = {
       dataset: {...dataset},
       style: {setProperty: (name, value) => (props[name] = value)},
-      querySelectorAll: () => lines
+      querySelectorAll: (selector) =>
+        selector === "[data-afloat-chat]" ? held.filter((l) => l.dataset.afloatChat) : held.slice()
     }
     const hook = Object.create(AquaFloat)
-    Object.assign(hook, {el})
+    Object.assign(hook, {el, handleEvent: (event, fn) => (handlers[event] = fn)})
     hook.mounted()
     const drawn = () => ({
       x: parseInt(props["--aqua-x"], 10),
@@ -630,9 +642,19 @@ describe("the closed panel's floating lines", () => {
       w: parseInt(props["--aqua-w"], 10),
       h: parseInt(props["--aqua-h"], 10)
     })
-    const put = (l) => watcher.callback([{type: "childList", target: LIST, addedNodes: [l]}])
+    const put = (l) => {
+      held.push(l)
+      watcher.callback([{type: "childList", target: LIST, addedNodes: [l]}])
+    }
     const change = (node, type = "characterData") => watcher.callback([{type, target: node, addedNodes: []}])
-    return {hook, el, drawn, put, change}
+    const serve = (event, payload) => handlers[event](payload)
+    return {hook, el, drawn, put, change, serve}
+  }
+
+  // A time as the server writes it, in UTC, for the page to write again.
+  function time(at) {
+    const attributes = {datetime: at, "data-local": "true"}
+    return {getAttribute: (name) => attributes[name] ?? null, textContent: at.replace("T", " ").slice(0, 16) + " UTC"}
   }
 
   test("it watches every change inside it", () => {
@@ -706,15 +728,79 @@ describe("the closed panel's floating lines", () => {
     assert.equal(l.removed, true)
   })
 
-  test("taken away, it stops watching and no line goes later", () => {
+  test("destroyed, as a lost connection destroys it, it stops watching and takes every line with it, " +
+    "a chat's and Aqua's: none stays with nothing left to fade it", () => {
     const f = floating()
-    const l = line()
-    f.put(l)
+    const aqua = line()
+    const chat = line({chat: "sth_a"})
+    f.put(aqua)
+    f.put(chat)
     f.hook.destroyed()
     assert.equal(watcher.disconnected, true)
+    assert.equal(aqua.removed, true)
+    assert.equal(chat.removed, true)
+    assert.equal(f.hook.timers.size, 0)
     mock.timers.tick(FLOAT_MS)
-    assert.equal(l.fades.length, 0)
-    assert.equal(l.removed, false)
+    assert.equal(aqua.fades.length, 0)
+    assert.equal(chat.fades.length, 0)
+  })
+
+  test("a line put, or drawn before the hook mounted, has its times written in the reader's zone", () => {
+    const early = time("2026-12-11T09:30:00Z")
+    const late = time("2026-12-11T09:31:00Z")
+    const f = floating({}, {lines: [line({chat: "sth_a", times: [early]})]})
+    f.put(line({chat: "sth_a", times: [late]}))
+    for (const t of [early, late]) {
+      assert.notEqual(t.textContent, null)
+      assert.doesNotMatch(t.textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/, "the server's form, unwritten")
+    }
+    assert.equal(late.textContent, shownTime(new Date("2026-12-11T09:31:00Z")))
+  })
+
+  test("at the server's word, every line of a chat it does not name goes at once, however many, " +
+    "and the other chat's and Aqua's stay their time", () => {
+    const f = floating()
+    const gone = Array.from({length: 21}, () => line({chat: "sth_a"}))
+    const kept = line({chat: "sth_b"})
+    const aqua = line()
+    for (const l of [...gone, kept, aqua]) f.put(l)
+    mock.timers.tick(FLOAT_MS - 1)
+    f.serve("aqua:afloat_chats", {chats: ["sth_b", "sth_c"]})
+    assert.ok(gone.every((l) => l.removed && l.fades.length === 0), "every line of sth_a, at once, unfaded")
+    assert.ok(gone.every((l) => !f.hook.timers.has(l)), "and nothing of them held")
+    assert.equal(kept.removed, false)
+    assert.equal(aqua.removed, false)
+    mock.timers.tick(1)
+    assert.equal(kept.fades.length, 1)
+    assert.equal(aqua.fades.length, 1)
+  })
+
+  test("a chat's line taken down while it fades goes, its fade called off", async () => {
+    const f = floating()
+    const l = line({chat: "sth_a"})
+    f.put(l)
+    mock.timers.tick(FLOAT_MS)
+    const fading = l.fades[0]
+    f.serve("aqua:afloat_chats", {chats: []})
+    assert.equal(fading.over, true)
+    assert.equal(l.removed, true)
+    await Promise.resolve()
+  })
+
+  test("a chat's line faded or taken down leaves the layer holding nothing of it", async () => {
+    const f = floating()
+    const faded = line({chat: "sth_a"})
+    const taken = line({chat: "sth_b"})
+    f.put(faded)
+    f.put(taken)
+    f.serve("aqua:afloat_chats", {chats: ["sth_a"]})
+    mock.timers.tick(FLOAT_MS)
+    faded.fades[0].finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(faded.removed, true)
+    assert.equal(taken.removed, true)
+    assert.equal(f.hook.timers.size, 0)
   })
 
   test("on the desk it stands where the panel opens: where it was kept, or above the button", () => {

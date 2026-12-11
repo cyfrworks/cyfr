@@ -246,10 +246,11 @@ defmodule Sanctum.SharedThreads do
   (`listed/2`'s, by the same rule: an active thread they hold an active
   seat in): their read mark (`read_seq`), how many of the thread's
   messages someone else wrote past it (`unread`), and its newest `count`
-  messages, oldest first (`Aqua.RoomExcerpt`). All three come from one
-  read of the store (`Arca.SharedMessages.read_tail/4`), so they agree
-  however the thread moves meanwhile. Any other thread answers as a
-  missing one.
+  messages, oldest first (`Aqua.RoomExcerpt`); the person's closed panel
+  reads the newest lines it floats here too (`PrismWeb.AquaPanelLive`).
+  All three come from one read of the store
+  (`Arca.SharedMessages.read_tail/4`), so they agree however the thread
+  moves meanwhile. Any other thread answers as a missing one.
   """
   @spec tail(Prima.Instance.t(), String.t(), String.t(), pos_integer()) ::
           {:ok, %{read_seq: non_neg_integer(), unread: non_neg_integer(), messages: [map()]}}
