@@ -1622,7 +1622,14 @@ defmodule Sanctum.SharesTest do
             {widened, "share.set_audience",
              Map.merge(card, %{
                "audience" => "everyone",
-               "secrets" => ["TABLES_TOKEN: " <> key.name]
+               "secrets" => ["TABLES_TOKEN: " <> key.name],
+               # Its share was made: a visit may have used its state since.
+               "warnings" =>
+                 List.replace_at(
+                   warnings,
+                   2,
+                   "Its state opens to its visitors: they see it, change it and see who wrote each key."
+                 )
              })}
           ] do
         record = confirmation!(terry, id)
@@ -1739,6 +1746,38 @@ defmodule Sanctum.SharesTest do
       assert String.valid?(kept)
       assert String.starts_with?(full, kept)
       assert byte_size(kept) == Prima.Confirmation.Preview.max_text() - byte_size("…") - 1
+    end
+
+    # Once a share of the tincture was made, someone may have visited
+    # through it: only its first share says its state was the owner's alone.
+    test "only a tincture's first share says its state was used by the owner's window alone",
+         %{terry: terry, alice: alice} do
+      reference = tincture!(terry)
+      traders = thread!(terry, [alice])
+      to_traders = %{audience: "thread", thread_id: traders.id}
+
+      alone =
+        "Its state, used by your window alone until now, opens to its visitors: they see it, " <>
+          "change it and see who wrote each key."
+
+      opens =
+        "Its state opens to its visitors: they see it, change it and see who wrote each key."
+
+      warnings = fn audience ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Shares.create(terry, Map.put(audience, :tincture, reference))
+
+        Jason.decode!(confirmation!(terry, id).preview)["details"]["warnings"]
+      end
+
+      assert alone in warnings.(to_traders)
+      first = tincture_share!(terry, reference, to_traders)
+      assert {:ok, _visit} = Shares.visit(alice, first.id)
+      :ok = revoke!(terry, first)
+
+      later = warnings.(@everyone)
+      assert opens in later
+      refute alone in later
     end
 
     test "a tincture shared to a chat writes one line there by its owner with its visit " <>

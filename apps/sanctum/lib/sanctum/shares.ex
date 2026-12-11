@@ -83,13 +83,6 @@ defmodule Sanctum.Shares do
     "Recipients use your provider limits up to the caps you set and never see the credential. You can revoke the share at any time."
   ]
 
-  @tincture_warnings [
-    "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
-    "An always you give later serves every visitor too.",
-    "Its state, used by your window alone until now, opens to its visitors: they see it, change it and see who wrote each key.",
-    "You can revoke the share at any time."
-  ]
-
   @typedoc "What a share announces happened to it."
   @type kind :: Prima.ShareKinds.t()
 
@@ -892,8 +885,18 @@ defmodule Sanctum.Shares do
     with {:ok, manifest} <- tincture_manifest(ctx, publisher, name),
          {:ok, reagents} <- reagents(manifest),
          {:ok, answers} <-
-           standing(ctx, Caller.encode({:tincture, publisher <> "." <> name}), reagents) do
-      {:ok, {:tincture, name, card(ctx, reagents, answers)}}
+           standing(ctx, Caller.encode({:tincture, publisher <> "." <> name}), reagents),
+         {:ok, shared?} <- ever_shared(ctx, {:tincture, publisher, name}) do
+      {:ok, {:tincture, name, card(ctx, reagents, answers, shared?)}}
+    end
+  end
+
+  # Whether any share of `source` was ever made in the athanor, active or
+  # revoked.
+  defp ever_shared(ctx, source) do
+    case Store.list(Context.actor(ctx)) do
+      {:ok, shares} -> {:ok, Enum.any?(shares, &(share_source(&1) == source))}
+      {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
@@ -952,7 +955,7 @@ defmodule Sanctum.Shares do
   # A tincture share's card: the reagents its manifest names, the owner's
   # standing answers for them by kind, never a value, and what a visit
   # spends and opens.
-  defp card(ctx, reagents, answers) do
+  defp card(ctx, reagents, answers, shared?) do
     by_kind =
       Enum.reduce(answers, %{}, fn answer, acc ->
         case answer_item(ctx, answer) do
@@ -971,7 +974,23 @@ defmodule Sanctum.Shares do
     lists
     |> Enum.flat_map(fn {name, items} -> bounded(name, items) end)
     |> Map.new()
-    |> Map.put("warnings", @tincture_warnings)
+    |> Map.put("warnings", tincture_warnings(shared?))
+  end
+
+  # What a tincture's card says of its state: that only the owner's window
+  # used it is true while no share of it was ever made (a share is never
+  # deleted, `Arca.Shares`), since a visit may have come through any.
+  defp tincture_warnings(shared?) do
+    [
+      "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
+      "An always you give later serves every visitor too.",
+      if(shared?,
+        do: "Its state opens to its visitors: they see it, change it and see who wrote each key.",
+        else:
+          "Its state, used by your window alone until now, opens to its visitors: they see it, change it and see who wrote each key."
+      ),
+      "You can revoke the share at any time."
+    ]
   end
 
   # A list past the confirmation's bound shows its first items and the
