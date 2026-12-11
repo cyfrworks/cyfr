@@ -29,7 +29,7 @@ import {
   isReagentRef,
   isRequest,
   isSubject,
-  jsonBytes,
+  jsonText,
   links,
   pairKey,
   publicIdentity,
@@ -85,7 +85,9 @@ const PUT_OUTCOMES = Object.freeze(["saved", "refused"])
 const putRefused = (reason) => Object.freeze({outcome: "refused", reason})
 // A value a put or a tell cannot carry.
 const NOT_JSON =
-  "a value is JSON as it is given, null removing a key: NaN, an infinity, undefined, a function, a symbol, a bigint and a cycle are none"
+  "a value is JSON as it is given, null removing a key: NaN, an infinity, undefined, a function, a symbol, a bigint, a cycle, a toJSON and a lone surrogate are none"
+// The bytes of a value's text as the endpoint counts them.
+const bytesOf = (text) => new TextEncoder().encode(text).length
 
 // The streams of a frame's scope: its kept keys and its tells. Each keeps
 // the delivery contract on every frame, a canvas's or not, and a tell's
@@ -1123,8 +1125,9 @@ export function createClient({
      * `[A-Za-z0-9_.:/-]` is refused `invalid_argument`, and a value over
      * 3,072 bytes of compact JSON `too_big`, without being sent. A value
      * that is not JSON as given (NaN, an infinity, undefined, a function, a
-     * symbol, a bigint, a cycle, anywhere in it) rejects `invalid_argument`
-     * and nothing is sent.
+     * symbol, a bigint, a cycle, a `toJSON` or a lone surrogate, anywhere in
+     * it) rejects `invalid_argument` and nothing is sent. The value is
+     * written once, at the call: what is sent is the value as it stood then.
      * @param {string} key
      * @param {any} value - any JSON, null removing the key
      * @param {{base: number, send?: boolean}} options
@@ -1132,8 +1135,8 @@ export function createClient({
      */
     put(key, value, options) {
       if (typeof key !== "string") return invalid("a key is a string")
-      const bytes = jsonBytes(value)
-      if (bytes === null) return invalid(NOT_JSON)
+      const text = jsonText(value)
+      if (text === null) return invalid(NOT_JSON)
       if (!isPlainObject(options)) return invalid("a put names its base")
       const {base, send = false} = options
       if (!Number.isInteger(base) || base < 0) return invalid("base is the key's revision the edit began on, 0 for a key never there")
@@ -1141,8 +1144,9 @@ export function createClient({
       if (!framed) return Promise.reject(noFrame())
       // Past the wire's bounds, the socket's answer, and nothing is sent.
       if (!STATE_KEY.test(key)) return Promise.resolve(putRefused("invalid_argument"))
-      if (bytes > MAX_STATE_VALUE_BYTES) return Promise.resolve(putRefused("too_big"))
-      return onConnection(putMessage(nextPut++, key, value, base, send))
+      if (bytesOf(text) > MAX_STATE_VALUE_BYTES) return Promise.resolve(putRefused("too_big"))
+      // The text read back is the page's no longer: what is sent is that text.
+      return onConnection(putMessage(nextPut++, key, JSON.parse(text), base, send))
     },
 
     /**
@@ -1150,19 +1154,20 @@ export function createClient({
      * a value, any JSON: never kept, never answered, and never heard by
      * the frame that told it. Sent over the frame's stream connection,
      * which must carry its open `frame.told` stream. A value that is not
-     * JSON as given rejects `invalid_argument`, and one over 3,072 bytes of
-     * compact JSON `too_big`; neither is sent.
+     * JSON as given, as `put` says, rejects `invalid_argument`, and one over
+     * 3,072 bytes of compact JSON `too_big`; neither is sent. What is sent
+     * is the value as it stood at the call.
      * @param {any} value
      * @returns {Promise<void>} once it is on its way
      */
     tell(value) {
-      const bytes = jsonBytes(value)
-      if (bytes === null) return invalid(NOT_JSON)
+      const text = jsonText(value)
+      if (text === null) return invalid(NOT_JSON)
       if (!framed) return Promise.reject(noFrame())
-      if (bytes > MAX_STATE_VALUE_BYTES) {
+      if (bytesOf(text) > MAX_STATE_VALUE_BYTES) {
         return Promise.reject(new CyfrError(`A tell's value is at most ${MAX_STATE_VALUE_BYTES} bytes of compact JSON.`, "too_big"))
       }
-      return onConnection(tellMessage(value)).then(() => undefined)
+      return onConnection(tellMessage(JSON.parse(text))).then(() => undefined)
     },
 
     /**

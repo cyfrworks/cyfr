@@ -2526,6 +2526,53 @@ describe("a frame keeps values of its scope and tells its other screens", () => 
     )
   })
 
+  // A frame whose endpoint saves every put, and what it sent of puts and tells.
+  async function savingFrame() {
+    const scope = scopeEndpoint({puts: false})
+    const saving = (message) => (message.type === "put" ? [{v: 1, type: "saved", call: message.call, revision: 1}] : scope(message))
+    const {api, handshake, sockets} = await frameClient({streams: saving})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+    return {api, sent: () => sockets[0].sent.filter(({type}) => type === "put" || type === "tell")}
+  }
+
+  test("a value that serializes as null without being null is refused: only a literal null removes a key", async () => {
+    const {api, sent} = await savingFrame()
+    const nulled = Object.defineProperty({score: 7}, "toJSON", {value: () => null})
+    await assert.rejects(api.put("total", nulled, {base: 7}), {code: "invalid_argument"})
+    await assert.rejects(api.tell(nulled), {code: "invalid_argument"})
+    assert.deepEqual(sent(), [])
+  })
+
+  test("a value the page changes after the call is sent as it stood at the call", async () => {
+    const {api, sent} = await savingFrame()
+    const kept = {score: 7}
+    const putting = api.put("total", kept, {base: 7})
+    const telling = api.tell(kept)
+    kept.score = NaN
+    await Promise.all([putting, telling])
+    assert.deepEqual(
+      sent().map(({type, value}) => [type, value]),
+      [
+        ["put", {score: 7}],
+        ["tell", {score: 7}]
+      ]
+    )
+  })
+
+  test("a lone surrogate, which the endpoint cannot read, is refused and nothing is sent", async () => {
+    const {api, sent} = await savingFrame()
+    for (const value of [String.fromCharCode(0xd800), `fine${String.fromCharCode(0xdfff)}`, {[String.fromCharCode(0xdfff)]: "fine"}]) {
+      await assert.rejects(api.put("total", value, {base: 7}), {code: "invalid_argument"}, JSON.stringify(value))
+      await assert.rejects(api.tell(value), {code: "invalid_argument"}, JSON.stringify(value))
+    }
+    assert.deepEqual(sent(), [])
+    // The positive control: a pair of surrogates, and text that only spells an escape, are sent.
+    await api.put("total", "🪴 \\ud800", {base: 7})
+    assert.deepEqual(sent().at(-1).value, "🪴 \\ud800")
+  })
+
   test("a key or a value past the wire's bounds is refused in the page with the socket's reason, and nothing is sent", async () => {
     // An endpoint that saves every put it is sent.
     const scope = scopeEndpoint({puts: false})
