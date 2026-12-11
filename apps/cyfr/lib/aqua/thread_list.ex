@@ -41,7 +41,8 @@ defmodule Aqua.ThreadList do
   `archived`. Which canvas draws a thread has one rule (`canvas/2`), read by the
   shell, `card.read` and `workspace.open`'s answer: the layout's `daily`
   for the daily thread; for a workspace thread the canvas its own row
-  names, else the layout's `workspace`. The layout is the person's own,
+  names, else the layout's `workspace`; for a shared thread its page.
+  The layout is the person's own,
   read under the caller's context.
   """
 
@@ -164,12 +165,24 @@ defmodule Aqua.ThreadList do
   `workspace`. `{:error, :not_found}` for a thread of another kind, of
   another athanor or of another CYFR, or for no thread. Whether the canvas
   is installed is not asked.
+
+  A shared thread (`sth_…`) is drawn by its page, the version a member
+  placed there, which every member reads through their seat whatever they
+  installed: answered as `Sanctum.SharedThreads.page/3` answers it (its
+  version, release digest, manifest and copy), which
+  `Prism.Frames.page_card/1` makes a card of. A shared thread with no page
+  answers `{:not_found, "Page", id}` and is drawn by no canvas; one the
+  caller holds no seat in answers the thread's not-found.
   """
   @spec canvas(Context.t(), :daily | String.t()) ::
-          {:ok, Prima.Layout.ref()} | {:error, :not_found | term()}
+          {:ok, Prima.Layout.ref() | Sanctum.SharedThreads.page()}
+          | {:error, :not_found | term()}
   def canvas(%Context{} = ctx, :daily) do
     with {:ok, layout} <- layout(ctx), do: {:ok, drawn(%{kind: "daily"}, layout)}
   end
+
+  def canvas(%Context{user_id: user_id} = ctx, "sth_" <> _ = thread_id) when is_binary(user_id),
+    do: Sanctum.SharedThreads.page(ctx.instance, user_id, thread_id)
 
   def canvas(%Context{} = ctx, thread_id) when is_binary(thread_id) do
     with {:ok, %{kind: kind} = thread} when kind in ["daily", "workspace"] <-

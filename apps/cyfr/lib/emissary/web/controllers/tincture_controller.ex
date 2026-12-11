@@ -7,7 +7,11 @@ defmodule Emissary.Web.TinctureController do
 
   A tincture version's files are served only under an asset credential in
   their path (`Prima.TinctureUrl`), which `Sanctum.TinctureAuth` mints for
-  a person and verifies on every request. No other credential opens a
+  a person and verifies on every request. A credential that names a
+  shared thread serves that thread's page from the thread's copy, while
+  its person holds a seat there and its digest is the page's
+  (`shared_page/3`); a failed seat or digest answers the structured 404
+  `not_found`, never `not_member`'s 403. No other credential opens a
   tincture's files: the credential names the person, the version and its
   window, so the path is the whole of the authority a frame carries. A
   tincture opens for a person signed in to this CYFR; its `/t/` address
@@ -48,8 +52,8 @@ defmodule Emissary.Web.TinctureController do
              client_ip: client_ip,
              entry: entry
            ),
-         ctx = asset_context(instance, authority, client_ip, entry),
-         {:ok, tincture} <- version(ctx, publisher, name, version, authority.version_digest) do
+         {:ok, ctx, tincture} <-
+           served_version(instance, authority, [publisher, name, version], client_ip, entry) do
       TinctureAssets.serve(conn, ctx, tincture, file,
         cache: {:private, authority.remaining_s},
         base: Prima.TinctureUrl.asset_path(credential, [publisher, name, version]) <> "/"
@@ -74,6 +78,60 @@ defmodule Emissary.Web.TinctureController do
 
       _not_found ->
         CyfrWeb.ApiError.send(conn, 404, :not_found, nil)
+    end
+  end
+
+  # The version the path names: a shared thread's page from the thread's
+  # copy (`shared_page/3`), any other from the credential's athanor.
+  defp served_version(instance, %{thread: thread} = authority, reference, _client_ip, _entry)
+       when is_binary(thread) do
+    shared_page(instance, authority, reference)
+  end
+
+  defp served_version(instance, authority, [publisher, name, version], client_ip, entry) do
+    ctx = asset_context(instance, authority, client_ip, entry)
+
+    with {:ok, tincture} <- version(ctx, publisher, name, version, authority.version_digest),
+         do: {:ok, ctx, tincture}
+  end
+
+  @doc """
+  The page of the shared thread an asset credential names, for every
+  route that serves under one: served only while the credential's person
+  holds a seat in the thread now and the credential's digest is the
+  thread's page now, and only for the version `reference` names
+  (`[publisher, name, version]`, nil for the page's own), read from the
+  thread's copy (`Sanctum.SharedThreads.page/3`), whatever the person
+  installed. Answers the context the copy is read under, the copy's
+  segments and its manifest. A seat or a digest that fails is
+  `:not_found`, as no thread is, so neither says which check failed; a
+  store that could not say is `:unavailable`.
+
+  The copy lies in the server's global storage, which the system actor
+  alone opens, so it is read under the server's own context
+  (`Sanctum.Context.internal/1`), at the segments the thread's row names
+  and nothing else of the path.
+  """
+  @spec shared_page(Prima.Instance.t(), map(), [String.t()] | nil) ::
+          {:ok, Sanctum.Context.t(), %{segments: [String.t()], manifest: map()}}
+          | {:error, :not_found | :unavailable}
+  def shared_page(%Prima.Instance{} = instance, %{user_id: user_id, thread: thread} = authority, wanted)
+      when is_binary(thread) do
+    digest = authority.version_digest
+
+    case Sanctum.SharedThreads.page(instance, user_id, thread) do
+      {:ok, %{version_digest: ^digest, reference: reference} = page} ->
+        if is_nil(wanted) or wanted == [reference.publisher, reference.name, reference.version],
+          do:
+            {:ok, Sanctum.Context.internal(instance),
+             %{segments: page.segments, manifest: page.manifest, reference: reference}},
+          else: {:error, :not_found}
+
+      {:error, {:unavailable, _}} ->
+        {:error, :unavailable}
+
+      _not_seated_or_another_page ->
+        {:error, :not_found}
     end
   end
 
