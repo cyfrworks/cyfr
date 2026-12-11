@@ -26,6 +26,7 @@ import {
   prose,
   saveEdit,
   showFile,
+  standing,
   start,
   type CardView,
   type Column,
@@ -278,6 +279,7 @@ function CardItem({
 }) {
   const [open, setOpen] = useState<Editing | null>(() => editingOf(card));
   const [sending, setSending] = useState(false);
+  const now = open && standing(open.edit, card);
   const [choosing, setChoosing] = useState(false);
   const moveButton = useRef<HTMLButtonElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
@@ -325,6 +327,12 @@ function CardItem({
       </div>
       {open ? (
         <div className="edit">
+          {now && (
+            <p className="muted">
+              Now on the card: <b>{now.title}</b>
+              {now.text && ` · ${now.text}`}
+            </p>
+          )}
           <input aria-label="Title" value={open.values.title} onChange={(event) => write({ ...open.values, title: event.target.value })} />
           <textarea
             aria-label="Text"

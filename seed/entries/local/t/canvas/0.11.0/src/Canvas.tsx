@@ -16,6 +16,7 @@ import {
   editingOf,
   endEdit,
   keepWords,
+  standing,
   openLink,
   pick,
   prose,
@@ -288,6 +289,7 @@ function CardItem({ card }: { card: CardView }) {
   const [said, say] = useSaid();
   const [open, setOpen] = useState<Editing | null>(() => editingOf(card));
   const [sending, setSending] = useState(false);
+  const now = open && standing(open.edit, card);
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", card.closed && "closed"];
   // Inside a finished card, which the person opened its line to see, every
   // card is drawn; inside an open one, the finished ones fold.
@@ -311,6 +313,12 @@ function CardItem({ card }: { card: CardView }) {
     <article className={classes.filter(Boolean).join(" ")}>
       {open ? (
         <div className="edit">
+          {now && (
+            <p className="muted">
+              Now on the card: <b>{now.title}</b>
+              {now.text && ` · ${now.text}`}
+            </p>
+          )}
           <input
             aria-label="Title"
             value={open.values.title}

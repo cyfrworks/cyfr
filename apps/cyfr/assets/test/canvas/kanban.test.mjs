@@ -425,11 +425,14 @@ describe("a change's base", () => {
     const values = {title: "Book the early ferry", text: "Before Friday"}
     answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
     assert.equal(await saveEdit(cyfr, edit, values), model.UNSAVED)
-    assert.equal(model.UNSAVED, "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.")
+    assert.equal(model.UNSAVED, "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.")
     assert.deepEqual(calls.card, [[{card: "kb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
     // Told, the person saves again over revision 2.
     assert.equal(edit.base, 2)
     assert.equal(model.editNote(edit, at([first, later])), null)
+    // What saving again replaces stands above the person's words.
+    assert.deepEqual(model.standing(edit, at([first, later])), {title: "Book the ferry", text: "Before Thursday"})
+    assert.equal(model.standing(edit, at([first])), null)
     assert.equal(await saveEdit(cyfr, edit, values), null)
     assert.deepEqual(calls.card[1], [{card: "kb_based", act: "change", set: {title: "Book the early ferry"}, base: 2}])
     // Only a Save that stands closes Edit.
@@ -448,7 +451,7 @@ describe("a change's base", () => {
     assert.deepEqual(found.values, {title: "Book the early ferry", text: "Before Friday"})
     assert.equal(found.edit.base, 1)
     assert.equal(model.editNote(found.edit, moved), model.CHANGED)
-    assert.equal(model.CHANGED, "Someone changed this card meanwhile. Your words stay here until you save or cancel.")
+    assert.equal(model.CHANGED, "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.")
     assert.equal(model.editNote(found.edit, before), null)
     // The card drawn in its new column is a new CardItem: it takes the
     // open Edit from the model, never from state of its own.
@@ -457,6 +460,10 @@ describe("a change's base", () => {
     assert.doesNotMatch(item, /useState<Edit \| null>/)
     assert.match(item, /onChange=\{\(event\) => write\(\{ \.\.\.open\.values, title: event\.target\.value \}\)\}/)
     assert.match(item, /\{editNote\(open\.edit, card\) && <p className="reason">\{editNote\(open\.edit, card\)\}<\/p>\}/)
+    // The card as it stands now is drawn above the person's words.
+    assert.deepEqual(model.standing(found.edit, moved), {title: "Book the ferry", text: "Before Friday"})
+    assert.match(item, /const now = open && standing\(open\.edit, card\);/)
+    assert.match(item, /<div className="edit">\s*\{now && \(\s*<p className="muted">\s*Now on the card: <b>\{now\.title\}<\/b>\s*\{now\.text && ` · \$\{now\.text\}`\}\s*<\/p>\s*\)\}\s*<input aria-label="Title"/)
     // Cancel lets the words go.
     model.endEdit(found)
     assert.equal(model.editingOf(moved), null)

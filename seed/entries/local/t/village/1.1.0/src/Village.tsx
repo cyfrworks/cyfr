@@ -21,6 +21,7 @@ import {
   pick,
   prose,
   saveEdit,
+  standing,
   start,
   streetTop,
   village,
@@ -527,6 +528,7 @@ function CardBody({
   const [edit, setEdit] = useState<Edit | null>(null);
   const [values, setValues] = useState({ title: "", text: "" });
   const [sending, setSending] = useState(false);
+  const now = edit && standing(edit, card);
   const editButton = useRef<HTMLButtonElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const open = card.stands === "open";
@@ -578,6 +580,12 @@ function CardBody({
       </div>
       {edit ? (
         <div className="edit">
+          {now && (
+            <p>
+              Now on the card: <b>{now.title}</b>
+              {now.text && ` · ${now.text}`}
+            </p>
+          )}
           <input ref={titleInput} aria-label="Title" value={values.title} onChange={(event) => setValues({ ...values, title: event.target.value })} />
           <textarea aria-label="Text" rows={3} value={values.text} onChange={(event) => setValues({ ...values, text: event.target.value })} />
           {editNote(edit, card) && <p className="reason">{editNote(edit, card)}</p>}

@@ -1095,23 +1095,33 @@ export interface Edit {
   card: string;
   read: { title: string; text: string };
   base: number;
+  // The revision Edit opened on, which a stale Save's new base leaves alone.
+  opened: number;
   sent: boolean;
 }
 
 export function openEdit(card: CardView): Edit {
-  return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, sent: false };
+  return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, opened: card.revision, sent: false };
 }
 
-// What an open Edit says once its card changed after the Edit began.
-export const CHANGED = "Someone changed this card meanwhile. Your words stay here until you save or cancel.";
+// What an open Edit says once its card changed after the Edit began, the
+// card as it stands drawn above the person's words (`standing`).
+export const CHANGED = "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.";
 
 export function editNote(edit: Edit, card: CardView): string | null {
   return card.revision > edit.base ? CHANGED : null;
 }
 
+// The card's title and text as they stand now, drawn above an open Edit's
+// words once the card changed after Edit opened, so the person sees what a
+// Save replaces; null while it has not.
+export function standing(edit: Edit, card: CardView): { title: string; text: string } | null {
+  return card.revision > edit.opened ? { title: card.title, text: card.text } : null;
+}
+
 // What a Save refused `stale` says: the person's words stay in Edit, which
 // now names the card's revision that stands as its base.
-export const UNSAVED = "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.";
+export const UNSAVED = "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.";
 
 // The change Save makes: the fields the person changed from what they read
 // when Edit opened; null when they changed nothing.

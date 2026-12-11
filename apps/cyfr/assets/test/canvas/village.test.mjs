@@ -466,21 +466,26 @@ describe("a change's base", () => {
     assert.equal(at(first, later).text, "Before Thursday")
     // Before the person saves, the Edit says the card changed.
     assert.equal(model.editNote(edit, at(first, later)), model.CHANGED)
-    assert.equal(model.CHANGED, "Someone changed this card meanwhile. Your words stay here until you save or cancel.")
+    assert.equal(model.CHANGED, "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.")
     assert.equal(model.editNote(edit, at(first)), null)
     const values = {title: "Book the early ferry", text: "Before Friday"}
     answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
     assert.equal(await saveEdit(cyfr, edit, values), model.UNSAVED)
-    assert.equal(model.UNSAVED, "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.")
+    assert.equal(model.UNSAVED, "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.")
     assert.deepEqual(calls.card, [[{card: "vb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
     // Told, the person saves again over revision 2.
     assert.equal(edit.base, 2)
     assert.equal(model.editNote(edit, at(first, later)), null)
+    // What saving again replaces stands above the person's words.
+    assert.deepEqual(model.standing(edit, at(first, later)), {title: "Book the ferry", text: "Before Thursday"})
+    assert.equal(model.standing(edit, at(first)), null)
     assert.equal(await saveEdit(cyfr, edit, values), null)
     assert.deepEqual(calls.card[1], [{card: "vb_based", act: "change", set: {title: "Book the early ferry"}, base: 2}])
     // Only a Save that stands closes Edit, and the open Edit says what changed.
     assert.match(page(), /if \(words === undefined\) return;\s*(?:\/\/[^\n]*\n\s*)*if \(words === null\) stop\(\);\s*else say\(words\);/)
     assert.match(page(), /\{editNote\(edit, card\) && <p className="reason">\{editNote\(edit, card\)\}<\/p>\}/)
+    assert.match(page(), /const now = edit && standing\(edit, card\);/)
+    assert.match(page(), /<div className="edit">\s*\{now && \(\s*<p>\s*Now on the card: <b>\{now\.title\}<\/b>\s*\{now\.text && ` · \$\{now\.text\}`\}\s*<\/p>\s*\)\}\s*<input/)
   })
 })
 

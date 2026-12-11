@@ -2052,11 +2052,14 @@ describe("a change's base", () => {
     const values = {title: "Write the four pages", text: card.text}
     answers.card.push({outcome: "refused", reason: "stale", at: 0, revision: 2}, {outcome: "accepted"})
     assert.equal(await saveEdit(cyfr, edit, values), canvasModel.UNSAVED)
-    assert.equal(canvasModel.UNSAVED, "Not saved: this card changed meanwhile. Your words are kept: Save puts them in its place.")
+    assert.equal(canvasModel.UNSAVED, "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.")
     assert.deepEqual(calls.card, [[{card: card.id, act: "change", set: {title: "Write the four pages"}, base: 1}]])
     // Told, the person saves again over revision 2.
     assert.equal(edit.base, 2)
     assert.equal(canvasModel.editNote(edit, at(card, later)), null)
+    // What saving again replaces stands above the person's words.
+    assert.deepEqual(canvasModel.standing(edit, at(card, later)), {title: "Write the pages", text: "Four pages, not three"})
+    assert.equal(canvasModel.standing(edit, at(card)), null)
     assert.equal(await saveEdit(cyfr, edit, values), null)
     assert.deepEqual(calls.card[1], [{card: card.id, act: "change", set: {title: "Write the four pages"}, base: 2}])
   })
@@ -2075,7 +2078,7 @@ describe("a change's base", () => {
     const found = canvasModel.editingOf(moved)
     assert.deepEqual(found.values, {title: "Old addresses still work", text: before.text})
     assert.equal(canvasModel.editNote(found.edit, moved), canvasModel.CHANGED)
-    assert.equal(canvasModel.CHANGED, "Someone changed this card meanwhile. Your words stay here until you save or cancel.")
+    assert.equal(canvasModel.CHANGED, "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.")
     assert.equal(canvasModel.editNote(found.edit, before), null)
     // The card drawn inside the group is a new CardItem: it takes the open
     // Edit from the model, never from state of its own.
@@ -2083,6 +2086,10 @@ describe("a change's base", () => {
     assert.match(item, /const \[open, setOpen\] = useState<Editing \| null>\(\(\) => editingOf\(card\)\);/)
     assert.doesNotMatch(item, /useState<Edit \| null>/)
     assert.match(item, /\{editNote\(open\.edit, card\) && <p className="reason">\{editNote\(open\.edit, card\)\}<\/p>\}/)
+    // The card as it stands now is drawn above the person's words.
+    assert.deepEqual(canvasModel.standing(found.edit, moved), {title: before.title, text: before.text})
+    assert.match(item, /const now = open && standing\(open\.edit, card\);/)
+    assert.match(item, /<div className="edit">\s*\{now && \(\s*<p className="muted">\s*Now on the card: <b>\{now\.title\}<\/b>\s*\{now\.text && ` · \$\{now\.text\}`\}\s*<\/p>\s*\)\}\s*<input/)
     canvasModel.endEdit(found)
     assert.equal(canvasModel.editingOf(moved), null)
   })
