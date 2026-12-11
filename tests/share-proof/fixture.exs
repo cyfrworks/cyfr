@@ -25,7 +25,7 @@
 #       entry's id (`sealed_payload` below); every row of `shares` and of
 #       `share_usage`; once Ana has signed in, every row of `questions` and
 #       of `question_answers` in her athanor and the shares offered to her
-#       (`Sanctum.Shares.offered/1`); once Bea has signed in, her row
+#       (`Sanctum.Shares.offered_with_use/1`); once Bea has signed in, her row
 #       (`users`) and the shares offered to her under the context she held
 #       (`held_claim` below), or the refusal; and, once every row is read,
 #       the database's time and its UTC date, the end of the window and the
@@ -212,9 +212,10 @@ fn args ->
       %{ctx | origin: :interactive}
     end
 
-    # The shares offered to the person `ctx` names, by id, or the refusal.
+    # The shares of keys offered to the person `ctx` names, by id, or the
+    # refusal.
     shared_with = fn ctx ->
-      case Sanctum.Shares.offered(ctx) do
+      case Sanctum.Shares.offered_with_use(ctx) do
         {:ok, shared} -> Enum.map(shared, & &1.id)
         {:error, reason} -> %{refused: tag.(reason)}
       end
