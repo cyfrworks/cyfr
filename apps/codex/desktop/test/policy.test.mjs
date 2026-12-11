@@ -138,6 +138,14 @@ test("a web link the selected CYFR's own page opens goes to the person's browser
     assert.equal(contentOpen("https://example.org/", ready, by), "deny", `from ${by}`)
   }
   assert.equal(contentOpen("https://example.org/", before, page), "deny", "with no CYFR kept to")
+  for (const url of ["http://localhost:7340/", "http://LOCALHOST./", "http://localhost:5432/", "http://a.localhost/",
+    "http://h-abcdefghijklmnop.localhost:4000/", "http://127.0.0.1:7341/", "http://127.0.0.1./", "https://127.255.255.254:8443/",
+    "http://127.1:7340/", "http://0x7f.0.0.1/", "http://0177.0.0.1/", "http://2130706433/", "http://[::1]:7340/",
+    "http://[0:0:0:0:0:0:0:1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7fff:ffff]/"]) {
+    assert.equal(contentOpen(url, ready, page), "deny", `this computer, at ${url}`)
+  }
+  assert.equal(contentOpen("https://128.0.0.1/", ready, page), "external", "an address beside loopback's")
+  assert.equal(contentOpen("https://localhost.example.org/", ready, page), "external", "a name that only begins as localhost's")
   assert.equal(frame("https://example.org/", ready), "block", "a frame's navigation to it")
   assert.equal(top("https://example.org/", ready, page), "block", "the top frame's own navigation to it")
 })

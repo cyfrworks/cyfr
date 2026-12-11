@@ -179,13 +179,31 @@ export function contentOpen(address, state, by = "") {
   if (!u) return "deny"
   if (u.origin === LOOPBACK && (u.pathname === "/confirm" || u.pathname === "/passkey")) return "child"
   if (state.home && state.accountRoad && u.origin === state.account && u.pathname === "/account/sign") return "hop"
-  if (state.home && parse(by)?.origin === state.home && webLink(u, state)) return "external"
+  if (state.home && sameOrigin(by, state.home) && webLink(u, state)) return "external"
   return "deny"
 }
 
-// Whether u is an address of the web outside the app, for `state`'s CYFR.
+// Whether u is an address of the web outside the app, for `state`'s CYFR:
+// never this computer, at any port and in any spelling the parser reads
+// as it (loopbackHost), and none of the three origins the app holds.
 const webLink = (u, state) => (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password &&
-  ![state.home, LOOPBACK, state.account].includes(u.origin)
+  !loopbackHost(u.hostname) && ![state.home, LOOPBACK, state.account].some((origin) => sameOrigin(u.href, origin))
+
+// Whether two addresses are of one origin, each as the parser spells it.
+const sameOrigin = (a, b) => {
+  const x = parse(a)
+  return !!x && x.origin !== "null" && x.origin === parse(b)?.origin
+}
+
+// Whether `host`, a hostname as the parser normalizes it (numeric and
+// abbreviated IPv4 spellings already dotted, IPv6 compressed), names this
+// computer: localhost or a name under it, 127.0.0.0/8, ::1 or an IPv4-
+// mapped 127.0.0.0/8.
+const loopbackHost = (host) => {
+  const name = host.replace(/\.$/, "")
+  return name === "localhost" || name.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(name) || name === "[::1]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(name)
+}
 
 // The request purpose each kind of hop carries: a sign-in hops the top
 // frame, a confirmation opens a window.
