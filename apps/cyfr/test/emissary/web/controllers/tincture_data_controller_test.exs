@@ -774,37 +774,42 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       end
     end
 
-    test "a frame credential suspended mid-run ends the stream, and the run goes on to its end",
-         %{source: source} do
-      {reference, frame} =
-        streaming!(source, "stream-held", [
-          {:emit, [delta("before")]},
-          {:hold, self()},
-          {:output, %{"done" => true}}
-        ])
+    # A frame of the person's own keeps each end's own refusal: a visit's
+    # one refusal is the visit's alone.
+    for {act, class} <- [suspend_frame: "forbidden", revoke_frame: "unauthenticated"] do
+      @tag act: act, class: class
+      test "a frame credential's #{act} mid-run ends the stream, and the run goes on to its end",
+           %{source: source, act: act, class: class} do
+        {reference, frame} =
+          streaming!(source, "stream-held-#{String.replace(to_string(act), "_", "-")}", [
+            {:emit, [delta("before")]},
+            {:hold, self()},
+            {:output, %{"done" => true}}
+          ])
 
-      endpoint = Task.async(fn -> invoke!(frame, reference) end)
-      assert_receive {:scripted_probe, player, execution_id}, @answer_ms
+        endpoint = Task.async(fn -> invoke!(frame, reference) end)
+        assert_receive {:scripted_probe, player, execution_id}, @answer_ms
 
-      {:ok, _} = TinctureAuth.suspend_frame(source, frame.id)
-      conn = Task.await(endpoint, @answer_ms)
-      send(player, :continue)
+        {:ok, _} = apply(TinctureAuth, act, [source, frame.id])
+        conn = Task.await(endpoint, @answer_ms)
+        send(player, :continue)
 
-      # The frame is told why, and nothing of the run after it.
-      assert {events, {:refused, %{class: "forbidden"}}} = streamed(conn)
-      assert [%{"type" => "execution.started", "execution_id" => ^execution_id} | _] = events
-      refute Enum.any?(events, &(&1["type"] == "execution.completed"))
+        # The frame is told why, and nothing of the run after it.
+        assert {events, {:refused, %{class: ^class}}} = streamed(conn)
+        assert [%{"type" => "execution.started", "execution_id" => ^execution_id} | _] = events
+        refute Enum.any?(events, &(&1["type"] == "execution.completed"))
 
-      Prima.Test.Wait.wait_until(
-        fn ->
-          match?(
-            %{status: "completed"},
-            Arca.Execution.get_tenant(Sanctum.Context.actor(source), execution_id)
-          )
-        end,
-        @answer_ms,
-        "the run completed"
-      )
+        Prima.Test.Wait.wait_until(
+          fn ->
+            match?(
+              %{status: "completed"},
+              Arca.Execution.get_tenant(Sanctum.Context.actor(source), execution_id)
+            )
+          end,
+          @answer_ms,
+          "the run completed"
+        )
+      end
     end
 
     test "a declared call the gate refuses before admission is answered its refusal at its status, " <>
@@ -959,6 +964,76 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         @answer_ms,
         "the run completed"
       )
+    end
+
+    # Revalidation reads the frame's credential row, then its share. The
+    # revoke commits both at once, so it lands after both reads or between
+    # them; each order is taken here on purpose, the endpoint suspended
+    # while it waits in its receive, and the visit ends by one refusal.
+    test "a revoke mid-run ends its delivery by one refusal, after both of the revalidation's " <>
+           "reads or between them",
+         %{source: source, visitor: visitor, reference: reference} do
+      for order <- [:after_both, :between] do
+        share = visit_share!(source, %{audience: "everyone"})
+        frame = visit!(visitor, share)
+
+        :ok =
+          Cyfr.Test.ScriptedWorker.script([
+            {:emit, [delta("before")]},
+            {:hold, self()},
+            {:output, %{"done" => true}}
+          ])
+
+        endpoint = Task.async(fn -> invoke!(frame, reference) end)
+        assert_receive {:scripted_probe, player, execution_id}, @answer_ms
+
+        Prima.Test.Wait.wait_until(
+          fn -> Process.info(endpoint.pid, :status) == {:status, :waiting} end,
+          @answer_ms,
+          "the endpoint waiting in its receive"
+        )
+
+        true = :erlang.suspend_process(endpoint.pid)
+
+        case order do
+          :after_both ->
+            :ok = Sanctum.Shares.revoke(source, share.id)
+
+          # The share's row revoked and the credential's not yet: what the
+          # second read sees when the revoke commits between the two.
+          :between ->
+            {1, _} =
+              Arca.Repo.update_all(from(s in Arca.Schemas.Share, where: s.id == ^share.id),
+                set: [status: "revoked"]
+              )
+
+            send(endpoint.pid, Cyfr.Bus.CallerInvalidated.new("any"))
+        end
+
+        true = :erlang.resume_process(endpoint.pid)
+        conn = Task.await(endpoint, @answer_ms)
+        send(player, :continue)
+
+        assert {events, {:refused, refusal}} = streamed(conn)
+        assert refusal == ended_visit(), inspect(order)
+        assert [%{"type" => "execution.started", "execution_id" => ^execution_id} | _] = events
+
+        Prima.Test.Wait.wait_until(
+          fn ->
+            match?(
+              %{status: "completed"},
+              Arca.Execution.get_tenant(Sanctum.Context.actor(source), execution_id)
+            )
+          end,
+          @answer_ms,
+          "the run completed"
+        )
+      end
+    end
+
+    defp ended_visit do
+      moved = Compendium.frame_moved()
+      %{class: Atom.to_string(moved.class), message: moved.message, stage: "execution"}
     end
 
     test "with a share to everyone and one to a thread of one tincture, ending one refuses its " <>

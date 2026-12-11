@@ -74,7 +74,8 @@ defmodule Emissary.Web.FrameAdmission do
   `held: true` reads the credential for what it already holds open, held
   to its row rather than to the bearer's own deadline
   (`Sanctum.TinctureAuth.verify_frame_credential/2`), never for a new
-  request.
+  request; `share:`, the share a held visit's frame was admitted under,
+  ends it by one refusal (`visit_ended/1`).
   """
   @spec frame(Prima.Instance.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, caller()} | {:error, Prima.Refusal.t()}
@@ -93,7 +94,34 @@ defmodule Emissary.Web.FrameAdmission do
          client_ip: client_ip,
          rate_key: {:frame, ctx.frame.id}
        })}
+    else
+      {:error, refusal} -> {:error, visit_ended(refusal, opts)}
     end
+  end
+
+  @doc """
+  The share a held frame was admitted under, which its holder passes as
+  `share:` when it establishes the frame again: a visit's, or nil.
+  """
+  @spec held_share(Context.t()) :: String.t() | nil
+  def held_share(%Context{frame: frame}) when is_map(frame), do: Map.get(frame, :share_id)
+  def held_share(%Context{}), do: nil
+
+  # A held visit's frame ends by one refusal whatever ended it: its
+  # credential revoked, its share refusing or its release moved. Each end
+  # of a visit's right commits the share's change and the revocation of
+  # its credentials together, and `frame/4` reads the credential and then
+  # the share, so a revoke landing between the two reads and one landing
+  # after both would otherwise answer two refusals; a visitor learns
+  # nothing of why. An outage and a suspension are not ends: each keeps
+  # its own refusal, which the frame acts on.
+  defp visit_ended(%Prima.Refusal{class: :unavailable} = refusal, _opts), do: refusal
+  defp visit_ended(%Prima.Refusal{reason: :frame_suspended} = refusal, _opts), do: refusal
+
+  defp visit_ended(%Prima.Refusal{} = refusal, opts) do
+    if Keyword.get(opts, :held, false) and is_binary(Keyword.get(opts, :share)),
+      do: Compendium.frame_moved(),
+      else: refusal
   end
 
   # The context carries the frame path's origin from here on, which the

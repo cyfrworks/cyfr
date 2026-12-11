@@ -294,7 +294,9 @@ defmodule Compendium do
 
   defp frame_manifest(_manifest), do: %{}
 
-  defp frame_moved do
+  @doc "The refusal of a frame whose release moved, or whose visit ended: `forbidden`, `frame_moved`."
+  @spec frame_moved() :: Prima.Refusal.t()
+  def frame_moved do
     %Prima.Refusal{
       class: :forbidden,
       reason: :frame_moved,

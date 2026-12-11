@@ -541,7 +541,8 @@ defmodule Emissary.Web.TinctureDataController do
   defp revalidate(%{caller: caller} = stream) do
     case FrameAdmission.frame(caller.ctx.instance, caller.bearer, caller.client_ip,
            entry: stream.entry,
-           held: true
+           held: true,
+           share: FrameAdmission.held_share(caller.ctx)
          ) do
       {:ok, held} -> {:ok, %{stream | caller: held}}
       {:error, refusal} -> {:refused, refusal}
