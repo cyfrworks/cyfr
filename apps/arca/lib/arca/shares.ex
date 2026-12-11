@@ -3,36 +3,62 @@
 
 defmodule Arca.Shares do
   @moduledoc """
-  Persistence mechanics for shares: one of an athanor's vault entries
-  offered to an audience, `everyone` or the people seated in one shared
-  thread (`Arca.Schemas.Share`). A share is a row of its owner's athanor that
-  names the entry, the audience and the caps; it holds no material and
-  copies nothing, so every reader reaches the entry through it. Whether a
+  Persistence mechanics for shares: one of an athanor's vault entries, or
+  one of its tinctures by publisher and name, offered to an audience,
+  `everyone` or the people seated in one shared thread
+  (`Arca.Schemas.Share`). A share is a row of its owner's athanor that
+  names its source, the audience and the caps; it holds no material and
+  copies nothing, so every reader reaches the source through it. Whether a
   person may read or use one, and every confirmation, are the layer
   above's; this module answers what the rows say.
 
   ## The owner's verbs
 
-  `create/3`, `list/1`, `get/2`, `set_audience/4`, `set_caps/4` and
+  `create/3`, `list/1`, `get/2`, `set_audience/5`, `set_caps/4` and
   `revoke/3` take the owner's actor first and work in its athanor. A share
   is made from a person's own athanor only: `create/3` takes the creator's
   person row, then the owner's athanor row, then the row of the shared
   thread a thread audience names, in `Arca.SecurityTransitions`' order (a
-  person, then an athanor, then a shared thread), then the entry's row,
-  all in one locking transaction, and re-checks from those rows that the athanor is the creator's own and active
+  person, then an athanor, then a shared thread), then the source's row,
+  all in one transaction under this server's slot (`Arca.Repo.owned/3`, the
+  fence every shared-thread write takes), and re-checks from those rows that the athanor is the creator's own and active
   (`{:error, :not_own_athanor}`), that a thread audience names an active
-  thread the creator is seated in (`{:error, :not_member}`), and that the
-  entry is active
+  thread the creator is seated in (`{:error, :not_member}`), that a
+  tincture source is one of the athanor's tinctures (`{:error, :not_found}`),
+  and that an entry source is active
   (`{:error, {:entry_unavailable, status}}`), attach-only
   (`{:error, :disclosed_not_shareable}`), of a shareable kind
   (`{:error, :kind_not_shareable}`) and has a destination naming its
   methods and paths (`{:error, :destination_incomplete}`). So a creation
   runs before or after a denial, an archive or a binding move of those
   rows, never between, and sees what an earlier one wrote. An entry the athanor does not hold is
-  `{:error, :not_found}`, and a second active share of one entry to one
+  `{:error, :not_found}`, and a second active share of one source to one
   audience `{:error, :already_shared}`, each with nothing written.
 
-  `set_audience/4` reads the owner's athanor row, then the row of the
+  ## A tincture share's line
+
+  A tincture shared to a thread's people writes one line there by its
+  creator, in the share's own transaction: `create/3`, and `set_audience/5`
+  moving a tincture share onto a thread it did not name, insert it through
+  `Arca.SharedMessages.insert!/3` after the creator's seat there was read
+  under the thread's lock, so a refused share writes no line and no line
+  lands without its share. The line's words are the caller's, plain text
+  (`line:`), and name the share by the id the caller drew and handed in;
+  each answer names the thread a line went into as `line_thread`, or nil. The line is history: a revoke, a
+  narrowing or a seat's end leaves it.
+
+  ## A share's visits
+
+  A visit of a tincture share is a frame credential naming the share
+  (`frame_credentials.share_id`), its visitor's row in their own athanor.
+  A share's revocation (`revoking/2`, which `revoke/2`, `revoke_by_entry/2`
+  and `revoke_by_athanor/1` run) revokes its visits in its own
+  transaction and answers their owners as `frames`, `{user_id, id}`; an
+  audience move revokes the visits of every person the new audience
+  leaves out and answers them the same way. `admits?/2` is the one read of
+  whether a share admits a person now, a step of its caller's transaction.
+
+  `set_audience/5` reads the owner's athanor row, then the row of the
   thread the new audience names, in the same order, reads the creator's
   seat there, and then writes by compare-and-set against the audience
   the caller read: a use's claim and a revision's lock each hold the
@@ -55,13 +81,17 @@ defmodule Arca.Shares do
   cross athanors by design, each by the one key it is asked for:
   `offered_to/2` (the active shares whose audience holds the person),
   `member?/3` (one seat, read at use), `get_for_source/2` (one share
-  by id, with its source entry's binding facts).
+  by id, with its source entry's binding facts), `admits?/2` (one share
+  and one person, by their ids), and a share's visits, read by the share's
+  id across their visitors' athanors.
   """
 
   import Ecto.Query
 
   alias Arca.Schemas.{
     Athanor,
+    Entry,
+    FrameCredential,
     Share,
     SharedThreadMember,
     Thread,
@@ -73,7 +103,9 @@ defmodule Arca.Shares do
   @type share :: %{
           id: String.t(),
           athanor_id: String.t(),
-          vault_entry_id: String.t(),
+          vault_entry_id: String.t() | nil,
+          publisher: String.t() | nil,
+          name: String.t() | nil,
           audience: String.t(),
           thread_id: String.t() | nil,
           person_daily: non_neg_integer() | nil,
@@ -101,14 +133,60 @@ defmodule Arca.Shares do
           status: String.t()
         }
 
-  @typedoc "A share with its source entry and the person who owns its athanor."
-  @type offered :: %{share: share(), source: source(), owner_user_id: String.t()}
+  @typedoc "A share as `create/3` answers it: its row, and the thread its line went into or nil."
+  @type created :: %{
+          id: String.t(),
+          athanor_id: String.t(),
+          vault_entry_id: String.t() | nil,
+          publisher: String.t() | nil,
+          name: String.t() | nil,
+          audience: String.t(),
+          thread_id: String.t() | nil,
+          person_daily: non_neg_integer() | nil,
+          total_daily: non_neg_integer() | nil,
+          status: String.t(),
+          created_by: String.t(),
+          inserted_at: DateTime.t() | nil,
+          updated_at: DateTime.t() | nil,
+          line_thread: String.t() | nil
+        }
+
+  @typedoc """
+  A share as `set_audience/5` answers it: `created/0`, and the visits the
+  move revoked, each `{user_id, id}`.
+  """
+  @type moved :: %{
+          id: String.t(),
+          athanor_id: String.t(),
+          vault_entry_id: String.t() | nil,
+          publisher: String.t() | nil,
+          name: String.t() | nil,
+          audience: String.t(),
+          thread_id: String.t() | nil,
+          person_daily: non_neg_integer() | nil,
+          total_daily: non_neg_integer() | nil,
+          status: String.t(),
+          created_by: String.t(),
+          inserted_at: DateTime.t() | nil,
+          updated_at: DateTime.t() | nil,
+          line_thread: String.t() | nil,
+          frames: [{String.t(), String.t()}]
+        }
+
+  @typedoc """
+  A share with its source entry, nil for a tincture share, and the person
+  who owns its athanor.
+  """
+  @type offered :: %{share: share(), source: source() | nil, owner_user_id: String.t()}
 
   @typedoc "Who a share is offered to: `everyone`, or one shared thread's people."
   @type audience :: %{audience: String.t(), thread_id: String.t() | nil}
 
-  @typedoc "What a revocation revoked."
-  @type revoked :: %{share_ids: [String.t()]}
+  @typedoc """
+  What a revocation revoked: the shares, and the visits naming them, each
+  `{user_id, id}` of its visitor's frame credential.
+  """
+  @type revoked :: %{share_ids: [String.t()], frames: [{String.t(), String.t()}]}
 
   @doc """
   Whether `audience`, `%{audience: _, thread_id: _}`, is one a share may
@@ -148,13 +226,18 @@ defmodule Arca.Shares do
   defguardp platform(actor) when is_struct(actor, Prima.Actor) and actor.scope == :platform
 
   @doc """
-  Share the entry `attrs.entry_id` of the actor's athanor with
-  `attrs.audience` (`"everyone"`, or `"thread"` with `attrs.thread_id`),
-  with the optional caps `attrs.person_daily` and `attrs.total_daily`
-  (absent for no limit). The actor names the creator (`user_id`).
+  Share the entry `attrs.entry_id`, or the tincture `attrs.publisher` and
+  `attrs.name`, of the actor's athanor with `attrs.audience` (`"everyone"`,
+  or `"thread"` with `attrs.thread_id`), with the optional caps
+  `attrs.person_daily` and `attrs.total_daily` (absent for no limit). The
+  actor names the creator (`user_id`). `attrs.id` is the share's id when
+  the caller drew it, of the share's own form (`shr_`), drawn here when
+  absent.
 
   Refusals, each with nothing written, are the module doc's. A row outside
-  the share's rules is `{:error, {:invalid, errors}}` before any query.
+  the share's rules, an id not of the share's form, and a line with no id
+  handed in are `{:error, {:invalid, errors}}` before any query; an id a
+  share already holds is refused by the primary key, the same way.
 
   `opts[:verify]` (required) is the caller's check, run once every lock is held and
   before the insert: `:ok`, or `{:error, reason}`, which rolls the
@@ -162,10 +245,12 @@ defmodule Arca.Shares do
   proof and the share commit together. The rows carry no standing: a
   person and their own athanor read active after a leave that retires
   them, so `verify:` is also where the caller establishes that the
-  creator stands.
+  creator stands. `opts[:line]`, the line's words naming `attrs.id`, is
+  written when a tincture is shared to a thread (the module doc); the
+  answer's `line_thread` names that thread, nil otherwise.
   """
   @spec create(Prima.Actor.t(), map(), keyword()) ::
-          {:ok, share()}
+          {:ok, created()}
           | {:error,
              :not_own_athanor
              | :not_member
@@ -184,11 +269,32 @@ defmodule Arca.Shares do
              is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
+    with {:ok, id} <- share_id(attrs, opts) do
+      create(actor, id, attrs, verify, opts)
+    end
+  end
+
+  def create(%Prima.Actor{athanor_id: athanor_id}, attrs, opts)
+      when resolved(athanor_id) and is_map(attrs) and is_list(opts),
+      do: {:error, :no_person}
+
+  def create(%Prima.Actor{}, attrs, opts) when is_map(attrs) and is_list(opts),
+    do: {:error, :no_athanor}
+
+  defp create(
+         %Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor,
+         id,
+         attrs,
+         verify,
+         opts
+       ) do
     changeset =
       Share.changeset(%{
-        id: Prima.UUID7.generate_id("shr"),
+        id: id,
         athanor_id: athanor_id,
         vault_entry_id: Map.get(attrs, :entry_id),
+        publisher: Map.get(attrs, :publisher),
+        name: Map.get(attrs, :name),
         audience: Map.get(attrs, :audience),
         thread_id: Map.get(attrs, :thread_id),
         person_daily: Map.get(attrs, :person_daily),
@@ -199,28 +305,39 @@ defmodule Arca.Shares do
     if changeset.valid? do
       row = Ecto.Changeset.apply_changes(changeset)
 
-      Arca.Repo.Errors.on_file(actor, "Arca.Shares.create", fn ->
-        Arca.Repo.locking_transaction(fn ->
-          with :ok <- creator_stands(user_id),
-               :ok <- places_admit(athanor_id, user_id, row),
-               :ok <- shareable(athanor_id, row.vault_entry_id),
-               :ok <- verify.() do
-            insert(changeset)
-          end
-          |> Arca.Repo.committed()
-        end)
+      Arca.Repo.owned(actor.instance, "Arca.Shares.create", fn ->
+        with :ok <- creator_stands(user_id),
+             :ok <- places_admit(athanor_id, user_id, row),
+             :ok <- shareable(athanor_id, row),
+             :ok <- verify.(),
+             {:ok, share} <- insert(changeset),
+             {:ok, line_thread} <- line(share, nil, opts) do
+          {:ok, Map.put(share, :line_thread, line_thread)}
+        end
       end)
     else
       {:error, Arca.Data.invalid(changeset)}
     end
   end
 
-  def create(%Prima.Actor{athanor_id: athanor_id}, attrs, opts)
-      when resolved(athanor_id) and is_map(attrs) and is_list(opts),
-      do: {:error, :no_person}
+  # The share's id: the caller's, of the share's own form, when it hands
+  # one (it drew it to write the id into a line's words), drawn here
+  # otherwise. A line names its share, so a line with no id is refused;
+  # the primary key refuses an id a share already holds.
+  defp share_id(%{id: id}, _opts) when is_binary(id) do
+    if Prima.UUID7.id?(id, "shr"),
+      do: {:ok, id},
+      else: {:error, {:invalid, %{id: ["is a share's id (shr_…)"]}}}
+  end
 
-  def create(%Prima.Actor{}, attrs, opts) when is_map(attrs) and is_list(opts),
-    do: {:error, :no_athanor}
+  defp share_id(%{id: other}, _opts) when not is_nil(other),
+    do: {:error, {:invalid, %{id: ["is a share's id (shr_…)"]}}}
+
+  defp share_id(_attrs, opts) do
+    if is_nil(Keyword.get(opts, :line)),
+      do: {:ok, Prima.UUID7.generate_id("shr")},
+      else: {:error, {:invalid, %{id: ["is the caller's when a line names the share"]}}}
+  end
 
   # The creator's person row: people first, as every standing transition
   # takes them. A denial and a creation serialize on the transaction's
@@ -297,14 +414,45 @@ defmodule Arca.Shares do
     |> Arca.Repo.exists?()
   end
 
-  # The entry's row, after the athanors: a binding move commits before or
-  # after the creation, and its outcome is what the checks read.
-  defp shareable(athanor_id, entry_id) do
+  # The source's row, after the athanors: a binding move commits before or
+  # after the creation, and its outcome is what the checks read. A
+  # tincture is one of the athanor's own, of any version.
+  defp shareable(athanor_id, %{vault_entry_id: nil, publisher: publisher, name: name}) do
+    from(e in Entry, where: e.publisher == ^publisher and e.kind == "t" and e.name == ^name)
+    |> Arca.QueryHelpers.where_athanor(athanor_id)
+    |> Arca.Repo.exists?()
+    |> if(do: :ok, else: {:error, :not_found})
+  end
+
+  defp shareable(athanor_id, %{vault_entry_id: entry_id}) do
     from(v in VaultEntry, where: v.id == ^entry_id)
     |> Arca.QueryHelpers.where_athanor(athanor_id)
     |> Arca.Repo.one()
     |> eligible()
   end
+
+  # A tincture share's line in the thread its audience names, when that
+  # thread is not `named`, the one the share named before: inserted by
+  # its creator through the shared thread's one insert, inside the
+  # caller's transaction, after the creator's seat there was read under
+  # the thread's lock (`thread_admits/2`). Answers the thread it went
+  # into, or nil; a refused insert rolls the share back with it.
+  defp line(
+         %{publisher: publisher, audience: "thread", thread_id: thread_id} = share,
+         named,
+         opts
+       )
+       when is_binary(publisher) and thread_id != named do
+    words = Keyword.fetch!(opts, :line)
+    fields = %{author: share.created_by, content: words, kind: "text", sent_by: "person"}
+
+    case Arca.SharedMessages.insert!(thread_id, fields, Arca.ServerMetaStorage.now!()) do
+      {:ok, _row} -> {:ok, thread_id}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp line(_share, _named, _opts), do: {:ok, nil}
 
   @doc """
   Whether `entry`, a vault entry as its store answers it, may be shared:
@@ -356,17 +504,23 @@ defmodule Arca.Shares do
 
   def destination_complete?(_none), do: false
 
-  # The natural key's index, by the name ecto_sqlite3 reads from SQLite's
-  # error text.
+  # The natural keys' indexes, an entry's and a tincture's, and the id's
+  # (the primary key, and the athanor's key the composite references
+  # name), by the names ecto_sqlite3 reads from SQLite's error text.
   defp insert(changeset) do
     changeset
-    |> Ecto.Changeset.unique_constraint([:athanor_id, :vault_entry_id, :audience, :thread_id],
-      name: :shares_active_audience_index
-    )
+    |> natural_keys()
+    |> Ecto.Changeset.unique_constraint(:id, name: :shares_id_index)
+    |> Ecto.Changeset.unique_constraint(:id, name: :shares_athanor_id_id_index)
     |> Arca.Repo.insert()
     |> case do
-      {:ok, share} -> {:ok, view(share)}
-      {:error, %Ecto.Changeset{}} -> {:error, :already_shared}
+      {:ok, share} ->
+        {:ok, view(share)}
+
+      {:error, %Ecto.Changeset{errors: errors}} ->
+        if Keyword.has_key?(errors, :id),
+          do: {:error, {:invalid, %{id: ["is already a share's"]}}},
+          else: {:error, :already_shared}
     end
   end
 
@@ -413,11 +567,17 @@ defmodule Arca.Shares do
   `expected` is `{:error, :conflict}`, a revoked one
   `{:error, {:share_unavailable, "revoked"}}`, one the athanor does not
   hold `{:error, :not_found}`, and a move onto an audience another active
-  share of the entry holds `{:error, :already_shared}`, each with nothing
+  share of the source holds `{:error, :already_shared}`, each with nothing
   written.
+
+  A tincture share moved onto a thread it did not name writes its line
+  there (the module doc), its words `opts[:line]`, plain text; and the move revokes
+  the visits of every person the new audience leaves out, in the same
+  transaction. The answer names the line's thread as `line_thread` (or
+  nil) and the revoked visits as `frames`.
   """
-  @spec set_audience(Prima.Actor.t(), String.t(), audience(), audience()) ::
-          {:ok, share()}
+  @spec set_audience(Prima.Actor.t(), String.t(), audience(), audience(), keyword()) ::
+          {:ok, moved()}
           | {:error,
              :conflict
              | :not_found
@@ -427,26 +587,67 @@ defmodule Arca.Shares do
              | {:invalid, map()}
              | :no_athanor
              | term()}
-  def set_audience(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected, audience)
-      when resolved(athanor_id) and is_binary(id) do
+  def set_audience(actor, id, expected, audience, opts \\ [])
+
+  def set_audience(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected, audience, opts)
+      when resolved(athanor_id) and is_binary(id) and is_list(opts) do
     if Share.audience_valid?(expected) and Share.audience_valid?(audience) do
-      Arca.Repo.Errors.on_file(actor, "Arca.Shares.set_audience", fn ->
-        Arca.Repo.locking_transaction(fn ->
-          with %Athanor{} <- lock_athanor(athanor_id) || {:error, :not_found},
-               {:ok, share} <- fetch(athanor_id, id),
-               :ok <- thread_admits(audience, share.created_by) do
-            move_audience(athanor_id, share, expected, audience)
-          end
-          |> Arca.Repo.committed()
-        end)
+      Arca.Repo.owned(actor.instance, "Arca.Shares.set_audience", fn ->
+        with %Athanor{} <- lock_athanor(athanor_id) || {:error, :not_found},
+             {:ok, share} <- fetch(athanor_id, id),
+             :ok <- thread_admits(audience, share.created_by),
+             {:ok, moved} <- move_audience(athanor_id, share, expected, audience),
+             {:ok, line_thread} <- line(moved, share.thread_id, opts) do
+          {:ok,
+           moved
+           |> Map.put(:line_thread, line_thread)
+           |> Map.put(:frames, left_out!(id, audience))}
+        end
       end)
     else
       {:error, {:invalid, %{audience: ["is everyone with no thread, or thread with one"]}}}
     end
   end
 
-  def set_audience(%Prima.Actor{}, id, _expected, _audience) when is_binary(id),
+  def set_audience(%Prima.Actor{}, id, _expected, _audience, _opts) when is_binary(id),
     do: {:error, :no_athanor}
+
+  # The share's visits of every person `audience` leaves out, revoked
+  # inside the move's transaction, their owners read first: none for
+  # everyone, and for a thread every visitor with no active seat in it.
+  # The query names the share's visits by its id alone, across athanors:
+  # each is its visitor's row, in the visitor's own athanor, and the share
+  # is the scope (`Arca.FrameCredentials.owners/1` and `revoke_all/1` run it).
+  defp left_out!(_share_id, %{audience: "everyone"}), do: []
+
+  defp left_out!(share_id, %{audience: "thread", thread_id: thread_id}) do
+    seated =
+      from(m in SharedThreadMember,
+        join: t in Thread,
+        on: t.id == m.thread_id,
+        join: u in User,
+        on: u.id == m.user_id,
+        where:
+          m.thread_id == ^thread_id and m.status == "active" and is_nil(t.archived_at) and
+            u.status == "active",
+        select: m.user_id
+      )
+
+    revoke_visits!(
+      from(f in FrameCredential,
+        where: f.share_id == ^share_id and f.user_id not in subquery(seated)
+      )
+    )
+  end
+
+  # The visits `query` names, their owners read before they are revoked
+  # (`Arca.FrameCredentials.owners/1`, `revoke_all/1`), inside the
+  # caller's transaction.
+  defp revoke_visits!(query) do
+    owners = Arca.FrameCredentials.owners(query)
+    Arca.FrameCredentials.revoke_all(query)
+    owners
+  end
 
   # The write lands only on the row still active at `expected`: its
   # filters are the compare, and `force:` makes a move onto the audience it
@@ -461,9 +662,7 @@ defmodule Arca.Shares do
     share
     |> Ecto.Changeset.change(audience: audience.audience, thread_id: audience.thread_id)
     |> Map.update!(:filters, &Map.merge(&1, filters))
-    |> Ecto.Changeset.unique_constraint([:athanor_id, :vault_entry_id, :audience, :thread_id],
-      name: :shares_active_audience_index
-    )
+    |> natural_keys()
     |> Arca.Repo.update(stale_error_field: :id, force: true)
     |> case do
       {:ok, moved} ->
@@ -474,6 +673,16 @@ defmodule Arca.Shares do
           do: with({:ok, now} <- fetch(athanor_id, share.id), do: unmoved(now)),
           else: {:error, :already_shared}
     end
+  end
+
+  defp natural_keys(changeset) do
+    changeset
+    |> Ecto.Changeset.unique_constraint([:athanor_id, :vault_entry_id, :audience, :thread_id],
+      name: :shares_active_audience_index
+    )
+    |> Ecto.Changeset.unique_constraint([:athanor_id, :publisher, :name, :audience, :thread_id],
+      name: :shares_active_tincture_index
+    )
   end
 
   defp unmoved(%{status: "active"}), do: {:error, :conflict}
@@ -606,8 +815,9 @@ defmodule Arca.Shares do
   def revoke_all(%Prima.Actor{}), do: {:error, :cross_tenant}
 
   # The shares of the actor's athanor that `query` names, read in id order
-  # and moved to `revoked` from what the domain admits. Answers the shares
-  # it held, so a caller asking for one share can tell an absent one apart.
+  # and moved to `revoked` from what the domain admits, and their visits
+  # revoked with them. Answers the shares it held, so a caller asking for
+  # one share can tell an absent one apart, and the visits' owners.
   defp revoking(%Prima.Actor{athanor_id: athanor_id}, query) do
     {:ok, from} = Arca.StatusTransitions.from(:shares, "revoked")
 
@@ -623,8 +833,16 @@ defmodule Arca.Shares do
       |> Arca.QueryHelpers.where_athanor(athanor_id)
       |> Arca.Repo.update_all(set: [status: "revoked", updated_at: now()])
 
-    {:ok, %{share_ids: ids}}
+    {:ok, %{share_ids: ids, frames: visits!(ids)}}
   end
+
+  # The visits of the shares `ids`, revoked in the caller's transaction: by
+  # the shares' ids alone, across their visitors' athanors, as
+  # `left_out!/2`'s are.
+  defp visits!([]), do: []
+
+  defp visits!(ids),
+    do: revoke_visits!(from(f in FrameCredential, where: f.share_id in ^ids))
 
   # A function transaction answers `{:ok, value}` or its rollback.
   defp revoked_result({:ok, revoked}), do: {:ok, revoked}
@@ -638,8 +856,9 @@ defmodule Arca.Shares do
   share to `everyone`, and every share to a shared thread the person is
   seated in, while that thread is open. The person is active,
   and a share is never offered to its owner. Each comes with its source
-  entry's binding facts and its owner, newest first. `provider_hint:`
-  narrows to one provider's entries.
+  entry's binding facts (nil for a tincture share, which names its
+  tincture by publisher and name) and its owner, newest first.
+  `provider_hint:` narrows to one provider's entries.
   """
   @spec offered_to(Prima.Actor.t(), keyword()) ::
           {:ok, [offered()]} | {:error, :no_person | term()}
@@ -699,9 +918,9 @@ defmodule Arca.Shares do
 
   @doc """
   The share `share_id`, whatever its status, with its source entry's
-  binding facts and its owner, by id alone: the reader that resolves a
-  binding naming it. Whether the reader may use it is the caller's
-  decision.
+  binding facts (nil for a tincture share) and its owner, by id alone: the
+  reader that resolves a binding or a visit naming it. Whether the reader
+  may use it is the caller's decision.
   """
   @spec get_for_source(Prima.Actor.t(), String.t()) ::
           {:ok, offered()} | {:error, :not_found | term()}
@@ -719,26 +938,55 @@ defmodule Arca.Shares do
     end)
   end
 
+  @doc """
+  Whether the share `share_id` admits the person `user_id` now, a step of
+  the caller's transaction: the share and its athanor are active, and its
+  audience holds the person (everyone, or an active seat in its open
+  thread, as `member?/3` reads one).
+  """
+  @spec admits?(String.t(), String.t()) :: boolean()
+  # arca:unscoped-ok a share is read across athanors by its id alone, with
+  # its athanor's status, for the person a caller acts for.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def admits?(share_id, user_id) when is_binary(share_id) and is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
+    from(s in Share,
+      join: a in Athanor,
+      on: a.id == s.athanor_id,
+      where: s.id == ^share_id and s.status == "active" and a.status == "active",
+      select: {s.audience, s.thread_id}
+    )
+    |> Arca.Repo.one()
+    |> case do
+      {"everyone", nil} -> true
+      {"thread", thread_id} when is_binary(thread_id) -> active_member?(thread_id, user_id)
+      _absent_or_inactive -> false
+    end
+  end
+
   # ---------------------------------------------------------------------------
 
-  # A share with its source entry and the athanor it is in, joined on the
-  # athanor: the composite reference keeps the two in one.
+  # A share with its source entry, none for a tincture share, and the
+  # athanor it is in, joined on the athanor: the composite reference keeps
+  # the share and its entry in one.
   defp sources do
     from(s in Share,
-      join: v in VaultEntry,
+      left_join: v in VaultEntry,
       on: v.id == s.vault_entry_id and v.athanor_id == s.athanor_id,
       join: a in Athanor,
       on: a.id == s.athanor_id
     )
   end
 
-  # What may be offered: an active share of an active, attach-only entry
-  # in an owner's active athanor.
+  # What may be offered: an active share, of an active, attach-only entry
+  # or of a tincture, in an owner's active athanor.
   defp offered_base do
     from([s, v, a] in sources(),
       where:
-        s.status == "active" and v.status == "active" and v.attach_only == true and
-          a.status == "active",
+        s.status == "active" and a.status == "active" and
+          ((v.status == "active" and v.attach_only == true) or
+             (is_nil(s.vault_entry_id) and not is_nil(s.publisher))),
       order_by: [desc: s.inserted_at, desc: s.id],
       select: {s, v, a.owner_user_id}
     )
@@ -757,13 +1005,15 @@ defmodule Arca.Shares do
   end
 
   defp offered({share, entry, owner}),
-    do: %{share: view(share), source: source(entry), owner_user_id: owner}
+    do: %{share: view(share), source: entry && source(entry), owner_user_id: owner}
 
   defp view(%Share{} = s) do
     %{
       id: s.id,
       athanor_id: s.athanor_id,
       vault_entry_id: s.vault_entry_id,
+      publisher: s.publisher,
+      name: s.name,
       audience: s.audience,
       thread_id: s.thread_id,
       person_daily: s.person_daily,

@@ -35,13 +35,15 @@ defmodule Arca.SharesTest do
   describe "create/3" do
     test "a share reads back with its entry, audience and caps, and no material or name",
          %{terry: terry, entry: entry} do
-      assert {:ok, share} =
+      assert {:ok, created} =
                Arca.Test.Shares.create(terry.actor, %{
                  entry_id: entry.id,
                  audience: "everyone",
                  person_daily: 5
                })
 
+      # A key's share writes no line.
+      assert {nil, share} = Map.pop!(created, :line_thread)
       assert "shr_" <> _ = share.id
 
       assert Map.take(share, [
@@ -65,8 +67,8 @@ defmodule Arca.SharesTest do
              }
 
       assert Enum.sort(Map.keys(share)) ==
-               Enum.sort(~w(id athanor_id vault_entry_id audience thread_id person_daily
-                            total_daily status created_by inserted_at updated_at)a)
+               Enum.sort(~w(id athanor_id vault_entry_id publisher name audience thread_id
+                            person_daily total_daily status created_by inserted_at updated_at)a)
 
       assert {:ok, [^share]} = Shares.list(terry.actor)
       assert {:ok, ^share} = Shares.get(terry.actor, share.id)

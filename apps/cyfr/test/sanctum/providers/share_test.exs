@@ -76,6 +76,39 @@ defmodule Sanctum.Providers.ShareTest do
     share
   end
 
+  # A tincture of the owner's athanor, registered as the Compendium
+  # registers one; answers its reference.
+  defp tincture!(owner) do
+    name = "dash-#{System.unique_integer([:positive])}"
+    manifest = %{"version" => "1.0.0", "tincture" => %{"entry" => "index.html"}}
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
+    {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
+    now = DateTime.utc_now()
+
+    {:ok, _row} =
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(owner.ctx), %{
+        id: "cmp_#{name}",
+        name: name,
+        version: "1.0.0",
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: digest,
+        release_digest: release_digest,
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|share",
+        source: Compendium.Source.filesystem(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    "t:local." <> name
+  end
+
   defp stored(owner) do
     {:ok, shares} = Arca.Shares.list(Sanctum.Context.actor(owner.ctx))
     shares
@@ -133,7 +166,7 @@ defmodule Sanctum.Providers.ShareTest do
                ["revoke"]
 
       assert Enum.sort(Enum.map(operation("create").args, & &1.name)) ==
-               Enum.sort(~w(entry_id audience thread_id person_daily total_daily))
+               Enum.sort(~w(entry_id tincture audience thread_id person_daily total_daily))
 
       for action <- ~w(create set_caps), name <- ~w(person_daily total_daily) do
         cap = Enum.find(operation(action).args, &(&1.name == name))
@@ -294,6 +327,51 @@ defmodule Sanctum.Providers.ShareTest do
                })
 
       assert stored(terry) == []
+    end
+  end
+
+  describe "a tincture's share" do
+    test "share.create takes exactly one of entry_id and tincture, confirms credential_sharing " <>
+           "and refuses a second active share of one tincture and audience; share.list " <>
+           "answers its link",
+         %{terry: terry, entry: entry} do
+      reference = tincture!(terry)
+
+      for args <- [
+            %{"entry_id" => entry.id, "tincture" => reference},
+            %{}
+          ] do
+        assert {:error, {:invalid_argument, "source_required: " <> _}} =
+                 call(
+                   terry.ctx,
+                   Map.merge(%{"action" => "create", "audience" => "everyone"}, args)
+                 )
+      end
+
+      create = %{"action" => "create", "tincture" => reference, "audience" => "everyone"}
+
+      assert {:error, {:confirmation_required, %{operation: "share.create"} = asked}} =
+               call(terry.ctx, create)
+
+      assert {:ok, %{action: "credential_sharing"}} =
+               Arca.PendingConfirmations.get(
+                 Sanctum.Context.actor(terry.ctx),
+                 Prima.Confirmation.ref(asked.id)
+               )
+
+      assert stored(terry) == []
+
+      assert {:ok, %{share: share}} = TestContext.confirming(terry.ctx, &call(&1, create))
+      assert {share.tincture, share.entry_id} == {reference, nil}
+
+      assert {:error, {:conflict, "already_shared: the entry or tincture " <> _}} =
+               TestContext.confirming(terry.ctx, &call(&1, create))
+
+      assert [_one] = stored(terry)
+
+      link = Sanctum.Shares.link(terry.ctx.instance, share.id)
+      assert {:ok, %{shares: [listed]}} = call(terry.ctx, %{"action" => "list"})
+      assert {listed.id, listed.tincture, listed.link} == {share.id, reference, link}
     end
   end
 

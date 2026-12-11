@@ -3,12 +3,16 @@
 
 defmodule Sanctum.Shares do
   @moduledoc """
-  The rules of sharing a key: one attach-only entry of a person's own
-  athanor offered to an audience, `everyone` or the people seated in one
-  shared thread, with the owner's caps. The rows are `Arca.Shares`' and the day
-  counts `Arca.ShareUsage`'s; who may share, who may bind, and every
-  confirmation are decided here. A share holds no material: every reader
-  reaches its source entry through it, and only while its owner stands.
+  The rules of sharing: one attach-only entry of a person's own athanor,
+  or one of its tinctures, offered to an audience, `everyone` or the
+  people seated in one shared thread, with the owner's caps. The rows are
+  `Arca.Shares`' and the day counts `Arca.ShareUsage`'s; who may share, who
+  may bind or visit, and every confirmation are decided here. A share
+  holds no material: every reader reaches its source through it, and only
+  while its owner stands. A tincture share is visited like a website: its
+  visitor runs it as its owner, in the owner's athanor, on the owner's
+  answers, keys and budget (`visit/2`), and its line in a chat carries its
+  visit address (`link/2`).
 
   This is the one module that reads across athanors for a share. Each
   crossing is one of the store's named reads, by the key it is asked
@@ -41,8 +45,8 @@ defmodule Sanctum.Shares do
 
   ## A person's use
 
-  `binding/2` answers one share as the context's person may use it, and
-  `offered/1` every share offered to them, each with the
+  `binding/2` answers one key's share as the context's person may use it,
+  and `offered_with_use/1` every key's share offered to them, each with the
   owner's display name and the source entry's binding facts, never its
   name or material. A share answers only while it is active, its audience
   includes the person (everyone, or a person seated in an active shared
@@ -62,6 +66,7 @@ defmodule Sanctum.Shares do
 
   alias Arca.ShareUsage, as: Usage
   alias Arca.Shares, as: Store
+  alias Prima.Question.Caller
   alias Sanctum.Consent.Authz
   alias Sanctum.Context
   alias Sanctum.VaultReader
@@ -72,13 +77,28 @@ defmodule Sanctum.Shares do
   # its caller saw: `Prima.Refusal` keeps the sentence.
   @audience_conflict "The audience changed since it was shown, so nothing was saved."
 
+  @entry_warnings [
+    "You are responsible for following the provider's terms when sharing this entry.",
+    "What recipients send reaches the provider as you.",
+    "Recipients use your provider limits up to the caps you set and never see the credential. You can revoke the share at any time."
+  ]
+
+  @tincture_warnings [
+    "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
+    "An always you give later serves every visitor too.",
+    "Its state, used by your window alone until now, opens to its visitors: they see it, change it and see who wrote each key.",
+    "You can revoke the share at any time."
+  ]
+
   @typedoc "What a share announces happened to it."
   @type kind :: Prima.ShareKinds.t()
 
   @typedoc "A share as its owner sees it, with today's total use. It holds no material."
   @type share_view :: %{
           id: String.t(),
-          entry_id: String.t(),
+          entry_id: String.t() | nil,
+          tincture: String.t() | nil,
+          link: String.t() | nil,
           audience: String.t(),
           thread_id: String.t() | nil,
           person_daily: non_neg_integer() | nil,
@@ -116,49 +136,48 @@ defmodule Sanctum.Shares do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Share the entry `params.entry_id` of the context's own athanor with
-  `params.audience`, `"everyone"` or `"thread"` with `params.thread_id`, a
-  shared thread the person sits in, and the optional caps
-  `params.person_daily` and `params.total_daily`, each absent for no
-  limit. The entry is active, attach-only, of a kind in
+  Share exactly one source of the context's own athanor, the entry
+  `params.entry_id` or the tincture `params.tincture` (its reference,
+  `t:<publisher>.<name>`), with `params.audience`, `"everyone"` or
+  `"thread"` with `params.thread_id`, a shared thread the person sits in,
+  and the optional caps `params.person_daily` and `params.total_daily`,
+  each absent for no limit. An entry is active, attach-only, of a kind in
   `Prima.CredentialKinds.shareable/0` and has a destination naming its
-  methods and paths; the store's refusals are `Arca.Shares.create/3`'s,
-  each with nothing written. Confirms `credential_sharing`, asked only
-  once the entry read is one the store would share (`Arca.Shares.eligible/1`)
-  and no active share of it holds the audience; the store holds the row it
-  reads in its write's transaction to both again.
+  methods and paths; a tincture is one of the athanor's own. The store's
+  refusals are `Arca.Shares.create/3`'s, each with nothing written.
+  Confirms `credential_sharing`, a visit spending the owner's means as a
+  key's use does, asked only once the source read is one the store would
+  share and no active share of it holds the audience; the store holds the
+  row it reads in its write's transaction to both again.
+
+  A tincture shared to a thread writes its line there by the owner, in
+  the share's transaction (`Arca.Shares`' module doc), announced once
+  after the commit (`Sanctum.SharedThreads.posted/2`).
   """
   @spec create(Context.t(), map()) :: {:ok, share_view()} | {:error, term()}
   def create(%Context{} = ctx, params) when is_map(params) do
     with :ok <- owner(ctx),
          {:ok, audience} <- audience_param(params),
          {:ok, caps} <- caps_param(params),
-         {:ok, entry_id} <- entry_param(params),
-         {:ok, entry} <- own_entry(ctx, entry_id),
-         :ok <- Store.eligible(entry),
-         :ok <- not_shared(ctx, entry_id, audience) do
-      change = %{
-        operation: "share.create",
-        arguments: Map.merge(%{entry_id: entry_id}, Map.merge(audience, caps)),
-        resource: entry.name,
-        details:
-          Map.put(sharing_details(audience, caps), "warnings", [
-            "You are responsible for following the provider's terms when sharing this entry.",
-            "What recipients send reaches the provider as you.",
-            "Recipients use your provider limits up to the caps you set and never see the credential. You can revoke the share at any time."
-          ])
-      }
+         {:ok, source} <- source_param(params),
+         {:ok, shown} <- shareable(ctx, source),
+         :ok <- not_shared(ctx, source, audience) do
+      # The share's id is drawn here, with the store's generator, so its
+      # line's words name it; the store writes both in one transaction.
+      id = Prima.UUID7.generate_id("shr")
+      attrs = source |> source_attrs() |> Map.merge(audience) |> Map.merge(caps)
+      change = sharing_change("share.create", attrs, shown, audience, caps)
 
       with :ok <- Authz.check(ctx, :credential_sharing, change),
            {:ok, share} <-
-             Store.create(
-               Context.actor(ctx),
-               Map.merge(%{entry_id: entry_id}, Map.merge(audience, caps)),
-               verify: fn -> Authz.consume(ctx, {:credential_sharing, change}) end
+             Store.create(Context.actor(ctx), Map.put(attrs, :id, id),
+               verify: fn -> Authz.consume(ctx, {:credential_sharing, change}) end,
+               line: line_words(ctx.instance, source, id)
              ) do
         Authz.consumed(ctx)
         announce(ctx.instance, ctx, :created, share.id)
-        {:ok, owner_view(share, 0)}
+        posted(ctx.instance, share.line_thread)
+        {:ok, owner_view(ctx.instance, share, 0)}
       end
     end
   end
@@ -175,7 +194,7 @@ defmodule Sanctum.Shares do
          {:ok, shares} <- Store.list(actor) do
       collect(shares, fn share ->
         with {:ok, %{totals: totals}} <- Usage.usage(actor, share.id, 1) do
-          {:ok, owner_view(share, Enum.reduce(totals, 0, &(&1.count + &2)))}
+          {:ok, owner_view(ctx.instance, share, Enum.reduce(totals, 0, &(&1.count + &2)))}
         end
       end)
     end
@@ -218,8 +237,11 @@ defmodule Sanctum.Shares do
   or from one thread to another, confirms `credential_sharing`, its proof
   binding `expected`; a narrowing to a thread needs the session; an
   unchanged audience writes and announces nothing. The write is the
-  store's compare-and-set on `expected` (`Arca.Shares.set_audience/4`),
-  never retried.
+  store's compare-and-set on `expected` (`Arca.Shares.set_audience/5`),
+  never retried. A tincture share moved onto a thread it did not name
+  writes its line there, announced once after the commit; the visits of
+  every person the new audience leaves out are revoked in the move and
+  each announced to its visitor after it.
   """
   @spec set_audience(Context.t(), map()) :: {:ok, :changed | :unchanged} | {:error, term()}
   def set_audience(%Context{} = ctx, %{share_id: id} = params) when is_binary(id) do
@@ -235,26 +257,33 @@ defmodule Sanctum.Shares do
           {:ok, :unchanged}
 
         widens?(expected, audience) ->
-          with :ok <-
-                 Authz.confirm(ctx, :credential_sharing, %{
-                   operation: "share.set_audience",
-                   arguments: %{share_id: id, audience: audience, expected: expected},
-                   resource: entry_name(ctx, share.vault_entry_id),
-                   details: sharing_details(audience, %{})
-                 }),
-               do: write_audience(ctx, id, expected, audience)
+          arguments = %{share_id: id, audience: audience, expected: expected}
+
+          with {:ok, shown} <- shown(ctx, share_source(share)),
+               :ok <-
+                 Authz.confirm(
+                   ctx,
+                   :credential_sharing,
+                   sharing_change("share.set_audience", arguments, shown, audience, %{})
+                 ),
+               do: write_audience(ctx, share, expected, audience)
 
         true ->
-          write_audience(ctx, id, expected, audience)
+          write_audience(ctx, share, expected, audience)
       end
     end
   end
 
   def set_audience(%Context{}, _params), do: {:error, :share_required}
 
-  defp write_audience(ctx, id, expected, audience) do
-    with {:ok, _moved} <- Store.set_audience(Context.actor(ctx), id, expected, audience) do
-      announce(ctx.instance, ctx, :audience, id)
+  defp write_audience(ctx, share, expected, audience) do
+    with {:ok, moved} <-
+           Store.set_audience(Context.actor(ctx), share.id, expected, audience,
+             line: line_words(ctx.instance, share_source(share), share.id)
+           ) do
+      announce(ctx.instance, ctx, :audience, share.id)
+      frames_revoked(ctx.instance, moved.frames)
+      posted(ctx.instance, moved.line_thread)
       {:ok, :changed}
     end
   end
@@ -288,14 +317,17 @@ defmodule Sanctum.Shares do
   @doc """
   Revoke a share of the context's own athanor (`Arca.Shares.revoke/2`):
   the next use through it is refused, and a recipient's standing answer
-  that names it no longer serves, so its line asks again. A share
-  already revoked is revoked again, so a retry finishes the job.
+  that names it no longer serves, so its line asks again. Its visits are
+  revoked in the same transaction and each announced to its visitor
+  after the commit, so their sockets end the frames' streams at once. A
+  share already revoked is revoked again, so a retry finishes the job.
   """
   @spec revoke(Context.t(), String.t()) :: :ok | {:error, term()}
   def revoke(%Context{} = ctx, share_id) when is_binary(share_id) do
     with :ok <- owner(ctx),
-         {:ok, _revoked} <- Store.revoke(Context.actor(ctx), share_id) do
+         {:ok, revoked} <- Store.revoke(Context.actor(ctx), share_id) do
       announce(ctx.instance, ctx, :revoked, share_id)
+      frames_revoked(ctx.instance, revoked.frames)
       :ok
     end
   end
@@ -329,21 +361,77 @@ defmodule Sanctum.Shares do
   end
 
   @doc """
-  Every share offered to the context's person, as `binding/2` answers
-  each, newest first: a share `binding/2` would refuse is left out. A
-  store that cannot answer is `{:error, :unavailable}`, never a shorter
-  list.
+  Every tincture share offered to the context's person now, newest
+  first, each `%{id, publisher, name, owner_name, audience, thread_id}`:
+  active, to an audience holding the person, not their own, and its owner
+  standing, as `visit/2` reads one. A store that cannot answer is
+  `{:error, :unavailable}`, never a shorter list. A key's shares are
+  `offered_with_use/1`'s.
   """
-  @spec offered(Context.t()) :: {:ok, [binding_view()]} | {:error, term()}
+  @spec offered(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def offered(%Context{} = ctx) do
-    with {:ok, pairs} <- offered_pairs(ctx), do: {:ok, Enum.map(pairs, &elem(&1, 1))}
+    with :ok <- person(ctx),
+         :ok <- recipient_stands(ctx),
+         {:ok, rows} <- unavailable(Store.offered_to(Context.actor(ctx), [])),
+         {:ok, pairs} <-
+           admitted(
+             ctx.instance,
+             Enum.filter(rows, &tincture?/1),
+             &offered_to(ctx, &1),
+             &tincture_view/2
+           ) do
+      {:ok, Enum.map(pairs, &elem(&1, 1))}
+    end
   end
 
   @doc """
-  `offered/1`, each share with the context's person's own count of its
-  use today (`used_today`), as a claim counts it, and no other person's,
-  and the most a person may use it in a day (`person_daily`, nil for no
-  limit).
+  The tincture share `share_id` as the context's person may visit it now,
+  by `binding/2`'s checks: `{:ok, %{share, owner, publisher, name}}`, its
+  `owner` the owner's own context in the share's athanor, naming the
+  owner; `{:own, %{publisher, name}}` for a tincture share of the person's
+  own athanor; `{:error, :not_offered}` for every refusal alike (an
+  absent, revoked or key share, an audience not holding the person, a
+  person or an owner who does not stand); `{:error, :unavailable}` for a
+  store that cannot answer.
+  """
+  @spec visit(Context.t(), String.t()) ::
+          {:ok, %{share: map(), owner: Context.t(), publisher: String.t(), name: String.t()}}
+          | {:own, %{publisher: String.t(), name: String.t()}}
+          | {:error, :not_offered | :unavailable}
+  def visit(%Context{} = ctx, share_id) when is_binary(share_id) do
+    with :ok <- person(ctx),
+         {:ok, %{source: nil, share: share} = offered} <- source(ctx.instance, share_id) do
+      if offered.owner_user_id == ctx.user_id do
+        {:own, %{publisher: share.publisher, name: share.name}}
+      else
+        with :ok <- recipient_stands(ctx),
+             :ok <- offered_to(ctx, offered),
+             :ok <- owner_stands(ctx.instance, offered) do
+          {:ok,
+           %{
+             share: share,
+             owner: owner_context(ctx.instance, offered),
+             publisher: share.publisher,
+             name: share.name
+           }}
+        end
+      end
+    end
+    |> case do
+      {:ok, %{owner: %Context{}}} = admitted -> admitted
+      {:own, _tincture} = own -> own
+      {:error, :unavailable} -> {:error, :unavailable}
+      _refused -> {:error, :not_offered}
+    end
+  end
+
+  @doc """
+  The shares of keys offered to the context's person, as `binding/2`
+  answers each, newest first, each with the person's own count of its use
+  today (`used_today`), as a claim counts it, and no other person's, and
+  the most a person may use it in a day (`person_daily`, nil for no
+  limit). A share `binding/2` would refuse is left out; a store that
+  cannot answer is `{:error, :unavailable}`, never a shorter list.
   """
   @spec offered_with_use(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def offered_with_use(%Context{} = ctx) do
@@ -365,9 +453,11 @@ defmodule Sanctum.Shares do
     with :ok <- person(ctx),
          :ok <- recipient_stands(ctx),
          {:ok, rows} <- unavailable(Store.offered_to(Context.actor(ctx), [])) do
-      admitted(ctx.instance, rows, &offered_to(ctx, &1))
+      admitted(ctx.instance, Enum.reject(rows, &tincture?/1), &offered_to(ctx, &1))
     end
   end
+
+  defp tincture?(%{source: source}), do: is_nil(source)
 
   # ---------------------------------------------------------------------------
   # The attach path
@@ -479,12 +569,13 @@ defmodule Sanctum.Shares do
   # Internal
   # ---------------------------------------------------------------------------
 
-  # The owner's own internal context, in the share's athanor: the one
-  # place it is built for a share. It projects a system actor of that
-  # athanor alone, wider than a person's, and reads only the share's own
-  # use rows and its source entry, for the person whose answer chose it.
-  defp owner_context(instance, %{share: share}),
-    do: Context.internal(instance, athanor_id: share.athanor_id, scope: :athanor)
+  # The owner's own internal context, in the share's athanor, naming the
+  # owner: the one place it is built for a share. It projects a system
+  # actor of that athanor alone, wider than a person's, and reads only the
+  # share's own use rows and its source entry, for the person whose answer
+  # chose it, or runs a visit of the owner's tincture.
+  defp owner_context(instance, %{share: share, owner_user_id: owner}),
+    do: Context.internal(instance, athanor_id: share.athanor_id, scope: :athanor, user_id: owner)
 
   # The claim is held to the audience the person was admitted under: a
   # revoke that landed after the share was read is waited for by the
@@ -609,13 +700,13 @@ defmodule Sanctum.Shares do
   # The offered rows `admit` holds for the person, each through the owner's
   # standing and the source's checks as `binding/2` makes them, beside its
   # view. A refusal leaves the share out; an outage fails the whole read.
-  defp admitted(instance, rows, admit) do
+  defp admitted(instance, rows, admit, view \\ &view/2) do
     rows
     |> Enum.reduce_while({:ok, []}, fn offered, {:ok, acc} ->
       result =
         with :ok <- admit.(offered),
              :ok <- owner_stands(instance, offered),
-             do: view(instance, offered)
+             do: view.(instance, offered)
 
       case result do
         {:ok, view} -> {:cont, {:ok, [{offered, view} | acc]}}
@@ -628,6 +719,22 @@ defmodule Sanctum.Shares do
       error -> error
     end
   end
+
+  # A tincture share as it is offered: its tincture and its owner's name.
+  defp tincture_view(instance, %{share: share, source: nil, owner_user_id: owner}) do
+    {:ok,
+     %{
+       id: share.id,
+       publisher: share.publisher,
+       name: share.name,
+       owner_name: display_name(instance, owner),
+       audience: share.audience,
+       thread_id: share.thread_id
+     }}
+  end
+
+  # A tincture share binds no key.
+  defp view(_instance, %{source: nil}), do: {:error, :not_offered}
 
   # The source's binding facts with the digest derived from its columns,
   # or why it binds nothing: a source no longer active, and a row no share
@@ -718,13 +825,13 @@ defmodule Sanctum.Shares do
     end
   end
 
-  # A second active share of one entry to one audience is refused before a
-  # confirmation is asked; the store's natural key refuses one that lands
+  # A second active share of one source to one audience is refused before
+  # a confirmation is asked; the store's natural keys refuse one that lands
   # between this read and its insert.
-  defp not_shared(ctx, entry_id, audience) do
+  defp not_shared(ctx, source, audience) do
     case Store.list(Context.actor(ctx)) do
       {:ok, shares} ->
-        if Enum.any?(shares, &same_share?(&1, entry_id, audience)),
+        if Enum.any?(shares, &same_share?(&1, source, audience)),
           do: {:error, :already_shared},
           else: :ok
 
@@ -733,13 +840,232 @@ defmodule Sanctum.Shares do
     end
   end
 
-  defp same_share?(share, entry_id, audience) do
-    share.status == "active" and share.vault_entry_id == entry_id and
+  defp same_share?(share, source, audience) do
+    share.status == "active" and share_source(share) == source and
       %{audience: share.audience, thread_id: share.thread_id} == audience
   end
 
-  defp entry_param(%{entry_id: id}) when is_binary(id) and id != "", do: {:ok, id}
-  defp entry_param(_params), do: {:error, :entry_required}
+  # Exactly one source: an entry by its id, or a tincture by its reference
+  # (`t:<publisher>.<name>`, every version of it).
+  defp source_param(params) do
+    case {Map.get(params, :entry_id), Map.get(params, :tincture)} do
+      {id, nil} when is_binary(id) and id != "" -> {:ok, {:entry, id}}
+      {nil, reference} when is_binary(reference) -> tincture_param(reference)
+      _neither_or_both -> {:error, :source_required}
+    end
+  end
+
+  defp tincture_param(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %Prima.EntryRef{kind: "t", namespace: publisher, name: name, version: nil}} ->
+        {:ok, {:tincture, publisher, name}}
+
+      _other ->
+        {:error, :invalid_tincture}
+    end
+  end
+
+  defp share_source(%{vault_entry_id: id}) when is_binary(id), do: {:entry, id}
+  defp share_source(%{publisher: publisher, name: name}), do: {:tincture, publisher, name}
+
+  defp source_attrs({:entry, id}), do: %{entry_id: id}
+  defp source_attrs({:tincture, publisher, name}), do: %{publisher: publisher, name: name}
+
+  # The source a creation names, read for its card: an entry the store
+  # would share (`Arca.Shares.eligible/1`), or a tincture of the athanor.
+  defp shareable(ctx, {:entry, id}) do
+    with {:ok, entry} <- own_entry(ctx, id),
+         :ok <- Store.eligible(entry),
+         do: {:ok, {:entry, entry.name}}
+  end
+
+  defp shareable(ctx, {:tincture, _publisher, _name} = source), do: shown(ctx, source)
+
+  # What a confirmation shows of a share's source: an entry by the name its
+  # person sees it under, or nil when it cannot be read; a tincture by its
+  # card, which a store that cannot answer refuses rather than shortens.
+  defp shown(ctx, {:entry, id}), do: {:ok, {:entry, entry_name(ctx, id)}}
+
+  defp shown(ctx, {:tincture, publisher, name}) do
+    with {:ok, manifest} <- tincture_manifest(ctx, publisher, name),
+         {:ok, reagents} <- reagents(manifest),
+         {:ok, answers} <-
+           standing(ctx, Caller.encode({:tincture, publisher <> "." <> name}), reagents) do
+      {:ok, {:tincture, name, card(ctx, reagents, answers)}}
+    end
+  end
+
+  # The newest version's manifest of the athanor's tincture, through the
+  # entry-facts port.
+  defp tincture_manifest(ctx, publisher, name) do
+    case Sanctum.Consent.Entries.get_latest(ctx, name, publisher, "t") do
+      {:ok, %{manifest: stored}} ->
+        case Prima.Manifest.decode_strict(stored) do
+          {:ok, manifest} -> {:ok, manifest}
+          {:error, _undecoded} -> {:error, :unavailable}
+        end
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      _unanswered ->
+        {:error, :unavailable}
+    end
+  end
+
+  # The reagents the tincture's manifest names, each `{publisher, name}`
+  # beside its reference.
+  defp reagents(manifest) do
+    case Prima.Manifest.Dependencies.from_manifest(manifest) do
+      {:ok, dependencies} ->
+        {:ok,
+         for(
+           %{dep_kind: "r", dep_namespace: publisher, dep_name: name} <- dependencies,
+           uniq: true,
+           do: {Prima.EntryRef.build("r", publisher, name), publisher, name}
+         )}
+
+      {:error, _unread} ->
+        {:error, :unavailable}
+    end
+  end
+
+  # The owner's standing answers for those reagents that serve the
+  # tincture's runs: an answer for any caller, or for the tincture.
+  defp standing(ctx, caller, reagents) do
+    callers = [Caller.any(), caller]
+
+    collect(reagents, fn {_reference, publisher, name} ->
+      case Sanctum.Questions.answers(ctx, publisher, name) do
+        {:ok, %{answers: answers}} -> {:ok, Enum.filter(answers, &(&1.caller in callers))}
+        {:error, _unanswered} -> {:error, :unavailable}
+      end
+    end)
+    |> case do
+      {:ok, answers} -> {:ok, List.flatten(answers)}
+      error -> error
+    end
+  end
+
+  # A tincture share's card: the reagents its manifest names, the owner's
+  # standing answers for them by kind, never a value, and what a visit
+  # spends and opens.
+  defp card(ctx, reagents, answers) do
+    by_kind =
+      Enum.reduce(answers, %{}, fn answer, acc ->
+        case answer_item(ctx, answer) do
+          {kind, item} -> Map.update(acc, kind, [item], &[item | &1])
+          nil -> acc
+        end
+      end)
+
+    lists =
+      [{"reagents", Enum.map(reagents, &elem(&1, 0))}] ++
+        for kind <- ~w(addresses keys storage secrets),
+            items = Enum.uniq(Enum.reverse(Map.get(by_kind, kind, []))),
+            items != [],
+            do: {kind, items}
+
+    lists
+    |> Enum.flat_map(fn {name, items} -> bounded(name, items) end)
+    |> Map.new()
+    |> Map.put("warnings", @tincture_warnings)
+  end
+
+  # A list past the confirmation's bound shows its first items and the
+  # count of the rest.
+  defp bounded(name, items) do
+    max = Prima.Confirmation.Preview.max_list()
+
+    case Enum.split(items, max) do
+      {shown, []} -> [{name, shown}]
+      {shown, rest} -> [{name, shown}, {name <> "_more", "#{length(rest)} more"}]
+    end
+  end
+
+  # One standing answer as its card names it, by kind, never a value: an
+  # address, a key by its entry's name, a storage act with its pattern, a
+  # secret by name. An answer that refuses says so.
+  defp answer_item(ctx, %{line: line, effect: effect} = answer) do
+    refused = if effect == "deny", do: " (always refused)", else: ""
+
+    case Prima.Question.Line.decode(line) do
+      {:ok, {:http, host}} ->
+        {"addresses", host <> refused}
+
+      {:ok, {:credential, {need, target}}} ->
+        {"keys", "#{need} for #{target}#{used(ctx, answer)}#{refused}"}
+
+      {:ok, {:storage, {act, path}}} ->
+        {"storage", "#{act} #{path}#{refused}"}
+
+      {:ok, {:secret, need}} ->
+        {"secrets", "#{need}#{used(ctx, answer)}#{refused}"}
+
+      _other_kind ->
+        nil
+    end
+  end
+
+  # The entry an allow names, by the name its person sees it under.
+  defp used(ctx, %{vault_entry_id: id}) when is_binary(id) do
+    case entry_name(ctx, id) do
+      nil -> ""
+      name -> ": " <> name
+    end
+  end
+
+  defp used(_ctx, %{share_id: id}) when is_binary(id), do: ": a key shared with you"
+  defp used(_ctx, _answer), do: ""
+
+  # The change a creation or a widening confirms: the source by its name,
+  # the audience and caps, and for a tincture its card.
+  defp sharing_change(operation, arguments, {:entry, name}, audience, caps) do
+    details =
+      if operation == "share.create",
+        do: Map.put(sharing_details(audience, caps), "warnings", @entry_warnings),
+        else: sharing_details(audience, caps)
+
+    %{operation: operation, arguments: arguments, resource: name, details: details}
+  end
+
+  defp sharing_change(operation, arguments, {:tincture, name, card}, audience, caps) do
+    %{
+      operation: operation,
+      arguments: arguments,
+      resource: name,
+      details: Map.merge(sharing_details(audience, caps), card)
+    }
+  end
+
+  # The words of a tincture share's line in a chat, naming the share by its
+  # visit address; a key's share writes none.
+  defp line_words(instance, {:tincture, _publisher, name}, share_id),
+    do: name <> " is shared with this chat: " <> link(instance, share_id)
+
+  defp line_words(_instance, {:entry, _id}, _share_id), do: nil
+
+  @doc """
+  The visit address of the share `share_id`: the CYFR's shared address
+  (`Sanctum.shared_address/1`, which every opened CYFR has), then
+  `/visit/` and the id. `Prima.Links.kind/2` reads it as this CYFR's visit.
+  """
+  @spec link(Prima.Instance.t(), String.t()) :: String.t()
+  def link(%Prima.Instance{} = instance, share_id) when is_binary(share_id),
+    do: Sanctum.shared_address(instance) <> "/visit/" <> share_id
+
+  # A line written in a thread, announced once its transaction committed.
+  defp posted(_instance, nil), do: :ok
+  defp posted(instance, thread_id), do: Sanctum.SharedThreads.posted(instance, thread_id)
+
+  # Each visit a committed change revoked, told to its visitor, as a
+  # frame's own revocation is, so its socket ends the frame's streams at
+  # once.
+  defp frames_revoked(instance, frames) do
+    Enum.each(frames, fn {owner, id} ->
+      Sanctum.Telemetry.frame_credential_changed(instance, owner, id, :revoked)
+    end)
+  end
 
   defp audience_param(params) do
     audience = %{audience: Map.get(params, :audience), thread_id: Map.get(params, :thread_id)}
@@ -825,10 +1151,12 @@ defmodule Sanctum.Shares do
     end
   end
 
-  defp owner_view(share, used_today) do
+  defp owner_view(instance, share, used_today) do
     %{
       id: share.id,
       entry_id: share.vault_entry_id,
+      tincture: share.publisher && Prima.EntryRef.build("t", share.publisher, share.name),
+      link: share.publisher && link(instance, share.id),
       audience: share.audience,
       thread_id: share.thread_id,
       person_daily: share.person_daily,
