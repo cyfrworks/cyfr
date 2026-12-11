@@ -643,7 +643,10 @@ defmodule Prism.FramesTest do
     test "a shared thread's frame opens from its page for a member with nothing installed, bound to the thread and its page",
          %{source: source, board: board} do
       viewer =
-        person!(%{Sanctum.TestContext.local() | user_id: "frames-viewer-#{System.unique_integer([:positive])}"})
+        person!(%{
+          Sanctum.TestContext.local()
+          | user_id: "frames-viewer-#{System.unique_integer([:positive])}"
+        })
 
       {:ok, digest} = Frames.version_digest(source, board)
       thread_id = Prima.UUID7.generate_id("sth")
@@ -660,7 +663,9 @@ defmodule Prism.FramesTest do
 
       shared = %{kind: "shared", id: thread_id, title: "Board"}
       t = shown(viewer, Frames.new(), shared, card)
-      assert %{state: :live, credential_id: id, src: src} = frame = Frames.get(t, {:canvas, thread_id})
+
+      assert %{state: :live, credential_id: id, src: src} =
+               frame = Frames.get(t, {:canvas, thread_id})
 
       assert {:ok, %{thread: ^thread_id, version_digest: ^digest}} =
                TinctureAuth.frame_binding(viewer, id)

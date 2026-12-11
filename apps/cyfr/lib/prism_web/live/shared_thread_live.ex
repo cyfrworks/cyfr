@@ -251,10 +251,8 @@ defmodule PrismWeb.SharedThreadLive do
     %{send_mine: mine, send_others: others} = own_toggles(socket.assigns)
     {mine, others} = if which == "mine", do: {not mine, others}, else: {mine, not others}
 
-    tool(socket, "shared_thread/toggles", %{"mine" => mine, "others" => others}, fn socket,
-                                                                                  _set ->
-      load_people(socket)
-    end)
+    set = %{"mine" => mine, "others" => others}
+    tool(socket, "shared_thread/toggles", set, fn socket, _set -> load_people(socket) end)
   end
 
   def handle_event("toggle_rename", _params, socket),

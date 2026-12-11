@@ -580,7 +580,10 @@ defmodule Arca.SharedThreadMembersTest do
   describe "the ends of a seat, its toggles and its marks" do
     # A frame of `user_id`'s, in an athanor of their own, bound to `thread`.
     defp frame!(user_id, thread) do
-      actor = %{Arca.Test.Actor.in_athanor("ath_g2_#{System.unique_integer([:positive])}") | user_id: user_id}
+      actor = %{
+        Arca.Test.Actor.in_athanor("ath_g2_#{System.unique_integer([:positive])}")
+        | user_id: user_id
+      }
 
       {:ok, row} =
         Arca.FrameCredentials.mint(actor, %{
@@ -762,7 +765,10 @@ defmodule Arca.SharedThreadMembersTest do
 
       # A seat's end takes its marks with it.
       {:ok, _} =
-        SharedThreadMembers.toggles(server(), thread.id, who, %{send_mine: true, send_others: true})
+        SharedThreadMembers.toggles(server(), thread.id, who, %{
+          send_mine: true,
+          send_others: true
+        })
 
       marks!(thread.id, by, %{seq: 10, revision: 9})
       assert {:ok, [_]} = SharedThreadMembers.marked(who_athanor)

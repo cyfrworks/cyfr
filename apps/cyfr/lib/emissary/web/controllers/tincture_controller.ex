@@ -115,7 +115,11 @@ defmodule Emissary.Web.TinctureController do
   @spec shared_page(Prima.Instance.t(), map(), [String.t()] | nil) ::
           {:ok, Sanctum.Context.t(), %{segments: [String.t()], manifest: map()}}
           | {:error, :not_found | :unavailable}
-  def shared_page(%Prima.Instance{} = instance, %{user_id: user_id, thread: thread} = authority, wanted)
+  def shared_page(
+        %Prima.Instance{} = instance,
+        %{user_id: user_id, thread: thread} = authority,
+        wanted
+      )
       when is_binary(thread) do
     digest = authority.version_digest
 

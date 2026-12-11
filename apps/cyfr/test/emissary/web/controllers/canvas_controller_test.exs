@@ -692,7 +692,10 @@ defmodule Emissary.Web.CanvasControllerTest do
     defp page_version!(placer, name) do
       ref = Prima.EntryRef.build("t", "local", name, @version)
       {:ok, row} = Compendium.inspect_entry(placer, ref)
-      manifest = if is_binary(row["manifest"]), do: Jason.decode!(row["manifest"]), else: row["manifest"]
+
+      manifest =
+        if is_binary(row["manifest"]), do: Jason.decode!(row["manifest"]), else: row["manifest"]
+
       {:ok, declaration} = Compendium.tincture_declaration(manifest)
 
       %{
@@ -749,7 +752,11 @@ defmodule Emissary.Web.CanvasControllerTest do
       assert page(asset, frame.frame_id).status == 200
 
       # The placer's own files are no longer read: the copy stands.
-      Arca.delete_tree(Sanctum.Context.actor(alice), Prima.EntryPath.version_dir("t", "local", "page-canvas", @version))
+      Arca.delete_tree(
+        Sanctum.Context.actor(alice),
+        Prima.EntryPath.version_dir("t", "local", "page-canvas", @version)
+      )
+
       assert served(asset, "page-canvas", "style.css").resp_body == "main { margin: 0; }"
     end
 
@@ -794,14 +801,19 @@ defmodule Emissary.Web.CanvasControllerTest do
     test "opens nothing for a person not seated, nor for a frame bound to another thread",
          %{source: alice, thread: thread, digest: digest} do
       stranger = person_source!("shared-page-stranger-#{System.unique_integer([:positive])}")
-      {:ok, %{credential: theirs}} = TinctureAuth.mint_asset_credential(stranger, digest, thread.id)
+
+      {:ok, %{credential: theirs}} =
+        TinctureAuth.mint_asset_credential(stranger, digest, thread.id)
+
       frame = viewer_frame!(stranger, "page-canvas", digest, thread.id)
       assert page(theirs, frame.frame_id).status == 404
       assert served(theirs, "page-canvas", "app.js").status == 404
 
       # The placer's own frame of their daily canvas, under a credential
       # naming the thread: not the thread's frame, not served.
-      {:ok, %{credential: placer_asset}} = TinctureAuth.mint_asset_credential(alice, digest, thread.id)
+      {:ok, %{credential: placer_asset}} =
+        TinctureAuth.mint_asset_credential(alice, digest, thread.id)
+
       daily = viewer_frame!(alice, "page-canvas", digest, "daily")
       assert page(placer_asset, daily.frame_id).status == 404
     end

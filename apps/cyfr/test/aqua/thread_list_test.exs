@@ -448,13 +448,19 @@ defmodule Aqua.ThreadListTest do
       :ok = Arca.put(ada.actor, ["data", "board", "index.html"], "<p>board</p>")
 
       {:ok, %{placed: true}} =
-        Arca.SharedThreads.set_page(Prima.Actor.system(instance), id, ada.ctx.user_id, %{
-          reference: "t:acme.board:1.0.0",
-          digest: digest,
-          manifest: %{"tincture" => %{"canvas" => %{}}},
-          source: ada.actor,
-          segments: ["data", "board"]
-        }, nil)
+        Arca.SharedThreads.set_page(
+          Prima.Actor.system(instance),
+          id,
+          ada.ctx.user_id,
+          %{
+            reference: "t:acme.board:1.0.0",
+            digest: digest,
+            manifest: %{"tincture" => %{"canvas" => %{}}},
+            source: ada.actor,
+            segments: ["data", "board"]
+          },
+          nil
+        )
 
       for who <- [ada, bob] do
         assert {:ok,

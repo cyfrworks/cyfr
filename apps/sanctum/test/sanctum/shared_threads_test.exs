@@ -1010,6 +1010,7 @@ defmodule Sanctum.SharedThreadsTest do
     defp version!(user_id, declaration \\ canvas()) do
       ctx = ctx!(user_id)
       dir = Prima.EntryPath.version_dir("t", "acme", "board", "1.0.0")
+
       {:ok, _} =
         Arca.Overlay.commit_unit(
           Sanctum.Context.actor(ctx),
@@ -1104,7 +1105,12 @@ defmodule Sanctum.SharedThreadsTest do
                SharedThreads.set_page(id, ctx!(bob), version!(bob), nil)
 
       assert {:error, {:invalid_argument, _}} =
-               SharedThreads.set_page(id, ctx!(alice), version!(alice, %Prima.Manifest.Tincture{}), nil)
+               SharedThreads.set_page(
+                 id,
+                 ctx!(alice),
+                 version!(alice, %Prima.Manifest.Tincture{}),
+                 nil
+               )
 
       {:ok, _} = SharedThreads.archive(instance(), alice, id)
 

@@ -601,7 +601,9 @@ defmodule Arca.SharedThreads do
   defp page_root(thread_id), do: ["shared", thread_id, "page"]
 
   defp digest_dir("sha256:" <> hex) when byte_size(hex) == 64 do
-    if hex =~ ~r/\A[0-9a-f]{64}\z/, do: {:ok, hex}, else: {:error, {:invalid, %{digest: ["is malformed"]}}}
+    if hex =~ ~r/\A[0-9a-f]{64}\z/,
+      do: {:ok, hex},
+      else: {:error, {:invalid, %{digest: ["is malformed"]}}}
   end
 
   defp digest_dir(_digest), do: {:error, {:invalid, %{digest: ["is malformed"]}}}

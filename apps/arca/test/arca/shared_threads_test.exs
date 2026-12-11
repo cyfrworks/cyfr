@@ -232,7 +232,9 @@ defmodule Arca.SharedThreadsTest do
     test "close and reopen a thread, each once" do
       {thread, _} = thread!()
 
-      assert {:ok, %{thread: archived}} = SharedThreads.archive(server(), thread.id, thread.created_by)
+      assert {:ok, %{thread: archived}} =
+               SharedThreads.archive(server(), thread.id, thread.created_by)
+
       assert %DateTime{} = archived.archived_at
 
       assert {:ok, %{thread: ^archived, revoked: []}} =
@@ -348,7 +350,9 @@ defmodule Arca.SharedThreadsTest do
       source = %{Arca.Test.Actor.in_athanor(athanor) | user_id: by}
       Arca.Test.Actor.ensure_athanor_row(athanor, owner_user_id: by)
       segments = ["data", "versions", String.slice(digest, -8, 8)]
-      for {name, bytes} <- files, do: :ok = Arca.put(source, segments ++ String.split(name, "/"), bytes)
+
+      for {name, bytes} <- files,
+          do: :ok = Arca.put(source, segments ++ String.split(name, "/"), bytes)
 
       %{
         reference: "t:acme.board:1.0.0",
@@ -360,7 +364,11 @@ defmodule Arca.SharedThreadsTest do
     end
 
     defp copies(thread_id) do
-      case Arca.list(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), ["shared", thread_id, "page"]) do
+      case Arca.list(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), [
+             "shared",
+             thread_id,
+             "page"
+           ]) do
         {:ok, names} -> Enum.sort(names)
         {:error, _} -> []
       end
@@ -444,7 +452,9 @@ defmodule Arca.SharedThreadsTest do
       {:ok, dir} = SharedThreads.page_dir(thread.id, @page_a)
       assert {:ok, "<p>board</p>"} = Arca.get(system(), dir ++ ["files", "index.html"])
 
-      assert {:ok, %{placed: false}} = SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+      assert {:ok, %{placed: false}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+
       assert copies(thread.id) == [named]
 
       assert {:ok, %{placed: true}} =
@@ -467,7 +477,8 @@ defmodule Arca.SharedThreadsTest do
         verify: fn _grant -> :ok end
       }
 
-      assert {:error, _not_held} = SharedThreads.set_page(server(), thread.id, by, page!(by), turn)
+      assert {:error, _not_held} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by), turn)
 
       {:ok, _} = SharedThreads.archive(server(), thread.id, by)
       assert {:error, :archived} = SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
