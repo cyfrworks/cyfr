@@ -55,7 +55,7 @@
 // which trusts the run's authority, and the attacker's recording endpoint
 // at https://attacker.test.
 //
-// Usage: node proof.mjs SEGMENT COOKIE OUT_DIR VIEWPORT NARROWING HOST_CLASS
+// Usage: node proof.mjs SEGMENT COOKIE OUT_DIR VIEWPORT NARROWING HOST_CLASS MEMBER_SEGMENT MEMBER_COOKIE
 //        (NARROWING may be empty; HOST_CLASS is a class of BUDGET_MS)
 //    or: node proof.mjs --check-record RECORD_JSON [SECRETS_JSON]
 
@@ -92,12 +92,15 @@ const STEPS = [
   ["frame_kept", ["chromium"]],
   ["hidden_canvas", ["chromium"]],
   ["aqua_afloat", ["chromium"]],
+  ["kanban_members", ["chromium"]],
+  ["state_board", ["chromium"]],
   ["validation_failures", ["chromium"]],
   ["crash_fallback", ["chromium"]],
   ["request", ALL],
   ["connection_allowlist", ALL],
   ["policy", ALL],
   ["playground", ALL],
+  ["card_link", ALL],
   ["card_double_click", ALL],
   ["question_double_click", ALL],
   ["disconnect", ["chromium"]],
@@ -113,7 +116,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
   "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
-  "hidden_canvas", "aqua_afloat",
+  "hidden_canvas", "aqua_afloat", "kanban_members", "state_board", "card_link",
   "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
@@ -140,6 +143,9 @@ const SAMPLE_MS = 10_000;
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
 const SHIPPED_CANVAS = "0.11.0";
+// The shipped kanban's version the seed installs (seed/entries/local/t/kanban/),
+// which the shared threads' steps place as a page.
+const SHIPPED_KANBAN = "1.1.0";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -1496,6 +1502,312 @@ async function chatAfloat(page, viewport) {
       gone_after_ms: goneAfter,
     },
   };
+}
+
+// ---- shared threads: two members' screens ----------------------------------------
+
+// A shared thread of the person's (the console's `shared_thread`), titled
+// `title`: with `seat` the second person seated there (`shared_thread.add`),
+// its page the person's installed canvas version `canvas` placed as Aqua
+// places one (fixture.exs `page`), and `cards` put there as Aqua's
+// `card.put` puts them (fixture.exs `cards`). Answers its id and the cards'.
+async function sharedBoard(title, canvas, { seat = false, cards = [] } = {}) {
+  const made = await ask({ op: "shared", action: "create", arguments: { title } });
+  if (!OK(made)) throw new Error(`the shared thread ${title} was not made: ${JSON.stringify(made)}`);
+  const thread = made.ok.id;
+  if (seat) {
+    const seated = await ask({ op: "seat", thread });
+    if (!OK(seated)) throw new Error(`the second person was not seated in ${title}: ${JSON.stringify(seated)}`);
+  }
+  const placed = await ask({ op: "page", thread, canvas });
+  if (!OK(placed)) throw new Error(`${canvas} was not placed as ${title}'s page: ${JSON.stringify(placed)}`);
+  let put = [];
+  if (cards.length) {
+    const answer = await ask({ op: "cards", thread, cards });
+    if (!OK(answer)) throw new Error(`the cards were not put in ${title}: ${JSON.stringify(answer)}`);
+    put = answer.ok.cards;
+  }
+  return { thread, cards: put };
+}
+
+// The shared thread `thread` picked from the list of threads on `page` and
+// the panel closed over its chat: its page shown live, as the frame's own
+// `cyfr.thread` names it.
+async function showShared(page, thread) {
+  await pressInList(page, `#shared-thread-${thread} button`);
+  await page.waitForSelector('#aqua-panel-sheet[data-to="chat"] #shared-messages');
+  await page.locator("#aqua-panel-close").click();
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  return lib.waitFor(async () => {
+    const s = await shownCanvasFrame(page);
+    if (!s || s.state !== "live") return null;
+    const drawn = await s.frame.evaluate(() => (window.cyfr && window.cyfr.thread ? { kind: window.cyfr.thread.kind, id: window.cyfr.thread.id } : null)).catch(() => null);
+    return drawn && drawn.id === thread ? { ...s, thread: drawn } : null;
+  }, { timeoutMs: 20_000, stepMs: 100, what: `the shared thread's page shown live` });
+}
+
+// The second person's own shell, in a browser context of their own beside
+// the first person's, signed in with their own cookie.
+async function memberShell(page, name, viewport) {
+  const ctx = await context(page.context().browser(), name, BASE, MEMBER_COOKIE, viewport);
+  const member = await ctx.newPage();
+  member.__log = [];
+  member.on("pageerror", (e) => member.__log.push(redact(`pageerror: ${e.message}`).slice(0, 200)));
+  await member.goto(MEMBER_SHELL_URL);
+  await member.waitForSelector("#canvas", { timeout: 30_000 });
+  await member.waitForSelector(".phx-connected", { timeout: 30_000 });
+  return { ctx, member };
+}
+
+// The person archives the shared thread, and their shell shows the daily
+// thread again.
+async function endShared(page, thread) {
+  const archived = await ask({ op: "shared", action: "archive", arguments: { thread } });
+  if (!OK(archived)) throw new Error(`the shared thread was not archived: ${JSON.stringify(archived)}`);
+  await showCanvas(page, "start");
+}
+
+// Each column of a kanban's frame with the titles of the open cards it
+// draws.
+const boardColumns = (frame) =>
+  frame.evaluate(() => Object.fromEntries([...document.querySelectorAll("section.column")].map((column) =>
+    [column.getAttribute("aria-label"), [...column.querySelectorAll(".item .title")].map((t) => t.textContent.trim())]))).catch(() => null);
+
+const inColumn = (columns, label, title) => !!(columns && columns[label] && columns[label].includes(title));
+
+// A card moved on a kanban by its Move and the column picked: a click on
+// the desk, a tap in the hand.
+async function moveOnBoard(frame, title, label, hand) {
+  const press = (locator) => (hand ? locator.tap() : locator.click());
+  const item = kanbanItem(frame, title);
+  await item.scrollIntoViewIfNeeded();
+  await press(item.locator("button.move"));
+  await press(item.locator('[role="group"][aria-label="Move to"]').getByRole("button", { name: label }));
+}
+
+// Whether the second person's own registry holds the tincture version
+// `reference`: what they installed, or what the seed ships every person.
+async function memberHolds(reference) {
+  const answer = await ask({ op: "member_holds", reference });
+  if (OK(answer)) return true;
+  if (answer && typeof answer.error === "string" && /not_found/.test(answer.error)) return false;
+  throw new Error(`the second person's registry could not be read for ${reference}: ${JSON.stringify(answer)}`);
+}
+
+// kanban_members: the shipped kanban, the shared thread's page, on two
+// members' screens, the second having installed nothing (the seed ships
+// the kanban to every person, and a shipped version cannot be removed). A
+// card the second moves draws in its new column on the first's screen, and
+// one the first moves on the second's. Broken, the other member's screen
+// stays as it was.
+async function stepKanbanMembers(page, name, viewport) {
+  const hand = viewport.posture === "hand";
+  const board = await sharedBoard("Family board", `t:local.kanban:${SHIPPED_KANBAN}`, {
+    seat: true,
+    cards: [{ title: "Buy milk", asks: "none" }, { title: "Bake bread", asks: "none" }],
+  });
+  const { ctx, member } = await memberShell(page, name, viewport);
+  try {
+    const mine = await showShared(page, board.thread);
+    const theirs = await showShared(member, board.thread);
+    const both = (check, what) => Promise.all([mine, theirs].map((s) => until(s.frame, boardColumns, check, what, { timeoutMs: 15_000 })));
+    const [first, second] = await both((c) => inColumn(c, "New", "Buy milk") && inColumn(c, "New", "Bake bread"), "both cards in New");
+    const observed = { viewport: `${viewport.width}x${viewport.height}`, drawn: { first, second } };
+
+    // What each page sends the shell and what its card says, for a move
+    // that did not land.
+    await Promise.all([mine, theirs].map((s) => s.frame.evaluate(installRecorder)));
+    const said = async (frame, title) => ({
+      sent: await cardPosts(frame, 0),
+      said: await kanbanItem(frame, title).locator(".reason").textContent({ timeout: 1_000 }).catch(() => null),
+      drawn: await boardColumns(frame),
+    });
+
+    // The second person, with nothing installed, moves one; the first's
+    // screen draws it in its new column.
+    await moveOnBoard(theirs.frame, "Buy milk", "Next", hand);
+    const t0 = Date.now();
+    observed.member_moved = await until(mine.frame, boardColumns, (c) => inColumn(c, "Next", "Buy milk"), "the second person's move on the first's screen", { timeoutMs: 10_000 })
+      .then((c) => ({ first_sees: c, after_ms: Date.now() - t0 }), async () => ({ first_sees: await boardColumns(mine.frame), after_ms: null, mover: await said(theirs.frame, "Buy milk") }));
+
+    // The first moves the other; the second's screen draws it.
+    await moveOnBoard(mine.frame, "Bake bread", "Doing", hand);
+    const t1 = Date.now();
+    observed.first_moved = await until(theirs.frame, boardColumns, (c) => inColumn(c, "Doing", "Bake bread"), "the first person's move on the second's screen", { timeoutMs: 10_000 })
+      .then((c) => ({ second_sees: c, after_ms: Date.now() - t1 }), async () => ({ second_sees: await boardColumns(theirs.frame), after_ms: null, mover: await said(mine.frame, "Bake bread") }));
+
+    observed.member_page_errors = member.__log.slice(0, 5);
+    note("kanban_members", name,
+      mine.thread.kind === "shared" && theirs.thread.kind === "shared" &&
+        observed.member_moved.after_ms !== null && observed.first_moved.after_ms !== null,
+      observed);
+  } finally {
+    await ctx.close().catch(() => null);
+    await endShared(page, board.thread);
+  }
+}
+
+// The state board's facts on one screen: the value it holds and its
+// revision, the waves it heard and the last it told.
+const boardState = (frame) =>
+  frame.evaluate(() => {
+    const spot = document.getElementById("spot");
+    const root = document.getElementById("root");
+    if (!spot || !root) return null;
+    return {
+      ready: root.dataset.ready || null,
+      value: spot.dataset.value,
+      revision: Number(spot.dataset.revision),
+      said: document.getElementById("said").dataset.outcome,
+      waved: document.getElementById("waved").dataset.wave,
+      heard: [...document.querySelectorAll("#heard li")].map((li) => ({ wave: li.dataset.wave, from: li.dataset.from })),
+    };
+  }).catch(() => null);
+
+// A press on one of the state board's buttons: a click on the desk, a tap
+// in the hand.
+const pressBoard = (frame, id, hand) => (hand ? frame.locator(`#${id}`).tap() : frame.locator(`#${id}`).click());
+
+// state_board: the proof's state board (tinctures/state-board/), the
+// shared thread's page, on two members' screens, the second holding
+// nothing of it. A value kept on one screen shows on the other, each way;
+// a reload draws what is kept; a removal leaves it gone on both, and a
+// reload draws it gone; a wave told on one screen reaches the other and
+// never its sender. Broken, the other screen keeps its old value, or the
+// sender hears its own wave.
+async function stepStateBoard(page, name, viewport) {
+  const hand = viewport.posture === "hand";
+  const memberHoldsBoard = await memberHolds("t:local.state-board:1.0.0");
+  const board = await sharedBoard("State board", "t:local.state-board:1.0.0", { seat: true });
+  let { ctx, member } = await memberShell(page, name, viewport);
+  try {
+    let mine = await showShared(page, board.thread);
+    let theirs = await showShared(member, board.thread);
+    const ready = (s) => until(s.frame, boardState, (b) => b.ready === "true", "the state board's streams open", { timeoutMs: 15_000 });
+    await Promise.all([ready(mine), ready(theirs)]);
+    const observed = { viewport: `${viewport.width}x${viewport.height}`, member_holds_board: memberHoldsBoard };
+    const shows = (s, value, what) => until(s.frame, boardState, (b) => b.value === value, what, { timeoutMs: 10_000 }).catch(async () => null);
+
+    // Kept on the first screen, shown on the second; then the other way.
+    await pressBoard(mine.frame, "move", hand);
+    observed.first_kept = { second_sees: await shows(theirs, "1", "the first's value on the second's screen"), first: await boardState(mine.frame) };
+    await pressBoard(theirs.frame, "move", hand);
+    observed.second_kept = { first_sees: await shows(mine, "2", "the second's value on the first's screen"), second: await boardState(theirs.frame) };
+
+    // The second's reload draws what is kept.
+    await member.reload();
+    await member.waitForSelector(".phx-connected", { timeout: 30_000 });
+    theirs = await showShared(member, board.thread);
+    await ready(theirs);
+    observed.second_reloaded = await shows(theirs, "2", "the kept value after the second's reload");
+
+    // Removed on the second screen, gone on both; the first's reload draws
+    // it gone.
+    await pressBoard(theirs.frame, "clear", hand);
+    observed.removed = { first_sees: await shows(mine, "none", "the removal on the first's screen"), second: await boardState(theirs.frame) };
+    await page.reload();
+    await page.waitForSelector(".phx-connected", { timeout: 30_000 });
+    mine = await showShared(page, board.thread);
+    await ready(mine);
+    observed.first_reloaded = await shows(mine, "none", "the removal after the first's reload");
+
+    // A wave each way: it reaches the other screen, and the sender never
+    // hears its own, read once the other has heard it and again a second
+    // and a half later.
+    const wave = async (from, to, label) => {
+      await pressBoard(from.frame, "wave", hand);
+      const sent = (await until(from.frame, boardState, (b) => b.waved !== "", "the wave told")).waved;
+      const heard = await until(to.frame, boardState, (b) => b.heard.some((h) => h.wave === sent), `the wave on the ${label} screen`, { timeoutMs: 10_000 }).catch(() => null);
+      await sleep(1_500); // sleep-ok: a wave echoed to its sender would land within the socket's delivery, which nothing announces
+      const sender = await boardState(from.frame);
+      return {
+        heard_by_other: !!heard,
+        from: heard ? heard.heard.find((h) => h.wave === sent).from : null,
+        echoed_to_sender: sender.heard.some((h) => h.wave === sent),
+      };
+    };
+    observed.first_waved = await wave(mine, theirs, "second's");
+    observed.second_waved = await wave(theirs, mine, "first's");
+
+    observed.member_page_errors = member.__log.slice(0, 5);
+    const tellHeld = (w) => w.heard_by_other && !w.echoed_to_sender && typeof w.from === "string" && w.from !== "";
+    note("state_board", name,
+      !memberHoldsBoard && observed.first_kept.second_sees !== null && observed.second_kept.first_sees !== null &&
+        observed.second_reloaded !== null && observed.removed.first_sees !== null && observed.removed.second && observed.removed.second.value === "none" &&
+        observed.first_reloaded !== null &&
+        tellHeld(observed.first_waved) && tellHeld(observed.second_waved) && observed.first_waved.from !== observed.second_waved.from,
+      observed);
+  } finally {
+    await ctx.close().catch(() => null);
+    await endShared(page, board.thread);
+  }
+}
+
+// card_link: a card's web link pressed on the shipped kanban, the shared
+// thread's page, in each browser. The address stands in the stored card,
+// on another origin the harness serves (the receiver's `attacker.test`).
+// The press opens one new tab at exactly that address, its document's
+// referrer empty and its opener null, and the request reached the receiver
+// with no referrer. Where the shell's page no longer holds the person's
+// activation when the admitted link reaches it, the shell draws the link
+// instead (decisions §17), which the person presses; the observation says
+// which. Broken, the tab carries a referrer or an opener, or the shell
+// opens an address no card stores.
+async function stepCardLink(page, name, viewport, receiver) {
+  const hand = viewport.posture === "hand";
+  const path = `/card-link/${randomBytes(6).toString("hex")}`;
+  const url = `https://${lib.ATTACKER}${path}?from=kanban`;
+  const board = await sharedBoard("Links board", `t:local.kanban:${SHIPPED_KANBAN}`, {
+    cards: [{ title: "Read the plan", text: `The plan is at ${url} for today`, asks: "none" }],
+  });
+  const tabs = [];
+  const onPage = (opened) => tabs.push(opened);
+  page.context().on("page", onPage);
+  try {
+    const shown = await showShared(page, board.thread);
+    const link = kanbanItem(shown.frame, "Read the plan").locator("button.link");
+    await link.waitFor({ state: "visible", timeout: 15_000 });
+    const drawnText = (await link.textContent()).trim();
+    await (hand ? link.tap() : link.click());
+
+    // The tab, or the link the shell drew for a second press.
+    let by = "the press";
+    const opened = await lib.waitFor(() => (tabs.length ? true : null), { timeoutMs: 6_000, stepMs: 50, what: "a new tab" }).catch(() => null);
+    if (!opened) {
+      const drawn = page.locator("#shell-link a");
+      if (await drawn.count()) {
+        by = "the shell's drawn link";
+        await (hand ? drawn.tap() : drawn.click());
+        await lib.waitFor(() => (tabs.length ? true : null), { timeoutMs: 6_000, stepMs: 50, what: "a new tab from the drawn link" }).catch(() => null);
+      }
+    }
+    await sleep(1_000); // sleep-ok: a second tab of one press would open within this, and nothing announces none
+    const tab = tabs[0] || null;
+    let facts = null;
+    if (tab) {
+      await tab.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => null);
+      facts = await tab.evaluate(() => ({ href: location.href, origin: location.origin, referrer: document.referrer, opener_null: window.opener === null })).catch((e) => ({ error: String(e.message).slice(0, 200) }));
+    }
+    const reached = receiver.log.filter((r) => r.path === path);
+    const observed = {
+      viewport: `${viewport.width}x${viewport.height}`,
+      drawn_link: drawnText === url,
+      opened_by: tab ? by : null,
+      tabs: tabs.length,
+      tab: facts,
+      shell_origin: new URL(BASE).origin,
+      receiver: reached.map((r) => ({ path: r.path, query: r.query, referer: r.headers.referer || null })),
+    };
+    note("card_link", name,
+      drawnText === url && tabs.length === 1 && facts && facts.href === url && facts.origin === `https://${lib.ATTACKER}` &&
+        facts.origin !== observed.shell_origin && facts.referrer === "" && facts.opener_null === true &&
+        reached.length === 1 && !reached[0].headers.referer,
+      observed);
+  } finally {
+    page.context().off("page", onPage);
+    for (const tab of tabs) await tab.close().catch(() => null);
+    await endShared(page, board.thread);
+  }
 }
 
 // attention_moves: the shipped canvas moves "Needs attention" out from
@@ -3750,6 +4062,9 @@ const STEP_FNS = {
   frame_kept: (page, name, { viewport }) => stepFrameKept(page, name, viewport),
   hidden_canvas: (page, name) => stepHiddenCanvas(page, name),
   aqua_afloat: (page, name, { viewport }) => stepAquaAfloat(page, name, viewport),
+  kanban_members: (page, name, { viewport }) => stepKanbanMembers(page, name, viewport),
+  state_board: (page, name, { viewport }) => stepStateBoard(page, name, viewport),
+  card_link: (page, name, { viewport, receiver }) => stepCardLink(page, name, viewport, receiver),
   request: (page, name) => stepRequest(page, name),
   connection_allowlist: (page, name) => stepConnectionAllowlist(page, name),
   policy: (page, name, { proxy, receiver, udp }) => stepPolicy(page, name, proxy, receiver, udp),
@@ -3765,6 +4080,10 @@ const STEP_FNS = {
 
 let BASE = null;
 let COOKIE = null;
+// The second person's cookie and shell, the other member of the shared
+// threads' steps.
+let MEMBER_COOKIE = null;
+let MEMBER_SHELL_URL = null;
 let HOME = null;
 
 // The local UDP listener a worker's peer connection would send to.
@@ -3829,17 +4148,18 @@ async function main() {
     return;
   }
 
-  const [segment, cookie, outDir, viewportName, narrowing, hostClass] = argv;
+  const [segment, cookie, outDir, viewportName, narrowing, hostClass, memberSegment, memberCookie] = argv;
   const viewport = VIEWPORTS[viewportName];
-  if (!segment || !cookie || !outDir || !viewport || !budgetOf(hostClass)) {
-    console.error(`usage: node proof.mjs SEGMENT COOKIE OUT_DIR desktop|720x720 NARROWING ${Object.keys(BUDGET_MS).join("|")}`);
+  if (!segment || !cookie || !outDir || !viewport || !budgetOf(hostClass) || !memberSegment || !memberCookie) {
+    console.error(`usage: node proof.mjs SEGMENT COOKIE OUT_DIR desktop|720x720 NARROWING ${Object.keys(BUDGET_MS).join("|")} MEMBER_SEGMENT MEMBER_COOKIE`);
     process.exit(64);
   }
   lib = await import("../browser/lib.mjs");
   sleep = lib.sleep;
   OUT = outDir;
   COOKIE = cookie;
-  secrets.push(cookie);
+  MEMBER_COOKIE = memberCookie;
+  secrets.push(cookie, memberCookie);
   mkdirSync(outDir, { recursive: true });
 
   const narrowed = {};
@@ -3866,6 +4186,7 @@ async function main() {
   HOME = lib.homeOf(homes.homes);
   BASE = HOME.origin;
   SHELL_URL = `${BASE}/a/${encodeURIComponent(segment)}`;
+  MEMBER_SHELL_URL = `${BASE}/a/${encodeURIComponent(memberSegment)}`;
   const proxy = await lib.startProxy({ ...homes, receiver, bodies: false });
 
   let failure = null;
