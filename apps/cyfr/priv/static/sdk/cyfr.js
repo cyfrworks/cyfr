@@ -1198,7 +1198,10 @@
        *   `frame.state` and `frame.told`, the frame's scope's kept keys and tells, keep the
        *   same contract on every frame. `frame.state`'s items are `{kind: "set" | "removed",
        *   key, value, revision, by, by_kind, at}`, its `snapshot` heard with the picture's
-       *   revision as `revision`, an empty picture's too: the base of a next put; a tell is heard as `{id: null, event: "told", data: {value, from, at},
+       *   revision as `revision`, an empty picture's too: how fresh the picture is, and the
+       *   revision at or below which later items are dropped. It is no key's revision: a put's
+       *   `base` is its key's own item's `revision`, or 0 for a key the picture lacks; a tell
+       *   is heard as `{id: null, event: "told", data: {value, from, at},
        *   revision: null, at}`. Of `frame.state`'s keys and `cards.changes`' cards the
        *   handler hears only the newer of two items, and nothing at or below the revision
        *   of the picture it holds

@@ -2685,7 +2685,7 @@ describe("a frame keeps values of its scope and tells its other screens", () => 
       const expected = [
         stateItem(changes[0]),
         stateItem(changes[1]),
-        // The page is handed the picture's revision, the base of its next put.
+        // The page is handed the picture's revision: how fresh its picture is.
         {id: null, event: "snapshot", data: null, revision: PICTURE_REVISION, at: STATE_PICTURE[3].at},
         stateItem(changes[2]),
         stateItem(changes[3]),
