@@ -154,12 +154,15 @@ defmodule PrismWeb.AquaPanelLive do
   own has no panel. The dead render is the button alone; the athanor, the
   list and the kept state are read on the connected mount, once.
 
-  The asks of both views, the pane's grants and yes-or-no and the chat's
-  Remove, Archive and Leave, are placed on the panel's own system layer
-  (`PrismWeb.SystemLayer`, DOM id `system-layer-panel`), under the panel's
-  context, each answer reaching the view that asked. That layer opens no
-  stream (`listen: false`): the page's own layer shows the person's
-  confirmations, and none is drawn twice.
+  The asks of both views, the pane's grants and yes-or-no, the chat's
+  Remove, Archive and Leave, and the sharing sheet either opens (Aqua's
+  offer, a tincture dropped on the chat), are placed on the panel's own
+  system layer (`PrismWeb.SystemLayer`, DOM id `system-layer-panel`),
+  under the panel's context, each answer reaching the view that asked.
+  That layer hears the facts of its own changes' records alone
+  (`listen: :own`), so a sheet confirmed on any of the person's screens
+  makes its share here; the page's own layer shows the person's other
+  confirmations.
   """
 
   use PrismWeb, :live_view
@@ -2355,7 +2358,7 @@ defmodule PrismWeb.AquaPanelLive do
         module={SystemLayer}
         id={layer_id()}
         context={@context}
-        listen={false}
+        listen={:own}
         athanor_route={Athanors.route_slug(@athanor)}
         athanor_name={@athanor.name}
       />

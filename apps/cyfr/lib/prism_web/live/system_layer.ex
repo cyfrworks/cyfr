@@ -25,11 +25,10 @@ defmodule PrismWeb.SystemLayer do
 
   Each layer draws what its own view asks for. The person's confirmations,
   the other clients' requests and the restore checklist are drawn by the
-  page's layer, which listens (`listen: true`, the default). The panel's
-  layer mounts with `listen: false` and opens no stream. The desktop's
-  mounts with `listen: :own`: it hears the facts of the records its own
-  changes asked for, so its own prompts follow them, but opens no prompt
-  for any other record and draws no restore checklist. A record one of
+  page's layer, which listens (`listen: true`, the default). The desktop's
+  and the panel's mount with `listen: :own`: each hears the facts of the
+  records its own changes asked for, so its own prompts follow them, but
+  opens no prompt for any other record and draws no restore checklist. A record one of
   the desktop's own changes waits on is therefore drawn twice in that
   document, in the desktop's prompt and in the page's as another client's
   request (`shows_others?/1`); both follow the one record, so a decision
