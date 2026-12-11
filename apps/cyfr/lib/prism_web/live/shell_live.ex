@@ -1588,14 +1588,18 @@ defmodule PrismWeb.ShellLive do
   # The visit `share_id` as the person may visit it now: its frame opened
   # as the active full launch; the owner's own window of the tincture, as
   # their list opens it, with no frame naming the share and no use of it;
-  # or nothing, in one sentence whatever refused it.
+  # or nothing, in one sentence whatever refused it, the read or the
+  # frame's opening after it.
   defp open_visit(socket, share_id) do
     ctx = socket.assigns.context
 
-    case Sanctum.TinctureAccess.get_shared(ctx, share_id, :active) do
-      {:ok, visit} -> frames(socket, &Frames.visit(ctx, &1, share_id, visit))
+    with {:ok, visit} <- Sanctum.TinctureAccess.get_shared(ctx, share_id, :active),
+         later = Frames.visit(ctx, socket.assigns.frames, share_id, visit),
+         %{} <- Frames.get(later, {:full, share_id}) do
+      put_frames(socket, later)
+    else
       {:own, %{publisher: publisher, name: name}} -> focus_named(socket, publisher, name)
-      {:error, _refused} -> put_flash(socket, :error, @no_longer_shared)
+      _refused -> put_flash(socket, :error, @no_longer_shared)
     end
   end
 

@@ -802,7 +802,10 @@ defmodule Prism.Frames do
   frame's credential pins and whose files its asset credential reads
   through the share. A visit's frame is held under `{:full, share_id}`,
   so it is apart from the person's own launch of a tincture of the same
-  name, and names the share (`share`).
+  name, and names the share (`share`). A visit refused at its opening,
+  the share withdrawn since its read among the causes, holds no frame and
+  changes nothing shown: `t` is answered as it was, and the caller tells
+  the person the refusal.
   """
   @spec visit(Context.t(), t(), String.t(), %{
           required(:tincture) => map(),
@@ -813,19 +816,18 @@ defmodule Prism.Frames do
       when is_binary(share_id) do
     key = {:full, share_id}
 
-    t =
-      if Map.has_key?(t.frames, key) do
-        t
-      else
-        frame = %{
-          open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id)
-          | share: share_id
-        }
+    if Map.has_key?(t.frames, key) do
+      settle(ctx, activate(t, key))
+    else
+      case open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id) do
+        %{state: :live} = frame ->
+          t = t |> hold(%{frame | share: share_id}) |> remember_mint(frame)
+          settle(ctx, activate(t, key))
 
-        t |> hold(frame) |> remember_mint(frame)
+        _refused ->
+          t
       end
-
-    settle(ctx, activate(t, key))
+    end
   end
 
   # The card a visit opens: the owner's release as the share's read
