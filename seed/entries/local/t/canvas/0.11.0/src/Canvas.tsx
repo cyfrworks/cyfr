@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import {
   CARDS,
   EMPTY,
+  GONE,
   answerCard,
   boundWords,
   draftOf,
@@ -13,14 +14,16 @@ import {
   dismissCard,
   beginEdit,
   editNote,
-  editingOf,
   endEdit,
   keepWords,
+  leftEdits,
   standing,
+  linkWords,
   openLink,
   pick,
   prose,
   saveEdit,
+  saveable,
   showFile,
   showThread,
   causes,
@@ -48,8 +51,10 @@ import {
   type Cause,
   type Draft,
   type Editing,
+  type Edits,
   type InstalledTincture,
   type JobView,
+  type Missed,
   type RunRow,
   type ScheduleRow,
   type State,
@@ -215,6 +220,11 @@ function Thread({ state }: { state: State }) {
   const view = board(state);
   const refusal = state.refusals[CARDS];
   const known = told(state, CARDS);
+  // The open Edits, by card, held here above the cards (`Edits`).
+  const [edits, setEdits] = useState<Edits>(() => new Map());
+  // The open cards drawn, each open card's open ones inside it among them.
+  const drawn = (cards: CardView[]): string[] => cards.filter((card) => !card.closed).flatMap((card) => [card.id, ...drawn(card.inside)]);
+  const gone = leftEdits(edits, drawn(view.open));
   return (
     <>
       <Section
@@ -225,17 +235,20 @@ function Thread({ state }: { state: State }) {
         refusal={refusal}
         streams={[CARDS]}
       >
+        {gone.map((open) => (
+          <LeftEdit key={open.edit.card} open={open} close={() => setEdits((held) => endEdit(held, open.edit))} />
+        ))}
         {view.open.length === 0 && view.closed.length === 0 ? (
           known && <p className="empty">{emptyWords(state.thread)}</p>
         ) : (
           <div className="items">
             {view.open.map((card) => (
-              <CardItem key={card.id} card={card} />
+              <CardItem key={card.id} card={card} edits={edits} setEdits={setEdits} />
             ))}
           </div>
         )}
         {view.openMore > 0 && <p className="more">{view.openMore} more open</p>}
-        <Finished cards={view.closed} count={view.finished} more={view.closedMore} />
+        <Finished cards={view.closed} count={view.finished} more={view.closedMore} edits={edits} setEdits={setEdits} />
       </Section>
       {(view.jobs.length > 0 || view.jobsMore > 0) && (
         <Section widget="jobs" fixed state={state} count={String(view.jobs.length + view.jobsMore)} refusal={refusal} streams={[CARDS]}>
@@ -285,22 +298,22 @@ function JobTimes({ job }: { job: JobView }) {
 // the cards inside it, an open card's finished ones folded. Edit changes
 // its title and text in place. A refused press says why for a moment; an
 // accepted one shows in the next picture.
-function CardItem({ card }: { card: CardView }) {
+function CardItem({ card, edits, setEdits }: { card: CardView } & EditsHeld) {
   const [said, say] = useSaid();
-  const [open, setOpen] = useState<Editing | null>(() => editingOf(card));
-  const [sending, setSending] = useState(false);
+  // A finished card takes no Edit; one open on it is drawn as left.
+  const open = card.closed ? null : (edits.get(card.id) ?? null);
   const now = open && standing(open.edit, card);
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", card.closed && "closed"];
   // Inside a finished card, which the person opened its line to see, every
   // card is drawn; inside an open one, the finished ones fold.
   const inside = card.closed ? card.inside : card.inside.filter((inner) => !inner.closed);
   const finished = card.closed ? [] : card.inside.filter((inner) => inner.closed);
-  const begin = () => setOpen(beginEdit(card));
-  const write = (values: { title: string; text: string }) => open && setOpen(keepWords(open, values));
-  const close = () => {
-    if (open) endEdit(open);
-    setOpen(null);
-  };
+  const begin = () => setEdits((held) => beginEdit(held, card));
+  const write = (values: { title: string; text: string }) => open && setEdits((held) => keepWords(held, open.edit, values));
+  // Closes this Edit wherever its card is drawn by then.
+  const close = () => open && setEdits((held) => endEdit(held, open.edit));
+  // A Save's sending is its Edit's (`edit.sent`): a new map draws it again.
+  const redraw = () => setEdits((held) => new Map(held));
   // Save's answer: an Edit saved, or with nothing changed, closes; one
   // not taken stays open on the person's words with why; a Save that sent
   // nothing does nothing.
@@ -332,11 +345,11 @@ function CardItem({ card }: { card: CardView }) {
           />
           {editNote(open.edit, card) && <p className="reason">{editNote(open.edit, card)}</p>}
           <div className="acts">
-            {!sending && (
+            {saveable(open.edit, card) && (
               <button
                 type="button"
                 className="chip action"
-                onClick={() => saveEdit(cyfr, open.edit, open.values, setSending).then(saved)}
+                onClick={() => saveEdit(cyfr, open.edit, open.values, redraw).then(saved)}
               >
                 <b>Save</b>
               </button>
@@ -408,37 +421,60 @@ function CardItem({ card }: { card: CardView }) {
       {inside.length > 0 && (
         <div className="inside">
           {inside.map((inner) => (
-            <CardItem key={inner.id} card={inner} />
+            <CardItem key={inner.id} card={inner} edits={edits} setEdits={setEdits} />
           ))}
         </div>
       )}
-      <Finished cards={finished} count={finishedCount(finished)} />
+      <Finished cards={finished} count={finishedCount(finished)} edits={edits} setEdits={setEdits} />
+    </article>
+  );
+}
+
+// The open Edits Thread holds, handed down to the cards it draws.
+interface EditsHeld {
+  edits: Edits;
+  setEdits: (change: (edits: Edits) => Edits) => void;
+}
+
+// An Edit whose card is no longer open: the person's words, to copy, and
+// why there is no Save; Close lets them go.
+function LeftEdit({ open, close }: { open: Editing; close: () => void }) {
+  return (
+    <article className="item">
+      <div className="edit">
+        <p className="muted">
+          Your edit of <b>{open.edit.read.title}</b>
+        </p>
+        <input aria-label="Title" readOnly value={open.values.title} />
+        <textarea aria-label="Text" rows={3} readOnly value={open.values.text} />
+        <p className="reason">{GONE}</p>
+        <div className="acts">
+          <button type="button" className="chip" onClick={close}>
+            Close
+          </button>
+        </div>
+      </div>
     </article>
   );
 }
 
 // A card's text, each link in it drawn as a link whose press asks CYFR to
 // open it at the card's revision drawn; a press that opened nothing says
-// why after the text, for a moment.
+// why after the text for a moment, read against the card as drawn now.
 function Prose({ card }: { card: CardView }) {
-  // The card as the page holds it when a press's answer comes.
-  const latest = useRef(card);
-  useEffect(() => {
-    latest.current = card;
-  });
-  const [said, say] = useSaid();
+  const [missed, say] = useSaid<Missed>();
   return (
     <p className="text">
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(say)}>
+          <button key={index} className="link" onClick={() => openLink(cyfr, card, piece.link).then(say)}>
             {piece.link}
           </button>
         ) : (
           piece.text
         ),
       )}
-      {said !== null && <span className="reason bad"> {said}</span>}
+      {missed !== null && <span className="reason bad"> {linkWords(missed, card)}</span>}
     </p>
   );
 }
@@ -447,7 +483,7 @@ function Prose({ card }: { card: CardView }) {
 // their titles, which Show opens and Hide folds again; `more` counts those
 // the stream did not send, said once it is open, or at once when no
 // finished card was sent to show.
-function Finished({ cards, count, more = 0 }: { cards: CardView[]; count: number; more?: number }) {
+function Finished({ cards, count, more = 0, edits, setEdits }: { cards: CardView[]; count: number; more?: number } & EditsHeld) {
   const [shown, setShown] = useState(false);
   if (count === 0) return null;
   return (
@@ -464,7 +500,7 @@ function Finished({ cards, count, more = 0 }: { cards: CardView[]; count: number
       {shown && (
         <div className="items closed">
           {cards.map((card) => (
-            <CardItem key={card.id} card={card} />
+            <CardItem key={card.id} card={card} edits={edits} setEdits={setEdits} />
           ))}
         </div>
       )}
@@ -832,9 +868,9 @@ function Section({
 
 // What a tap's answer says, held for a moment after the last answer and
 // then gone (`sayer`).
-function useSaid(): [string | null, (said: string | null) => void] {
-  const [said, setSaid] = useState<string | null>(null);
-  const [{ say, stop }] = useState(() => sayer(setSaid));
+function useSaid<T = string>(): [T | null, (said: T | null) => void] {
+  const [said, setSaid] = useState<T | null>(null);
+  const [{ say, stop }] = useState(() => sayer<T>(setSaid));
   useEffect(() => stop, [stop]);
   return [said, say];
 }

@@ -3,32 +3,40 @@ import {
   CAPYBARA,
   CREW,
   EMPTY,
+  GONE,
   LABEL,
   LOOKS,
   SAID_MS,
   answerCard,
+  beginEdit,
   boundWords,
   deliveryNote,
   dismissCard,
   draftOf,
   editNote,
   emptyWords,
+  endEdit,
   keepDraft,
+  keepWords,
   layout,
+  leftEdits,
+  linkWords,
   memberLabel,
-  openEdit,
   openLink,
   pick,
   prose,
   saveEdit,
+  saveable,
   standing,
   start,
   streetTop,
   village,
   type CardView,
   type Draft,
-  type Edit,
+  type Editing,
+  type Edits,
   type Member,
+  type Missed,
   type Scene,
   type Spot,
   type Thing,
@@ -56,6 +64,8 @@ export default function Village() {
   const [heading, setHeading] = useState(0);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [said, setSaid] = useState<{ card: string; text: string } | null>(null);
+  // The open Edits, by card, held here above the things (`Edits`).
+  const [edits, setEdits] = useState<Edits>(() => new Map());
   const quiet = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextWait = useRef(0);
   const sceneBox = useRef<HTMLDivElement>(null);
@@ -180,6 +190,10 @@ export default function Village() {
   }, [opened]);
 
   const empty = state.told && view.things.length === 0;
+  const gone = leftEdits(
+    edits,
+    view.things.filter((thing) => thing.card.stands === "open").map((thing) => thing.card.id),
+  );
   const note = deliveryNote(state);
   const top = (row: number) => streetTop(scene, row);
   const huts = view.things.some((thing) => thing.look === "hut");
@@ -213,6 +227,9 @@ export default function Village() {
           {empty && <p className="note">{emptyWords(state.thread)}</p>}
           {note && <p className="note">{note}</p>}
           {state.refusal && <p className="refusal">{state.refusal}</p>}
+          {gone.map((open) => (
+            <LeftEdit key={open.edit.card} open={open} close={() => setEdits((held) => endEdit(held, open.edit))} />
+          ))}
         </header>
         <div className="layer" style={{ left }}>
           {scene.things.map((placed) => {
@@ -229,6 +246,8 @@ export default function Village() {
                   <Pop anchor={placed.at} top={top(placed.at.row) + LOOKS[placed.thing.look].top} bottom={top(placed.at.row) + LOOKS[placed.thing.look].label} scene={scene} width={width - left} label={placed.thing.card.title} close={() => close(key)}>
                     <CardBody
                       thing={placed.thing}
+                      editing={edits.get(placed.thing.card.id) ?? null}
+                      setEdits={setEdits}
                       hues={hues}
                       said={said && said.card === placed.thing.card.id ? said.text : null}
                       say={(words) => say(placed.thing.card.id, words)}
@@ -480,27 +499,52 @@ function Pop({
   );
 }
 
+// An Edit whose card is no longer open, kept in the heading: the person's
+// words, to copy, and why there is no Save; Close lets them go.
+function LeftEdit({ open, close }: { open: Editing; close: () => void }) {
+  return (
+    <div className="pop left" role="group" aria-label={`Your edit of ${open.edit.read.title}`}>
+      <div className="edit">
+        <p>
+          Your edit of <b>{open.edit.read.title}</b>
+        </p>
+        <input aria-label="Title" readOnly value={open.values.title} />
+        <textarea aria-label="Text" rows={3} readOnly value={open.values.text} />
+        <p className="reason">{GONE}</p>
+        <div className="a">
+          <button type="button" className="btn" onClick={close}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // A card's text, each link in it drawn as a link whose press asks CYFR to
 // open it at the card's revision drawn; a press that opened nothing says
-// why where the card's acts are said.
-function Prose({ card, say }: { card: CardView; say: (words: string | null) => void }) {
-  // The card as the page holds it when a press's answer comes.
-  const latest = useRef(card);
-  useEffect(() => {
-    latest.current = card;
-  });
+// why under the text, read against the card as drawn now.
+function Prose({ card }: { card: CardView }) {
+  const [missed, setMissed] = useState<Missed | null>(null);
   return (
-    <p>
-      {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
-        "link" in piece ? (
-          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(say)}>
-            {piece.link}
-          </button>
-        ) : (
-          piece.text
-        ),
+    <>
+      <p>
+        {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
+          "link" in piece ? (
+            <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link).then(setMissed)}>
+              {piece.link}
+            </button>
+          ) : (
+            piece.text
+          ),
+        )}
+      </p>
+      {missed !== null && (
+        <p className="reason" role="status">
+          {linkWords(missed, card)}
+        </p>
       )}
-    </p>
+    </>
   );
 }
 
@@ -509,6 +553,8 @@ function Prose({ card, say }: { card: CardView; say: (words: string | null) => v
 // dismissed. A refused act is said here, where it was pressed.
 function CardBody({
   thing,
+  editing,
+  setEdits,
   hues,
   said,
   say,
@@ -516,6 +562,8 @@ function CardBody({
   dismissed,
 }: {
   thing: Thing;
+  editing: Editing | null;
+  setEdits: (change: (edits: Edits) => Edits) => void;
   hues: Map<string, number>;
   said: string | null;
   say: (words: string | null) => void;
@@ -525,13 +573,13 @@ function CardBody({
   const card = thing.card;
   const [draft, setShown] = useState<Draft>(() => draftOf(card));
   const setDraft = (next: Draft) => setShown(keepDraft(card, next));
-  const [edit, setEdit] = useState<Edit | null>(null);
-  const [values, setValues] = useState({ title: "", text: "" });
-  const [sending, setSending] = useState(false);
+  const open = card.stands === "open";
+  // A finished card takes no Edit; one open on it is drawn as left.
+  const edit = open ? (editing?.edit ?? null) : null;
+  const values = editing?.values ?? { title: "", text: "" };
   const now = edit && standing(edit, card);
   const editButton = useRef<HTMLButtonElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
-  const open = card.stands === "open";
 
   const answer = () =>
     answerCard(cyfr, card, draft).then((words) => {
@@ -543,11 +591,10 @@ function CardBody({
       if (words === null) dismissed();
       else say(words);
     });
-  const begin = () => {
-    const opening = openEdit(card);
-    setEdit(opening);
-    setValues(opening.read);
-  };
+  const begin = () => setEdits((held) => beginEdit(held, card));
+  const write = (next: { title: string; text: string }) => edit && setEdits((held) => keepWords(held, edit, next));
+  // A Save's sending is its Edit's (`edit.sent`): a new map draws it again.
+  const redraw = () => setEdits((held) => new Map(held));
   // Edit opened holds the focus on the title; Save or Cancel gives it back
   // to Edit, as the edit leaves.
   const leaving = useRef(false);
@@ -556,13 +603,14 @@ function CardBody({
     else if (leaving.current) editButton.current?.focus();
     leaving.current = false;
   }, [edit]);
+  // Closes this Edit wherever its card is drawn by then.
   const stop = () => {
     leaving.current = true;
-    setEdit(null);
+    if (edit) setEdits((held) => endEdit(held, edit));
   };
   const save = () =>
     edit &&
-    saveEdit(cyfr, edit, values, setSending).then((words) => {
+    saveEdit(cyfr, edit, values, redraw).then((words) => {
       if (words === undefined) return;
       // Only a Save that stands closes Edit; one refused keeps the person's
       // words in it, to be saved again or cancelled.
@@ -586,11 +634,11 @@ function CardBody({
               {now.text && ` · ${now.text}`}
             </p>
           )}
-          <input ref={titleInput} aria-label="Title" value={values.title} onChange={(event) => setValues({ ...values, title: event.target.value })} />
-          <textarea aria-label="Text" rows={3} value={values.text} onChange={(event) => setValues({ ...values, text: event.target.value })} />
+          <input ref={titleInput} aria-label="Title" value={values.title} onChange={(event) => write({ ...values, title: event.target.value })} />
+          <textarea aria-label="Text" rows={3} value={values.text} onChange={(event) => write({ ...values, text: event.target.value })} />
           {editNote(edit, card) && <p className="reason">{editNote(edit, card)}</p>}
           <div className="a">
-            {!sending && (
+            {saveable(edit, card) && (
               <button type="button" className="btn primary" onClick={save}>
                 Save
               </button>
@@ -603,7 +651,7 @@ function CardBody({
       ) : (
         <>
           <div className="t">{card.title}</div>
-          {card.text && <Prose card={card} say={say} />}
+          {card.text && <Prose card={card} />}
         </>
       )}
       {card.workers.map((worker) => (

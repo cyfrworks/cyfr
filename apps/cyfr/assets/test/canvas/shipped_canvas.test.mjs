@@ -690,9 +690,9 @@ describe("the installed tinctures", () => {
 
     // Every tap's answer on the page is said through it: the tile's, a
     // card's and a card's link's.
-    assert.match(page(), /const \[\{ say, stop \}\] = useState\(\(\) => sayer\(setSaid\)\);/)
+    assert.match(page(), /const \[\{ say, stop \}\] = useState\(\(\) => sayer<T>\(setSaid\)\);/)
     assert.match(page(), /useEffect\(\(\) => stop, \[stop\]\);/)
-    assert.equal([...page().matchAll(/= useSaid\(\)/g)].length, 3)
+    assert.equal([...page().matchAll(/= useSaid(?:<Missed>)?\(\)/g)].length, 3)
     assert.doesNotMatch(page(), /setTimeout/)
   })
 })
@@ -1350,7 +1350,7 @@ describe("the thread's cards", () => {
     assert.equal(await dismissCard(cyfr, question), "This card has changed")
     assert.equal(await answerCard(cyfr, question, picked), "This card has changed")
     assert.equal(await dismissCard(cyfr, question), "Nothing was sent")
-    assert.equal(await dismissCard(cyfr, question), "No answer came, so it is not known whether this took: check the card before trying again")
+    assert.equal(await dismissCard(cyfr, question), "No answer came, so it is not known whether your change was saved: check the card before trying again")
 
     assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, draft\)\.then\(say\)\}>\s*<b>Send<\/b>/)
     // Dismiss, with Edit, is drawn on an open card alone: a finished one
@@ -1480,7 +1480,7 @@ describe("the thread's cards", () => {
 
     // The page offers no Save while one is on its way, ignores a Save that
     // sent nothing, and closes Edit on an acceptance alone.
-    assert.match(page(), /\{!sending && \(\s*<button\s+type="button"\s+className="chip action"\s+onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, setSending\)\.then\(saved\)\}\s*>\s*<b>Save<\/b>/)
+    assert.match(page(), /\{saveable\(open\.edit, card\) && \(\s*<button\s+type="button"\s+className="chip action"\s+onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}\s*>\s*<b>Save<\/b>/)
     assert.match(page(), /if \(reason === undefined\) return;\s*if \(reason === null\) close\(\);\s*say\(reason\);/)
   })
 
@@ -1633,12 +1633,12 @@ describe("the thread's cards", () => {
     // inside it once its line is open.
     const thread = component("Thread")
     assert.equal([...thread.matchAll(/<Finished /g)].length, 1)
-    assert.match(thread, /<Finished cards=\{view\.closed\} count=\{view\.finished\} more=\{view\.closedMore\} \/>/)
+    assert.match(thread, /<Finished cards=\{view\.closed\} count=\{view\.finished\} more=\{view\.closedMore\} edits=\{edits\} setEdits=\{setEdits\} \/>/)
     assert.doesNotMatch(thread, /view\.closed\.map/)
     const item = component("CardItem")
     assert.match(item, /const inside = card\.closed \? card\.inside : card\.inside\.filter\(\(inner\) => !inner\.closed\);/)
     assert.match(item, /const finished = card\.closed \? \[\] : card\.inside\.filter\(\(inner\) => inner\.closed\);/)
-    assert.match(item, /<Finished cards=\{finished\} count=\{finishedCount\(finished\)\} \/>/)
+    assert.match(item, /<Finished cards=\{finished\} count=\{finishedCount\(finished\)\} edits=\{edits\} setEdits=\{setEdits\} \/>/)
     // The line: its count and the titles, and Show, which opens it.
     const line = component("Finished")
     assert.match(line, /if \(count === 0\) return null;/)
@@ -2043,22 +2043,30 @@ describe("a shared thread", () => {
 })
 
 describe("a change's base", () => {
+  const item = () => ({...workspace.picture.find((it) => it.kind === "card" && it.title === "Write the pages"), revision: 1})
+  const at = (...items) => titled(board(pictured(workspace, [...workspace.picture.filter((it) => it.id !== items[0].id), ...items])), items.at(-1).title)
+  // The ids of the open cards Thread draws, as it counts them.
+  const openIds = (picture) => {
+    const open = (cards) => cards.filter((c) => !c.closed).flatMap((c) => [c.id, ...open(c.inside)])
+    return open(board(pictured(workspace, picture)).open)
+  }
+
   test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived; a stale answer keeps it open on the person's words, now on revision 2, to save again or cancel", async () => {
-    const card = {...workspace.picture.find((it) => it.kind === "card" && it.title === "Write the pages"), revision: 1}
+    const card = item()
     const later = {...card, text: "Four pages, not three", revision: 2}
-    const at = (...items) => titled(board(pictured(workspace, [...workspace.picture.filter((it) => it.id !== card.id), ...items])), "Write the pages")
     const {cyfr, calls, answers} = shell()
     const edit = openEdit(at(card))
     assert.equal(edit.base, 1)
     assert.equal(at(card, later).text, "Four pages, not three")
     const values = {title: "Write the four pages", text: card.text}
     answers.card.push({outcome: "refused", reason: "stale", at: 0, revision: 2}, {outcome: "accepted"})
-    assert.equal(await saveEdit(cyfr, edit, values), canvasModel.UNSAVED)
-    assert.equal(canvasModel.UNSAVED, "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.")
+    // Nothing to say where the person pressed: the Edit's own line says it.
+    assert.equal(await saveEdit(cyfr, edit, values), undefined)
     assert.deepEqual(calls.card, [[{card: card.id, act: "change", set: {title: "Write the four pages"}, base: 1}]])
     // Told, the person saves again over revision 2.
     assert.equal(edit.base, 2)
-    assert.equal(canvasModel.editNote(edit, at(card, later)), null)
+    assert.equal(canvasModel.editNote(edit, at(card, later)), canvasModel.UNSAVED)
+    assert.equal(canvasModel.UNSAVED, "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.")
     // What saving again replaces stands above the person's words.
     assert.deepEqual(canvasModel.standing(edit, at(card, later)), {title: "Write the pages", text: "Four pages, not three"})
     assert.equal(canvasModel.standing(edit, at(card)), null)
@@ -2066,34 +2074,115 @@ describe("a change's base", () => {
     assert.deepEqual(calls.card[1], [{card: card.id, act: "change", set: {title: "Write the four pages"}, base: 2}])
   })
 
+  test("a Save refused stale before the card as it now stands is drawn offers no second Save until it is, and says the card is on its way", async () => {
+    const card = item()
+    const later = {...card, text: "Four pages, not three", revision: 2}
+    const {cyfr, answers} = shell()
+    const edit = openEdit(at(card))
+    answers.card.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await saveEdit(cyfr, edit, {title: "Write the four pages", text: card.text}), undefined)
+    // Revision 2 is not drawn yet: nothing stands above the words, and no Save.
+    assert.equal(canvasModel.standing(edit, at(card)), null)
+    assert.equal(canvasModel.saveable(edit, at(card)), false)
+    assert.equal(canvasModel.editNote(edit, at(card)), canvasModel.COMING)
+    assert.equal(canvasModel.COMING, "Not saved: this card changed while you were typing. The card as it now stands is on its way, and Save comes back once it is shown above.")
+    // Drawn: it stands above the words, the line says a second Save replaces it, and Save is offered.
+    assert.deepEqual(canvasModel.standing(edit, at(card, later)), {title: "Write the pages", text: "Four pages, not three"})
+    assert.equal(canvasModel.editNote(edit, at(card, later)), canvasModel.UNSAVED)
+    assert.equal(canvasModel.saveable(edit, at(card, later)), true)
+    // The page offers Save only when saveable.
+    const drawnItem = component("CardItem")
+    assert.match(drawnItem, /\{saveable\(open\.edit, card\) && \(\s*<button\s*type="button"\s*className="chip action"\s*onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}/)
+    assert.doesNotMatch(drawnItem, /setSending|!sending/)
+  })
+
   test("an Edit open while its card is moved into a group on another screen keeps the person's words where the card is drawn now, and says the card changed", () => {
     const note = workspace.picture.find((it) => it.kind === "card" && it.title === "Old addresses keep working")
     const group = workspace.picture.find((it) => it.kind === "card" && it.card_kind === "group")
     const before = titled(board(pictured(workspace)), note.title)
-    const open = canvasModel.beginEdit(before)
-    assert.deepEqual(open.values, {title: before.title, text: before.text})
-    canvasModel.keepWords(open, {title: "Old addresses still work", text: before.text})
+    let edits = canvasModel.beginEdit(new Map(), before)
+    const {edit} = edits.get(note.id)
+    assert.deepEqual(edits.get(note.id).values, {title: before.title, text: before.text})
+    edits = canvasModel.keepWords(edits, edit, {title: "Old addresses still work", text: before.text})
     // Someone moves it into the group: a newer revision, drawn inside it.
     const view = board(pictured(workspace, [...workspace.picture.filter((it) => it.id !== note.id), {...note, inside: group.id, revision: 300}]))
     assert.ok(!view.open.some((c) => c.id === note.id))
     const moved = view.open.find((c) => c.id === group.id).inside.find((c) => c.id === note.id)
-    const found = canvasModel.editingOf(moved)
+    const found = edits.get(moved.id)
     assert.deepEqual(found.values, {title: "Old addresses still work", text: before.text})
     assert.equal(canvasModel.editNote(found.edit, moved), canvasModel.CHANGED)
     assert.equal(canvasModel.CHANGED, "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.")
     assert.equal(canvasModel.editNote(found.edit, before), null)
-    // The card drawn inside the group is a new CardItem: it takes the open
-    // Edit from the model, never from state of its own.
-    const item = component("CardItem")
-    assert.match(item, /const \[open, setOpen\] = useState<Editing \| null>\(\(\) => editingOf\(card\)\);/)
-    assert.doesNotMatch(item, /useState<Edit \| null>/)
-    assert.match(item, /\{editNote\(open\.edit, card\) && <p className="reason">\{editNote\(open\.edit, card\)\}<\/p>\}/)
+    const drawnItem = component("CardItem")
+    assert.match(drawnItem, /\{editNote\(open\.edit, card\) && <p className="reason">\{editNote\(open\.edit, card\)\}<\/p>\}/)
     // The card as it stands now is drawn above the person's words.
     assert.deepEqual(canvasModel.standing(found.edit, moved), {title: before.title, text: before.text})
-    assert.match(item, /const now = open && standing\(open\.edit, card\);/)
-    assert.match(item, /<div className="edit">\s*\{now && \(\s*<p className="muted">\s*Now on the card: <b>\{now\.title\}<\/b>\s*\{now\.text && ` · \$\{now\.text\}`\}\s*<\/p>\s*\)\}\s*<input/)
-    canvasModel.endEdit(found)
-    assert.equal(canvasModel.editingOf(moved), null)
+    assert.match(drawnItem, /const now = open && standing\(open\.edit, card\);/)
+    assert.match(drawnItem, /<div className="edit">\s*\{now && \(\s*<p className="muted">\s*Now on the card: <b>\{now\.title\}<\/b>\s*\{now\.text && ` · \$\{now\.text\}`\}\s*<\/p>\s*\)\}\s*<input/)
+    // Cancel lets the words go.
+    assert.equal(canvasModel.endEdit(edits, edit).get(moved.id), undefined)
+  })
+
+  test("a Save pending while its card is moved is the Edit drawn where the card is now, offers no second Save, and once accepted closes it there", async () => {
+    const note = workspace.picture.find((it) => it.kind === "card" && it.title === "Old addresses keep working")
+    const group = workspace.picture.find((it) => it.kind === "card" && it.card_kind === "group")
+    const {cyfr, calls} = shell()
+    let edits = canvasModel.beginEdit(new Map(), titled(board(pictured(workspace)), note.title))
+    const {edit} = edits.get(note.id)
+    edits = canvasModel.keepWords(edits, edit, {title: "Old addresses still work", text: edit.read.text})
+    let answer
+    cyfr.card = (acts) => {
+      calls.card.push(acts)
+      return new Promise((resolve) => (answer = resolve))
+    }
+    const saving = saveEdit(cyfr, edit, edits.get(note.id).values)
+    // Moved into the group meanwhile: drawn inside it, its Edit there the one whose Save is on its way.
+    const view = board(pictured(workspace, [...workspace.picture.filter((it) => it.id !== note.id), {...note, inside: group.id, revision: 300}]))
+    const moved = view.open.find((c) => c.id === group.id).inside.find((c) => c.id === note.id)
+    assert.equal(edits.get(moved.id).edit, edit)
+    assert.equal(canvasModel.saveable(edit, moved), false)
+    answer({outcome: "accepted"})
+    assert.equal(await saving, null)
+    assert.equal(calls.card.length, 1)
+    // The accepted Save closes that Edit wherever its card is drawn by then;
+    // a later Edit of the same card is not closed by it.
+    assert.equal(canvasModel.endEdit(edits, edit).get(moved.id), undefined)
+    const again = canvasModel.beginEdit(canvasModel.endEdit(edits, edit), moved)
+    assert.equal(canvasModel.endEdit(again, edit), again)
+    // Thread holds the Edits above the cards; a CardItem drawn again
+    // elsewhere keeps none of its own.
+    const thread = component("Thread")
+    assert.match(thread, /const \[edits, setEdits\] = useState<Edits>\(\(\) => new Map\(\)\);/)
+    assert.match(thread, /<CardItem key=\{card\.id\} card=\{card\} edits=\{edits\} setEdits=\{setEdits\} \/>/)
+    const drawnItem = component("CardItem")
+    assert.doesNotMatch(drawnItem, /useState<Edit/)
+    assert.match(drawnItem, /const open = card\.closed \? null : \(edits\.get\(card\.id\) \?\? null\);/)
+    assert.match(drawnItem, /const close = \(\) => open && setEdits\(\(held\) => endEdit\(held, open\.edit\)\);/)
+    assert.match(drawnItem, /<CardItem key=\{inner\.id\} card=\{inner\} edits=\{edits\} setEdits=\{setEdits\} \/>/)
+  })
+
+  test("an Edit whose card is finished, dismissed or deleted on another screen stays with the person's words to copy and says why, with no Save", () => {
+    const card = item()
+    let edits = canvasModel.beginEdit(new Map(), at(card))
+    edits = canvasModel.keepWords(edits, edits.get(card.id).edit, {title: "Write the four pages", text: card.text})
+    const others = workspace.picture.filter((it) => it.id !== card.id)
+    // Still open: nothing is left.
+    assert.deepEqual(canvasModel.leftEdits(edits, openIds([...others, card])), [])
+    // Finished: no longer drawn open.
+    const [finished] = canvasModel.leftEdits(edits, openIds([...others, {...card, revision: 2, stands: "done"}]))
+    assert.deepEqual(finished.values, {title: "Write the four pages", text: card.text})
+    // Dismissed or deleted: gone from the picture.
+    assert.equal(canvasModel.leftEdits(edits, openIds(others)).length, 1)
+    assert.equal(canvasModel.GONE, "This card was finished or removed, so your change can't be saved to it. Your words stay here to copy.")
+    // Thread draws each one with the words, GONE and Close, and no Save.
+    const thread = component("Thread")
+    assert.match(thread, /const drawn = \(cards: CardView\[\]\): string\[\] => cards\.filter\(\(card\) => !card\.closed\)\.flatMap\(\(card\) => \[card\.id, \.\.\.drawn\(card\.inside\)\]\);\s*const gone = leftEdits\(edits, drawn\(view\.open\)\);/)
+    assert.match(thread, /\{gone\.map\(\(open\) => \(\s*<LeftEdit key=\{open\.edit\.card\} open=\{open\} close=\{\(\) => setEdits\(\(held\) => endEdit\(held, open\.edit\)\)\} \/>/)
+    const left = component("LeftEdit")
+    assert.match(left, /<input aria-label="Title" readOnly value=\{open\.values\.title\} \/>/)
+    assert.match(left, /<textarea aria-label="Text" rows=\{3\} readOnly value=\{open\.values\.text\} \/>/)
+    assert.match(left, /<p className="reason">\{GONE\}<\/p>/)
+    assert.doesNotMatch(left, /Save/)
   })
 })
 
@@ -2115,8 +2204,8 @@ describe("a card's links", () => {
     const {cyfr, calls, answers} = shell()
     assert.equal(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), null)
     answers.openLink.push({outcome: "refused", reason: "not_found"}, {outcome: "cancelled"})
-    assert.equal(await openLink(cyfr, card, "https://cyfr.example/visit/shr_trip"), canvasModel.LINK_REFUSED)
-    assert.equal(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), LINK_NOT_OPENED)
+    assert.equal(canvasModel.linkWords(await openLink(cyfr, card, "https://cyfr.example/visit/shr_trip"), card), canvasModel.LINK_REFUSED)
+    assert.equal(canvasModel.linkWords(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), card), LINK_NOT_OPENED)
     assert.deepEqual(calls.openLink, [
       [item.id, 7, "https://ferry.example/book?day=fri"],
       [item.id, 7, "https://cyfr.example/visit/shr_trip"],
@@ -2124,7 +2213,7 @@ describe("a card's links", () => {
     ])
     const drawn = component("Prose")
     assert.match(drawn, /prose\(card\.text, cyfr\.links\(card\.text\)\)/)
-    assert.match(drawn, /<button key=\{index\} className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)\.then\(say\)\}>/)
+    assert.match(drawn, /<button key=\{index\} className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(say\)\}>/)
     assert.match(component("CardItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
     assert.doesNotMatch(page(), /<p className="text">\{card\.text\}<\/p>/)
   })
@@ -2134,12 +2223,31 @@ describe("a card's links", () => {
     const {cyfr, answers} = shell()
     answers.openLink.push({outcome: "refused", reason: "not_found"}, {outcome: "refused", reason: "not_found"})
     // A visit address still on the card at the revision the page holds.
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision), canvasModel.LINK_REFUSED)
+    assert.equal(canvasModel.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), canvasModel.LINK_REFUSED)
     // A card the page holds newer by the time the answer came.
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision + 1), LINK_GONE)
+    const missed = await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip")
+    assert.equal(canvasModel.linkWords(missed, {...note, revision: note.revision + 1}), LINK_GONE)
     assert.equal(canvasModel.LINK_REFUSED, "This link can't be opened from a card")
     assert.equal(LINK_GONE, "This card just changed: press the link again if it is still there")
-    assert.match(component("Prose"), /openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)/)
+  })
+  test("a link refused before the card's newer picture is drawn says the card changed once that picture is drawn, with no second press", async () => {
+    const item = {...workspace.picture.find((it) => it.kind === "card" && it.title === "Write the pages"), text: TEXT, revision: 7}
+    const at = (it) => titled(board(pictured(workspace, [...workspace.picture.filter((other) => other.id !== item.id), it])), it.title)
+    const note = at(item)
+    const {cyfr, calls, answers} = shell()
+    // A title-only change made revision 8; the page still draws 7 when CYFR's refusal comes.
+    answers.openLink.push({outcome: "refused", reason: "not_found"})
+    const missed = await openLink(cyfr, note, "https://ferry.example/book?day=fri")
+    assert.deepEqual(missed, {revision: 7, refused: true})
+    assert.equal(canvasModel.linkWords(missed, note), canvasModel.LINK_REFUSED)
+    // Revision 8 is drawn: the same press's line says the card changed.
+    assert.equal(canvasModel.linkWords(missed, at({...item, title: "Write the four pages", revision: 8})), LINK_GONE)
+    assert.equal(calls.openLink.length, 1)
+    // The page reads the line against the card it draws, not as the answer came.
+    const drawn = component("Prose")
+    assert.match(drawn, /const \[missed, say\] = useSaid<Missed>\(\);/)
+    assert.match(drawn, /\{missed !== null && <span className="reason bad"> \{linkWords\(missed, card\)\}<\/span>\}/)
+    assert.doesNotMatch(drawn, /latest/)
   })
   test("a link is drawn exactly where the SDK placed it, with no search of the text: each address once, where it is", () => {
     const TWO = "see https://example.org/a and https://example.org"
