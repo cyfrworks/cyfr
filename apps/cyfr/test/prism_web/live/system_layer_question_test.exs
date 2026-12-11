@@ -785,6 +785,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           path
           |> String.replace(":athanor", route)
           |> String.replace(":ref", "r:local.tables:1.0.0")
+          |> String.replace(":share", Prima.UUID7.generate_id("shr"))
           |> then(&if(id, do: String.replace(&1, ":id", id), else: &1))
 
         {entry, url}

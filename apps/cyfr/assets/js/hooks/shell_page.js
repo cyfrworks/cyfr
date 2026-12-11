@@ -19,7 +19,8 @@
 // thread's address, `/a/<athanor>/workspace/<id>`, a workspace thread's or
 // a shared thread's, is a desktop address too, handed to the shell as
 // `switch_canvas` naming that thread, marked `first` when it is the address
-// the shell itself begins at.
+// the shell itself begins at. A visit's address, `/visit/<share>`, is
+// handed to the shell as `open_visit` naming the share.
 // Each is read when the hook mounts and after each move of the page.
 //
 // The shell's `download` (a thread's canvas showing a file that is no
@@ -71,6 +72,10 @@ export function desktopKey(event) {
 const DESKTOP = /^\/(?:a(?:\/[^/]+)?)?\/?$/
 const THREAD = /^\/a\/[^/]+\/workspace\/([^/]+)\/?$/
 
+// A visit's address, `/visit/<share>`, which names the share and nothing
+// after it.
+const VISIT = /^\/visit\/([^/]+)$/
+
 // A desktop address of this origin as a URL, or null.
 function desktopUrl(href, origin) {
   let url
@@ -110,6 +115,23 @@ export function threadOf(href, origin) {
     return null
   }
   const named = url.origin === origin && THREAD.exec(url.pathname)
+  if (!named) return null
+  try {
+    return decodeURIComponent(named[1])
+  } catch {
+    return null
+  }
+}
+
+// The share a visit's address of this origin names, or null.
+export function visitOf(href, origin) {
+  let url
+  try {
+    url = new URL(href, origin)
+  } catch {
+    return null
+  }
+  const named = url.origin === origin && VISIT.exec(url.pathname)
   if (!named) return null
   try {
     return decodeURIComponent(named[1])
@@ -179,6 +201,11 @@ const ShellPage = {
       if (ask) this.pushEvent("shell_key", ask)
       const thread = threadOf(href, window.location.origin)
       if (thread) this.pushEvent("switch_canvas", first ? {canvas: thread, first: true} : {canvas: thread})
+      // A navigation stops twice at its address (the move's stop, then the
+      // new page's join's), so a visit is handed once per address reached.
+      const share = visitOf(href, window.location.origin)
+      if (share && share !== this._visit) this.pushEvent("open_visit", {share})
+      this._visit = share
     }
 
     const shown = (href) => {
