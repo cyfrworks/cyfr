@@ -1033,6 +1033,52 @@ defmodule Sanctum.TinctureAuth do
 
   defp standing_page_frame?(_row, _digest, _now), do: false
 
+  @doc """
+  The page of the shared thread a verified asset credential names
+  (`verify_asset_credential/3`), for every route that serves under one:
+  answered only while the credential's person holds a seat in the thread
+  now and the credential's digest is the thread's page now, and only for
+  the version `wanted` names (`[publisher, name, version]`, nil for the
+  page's own), read from the thread's copy
+  (`Sanctum.SharedThreads.page/3`), whatever the person installed.
+  Answers the context the copy is read under, and the copy's segments,
+  manifest and reference. A seat or a digest that fails is `:not_found`,
+  as no thread is, so neither says which check failed; a store that could
+  not say is `:unavailable`.
+
+  The copy lies in the server's global storage, which the system actor
+  alone opens, so it is read under the server's own context
+  (`Sanctum.Context.internal/1`), at the segments the thread's row names
+  and nothing else of the path.
+  """
+  @spec shared_page(Prima.Instance.t(), asset_authority(), [String.t()] | nil) ::
+          {:ok, Context.t(),
+           %{segments: [String.t()], manifest: map(), reference: tincture_version()}}
+          | {:error, :not_found | :unavailable}
+  def shared_page(
+        %Prima.Instance{} = instance,
+        %{user_id: user_id, thread: thread, version_digest: digest},
+        wanted
+      )
+      when is_binary(thread) do
+    case Sanctum.SharedThreads.page(instance, user_id, thread) do
+      {:ok, %{version_digest: ^digest, reference: reference} = page} ->
+        if is_nil(wanted) or wanted == [reference.publisher, reference.name, reference.version],
+          do:
+            {:ok, Context.internal(instance),
+             %{segments: page.segments, manifest: page.manifest, reference: reference}},
+          else: {:error, :not_found}
+
+      {:error, {:unavailable, _}} ->
+        {:error, :unavailable}
+
+      _not_seated_or_another_page ->
+        {:error, :not_found}
+    end
+  end
+
+  def shared_page(_instance, _authority, _wanted), do: {:error, :not_found}
+
   # A shared thread's page is served for a frame bound to that thread
   # alone; a version of the person's own names no shared thread.
   defp page_thread?(%{thread: thread}, %{thread: thread}) when is_binary(thread), do: true

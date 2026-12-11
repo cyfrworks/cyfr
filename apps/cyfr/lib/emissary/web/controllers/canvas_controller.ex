@@ -15,7 +15,7 @@ defmodule Emissary.Web.CanvasController do
   digest is still the credential's and it declares the canvas block. A
   shared thread's page is read from the thread's copy, while the person
   holds a seat there now and the digest is the thread's page now
-  (`Emissary.Web.TinctureController.shared_page/3`), whatever they
+  (`Sanctum.TinctureAuth.shared_page/3`), whatever they
   installed; a person removed and seated again reads it through a fresh
   frame. Every
   refusal is 404 with an empty body, whatever its cause, so the page says
@@ -66,7 +66,7 @@ defmodule Emissary.Web.CanvasController do
 
   use Emissary.Web, :controller
 
-  import Emissary.Web.TinctureController, only: [asset_context: 4, shared_page: 3]
+  import Emissary.Web.TinctureController, only: [asset_context: 4]
 
   alias Emissary.Web.TinctureAssets
 
@@ -131,13 +131,14 @@ defmodule Emissary.Web.CanvasController do
 
   # The version the frame opened: a shared thread's page, read from the
   # thread's copy while the person holds a seat there and the digest is
-  # the page's (`Emissary.Web.TinctureController.shared_page/3`); any
+  # the page's (`Sanctum.TinctureAuth.shared_page/3`); any
   # other, in the credential's athanor (`canvas_version/3`).
   defp page_version(instance, %{thread: thread} = authority, frame, _client_ip, _entry)
        when is_binary(thread) do
     %{publisher: publisher, name: name, version: version} = frame.reference
 
-    with {:ok, ctx, copy} <- shared_page(instance, authority, [publisher, name, version]),
+    with {:ok, ctx, copy} <-
+           Sanctum.TinctureAuth.shared_page(instance, authority, [publisher, name, version]),
          {:ok, page} <- a_page(copy.manifest, [publisher, name, version], copy.segments),
          do: {:ok, ctx, page}
   end
