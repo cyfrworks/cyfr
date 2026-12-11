@@ -11,7 +11,6 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {links} from "../../js/sdk/wire.js"
 import {fixture} from "../sdk/support.mjs"
 
 import {
@@ -93,7 +92,9 @@ function sdk() {
     show(file) {
       calls.show.push(file)
     },
-    links,
+    // cyfr.links's answer, each link with its place (the SDK's own tests
+    // hold its grammar); the model reads it only as prose's argument.
+    links: () => [],
     openLink(card, revision, url) {
       calls.openLink.push([card, revision, url])
       return Promise.resolve(answers.shift() ?? {outcome: "opened"})
@@ -487,11 +488,11 @@ describe("a card's links", () => {
     "Not javascript:alert(1), not www.ferry.example, not https://ada@ferry.example/ and not ferry.example/https://x"
   const note = card(board(pictured([...workspace.picture, told("kb_links", 7, {title: "Ferry", text: TEXT})])), "Ferry")
 
-  test("draw a web address and a visit address as links, in place; a javascript: address and words that only resemble one stay text", () => {
-    const found = links(TEXT)
-    assert.deepEqual(found, ["https://ferry.example/book?day=fri", "https://cyfr.example/visit/shr_trip"])
+  test("draw each link the SDK found where it placed it, and the words around it as text", () => {
+    // cyfr.links(TEXT) as the SDK answers it: each link with its place.
+    const found = [{url: "https://ferry.example/book?day=fri", start: 12, end: 46}, {url: "https://cyfr.example/visit/shr_trip", start: 61, end: 96}]
     const pieces = prose(TEXT, found)
-    assert.deepEqual(pieces.filter((piece) => "link" in piece).map((piece) => piece.link), found)
+    assert.deepEqual(pieces.filter((piece) => "link" in piece).map((piece) => piece.link), found.map((link) => link.url))
     assert.equal(pieces.map((piece) => piece.link ?? piece.text).join(""), TEXT)
     assert.deepEqual(prose("No address here", []), [{text: "No address here"}])
     assert.deepEqual(prose("", []), [])
@@ -528,6 +529,14 @@ describe("a card's links", () => {
     assert.equal(model.LINK_REFUSED, "This link can't be opened from a card")
     assert.equal(LINK_GONE, "This card just changed: press the link again if it is still there")
     assert.match(component("Prose"), /openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)/)
+  })
+  test("a link is drawn exactly where the SDK placed it, with no search of the text: each address once, where it is", () => {
+    const TWO = "see https://example.org/a and https://example.org"
+    const placed = [{url: "https://example.org/a", start: 4, end: 25}, {url: "https://example.org", start: 30, end: 49}]
+    assert.deepEqual(prose(TWO, placed), [{text: "see "}, {link: "https://example.org/a"}, {text: " and "}, {link: "https://example.org"}])
+    // An address inside a word before the one the SDK found stays text.
+    const INSIDE = "xhttps://example.org then https://example.org"
+    assert.deepEqual(prose(INSIDE, [{url: "https://example.org", start: 26, end: 45}]), [{text: "xhttps://example.org then "}, {link: "https://example.org"}])
   })
 })
 

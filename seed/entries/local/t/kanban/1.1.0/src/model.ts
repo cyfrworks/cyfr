@@ -17,8 +17,9 @@ export interface Sdk {
   card(acts: Act[]): Promise<Sent>;
   // A file of a card, by its item's id: CYFR's large view or a download.
   show(file: string): void;
-  // The links of a text, a card's, for the page to draw, in order.
-  links(text: string): string[];
+  // The links of a text, a card's, for the page to draw, each with its
+  // place in it, in order and never overlapping.
+  links(text: string): Link[];
   // Asks CYFR to open a link drawn from a card's text, read at the card's
   // `revision`: CYFR opens it only when that card's stored text at that
   // revision holds it.
@@ -765,19 +766,25 @@ export function showFile(sdk: Sdk, file: { id: string }): void {
   sdk.show(file.id);
 }
 
+// A link `links` found in a text: its address, and where it stands there,
+// `text.slice(start, end)` being the address.
+export interface Link {
+  url: string;
+  start: number;
+  end: number;
+}
+
 // A card's text as it is drawn: its words, and each link `links` found in
-// it, in order, a link standing where it stands in the text.
+// it, drawn at the place the SDK answered, the text searched for nothing.
 export type Piece = { text: string } | { link: string };
 
-export function prose(words: string, links: string[]): Piece[] {
+export function prose(words: string, links: Link[]): Piece[] {
   const pieces: Piece[] = [];
   let from = 0;
-  for (const link of links) {
-    const at = words.indexOf(link, from);
-    if (at < 0) continue;
-    if (at > from) pieces.push({ text: words.slice(from, at) });
-    pieces.push({ link });
-    from = at + link.length;
+  for (const { url, start, end } of links) {
+    if (start > from) pieces.push({ text: words.slice(from, start) });
+    pieces.push({ link: url });
+    from = end;
   }
   if (from < words.length) pieces.push({ text: words.slice(from) });
   return pieces;
