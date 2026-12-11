@@ -9,10 +9,13 @@ defmodule Arca.FrameState do
   ## Scopes
 
   A scope is a workspace thread's id, the Daily shelf's
-  `daily:<athanor_id>` (one across every day), or a shared or pair
-  thread's id. An own thread's and the shelf's rows are the person's
-  athanor's; a shared thread's hold no athanor. A tincture's scope
-  (`t:`) is not stored here yet: it is `:not_found`.
+  `daily:<athanor_id>` (one across every day), a shared or pair
+  thread's id, or a tincture's, `t:<athanor_id>:<canvas_key>`
+  (`tincture_scope/3`): the tincture by publisher and name in its
+  owner's athanor, the one state its owner's frames of no thread and
+  every visit of a share of it put and read. An own thread's, the
+  shelf's and a tincture's rows are the athanor's that owns them; a
+  shared thread's hold no athanor.
 
   ## The head
 
@@ -38,7 +41,14 @@ defmodule Arca.FrameState do
       credential's. Which canvas draws an own thread is held by the
       credential: each change of it revokes the frames it no longer
       draws (`Arca.ThreadStorage.name_workspace/4`, and a layout's
-      publication in `Arca.Layouts`).
+      publication in `Arca.Layouts`). At a tincture's scope the
+      credential is bound to no thread and either names no share, so it
+      is the owner's frame and the scope is its own tincture's in the
+      actor's athanor, or names a share, so it is a visit: the scope is
+      the share's tincture's in the share's athanor, and the share
+      admits the credential's person now (`Arca.Shares.admits?/2`). A
+      visit's rows are the share's athanor's, named from the share the
+      credential row names, never from the actor or an argument.
     * Aqua's (`{:turn, turn_id, standing}`): the turn held at the fence
       `standing` carries, with its stamp standing under its `grant:` and
       `verify:` (`Arca.TurnStorage.standing_held!/3`, as a shared
@@ -48,8 +58,9 @@ defmodule Arca.FrameState do
       a send.
 
   So a put admitted before a revoke, a close, a page replaced, a thread
-  deleted or a turn ended or moved, and committed after it, writes,
-  stamps and publishes nothing.
+  deleted, a turn ended or moved, a share revoked or narrowed or a
+  visitor's seat ended, and committed after it, writes, stamps and
+  publishes nothing. Aqua writes no tincture's state.
 
   ## The seat seam
 
@@ -89,7 +100,7 @@ defmodule Arca.FrameState do
   import Ecto.Query
 
   alias Arca.Repo
-  alias Arca.Schemas.{FrameCredential, Message, Thread}
+  alias Arca.Schemas.{FrameCredential, Message, Share, Thread}
   alias Arca.Schemas.FrameState, as: Row
 
   @event [:cyfr, :arca, :frame_state, :changed]
@@ -101,6 +112,18 @@ defmodule Arca.FrameState do
   @tincture "t:"
   @consumer "crew_delivery"
   @record_kind "canvas_send"
+
+  @doc """
+  The scope of the tincture `publisher`/`name` in the actor's athanor,
+  its owner's: `t:<athanor_id>:<canvas_key>` (`Prima.EntryRef.canvas_key/2`).
+  A key names no version, so a new version keeps the state. A visit's is
+  its share's owner's, so the caller passes the owner's actor.
+  """
+  @spec tincture_scope(Prima.Actor.t(), String.t(), String.t()) :: String.t()
+  def tincture_scope(%Prima.Actor{athanor_id: athanor_id}, publisher, name)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(publisher) and
+             is_binary(name),
+      do: scope_in(athanor_id, publisher, name)
 
   @typedoc """
   Who writes: a frame by its credential row, or Aqua's turn under its
@@ -383,8 +406,8 @@ defmodule Arca.FrameState do
   defp writing!(actor, {:frame, credential_id}, scope) when is_binary(credential_id) do
     {kind, thread} = place!(actor, scope)
     credential = credential!(actor, credential_id)
-    framed!(actor, kind, thread, scope, credential)
-    owned(actor, kind, credential.user_id, "person")
+    owner = framed!(actor, kind, thread, scope, credential)
+    %{kind: kind, owner: owner, by: credential.user_id, by_kind: "person"}
   end
 
   defp writing!(actor, {:turn, turn_id, %{fence: fence} = standing}, scope)
@@ -397,23 +420,17 @@ defmodule Arca.FrameState do
         [] -> Repo.rollback(:not_found)
       end
 
-    kind =
+    {kind, owner} =
       cond do
-        home.kind == "daily" and scope == @shelf <> actor.athanor_id -> :shelf
-        home.kind == "workspace" and scope == home.id -> :own
-        true -> seated!(actor, scope)
+        home.kind == "daily" and scope == @shelf <> actor.athanor_id -> {:shelf, actor.athanor_id}
+        home.kind == "workspace" and scope == home.id -> {:own, actor.athanor_id}
+        true -> {seated!(actor, scope), nil}
       end
 
-    owned(actor, kind, actor.user_id, "agent")
+    %{kind: kind, owner: owner, by: actor.user_id, by_kind: "agent"}
   end
 
   defp writing!(_actor, _writer, _scope), do: Repo.rollback(:not_found)
-
-  defp owned(_actor, :shared, by, by_kind),
-    do: %{kind: :shared, owner: nil, by: by, by_kind: by_kind}
-
-  defp owned(actor, kind, by, by_kind),
-    do: %{kind: kind, owner: actor.athanor_id, by: by, by_kind: by_kind}
 
   # Aqua at a shared thread: the person's seat, read under the thread's
   # lock, in an open thread.
@@ -433,15 +450,15 @@ defmodule Arca.FrameState do
   end
 
   # Which place a scope names, its thread held: the actor's shelf, a
+  # tincture's scope, whose owner the frame's credential row decides, a
   # shared thread (its lock taken first), or the actor's own workspace
-  # thread. A tincture's scope, a daily thread's id and anything else are
-  # not found.
+  # thread. A daily thread's id and anything else are not found.
   # arca:db-raise-ok inside the caller's transaction
   defp place!(actor, @shelf <> athanor_id) do
     if athanor_id == actor.athanor_id, do: {:shelf, nil}, else: Repo.rollback(:not_found)
   end
 
-  defp place!(_actor, @tincture <> _rest), do: Repo.rollback(:not_found)
+  defp place!(_actor, @tincture <> _rest), do: {:tincture, nil}
 
   defp place!(actor, scope) do
     case Arca.SharedThreads.lock!(scope) do
@@ -480,21 +497,78 @@ defmodule Arca.FrameState do
     end
   end
 
-  # The credential bound to the scope, and its parent standing.
+  # The credential bound to the scope, and its parent standing: answers
+  # whose rows the scope's are, nil for a shared thread's.
   # arca:db-raise-ok inside the caller's transaction
-  defp framed!(_actor, :shelf, nil, _scope, %FrameCredential{thread: "daily"}), do: :ok
+  defp framed!(actor, :shelf, nil, _scope, %FrameCredential{thread: "daily"}),
+    do: actor.athanor_id
 
-  defp framed!(_actor, :own, %Thread{id: id}, id, %FrameCredential{thread: id}), do: :ok
+  defp framed!(actor, :own, %Thread{id: id}, id, %FrameCredential{thread: id}),
+    do: actor.athanor_id
 
   defp framed!(_actor, :shared, %Thread{id: id} = thread, id, %FrameCredential{thread: id} = row) do
     cond do
       thread.archived_at -> Repo.rollback(:archived)
       thread.page_digest != row.version_digest -> Repo.rollback(:not_found)
-      true -> :ok
+      true -> nil
+    end
+  end
+
+  # The owner's frame of no thread: its own tincture, in its athanor.
+  defp framed!(
+         actor,
+         :tincture,
+         nil,
+         scope,
+         %FrameCredential{thread: nil, share_id: nil} = row
+       ) do
+    if scope == tincture_scope(actor, row.publisher, row.name),
+      do: actor.athanor_id,
+      else: Repo.rollback(:not_found)
+  end
+
+  # A visit's frame: the share its row names, its tincture's scope in the
+  # share's athanor, and the share admitting the row's person now.
+  defp framed!(
+         _actor,
+         :tincture,
+         nil,
+         scope,
+         %FrameCredential{thread: nil, share_id: share_id, user_id: user_id}
+       )
+       when is_binary(share_id) do
+    case visited(share_id) do
+      %{athanor_id: owner, publisher: publisher, name: name}
+      when is_binary(publisher) and is_binary(name) ->
+        if scope == scope_in(owner, publisher, name) and
+             Arca.Shares.admits?(share_id, user_id),
+           do: owner,
+           else: Repo.rollback(:not_found)
+
+      _absent_or_a_key ->
+        Repo.rollback(:not_found)
     end
   end
 
   defp framed!(_actor, _kind, _thread, _scope, _credential), do: Repo.rollback(:not_found)
+
+  # The one spelling of a tincture's scope (`tincture_scope/3`): for a
+  # visit, the athanor is the share's, read from its row.
+  defp scope_in(athanor_id, publisher, name),
+    do: @tincture <> athanor_id <> ":" <> Prima.EntryRef.canvas_key(publisher, name)
+
+  # The tincture a visit's share names and the athanor it is in, by the
+  # share's id the visitor's credential row holds.
+  # arca:unscoped-ok a visit's share is another athanor's, read by the id its visitor's frame credential row names, after that row was read in the actor's athanor; its athanor names the rows the visit reads and writes.
+  # arca:db-raise-ok inside the caller's transaction
+  defp visited(share_id) do
+    Repo.one(
+      from(s in Share,
+        where: s.id == ^share_id,
+        select: %{athanor_id: s.athanor_id, publisher: s.publisher, name: s.name}
+      )
+    )
+  end
 
   # ---- the read --------------------------------------------------------------
 
@@ -524,12 +598,11 @@ defmodule Arca.FrameState do
   defp selected(_other), do: {:error, :not_found}
 
   # Whose rows the reader may read at the scope: nil for a shared
-  # thread's, else the actor's athanor.
+  # thread's, a visit's share's athanor for a visit, else the actor's.
   # arca:db-raise-ok inside the caller's transaction
   defp reading(actor, {:frame, credential_id}, scope) when is_binary(credential_id) do
     {kind, thread} = place!(actor, scope)
-    framed!(actor, kind, thread, scope, credential!(actor, credential_id))
-    {:ok, if(kind == :shared, do: nil, else: actor.athanor_id)}
+    {:ok, framed!(actor, kind, thread, scope, credential!(actor, credential_id))}
   end
 
   # A seat is the actor's own person's: an id naming anyone else reads

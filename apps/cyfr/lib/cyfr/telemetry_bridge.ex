@@ -474,6 +474,16 @@ defmodule Cyfr.TelemetryBridge do
       else: [:dropped]
   end
 
+  # A committed put of a tincture's state (`t:`,
+  # `Arca.FrameState.tincture_scope/3`), on the scope's row of its CYFR,
+  # which its owner's window and every visitor of a share of it hear:
+  # never the owner's tenant row, which no visitor hears.
+  defp messages([:cyfr, :arca, :frame_state, :changed], _measurements, %{scope: "t:" <> _} = meta) do
+    fields = Map.take(meta, [:scope, :key, :value, :revision, :by, :by_kind, :at])
+
+    [{:global, Bus.tincture_state(meta.scope), FrameState.global(Map.get(meta, :kind), fields)}]
+  end
+
   # A committed put of a frame's state, on its scope's row: the athanor's
   # for an own thread or the shelf, the thread's of its CYFR for a shared
   # thread, which no athanor holds.

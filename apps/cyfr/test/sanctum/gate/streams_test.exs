@@ -482,6 +482,42 @@ defmodule Sanctum.Gate.StreamsTest do
       })
     end
 
+    @visited "visited-app"
+
+    # An app reading its state and tells.
+    defp app_row!(ctx, name) do
+      tincture_row!(ctx, name, %{
+        "entry" => "index.html",
+        "streams" => [%{"name" => "frame.state"}, %{"name" => "frame.told"}]
+      })
+    end
+
+    # Ada's app `@visited`, shared with everyone, and Bob, who visits it:
+    # nothing of it is installed in Bob's athanor.
+    defp visit_page! do
+      owner = Cyfr.Test.ShareFixtures.person!("Ada")
+      visitor = Cyfr.Test.ShareFixtures.person!("Bob")
+      app_row!(owner.ctx, @visited)
+
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          owner.ctx,
+          &Sanctum.Shares.create(&1, %{audience: "everyone", tincture: "t:local.#{@visited}"})
+        )
+
+      %{owner: owner, visitor: visitor, share: share}
+    end
+
+    # The visitor's frame of the share, bound to no thread, at the owner's
+    # release of it (`visit_page!/0`'s).
+    defp visiting(%{owner: owner, visitor: visitor, share: share}) do
+      {:ok, %{release_digest: release}} =
+        Entries.get_entry(owner.ctx, @visited, "1.0.0", "local", "t")
+
+      caller = bound(visitor.ctx, @visited, :unbound)
+      %{caller | frame: Map.merge(caller.frame, %{version_digest: release, share_id: share.id})}
+    end
+
     # A canvas's frame bound to `thread`, its credential row `frc_streams`.
     defp bound(ctx, name, thread),
       do: %{framed(ctx, name) | frame_thread: thread, frame_credential: "frc_streams"}
@@ -580,21 +616,101 @@ defmodule Sanctum.Gate.StreamsTest do
       assert {:ok, %{scope: ^shared, athanor_id: nil, writer: ^writer}} =
                Sanctum.Streams.scope(bound(ctx, "any", shared))
 
+      tincture = Arca.FrameState.tincture_scope(Context.actor(ctx), "local", "any")
+
+      assert {:ok, %{scope: ^tincture, athanor_id: ^athanor, writer: ^writer}} =
+               Sanctum.Streams.scope(bound(ctx, "any", :unbound))
+
       validation = bound(ctx, "any", thread)
       validation = %{validation | frame: %{validation.frame | mode: :validation}}
 
-      for caller <- [ctx, validation, bound(ctx, "any", :unbound)],
+      for caller <- [ctx, validation],
           do: assert({:error, :not_found} = Sanctum.Streams.scope(caller))
     end
 
-    test "a frame of no thread is refused them until a tincture keeps state", %{ctx: ctx} do
-      canvas = state_canvas!(ctx, "unbound-canvas")
+    test "an app's frame of no thread is granted its tincture's scope on the tincture's rows, " <>
+           "with no subject, and refused with one, its own or another",
+         %{ctx: ctx} do
+      app = app_row!(ctx, "state-app")
+      caller = bound(ctx, app, :unbound)
+      scope = Arca.FrameState.tincture_scope(Context.actor(ctx), "local", app)
+
+      for {stream, row, base} <- [
+            {"frame.state", :tincture_state, "tincture_state:"},
+            {"frame.told", :tincture_told, "tincture_told:"}
+          ] do
+        assert {:ok, %Prima.StreamGrant{topic: ^row, subject: ^scope} = grant} =
+                 Sanctum.Gate.open_stream(caller, stream)
+
+        topic = Cyfr.Bus.granted_topic(Context.actor(caller), grant)
+        assert String.ends_with?(topic, ":" <> base <> scope)
+        refute topic =~ "tenant:"
+
+        for named <- [scope, Arca.FrameState.tincture_scope(Context.actor(ctx), "local", "other")] do
+          assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
+                   Sanctum.Gate.open_stream(caller, stream, named)
+
+          assert message == "The stream #{stream} does not take that subject"
+        end
+      end
+
+      # An app still opens no other stream that declares a shape.
+      assert {:error, %Prima.Refusal{class: :forbidden, reason: :canvas_stream}} =
+               Sanctum.Gate.open_stream(caller, "runs.changes")
+    end
+
+    test "a visit's frame is granted its share's tincture's scope in the owner's athanor, the " <>
+           "owner's window's, with no subject, and refused with one" do
+      %{owner: owner} = page = visit_page!()
+      caller = visiting(page)
+      scope = Arca.FrameState.tincture_scope(Context.actor(owner.ctx), "local", @visited)
+
+      assert {:ok, %{scope: ^scope, athanor_id: athanor}} = Sanctum.Streams.scope(caller)
+      assert athanor == owner.ctx.athanor_id
+
+      # The visitor's own window of the same tincture is another scope.
+      assert {:ok, %{scope: own}} =
+               Sanctum.Streams.scope(%{caller | frame: Map.delete(caller.frame, :share_id)})
+
+      refute own == scope
+
+      for {stream, row} <- [{"frame.state", :tincture_state}, {"frame.told", :tincture_told}] do
+        assert {:ok, %Prima.StreamGrant{topic: ^row, subject: ^scope}} =
+                 Sanctum.Gate.open_stream(caller, stream)
+
+        for named <- [scope, own] do
+          assert {:error, %Prima.Refusal{class: :invalid_argument}} =
+                   Sanctum.Gate.open_stream(caller, stream, named)
+        end
+      end
+    end
+
+    test "a visit's frame is refused every other stream, the visitor's own athanor's among them" do
+      page = visit_page!()
+      caller = visiting(page)
+
+      for stream <- ["files.changes", "vault.changes", "cards.changes", "runs.changes"] do
+        assert {:error,
+                %Prima.Refusal{class: :forbidden, reason: :canvas_stream, message: message}} =
+                 Sanctum.Gate.open_stream(caller, stream)
+
+        assert message =~ "alone", stream
+      end
+    end
+
+    test "a visit's grant ends at the revalidation after a revoke: the scope and both streams " <>
+           "are refused" do
+      %{owner: owner, share: share} = page = visit_page!()
+      caller = visiting(page)
+      assert {:ok, _grant} = Sanctum.Gate.open_stream(caller, "frame.state")
+
+      :ok =
+        Sanctum.TestContext.confirming(owner.ctx, &Sanctum.Shares.revoke(&1, share.id))
+
+      assert {:error, :not_found} = Sanctum.Streams.scope(caller)
 
       for stream <- ["frame.state", "frame.told"] do
-        assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
-                 Sanctum.Gate.open_stream(bound(ctx, canvas, :unbound), stream)
-
-        assert message =~ "bound to none"
+        assert {:error, %Prima.Refusal{}} = Sanctum.Gate.open_stream(caller, stream)
       end
     end
 

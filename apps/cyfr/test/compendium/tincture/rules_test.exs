@@ -1058,6 +1058,32 @@ defmodule Compendium.Tincture.RulesTest do
       end
     end
 
+    test "an app names frame.state and frame.told, with no subject, and no other that declares one" do
+      table = Sanctum.Catalog.streams()
+
+      for frame <- [%{"capabilities" => ["pointer_lock"]}, %{}] do
+        both = declared(frame, [%{"name" => "frame.state"}, %{"name" => "frame.told"}])
+        assert Rules.check_streams(both, table) == :ok
+        assert Compendium.tincture_check_streams(both, table) == :ok
+
+        for name <- ["frame.state", "frame.told"] do
+          assert {:error, {:invalid_tincture, _}} =
+                   Rules.check_streams(
+                     declared(frame, [%{"name" => name, "subject" => "*"}]),
+                     table
+                   ),
+                 "#{name} took a subject"
+        end
+
+        for name <- ["cards.changes", "runs.changes", "files.changes"] do
+          assert Rules.check_streams(
+                   declared(frame, [%{"name" => "frame.state"}, %{"name" => name}]),
+                   table
+                 ) == shaped_refusal(name)
+        end
+      end
+    end
+
     test "is a canvas's to declare, and a stream without one stays any tincture's" do
       table = canvas_table()
 
