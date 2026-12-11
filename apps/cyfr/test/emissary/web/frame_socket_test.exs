@@ -1849,9 +1849,10 @@ defmodule Emissary.Web.FrameSocketTest do
 
       assert %{"reason" => "invalid_argument"} = put!(mine, 4, "", "e", 0)
 
-      # A stale refusal's row keeps its words, never the key's value.
-      stale = Prima.Refusal.message({:stale, 0})
-      assert [_, _] = refusals = Enum.filter(log_rows(source.user_id), &(&1.error == stale))
+      # A stale refusal's row keeps its words, each naming the revision that
+      # stood, never the key's value.
+      stale = [Prima.Refusal.message({:stale, second}), Prima.Refusal.message({:stale, 0})]
+      assert [_, _] = refusals = Enum.filter(log_rows(source.user_id), &(&1.error in stale))
       for row <- refusals, do: refute(inspect(row) =~ "plan-b-5e1d")
     end
 
