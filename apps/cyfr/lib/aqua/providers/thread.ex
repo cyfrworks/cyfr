@@ -1712,14 +1712,62 @@ defmodule Aqua.Providers.Thread do
   defp place_page(ctx, id, %{"canvas" => canvas} = args) when is_binary(canvas) do
     with {:ok, turn} <- soul_turn(ctx, args),
          :ok <- not_own(ctx, turn, id),
-         {:ok, placed} <-
-           Sanctum.SharedThreads.set_page(id, ctx, canvas, {:turn, turn.id, turn.fence}) do
-      {:ok, %{thread: id, page: placed.page_ref}}
+         {:ok, version} <- page_version(ctx, canvas),
+         {:ok, _thread} <-
+           Sanctum.SharedThreads.set_page(id, ctx, version, %{turn_id: turn.id, fence: turn.fence}) do
+      %{publisher: publisher, name: name, version: number} = version.reference
+      {:ok, %{thread: id, page: Prima.EntryRef.build("t", publisher, name, number)}}
     end
   end
 
   defp place_page(_ctx, _id, _args),
     do: {:error, {:invalid_argument, "page takes a thread and the canvas placed there"}}
+
+  # The canvas version `canvas` names, read from the person's own
+  # registry: its reference, its release digest, its manifest and its
+  # declaration, which `set_page/4` holds to a canvas's.
+  defp page_version(ctx, canvas) do
+    case Prima.EntryRef.parse(canvas) do
+      {:ok, %Prima.EntryRef{kind: "t", namespace: publisher, name: name, version: version}}
+      when is_binary(version) ->
+        installed(ctx, canvas, %{publisher: publisher, name: name, version: version})
+
+      _no_version ->
+        {:error,
+         {:invalid_argument,
+          "canvas is one of your canvas versions, its reference with its version"}}
+    end
+  end
+
+  defp installed(ctx, canvas, reference) do
+    case Compendium.inspect_entry(ctx, canvas) do
+      {:ok, %{"release_digest" => digest, "manifest" => stored}} ->
+        manifest = manifest(stored)
+
+        case Compendium.tincture_declaration(manifest) do
+          {:ok, declaration} ->
+            {:ok,
+             %{
+               reference: reference,
+               version_digest: digest,
+               manifest: manifest,
+               declaration: declaration
+             }}
+
+          {:error, _not_a_tincture} ->
+            {:error, {:invalid_argument, "Only a canvas is a thread's page"}}
+        end
+
+      {:error, {:not_found, _entry}} ->
+        {:error, {:not_found, "canvas", canvas}}
+
+      {:error, _} = unread ->
+        unread
+    end
+  end
+
+  defp manifest(stored) when is_map(stored), do: stored
+  defp manifest(stored) when is_binary(stored), do: Jason.decode!(stored)
 
   # A thread's state as Aqua reads it (`Arca.FrameState.read/4`): every
   # key or one, newest first, the head never among them, cut at the bytes

@@ -743,8 +743,13 @@ defmodule Aqua.Providers.ThreadsTest do
 
     assert thread_id == thread.id
     assert page_of(thread.id) == page
-    assert {:ok, %{page_ref: ^page}} = SharedThreads.get(Instances.a(), reader, thread.id)
-    assert {:ok, %{page_ref: ^page}} = SharedThreads.get(Instances.a(), other, thread.id)
+    assert page == "t:local.kanban:1.0.0"
+
+    # Every seat reads the one copy the thread's row names.
+    for person <- [reader, other] do
+      assert {:ok, %{reference: %{publisher: "local", name: "kanban", version: "1.0.0"}}} =
+               SharedThreads.page(Instances.a(), person, thread.id)
+    end
   end
 
   # Fires once, in the calling process, after the first read of the

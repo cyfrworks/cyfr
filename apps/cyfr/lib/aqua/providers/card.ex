@@ -447,7 +447,8 @@ defmodule Aqua.Providers.Card do
   # (`Arca.TurnStorage.join_read/3`). Each field names the member who set
   # it, by their page or by their Aqua, and no turn or execution.
   defp of_shared(ctx, turn, thread_id, %{"card" => key}) when is_binary(key) do
-    with {:ok, %{cards: [entry]}} <- shared_cards(ctx, turn, thread_id, card: key),
+    with {:ok, _canvas} <- shared_page(ctx, turn, thread_id),
+         {:ok, %{cards: [entry]}} <- shared_cards(ctx, turn, thread_id, card: key),
          {:ok, keys} <- shared_related(ctx, turn, thread_id, entry.card) do
       {:ok, %{card: shared_whole(entry, keys), read_threads: []}}
     end
@@ -457,29 +458,33 @@ defmodule Aqua.Providers.Card do
     closed? = args["closed"] == true
 
     with {:ok, cursor} <- cursor(args["cursor"], closed?),
-         {:ok, thread} <- seated(ctx, turn, thread_id),
-         {:ok, %{cards: entries}} <- shared_cards(ctx, turn, thread_id, []) do
-      answer = page(entries, closed?, cursor, thread.page_ref, &shared_item/2)
+         {:ok, %{cards: entries}} <- shared_cards(ctx, turn, thread_id, []),
+         {:ok, canvas} <- shared_page(ctx, turn, thread_id) do
+      answer = page(entries, closed?, cursor, canvas, &shared_item/2)
       {:ok, %{answer | read_threads: []}}
     end
   end
 
-  # The thread under the person's seat; its page is the canvas its copy
-  # names, none for a thread whose page was never copied.
-  defp seated(ctx, turn, thread_id) do
-    case Sanctum.SharedThreads.get(ctx.instance, turn.requested_by, thread_id) do
-      {:ok, thread} -> {:ok, thread}
-      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", thread_id}}
-      {:error, _} = refused -> refused
+  # The thread's page, from its copy (`Sanctum.SharedThreads.page/3`):
+  # none for a thread whose page was never copied.
+  defp shared_page(ctx, turn, thread_id) do
+    case Sanctum.SharedThreads.page(ctx.instance, turn.requested_by, thread_id) do
+      {:ok, %{reference: %{publisher: publisher, name: name, version: version}}} ->
+        {:ok, Prima.EntryRef.build("t", publisher, name, version)}
+
+      {:error, {:not_found, "Page", _thread_id}} ->
+        {:ok, nil}
+
+      {:error, {:not_found, _what, _id}} ->
+        {:error, {:not_found, "thread", thread_id}}
+
+      {:error, _} = refused ->
+        refused
     end
   end
 
-  defp shared_cards(ctx, turn, thread_id, opts) do
-    case Arca.Cards.read(
-           Prima.Actor.system(ctx.instance),
-           thread_id,
-           [seat: turn.requested_by] ++ opts
-         ) do
+  defp shared_cards(ctx, _turn, thread_id, opts) do
+    case Arca.Cards.read(Context.actor(ctx), thread_id, opts) do
       {:ok, read} ->
         {:ok, read}
 
@@ -503,23 +508,22 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  # Aqua's card rows in a shared thread, as the person's, under the turn's
-  # fence, which the seat side checks at its commit with the person's seat
-  # and the thread open, every row or none.
-  defp shared_put(ctx, turn, thread_id, entries) do
-    Arca.Cards.put(Prima.Actor.system(ctx.instance), turn.id, %{
-      thread: thread_id,
-      by: turn.requested_by,
-      actor: Context.actor(ctx),
-      fence: turn.fence,
-      cards: entries
-    })
-  end
+  # Aqua's card rows in a shared thread, as the athanor's person's, under
+  # the turn's fence, which the seat side checks at its commit with the
+  # person's seat and the thread open, every row or none.
+  defp shared_put(ctx, turn, thread_id, entries),
+    do:
+      Arca.Cards.put(Context.actor(ctx), turn.id, %{
+        thread: thread_id,
+        fence: turn.fence,
+        cards: entries
+      })
 
   # A shared thread the person holds no seat in, or one closed, is not
   # found, as a thread they never sat in.
-  defp shared_refusal(reason, thread_id) when reason in [:not_found, :not_member, :archived],
-    do: {:not_found, "thread", thread_id}
+  defp shared_refusal(reason, thread_id)
+       when reason in [:not_found, :thread_not_found, :archived],
+       do: {:not_found, "thread", thread_id}
 
   defp shared_refusal(reason, _thread_id), do: turn_refusal(reason)
 
