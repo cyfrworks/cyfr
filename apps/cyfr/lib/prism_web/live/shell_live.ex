@@ -894,11 +894,13 @@ defmodule PrismWeb.ShellLive do
   # this view holds live, or, for a canvas's `ready` or `failed`, holds
   # live or frozen (`reporting/3`). A canvas or validation frame's verb is
   # a canvas's; any other frame's is a tincture's, its request and its
-  # credential asked only from a frame the person sees (`app_ask/3`).
+  # credential asked only from a frame the person sees (`app_ask/3`). A
+  # visit's frame frozen when its verb arrives, posted while it showed, is
+  # answered as not run: no call of a visit's page waits forever.
   def handle_event("frame_verb", %{"frame" => frame_id, "message" => message}, socket)
       when is_binary(frame_id) do
     with {:ok, %{frame: ^frame_id} = decoded} <- Prima.TinctureWire.decode_shell_message(message),
-         {:ok, %{key: key} = frame} <- reporting(socket.assigns.frames, frame_id, decoded.verb) do
+         {:ok, %{key: key} = frame} <- reporting(socket.assigns.frames, frame_id, decoded) do
       cond do
         Frames.canvas_key?(key) ->
           {:noreply, canvas_verb(socket, frame, decoded)}
@@ -910,7 +912,11 @@ defmodule PrismWeb.ShellLive do
           {:noreply, shell_verb(socket, frame, decoded)}
       end
     else
-      _ -> {:noreply, drop_message(socket)}
+      {:not_run, frame, decoded} ->
+        {:noreply, socket |> drop_message() |> not_run(frame, decoded)}
+
+      _ ->
+        {:noreply, drop_message(socket)}
     end
   end
 
@@ -1319,20 +1325,25 @@ defmodule PrismWeb.ShellLive do
   # for a canvas's `ready` or `failed`, which report how its page loaded
   # and runs rather than act, a canvas frame held frozen too, since a
   # hidden canvas's page still loads and can fail; and for its `card`,
-  # which a frozen canvas is told did not run.
-  defp reporting(frames, frame_id, verb) do
+  # which a frozen canvas is told did not run. A visit's frame held frozen
+  # is `{:not_run, frame, decoded}`: whatever it posted is answered as not
+  # run.
+  defp reporting(frames, frame_id, %{verb: verb} = decoded) do
     case Frames.attribute(frames, frame_id) do
       {:ok, frame} ->
         {:ok, frame}
 
-      :error when verb in [:ready, :failed, :card] ->
-        case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
-          %{key: {:canvas, _}, state: :frozen} = frame -> {:ok, frame}
-          _another -> :error
-        end
-
       :error ->
-        :error
+        case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
+          %{key: {:canvas, _}, state: :frozen} = frame when verb in [:ready, :failed, :card] ->
+            {:ok, frame}
+
+          %{share: share, state: :frozen} = frame when is_binary(share) ->
+            {:not_run, frame, decoded}
+
+          _another ->
+            :error
+        end
     end
   end
 
@@ -1561,17 +1572,21 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # A visit address refused, whichever check refuses it first, is
+  # `:visit_refused`, so the person is told the one sentence alike.
   defp admit_link(ctx, frame, %{card: card, revision: revision, url: url}) do
+    kind = Prima.Links.kind(url, Sanctum.addresses(ctx.instance))
+
     with {:ok, framed} <- framed(ctx, frame),
          {:ok, item} <- Compendium.desktop_link(framed, card, revision),
          true <- url in Prima.Links.of(card_text(item)) do
-      case Prima.Links.kind(url, Sanctum.addresses(ctx.instance)) do
+      case kind do
         :web -> :web
         {:visit, share_id} -> visit_link(ctx, framed.frame_thread, share_id)
         :none -> :refused
       end
     else
-      _refused -> :refused
+      _refused -> if match?({:visit, _}, kind), do: :visit_refused, else: :refused
     end
   end
 
@@ -1594,15 +1609,18 @@ defmodule PrismWeb.ShellLive do
   # The visit `share_id` as the person may visit it now: its frame opened
   # as the active full launch; the owner's own window of the tincture, as
   # their list opens it, with no frame naming the share and no use of it;
-  # or nothing, in one sentence whatever refused it, the read or the
-  # frame's opening after it.
+  # or nothing, in one sentence whatever refused it, the read, the
+  # frame's opening after it or a held frame's resume, which forgets it.
   defp open_visit(socket, share_id) do
     ctx = socket.assigns.context
 
-    with {:ok, visit} <- Sanctum.TinctureAccess.get_shared(ctx, share_id, :active),
-         later = Frames.visit(ctx, socket.assigns.frames, share_id, visit),
-         %{} <- Frames.get(later, {:full, share_id}) do
-      put_frames(socket, later)
+    with {:ok, visit} <- Sanctum.TinctureAccess.get_shared(ctx, share_id, :active) do
+      later = Frames.visit(ctx, socket.assigns.frames, share_id, visit)
+      socket = put_frames(socket, later)
+
+      if Frames.get(later, {:full, share_id}),
+        do: socket,
+        else: put_flash(socket, :error, @no_longer_shared)
     else
       {:own, %{publisher: publisher, name: name}} -> focus_named(socket, publisher, name)
       _refused -> put_flash(socket, :error, @no_longer_shared)

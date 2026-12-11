@@ -805,7 +805,9 @@ defmodule Prism.Frames do
   name, and names the share (`share`). A visit refused at its opening,
   the share withdrawn since its read among the causes, holds no frame and
   changes nothing shown: `t` is answered as it was, and the caller tells
-  the person the refusal.
+  the person the refusal. A visit held frozen is resumed before it is
+  shown, so one refused at its resume is alike: its credential is
+  revoked, its frame forgotten, and the window shown stays as it was.
   """
   @spec visit(Context.t(), t(), String.t(), %{
           required(:tincture) => map(),
@@ -816,17 +818,25 @@ defmodule Prism.Frames do
       when is_binary(share_id) do
     key = {:full, share_id}
 
-    if Map.has_key?(t.frames, key) do
-      settle(ctx, activate(t, key))
-    else
-      case open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id) do
-        %{state: :live} = frame ->
-          t = t |> hold(%{frame | share: share_id}) |> remember_mint(frame)
-          settle(ctx, activate(t, key))
+    case get(t, key) do
+      %{state: :frozen} ->
+        case resume(ctx, t, key) do
+          {:ok, t} -> settle(ctx, activate(t, key))
+          {:error, _refused} -> forget(t, key)
+        end
 
-        _refused ->
-          t
-      end
+      %{} ->
+        settle(ctx, activate(t, key))
+
+      nil ->
+        case open_frame(ctx, key, visit_card(share_id, tincture), :full, 0, false, share_id) do
+          %{state: :live} = frame ->
+            t = t |> hold(%{frame | share: share_id}) |> remember_mint(frame)
+            settle(ctx, activate(t, key))
+
+          _refused ->
+            t
+        end
     end
   end
 
@@ -1044,17 +1054,24 @@ defmodule Prism.Frames do
         end
 
       {:thaw, key}, t ->
-        frame = get(t, key)
-
-        case TinctureAuth.resume_frame(ctx, frame.credential_id) do
-          {:ok, minted} ->
-            t |> thaw(key) |> rotated(key, minted)
-
-          {:error, reason} ->
-            revoke(ctx, frame.credential_id)
-            refuse(t, key, refusal(reason))
-        end
+        {_resumed, t} = resume(ctx, t, key)
+        t
     end)
+  end
+
+  # The frozen frame under `key` resumed: live with its bearer rotated, or,
+  # refused, its credential revoked and the frame showing the refusal.
+  defp resume(ctx, t, key) do
+    frame = get(t, key)
+
+    case TinctureAuth.resume_frame(ctx, frame.credential_id) do
+      {:ok, minted} ->
+        {:ok, t |> thaw(key) |> rotated(key, minted)}
+
+      {:error, reason} ->
+        revoke(ctx, frame.credential_id)
+        {:error, refuse(t, key, refusal(reason))}
+    end
   end
 
   @doc """

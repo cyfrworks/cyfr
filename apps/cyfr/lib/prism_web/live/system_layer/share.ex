@@ -367,7 +367,7 @@ defmodule PrismWeb.SystemLayer.Share do
 
   defp digest_id(source, thread) do
     pair = <<byte_size(source)::32, source::binary, thread::binary>>
-    "share-" <> Base.encode16(:crypto.hash(:sha256, pair), case: :lower)
+    "share-" <> Prima.Digest.sha256_hex(pair)
   end
 
   @doc """

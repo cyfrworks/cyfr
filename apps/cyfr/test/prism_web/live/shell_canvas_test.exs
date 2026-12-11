@@ -2342,6 +2342,40 @@ defmodule PrismWeb.ShellCanvasTest do
       refute render(view) =~ ~s(data-kind="request")
     end
 
+    test "a visit's credential and request that reach the shell after its window went behind " <>
+           "another are each answered as not run, once",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      share_id = share.id
+      render_hook(view, "open_visit", %{"share" => share_id})
+      %{state: :live, id: frame_id} = Frames.get(frames(view), {:full, share_id})
+
+      # Both were posted while the visit showed; the shell hears them after
+      # the person moved to their own clock, which froze the visit.
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+
+      assert %{state: :frozen, visible: false} = Frames.get(frames(view), {:full, share_id})
+
+      canvas_verb!(view, frame_id, :credential, %{"name" => "api"})
+      assert_push_event(view, "frame_credential", %{frame: ^frame_id, saved: false})
+
+      canvas_verb!(view, frame_id, :request, %{
+        "operation" => "vault.list",
+        "args" => %{},
+        "call" => 9
+      })
+
+      assert answer!(view, frame_id, "decided") == %{"call" => 9, "outcome" => "cancelled"}
+      assert assigns(view).credential_prompts == %{}
+      assert assigns(view).requests == %{}
+
+      render_click(view, "close_active_tincture", %{})
+
+      assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share_id})
+      refute_push_event(view, "frame_credential", %{}, 50)
+      refute_push_event(view, "canvas_answer", %{}, 50)
+    end
+
     test "a revoked share, an ended seat, one never offered and a made-up address each open " <>
            "nothing and say the same words",
          %{conn: conn, user: user, ada: ada, ada_person: ada_person, everyone: everyone} do
@@ -2773,6 +2807,30 @@ defmodule PrismWeb.ShellCanvasTest do
             do: %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
 
       assert answers == [expected, expected, expected]
+    end
+
+    test "a member who left the chat and presses a card's visit link before their shell hears " <>
+           "of it is answered not_found and told",
+         %{bob: bob, bob_conn: bob_conn, thread: thread, ada_person: ada_person} do
+      share = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
+      url = this_origin!() <> "/visit/" <> share.id
+
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [%{"title" => "Try", "text" => url}])
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      :ok = Cyfr.Test.ShareFixtures.leave!(thread, %{user: %{id: bob.user_id}})
+      link!(view, page.id, card, revision, url, 70)
+
+      assert answer!(view, page.id, "opened") ==
+               %{"call" => 70, "outcome" => "refused", "reason" => "not_found"}
+
+      assert flash(view) == "This tincture is no longer shared with you."
+      refute_push_event(view, "navigate", %{}, 50)
+      assert uses_of(share.id) == []
     end
 
     test "a member with nothing installed acts on a card there, and a stale change is answered " <>
