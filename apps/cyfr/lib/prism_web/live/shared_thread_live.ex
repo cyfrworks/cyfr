@@ -623,14 +623,12 @@ defmodule PrismWeb.SharedThreadLive do
           </div>
         </div>
 
-        <div
+        <fieldset
           :if={@thread != nil and is_nil(@gone)}
           id="shared-canvas-changes"
-          role="group"
-          aria-labelledby="shared-canvas-changes-label"
           class="flex items-center gap-2 text-xs text-gray-400"
         >
-          <span id="shared-canvas-changes-label">Tell my Aqua about canvas changes</span>
+          <legend class="contents">Tell my Aqua about canvas changes</legend>
           <button
             :for={
               {which, label, on} <- [
@@ -654,7 +652,7 @@ defmodule PrismWeb.SharedThreadLive do
           >
             {label}
           </button>
-        </div>
+        </fieldset>
 
         <form
           :if={@renaming? and @thread != nil and is_nil(@gone)}
