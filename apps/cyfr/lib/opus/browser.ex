@@ -266,7 +266,7 @@ defmodule Opus.Browser do
       when is_binary(athanor_id) do
     name = Programs.Definition.browser_name(chrome)
 
-    case Arca.McpServerStorage.list(Prima.Actor.in_athanor(instance, athanor_id)) do
+    case Arca.ProgramStorage.list(Prima.Actor.in_athanor(instance, athanor_id)) do
       {:ok, rows} ->
         case Enum.find(rows, &(&1.name == name)) do
           nil -> {:error, :not_added}

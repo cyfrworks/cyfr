@@ -60,6 +60,7 @@ defmodule Opus do
       Packs,
       Programs,
       Programs.Definition,
+      Programs.Mcp,
       Programs.Session,
       Programs.StatusRedaction,
       Programs.Words,
@@ -759,7 +760,7 @@ defmodule Opus do
   the openings: runs and their attempts, handed-over and admitted runs,
   their leases, event buffers and sequences, the sweeps, the
   worker and archive watches, usage reads, brain-row cleanup, browsers,
-  terminals and programs, and schedules.
+  terminals, programs and their MCP clients, and schedules.
   """
   @spec participants() :: [module()]
   def participants do
@@ -777,6 +778,7 @@ defmodule Opus do
       Opus.Browser,
       Opus.Programs,
       Opus.Programs.Box,
+      Opus.Programs.Mcp,
       Opus.Programs.Terminal,
       Opus.Schedules.Scheduler
     ]

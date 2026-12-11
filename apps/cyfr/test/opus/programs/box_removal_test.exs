@@ -14,8 +14,8 @@ defmodule Opus.Programs.BoxRemovalTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.ScriptedBackends, as: Scripted
-  alias Emissary.External.Provider
   alias Opus.Programs
+  alias Opus.Programs.Operations
   alias Prima.Instance.Wire
 
   @root :crypto.strong_rand_bytes(32)
@@ -78,18 +78,13 @@ defmodule Opus.Programs.BoxRemovalTest do
   # An owner the test process holds: a scratch program with no vault entry.
   defp held_owner(ctx, name) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json:
-          Jason.encode!(%{
-            "command" => "npx -y @modelcontextprotocol/server-github",
-            "env" => %{"NODE_ENV" => "production"},
-            "timeout_ms" => 5_000
-          })
+        talk: "mcp",
+        command: "npx -y @modelcontextprotocol/server-github",
+        env: %{"NODE_ENV" => "production"},
+        timeout_ms: 5_000
       })
 
     {:ok, grant} =
@@ -371,21 +366,20 @@ defmodule Opus.Programs.BoxRemovalTest do
          "succeeds",
        %{ctx: ctx, fake: fake, controller: controller} do
     {:ok, %{id: row_id}} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "claude",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "terminal",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "npx -y @anthropic-ai/claude", "env" => %{}})
+        command: "npx -y @anthropic-ai/claude",
+        env: %{}
       })
 
     home = Wire.encode_home(ctx.instance, row_id)
 
     reset = fn ->
       with {:error, reason} <-
-             Provider.handle("mcp_servers", ctx, %{"action" => "reset_home", "name" => "claude"}),
+             Operations.handle("programs", ctx, %{"action" => "reset_home", "name" => "claude"}),
            do: {:error, Sanctum.Refusals.render(reason)}
     end
 

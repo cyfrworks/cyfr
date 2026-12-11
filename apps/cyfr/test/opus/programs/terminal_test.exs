@@ -18,8 +18,8 @@ defmodule Opus.Programs.TerminalTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.ScriptedBackends, as: Scripted
-  alias Emissary.External.Provider
   alias Opus.Programs
+  alias Opus.Programs.Operations
   alias Prima.Instance.Wire
 
   @root :crypto.strong_rand_bytes(32)
@@ -61,19 +61,17 @@ defmodule Opus.Programs.TerminalTest do
 
   defp program_row(ctx, name, over \\ %{}) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(
+      Arca.ProgramStorage.insert(
         Sanctum.Context.actor(ctx),
         Map.merge(
           %{
             cap: 0,
             name: name,
-            transport: "program",
-            mark: "driven",
-            url: nil,
+            talk: "terminal",
             home: "kept",
             home_max_bytes: 2_147_483_648,
-            config_json:
-              Jason.encode!(%{"command" => "npx -y @anthropic-ai/claude-code", "env" => %{}})
+            command: "npx -y @anthropic-ai/claude-code",
+            env: %{}
           },
           over
         )
@@ -82,13 +80,14 @@ defmodule Opus.Programs.TerminalTest do
     row
   end
 
+  # A connection: a tool server elsewhere, which is no program.
   defp remote_row(ctx) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "remote",
         url: "https://mcp.example.test/mcp",
-        config_json: ~s({"headers":{}})
+        headers: %{}
       })
 
     row
@@ -225,7 +224,7 @@ defmodule Opus.Programs.TerminalTest do
       theirs = program_row(other_ctx, "theirs")
       start = &Programs.start(ctx, &1, Map.merge(%{args: []}, Map.merge(@size, &2)))
 
-      assert {:error, :not_a_program} = start.(remote.id, %{})
+      assert {:error, :not_found} = start.(remote.id, %{})
       assert {:error, :disabled} = start.(off.id, %{})
       assert {:error, :not_found} = start.(theirs.id, %{})
       assert {:error, :invalid_size} = start.(off.id, %{rows: 0})
@@ -843,7 +842,7 @@ defmodule Opus.Programs.TerminalTest do
       row: row
     } do
       assert {:ok, %{session: id, program: "claude"}} =
-               Provider.handle("mcp_servers", ctx, %{
+               Operations.handle("programs", ctx, %{
                  "action" => "open",
                  "name" => "claude",
                  "terminal_args" => ["--version"],
@@ -882,7 +881,7 @@ defmodule Opus.Programs.TerminalTest do
         "cols" => 80
       }
 
-      assert Sanctum.Catalog.logged_input("mcp_servers", input) |> Prima.Sanitizer.sanitize() ==
+      assert Sanctum.Catalog.logged_input("programs", input) |> Prima.Sanitizer.sanitize() ==
                %{
                  "action" => "open",
                  "name" => "installed-tool",
@@ -892,13 +891,12 @@ defmodule Opus.Programs.TerminalTest do
                }
     end
 
-    test "refuses a missing program, a tool server elsewhere and a bad size", %{ctx: ctx} do
+    test "refuses a missing program, a connection's name and a bad size", %{ctx: ctx} do
       remote_row(ctx)
 
-      open = &Provider.handle("mcp_servers", ctx, Map.merge(%{"action" => "open"}, &1))
-      assert {:error, {:not_found, "Server", "nobody"}} = open.(%{"name" => "nobody"})
-      assert {:error, {:invalid_argument, tool}} = open.(%{"name" => "remote"})
-      assert tool =~ "tool server elsewhere"
+      open = &Operations.handle("programs", ctx, Map.merge(%{"action" => "open"}, &1))
+      assert {:error, {:not_found, "Program", "nobody"}} = open.(%{"name" => "nobody"})
+      assert {:error, {:not_found, "Program", "remote"}} = open.(%{"name" => "remote"})
       assert {:error, {:invalid_argument, size}} = open.(%{"name" => "claude", "rows" => 0})
       assert size =~ "rows and cols"
       refute_received {:session, "open", _message, _fields}
@@ -1222,8 +1220,9 @@ defmodule Opus.Programs.TerminalTest do
   defp browser_row(ctx, chrome \\ :person),
     do:
       program_row(ctx, Programs.Definition.browser_name(chrome), %{
+        talk: "browser",
         home_max_bytes: nil,
-        config_json: Jason.encode!(%{"command" => "cyfr-browser", "env" => %{}})
+        command: "cyfr-browser"
       })
 
   defp browser_start(ctx, row_id, held_by \\ self()),

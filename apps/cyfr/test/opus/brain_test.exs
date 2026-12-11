@@ -92,18 +92,13 @@ defmodule Opus.BrainTest do
 
   defp brain_row!(ctx, name \\ "claude-code") do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json:
-          Jason.encode!(%{
-            "command" => "cyfr-claude-code claude",
-            "env" => %{}
-          })
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row
@@ -729,7 +724,7 @@ defmodule Opus.BrainTest do
 
     test "a changed row epoch writes nothing", %{brain: brain, binding: binding, row: row} do
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
           inc: [epoch: 1]
         )
 
@@ -739,7 +734,7 @@ defmodule Opus.BrainTest do
 
     test "a disabled row writes nothing", %{brain: brain, binding: binding, row: row} do
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
           set: [enabled: false]
         )
 
@@ -1557,7 +1552,7 @@ defmodule Opus.BrainTest do
 
       # A claim given up is the row, its lease over.
       assert {:ok, claim} =
-               Arca.JobClaims.read(ctx.instance, "mcp_backend", ctx.athanor_id <> ":" <> row.id)
+               Arca.JobClaims.read(ctx.instance, "program", ctx.athanor_id <> ":" <> row.id)
 
       refute Arca.JobClaims.live?(ctx.instance, claim)
     end
@@ -1722,7 +1717,7 @@ defmodule Opus.BrainTest do
           handler,
           [:arca, :repo, :query],
           fn _event, _measures, meta, _config ->
-            if Process.get(:cleanup_held) == true and meta[:source] == "mcp_servers" do
+            if Process.get(:cleanup_held) == true and meta[:source] == "programs" do
               Process.delete(:cleanup_held)
               send(test, {:row_read, self()})
 
@@ -1832,10 +1827,8 @@ defmodule Opus.BrainTest do
       codex = brain_row!(ctx, "openai-codex")
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^codex.id),
-          set: [
-            config_json: Jason.encode!(%{"command" => "cyfr-codex codex", "env" => %{}})
-          ]
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^codex.id),
+          set: [command: "cyfr-codex codex", env: %{}]
         )
 
       record = owed!(ctx, thread.id, codex)
@@ -1948,32 +1941,26 @@ defmodule Opus.BrainTest do
       bare = brain_row!(ctx, "claude-code-bare")
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^bare.id),
-          set: [
-            config_json:
-              Jason.encode!(%{
-                "command" => "npx -y @anthropic-ai/claude-code@2.1.323",
-                "env" => %{}
-              })
-          ]
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^bare.id),
+          set: [command: "npx -y @anthropic-ai/claude-code@2.1.323", env: %{}]
         )
 
       scratch = brain_row!(ctx, "claude-code-scratch")
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^scratch.id),
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^scratch.id),
           set: [home: "scratch"]
         )
 
       off = brain_row!(ctx, "claude-code-off")
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^off.id),
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^off.id),
           set: [enabled: false]
         )
 
       gone = brain_row!(ctx, "claude-code-gone")
-      {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.McpServer, where: r.id == ^gone.id))
+      {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.Program, where: r.id == ^gone.id))
 
       for {target, expected} <- [
             {bare, {:error, :no_driver}},
@@ -1986,7 +1973,7 @@ defmodule Opus.BrainTest do
       end
 
       refute_received {:session, "open", _open, _fields}
-      assert {:ok, %{}} = Arca.McpServerStorage.get_by_id(actor, row.id)
+      assert {:ok, %{}} = Arca.ProgramStorage.get_by_id(actor, row.id)
       _ = thread
     end
 
@@ -2325,7 +2312,7 @@ defmodule Opus.BrainTest do
       {_asker, holder, _id} = discovering!(fake, ctx, row)
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
           set: [epoch: row.epoch + 1]
         )
 
@@ -2545,7 +2532,7 @@ defmodule Opus.BrainTest do
       {_asker, holder, _id} = discovering!(fake, ctx, row)
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
           set: [epoch: row.epoch + 1]
         )
 
@@ -2776,14 +2763,8 @@ defmodule Opus.BrainTest do
       assert Brain.models(ctx, theirs.id) == {:error, :row_not_found}
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
-          set: [
-            config_json:
-              Jason.encode!(%{
-                "command" => "npx -y @anthropic-ai/claude-code@2.1.323",
-                "env" => %{}
-              })
-          ]
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
+          set: [command: "npx -y @anthropic-ai/claude-code@2.1.323", env: %{}]
         )
 
       assert Brain.models(ctx, row.id) == {:error, :no_driver}
@@ -2880,11 +2861,32 @@ defmodule Opus.BrainTest do
       assert Brain.update(ctx, row.id, row.epoch + 1) == {:error, :row_changed}
 
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
-          set: [mark: "mcp"]
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
+          set: [talk: "mcp"]
         )
 
       assert Brain.update(ctx, row.id, row.epoch) == {:error, :not_a_brain_row}
+      refute_received {:session, "open", _open, _fields}
+    end
+
+    # A row's talk decides it a brain's, not its command: a terminal that
+    # runs a driver's command is a person's terminal alone.
+    test "a kept row is a brain's by its talk, whatever driver its command names",
+         %{ctx: ctx, row: row} do
+      {:ok, terminal} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "claude-code-terminal",
+          talk: "terminal",
+          home: "kept",
+          command: "cyfr-claude-code claude",
+          env: %{}
+        })
+
+      assert {row.talk, row.command} == {"brain", terminal.command}
+      assert Brain.brain_row?(row)
+      refute Brain.brain_row?(terminal)
+      assert Brain.models(ctx, terminal.id) == {:error, :not_a_brain_row}
       refute_received {:session, "open", _open, _fields}
     end
 

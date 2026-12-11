@@ -52,14 +52,13 @@ defmodule Opus.Programs.SessionTest do
   # the test process: its grant and the program its sync defined.
   defp held(ctx, command \\ "cyfr-claude-code claude") do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "claude-code",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+        command: command,
+        env: %{}
       })
 
     {:ok, grant} =

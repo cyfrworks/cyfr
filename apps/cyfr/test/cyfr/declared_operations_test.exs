@@ -23,7 +23,7 @@ defmodule Cyfr.DeclaredOperationsTest do
     key.create key.rotate key.reenable webhook.create webhook.rotate webhook.reenable
     registry.tokens_issue share.create share.set_audience
     pairing.remove pairing.approve pairing.allow_again
-    mcp_servers.create mcp_servers.update mcp_servers.delete mcp_servers.remove_disk
+    programs.create programs.update programs.delete programs.remove_disk
     door.mark_admin door.clear_admin question.answer question.set
   )
 
@@ -43,6 +43,10 @@ defmodule Cyfr.DeclaredOperationsTest do
 
       assert length(@confirmed) == 25
       assert Enum.sort(worded) == Enum.sort(@confirmed)
+    end
+
+    test "no mcp_servers operation is on the table: a program's are the programs tool's" do
+      refute Map.has_key?(Sanctum.Catalog.operations(), "mcp_servers")
     end
 
     test "are on the table as they are admitted: interactive, external, never replayed" do

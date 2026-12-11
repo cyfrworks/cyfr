@@ -4,9 +4,12 @@
 defmodule Opus.Programs do
   @moduledoc """
   The programs controller: what the backends service runs, its sessions and
-  its kept homes. Programs are the `mcp_servers` rows whose transport is
-  `program`, marked `mcp` (Emissary speaks MCP to them) or `driven` (a
-  person or a brain drives them). CYFR's side of a program is always a
+  its kept homes. A program is what runs in a person's space, a row of
+  `programs`, with how CYFR talks to it (`talk`): `terminal` (the
+  terminal every program has, and nothing more), `mcp` (CYFR speaks MCP
+  over its session and offers its tools, `Opus.Programs.Mcp`), `brain`
+  (`Opus.Brain` drives it) or `browser` (Aqua's browser, `Opus.Browser`).
+  CYFR's side of a program is always a
   holder (`Opus.Brain`, `Opus.Browser`), with a driver, on Opus's own
   wire, only where CYFR must act on what it says. A session belongs to
   the person, turn or thread it was opened for.
@@ -35,7 +38,7 @@ defmodule Opus.Programs do
   answers once the service has confirmed every session the box gave them
   closed. An operator's close of an opening first stops that opening's
   holders, each by its own participant's `quiesce/1` through
-  `stop_holders/2`: its servers (`Emissary.External.ServerSupervisor`),
+  `stop_holders/2`: its MCP clients (`Opus.Programs.Mcp`),
   terminals (`Opus.Programs.Terminal`), brains (this module's, through
   `Opus.Brain.quiesce/1`) and browsers
   (`Opus.Browser`), so their tickets are back before the close waits on
@@ -428,11 +431,32 @@ defmodule Opus.Programs do
     end
   end
 
+  @typedoc "A kept home's id: its program row's id."
+  @type home_id :: String.t()
+
+  @doc """
+  Which of the kept homes `home_ids` (a box's) no program row keeps any
+  more: its row deleted, or no longer keeping its home
+  (`Arca.ProgramStorage.standing/2`). The positive evidence the
+  reconciler's sweep retires a home on; a home whose kept row stands is
+  not named, its athanor archived or not, since an archive can be undone.
+  `{:error, :unavailable}` when the store cannot answer, so the sweep
+  retires nothing and asks again later.
+  """
+  @spec orphaned_homes(Prima.Instance.t(), [home_id()]) ::
+          {:ok, [home_id()]} | {:error, :unavailable}
+  def orphaned_homes(%Prima.Instance{} = instance, home_ids) when is_list(home_ids) do
+    case Arca.ProgramStorage.standing(instance, home_ids) do
+      {:ok, kept} -> {:ok, Enum.reject(home_ids, &(&1 in kept))}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
   @doc """
   A platform administrator's removal of the disk of `person_id`'s own
   athanor, which must be archived: every kept home on it, its `/work`
   and the service's copy of the person's packs (`Prima.LocusBackends`,
-  `remove_disk`). It is `mcp_servers.remove_disk`'s decision, in this
+  `remove_disk`). It is `programs.remove_disk`'s decision, in this
   order: the caller a platform administrator as their row reads now
   (`Sanctum.Tenancy.revalidate/1`), the person (a person's id, `usr_…`),
   their own athanor, read
@@ -534,7 +558,7 @@ defmodule Opus.Programs do
   @doc """
   The answer to a removal of the disk of the person `name` (`@name`, or
   nil) whose outcome is unknown: sent, and no answer said what became of
-  the disk. It is `mcp_servers.remove_disk`'s, and a page's whose call
+  the disk. It is `programs.remove_disk`'s, and a page's whose call
   ended before any answer reached it, so both say the same.
   """
   @spec unknown_removal(String.t() | nil) :: {:uncertain, String.t()}
@@ -591,7 +615,7 @@ defmodule Opus.Programs do
     shown = at_name(person) || person.id
 
     %{
-      operation: "mcp_servers.remove_disk",
+      operation: "programs.remove_disk",
       arguments: %{"person" => person.id},
       resource: shown,
       details: %{"name" => shown, "consequences" => consequences(shown)}
@@ -643,8 +667,8 @@ defmodule Opus.Programs do
   defp pointers(instance, athanor_id) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
-    with {:ok, rows} <- Arca.McpServerStorage.list(actor),
-         ids = program_ids(rows),
+    with {:ok, rows} <- Arca.ProgramStorage.list(actor),
+         ids = Enum.map(rows, & &1.id),
          {:ok, sessions} <- Arca.ThreadStorage.saved_sessions(actor, ids),
          {:ok, cleanups} <- Opus.Brain.Cleanup.owed(instance, athanor_id, ids) do
       {:ok, %{sessions: sessions, cleanups: cleanups}}
@@ -652,8 +676,6 @@ defmodule Opus.Programs do
       _unread -> :unread
     end
   end
-
-  defp program_ids(rows), do: for(%{transport: "program", id: id} <- rows, do: id)
 
   @doc false
   # Clear what pointed at `instance`'s athanor's disk as its removal was
@@ -803,11 +825,10 @@ defmodule Opus.Programs do
           | {:error, term()}
   def rows(caller) do
     with {:ok, _principal} <- who(caller) |> no_stranger(),
-         {:ok, rows} <- Arca.McpServerStorage.list(caller_actor(caller)) do
+         {:ok, rows} <- Arca.ProgramStorage.list(caller_actor(caller)) do
       programs =
-        for %{transport: "program", enabled: true} = row <- rows,
+        for %{enabled: true, command: command} = row <- rows,
             not Opus.Programs.Definition.browser?(row),
-            {:ok, %{"command" => command}} <- [Jason.decode(row.config_json || "{}")],
             is_binary(command),
             do: %{id: row.id, name: row.name, command: command, epoch: row.epoch}
 
@@ -879,7 +900,7 @@ defmodule Opus.Programs do
       for %{subject: subject} when is_binary(subject) <- mine, into: MapSet.new(), do: subject
 
     with true <- MapSet.size(subjects) > 0,
-         {:ok, rows} <- Arca.McpServerStorage.list(actor) do
+         {:ok, rows} <- Arca.ProgramStorage.list(actor) do
       for %{id: id, name: name} <- rows, MapSet.member?(subjects, id), into: %{}, do: {id, name}
     else
       _none_or_unread -> %{}
@@ -927,8 +948,8 @@ defmodule Opus.Programs do
   the start is refused `:deadline`, the box closes whatever the service
   answers later, and a new start can be made at once. Refused
   `:not_standing` (or `:unavailable`) for a caller who does not stand,
-  `:not_found` for a caller who is neither, `:not_found`,
-  `:not_a_program` or `:disabled` for the row, `:invalid_size` or
+  `:not_found` for a caller who is neither, `:not_found`
+  or `:disabled` for the row, `:invalid_size` or
   `:invalid_args` for the rest, and as `hold/2` and the session route
   refuse.
   """
@@ -1584,10 +1605,9 @@ defmodule Opus.Programs do
   defp reaches?(_principal, _owner, _reach), do: false
 
   defp program_row(actor, row_id) do
-    case Arca.McpServerStorage.get_by_id(actor, row_id) do
-      {:ok, %{transport: "program", enabled: true} = row} -> {:ok, row}
-      {:ok, %{transport: "program"}} -> {:error, :disabled}
-      {:ok, _not_a_program} -> {:error, :not_a_program}
+    case Arca.ProgramStorage.get_by_id(actor, row_id) do
+      {:ok, %{enabled: true} = row} -> {:ok, row}
+      {:ok, _disabled} -> {:error, :disabled}
       {:error, :not_found} -> {:error, :not_found}
       {:error, _unanswered} -> {:error, :unavailable}
     end

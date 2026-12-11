@@ -17,8 +17,8 @@ defmodule Opus.ProgramsMountsTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.ScriptedBackends, as: Scripted
-  alias Emissary.External.{Provider, Servers}
   alias Opus.Programs
+  alias Opus.Programs.{Mcp, Operations}
   alias Prima.Instance.Wire
 
   @root :crypto.strong_rand_bytes(32)
@@ -69,31 +69,28 @@ defmodule Opus.ProgramsMountsTest do
   # A kept mcp program, with no vault reference in its env.
   defp kept_mcp_row(ctx) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "gh",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
+        talk: "mcp",
         home: "kept",
-        config_json:
-          Jason.encode!(%{"command" => "gh mcp", "env" => %{"NODE_ENV" => "production"}})
+        command: "gh mcp",
+        env: %{"NODE_ENV" => "production"}
       })
 
     row
   end
 
-  defp driven_row(ctx, name \\ "claude", home \\ "kept") do
+  # A program talked to through its terminal alone.
+  defp terminal_row(ctx, name \\ "claude", home \\ "kept") do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "terminal",
         home: home,
-        config_json:
-          Jason.encode!(%{"command" => "npx -y @anthropic-ai/claude-code", "env" => %{}})
+        command: "npx -y @anthropic-ai/claude-code",
+        env: %{}
       })
 
     row
@@ -109,7 +106,7 @@ defmodule Opus.ProgramsMountsTest do
   # The row's terminal, opened as a person opens it, and attached to here.
   defp open!(ctx, row) do
     assert {:ok, %{session: session, program: name}} =
-             Provider.handle("mcp_servers", admin(ctx), %{"action" => "open", "name" => row.name})
+             Operations.handle("programs", admin(ctx), %{"action" => "open", "name" => row.name})
 
     assert name == row.name
     assert {:ok, _attached} = Programs.attach(admin(ctx), session)
@@ -121,7 +118,7 @@ defmodule Opus.ProgramsMountsTest do
            "the program's own names",
          %{ctx: ctx} do
       row = kept_mcp_row(ctx)
-      assert {:ok, [%{"name" => "search"}]} = Servers.ensure_started(row, ctx)
+      assert {:ok, [%{"name" => "search"}]} = Mcp.ensure_started(row, ctx)
 
       home_id = Wire.encode_home(ctx.instance, row.id)
 
@@ -135,7 +132,7 @@ defmodule Opus.ProgramsMountsTest do
       ctx: ctx,
       fake: fake
     } do
-      row = driven_row(ctx)
+      row = terminal_row(ctx)
       session = open!(ctx, row)
 
       home_id = Wire.encode_home(ctx.instance, row.id)
@@ -148,10 +145,10 @@ defmodule Opus.ProgramsMountsTest do
     end
 
     test "a reset names the program, and empties its row's home", %{ctx: ctx} do
-      row = driven_row(ctx)
+      row = terminal_row(ctx)
 
       assert {:ok, %{reset: "claude"}} =
-               Provider.handle("mcp_servers", admin(ctx), %{
+               Operations.handle("programs", admin(ctx), %{
                  "action" => "reset_home",
                  "name" => "claude"
                })
@@ -165,7 +162,7 @@ defmodule Opus.ProgramsMountsTest do
       controller: controller
     } do
       row = kept_mcp_row(ctx)
-      assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+      assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
 
       tick(controller)
       assert_receive {:control, "renew", %{"owners" => [%{"server" => server}]}, _fields}, 3_000
@@ -177,12 +174,12 @@ defmodule Opus.ProgramsMountsTest do
   describe "a deleted row" do
     test "ends its running terminal at once, then retires its home", %{ctx: ctx} do
       start_reconciler()
-      row = driven_row(ctx)
+      row = terminal_row(ctx)
       session = open!(ctx, row)
 
       assert {:ok, %{deleted: "claude"}} =
                Sanctum.TestContext.confirming(admin(ctx), fn person ->
-                 Provider.handle("mcp_servers", person, %{
+                 Operations.handle("programs", person, %{
                    "action" => "delete",
                    "name" => "claude"
                  })
@@ -202,18 +199,16 @@ defmodule Opus.ProgramsMountsTest do
     test "a confirmed change ends its running terminal at once and keeps its home",
          %{ctx: ctx} do
       start_reconciler()
-      row = driven_row(ctx)
+      row = terminal_row(ctx)
       session = open!(ctx, row)
 
       assert {:ok, %{epoch: 2}} =
                Sanctum.TestContext.confirming(admin(ctx), fn person ->
-                 Provider.handle("mcp_servers", person, %{
+                 Operations.handle("programs", person, %{
                    "action" => "update",
                    "name" => "claude",
                    "epoch" => row.epoch,
                    "config" => %{
-                     "transport" => "program",
-                     "mark" => "driven",
                      "home" => "kept",
                      "command" => "npx -y @anthropic-ai/claude-code --another",
                      "env" => %{}
@@ -228,11 +223,11 @@ defmodule Opus.ProgramsMountsTest do
 
     test "with a scratch home retires nothing", %{ctx: ctx} do
       start_reconciler()
-      driven_row(ctx, "scratchy", "scratch")
+      terminal_row(ctx, "scratchy", "scratch")
 
       assert {:ok, _deleted} =
                Sanctum.TestContext.confirming(admin(ctx), fn person ->
-                 Provider.handle("mcp_servers", person, %{
+                 Operations.handle("programs", person, %{
                    "action" => "delete",
                    "name" => "scratchy"
                  })
@@ -246,9 +241,9 @@ defmodule Opus.ProgramsMountsTest do
   test "an archived athanor retires no home: a person who comes back finds their programs signed in",
        %{ctx: ctx} do
     start_reconciler()
-    _kept = driven_row(ctx)
+    _kept = terminal_row(ctx)
     _mcp = kept_mcp_row(ctx)
-    _scratch = driven_row(ctx, "scratchy", "scratch")
+    _scratch = terminal_row(ctx, "scratchy", "scratch")
 
     Cyfr.Bus.broadcast_global(
       ctx.instance,
@@ -263,7 +258,7 @@ defmodule Opus.ProgramsMountsTest do
   describe "a kept row's status" do
     test "names its stderr's length and never its text", %{ctx: ctx, fake: fake} do
       row = kept_mcp_row(ctx)
-      assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+      assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
       Scripted.set(fake, :stderr_bytes, 12)
 
       assert {:ok, %{"programs" => [program]}} =
@@ -277,7 +272,7 @@ defmodule Opus.ProgramsMountsTest do
   describe "a terminal's status" do
     test "shows none of the output it holds or the words its program was started with",
          %{ctx: ctx, fake: fake} do
-      row = driven_row(ctx)
+      row = terminal_row(ctx)
 
       assert {:ok, session} =
                Programs.start(admin(ctx), row.id, %{
@@ -313,10 +308,10 @@ defmodule Opus.ProgramsMountsTest do
   describe "the sweep of kept homes" do
     test "retires every home the box holds that no kept row holds, and keeps the rest",
          %{ctx: ctx, fake: fake} do
-      kept = driven_row(ctx)
-      scratch = driven_row(ctx, "scratchy", "scratch")
-      gone = driven_row(ctx, "gone")
-      {:ok, _} = Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), "gone")
+      kept = terminal_row(ctx)
+      scratch = terminal_row(ctx, "scratchy", "scratch")
+      gone = terminal_row(ctx, "gone")
+      {:ok, _} = Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), "gone")
 
       [kept_home, scratch_home, gone_home] =
         for row <- [kept, scratch, gone], do: Wire.encode_home(ctx.instance, row.id)
@@ -353,8 +348,8 @@ defmodule Opus.ProgramsMountsTest do
            "names, and keeps the new row's of the same name",
          %{ctx: ctx, fake: fake} do
       old_home = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
-      assert {:ok, [^old_home]} = Sanctum.Mount.orphaned_homes(ctx.instance, [old_home])
-      live = driven_row(ctx, "claude")
+      assert {:ok, [^old_home]} = Programs.orphaned_homes(ctx.instance, [old_home])
+      live = terminal_row(ctx, "claude")
 
       [old_kept, live_kept] =
         for id <- [old_home, live.id], do: Wire.encode_home(ctx.instance, id)
@@ -377,7 +372,7 @@ defmodule Opus.ProgramsMountsTest do
       refute_receive {:control, "home", %{"home_id" => ^live_kept}, _fields}, 300
 
       assert {:ok, %{id: ^live_id, home: "kept"}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "claude")
+               Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "claude")
     end
 
     # A and B open with identical local ids: the box holds a folder of
@@ -393,7 +388,7 @@ defmodule Opus.ProgramsMountsTest do
       :ok = Cyfr.Test.Lease.keep!(b)
       closed = Prima.Instance.new_id()
 
-      id = driven_row(ctx).id
+      id = terminal_row(ctx).id
       [a_home, b_home] = for cyfr <- [ctx.instance, b], do: Wire.encode_home(cyfr, id)
       unheld = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       c_home = Wire.encode_home(closed, unheld)
@@ -465,10 +460,27 @@ defmodule Opus.ProgramsMountsTest do
 
       # The programs' table cannot be read: renamed inside the sandbox's
       # transaction, which rolls it back.
-      Arca.Repo.query!("ALTER TABLE mcp_servers RENAME TO mcp_servers_unavailable")
+      Arca.Repo.query!("ALTER TABLE programs RENAME TO programs_unavailable")
       assert :ok = Emissary.External.Reconciler.sweep_homes()
 
       refute_receive {:control, "home", _message, _fields}, 300
+    end
+
+    test "orphaned_homes/2 names each home no kept program holds, and keeps an archived " <>
+           "athanor's",
+         %{ctx: ctx} do
+      kept = terminal_row(ctx)
+      scratch = terminal_row(ctx, "scratchy", "scratch")
+      gone = terminal_row(ctx, "gone")
+      {:ok, _} = Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), "gone")
+
+      assert {:ok, orphans} =
+               Programs.orphaned_homes(ctx.instance, [kept.id, scratch.id, gone.id])
+
+      assert Enum.sort(orphans) == Enum.sort([scratch.id, gone.id])
+
+      Arca.Test.Actor.archive!(ctx.athanor_id)
+      assert {:ok, []} = Programs.orphaned_homes(ctx.instance, [kept.id])
     end
   end
 

@@ -4,8 +4,9 @@
 defmodule Opus.Programs.StatusRedaction do
   @moduledoc """
   What a programs controller (`Opus.Programs.Box`), a terminal session
-  (`Opus.Programs.Terminal`) and a
-  server process (`Emissary.External.Server`) show of themselves in
+  (`Opus.Programs.Terminal`), a program's MCP client
+  (`Opus.Programs.Mcp`) and a connection's process
+  (`Emissary.External.Server`) show of themselves in
   `:sys.get_status/1` and in crash reports.
 
   `format_status/1` redacts a `format_status/1` callback's state, last

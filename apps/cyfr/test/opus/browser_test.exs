@@ -98,17 +98,16 @@ defmodule Opus.BrowserTest do
 
   defp browser_row!(ctx, over \\ %{}) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(
+      Arca.ProgramStorage.insert(
         Sanctum.Context.actor(ctx),
         Map.merge(
           %{
             cap: 0,
             name: Programs.Definition.browser_name(),
-            transport: "program",
-            mark: "driven",
-            url: nil,
+            talk: "browser",
             home: "kept",
-            config_json: Jason.encode!(%{"command" => "cyfr-browser", "env" => %{}})
+            command: "cyfr-browser",
+            env: %{}
           },
           over
         )
@@ -2178,7 +2177,7 @@ defmodule Opus.BrowserTest do
   describe "the browser's row" do
     test "with none, the browser was not found", %{ctx: ctx, row: row, lineage: lineage} do
       {:ok, _} =
-        Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), row.name, %{
+        Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), row.name, %{
           id: row.id,
           epoch: row.epoch
         })
@@ -2190,12 +2189,12 @@ defmodule Opus.BrowserTest do
     test "a row of its name with another definition is not Aqua's browser and does not start",
          %{ctx: ctx, row: row, lineage: lineage} do
       {:ok, _} =
-        Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), row.name, %{
+        Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), row.name, %{
           id: row.id,
           epoch: row.epoch
         })
 
-      browser_row!(ctx, %{config_json: Jason.encode!(%{"command" => "sh", "env" => %{}})})
+      browser_row!(ctx, %{command: "sh"})
 
       assert refusal(call(ctx, lineage, "open", %{"url" => "https://example.com/"})) ==
                "This program is not Aqua's browser."
@@ -2365,7 +2364,7 @@ defmodule Opus.BrowserTest do
     test "without the second browser's row, a thread opened apart is refused and the person's Chrome does not start",
          %{ctx: ctx, apart: apart, apart_row: apart_row} do
       {:ok, _} =
-        Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
+        Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
           id: apart_row.id,
           epoch: apart_row.epoch
         })
@@ -2393,7 +2392,7 @@ defmodule Opus.BrowserTest do
     test "without the second browser's row, a crew member under a thread opened apart is refused as that thread is",
          %{ctx: ctx, apart: apart, apart_row: apart_row} do
       {:ok, _} =
-        Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
+        Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
           id: apart_row.id,
           epoch: apart_row.epoch
         })
@@ -2413,7 +2412,7 @@ defmodule Opus.BrowserTest do
     test "a call right behind a refusal its holder stopped on gets the same refusal, and starts a holder in the stopped one's place",
          %{ctx: ctx, apart: apart, apart_row: apart_row} do
       {:ok, _} =
-        Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
+        Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), apart_row.name, %{
           id: apart_row.id,
           epoch: apart_row.epoch
         })

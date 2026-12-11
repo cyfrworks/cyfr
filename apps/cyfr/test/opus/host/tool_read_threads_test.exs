@@ -76,22 +76,25 @@ defmodule Opus.Host.ToolReadThreadsTest do
     def read_threads(_actor, _answer), do: []
   end
 
-  # The server process the row's calls reach, registered where the
-  # supervisor finds one: under the row's registration. Each call
-  # tells the test it was made, then answers as the test scripted.
+  # The MCP client the row's calls reach, registered where
+  # `Opus.Programs.Mcp.started/2` finds one: under the registration of
+  # what the row runs. Each call tells the test it was made, then answers
+  # as the test scripted.
   defmodule ServerStub do
     use GenServer
 
+    alias Opus.Programs.Mcp
+
     def start(ctx, server, test, answer) do
-      config = Emissary.External.Servers.server_config(server, ctx)
-      registration = Emissary.External.ServerSupervisor.registration(config)
-      key = Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id)
+      registration = Mcp.registration(Mcp.config(server, ctx))
+
+      key = Mcp.key(ctx.instance, server.name, ctx.athanor_id)
       GenServer.start(__MODULE__, {key, ctx.athanor_id, registration, test, answer})
     end
 
     @impl true
     def init({key, athanor_id, registration, test, answer}) do
-      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, registration)
+      {:ok, _} = Registry.register(Mcp.Registry, key, registration)
 
       {:ok, %{athanor_id: athanor_id, test: test, answer: answer}}
     end
@@ -139,19 +142,12 @@ defmodule Opus.Host.ToolReadThreadsTest do
     end
 
     {:ok, server} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: @server,
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json:
-          Jason.encode!(%{
-            "transport" => "program",
-            "mark" => "mcp",
-            "command" => "node /probe/probe-backend.mjs",
-            "env" => %{}
-          })
+        talk: "mcp",
+        command: "node /probe/probe-backend.mjs",
+        env: %{}
       })
 
     Cyfr.Test.Sandbox.stop_work_on_exit()

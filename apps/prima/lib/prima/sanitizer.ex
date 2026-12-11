@@ -28,7 +28,7 @@ defmodule Prima.Sanitizer do
   # `terminal_input` is what a person types into a program's terminal
   # (`PrismWeb.TerminalComponent`): a pasted code or a password, whatever
   # the program asks. `terminal_args` are the words a person types after a
-  # program's command to start it (`mcp_servers.open`), which can be such a
+  # program's command to start it (`programs.open`), which can be such a
   # password too; the name is the open action's own, so listing it hides
   # no other `args`.
   #

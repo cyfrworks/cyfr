@@ -6,8 +6,8 @@ defmodule Opus.Programs.DefinitionTest do
   A program's definition: one command that names no vault entry, env names that are neither malformed nor reserved,
   and env values that are vault templates except for the non-secret names
   that may hold literals; a command that places a vault-bound value on the
-  command line is accepted and warned of. A program is one kind, marked
-  mcp or driven, both defined and run by the same rules.
+  command line is accepted and warned of. A program is one kind, whatever
+  CYFR talks to it as, every one defined and run by the same rules.
   """
   use ExUnit.Case, async: true
 
@@ -256,52 +256,61 @@ defmodule Opus.Programs.DefinitionTest do
     assert Definition.entry_names(nil) == []
   end
 
-  describe "one kind of program, marked by how it is spoken to" do
-    defp row(overrides),
-      do:
-        Map.merge(
-          Map.merge(config(), %{"transport" => "program", "home" => "scratch"}),
-          overrides
-        )
+  describe "one kind of program, told apart by how CYFR talks to it" do
+    defp row(overrides), do: Map.merge(Map.put(config(), "home", "scratch"), overrides)
 
-    test "a program saved as mcp and one saved as driven run through one definition" do
-      assert {:ok, mcp} = Definition.validate_row(row(%{"mark" => "mcp"}))
-      assert {:ok, driven} = Definition.validate_row(row(%{"mark" => "driven"}))
+    test "a program of every talk runs through one definition" do
+      columns =
+        for talk <- Definition.talks(), into: %{} do
+          assert {:ok, columns} = Definition.validate_row(row(%{"talk" => talk}))
+          {talk, columns}
+        end
 
-      # The columns differ in the mark alone, and the program a sync defines
-      # from either row is the same, on the wire as in memory.
-      assert Map.delete(mcp, :mark) == Map.delete(driven, :mark)
-      assert {mcp.mark, driven.mark} == {"mcp", "driven"}
+      # The columns differ in the talk alone, and the program a sync defines
+      # from any of the rows is the same, on the wire as in memory.
+      assert Map.new(columns, fn {talk, stored} -> {talk, stored.talk} end) ==
+               Map.new(Definition.talks(), &{&1, &1})
 
-      stored = fn columns -> Map.merge(columns, %{transport: "program"}) end
-      {:ok, definition} = Definition.validate(row(%{"mark" => "mcp"}))
+      assert [_one] = columns |> Map.values() |> Enum.map(&Map.delete(&1, :talk)) |> Enum.uniq()
 
-      assert {:ok, program} = Definition.program(stored.(mcp), definition)
-      assert {:ok, ^program} = Definition.program(stored.(driven), definition)
+      {:ok, definition} = Definition.validate(row(%{"talk" => "mcp"}))
+      programs = for {_talk, stored} <- columns, do: Definition.program(stored, definition)
+
+      assert [{:ok, program}] = Enum.uniq(programs)
+
       assert program.name == Definition.program_name()
       assert Definition.wire(program).command == config()["command"]
     end
 
-    test "the mark is mcp or driven, and nothing reads the old kinds" do
-      for mark <- [nil, "pipe", "stdio", "MCP"] do
+    test "the talk is terminal, mcp, brain or browser, and nothing reads the old kinds" do
+      assert Definition.talks() == ~w(terminal mcp brain browser)
+
+      for talk <- [nil, "driven", "program", "stdio", "http", "MCP"] do
         assert {:error, {:invalid_argument, message}} =
-                 Definition.validate_row(row(%{"mark" => mark}))
+                 Definition.validate_row(row(%{"talk" => talk}))
 
         assert message ==
-                 "config.mark must be mcp (CYFR speaks MCP to it) or driven " <>
-                   "(a person or a crew member runs it)"
+                 "config.talk must be terminal (its terminal alone), " <>
+                   "mcp (CYFR speaks MCP to it), " <>
+                   "brain (a crew member's brain drives it) or browser (Aqua's browser)"
       end
 
-      for transport <- ["stdio", "pipe", "http"] do
-        assert {:error, {:invalid_argument, "Only a row whose transport is program is a program"}} =
-                 Definition.validate_row(row(%{"transport" => transport, "mark" => "mcp"}))
+      for old <- ["transport", "mark"] do
+        assert refused(config(%{old => "program"})) =~ "unknown keys: #{old}"
       end
     end
 
-    test "a kept program of either mark names no login entry: its folder is its row's" do
-      for mark <- ["mcp", "driven"] do
+    # An update's config names no talk, since no update writes it.
+    test "a config that names no talk yields columns with no talk" do
+      assert {:ok, columns} = Definition.validate_row(row(%{}))
+      refute Map.has_key?(columns, :talk)
+      assert columns == %{home: "scratch", home_max_bytes: nil, hosts: nil}
+    end
+
+    test "a kept program of every talk names no login entry: its folder is its row's" do
+      for talk <- Definition.talks() do
         assert {:ok, columns} =
-                 Definition.validate_row(row(%{"mark" => mark, "home" => "kept"}))
+                 Definition.validate_row(row(%{"talk" => talk, "home" => "kept"}))
 
         assert columns.home == "kept"
         refute Map.has_key?(columns, :login_entry_id)
@@ -322,8 +331,7 @@ defmodule Opus.Programs.DefinitionTest do
         assert Aqua.Files.Path.valid_name?(name), name
         assert {:ok, %{"command" => ^command}} = Definition.validate(%{"command" => command})
 
-        row = %{transport: "program", config_json: Jason.encode!(%{"command" => command})}
-        driver = Arca.McpServerStorage.driver(row)
+        driver = Arca.ProgramStorage.driver(%{command: command})
         assert is_binary(driver), "#{name}: #{command} starts with no brain driver"
         driver
       end
@@ -351,8 +359,7 @@ defmodule Opus.Programs.DefinitionTest do
         ] do
       command = Definition.brain(name).command
       assert command == driver <> " " <> program, name
-      row = %{transport: "program", config_json: Jason.encode!(%{"command" => command})}
-      assert Arca.McpServerStorage.driver(row) == driver, name
+      assert Arca.ProgramStorage.driver(%{command: command}) == driver, name
     end
 
     assert length(Definition.brains()) == 5
@@ -378,14 +385,7 @@ defmodule Opus.Programs.DefinitionTest do
     test "each shipped brain's command is decided by its own driver word" do
       decided =
         for %{name: name, command: command} <- Definition.brains(),
-            do:
-              {name,
-               Definition.loads_packs?(
-                 Arca.McpServerStorage.driver(%{
-                   transport: "program",
-                   config_json: Jason.encode!(%{"command" => command})
-                 })
-               )}
+            do: {name, Definition.loads_packs?(Arca.ProgramStorage.driver(%{command: command}))}
 
       assert Map.new(decided) == %{
                "claude-code" => true,
@@ -394,6 +394,18 @@ defmodule Opus.Programs.DefinitionTest do
                "opencode" => false,
                "cursor" => false
              }
+    end
+
+    test "a brain's row mounts the packs as its command column's driver decides" do
+      for {command, packs} <- [
+            {"cyfr-claude-code claude", true},
+            {"cyfr-opencode ~/.opencode/bin/opencode", false}
+          ] do
+        {:ok, definition} = Definition.validate(%{"command" => command})
+        row = %{talk: "brain", home: "kept", command: command, env: %{}}
+        assert {:ok, program} = Definition.program(row, definition)
+        assert program.packs == packs, command
+      end
     end
   end
 end
