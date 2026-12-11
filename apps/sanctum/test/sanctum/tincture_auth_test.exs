@@ -953,6 +953,34 @@ defmodule Sanctum.TinctureAuthTest do
         assert_raise ArgumentError, ~r/frame is malformed/, fn -> framed_context(malformed) end
       end
     end
+
+    # A visit's frame names the share it opened through; any other id there
+    # would let a frame of no share pass for a visit's, or a thread's id for
+    # a share's.
+    test "a context's frame names a share or none, and a frame naming another id there is refused" do
+      frame = %{
+        id: "frc_share",
+        frame_id: "frm_share_aaaaaaaa",
+        reference: @tincture,
+        version_digest: @digest,
+        mode: :live
+      }
+
+      share_id = Prima.UUID7.generate_id("shr")
+
+      assert %Context{frame: %{share_id: ^share_id}} =
+               framed_context(Map.put(frame, :share_id, share_id))
+
+      assert %Context{frame: %{share_id: nil}} = framed_context(Map.put(frame, :share_id, nil))
+      assert %Context{frame: built} = framed_context(frame)
+      assert Map.get(built, :share_id) == nil
+
+      for other <- [Prima.UUID7.generate_id("sth"), "shr_", "", :share, 1] do
+        assert_raise ArgumentError, ~r/frame is malformed/, fn ->
+          framed_context(Map.put(frame, :share_id, other))
+        end
+      end
+    end
   end
 
   describe "the page's frame" do

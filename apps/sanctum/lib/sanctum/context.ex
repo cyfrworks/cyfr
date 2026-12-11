@@ -129,14 +129,18 @@ defmodule Sanctum.Context do
   frame opened (`reference`) and its release digest (`version_digest`),
   and its `mode`:
   `:live` for a frame that shows its tincture, `:validation` for a
-  candidate version's hidden trial.
+  candidate version's hidden trial. `share_id` is the share a visit's frame
+  opened its tincture through (`Sanctum.Shares`), read from the credential
+  row; nil, or absent, for a frame of the person's own tincture, so a
+  reader takes it with `Map.get/2`.
   """
   @type frame :: %{
-          id: String.t(),
-          frame_id: String.t(),
-          reference: %{publisher: String.t(), name: String.t(), version: String.t()},
-          version_digest: String.t(),
-          mode: :live | :validation
+          required(:id) => String.t(),
+          required(:frame_id) => String.t(),
+          required(:reference) => %{publisher: String.t(), name: String.t(), version: String.t()},
+          required(:version_digest) => String.t(),
+          required(:mode) => :live | :validation,
+          optional(:share_id) => String.t() | nil
         }
 
   @typedoc """
@@ -622,8 +626,13 @@ defmodule Sanctum.Context do
          } = frame
        )
        when is_binary(id) and is_binary(frame_id) and is_binary(publisher) and is_binary(name) and
-              is_binary(version) and is_binary(digest) and mode in [:live, :validation],
-       do: frame
+              is_binary(version) and is_binary(digest) and mode in [:live, :validation] do
+    share_id = Map.get(frame, :share_id)
+
+    if is_nil(share_id) or Prima.UUID7.id?(share_id, "shr"),
+      do: frame,
+      else: raise(ArgumentError, "frame is malformed: #{Prima.LoggerContext.shape(frame)}")
+  end
 
   defp frame!(other),
     do: raise(ArgumentError, "frame is malformed: #{Prima.LoggerContext.shape(other)}")

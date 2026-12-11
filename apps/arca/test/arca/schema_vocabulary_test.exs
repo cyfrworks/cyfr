@@ -31,7 +31,9 @@ defmodule Arca.SchemaVocabularyTest do
   toggles, off by default, and its pending nudge's marks, set together or
   not at all. So is a frame's state, one row a scope and key, a row of
   no athanor among them, its writer's kind of its vocabulary and its
-  revision never below 0.
+  revision never below 0. So is a share's source, a vault entry or a
+  tincture and exactly one, with one active share of a tincture per
+  audience.
   """
 
   use ExUnit.Case, async: false
@@ -440,6 +442,87 @@ defmodule Arca.SchemaVocabularyTest do
         "shares_thread_named"
       )
     end
+
+    test "has one source: an entry, or a tincture's publisher and name", ctx do
+      assert catalog_sql!("table", "shares") =~ ~r/CONSTRAINT "?shares_source_one"? CHECK/
+
+      tincture = %{publisher: "acme", name: "notes#{ctx.n}"}
+      assert {1, _} = insert!("shares", share(ctx, "active", "everyone"))
+      assert {1, _} = insert!("shares", tincture_share(ctx, tincture, "everyone"))
+
+      refused!(
+        "shares",
+        Map.merge(share(ctx, "active", "everyone"), tincture),
+        "shares_source_one"
+      )
+
+      refused!(
+        "shares",
+        tincture_share(ctx, tincture, "everyone") |> Map.delete(:publisher) |> Map.delete(:name),
+        "shares_source_one"
+      )
+
+      refused!(
+        "shares",
+        tincture_share(ctx, tincture, "everyone") |> Map.delete(:name),
+        "shares_source_one"
+      )
+    end
+
+    test "its changeset takes exactly one source", ctx do
+      row = %{id: id("shr"), athanor_id: ctx.athanor, audience: "everyone", created_by: "usr_v"}
+      entry = %{vault_entry_id: id("cred")}
+      tincture = %{publisher: "acme", name: "notes"}
+
+      assert Arca.Schemas.Share.changeset(Map.merge(row, entry)).valid?
+      assert Arca.Schemas.Share.changeset(Map.merge(row, tincture)).valid?
+
+      for source <- [%{}, Map.merge(entry, tincture), %{publisher: "acme"}, %{name: "notes"}] do
+        changeset = Arca.Schemas.Share.changeset(Map.merge(row, source))
+        refute changeset.valid?, "a share took the source #{inspect(source)}"
+        assert Keyword.has_key?(changeset.errors, :source)
+      end
+    end
+
+    test "holds one active share of a tincture per audience", ctx do
+      assert catalog_sql!("index", "shares_active_tincture_index") =~
+               ~r/\("?athanor_id"?, "?publisher"?, "?name"?, "?audience"?, COALESCE\(thread_id, ''\)\) WHERE status = 'active'\z/
+
+      tincture = %{publisher: "acme", name: "notes#{ctx.n}"}
+      one = %{audience: "thread", thread_id: id("sth")}
+      other = %{audience: "thread", thread_id: id("sth")}
+
+      assert {1, _} = insert!("shares", tincture_share(ctx, tincture, "everyone"))
+
+      refused!(
+        "shares",
+        tincture_share(ctx, tincture, "everyone"),
+        "shares_active_tincture_index"
+      )
+
+      assert {1, _} = insert!("shares", Map.merge(tincture_share(ctx, tincture, "thread"), one))
+
+      refused!(
+        "shares",
+        Map.merge(tincture_share(ctx, tincture, "thread"), one),
+        "shares_active_tincture_index"
+      )
+
+      # Another thread, a revoked share and another tincture are other keys.
+      assert {1, _} = insert!("shares", Map.merge(tincture_share(ctx, tincture, "thread"), other))
+
+      assert {1, _} =
+               insert!(
+                 "shares",
+                 Map.put(tincture_share(ctx, tincture, "everyone"), :status, "revoked")
+               )
+
+      assert {1, _} =
+               insert!(
+                 "shares",
+                 tincture_share(ctx, %{tincture | name: "other#{ctx.n}"}, "everyone")
+               )
+    end
   end
 
   describe "a person's admission" do
@@ -789,6 +872,15 @@ defmodule Arca.SchemaVocabularyTest do
     {column, Regex.scan(~r/'([^']*)'/, definition, capture: :all_but_first) |> List.flatten()}
   end
 
+  # The text the live catalog keeps for one table or index.
+  defp catalog_sql!(type, name) do
+    %{rows: rows} =
+      Arca.Repo.query!("SELECT sql FROM sqlite_master WHERE type = ?1 AND name = ?2", [type, name])
+
+    assert [[sql]] = rows, "the catalog holds no #{type} #{name}"
+    sql
+  end
+
   # A direct insert inside a savepoint, rolled back alone when the row is
   # refused.
   defp insert!(table, row) do
@@ -1124,5 +1216,18 @@ defmodule Arca.SchemaVocabularyTest do
       inserted_at: now(),
       updated_at: now()
     }
+  end
+
+  # An active share of the tincture `%{publisher, name}`, naming no entry.
+  defp tincture_share(%{athanor: athanor}, tincture, audience) do
+    Map.merge(tincture, %{
+      id: id("shr"),
+      athanor_id: athanor,
+      audience: audience,
+      status: "active",
+      created_by: "user_vocab",
+      inserted_at: now(),
+      updated_at: now()
+    })
   end
 end

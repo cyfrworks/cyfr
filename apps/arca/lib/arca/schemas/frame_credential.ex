@@ -11,6 +11,10 @@ defmodule Arca.Schemas.FrameCredential do
   for a frame of no thread. It is kept on the row so that a renewal or a
   resume, which rotate the bearer of the same row, read it back from
   there and never from the frame.
+
+  `share_id` is the share a visit's frame opened its tincture through, a
+  share of the owner's athanor, nil for a frame of the person's own
+  tincture; it is read back from the row as `thread` is.
   """
 
   use Ecto.Schema
@@ -52,6 +56,7 @@ defmodule Arca.Schemas.FrameCredential do
     field :purpose, :string, default: "live"
     field :deadline, :utc_datetime_usec
     field :thread, :string
+    field :share_id, :string
     timestamps(type: :utc_datetime_usec)
   end
 end

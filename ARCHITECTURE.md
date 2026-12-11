@@ -185,7 +185,7 @@ The person decides; Sanctum validates, records and checks; and the place that re
 
 - The athanor is the one tenancy unit, one person's own, and every person admitted to a CYFR has one there.
 - Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events, cache keys and ids sent to Locus; a session cookie counts only where issued.
-- Two widenings cross athanors: a share of a vault entry, which its audience uses only where their own answer names it and never sees the material of (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
+- Two widenings cross athanors: a share of a vault entry, which its audience uses only where their own answer names it and never sees the material of, or of a tincture, which its audience opens and runs as its owner, in the owner's athanor, on the owner's own answers and never with a share's key, sharing one state with the owner (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
 - A platform administrator holds a capability over one CYFR, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
 - A shared thread is a thread with no athanor in the store every thread uses, holding no assistant, execution or turn; every read and write checks its caller's seat in the same snapshot, but for the reads its module documents as made before a seat, and an athanor's reads never match it (`Sanctum.SharedThreads`); a frame bound to it reads that thread alone, whatever ends a frame's right to it revokes that frame, and an act lands only while its frame is live; nothing leaves an athanor for it but a line its person says aloud, their acts in its canvas, and what their Aqua writes or places there in its own step of a turn still standing (`Aqua.Aloud`, `card`, `threads`).
 - Outsiders learn nothing of an athanor's private resources: for those, anyone but its person gets the answer a missing athanor gets. What a person published is public.
@@ -294,7 +294,7 @@ A person has one account: an identifier and a log of public keys that only the a
 
 ### 9.2 Joining a home that is not your own
 
-At sign-in the home mints a request bound to the browser that asked; a key of the account signs it, a passkey at the directory's account pages or a device over its channel; and the home verifies the answer against the account's log and asks its own rules (`Sanctum.SignIn`). The account page returns only to the address that asked and tells its server nothing, so the directory never learns where a person signs in.
+The account page returns only to the address that asked and tells its server nothing, so the directory never learns where a person signs in.
 
 ### 9.3 Devices and fresh confirmation
 

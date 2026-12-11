@@ -3,10 +3,12 @@
 
 defmodule Arca.Schemas.Share do
   @moduledoc """
-  One of an athanor's vault entries offered to an audience: `everyone`,
-  or the people seated in the shared thread `thread_id` names. A share holds no
-  material and no name; it is the entry and the audience, and one active
-  share per entry and audience is its natural key. `person_daily` and
+  One of an athanor's vault entries or installed tinctures offered to an
+  audience: `everyone`, or the people seated in the shared thread
+  `thread_id` names. Its source is exactly one: the entry `vault_entry_id`,
+  or the tincture `publisher` and `name`. A share holds no material; it is
+  the source and the audience, and one active share per source and
+  audience is its natural key. `person_daily` and
   `total_daily` are its daily caps, each absent for no limit, `0` for no
   use or at most `max_cap/0`. Its status is `active` or `revoked`
   (`Arca.StatusTransitions`'s `:shares`), and a revoked share stays.
@@ -26,6 +28,8 @@ defmodule Arca.Schemas.Share do
   schema "shares" do
     field :athanor_id, :string
     field :vault_entry_id, :string
+    field :publisher, :string
+    field :name, :string
     field :audience, :string
     field :thread_id, :string
     field :person_daily, :integer
@@ -50,7 +54,8 @@ defmodule Arca.Schemas.Share do
   def cap?(cap), do: is_integer(cap) and cap >= 0 and cap <= @max_cap
 
   @doc """
-  A new row: its athanor, entry and creator; an audience in the
+  A new row: its athanor, its one source (an entry, or a tincture's
+  publisher and name together) and creator; an audience in the
   vocabulary with `thread_id` exactly when it is `thread`; each cap absent
   or an integer within `max_cap/0`, as given. The status is the column's `active`.
   """
@@ -61,13 +66,16 @@ defmodule Arca.Schemas.Share do
       :id,
       :athanor_id,
       :vault_entry_id,
+      :publisher,
+      :name,
       :audience,
       :thread_id,
       :person_daily,
       :total_daily,
       :created_by
     ])
-    |> validate_required([:id, :athanor_id, :vault_entry_id, :audience, :created_by])
+    |> validate_required([:id, :athanor_id, :audience, :created_by])
+    |> validate_source()
     |> validate_audience()
     |> validate_caps(attrs)
   end
@@ -83,6 +91,15 @@ defmodule Arca.Schemas.Share do
     do: is_binary(thread_id) and thread_id != ""
 
   def audience_valid?(_other), do: false
+
+  defp validate_source(changeset) do
+    case {get_field(changeset, :vault_entry_id), get_field(changeset, :publisher),
+          get_field(changeset, :name)} do
+      {entry, nil, nil} when is_binary(entry) -> changeset
+      {nil, publisher, name} when is_binary(publisher) and is_binary(name) -> changeset
+      _other -> add_error(changeset, :source, "is an entry, or a tincture's publisher and name")
+    end
+  end
 
   defp validate_audience(changeset) do
     audience = %{
