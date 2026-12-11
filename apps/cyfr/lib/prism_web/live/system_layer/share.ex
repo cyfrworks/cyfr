@@ -338,8 +338,9 @@ defmodule PrismWeb.SystemLayer.Share do
   `name`) or a tincture (`tincture`, its reference `t:<publisher>.<name>`,
   and `name`), with everyone or one of `threads`. `preset` `:setup` starts
   the sheet at the administrator's setup's choice, and `{:thread, id}` at
-  that thread. The prompt's id is `share-<source>`, or
-  `share-<source>-<thread>` for a sheet preset with a thread.
+  that thread. The prompt's id is `share-` and a digest of the source and
+  the preset thread, if any: one id for one source and thread, whatever
+  their length.
   """
   @spec prompt(map(), [map()], preset() | nil) :: map()
   def prompt(source, threads, preset \\ nil) do
@@ -357,8 +358,17 @@ defmodule PrismWeb.SystemLayer.Share do
   defp source_of(%{tincture: reference}), do: {:tincture, reference}
   defp source_of(%{id: id}), do: {:entry_id, id}
 
-  defp prompt_id(source, {:thread, thread}), do: "share-" <> source <> "-" <> thread
-  defp prompt_id(source, _preset), do: "share-" <> source
+  # A reference and a thread's id together may pass the layer's bound on
+  # an id (`PrismWeb.SystemLayer.Prompt`): the id is a digest of the two,
+  # one length whatever they are. The source's length leads it, so no
+  # source and thread read as another pair.
+  defp prompt_id(source, {:thread, thread}), do: digest_id(source, thread)
+  defp prompt_id(source, _preset), do: digest_id(source, "")
+
+  defp digest_id(source, thread) do
+    pair = <<byte_size(source)::32, source::binary, thread::binary>>
+    "share-" <> Base.encode16(:crypto.hash(:sha256, pair), case: :lower)
+  end
 
   @doc """
   Whether `preset` is one a share prompt may carry: the administrator's

@@ -11,8 +11,11 @@ defmodule Cyfr.Bus.Execution do
   term. `function` is the function a reagent's run calls, nil for a
   turn or a tool call. `started_at` is when the row was admitted and `ended_at` when it
   ended, nil while it runs. `origin` is who started a root
-  (`Prima.Origin`), nil for a child, and `retryable` whether
-  `execution.retry` runs it again (`Opus.Record.retriable/1`).
+  (`Prima.Origin`), nil for a child, `visitor_id` the person a visit's
+  root runs for, on its start alone and nil for a run that is no visit,
+  and `retryable` whether `execution.retry` runs it again
+  (`Opus.Record.retriable/1`). The payload rides the owner's athanor's
+  topic alone, and a stream's projection names the fields it hands on.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.
@@ -32,6 +35,7 @@ defmodule Cyfr.Bus.Execution do
     :ended_at,
     :error,
     :origin,
+    :visitor_id,
     :retryable
   ]
 
@@ -56,6 +60,7 @@ defmodule Cyfr.Bus.Execution do
           ended_at: DateTime.t() | nil,
           error: %{class: Prima.Refusal.class(), cause: atom()} | nil,
           origin: Prima.Origin.t() | nil,
+          visitor_id: String.t() | nil,
           retryable: boolean() | nil
         }
 

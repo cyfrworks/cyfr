@@ -768,6 +768,40 @@ defmodule PrismWeb.SharedThreadLiveTest do
     refute html =~ ~s(href="data)
   end
 
+  # A link is drawn where the grammar found it: an earlier word that
+  # holds the same address inside it stays text.
+  test "a line links the address where it stands, not an earlier word that holds its text" do
+    address = "https://example.org"
+    before = "label=#{address} then "
+
+    html =
+      render_component(&PrismWeb.SharedThreadLive.line/1,
+        name: "Ana",
+        thread_id: "sth_line",
+        addresses: ["https://home.example"],
+        msg: %{
+          content: before <> address,
+          attachments: [],
+          shared_agent: false,
+          inserted_at: ~U[2026-01-01 00:00:00Z]
+        }
+      )
+
+    [{"p", _attributes, children}] =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("p.whitespace-pre-wrap")
+      |> LazyHTML.to_tree()
+
+    drawn =
+      Enum.map(children, fn
+        {"a", _attributes, text} -> {:link, Enum.join(text)}
+        text when is_binary(text) -> {:text, text}
+      end)
+
+    assert drawn == [{:text, before}, {:link, address}]
+  end
+
   # A tincture of the person's own dropped on the chat, as the page's own
   # drag pushes it (`ShareDrop`): the sharing sheet opens on the panel's
   # layer preset with it and this thread, and shares nothing. A reference

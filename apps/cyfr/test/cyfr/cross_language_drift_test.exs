@@ -677,6 +677,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)},
       {"seed/entries/local/r/openai/2.0.2/src/src/form.rs", ~w(calls results normalizations)}
     ],
+    "prose_links.json" => [
+      {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(texts)},
+      {"apps/prima/test/prima/links_test.exs", ~w(texts)}
+    ],
     "recovery_code.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(refused spellings valid)},
       {"apps/cyfr/assets/test/account/recovery_code.test.mjs", ~w(refused spellings valid)},
