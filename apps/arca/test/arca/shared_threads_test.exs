@@ -375,10 +375,36 @@ defmodule Arca.SharedThreadsTest do
       %{
         reference: "t:acme.board:1.0.0",
         digest: digest,
-        manifest: %{"tincture" => %{"canvas" => %{}}},
+        manifest: %{"tincture" => %{"canvas" => %{}, "entry" => "index.html"}},
         source: source,
         segments: segments
       }
+    end
+
+    # An Aqua's turn of `by`'s, accepted in their daily thread and
+    # started under their athanor's standing: the one a placement is made
+    # in.
+    defp turn!(by) do
+      athanor = "ath_src_" <> by
+      Arca.Test.Actor.ensure_athanor_row(athanor, owner_user_id: by)
+      actor = %{Arca.Test.Actor.in_athanor(athanor) | user_id: by}
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: by, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: by, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, turn.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: turn.fence
+        })
+
+      %{actor: actor, id: turn.id, attrs: %{fence: turn.fence}, verify: fn _grant -> :ok end}
     end
 
     defp copies(thread_id) do
@@ -428,7 +454,7 @@ defmodule Arca.SharedThreadsTest do
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
 
       assert {:ok, %{placed: true, revoked: []}} =
-               SharedThreads.set_page(server(), thread.id, other, page!(other), nil)
+               SharedThreads.set_page(server(), thread.id, other, page!(other), turn!(other))
 
       assert {:ok, %{page_ref: "t:acme.board:1.0.0", page_digest: @page_a, page_by: ^other}} =
                SharedThreads.get(server(), thread.id, by)
@@ -444,7 +470,7 @@ defmodule Arca.SharedThreadsTest do
       apart = standing!(frame!(by, "daily"), thread.id, "sha256:" <> String.duplicate("c", 64))
 
       assert {:ok, %{placed: true, revoked: [{^by, before_id}]}} =
-               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), nil)
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), turn!(by))
 
       assert before_id == before.id
       assert state_of(before.id) == "revoked"
@@ -453,14 +479,17 @@ defmodule Arca.SharedThreadsTest do
 
       # The page already named copies nothing and changes nothing.
       assert {:ok, %{placed: false, revoked: []}} =
-               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), nil)
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), turn!(by))
 
       assert {:ok, %{page_by: ^by}} = SharedThreads.get(server(), thread.id, other)
     end
 
     test "a death mid-copy, and one after the row names the page and before the old is cleared, each leave the named page whole; the next placement leaves one copy" do
       {thread, by} = thread!()
-      {:ok, %{placed: true}} = SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+
+      {:ok, %{placed: true}} =
+        SharedThreads.set_page(server(), thread.id, by, page!(by), turn!(by))
+
       named = String.slice(@page_a, 7, 64)
 
       # What a death mid-copy leaves: a copy with files and no manifest.
@@ -475,12 +504,12 @@ defmodule Arca.SharedThreadsTest do
       assert {:ok, "<p>board</p>"} = Arca.get(system(), dir ++ ["files", "index.html"])
 
       assert {:ok, %{placed: false}} =
-               SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+               SharedThreads.set_page(server(), thread.id, by, page!(by), turn!(by))
 
       assert copies(thread.id) == [named]
 
       assert {:ok, %{placed: true}} =
-               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), nil)
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), turn!(by))
 
       assert copies(thread.id) == [String.slice(@page_b, 7, 64)]
     end
@@ -490,7 +519,13 @@ defmodule Arca.SharedThreadsTest do
       stranger = person()
 
       assert {:error, :not_member} =
-               SharedThreads.set_page(server(), thread.id, stranger, page!(stranger), nil)
+               SharedThreads.set_page(
+                 server(),
+                 thread.id,
+                 stranger,
+                 page!(stranger),
+                 turn!(stranger)
+               )
 
       turn = %{
         actor: Arca.Test.Actor.in_athanor("ath_g2_turn"),
@@ -503,16 +538,66 @@ defmodule Arca.SharedThreadsTest do
                SharedThreads.set_page(server(), thread.id, by, page!(by), turn)
 
       {:ok, _} = SharedThreads.archive(server(), thread.id, by)
-      assert {:error, :archived} = SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+
+      assert {:error, :archived} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by), turn!(by))
 
       assert {:error, :not_found} =
-               SharedThreads.set_page(server(), "sth_nobody", by, page!(by), nil)
+               SharedThreads.set_page(server(), "sth_nobody", by, page!(by), turn!(by))
 
       assert {:ok, %{page_ref: nil, page_digest: nil}} = SharedThreads.get(server(), thread.id)
       assert copies(thread.id) == []
 
       assert {:error, :cross_tenant} =
-               SharedThreads.set_page(Arca.Test.Actor.local(), thread.id, by, page!(by), nil)
+               SharedThreads.set_page(
+                 Arca.Test.Actor.local(),
+                 thread.id,
+                 by,
+                 page!(by),
+                 turn!(by)
+               )
+    end
+
+    test "a placement outside a turn places nothing: the making's is the one without one" do
+      {thread, by} = thread!()
+
+      assert {:error, :not_in_a_turn} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by), nil)
+
+      assert {:ok, %{page_ref: nil, page_digest: nil}} = SharedThreads.get(server(), thread.id)
+      assert copies(thread.id) == []
+    end
+
+    test "a placement whose source is gone or holds no entry file names nothing, and the thread keeps its page" do
+      {thread, by} = thread!()
+
+      assert {:error, {:storage, _}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_a, %{}), turn!(by))
+
+      assert {:ok, %{page_ref: nil, page_digest: nil}} = SharedThreads.get(server(), thread.id)
+
+      {:ok, %{placed: true}} =
+        SharedThreads.set_page(server(), thread.id, by, page!(by), turn!(by))
+
+      no_entry = page!(by, @page_b, %{"app.js" => "go()"})
+
+      assert {:error, {:storage, _}} =
+               SharedThreads.set_page(server(), thread.id, by, no_entry, turn!(by))
+
+      assert {:ok, %{page_digest: @page_a}} = SharedThreads.get(server(), thread.id)
+
+      # The making's copy is held to the same.
+      {fresh, maker} = thread!()
+
+      assert {:error, {:storage, _}} =
+               SharedThreads.place_starter_page(
+                 server(),
+                 fresh.id,
+                 maker,
+                 page!(maker, @page_a, %{})
+               )
+
+      assert {:ok, %{page_ref: nil}} = SharedThreads.get(server(), fresh.id)
     end
 
     test "the making's placement places its maker's first page in a thread that names none, and a pair's" do
@@ -547,7 +632,7 @@ defmodule Arca.SharedThreadsTest do
 
       # A page a member placed after the making stands.
       {:ok, %{placed: true}} =
-        SharedThreads.set_page(server(), thread.id, other, page!(other), nil)
+        SharedThreads.set_page(server(), thread.id, other, page!(other), turn!(other))
 
       assert {:error, :page_named} =
                SharedThreads.place_starter_page(server(), thread.id, by, page!(by, @page_b))

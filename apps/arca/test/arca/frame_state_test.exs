@@ -189,7 +189,7 @@ defmodule Arca.FrameStateTest do
     %{
       reference: "t:alice.board:1.3.0",
       digest: digest,
-      manifest: %{"tincture" => %{"canvas" => %{}}},
+      manifest: %{"tincture" => %{"canvas" => %{}, "entry" => "index.html"}},
       source: source,
       segments: segments
     }
@@ -679,9 +679,32 @@ defmodule Arca.FrameStateTest do
 
       # The page replaced.
       replaced = frame!(a.actor, thread.id)
+      # A started turn of the placer's: a page is placed in an Aqua's turn.
+      {:ok, day} = Arca.Test.Days.thread(a.actor)
+
+      {:ok, %{turn: accepted}} =
+        Arca.TurnStorage.accept_message(a.actor, day.id, %{
+          message: %{author: a.actor.user_id, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: a.actor.user_id, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(a.actor, accepted.id, %{
+          grant: Arca.Test.Actor.grant(a.actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: accepted.fence
+        })
+
+      placing = %{
+        actor: a.actor,
+        id: turn.id,
+        attrs: %{fence: turn.fence},
+        verify: &Arca.Test.Actor.admits/1
+      }
 
       {:ok, %{revoked: revoked}} =
-        Arca.SharedThreads.set_page(server(), thread.id, a.user.id, placed!(a.actor), nil)
+        Arca.SharedThreads.set_page(server(), thread.id, a.user.id, placed!(a.actor), placing)
 
       assert {a.user.id, replaced.id} in revoked
       assert {:error, :not_found} = frame_put(a.actor, replaced, thread.id, "k", 1, 0, true)

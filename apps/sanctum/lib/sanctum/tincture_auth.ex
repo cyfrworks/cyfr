@@ -1082,9 +1082,12 @@ defmodule Sanctum.TinctureAuth do
   def shared_page(_instance, _authority, _wanted), do: {:error, :not_found}
 
   # A shared thread's page is served for a frame bound to that thread
-  # alone; a version of the person's own names no shared thread.
+  # alone, and a frame bound to a shared thread is served that thread's
+  # page alone: a credential of a version of the person's own names no
+  # shared thread, and serves no frame of one.
   defp page_thread?(%{thread: thread}, %{thread: thread}) when is_binary(thread), do: true
   defp page_thread?(_row, %{thread: shared}) when is_binary(shared), do: false
+  defp page_thread?(%{thread: "sth_" <> _}, _own), do: false
   defp page_thread?(_row, _authority), do: true
 
   # The database's clock, which judges every frame credential's deadline.

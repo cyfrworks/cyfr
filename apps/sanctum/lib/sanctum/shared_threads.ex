@@ -950,13 +950,17 @@ defmodule Sanctum.SharedThreads do
   before revoked, and their owners told once it committed. Only a canvas
   is placed, which names no reagent and no outside reach (a canvas's
   declaration refuses `caps.egress`, a dependency and a frame
-  capability). `turn` is an Aqua's (its turn in the person's own thread,
-  held at its fence with its stamp standing at the commit), or nil for
-  the person's own act. A page is replaced, never removed, and the cards
-  stay. The thread's people are told it changed.
+  capability). `turn` is an Aqua's, its turn in the person's own thread,
+  held at its fence with its stamp standing at the commit: no person
+  places a page by their own act, and a placement with no turn is
+  `:not_in_a_turn`; the making's copy is the one placement without one
+  (`create/3`, `pair/3`). A page is replaced, never removed, and the
+  cards stay. The thread's people are told it changed.
   """
   @spec set_page(String.t(), Sanctum.Context.t(), page_version(), turn() | nil) ::
           {:ok, thread()} | {:error, term()}
+  def set_page(_thread_id, %Sanctum.Context{}, _version, nil), do: {:error, :not_in_a_turn}
+
   def set_page(
         thread_id,
         %Sanctum.Context{user_id: user_id, athanor_id: athanor_id} = ctx,
@@ -1049,8 +1053,6 @@ defmodule Sanctum.SharedThreads do
 
   defp a_canvas(_version), do: {:error, {:invalid_argument, "Only a canvas is a thread's page"}}
 
-  defp placing_turn(_ctx, nil), do: nil
-
   defp placing_turn(ctx, %{turn_id: turn_id, fence: fence})
        when is_binary(turn_id) and is_integer(fence) do
     %{
@@ -1066,14 +1068,15 @@ defmodule Sanctum.SharedThreads do
   its row names and where the thread's copy of its files lies, read
   through their seat in the same statement as the row, and the copy's
   manifest, which is written last, so only a whole copy reads.
-  `{:not_found, "Page", thread_id}` for a thread with no page, and the
-  thread's not-found to anyone not seated there.
+  `{:not_found, "Page", thread_id}` for a thread with no page and for a
+  closed one, whose page no one is served, and the thread's not-found to
+  anyone not seated there.
   """
   @spec page(Prima.Instance.t(), String.t(), String.t()) :: {:ok, page()} | {:error, term()}
   def page(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     no_page = {:error, {:not_found, "Page", thread_id}}
 
-    with {:ok, %{page_ref: ref, page_digest: digest}} when is_binary(ref) <-
+    with {:ok, %{page_ref: ref, page_digest: digest, archived_at: nil}} when is_binary(ref) <-
            seated(instance, user_id, thread_id),
          {:ok, %Prima.EntryRef{namespace: publisher, name: name, version: version}}
          when is_binary(version) <- Prima.EntryRef.parse(ref),
@@ -1111,28 +1114,34 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
-  Set the person's own two toggles in the thread, whether their Aqua is
-  told of a change to the thread's canvas: their own changes
-  (`send_mine`) and other people's (`send_others`), under the thread's
-  lock and through their seat; a write that leaves both off clears the
-  seat's marks. Answers the two as they stand.
+  Set the person's own toggles in the thread, whether their Aqua is told
+  of a change to the thread's canvas: their own changes (`mine`,
+  `send_mine`) and other people's (`others`, `send_others`), under the
+  thread's lock and through their seat. Each toggle given is written and
+  one given as nil stays as stored, so a press of one switch never undoes
+  the other; at least one is given. A write that leaves both off clears
+  the seat's marks. Answers the two as they stand.
   """
-  @spec toggles(Prima.Instance.t(), String.t(), String.t(), boolean(), boolean()) ::
+  @spec toggles(Prima.Instance.t(), String.t(), String.t(), boolean() | nil, boolean() | nil) ::
           {:ok, %{send_mine: boolean(), send_others: boolean()}} | {:error, term()}
   def toggles(instance, user_id, thread_id, mine, others)
-      when is_binary(user_id) and is_binary(thread_id) and is_boolean(mine) and
-             is_boolean(others) do
-    case Arca.SharedThreadMembers.toggles(server(instance), thread_id, user_id, %{
-           send_mine: mine,
-           send_others: others
-         }) do
+      when is_binary(user_id) and is_binary(thread_id) and
+             (is_boolean(mine) or is_nil(mine)) and (is_boolean(others) or is_nil(others)) and
+             not (is_nil(mine) and is_nil(others)) do
+    given =
+      for {key, value} <- [send_mine: mine, send_others: others],
+          is_boolean(value),
+          into: %{},
+          do: {key, value}
+
+    case Arca.SharedThreadMembers.toggles(server(instance), thread_id, user_id, given) do
       {:ok, seat} -> {:ok, Map.take(seat, [:send_mine, :send_others])}
       {:error, reason} -> refused(reason, thread_id)
     end
   end
 
   def toggles(_instance, _user_id, _thread_id, _mine, _others),
-    do: {:error, {:invalid_argument, "Each toggle is true or false"}}
+    do: {:error, {:invalid_argument, "Give mine, others or both, each true or false"}}
 
   @doc """
   The athanors of `instance`'s CYFR whose owner holds a marked seat, in

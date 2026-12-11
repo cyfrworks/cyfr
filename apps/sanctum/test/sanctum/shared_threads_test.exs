@@ -1031,6 +1031,30 @@ defmodule Sanctum.SharedThreadsTest do
       }
     end
 
+    # An Aqua's turn of `user_id`'s, accepted in their daily thread and
+    # started under their athanor's standing: the one a placement is made
+    # in (`threads.page`).
+    defp turn!(user_id) do
+      actor = Sanctum.Context.actor(ctx!(user_id))
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: user_id, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: user_id, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, turn.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: turn.fence
+        })
+
+      %{turn_id: turn.id, fence: turn.fence}
+    end
+
     defp frame!(user_id, thread_id, digest \\ @digest) do
       actor = %{Sanctum.Context.actor(ctx!(user_id)) | user_id: user_id}
 
@@ -1068,14 +1092,14 @@ defmodule Sanctum.SharedThreadsTest do
       on_exit(fn -> :telemetry.detach(handler) end)
     end
 
-    test "a member places a canvas of their own; every seat reads it whatever they installed, and it stays after the placer leaves",
+    test "a member's Aqua places a canvas of theirs; every seat reads it whatever they installed, and it stays after the placer leaves",
          %{alice: alice, bob: bob, carol: carol} do
       thread = thread!(alice) |> seated!(alice, [bob, carol])
       id = thread.id
       missing = {:error, {:not_found, "Page", id}}
       assert SharedThreads.page(instance(), carol, id) == missing
 
-      assert {:ok, %{id: ^id}} = SharedThreads.set_page(id, ctx!(bob), version!(bob), nil)
+      assert {:ok, %{id: ^id}} = SharedThreads.set_page(id, ctx!(bob), version!(bob), turn!(bob))
 
       for who <- [alice, carol] do
         assert {:ok,
@@ -1096,26 +1120,31 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.page(instance(), bob, id)
     end
 
-    test "a placement is refused in a closed thread, to someone not seated and for a version that is no canvas, writing nothing",
+    test "a placement is refused outside a turn, in a closed thread, to someone not seated and for a version that is no canvas, writing nothing",
          %{alice: alice, bob: bob} do
       thread = thread!(alice)
       id = thread.id
 
       assert {:error, {:not_found, "Thread", ^id}} =
-               SharedThreads.set_page(id, ctx!(bob), version!(bob), nil)
+               SharedThreads.set_page(id, ctx!(bob), version!(bob), turn!(bob))
+
+      # A seated person's own act places no page: only an Aqua's turn does,
+      # and the making's copy.
+      assert {:error, :not_in_a_turn} =
+               SharedThreads.set_page(id, ctx!(alice), version!(alice), nil)
 
       assert {:error, {:invalid_argument, _}} =
                SharedThreads.set_page(
                  id,
                  ctx!(alice),
                  version!(alice, %Prima.Manifest.Tincture{}),
-                 nil
+                 turn!(alice)
                )
 
       {:ok, _} = SharedThreads.archive(instance(), alice, id)
 
       assert {:error, {:shared_thread, :archived}} =
-               SharedThreads.set_page(id, ctx!(alice), version!(alice), nil)
+               SharedThreads.set_page(id, ctx!(alice), version!(alice), turn!(alice))
 
       assert {:ok, %{page_ref: nil}} = Arca.SharedThreads.get(Prima.Actor.system(instance()), id)
       assert stored(id) == []
@@ -1125,7 +1154,7 @@ defmodule Sanctum.SharedThreadsTest do
          %{alice: alice, bob: bob, carol: carol} do
       told_revocations()
       thread = thread!(alice) |> seated!(alice, [bob, carol])
-      {:ok, _} = SharedThreads.set_page(thread.id, ctx!(alice), version!(alice), nil)
+      {:ok, _} = SharedThreads.set_page(thread.id, ctx!(alice), version!(alice), turn!(alice))
 
       carols = frame!(carol, thread.id)
       :ok = SharedThreads.remove(instance(), alice, thread.id, user_id: carol)
@@ -1133,7 +1162,7 @@ defmodule Sanctum.SharedThreadsTest do
 
       bobs = frame!(bob, thread.id)
       other = %{version!(alice) | version_digest: "sha256:" <> String.duplicate("e", 64)}
-      {:ok, _} = SharedThreads.set_page(thread.id, ctx!(alice), other, nil)
+      {:ok, _} = SharedThreads.set_page(thread.id, ctx!(alice), other, turn!(alice))
       assert_received {:revoked, ^bob, ^bobs}
 
       alices = frame!(alice, thread.id, other.version_digest)
@@ -1237,7 +1266,10 @@ defmodule Sanctum.SharedThreadsTest do
         {:ok, version!(alice, %Prima.Manifest.Tincture{})},
         {:error, :entry_facts_unavailable},
         # A digest no copy can be filed under: the placement refuses it.
-        {:ok, %{version!(alice) | version_digest: "sha256:not-a-digest"}}
+        {:ok, %{version!(alice) | version_digest: "sha256:not-a-digest"}},
+        # A version whose files are gone from the maker's athanor.
+        {:ok,
+         %{version!(alice) | reference: %{publisher: "acme", name: "gone", version: "1.0.0"}}}
       ]
 
       for answer <- answers do
@@ -1272,7 +1304,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert_receive {:asked, ^pid}, 5_000
       {:ok, [%{id: id}]} = SharedThreads.list(instance(), alice)
       {:ok, :added} = SharedThreads.add(instance(), alice, id, user_id: bob)
-      {:ok, _} = SharedThreads.set_page(id, ctx!(bob), placed, nil)
+      {:ok, _} = SharedThreads.set_page(id, ctx!(bob), placed, turn!(bob))
 
       send(pid, :go)
       assert_receive {:made, {:ok, %{id: ^id}}}, 5_000
@@ -1319,7 +1351,7 @@ defmodule Sanctum.SharedThreadsTest do
       :ok = Arca.put(Prima.Actor.system(instance()), half ++ ["files", "index.html"], "<p>")
       assert no_page?(bob, id)
 
-      {:ok, _} = SharedThreads.set_page(id, ctx!(bob), version!(bob), nil)
+      {:ok, _} = SharedThreads.set_page(id, ctx!(bob), version!(bob), turn!(bob))
       assert page_files!(alice, id) == {@digest, "<p>board</p>"}
 
       assert {:ok, [_one_copy]} =

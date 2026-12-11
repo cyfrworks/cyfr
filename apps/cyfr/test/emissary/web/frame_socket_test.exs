@@ -1753,6 +1753,35 @@ defmodule Emissary.Web.FrameSocketTest do
 
       manifest = if is_binary(stored), do: Jason.decode!(stored), else: stored
       {:ok, declaration} = Compendium.tincture_declaration(manifest)
+      actor = Sanctum.Context.actor(placer)
+
+      # Its entry file, which a page's copy needs, laid under the row the
+      # registry already holds.
+      Arca.Test.UnitFixtures.tenant_entry!(placer, "t", "local", @state_name, @version,
+        files: [{"index.html", "<p>state</p>"}]
+      )
+
+      {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+      {:ok, :acknowledged} =
+        Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+      # A started turn of the placer's: a page is placed in an Aqua's turn.
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: accepted}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, accepted.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: accepted.fence
+        })
 
       {:ok, _} =
         Sanctum.SharedThreads.set_page(
@@ -1764,7 +1793,7 @@ defmodule Emissary.Web.FrameSocketTest do
             manifest: manifest,
             declaration: declaration
           },
-          nil
+          %{turn_id: turn.id, fence: turn.fence}
         )
 
       thread

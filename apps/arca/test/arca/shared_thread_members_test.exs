@@ -790,6 +790,36 @@ defmodule Arca.SharedThreadMembersTest do
       {:ok, athanors} = SharedThreadMembers.marked_athanors(Arca.Test.SuiteBoot.instance())
       refute who_athanor.athanor_id in athanors
     end
+
+    test "a write of one toggle leaves the other as stored, so a second stale view does not undo an opt-out; one leaving both off clears the marks",
+         %{by: by, thread: thread} do
+      who = person()
+      who_athanor = owned_athanor!(who)
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+
+      {:ok, _} =
+        SharedThreadMembers.toggles(server(), thread.id, who, %{
+          send_mine: false,
+          send_others: true
+        })
+
+      # Two views read "other people's" on; one turns it off, the other
+      # then turns "mine" on.
+      {:ok, _} = SharedThreadMembers.toggles(server(), thread.id, who, %{send_others: false})
+
+      assert {:ok, %{send_mine: true, send_others: false}} =
+               SharedThreadMembers.toggles(server(), thread.id, who, %{send_mine: true})
+
+      marks!(thread.id, who, %{seq: 10, revision: 9})
+      assert {:ok, [_]} = SharedThreadMembers.marked(who_athanor)
+
+      assert {:ok, %{send_mine: false, send_others: false, told_seq: nil}} =
+               SharedThreadMembers.toggles(server(), thread.id, who, %{send_mine: false})
+
+      assert {:ok, []} = SharedThreadMembers.marked(who_athanor)
+
+      assert {:error, {:invalid, _}} = SharedThreadMembers.toggles(server(), thread.id, who, %{})
+    end
   end
 end
 

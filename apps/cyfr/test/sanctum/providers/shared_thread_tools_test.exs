@@ -95,6 +95,24 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert toggles.() == [%{send_mine: true, send_others: false}]
   end
 
+  test "toggles writes only the toggles it is given: two writes from two stale views leave the opt-out standing",
+       %{alice: alice} do
+    a = ctx(alice)
+    thread = thread!(a)
+    toggles = %{"action" => "toggles", "thread" => thread.id}
+
+    {:ok, _} = call(a, Map.merge(toggles, %{"mine" => false, "others" => true}))
+
+    # Both views read "other people's" on: one turns it off, the other
+    # then turns "mine" on.
+    assert {:ok, %{send_mine: false, send_others: false}} =
+             call(a, Map.put(toggles, "others", false))
+
+    assert {:ok, %{send_mine: true, send_others: false}} = call(a, Map.put(toggles, "mine", true))
+
+    assert {:error, {:invalid_argument, _}} = call(a, toggles)
+  end
+
   test "an API key is refused for every action", %{alice: alice, bob: bob} do
     a = ctx(alice)
     thread = thread!(a)

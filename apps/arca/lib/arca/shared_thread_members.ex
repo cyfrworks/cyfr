@@ -761,35 +761,47 @@ defmodule Arca.SharedThreadMembers do
   end
 
   @doc """
-  Set the person `user_id`'s own two toggles in the thread, under its
-  lock and through their active seat: whether their Aqua is told of a
-  change to the thread's canvas that they made (`send_mine`) or that
-  other people made (`send_others`). A write that leaves both off clears
-  the seat's marks. Answers the seat;
-  `:not_found` with no seat there, writing nothing.
+  Set the person `user_id`'s own toggles in the thread, under its lock
+  and through their active seat: whether their Aqua is told of a change
+  to the thread's canvas that they made (`send_mine`) or that other
+  people made (`send_others`). Each toggle `toggles` names is written and
+  the other stays as stored, so a press of one switch never writes back
+  the other as a caller last read it. A write that leaves both off clears
+  the seat's marks. Answers the seat; `:not_found` with no seat there,
+  writing nothing.
   """
   @spec toggles(Prima.Actor.t(), String.t(), String.t(), %{
-          send_mine: boolean(),
-          send_others: boolean()
+          optional(:send_mine) => boolean(),
+          optional(:send_others) => boolean()
         }) ::
           {:ok, row()} | {:error, :not_found | {:invalid, map()}} | refusal()
   # arca:unscoped-ok a shared thread is no athanor's; a seat's toggles are written through its own seat.
-  def toggles(
-        %Prima.Actor{scope: :platform} = actor,
-        thread_id,
-        user_id,
-        %{send_mine: mine, send_others: others}
-      )
-      when is_binary(thread_id) and is_binary(user_id) do
-    with :ok <- valid(send_mine: is_boolean(mine), send_others: is_boolean(others)) do
+  def toggles(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, toggles)
+      when is_binary(thread_id) and is_binary(user_id) and is_map(toggles) do
+    set =
+      for key <- [:send_mine, :send_others], Map.has_key?(toggles, key), do: {key, toggles[key]}
+
+    given? =
+      set != [] and map_size(toggles) == length(set) and Enum.all?(set, &is_boolean(elem(&1, 1)))
+
+    with :ok <- valid(toggles: given?) do
       Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.toggles", fn ->
         SharedThreads.lock!(thread_id)
-        set = [send_mine: mine, send_others: others]
-        set = if mine or others, do: set, else: set ++ [told_seq: nil, told_revision: nil]
 
         case Arca.Repo.update_all(select(seat_of(thread_id, user_id), [m], m), set: set) do
-          {1, [seat]} -> {:ok, seat}
-          {0, _} -> {:error, :not_found}
+          {1, [%{send_mine: false, send_others: false}]} ->
+            {1, [seat]} =
+              Arca.Repo.update_all(select(seat_of(thread_id, user_id), [m], m),
+                set: [told_seq: nil, told_revision: nil]
+              )
+
+            {:ok, seat}
+
+          {1, [seat]} ->
+            {:ok, seat}
+
+          {0, _} ->
+            {:error, :not_found}
         end
       end)
     end
