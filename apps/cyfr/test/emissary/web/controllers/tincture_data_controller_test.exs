@@ -961,6 +961,74 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       )
     end
 
+    # Revalidation reads the frame's credential row, then its share. The
+    # revoke commits both at once, so an ordering puts it after both reads
+    # or between them; each is taken here on purpose, the endpoint
+    # suspended while it waits in its receive.
+    test "a revoke mid-run ends its delivery by one answer, after both of the revalidation's " <>
+           "reads or between them",
+         %{source: source, visitor: visitor, reference: reference} do
+      for order <- [:after_both, :between] do
+        share = visit_share!(source, %{audience: "everyone"})
+        frame = visit!(visitor, share)
+
+        :ok =
+          Cyfr.Test.ScriptedWorker.script([
+            {:emit, [delta("before")]},
+            {:hold, self()},
+            {:output, %{"done" => true}}
+          ])
+
+        endpoint = Task.async(fn -> invoke!(frame, reference) end)
+        assert_receive {:scripted_probe, player, execution_id}, @answer_ms
+
+        Prima.Test.Wait.wait_until(
+          fn -> Process.info(endpoint.pid, :status) == {:status, :waiting} end,
+          @answer_ms,
+          "the endpoint waiting in its receive"
+        )
+
+        true = :erlang.suspend_process(endpoint.pid)
+
+        case order do
+          :after_both ->
+            :ok = Sanctum.Shares.revoke(source, share.id)
+
+          # The share's row revoked and the credential's not yet: what the
+          # second read sees when the revoke commits between the two.
+          :between ->
+            {1, _} =
+              Arca.Repo.update_all(from(s in Arca.Schemas.Share, where: s.id == ^share.id),
+                set: [status: "revoked"]
+              )
+
+            send(endpoint.pid, Cyfr.Bus.CallerInvalidated.new("any"))
+        end
+
+        true = :erlang.resume_process(endpoint.pid)
+        conn = Task.await(endpoint, @answer_ms)
+        send(player, :continue)
+
+        assert {events, {:refused, refusal}} = streamed(conn)
+        assert Map.take(refusal, [:class]) == ended_visit(order), inspect(order)
+        assert [%{"type" => "execution.started", "execution_id" => ^execution_id} | _] = events
+
+        Prima.Test.Wait.wait_until(
+          fn ->
+            match?(
+              %{status: "completed"},
+              Arca.Execution.get_tenant(Sanctum.Context.actor(source), execution_id)
+            )
+          end,
+          @answer_ms,
+          "the run completed"
+        )
+      end
+    end
+
+    defp ended_visit(:after_both), do: %{class: "unauthenticated"}
+    defp ended_visit(:between), do: %{class: "forbidden"}
+
     test "with a share to everyone and one to a thread of one tincture, ending one refuses its " <>
            "window's next invoke while the other's runs: a revoke, a narrowing and a seat's end",
          %{source: source, visitor: visitor, visitor_user: user, reference: reference} do
