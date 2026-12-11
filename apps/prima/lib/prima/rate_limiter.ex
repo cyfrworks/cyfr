@@ -100,25 +100,31 @@ defmodule Prima.RateLimiter do
   end
 
   @doc """
-  Record a hit against `key` and decide whether it is within `max` per
-  `window_ms`. Returns `:ok` or `{:deny, retry_after_seconds}`.
+  Record `cost` hits (one unless given) against `key` and decide whether
+  they are within `max` per `window_ms`: hits that would pass `max` are
+  denied whole and none of them is recorded. Returns `:ok` or `{:deny,
+  retry_after_seconds}`.
   """
-  @spec check(term(), pos_integer(), pos_integer()) :: :ok | {:deny, pos_integer()}
-  def check(key, max, window_ms) do
+  @spec check(term(), pos_integer(), pos_integer(), pos_integer()) ::
+          :ok | {:deny, pos_integer()}
+  def check(key, max, window_ms, cost \\ 1) when is_integer(cost) and cost > 0 do
     now = System.monotonic_time(:millisecond)
 
     case :ets.lookup(@table, key) do
       [{^key, count, window_start}] when now - window_start < window_ms ->
-        if count >= max do
+        if count + cost > max do
           {:deny, max(div(window_ms - (now - window_start), 1000), 1)}
         else
-          :ets.update_counter(@table, key, {2, 1})
+          :ets.update_counter(@table, key, {2, cost})
           :ok
         end
 
+      _ when cost > max ->
+        {:deny, max(div(window_ms, 1000), 1)}
+
       _ ->
         # Absent or a closed window: start a fresh one.
-        :ets.insert(@table, {key, 1, now})
+        :ets.insert(@table, {key, cost, now})
         :ok
     end
   rescue

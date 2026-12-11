@@ -2119,6 +2119,29 @@ defmodule Arca.CardsTest do
       assert {:error, :not_found} = shared_read(actor, thread)
     end
 
+    test "a batch takes one request of the seat's allowance an act: one past what is left is " <>
+           "refused whole, writing nothing, and one at it lands and spends it",
+         %{actor: actor, thread: thread, mine: mine} do
+      ids = for title <- ~w(A B C), do: hd(shared_aqua!(actor, thread, [%{"title" => title}])).id
+      instance = actor.instance
+      {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
+      {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
+
+      # Two requests left.
+      for _ <- 1..(max - 2)//1,
+          do: Prima.RateLimiter.check({:frame_seat, instance.id, thread.id, mine}, max, window)
+
+      before = length(rows(thread.id))
+      three = for id <- ids, do: change(id, %{"text" => "x"}, 1)
+      assert {:error, {:rate_limited, _seconds}} = shared_act(actor, thread, three)
+      assert length(rows(thread.id)) == before
+
+      assert {:ok, %{rows: [_, _]}} = shared_act(actor, thread, Enum.take(three, 2))
+
+      assert {:error, {:rate_limited, _seconds}} =
+               shared_act(actor, thread, [List.last(three)])
+    end
+
     test "two frames of one seat share one allowance there, and an own thread charges none",
          %{actor: actor, thread: thread, mine: mine} do
       [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])

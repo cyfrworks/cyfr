@@ -693,8 +693,10 @@ defmodule Arca.Cards do
   `:person_id`, and its frame bound to that thread: it names the
   person's frame's credential in `:frame_credential` (`{:error,
   :revoked}` unless it is read live, bound to the thread and the person,
-  in the send's transaction after the thread's lock), takes one request of their seat's allowance before its
-  transaction (`{:error, {:rate_limited, seconds}}`), lands through
+  in the send's transaction after the thread's lock), takes one request
+  of their seat's allowance an act before its transaction, a batch past
+  what is left refused whole (`{:error, {:rate_limited, seconds}}`),
+  lands through
   their seat (`{:error, :thread_not_found}` otherwise) in the open thread
   (`{:error, :archived}`), each row naming them in `by`, and records
   nothing: an act Aqua is told of marks the seats its toggles cover and
@@ -732,7 +734,7 @@ defmodule Arca.Cards do
     with :ok <- if(acts == [], do: {:error, :no_acts}, else: :ok),
          :ok <- if(Map.get(attrs, :frame) == thread_id, do: :ok, else: {:error, :frame_mismatch}),
          {:ok, credential} <- frame_credential(attrs),
-         :ok <- charge(actor, thread_id, person) do
+         :ok <- charge(actor, thread_id, person, length(acts)) do
       Repo.Errors.on_file(actor, "Arca.Cards.send", fn ->
         Repo.locking_transaction(fn -> send_shared!(actor, thread_id, credential, attrs) end)
       end)
@@ -745,13 +747,15 @@ defmodule Arca.Cards do
   defp frame_credential(%{frame_credential: id}) when is_binary(id) and id != "", do: {:ok, id}
   defp frame_credential(_attrs), do: {:error, :revoked}
 
-  # One request of the seat's allowance, which every frame of the seat
-  # shares, at the frame's invocation rate.
-  defp charge(%Prima.Actor{instance: instance}, thread_id, person) when is_binary(person) do
+  # One request of the seat's allowance an act, which every frame of the
+  # seat shares, at the frame's invocation rate: a batch past what is left
+  # is refused whole and spends none.
+  defp charge(%Prima.Actor{instance: instance}, thread_id, person, acts)
+       when is_binary(person) do
     {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
     {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
 
-    case Prima.RateLimiter.check({:frame_seat, instance.id, thread_id, person}, max, window) do
+    case Prima.RateLimiter.check({:frame_seat, instance.id, thread_id, person}, max, window, acts) do
       :ok -> :ok
       {:deny, retry_after} -> {:error, {:rate_limited, retry_after}}
     end

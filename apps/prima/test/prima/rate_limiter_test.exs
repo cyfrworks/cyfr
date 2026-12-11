@@ -32,6 +32,18 @@ defmodule Prima.RateLimiterTest do
   defp key, do: {:peek_test, System.unique_integer([:positive])}
   defp counted(key), do: :ets.lookup(RateLimiter.table_name(), key)
 
+  describe "check/4" do
+    test "counts its cost whole: hits past the cap are denied and none is recorded" do
+      key = key()
+
+      assert RateLimiter.check(key, 3, 60_000, 2) == :ok
+      assert {:deny, _seconds} = RateLimiter.check(key, 3, 60_000, 2)
+      assert [{_key, 2, _start}] = counted(key)
+      assert RateLimiter.check(key, 3, 60_000) == :ok
+      assert {:deny, _seconds} = RateLimiter.check(key(), 3, 60_000, 4)
+    end
+  end
+
   describe "peek/3" do
     test "a key never counted has room, and peeking opens no window" do
       key = key()
