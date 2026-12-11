@@ -719,10 +719,13 @@ defmodule Aqua.Providers.ThreadsTest do
              turn
            ) == missing
 
-    assert card(me, %{"action" => "put", "thread" => id, "cards" => [%{"title" => "Hall"}]}, turn) ==
-             missing
+    # The card tool's own not-found names its thread as its other reads do.
+    no_cards = {:error, {:not_found, "thread", id}}
 
-    assert card(me, %{"action" => "read", "thread" => id}, turn) == missing
+    assert card(me, %{"action" => "put", "thread" => id, "cards" => [%{"title" => "Hall"}]}, turn) ==
+             no_cards
+
+    assert card(me, %{"action" => "read", "thread" => id}, turn) == no_cards
     assert state_rows(id) == []
   end
 
@@ -776,38 +779,34 @@ defmodule Aqua.Providers.ThreadsTest do
   end
 
   test "page, put and card.put with the turn ended between admission and commit change nothing",
-       %{me: me, thread: thread} do
+       %{me: me, thread: thread, turn: turn} do
     :ok = Sanctum.TestContext.shipped!(me.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: me)
-    {:ok, daily} = Arca.Test.Days.thread(Context.actor(me))
 
-    for args <- [
-          {&threads/3,
-           %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"}},
-          {&threads/3,
-           %{"action" => "put", "thread" => thread.id, "key" => "k", "value" => "1", "base" => 0}},
-          {&threads/3, %{"action" => "put", "key" => "k", "value" => "1", "base" => 0}},
-          {&card/3,
-           %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]}}
-        ] do
-      {call, call_args} = args
-      lineage = running!(me, daily.id, "aqua")
-      ended_between!(me, lineage)
+    calls = [
+      {&threads/3,
+       %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"}},
+      {&threads/3,
+       %{"action" => "put", "thread" => thread.id, "key" => "k", "value" => "1", "base" => 0}},
+      {&threads/3, %{"action" => "put", "key" => "k", "value" => "1", "base" => 0}},
+      {&card/3, %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]}}
+    ]
 
-      assert {:error, _refused} = call.(me, call_args, lineage)
-      assert Process.get(:end_turn) == :fired
-    end
+    # Each from a turn of its own, in a workspace thread of the person's.
+    workspaces =
+      for {call, args} <- calls do
+        {workspace, lineage} = workspace_turn!(me)
+        ended_between!(me, lineage)
+
+        assert {:error, _refused} = call.(me, args, lineage)
+        assert Process.get(:end_turn) == :fired
+        workspace.id
+      end
 
     assert page_of(thread.id) == nil
     assert state_rows(thread.id) == []
-    assert state_rows("daily:" <> me.athanor_id) == []
-
-    assert {:ok, %{cards: []}} =
-             card(
-               me,
-               %{"action" => "read", "thread" => thread.id},
-               running!(me, daily.id, "aqua")
-             )
+    assert Enum.flat_map(workspaces, &state_rows/1) == []
+    assert {:ok, %{cards: []}} = card(me, %{"action" => "read", "thread" => thread.id}, turn)
   end
 
   test "card.read of a shared thread from a daily and a workspace turn names each field's member and revision, and its canvas none while no page was copied",
@@ -961,7 +960,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
     assert {:ok, %{cards: [_]}} = card(me, %{"action" => "read", "thread" => thread.id}, turn)
     {:ok, _} = SharedThreads.archive(Instances.a(), reader, thread.id)
-    missing = {:error, {:not_found, "Thread", thread.id}}
+    missing = {:error, {:not_found, "thread", thread.id}}
 
     assert card(
              me,

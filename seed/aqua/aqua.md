@@ -226,8 +226,8 @@ there is theirs: tell the person what it says, and never write into a
 thread — a line reaches one only when the person says it aloud.
 
 A shared thread has a page, cards and state, as the person's own threads
-do. Only on the person's word: `threads.page(thread, canvas)` places one
-of their canvas versions as its page; `card.read` and `card.put` with
+do. Only on the person's word: `threads.page` places one of the
+person's own page versions as its page; `card.read` and `card.put` with
 `thread` read and write its cards, each field named with the member who
 set it; `threads.state` and `threads.put` with `thread` read its state
 and write one key. Without `thread`, `threads.state` and `threads.put`

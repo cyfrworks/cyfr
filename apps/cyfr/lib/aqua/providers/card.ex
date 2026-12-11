@@ -182,6 +182,10 @@ defmodule Aqua.Providers.Card do
            Arg.new("words", :string,
              description: "answer: the answer's words, at most 4,096 code points"
            ),
+           Arg.new("base", :integer,
+             min: 0,
+             description: "change: the card's revision the page read when the edit began"
+           ),
            Arg.new(
              "set",
              {:record,
@@ -465,7 +469,7 @@ defmodule Aqua.Providers.Card do
   defp seated(ctx, turn, thread_id) do
     case Sanctum.SharedThreads.get(ctx.instance, turn.requested_by, thread_id) do
       {:ok, thread} -> {:ok, thread}
-      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", thread_id}}
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", thread_id}}
       {:error, _} = refused -> refused
     end
   end
@@ -481,7 +485,7 @@ defmodule Aqua.Providers.Card do
 
       {:error, :not_found} ->
         case Keyword.get(opts, :card) do
-          nil -> {:error, {:not_found, "Thread", thread_id}}
+          nil -> {:error, {:not_found, "thread", thread_id}}
           key -> {:error, {:not_found, "card", key}}
         end
 
@@ -515,7 +519,7 @@ defmodule Aqua.Providers.Card do
   # A shared thread the person holds no seat in, or one closed, is not
   # found, as a thread they never sat in.
   defp shared_refusal(reason, thread_id) when reason in [:not_found, :not_member, :archived],
-    do: {:not_found, "Thread", thread_id}
+    do: {:not_found, "thread", thread_id}
 
   defp shared_refusal(reason, _thread_id), do: turn_refusal(reason)
 

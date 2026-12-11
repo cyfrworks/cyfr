@@ -51,6 +51,10 @@ streams.
   screens of the thread something that is not kept, declare
   `frame.told` and call `cyfr.tell(value)`. In a shared thread every
   member's screen draws the same page, cards and state.
+- On the person's word, `threads.page(thread, canvas)` places one of
+  their canvas versions, its reference with its version, as a shared
+  thread's page: a canvas that names no reagent and reaches nothing
+  outside.
 - Write with `canvas.write` what the person asked for, and declare only
   the streams the page opens.
 - A canvas that declares `playground` shows a window with the thread's
