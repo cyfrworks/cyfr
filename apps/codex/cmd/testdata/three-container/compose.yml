@@ -3,9 +3,9 @@
 #                 tinctures; its host API (:4300) takes the runtime's host
 #                 calls, signed with a runtime worker's key, on cyfr's own
 #                 address of the locus-runtime network alone
-#   locus-backends — runs the programs CYFR registers (`mcp_servers` rows
-#                 with transport `stdio` or `pipe`), one owner per row,
-#                 each process under a uid and a memory bound of its own.
+#   locus-backends — runs the programs CYFR registers (`programs` rows),
+#                 one owner per row, each process under a uid and a
+#                 memory bound of its own.
 #                 Every request between cyfr and the service is signed
 #                 under CYFR_LOCUS_BACKENDS_KEY; its one state is the
 #                 kept homes on its `homes` volume, which no backup holds.

@@ -21,24 +21,21 @@ func TestGeneratedArgumentsSupplyActionAndKeepZero(t *testing.T) {
 }
 
 func TestGeneratedNestedRecordRejectsUnknownAndInvalidPresence(t *testing.T) {
-	for _, raw := range []string{
-		`{"unknown":1}`,
-		`{"Console":true}`,
-		`{"console":null}`,
-		`{"headers":{"Authorization":null}}`,
-		`{"tool_patterns":[null]}`,
-		`{"backends":[]}`,
-		`{"command":null}`,
-		`{"env":null}`,
-		`{"env":{"MODE":null}}`,
-	} {
-		var config McpServersCreateArgsConfig
+	generic := []string{`{"unknown":1}`, `{"Console":true}`, `{"console":null}`, `{"tool_patterns":[null]}`, `{"backends":[]}`}
+	for _, raw := range append(generic, `{"headers":{"Authorization":null}}`) {
+		var config ConnectionsCreateArgsConfig
 		if err := json.Unmarshal([]byte(raw), &config); err == nil {
-			t.Fatalf("accepted %s", raw)
+			t.Fatalf("a connection's config accepted %s", raw)
 		}
 	}
-	var config McpServersCreateArgsConfig
-	raw := `{"console":false,"command":"run","env":{"MODE":""}}`
+	for _, raw := range append(generic, `{"command":null}`, `{"env":null}`, `{"env":{"MODE":null}}`) {
+		var config ProgramsCreateArgsConfig
+		if err := json.Unmarshal([]byte(raw), &config); err == nil {
+			t.Fatalf("a program's config accepted %s", raw)
+		}
+	}
+	var config ProgramsCreateArgsConfig
+	raw := `{"console":false,"command":"run","env":{"MODE":""},"talk":"terminal"}`
 	if err := json.Unmarshal([]byte(raw), &config); err != nil {
 		t.Fatal(err)
 	}

@@ -145,7 +145,7 @@ A tincture opens from your canvas, private to the people signed in to your CYFR,
 
 ## External MCP Servers
 
-Add an outside MCP server on the **Programs** page as a tool server, its definition a JSON object such as `{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer vault:github-token"}}`. A header names a credential as `vault:ENTRY_NAME`, and that vault entry's destination must cover the server's URL. Its tools appear as `github:tool_name`, reached by `cyfr call`, the API or `/mcp` only when the definition sets `"console": true`. A server at a private address is refused unless the machine's `CYFR_PRIVATE_EGRESS_TARGETS` covers it ([configuration-guide.md](configuration-guide.md)).
+Add an outside MCP server on the **MCP servers** page as a connection, reached at its URL, its definition a JSON object such as `{"url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer vault:github-token"}}`. A header names a credential as `vault:ENTRY_NAME`, and that vault entry's destination must cover the server's URL. Its tools appear as `github:tool_name`, reached by `cyfr call`, the API or `/mcp` only when the definition sets `"console": true`. A server at a private address is refused unless the machine's `CYFR_PRIVATE_EGRESS_TARGETS` covers it ([configuration-guide.md](configuration-guide.md)).
 
 ## Deploy to a Server
 
@@ -228,7 +228,7 @@ server {
 
 ### Programs
 
-The **Programs** page lists tool servers elsewhere and programs: commands CYFR runs in Locus, each session in a sandbox of its own, marked `mcp` (an MCP server, such as `npx -y @modelcontextprotocol/server-github`) or `driven` (a coding program a crew member runs as its brain, on your own plan). **Add a program** sets up one of the coding programs below, or, under Something else, takes a name, a command and an environment for a program of your own, or an MCP server's config. A credential goes in the environment as a vault reference to a single-field entry disclosed to it, `GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token`, never in the command. You confirm every definition with your passkey or a device of yours ([integration-guide.md](integration-guide.md#programs)).
+The **Programs** page lists programs: commands CYFR runs in Locus, each session in a sandbox of its own, each tagged with how CYFR talks to it: its terminal, MCP (an MCP server, such as `npx -y @modelcontextprotocol/server-github`), the brain wire (a coding program a crew member runs as its brain, on your own plan) or the browser driver. **Add a program** sets up one of the coding programs below, or, under Something else, takes a name, a command and an environment for a program of your own. The **MCP servers** page lists your connections, MCP servers elsewhere, and the programs that talk MCP; it adds a remote server by its URL or an npx server by its command. A credential goes in the environment as a vault reference to a single-field entry disclosed to it, `GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token`, never in the command. You confirm every definition with your passkey or a device of yours ([integration-guide.md](integration-guide.md#programs)).
 
 CYFR drives five coding programs, Claude Code, OpenAI Codex, Antigravity, OpenCode and Cursor, each set up from its row on the Aqua page or from **Add a program**: **Set up** installs it in its folder with the vendor's own installer, signs it in on the vendor's own page, and checks that it answers. OpenCode's own free models need no sign-in (open its terminal with `auth login` to use a provider of yours). Each person's program folders and sign-ins are kept on the `homes` volume, which every snapshot holds.
 
@@ -330,7 +330,7 @@ Each part of CYFR has one name: its directory, its binary or image, its compose 
 | lease | a control-plane server's database-held claim to its slot | — | — | — | — |
 | fence | the lease row's renewal token, raised by each renewal and takeover ([`ARCHITECTURE.md` §6.3](ARCHITECTURE.md#63-publication)) | — | — | — | — |
 | attempt | one try at running an execution on a worker service | — | — | — | — |
-| program | a command an athanor's admin defines, run in Locus, marked `mcp` or `driven` | — | — | — | — |
+| program | a command an athanor's admin defines, run in Locus, with how CYFR talks to it: its terminal, MCP, the brain wire or the browser driver | — | — | — | — |
 | account | a person's name, identifier and key log at one account service; no CYFR holds its keys | — | — | — | — |
 | person identifier | `per_…`, the hash of the first entry of an account's log, naming it at every CYFR | — | — | — | — |
 | account service | keeps each account's log and serves its account pages; cyfr.run unless `CYFR_DIRECTORY_URL` names another | — | — | — | — |
