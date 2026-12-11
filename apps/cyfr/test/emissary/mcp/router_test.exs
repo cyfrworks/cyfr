@@ -379,14 +379,12 @@ defmodule Emissary.MCP.RouterTest do
       {:ok, url: "http://127.0.0.1:#{stub.port}/mcp"}
     end
 
-    defp outside_server(ctx, name, url, config) do
+    defp outside_server(ctx, name, url, columns) do
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-          cap: 0,
-          name: name,
-          url: url,
-          config_json: Jason.encode!(config)
-        })
+        Arca.ConnectionStorage.insert(
+          Sanctum.Context.actor(ctx),
+          Map.merge(%{cap: 0, name: name, url: url}, columns)
+        )
 
       # The athanor's outside tools are cached: a server made here drops
       # the entry as one made through its operation does, so no earlier
@@ -445,7 +443,7 @@ defmodule Emissary.MCP.RouterTest do
                  }}
 
     test "a listed name of a server with console on is called", %{context: ctx, url: url} do
-      outside_server(ctx, "greeter", url, %{"console" => true})
+      outside_server(ctx, "greeter", url, %{console: true})
 
       # Listed and called through the MCP method, as a client does.
       assert outside_names(ctx) == ["greeter:hello"]
@@ -457,7 +455,7 @@ defmodule Emissary.MCP.RouterTest do
     # permission a run needs, decided at the gate's admission.
     test "a key without execute is neither shown nor let call an outside tool, and the server hears nothing",
          %{context: ctx, url: url} do
-      outside_server(ctx, "greeter", url, %{"console" => true})
+      outside_server(ctx, "greeter", url, %{console: true})
       key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:storage_read])}
 
       assert outside_names(key) == []
@@ -471,7 +469,7 @@ defmodule Emissary.MCP.RouterTest do
 
     test "a key with execute, a browser session and a paired box are each shown and admitted",
          %{context: ctx, url: url} do
-      outside_server(ctx, "greeter", url, %{"console" => true})
+      outside_server(ctx, "greeter", url, %{console: true})
 
       callers = [
         key: %{ctx | auth_method: :api_key, permissions: MapSet.new([:execute])},
@@ -490,7 +488,7 @@ defmodule Emissary.MCP.RouterTest do
     # is not read as CYFR's actions by either.
     test "the tools tool's list and tools/list name the same outside tools, with or without execute",
          %{context: ctx, url: url} do
-      outside_server(ctx, "greeter", url, %{"console" => true})
+      outside_server(ctx, "greeter", url, %{console: true})
 
       for {caller, expected} <- [
             {%{ctx | auth_method: :api_key, permissions: MapSet.new([:execute])},
@@ -520,7 +518,7 @@ defmodule Emissary.MCP.RouterTest do
 
     test "a key narrowed to an outside tool calls and is shown that tool",
          %{context: ctx, url: url} do
-      outside_server(ctx, "greeter", url, %{"console" => true})
+      outside_server(ctx, "greeter", url, %{console: true})
       key = narrowed_key!(ctx, "greeter-only", ["greeter:hello"])
 
       assert {tools_tool_outside_names(key), outside_names(key)} ==
@@ -532,7 +530,7 @@ defmodule Emissary.MCP.RouterTest do
 
     test "a key narrowed to other tools is neither shown nor let call an outside tool, and the server hears nothing",
          %{context: ctx, url: url} do
-      outside_server(ctx, "greeter", url, %{"console" => true})
+      outside_server(ctx, "greeter", url, %{console: true})
 
       for {name, tools} <- [
             {"reagent-only", ["r:local.ship"]},
@@ -594,7 +592,7 @@ defmodule Emissary.MCP.RouterTest do
     test "a key narrowed to a reagent is refused, and not shown, an outside tool spelled like it",
          %{context: ctx} do
       outside_server(ctx, "r", stub_listing(["local.ship", "local.ship:1.0.0"]), %{
-        "console" => true
+        console: true
       })
 
       key = narrowed_key!(ctx, "ship-only", ["r:local.ship"])
@@ -621,7 +619,7 @@ defmodule Emissary.MCP.RouterTest do
 
     test "a key with execute and no tool list is shown and admitted as before",
          %{context: ctx, url: url} do
-      outside_server(ctx, "greeter", url, %{"console" => true})
+      outside_server(ctx, "greeter", url, %{console: true})
       key = narrowed_key!(ctx, "any-tool", [])
 
       assert {tools_tool_outside_names(key), outside_names(key)} ==

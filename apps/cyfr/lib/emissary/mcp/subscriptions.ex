@@ -19,17 +19,19 @@ defmodule Emissary.MCP.Subscriptions do
 
   So the map below is the honest inventory, and it has exactly one entry.
   `tools/list_changed` is real because the tool catalogue genuinely changes:
-  registering, removing, enabling or disabling an external MCP server changes
+  writing a program or a connection, or a moved tool list of either, changes
   which `server:tool` names exist. Prompts are unimplemented, the resource list
   is a fixed set of providers, and no resource has a change feed — so those are
   requested-but-not-acknowledged rather than silently accepted.
 
   ## Admission
 
-  Each acknowledged type is a declared stream (`mcp_servers.changes`, the
-  servers provider's), opened through the gate's one stream entry
-  (`Sanctum.Gate.open_stream/3`) before anything is subscribed: one decision
-  per open, and a refusal refuses the listen. The listener subscribes to
+  Each acknowledged type is carried by declared streams, `toolsListChanged`
+  by two: `programs.changes` (`Opus.Programs.Operations`') and
+  `connections.changes` (`Emissary.External.Provider`'s). Each is opened
+  through the gate's one stream entry (`Sanctum.Gate.open_stream/3`) before
+  anything is subscribed: one decision per open, and a refusal of any
+  refuses the listen. The listener subscribes to
   the topic its grant names and nothing else (`Cyfr.Bus.granted_topic/2`),
   and keeps enforcing the grant: the stream ends at the earliest grant's
   deadline (`remaining_ms/2`), on a standing change (the transport's
@@ -39,8 +41,8 @@ defmodule Emissary.MCP.Subscriptions do
   ## Tenancy
 
   A grant is scoped to the caller's athanor: the topic is the athanor's
-  own bus topic (`Cyfr.Bus.mcp_servers/1`), and an open without an
-  athanor is refused.
+  own bus topic (`Cyfr.Bus.program_rows/1`, `Cyfr.Bus.connections/1`), and
+  an open without an athanor is refused.
   """
 
   use Prima.InstanceParticipant
@@ -53,8 +55,8 @@ defmodule Emissary.MCP.Subscriptions do
   @subscription_id_key "io.modelcontextprotocol/subscriptionId"
 
   # Each notification type this listener can honour, and the declared
-  # stream that carries it.
-  @streams [{"toolsListChanged", "mcp_servers.changes"}]
+  # streams that carry it, every one of which a listen opens.
+  @streams [{"toolsListChanged", ["programs.changes", "connections.changes"]}]
 
   # The listener's mailbox depth past which it has fallen too far behind
   # its stream to deliver it faithfully; the stream ends with a refusal
@@ -79,7 +81,11 @@ defmodule Emissary.MCP.Subscriptions do
   @spec listen(Context.t(), term()) ::
           {:ok, map(), [Prima.StreamGrant.t()]} | {:error, Prima.Refusal.t()}
   def listen(%Context{} = ctx, filter) when is_map(filter) do
-    requested = for {type, stream} <- @streams, truthy?(filter[type]), do: {type, stream}
+    requested =
+      for {type, streams} <- @streams,
+          truthy?(filter[type]),
+          stream <- streams,
+          do: {type, stream}
 
     Enum.reduce_while(requested, {:ok, %{}, []}, fn {type, stream}, {:ok, acknowledged, grants} ->
       case Sanctum.Gate.open_stream(ctx, stream) do
@@ -158,9 +164,11 @@ defmodule Emissary.MCP.Subscriptions do
   leaking it to subscribers who asked for something else.
   """
   @spec notification_for(term()) :: {:ok, String.t(), map()} | :ignore
-  def notification_for(%Cyfr.Bus.McpServers{kind: :changed}) do
-    {:ok, "notifications/tools/list_changed", %{}}
-  end
+  def notification_for(%Cyfr.Bus.ProgramRows{kind: :changed}),
+    do: {:ok, "notifications/tools/list_changed", %{}}
+
+  def notification_for(%Cyfr.Bus.Connections{kind: :changed}),
+    do: {:ok, "notifications/tools/list_changed", %{}}
 
   def notification_for(_message), do: :ignore
 

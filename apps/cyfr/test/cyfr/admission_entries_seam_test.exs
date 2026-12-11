@@ -647,7 +647,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   def frame_socket_no_credential(_conn, _ctx) do
     request_id = Prima.UUID7.request_id()
     socket = Cyfr.Test.FrameSocket.connect(:shared, request_id)
-    Cyfr.Test.FrameSocket.subscribe(socket, 1, "frm.v1.unsigned", "mcp_servers.changes")
+    Cyfr.Test.FrameSocket.subscribe(socket, 1, "frm.v1.unsigned", "connections.changes")
 
     assert_receive {:socket, ^socket,
                     %{"sub" => 1, "type" => "ended", "error" => %{"class" => "unauthenticated"}}},

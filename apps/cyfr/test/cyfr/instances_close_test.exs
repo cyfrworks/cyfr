@@ -960,20 +960,19 @@ defmodule Cyfr.InstancesCloseTest do
     actor = Sanctum.Context.actor(person)
     {server, _row} = program_server!(instance, person)
 
-    {:ok, driven} =
-      Arca.McpServerStorage.insert(actor, %{
+    {:ok, terminal} =
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
-        name: "close-driven",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        name: "close-terminal",
+        talk: "terminal",
         home: "kept",
         home_max_bytes: 2_147_483_648,
-        config_json: command("npx -y @anthropic-ai/claude-code")
+        command: "npx -y @anthropic-ai/claude-code",
+        env: %{}
       })
 
     assert {:ok, session} =
-             Opus.Programs.start(person, driven.id, %{args: [], rows: 24, cols: 80})
+             Opus.Programs.start(person, terminal.id, %{args: [], rows: 24, cols: 80})
 
     [{terminal, _owner}] = Registry.lookup(Opus.Programs.Registry, {:terminal, session})
 
@@ -1010,22 +1009,19 @@ defmodule Cyfr.InstancesCloseTest do
     person = %{person | origin: :interactive}
 
     {:ok, served} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(person), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(person), %{
         cap: 0,
         name: "close-served",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: command("npx -y @modelcontextprotocol/server-github")
+        talk: "mcp",
+        command: "npx -y @modelcontextprotocol/server-github",
+        env: %{}
       })
 
-    assert {:ok, _tools} = Emissary.External.Servers.ensure_started(served, person)
-    server = Emissary.External.Server.key(instance, served.name, person.athanor_id)
-    [{server, _registration}] = Registry.lookup(Emissary.External.ServerRegistry, server)
+    assert {:ok, _tools} = Opus.Programs.Mcp.ensure_started(served, person)
+    server = Opus.Programs.Mcp.key(instance, served.name, person.athanor_id)
+    [{server, _registration}] = Registry.lookup(Opus.Programs.Mcp.Registry, server)
     {server, served.id}
   end
-
-  defp command(command), do: Jason.encode!(%{"command" => command, "env" => %{}})
 
   # ── idle and operator's closes ───────────────────────────────────────
 
@@ -2696,13 +2692,11 @@ defmodule Cyfr.InstancesCloseTest do
       assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
 
       {:ok, row} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(person), %{
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(person), %{
           cap: 0,
           name: "close-held",
-          transport: "program",
-          mark: "mcp",
-          url: nil,
-          config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+          talk: "mcp",
+          command: "npx -y @modelcontextprotocol/server-github"
         })
 
       owner = %{instance: a, athanor_id: person.athanor_id, server_id: row.id, epoch: row.epoch}
@@ -2810,7 +2804,7 @@ defmodule Cyfr.InstancesCloseTest do
       # The next call takes a ticket again, and holds it while the session
       # it opened is live.
       assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-               Emissary.External.Server.call_tool(server, "search", %{})
+               Opus.Programs.Mcp.call_tool(server, "search", %{})
 
       assert [true, false] =
                fake
@@ -2854,19 +2848,17 @@ defmodule Cyfr.InstancesCloseTest do
     actor = Sanctum.Context.actor(person)
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: "close-raised",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+        talk: "mcp",
+        command: "npx -y @modelcontextprotocol/server-github"
       })
 
     owner = %{instance: a, athanor_id: person.athanor_id, server_id: row.id, epoch: row.epoch}
     holder = program_holder!(owner)
     server = row.id
-    epoch = fn -> elem(Arca.McpServerStorage.get(actor, row.name), 1).epoch end
+    epoch = fn -> elem(Arca.ProgramStorage.get(actor, row.name), 1).epoch end
 
     Participant.plan!(a, %{quiesce: pause(:quiesce), flush: flush})
     persist = persist()

@@ -66,7 +66,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   page lists for the athanor and the list can hold, a group's in one
   `update`. The page renders the block from what CYFR holds and asks
   nobody for it: the servers' names come from their rows
-  (`mcp_servers.list`); after the render each server that is on is asked
+  (`connections.list`, and the `mcp` rows of `programs.list`); after the render each server that is on is asked
   once what it offers (`Aqua.offerings/3`), and its group fills in when
   its own answer comes. Why a turn would not hand each entry is judged
   from the answers held, again after every write of the list. The
@@ -908,18 +908,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     |> judge()
   end
 
-  # The athanor's MCP servers as their rows stand, asking none of them: a
-  # program a person or a brain drives offers no tools. nil when the rows
-  # cannot be read, which is not an athanor with none.
+  # The athanor's MCP servers as their rows stand, asking none of them:
+  # its connections and the programs whose talk is mcp; a program of any
+  # other talk offers no tools. nil when either list cannot be read, which
+  # is not an athanor with none.
   defp mcp_servers(ctx) do
-    case PrismWeb.Ops.call_tool(ctx, "mcp_servers/list", %{}) do
-      {:ok, %{servers: servers}} ->
-        for %{name: name, mark: mark} = server <- servers,
-            mark != "driven",
-            do: %{name: name, enabled: server.enabled == true}
-
-      {:error, _unread} ->
-        nil
+    with {:ok, %{connections: connections}} <-
+           PrismWeb.Ops.call_tool(ctx, "connections/list", %{}),
+         {:ok, %{programs: programs}} <- PrismWeb.Ops.call_tool(ctx, "programs/list", %{}) do
+      for %{name: name} = row <- connections ++ Enum.filter(programs, &(&1[:talk] == "mcp")),
+          do: %{name: name, enabled: row.enabled == true}
+    else
+      _unread -> nil
     end
   end
 
@@ -2777,10 +2777,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           No MCP server here yet. One you add on
           <.link
             :if={@athanor}
-            navigate={PrismWeb.Focus.path(@athanor, "/programs")}
+            navigate={PrismWeb.Focus.path(@athanor, "/mcp-servers")}
             class="text-blue-400 hover:underline"
           >
-            Programs
+            MCP servers
           </.link>
           shows here with its tools, resources and prompts, off until you switch them on.
         </p>
@@ -2990,10 +2990,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             {state_words(@group)}
             <.link
               :if={@group.state == :off and @athanor}
-              navigate={PrismWeb.Focus.path(@athanor, "/programs")}
+              navigate={
+                PrismWeb.Focus.path(
+                  @athanor,
+                  "/mcp-servers?name=" <> URI.encode_www_form(server_of(@group))
+                )
+              }
               class="text-blue-400 hover:underline"
             >
-              Programs
+              MCP servers
             </.link>
           </p>
           {render_slot(@inner_block)}

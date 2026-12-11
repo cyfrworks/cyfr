@@ -394,9 +394,9 @@ def cyfr_controller(image):
         expect(seeded.get("name") == entry, "the release's fixture seeds the canary's entry", seeded)
         # Adding a program asks the confirmation of its whole definition
         # (`program_definition`), which the person's own device gives.
-        created = stack.fixture("confirmed", signed_in["token"], "mcp_servers", json.dumps({
+        created = stack.fixture("confirmed", signed_in["token"], "programs", json.dumps({
             "action": "create", "name": "e2e-probe", "config": {
-                "transport": "program", "mark": "mcp",
+                "talk": "mcp",
                 "console": True,
                 "command": "node /probe/probe-backend.mjs",
                 "env": {"PROBE_SECRET": f"vault:{entry}", "LOG_LEVEL": LITERAL},
@@ -440,9 +440,9 @@ def cyfr_controller(image):
                "a tool's error through cyfr carries the masked value and no canary", failed)
         ran = console("e2e-probe:run", {"argv": ["/bin/sh", "-c", 'echo "$PROBE_SECRET"; echo "$PROBE_SECRET" >&2']})
         expect("ok" in ran and canary not in text_of(ran), "a command's output through cyfr carries no canary", ran)
-        # And the person's own client over /mcp: the server's definition, read back.
-        got = person.tool("mcp_servers", {"action": "get", "name": "e2e-probe"})
-        expect(canary not in text_of(got), "the server's definition over /mcp carries no canary", got)
+        # And the person's own client over /mcp: the program's definition, read back.
+        got = person.tool("programs", {"action": "get", "name": "e2e-probe"})
+        expect(canary not in text_of(got), "the program's definition over /mcp carries no canary", got)
 
         time.sleep(1)
         rows = stack.rpc(
@@ -466,7 +466,7 @@ def cyfr_controller(image):
         server = json.loads([x for x in stack.rpc(
             '[instance] = Cyfr.Instances.open_instances(); '
             '%{rows: [[id, athanor, epoch]]} = Arca.Instance.bind(instance, fn -> Arca.Repo.query!('
-            '"SELECT id, athanor_id, epoch FROM mcp_servers WHERE name = \'e2e-probe\'") end); '
+            '"SELECT id, athanor_id, epoch FROM programs WHERE name = \'e2e-probe\'") end); '
             'g = Cyfr.HostState.generation(); '
             'IO.puts("OWNER=" <> Jason.encode!(%{server: id, athanor: Prima.Instance.Wire.encode(instance, athanor), '
             'e: epoch, g: g}))'

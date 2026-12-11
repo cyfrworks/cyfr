@@ -248,7 +248,7 @@ defmodule Aqua.AquaToolEditsTest do
   # the same.
   test "a member's brain is a program by name through the tool, never a reagent too", %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
-    assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "claude")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "claude")
 
     assert {:ok, %{"created" => "coder"}} =
              call(ctx, %{
@@ -316,7 +316,7 @@ defmodule Aqua.AquaToolEditsTest do
              call(ctx, %{"action" => "get", "name" => "coder"})
 
     # Nothing of it made a program row.
-    assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "claude")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "claude")
   end
 
   # Only the soul has a prompt to save.

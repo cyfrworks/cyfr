@@ -5,7 +5,7 @@ defmodule PrismWeb.SetUpComponent do
   @moduledoc """
   Set up: a window over its page that takes one program CYFR ships a
   driver for (`Opus.Programs.Definition.brains/0`) through three steps,
-  install, sign in and check, each through the gate's `mcp_servers`
+  install, sign in and check, each through the gate's `programs`
   operations on the person's external plane: `upgrade` installs the
   program, or updates one already there (`Opus.Brain.update/3`);
   `sign_in` starts the program's own login and answers its page and, for
@@ -201,7 +201,7 @@ defmodule PrismWeb.SetUpComponent do
       {tag,
        with {:ok, args} <- shown(ctx, name) do
          PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-           PrismWeb.Ops.call_tool(ctx, "mcp_servers/upgrade", args)
+           PrismWeb.Ops.call_tool(ctx, "programs/upgrade", args)
          end)
        end}
     end)
@@ -217,7 +217,7 @@ defmodule PrismWeb.SetUpComponent do
     |> start_async(:sign_in, fn ->
       {tag,
        with {:ok, args} <- shown(ctx, name) do
-         PrismWeb.Ops.call_tool(ctx, "mcp_servers/sign_in", args)
+         PrismWeb.Ops.call_tool(ctx, "programs/sign_in", args)
        end}
     end)
   end
@@ -236,7 +236,7 @@ defmodule PrismWeb.SetUpComponent do
        with {:ok, args} <- shown(ctx, name) do
          # A login that takes no code is sent none: the field is a string.
          args = if code, do: Map.put(args, "code", code), else: args
-         PrismWeb.Ops.call_tool(ctx, "mcp_servers/sign_in_code", args)
+         PrismWeb.Ops.call_tool(ctx, "programs/sign_in_code", args)
        end}
     end)
   end
@@ -248,16 +248,16 @@ defmodule PrismWeb.SetUpComponent do
     socket
     |> assign(:check, :running)
     |> start_async(:check, fn ->
-      {tag, PrismWeb.Ops.call_tool(ctx, "mcp_servers/test", %{"name" => name})}
+      {tag, PrismWeb.Ops.call_tool(ctx, "programs/test", %{"name" => name})}
     end)
   end
 
   # The program's row as it stands now, by the id and epoch every step
   # names it with; a row that does not stand is said as a step's refusal.
   defp shown(ctx, name) do
-    case PrismWeb.Ops.call_tool(ctx, "mcp_servers/list", %{}) do
-      {:ok, %{servers: servers}} ->
-        case Enum.find(servers, &(&1[:name] == name)) do
+    case PrismWeb.Ops.call_tool(ctx, "programs/list", %{}) do
+      {:ok, %{programs: programs}} ->
+        case Enum.find(programs, &(&1[:name] == name)) do
           %{id: id, epoch: epoch} -> {:ok, %{"name" => name, "id" => id, "epoch" => epoch}}
           nil -> {:error, {:not_found, "#{name} is not on this CYFR yet: install it first."}}
         end
@@ -552,7 +552,7 @@ defmodule PrismWeb.SetUpComponent do
 
   @doc """
   The page's half of the install: the row of the program brain `name`
-  made from its definition, driven, in a kept folder, which the person
+  made from its definition, a brain's, in a kept folder, which the person
   confirms in the page's system layer (`PrismWeb.SystemLayer.call/4`
   under `{:set_up_create, name}`, made again by `create/4` from the
   page's `system_layer_repeat/4`). The window is told the row was
@@ -566,15 +566,14 @@ defmodule PrismWeb.SetUpComponent do
     brain = Opus.Programs.Definition.brain(name)
 
     config = %{
-      "transport" => "program",
+      "talk" => "brain",
       "command" => brain.command,
       "env" => %{},
-      "mark" => "driven",
       "home" => "kept"
     }
 
     args = %{"name" => name, "config" => config}
-    create(socket, {:set_up_create, name}, "mcp_servers/create", args)
+    create(socket, {:set_up_create, name}, "programs/create", args)
   end
 
   @spec create(Phoenix.LiveView.Socket.t(), {:set_up_create, String.t()}, String.t(), map()) ::

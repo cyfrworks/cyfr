@@ -16,6 +16,11 @@ defmodule Prima.LocusPool do
   under `rest`, at W less F, the floor's memory (`floor_bytes/0`), so
   builds and programs alone never reach the floor's runner.
 
+  A machine's Locus work shares one memory bound, the services outside it;
+  there the kernel may end any work, even one under its own. Work's
+  processor bounds may together exceed the machine's, so full work slows
+  the control plane.
+
   The keeper is the one admission of that work. Each place's kind has a
   class (`kinds/0`): a runner, a build or a session. A start is admitted
   when its class's allowance (`allowance_bytes/1`) fits what W leaves, in

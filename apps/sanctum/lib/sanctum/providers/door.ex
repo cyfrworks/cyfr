@@ -17,7 +17,7 @@ defmodule Sanctum.Providers.Door do
   carries the `name` of whom it names, when one is known: its label, else
   the name the person it names holds here; a deny naming a person this
   CYFR holds carries `person`, their id, which an administrator's removal
-  of their disk names (`mcp_servers.remove_disk`); and a request a member
+  of their disk names (`programs.remove_disk`); and a request a member
   asked for carries `asked_by_name`, theirs.
 
   `allow` writes an allow of an identifier or `*`, by which the door

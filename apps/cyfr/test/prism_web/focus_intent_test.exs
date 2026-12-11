@@ -160,6 +160,13 @@ defmodule PrismWeb.FocusIntentTest do
     end
   end
 
+  test "an MCP server's focus opens its row on the MCP servers page" do
+    assert {:ok, %{kind: "navigate", to: "/mcp-servers?name=filesystem"}} =
+             Aqua.Intents.validate(%{"kind" => "ui.mcp_server.focus", "name" => "filesystem"})
+
+    assert served_by("/a/@any/mcp-servers") == PrismWeb.McpServersLive
+  end
+
   test "the desktop's address is offered under the athanor in focus, a tincture's focus kept",
        %{athanor: athanor} = context do
     assert {:ok, %{kind: "navigate", to: path} = intent} =

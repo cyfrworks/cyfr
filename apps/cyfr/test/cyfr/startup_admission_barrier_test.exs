@@ -97,6 +97,12 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
        Opus.HostListener,
        {Opus.Programs,
         [Opus.Programs.Registry, Opus.Programs.Relays, {Opus.Programs.Box, "local"}]},
+       {Opus.Programs.Mcp.Tree,
+        [
+          Opus.Programs.Mcp.Registry,
+          Opus.Programs.Mcp.Supervisor,
+          Opus.Programs.Mcp.TaskSupervisor
+        ]},
        {Opus.Browser.Tree, [Opus.Browser.Registry, Opus.Browser.Holders]},
        {Opus.Brain.Tree, [Opus.Brain.Registry, Opus.Brain.Holders]},
        Opus.Brain.Cleanup,
@@ -149,6 +155,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Opus.Supervisor => {:rest_for_one, {10, 60}},
     Opus.Tree => {:rest_for_one, {10, 60}},
     Opus.Programs => {:rest_for_one, {10, 60}},
+    Opus.Programs.Mcp.Tree => {:rest_for_one, {10, 60}},
     Opus.Browser.Tree => {:rest_for_one, {10, 60}},
     Opus.Brain.Tree => {:rest_for_one, {10, 60}},
     Aqua.Supervisor => {:rest_for_one, {10, 60}},
@@ -201,6 +208,9 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Opus.Brain.Registry,
     Opus.Browser.Holders,
     Opus.Browser.Registry,
+    Opus.Programs.Mcp.TaskSupervisor,
+    Opus.Programs.Mcp.Supervisor,
+    Opus.Programs.Mcp.Registry,
     {Opus.Programs.Box, "local"},
     Opus.Programs.Relays,
     Opus.Programs.Registry,
@@ -966,7 +976,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       })
 
     {:ok, backend} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ConnectionStorage.insert(actor, %{
         cap: 0,
         name: "barrier-#{n}",
         url: "http://127.0.0.1:9/mcp",
@@ -996,7 +1006,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     assert Arca.Repo.one(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id, select: t.fence)) ==
              turn.fence
 
-    assert {:ok, now_backend} = Arca.McpServerStorage.get_by_id(actor, backend.id)
+    assert {:ok, now_backend} = Arca.ConnectionStorage.get_by_id(actor, backend.id)
     assert now_backend.epoch == backend.epoch
 
     assert Registry.lookup(

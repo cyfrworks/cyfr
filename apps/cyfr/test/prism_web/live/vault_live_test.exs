@@ -69,7 +69,7 @@ defmodule PrismWeb.VaultLiveTest do
     end
   end
 
-  test "a vault entry shows the tool servers that read it through vault: headers", %{conn: conn} do
+  test "a vault entry shows the connections that read it through vault: headers", %{conn: conn} do
     user = test_user()
     own = Sanctum.Test.People.athanor!(user.user_id)
 
@@ -99,7 +99,7 @@ defmodule PrismWeb.VaultLiveTest do
       )
 
     {:ok, _} =
-      Sanctum.Gate.call_external("mcp_servers", ctx, %{
+      Sanctum.Gate.call_external("connections", ctx, %{
         "action" => "create",
         "name" => "bridge",
         "config" => %{
@@ -111,11 +111,11 @@ defmodule PrismWeb.VaultLiveTest do
     conn = log_in_user(conn, user, athanor_id: own.id)
     {_view, html} = mount_athanor(conn, "/vault", own)
     assert html =~ "bridge-token"
-    assert html =~ "used by the tool server bridge"
+    assert html =~ "used by the connection bridge"
 
     # the list verb carries the names — never the header values
-    assert {:ok, %{servers: [server]}} =
-             Sanctum.Gate.call_external("mcp_servers", ctx, %{"action" => "list"})
+    assert {:ok, %{connections: [server]}} =
+             Sanctum.Gate.call_external("connections", ctx, %{"action" => "list"})
 
     assert server.vault_refs == ["bridge-token"]
     refute inspect(server) =~ "Authorization"
@@ -1703,9 +1703,9 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    defp tool_server!(%{ctx: ctx}, name, entry_name) do
+    defp connection!(%{ctx: ctx}, name, entry_name) do
       {:ok, _} =
-        Sanctum.Gate.call_external("mcp_servers", ctx, %{
+        Sanctum.Gate.call_external("connections", ctx, %{
           "action" => "create",
           "name" => name,
           "config" => %{
@@ -1715,30 +1715,25 @@ defmodule PrismWeb.VaultLiveTest do
         })
     end
 
-    # A driven program reading the entry from its environment, stored as a
-    # row is (no backends service runs in the suite), and disabled, so the
-    # listing starts nothing.
+    # A program reading the entry from its environment, stored as a row is
+    # (no backends service runs in the suite), and disabled, so the listing
+    # starts nothing.
     defp driven_program!(%{ctx: ctx}, name, entry_name) do
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: name,
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "terminal",
           enabled: false,
-          config_json:
-            Jason.encode!(%{
-              "home" => "scratch",
-              "command" => "npx -y some-harness",
-              "env" => %{"TOKEN" => "vault:" <> entry_name}
-            })
+          home: "scratch",
+          command: "npx -y some-harness",
+          env: %{"TOKEN" => "vault:" <> entry_name}
         })
     end
 
     defp readers_line(view), do: texts(view, ~s([data-test="rename-readers"]))
 
-    test "the rename form names, as it opens, each program and tool server that reads the " <>
+    test "the rename form names, as it opens, each program and connection that reads the " <>
            "entry by its name, one made after the page loaded included, each by its kind" do
       %{terry: terry} = traders!()
       token = key!(terry, "bridge-token", %{"hosts" => ["example.com"]})
@@ -1746,13 +1741,13 @@ defmodule PrismWeb.VaultLiveTest do
       rename = ~s([data-test="entry-rename"][phx-value-id="#{token.id}"])
 
       # Made after the page loaded, as in another tab.
-      tool_server!(terry, "bridge", "bridge-token")
+      connection!(terry, "bridge", "bridge-token")
 
       view |> element(rename) |> render_click()
 
       assert readers_line(view) ==
                [
-                 "The tool server bridge reads this entry by its name; renamed, it no longer finds it."
+                 "The connection bridge reads this entry by its name; renamed, it no longer finds it."
                ]
 
       view |> element(rename) |> render_click()
@@ -1761,7 +1756,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert readers_line(view) ==
                [
-                 "The tool server bridge and the program harness read this entry by its name; " <>
+                 "The connection bridge and the program harness read this entry by its name; " <>
                    "renamed, they no longer find it."
                ]
 
@@ -1800,7 +1795,7 @@ defmodule PrismWeb.VaultLiveTest do
       |> render_click()
 
       assert readers_line(view) == []
-      tool_server!(terry, "bridge", "bridge-token")
+      connection!(terry, "bridge", "bridge-token")
 
       view |> element(form) |> render_submit(%{"entry_id" => token.id, "name" => "renamed"})
 
@@ -1812,7 +1807,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert readers_line(view) ==
                [
-                 "The tool server bridge reads this entry by its name; renamed, it no longer finds it."
+                 "The connection bridge reads this entry by its name; renamed, it no longer finds it."
                ]
 
       view |> element(form) |> render_submit(%{"entry_id" => token.id, "name" => "renamed"})
@@ -1859,7 +1854,7 @@ defmodule PrismWeb.VaultLiveTest do
            "once it can, the form names the reader" do
       %{terry: terry} = traders!()
       token = key!(terry, "bridge-token", %{"hosts" => ["example.com"]})
-      tool_server!(terry, "bridge", "bridge-token")
+      connection!(terry, "bridge", "bridge-token")
       {view, _} = vault!(terry)
       form = ~s(form[data-test="rename-form"])
 
@@ -1869,7 +1864,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       {_html, _log} =
         ExUnit.CaptureLog.with_log(fn ->
-          hide_table!("mcp_servers")
+          hide_table!("connections")
 
           view
           |> element(~s([data-test="entry-rename"][phx-value-id="#{token.id}"]))
@@ -1879,7 +1874,7 @@ defmodule PrismWeb.VaultLiveTest do
           assert readers_line(view) == []
 
           view |> element(form) |> render_submit(%{"entry_id" => token.id, "name" => "renamed"})
-          restore_table!("mcp_servers")
+          restore_table!("connections")
         end)
 
       assert render(view) =~
@@ -1893,7 +1888,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert readers_line(view) ==
                [
-                 "The tool server bridge reads this entry by its name; renamed, it no longer finds it."
+                 "The connection bridge reads this entry by its name; renamed, it no longer finds it."
                ]
 
       refute has_element?(view, ~s([data-test="rename-readers-unread"]))
@@ -1905,16 +1900,16 @@ defmodule PrismWeb.VaultLiveTest do
            "and Revoke stays offered" do
       %{terry: terry} = traders!()
       token = key!(terry, "bridge-token", %{"hosts" => ["example.com"]})
-      tool_server!(terry, "bridge", "bridge-token")
-      unknown = "Which programs and tool servers read this entry by its name could not be read."
+      connection!(terry, "bridge", "bridge-token")
+      unknown = "Which programs and connections read this entry by its name could not be read."
       revoke = ~s(button[phx-click="ask_revoke"][phx-value-id="#{token.id}"])
 
       {view, _log} =
         ExUnit.CaptureLog.with_log(fn ->
-          hide_table!("mcp_servers")
+          hide_table!("connections")
           {view, _html} = vault!(terry)
           render(view)
-          restore_table!("mcp_servers")
+          restore_table!("connections")
           view
         end)
 
@@ -1929,7 +1924,7 @@ defmodule PrismWeb.VaultLiveTest do
              }
 
       assert texts(view, ~s([data-test="entry-readers-unread"])) == [unknown]
-      refute render(view) =~ "used by the tool server bridge"
+      refute render(view) =~ "used by the connection bridge"
       Cyfr.Test.Sandbox.end_views()
     end
 

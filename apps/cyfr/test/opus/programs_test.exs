@@ -3,8 +3,8 @@
 
 defmodule Opus.ProgramsTest do
   @moduledoc """
-  The programs controller (`Opus.Programs`, its local box) and the mcp
-  arm of a server process, against a scripted backends service
+  The programs controller (`Opus.Programs`, its local box) and an mcp
+  program's client (`Opus.Programs.Mcp`), against a scripted backends service
   (`Cyfr.Test.ScriptedBackends`) that speaks the wire (`Prima.LocusBackends`)
   and verifies every signature the way the service does: the box greets the
   service and reconciles at start; an mcp program holds its owner, synced
@@ -25,7 +25,7 @@ defmodule Opus.ProgramsTest do
   generation is logged once and runs nothing until it restarts; nothing
   is sent without the control plane; refusals are answered as their kind requires;
   a status names no more owners than the service answers for and is read
-  no further than the answer bound; a driven program syncs with its program
+  no further than the answer bound; a terminal program syncs with its
   settings; a kept mcp program runs in its row's own home; a terminal
   opens under the service's current boot; a kept home is reset, and a
   retire is sent again until it lands; no key reaches a status or a crash
@@ -44,8 +44,8 @@ defmodule Opus.ProgramsTest do
   alias Arca.Test.SuiteBoot
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Opus.Programs
-  alias Emissary.External.Servers
-  alias Emissary.External.Provider
+  alias Opus.Programs.Mcp
+  alias Opus.Programs.Operations
   alias Prima.Instance.Wire
   alias Prima.LocusBackends
 
@@ -157,18 +157,13 @@ defmodule Opus.ProgramsTest do
 
   defp mcp_row(ctx, name, env \\ %{"GITHUB_TOKEN" => "vault:gh-token"}) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json:
-          Jason.encode!(%{
-            "command" => "npx -y @modelcontextprotocol/server-github",
-            "env" => env,
-            "timeout_ms" => 5_000
-          })
+        talk: "mcp",
+        command: "npx -y @modelcontextprotocol/server-github",
+        env: env,
+        timeout_ms: 5_000
       })
 
     row
@@ -196,16 +191,13 @@ defmodule Opus.ProgramsTest do
   end
 
   defp connect(ctx, row) do
-    assert {:ok, [%{"name" => "search"}]} = Servers.ensure_started(row, ctx)
+    assert {:ok, [%{"name" => "search"}]} = Mcp.ensure_started(row, ctx)
     server_pid(ctx, row)
   end
 
   defp server_pid(ctx, row) do
     [{pid, _digest}] =
-      Registry.lookup(
-        Emissary.External.ServerRegistry,
-        Emissary.External.Server.key(ctx.instance, row.name, ctx.athanor_id)
-      )
+      Registry.lookup(Mcp.Registry, Mcp.key(ctx.instance, row.name, ctx.athanor_id))
 
     pid
   end
@@ -226,7 +218,7 @@ defmodule Opus.ProgramsTest do
   # The one `job_claims` row of this backend, as it reads now.
   defp claim_row(ctx, row) do
     assert {:ok, %{} = claim} =
-             JobClaims.read(SuiteBoot.instance(), "mcp_backend", claim_key(ctx, row))
+             JobClaims.read(SuiteBoot.instance(), "program", claim_key(ctx, row))
 
     claim
   end
@@ -235,7 +227,7 @@ defmodule Opus.ProgramsTest do
     assert {:ok, %{} = peer} =
              JobClaims.claim(
                SuiteBoot.instance(),
-               "mcp_backend",
+               "program",
                claim_key(ctx, row),
                @peer,
                30_000
@@ -275,7 +267,7 @@ defmodule Opus.ProgramsTest do
 
     refute File.exists?(entry)
 
-    row = driven_row(ctx, "ledgered")
+    row = terminal_row(ctx, "ledgered")
     Scripted.hold(fake, "sync", 10_000)
 
     holding =
@@ -354,11 +346,11 @@ defmodule Opus.ProgramsTest do
                     %{athanor: ^athanor, server: ^server, generation: 1, epoch: 1}}
 
     assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-             Emissary.External.Server.call_tool(pid, "search", %{"q" => "x"})
+             Mcp.call_tool(pid, "search", %{"q" => "x"})
 
     assert_receive {:invoke, "tools/call", %{boot: "bb_first", nonce: first_nonce}}
 
-    assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, _} = Mcp.call_tool(pid, "search", %{})
     assert_receive {:invoke, "tools/call", %{nonce: second_nonce}}
     refute first_nonce == second_nonce
 
@@ -518,7 +510,7 @@ defmodule Opus.ProgramsTest do
       assert {:ok, cached} =
                JobClaims.claim(
                  SuiteBoot.instance(),
-                 "mcp_backend",
+                 "program",
                  claim_key(ctx, row),
                  ended,
                  30_000
@@ -581,7 +573,7 @@ defmodule Opus.ProgramsTest do
       assert first.owner == activation()
 
       watched = Process.monitor(pid)
-      {:ok, _} = Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), row.id)
+      {:ok, _} = Arca.ProgramStorage.bump_epoch(Sanctum.Context.actor(ctx), row.id)
       tick(controller)
 
       assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
@@ -593,7 +585,7 @@ defmodule Opus.ProgramsTest do
       refute JobClaims.live?(SuiteBoot.instance(), given_up)
 
       assert {:ok, %{epoch: 2} = moved} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "reconfigured")
+               Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "reconfigured")
 
       connect(ctx, moved)
       assert_receive {:control, "sync", %{"e" => 2}, _fields}, 2_000
@@ -663,7 +655,7 @@ defmodule Opus.ProgramsTest do
   describe "a sync that settles after its holder" do
     setup %{ctx: ctx, fake: fake} do
       controller = start_controller(fake)
-      row = driven_row(ctx, "left-behind")
+      row = terminal_row(ctx, "left-behind")
       owner = %{instance: ctx.instance, athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1}
       Scripted.hold(fake, "sync", 10_000)
       {:ok, controller: controller, row: row, owner: owner}
@@ -707,7 +699,7 @@ defmodule Opus.ProgramsTest do
             elem(
               JobClaims.claim(
                 SuiteBoot.instance(),
-                "mcp_backend",
+                "program",
                 claim_key(ctx, row),
                 @peer,
                 30_000
@@ -737,7 +729,7 @@ defmodule Opus.ProgramsTest do
       assert_receive {:held, "sync", syncing}, 2_000
       taken = claim_row(ctx, row)
 
-      {:ok, _} = Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), row.id)
+      {:ok, _} = Arca.ProgramStorage.bump_epoch(Sanctum.Context.actor(ctx), row.id)
       newer = %{owner | epoch: 2}
 
       holder =
@@ -782,7 +774,7 @@ defmodule Opus.ProgramsTest do
     test "delete commits, then releases", %{ctx: ctx, row: row, admin: admin} do
       assert {:ok, %{deleted: "stoppable"}} =
                Sanctum.TestContext.confirming(admin, fn person ->
-                 Provider.handle("mcp_servers", person, %{
+                 Operations.handle("programs", person, %{
                    "action" => "delete",
                    "name" => "stoppable"
                  })
@@ -791,25 +783,24 @@ defmodule Opus.ProgramsTest do
       assert_released(row, 1)
 
       assert {:error, :not_found} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "stoppable")
+               Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "stoppable")
     end
 
     test "disable raises the epoch and releases", %{ctx: ctx, row: row, admin: admin} do
       assert {:ok, %{enabled: false, epoch: 2}} =
-               Provider.handle("mcp_servers", admin, %{
+               Operations.handle("programs", admin, %{
                  "action" => "disable",
                  "name" => "stoppable"
                })
 
       assert_released(row, 1)
 
-      assert {:ok, %{epoch: 2}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "stoppable")
+      assert {:ok, %{epoch: 2}} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "stoppable")
     end
 
     test "restart releases and syncs again at the next epoch", %{row: row, admin: admin} do
       assert {:ok, %{action: "restarted", epoch: 2, status: "ready"}} =
-               Provider.handle("mcp_servers", admin, %{
+               Operations.handle("programs", admin, %{
                  "action" => "restart",
                  "name" => "stoppable"
                })
@@ -850,8 +841,7 @@ defmodule Opus.ProgramsTest do
       assert_released(row, 1)
       :sys.get_state(Emissary.External.Reconciler)
 
-      assert {:ok, %{epoch: 2}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "stoppable")
+      assert {:ok, %{epoch: 2}} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "stoppable")
     end
 
     test "an archived athanor", %{ctx: ctx, row: row} do
@@ -884,8 +874,7 @@ defmodule Opus.ProgramsTest do
       assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
       assert_released(row, 1)
 
-      assert {:ok, %{epoch: 2}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "stoppable")
+      assert {:ok, %{epoch: 2}} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "stoppable")
 
       # A row whose epoch moved without a stop fails the fence at renewal.
       other = mcp_row(ctx, "fenced")
@@ -893,7 +882,7 @@ defmodule Opus.ProgramsTest do
       assert_receive {:control, "sync", %{"owner" => %{"server" => server}}, _}, 2_000
       assert server == other.id
       other_watched = Process.monitor(other_pid)
-      {:ok, _} = Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), other.id)
+      {:ok, _} = Arca.ProgramStorage.bump_epoch(Sanctum.Context.actor(ctx), other.id)
       tick(controller)
       assert_receive {:DOWN, ^other_watched, :process, ^other_pid, _reason}, 2_000
       assert_released(other, 1)
@@ -982,7 +971,7 @@ defmodule Opus.ProgramsTest do
     assert_receive {:control, "sync", %{"e" => 1}, %{boot: "bb_second"}}, 2_000
     assert_receive {:sealed_env, _server, _env}
     await_grant(pid, &(&1.boot == "bb_second"))
-    assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, _} = Mcp.call_tool(pid, "search", %{})
     assert_receive {:invoke, "tools/call", %{boot: "bb_second"}}
   end
 
@@ -998,7 +987,7 @@ defmodule Opus.ProgramsTest do
     Scripted.restart(fake, "bb_second")
     tick(controller)
     await_grant(pid, &(&1.boot == "bb_second"))
-    assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, _} = Mcp.call_tool(pid, "search", %{})
 
     current = :sys.get_state(pid).lifetime
     assert :ok == Programs.box_close(old)
@@ -1028,7 +1017,7 @@ defmodule Opus.ProgramsTest do
     refute restarted == controller
     await_idle(restarted)
 
-    assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, _} = Mcp.call_tool(pid, "search", %{})
     assert_receive {:control, "sync", %{"e" => 1}, %{generation: 1}}, 2_000
     assert_receive {:invoke, "tools/call", %{generation: 1, epoch: 1}}, 2_000
   end
@@ -1056,7 +1045,7 @@ defmodule Opus.ProgramsTest do
     assert_receive {:control, "reconcile", %{"keep" => []}, %{generation: 2}}, 2_000
     await_idle(earlier)
 
-    row = driven_row(ctx, "earlier-boot")
+    row = terminal_row(ctx, "earlier-boot")
     holder = box_holder(row)
     assert_receive {:control, "sync", %{"e" => 1}, %{generation: 2}}, 2_000
     athanor = Wire.encode(ctx.instance, ctx.athanor_id)
@@ -1100,7 +1089,7 @@ defmodule Opus.ProgramsTest do
   test "a service holding a later generation than the boot's is logged once while it refuses every hello, and runs nothing until it restarts",
        %{ctx: ctx, fake: fake} do
     Scripted.set(fake, :hwm, {2, 0})
-    row = driven_row(ctx, "refused-generation")
+    row = terminal_row(ctx, "refused-generation")
     owner = %{instance: ctx.instance, athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1}
 
     {controller, log} =
@@ -1153,7 +1142,7 @@ defmodule Opus.ProgramsTest do
       })
 
     # Refused before anything is taken: the hold opens no claim row.
-    claim = JobClaims.read(SuiteBoot.instance(), "mcp_backend", claim_key(ctx, row))
+    claim = JobClaims.read(SuiteBoot.instance(), "program", claim_key(ctx, row))
     assert {answer, claim} == {{:error, :control_plane_lost}, {:error, :not_found}}
 
     tick(controller)
@@ -1168,8 +1157,7 @@ defmodule Opus.ProgramsTest do
 
     Scripted.refuse_once(fake, "tools/call", "epoch_ahead")
 
-    assert {:ok, %{"content" => _}} =
-             Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, %{"content" => _}} = Mcp.call_tool(pid, "search", %{})
 
     # The refused send carried the call and nothing ran; the owner is synced
     # again and the call sent once more, which runs.
@@ -1185,7 +1173,7 @@ defmodule Opus.ProgramsTest do
     failing = mcp_row(ctx, "failing", %{"NODE_ENV" => "production"})
     bystander_row = mcp_row(ctx, "bystander", %{"NODE_ENV" => "production"})
     bystander = connect(ctx, bystander_row)
-    supervisor = Process.whereis(Emissary.External.ServerSupervisor)
+    supervisor = Process.whereis(Mcp.Supervisor)
 
     # More failures within the supervisor's restart window than its
     # intensity allows: each server is started again by its use alone.
@@ -1196,16 +1184,15 @@ defmodule Opus.ProgramsTest do
       assert_receive {:DOWN, ^down, :process, ^pid, _crash}, 2_000
 
       assert Registry.lookup(
-               Emissary.External.ServerRegistry,
-               Emissary.External.Server.key(ctx.instance, failing.name, ctx.athanor_id)
+               Mcp.Registry,
+               Mcp.key(ctx.instance, failing.name, ctx.athanor_id)
              ) == []
     end
 
-    assert Process.whereis(Emissary.External.ServerSupervisor) == supervisor
+    assert Process.whereis(Mcp.Supervisor) == supervisor
     assert Process.alive?(bystander)
 
-    assert {:ok, %{"content" => _}} =
-             Emissary.External.Server.call_tool(bystander, "search", %{})
+    assert {:ok, %{"content" => _}} = Mcp.call_tool(bystander, "search", %{})
   end
 
   test "a call refused as stale_epoch after the row moved leaves the server in error",
@@ -1215,10 +1202,10 @@ defmodule Opus.ProgramsTest do
     pid = connect(ctx, row)
     assert_receive {:control, "sync", _sync, _fields}, 2_000
 
-    {:ok, _} = Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), row.id)
+    {:ok, _} = Arca.ProgramStorage.bump_epoch(Sanctum.Context.actor(ctx), row.id)
     Scripted.refuse_once(fake, "tools/call", "stale_epoch")
 
-    assert {:error, message} = Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:error, message} = Mcp.call_tool(pid, "search", %{})
     assert message =~ "changed"
     assert %{status: :error} = :sys.get_state(pid)
     await_box()
@@ -1278,12 +1265,13 @@ defmodule Opus.ProgramsTest do
 
     naming = fn entry ->
       %{
-        "transport" => "program",
-        "mark" => "mcp",
         "command" => "npx -y @modelcontextprotocol/server-github",
         "env" => %{"GITHUB_TOKEN" => "vault:" <> entry, "NODE_ENV" => "production"}
       }
     end
+
+    # An add names how CYFR talks to the program; an update cannot.
+    adding = &Map.put(naming.(&1), "talk", "mcp")
 
     refusal =
       "config.env GITHUB_TOKEN names no active disclosed vault entry; " <>
@@ -1291,28 +1279,26 @@ defmodule Opus.ProgramsTest do
 
     # Neither definition verb stores it, and neither names the entry.
     assert {:error, {:invalid_argument, ^refusal}} =
-             Provider.handle("mcp_servers", admin, %{
+             Operations.handle("programs", admin, %{
                "action" => "create",
                "name" => "attached",
-               "config" => naming.("gh-token")
+               "config" => adding.("gh-token")
              })
 
-    assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "attached")
+    assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "attached")
 
     literal = mcp_row(ctx, "literal", %{"NODE_ENV" => "production"})
 
     assert {:error, {:invalid_argument, ^refusal}} =
-             Provider.handle("mcp_servers", admin, %{
+             Operations.handle("programs", admin, %{
                "action" => "update",
                "name" => "literal",
                "epoch" => literal.epoch,
                "config" => naming.("gh-token")
              })
 
-    assert {:ok, %{epoch: 1, config_json: unchanged}} =
-             Arca.McpServerStorage.get(actor, "literal")
-
-    refute unchanged =~ "gh-token"
+    assert {:ok, %{epoch: 1, env: unchanged}} = Arca.ProgramStorage.get(actor, "literal")
+    assert unchanged == %{"NODE_ENV" => "production"}
 
     # A row naming it underneath is refused at sync, in the reader's words,
     # before its env is sealed or anything reaches the service.
@@ -1331,11 +1317,11 @@ defmodule Opus.ProgramsTest do
     refute_received {:sealed_env, _server, _env}
 
     # Its server process and its Test answer say why, never which entry.
-    assert {:error, connect_sentence} = Servers.ensure_started(underneath, ctx)
+    assert {:error, connect_sentence} = Mcp.ensure_started(underneath, ctx)
     assert connect_sentence == Sanctum.Refusals.render(:disclosure_refused)
 
     assert {:ok, %{status: "error", error: sentence}} =
-             Provider.handle("mcp_servers", admin, %{"action" => "test", "name" => "underneath"})
+             Operations.handle("programs", admin, %{"action" => "test", "name" => "underneath"})
 
     assert sentence == Sanctum.Refusals.render(:disclosure_refused)
     refute sentence =~ "gh-token"
@@ -1350,10 +1336,10 @@ defmodule Opus.ProgramsTest do
 
     assert {:ok, %{status: "ready"}} =
              Sanctum.TestContext.confirming(admin, fn person ->
-               Provider.handle("mcp_servers", person, %{
+               Operations.handle("programs", person, %{
                  "action" => "create",
                  "name" => "disclosed",
-                 "config" => naming.("gh-disclosed")
+                 "config" => adding.("gh-disclosed")
                })
              end)
 
@@ -1451,13 +1437,12 @@ defmodule Opus.ProgramsTest do
 
     assert {:ok,
             %{
-              transport: "program",
-              mark: "mcp",
+              talk: "mcp",
               epoch: 1,
               status: "ready",
               programs: [%{"name" => "program"}]
             }} =
-             Provider.handle("mcp_servers", admin, %{
+             Operations.handle("programs", admin, %{
                "action" => "get",
                "name" => "described"
              })
@@ -1474,12 +1459,7 @@ defmodule Opus.ProgramsTest do
     actor = Sanctum.Context.actor(ctx)
 
     config = fn command ->
-      %{
-        "transport" => "program",
-        "mark" => "mcp",
-        "command" => command,
-        "env" => %{"GITHUB_TOKEN" => "vault:gh-token"}
-      }
+      %{"command" => command, "env" => %{"GITHUB_TOKEN" => "vault:gh-token"}}
     end
 
     expanding = ~s(npx -y @modelcontextprotocol/server-github --token "$GITHUB_TOKEN")
@@ -1494,32 +1474,31 @@ defmodule Opus.ProgramsTest do
       capture_log(fn ->
         assert {:ok, %{status: "ready", warnings: [^warning]}} =
                  Sanctum.TestContext.confirming(admin, fn person ->
-                   Provider.handle("mcp_servers", person, %{
+                   Operations.handle("programs", person, %{
                      "action" => "create",
                      "name" => "expanding",
-                     "config" => config.(expanding)
+                     "config" => Map.put(config.(expanding), "talk", "mcp")
                    })
                  end)
       end)
 
     # The definition is stored as written, its program runs with the value
     # in its env, and the start says so once in the log.
-    assert {:ok, %{epoch: 1} = row} = Arca.McpServerStorage.get(actor, "expanding")
-    assert %{"command" => ^expanding} = Arca.McpServerStorage.config(row)
+    assert {:ok, %{epoch: 1, command: ^expanding}} = Arca.ProgramStorage.get(actor, "expanding")
     assert_receive {:control, "sync", %{"e" => 1}, _fields}, 2_000
     assert_receive {:sealed_env, _server, %{"program" => %{"GITHUB_TOKEN" => @secret}}}, 2_000
     assert [_once] = Regex.scan(~r/starts with a warning: #{Regex.escape(warning)}/, log)
 
-    # A later reader sees it on the server.
+    # A later reader sees it on the program.
     assert {:ok, %{warnings: [^warning]}} =
-             Provider.handle("mcp_servers", admin, %{"action" => "get", "name" => "expanding"})
+             Operations.handle("programs", admin, %{"action" => "get", "name" => "expanding"})
 
     # An update keeps the warning while the command expands the name, and
     # drops it once the program reads the value from its environment. A
     # changed command is confirmed.
     update = fn epoch, command ->
       Sanctum.TestContext.confirming(admin, fn person ->
-        Provider.handle("mcp_servers", person, %{
+        Operations.handle("programs", person, %{
           "action" => "update",
           "name" => "expanding",
           "epoch" => epoch,
@@ -1539,7 +1518,7 @@ defmodule Opus.ProgramsTest do
            end) =~ "starts with a warning"
 
     assert {:ok, %{warnings: []}} =
-             Provider.handle("mcp_servers", admin, %{"action" => "get", "name" => "expanding"})
+             Operations.handle("programs", admin, %{"action" => "get", "name" => "expanding"})
   end
 
   test "a stored row whose command places a vault-bound value on the command line syncs at start",
@@ -1548,17 +1527,12 @@ defmodule Opus.ProgramsTest do
     vault_entry(ctx)
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "stored",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json:
-          Jason.encode!(%{
-            "command" => "npx server --token $GITHUB_TOKEN --at `date`",
-            "env" => %{"GITHUB_TOKEN" => "vault:gh-token", "NODE_TOKEN" => "vault:gh-token"}
-          })
+        talk: "mcp",
+        command: "npx server --token $GITHUB_TOKEN --at `date`",
+        env: %{"GITHUB_TOKEN" => "vault:gh-token", "NODE_TOKEN" => "vault:gh-token"}
       })
 
     owner = %{
@@ -1599,24 +1573,19 @@ defmodule Opus.ProgramsTest do
     end
   end
 
-  defp driven_row(ctx, name, over \\ %{}) do
+  defp terminal_row(ctx, name, over \\ %{}) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(
+      Arca.ProgramStorage.insert(
         Sanctum.Context.actor(ctx),
         Map.merge(
           %{
             cap: 0,
             name: name,
-            transport: "program",
-            mark: "driven",
-            url: nil,
+            talk: "terminal",
             home: "kept",
             home_max_bytes: 2_147_483_648,
-            config_json:
-              Jason.encode!(%{
-                "command" => "npx -y @anthropic-ai/claude-code",
-                "env" => %{}
-              })
+            command: "npx -y @anthropic-ai/claude-code",
+            env: %{}
           },
           over
         )
@@ -1731,7 +1700,7 @@ defmodule Opus.ProgramsTest do
       start_controller(fake)
       row = mcp_row(ctx, "idling", %{"NODE_ENV" => "production"})
       pid = connect(ctx, row)
-      assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
+      assert {:ok, _} = Mcp.call_tool(pid, "search", %{})
       assert_receive {:invoke, "tools/call", _fields}, 2_000
 
       # Answered, nothing is outstanding: no reader polls the session, so it
@@ -1745,8 +1714,7 @@ defmodule Opus.ProgramsTest do
       # sleep-ok: the fake's 200 ms idle_ms passes, so the service ends the session for idleness
       Process.sleep(300)
 
-      assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-               Emissary.External.Server.call_tool(pid, "search", %{})
+      assert {:ok, %{"content" => [%{"text" => "found"}]}} = Mcp.call_tool(pid, "search", %{})
 
       assert_receive {:session, "open", %{"key" => "mcp"}, _fields}, 2_000
       assert_receive {:invoke, "initialize", _fields}, 2_000
@@ -1761,7 +1729,7 @@ defmodule Opus.ProgramsTest do
       pid = connect(ctx, row)
       Scripted.set(fake, :silent, ["tools/call"])
 
-      call = Task.async(fn -> Emissary.External.Server.call_tool(pid, "search", %{}) end)
+      call = Task.async(fn -> Mcp.call_tool(pid, "search", %{}) end)
       assert_receive {:invoke, "tools/call", _fields}, 2_000
       Scripted.end_sessions(fake, row.id)
 
@@ -1769,7 +1737,7 @@ defmodule Opus.ProgramsTest do
       assert sentence =~ "ended before it answered"
 
       Scripted.set(fake, :silent, [])
-      assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
+      assert {:ok, _} = Mcp.call_tool(pid, "search", %{})
       assert_receive {:invoke, "initialize", _fields}, 2_000
     end
 
@@ -1790,7 +1758,7 @@ defmodule Opus.ProgramsTest do
         pid = connect(ctx, row)
         Scripted.set(fake, :silent, ["tools/call"])
 
-        call = Task.async(fn -> Emissary.External.Server.call_tool(pid, "search", %{}) end)
+        call = Task.async(fn -> Mcp.call_tool(pid, "search", %{}) end)
         assert_receive {:invoke, "tools/call", _fields}, 2_000
         Scripted.end_sessions_for_memory(fake, row.id, @cause)
 
@@ -1798,7 +1766,7 @@ defmodule Opus.ProgramsTest do
         assert sentence =~ "#{row.name} stopped: #{@words}"
 
         Scripted.set(fake, :silent, [])
-        assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
+        assert {:ok, _} = Mcp.call_tool(pid, "search", %{})
         assert_receive {:invoke, "initialize", _fields}, 2_000
       end
     end
@@ -1818,7 +1786,7 @@ defmodule Opus.ProgramsTest do
 
       Scripted.refuse_once(fake, "open", {"capacity", held})
 
-      assert {:error, sentence} = Servers.ensure_started(row, ctx)
+      assert {:error, sentence} = Mcp.ensure_started(row, ctx)
 
       assert sentence =~
                "refused could not start: not enough memory is free for it. Stop one on the " <>
@@ -1847,10 +1815,9 @@ defmodule Opus.ProgramsTest do
       Scripted.refuse_once(fake, "open", {"capacity", held})
 
       # As the proxy reaches it (`Emissary.External.Proxy.dispatch_external/5`).
-      assert {:ok, pid} =
-               Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(row, ctx))
+      assert {:ok, pid} = Mcp.started(row, ctx)
 
-      assert {:error, reason} = Emissary.External.Server.call_tool(pid, "search", %{})
+      assert {:error, reason} = Mcp.call_tool(pid, "search", %{})
 
       # The proxy's `classified/1`, then `Opus.Host.Children.tool_refusal/2`'s message.
       message = reason |> Sanctum.Refusals.classify() |> Sanctum.Refusals.render()
@@ -1861,10 +1828,10 @@ defmodule Opus.ProgramsTest do
       refute message =~ ~r/others|of yours/i
     end
 
-    test "a driven program syncs its program with its settings and has no MCP process",
+    test "a terminal program syncs its program with its settings and has no MCP process",
          %{ctx: ctx, fake: fake} do
       start_controller(fake)
-      row = driven_row(ctx, "claude")
+      row = terminal_row(ctx, "claude")
 
       owner = %{
         instance: ctx.instance,
@@ -1889,8 +1856,8 @@ defmodule Opus.ProgramsTest do
                       }, _fields},
                      2_000
 
-      assert {:error, {:invalid_argument, sentence}} = Servers.ensure_started(row, ctx)
-      assert sentence =~ "is a driven program: a person or a crew member runs it, not MCP"
+      assert {:error, {:invalid_argument, sentence}} = Mcp.ensure_started(row, ctx)
+      assert sentence =~ "is no MCP program: CYFR speaks MCP only to a program whose talk is mcp"
       Programs.release(owner)
       assert_released(row, 1)
     end
@@ -1898,7 +1865,7 @@ defmodule Opus.ProgramsTest do
     test "a row's hosts go with its sync, and a stored list that does not read syncs nothing",
          %{ctx: ctx, fake: fake} do
       start_controller(fake)
-      listed = driven_row(ctx, "listed", %{hosts: Jason.encode!(["api.anthropic.com"])})
+      listed = terminal_row(ctx, "listed", %{hosts: Jason.encode!(["api.anthropic.com"])})
 
       owner = %{
         instance: ctx.instance,
@@ -1918,7 +1885,7 @@ defmodule Opus.ProgramsTest do
 
       # A list that does not read is never read as no list, which would
       # open the program to every public host.
-      broken = driven_row(ctx, "broken", %{hosts: ~s(["API.example.com"])})
+      broken = terminal_row(ctx, "broken", %{hosts: ~s(["API.example.com"])})
 
       assert {:error, {:invalid_argument, sentence}} =
                Programs.hold(%{
@@ -1940,30 +1907,29 @@ defmodule Opus.ProgramsTest do
       actor = Sanctum.Context.actor(ctx)
 
       config = fn hosts ->
-        %{
-          "transport" => "program",
-          "mark" => "driven",
-          "home" => "kept",
-          "command" => "npx -y @anthropic-ai/claude-code",
-          "env" => %{}
-        }
+        %{"home" => "kept", "command" => "npx -y @anthropic-ai/claude-code", "env" => %{}}
         |> then(&if(hosts, do: Map.put(&1, "hosts", hosts), else: &1))
       end
 
       assert {:ok, _} =
                Sanctum.TestContext.confirming(admin, fn person ->
-                 Provider.handle("mcp_servers", person, %{
+                 Operations.handle("programs", person, %{
                    "action" => "create",
                    "name" => "claude",
-                   "config" => config.(["api.anthropic.com", "statsig.anthropic.com"])
+                   "config" =>
+                     Map.put(
+                       config.(["api.anthropic.com", "statsig.anthropic.com"]),
+                       "talk",
+                       "terminal"
+                     )
                  })
                end)
 
-      assert {:ok, row} = Arca.McpServerStorage.get(actor, "claude")
+      assert {:ok, row} = Arca.ProgramStorage.get(actor, "claude")
       assert Jason.decode!(row.hosts) == ["api.anthropic.com", "statsig.anthropic.com"]
 
       assert {:ok, %{config: shown}} =
-               Provider.handle("mcp_servers", admin, %{"action" => "get", "name" => "claude"})
+               Operations.handle("programs", admin, %{"action" => "get", "name" => "claude"})
 
       assert shown["hosts"] == ["api.anthropic.com", "statsig.anthropic.com"]
 
@@ -1979,7 +1945,7 @@ defmodule Opus.ProgramsTest do
             "api.anthropic.com"
           ] do
         assert {:error, {:invalid_argument, sentence}} =
-                 Provider.handle("mcp_servers", admin, %{
+                 Operations.handle("programs", admin, %{
                    "action" => "update",
                    "name" => "claude",
                    "epoch" => row.epoch,
@@ -1992,7 +1958,7 @@ defmodule Opus.ProgramsTest do
       # No list is every public host: more than the list, so it is confirmed.
       assert {:ok, _} =
                Sanctum.TestContext.confirming(admin, fn person ->
-                 Provider.handle("mcp_servers", person, %{
+                 Operations.handle("programs", person, %{
                    "action" => "update",
                    "name" => "claude",
                    "epoch" => row.epoch,
@@ -2000,7 +1966,7 @@ defmodule Opus.ProgramsTest do
                  })
                end)
 
-      assert {:ok, %{hosts: nil}} = Arca.McpServerStorage.get(actor, "claude")
+      assert {:ok, %{hosts: nil}} = Arca.ProgramStorage.get(actor, "claude")
     end
 
     test "a kept mcp program runs its sessions in its row's own home",
@@ -2008,19 +1974,17 @@ defmodule Opus.ProgramsTest do
       start_controller(fake)
 
       {:ok, row} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "gh",
-          transport: "program",
-          mark: "mcp",
-          url: nil,
+          talk: "mcp",
           home: "kept",
-          config_json:
-            Jason.encode!(%{"command" => "gh mcp", "env" => %{"NODE_ENV" => "production"}})
+          command: "gh mcp",
+          env: %{"NODE_ENV" => "production"}
         })
 
       home = Wire.encode_home(ctx.instance, row.id)
-      assert {:ok, [%{"name" => "search"}]} = Servers.ensure_started(row, ctx)
+      assert {:ok, [%{"name" => "search"}]} = Mcp.ensure_started(row, ctx)
       assert_receive {:session, "open", %{"home_id" => ^home, "mode" => "run"}, _}, 2_000
     end
   end
@@ -2028,7 +1992,7 @@ defmodule Opus.ProgramsTest do
   describe "definitions, terminals and homes" do
     setup %{ctx: ctx, fake: fake} do
       controller = start_controller(fake)
-      row = driven_row(ctx, "claude")
+      row = terminal_row(ctx, "claude")
       admin = %{ctx | permissions: MapSet.new([:*])}
       {:ok, controller: controller, row: row, admin: admin}
     end
@@ -2039,17 +2003,8 @@ defmodule Opus.ProgramsTest do
       vault_entry(ctx)
       actor = Sanctum.Context.actor(ctx)
 
-      program = fn over ->
-        Map.merge(
-          %{
-            "transport" => "program",
-            "mark" => "mcp",
-            "command" => "npx -y editable",
-            "env" => %{}
-          },
-          over
-        )
-      end
+      # An update's config: an add's names how CYFR talks to the program too.
+      program = fn over -> Map.merge(%{"command" => "npx -y editable", "env" => %{}}, over) end
 
       with_env = fn env ->
         program.(%{
@@ -2060,14 +2015,14 @@ defmodule Opus.ProgramsTest do
 
       assert {:ok, _} =
                Sanctum.TestContext.confirming(admin, fn person ->
-                 Provider.handle("mcp_servers", person, %{
+                 Operations.handle("programs", person, %{
                    "action" => "create",
                    "name" => "editable",
-                   "config" => program.(%{})
+                   "config" => program.(%{"talk" => "mcp"})
                  })
                end)
 
-      {:ok, before} = Arca.McpServerStorage.get(actor, "editable")
+      {:ok, before} = Arca.ProgramStorage.get(actor, "editable")
 
       for config <- [
             with_env.(%{"GITHUB_TOKEN" => "vault:absent"}),
@@ -2084,14 +2039,14 @@ defmodule Opus.ProgramsTest do
         # A create of the same name validates the definition before it
         # meets the row that exists, so the two refusals are comparable.
         assert {:error, {:invalid_argument, added}} =
-                 Provider.handle("mcp_servers", admin, %{
+                 Operations.handle("programs", admin, %{
                    "action" => "create",
                    "name" => "editable",
-                   "config" => config
+                   "config" => Map.put(config, "talk", "mcp")
                  })
 
         assert {:error, {:invalid_argument, ^added}} =
-                 Provider.handle("mcp_servers", admin, %{
+                 Operations.handle("programs", admin, %{
                    "action" => "update",
                    "name" => "editable",
                    "epoch" => before.epoch,
@@ -2100,19 +2055,19 @@ defmodule Opus.ProgramsTest do
                "an update took what a create refuses: #{added}"
       end
 
-      assert {:ok, ^before} = Arca.McpServerStorage.get(actor, "editable")
+      assert {:ok, ^before} = Arca.ProgramStorage.get(actor, "editable")
 
       # No program names a memory bound: one asked for is refused by its
       # name, never dropped and saved without it.
       assert {:error, {:invalid_argument, sentence}} =
-               Provider.handle("mcp_servers", admin, %{
+               Operations.handle("programs", admin, %{
                  "action" => "create",
                  "name" => "bounded",
-                 "config" => program.(%{"memory_bytes" => 1_073_741_824})
+                 "config" => program.(%{"talk" => "mcp", "memory_bytes" => 1_073_741_824})
                })
 
       assert sentence == "config has unknown keys: memory_bytes"
-      assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "bounded")
+      assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "bounded")
     end
 
     # A program's definition is the person's confirmed act
@@ -2128,8 +2083,7 @@ defmodule Opus.ProgramsTest do
         "action" => "create",
         "name" => "coder",
         "config" => %{
-          "transport" => "program",
-          "mark" => "driven",
+          "talk" => "terminal",
           "home" => "kept",
           "command" => "npx -y coder",
           "hosts" => ["api.coder.test"],
@@ -2138,16 +2092,16 @@ defmodule Opus.ProgramsTest do
       }
 
       assert {:error, {:confirmation_required, %{id: id}}} =
-               Provider.handle("mcp_servers", person, args)
+               Operations.handle("programs", person, args)
 
-      assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "coder")
+      assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "coder")
 
       assert %{
-               "operation" => "mcp_servers.create",
+               "operation" => "programs.create",
                "resource" => "coder",
                "details" => %{
                  "command" => "npx -y coder",
-                 "mark" => "driven",
+                 "talk" => "terminal",
                  "folder" => "new",
                  "hosts" => ["api.coder.test"],
                  "home_max_bytes" => "the folders' volume",
@@ -2159,11 +2113,11 @@ defmodule Opus.ProgramsTest do
 
       Sanctum.TestContext.prove!(person, id)
       confirmed = %{person | confirmation_id: id}
-      assert {:ok, %{name: "coder"}} = Provider.handle("mcp_servers", confirmed, args)
-      assert {:ok, %{mark: "driven", home: "kept"}} = Arca.McpServerStorage.get(actor, "coder")
+      assert {:ok, %{name: "coder"}} = Operations.handle("programs", confirmed, args)
+      assert {:ok, %{talk: "terminal", home: "kept"}} = Arca.ProgramStorage.get(actor, "coder")
 
       # It was asked once, and is spent.
-      assert [_one] = confirmations(person, "mcp_servers.create")
+      assert [_one] = confirmations(person, "programs.create")
     end
 
     test "a confirmation shown for TOKEN=vault:personal refuses a definition carrying " <>
@@ -2175,12 +2129,11 @@ defmodule Opus.ProgramsTest do
       actor = Sanctum.Context.actor(ctx)
 
       create = fn ctx, entry ->
-        Provider.handle("mcp_servers", ctx, %{
+        Operations.handle("programs", ctx, %{
           "action" => "create",
           "name" => "coder",
           "config" => %{
-            "transport" => "program",
-            "mark" => "driven",
+            "talk" => "terminal",
             "command" => "npx -y coder",
             "env" => %{"TOKEN" => "vault:" <> entry}
           }
@@ -2195,21 +2148,19 @@ defmodule Opus.ProgramsTest do
       # a record of its own is opened for it.
       assert {:error, {:confirmation_required, %{id: other}}} = create.(confirmed, "work")
       assert other != id
-      assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "coder")
+      assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "coder")
 
       assert {:ok, _} = create.(confirmed, "personal")
-      {:ok, row} = Arca.McpServerStorage.get(actor, "coder")
-      assert Arca.McpServerStorage.config(row)["env"] == %{"TOKEN" => "vault:personal"}
+      {:ok, row} = Arca.ProgramStorage.get(actor, "coder")
+      assert row.env == %{"TOKEN" => "vault:personal"}
 
       # An update is bound the same way.
       update = fn ctx, entry ->
-        Provider.handle("mcp_servers", ctx, %{
+        Operations.handle("programs", ctx, %{
           "action" => "update",
           "name" => "coder",
           "epoch" => row.epoch,
           "config" => %{
-            "transport" => "program",
-            "mark" => "driven",
             "command" => "npx -y coder",
             "env" => %{"TOKEN" => "vault:personal", "OTHER" => "vault:" <> entry}
           }
@@ -2220,7 +2171,7 @@ defmodule Opus.ProgramsTest do
       Sanctum.TestContext.prove!(person, id)
       confirmed = %{person | confirmation_id: id}
       assert {:error, {:confirmation_required, %{id: _another}}} = update.(confirmed, "work")
-      assert {:ok, ^row} = Arca.McpServerStorage.get(actor, "coder")
+      assert {:ok, ^row} = Arca.ProgramStorage.get(actor, "coder")
       assert {:ok, %{epoch: 2}} = update.(confirmed, "personal")
     end
 
@@ -2237,8 +2188,6 @@ defmodule Opus.ProgramsTest do
 
       program = fn command ->
         %{
-          "transport" => "program",
-          "mark" => "driven",
           "home" => "kept",
           "command" => command,
           "home_max_bytes" => 2_147_483_648,
@@ -2248,7 +2197,7 @@ defmodule Opus.ProgramsTest do
 
       update = fn epoch, config ->
         Sanctum.TestContext.confirming(person, fn person ->
-          Provider.handle("mcp_servers", person, %{
+          Operations.handle("programs", person, %{
             "action" => "update",
             "name" => "claude",
             "epoch" => epoch,
@@ -2261,7 +2210,7 @@ defmodule Opus.ProgramsTest do
       assert {:ok, %{epoch: 2}} =
                update.(row.epoch, program.("cyfr-claude-code npx -y @anthropic-ai/claude-code"))
 
-      {:ok, kept} = Arca.McpServerStorage.get(actor, "claude")
+      {:ok, kept} = Arca.ProgramStorage.get(actor, "claude")
 
       line =
         "Program 'claude' keeps the records of the sessions it ran with cyfr-claude-code, " <>
@@ -2270,11 +2219,10 @@ defmodule Opus.ProgramsTest do
 
       for {why, config} <- [
             {"another driver", program.("cyfr-codex npx -y @openai/codex")},
-            {"no driver", program.("npx -y @anthropic-ai/claude-code")},
-            {"a tool server", %{"transport" => "http", "url" => "https://127.0.0.1:9/mcp"}}
+            {"no driver", program.("npx -y @anthropic-ai/claude-code")}
           ] do
         assert update.(2, config) == {:error, {:invalid_argument, line}}, why
-        assert Arca.McpServerStorage.get(actor, "claude") == {:ok, kept}, why
+        assert Arca.ProgramStorage.get(actor, "claude") == {:ok, kept}, why
       end
 
       folder =
@@ -2288,7 +2236,7 @@ defmodule Opus.ProgramsTest do
         |> Map.delete("home_max_bytes")
 
       assert update.(2, scratch) == {:error, {:invalid_argument, folder}}
-      assert Arca.McpServerStorage.get(actor, "claude") == {:ok, kept}
+      assert Arca.ProgramStorage.get(actor, "claude") == {:ok, kept}
 
       assert {:ok, %{epoch: 3}} =
                update.(2, program.("cyfr-claude-code npx -y @anthropic-ai/claude-code@2.1.330"))
@@ -2303,8 +2251,6 @@ defmodule Opus.ProgramsTest do
       actor = Sanctum.Context.actor(ctx)
 
       wide = %{
-        "transport" => "program",
-        "mark" => "driven",
         "home" => "kept",
         "command" => "npx -y @anthropic-ai/claude-code",
         "hosts" => ["a.example", "b.example"],
@@ -2313,7 +2259,7 @@ defmodule Opus.ProgramsTest do
       }
 
       update = fn ctx, epoch, config ->
-        Provider.handle("mcp_servers", ctx, %{
+        Operations.handle("programs", ctx, %{
           "action" => "update",
           "name" => "claude",
           "epoch" => epoch,
@@ -2329,7 +2275,7 @@ defmodule Opus.ProgramsTest do
       assert {:ok, %{epoch: 3}} =
                update.(person, 2, Map.put(wide, "hosts", ["b.example", "a.example"]))
 
-      assert confirmations(person, "mcp_servers.update") |> length() == 1
+      assert confirmations(person, "programs.update") |> length() == 1
 
       for {why, config} <- [
             {"a host removed", Map.put(wide, "hosts", ["a.example"])},
@@ -2342,13 +2288,12 @@ defmodule Opus.ProgramsTest do
             {"a literal removed", Map.put(wide, "env", %{"TOKEN" => "vault:personal"})},
             {"another command", Map.put(wide, "command", "npx -y other")},
             {"a scratch folder",
-             wide |> Map.put("home", "scratch") |> Map.delete("home_max_bytes")},
-            {"another mark", Map.put(wide, "mark", "mcp")}
+             wide |> Map.put("home", "scratch") |> Map.delete("home_max_bytes")}
           ] do
         assert {:error, {:confirmation_required, _signal}} = update.(person, 3, config), why
       end
 
-      assert {:ok, %{epoch: 3}} = Arca.McpServerStorage.get(actor, "claude")
+      assert {:ok, %{epoch: 3}} = Arca.ProgramStorage.get(actor, "claude")
     end
 
     # A literal environment value is part of what a program is: with
@@ -2360,13 +2305,11 @@ defmodule Opus.ProgramsTest do
       actor = Sanctum.Context.actor(ctx)
 
       update = fn ctx, epoch, debug ->
-        Provider.handle("mcp_servers", ctx, %{
+        Operations.handle("programs", ctx, %{
           "action" => "update",
           "name" => "claude",
           "epoch" => epoch,
           "config" => %{
-            "transport" => "program",
-            "mark" => "driven",
             "home" => "kept",
             "command" => ~s(sh -c "$DEBUG"),
             "home_max_bytes" => 2_147_483_648,
@@ -2381,132 +2324,16 @@ defmodule Opus.ProgramsTest do
       assert {:error, {:confirmation_required, %{id: id}}} =
                update.(person, 2, "cat .credentials")
 
-      assert {:ok, %{epoch: 2}} = Arca.McpServerStorage.get(actor, "claude")
+      assert {:ok, %{epoch: 2}} = Arca.ProgramStorage.get(actor, "claude")
 
       # What the prompt shows is what happens.
       assert %{
-               "operation" => "mcp_servers.update",
+               "operation" => "programs.update",
                "details" => %{"environment" => ["DEBUG (a literal, not shown)"]}
              } = preview(person, id)
 
       Sanctum.TestContext.prove!(person, id)
       assert {:ok, %{epoch: 3}} = update.(%{person | confirmation_id: id}, 2, "cat .credentials")
-    end
-
-    # Leaving the programs is a program's removal and asks as one; coming
-    # to them is an addition.
-    test "an update that makes a program a tool server elsewhere asks its removal, and one " <>
-           "that makes a tool server a program asks its addition",
-         %{ctx: ctx, admin: admin, row: row} do
-      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
-      start_supervised!(Emissary.External.Reconciler)
-      ctx = %{ctx | origin: :interactive}
-      {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
-      actor = Sanctum.Context.actor(ctx)
-
-      update = fn ctx, epoch, config ->
-        Provider.handle("mcp_servers", ctx, %{
-          "action" => "update",
-          "name" => "claude",
-          "epoch" => epoch,
-          "config" => config
-        })
-      end
-
-      elsewhere = %{"transport" => "http", "url" => "https://example.com/mcp"}
-
-      assert {:error, {:confirmation_required, %{id: id}}} =
-               update.(person, row.epoch, elsewhere)
-
-      assert {:ok, ^row} = Arca.McpServerStorage.get(actor, "claude")
-
-      assert %{
-               "operation" => "mcp_servers.update",
-               "resource" => "claude",
-               "details" => %{
-                 "folder" => folder,
-                 "becomes" => "https://example.com/mcp",
-                 "becomes_headers" => "none"
-               }
-             } = preview(person, id)
-
-      assert folder == row.id
-
-      Sanctum.TestContext.prove!(person, id)
-      home = Wire.encode_home(ctx.instance, row.id)
-
-      assert {:ok, _} = update.(%{person | confirmation_id: id}, row.epoch, elsewhere)
-
-      assert {:ok, %{transport: "http", mark: nil, epoch: 2}} =
-               Arca.McpServerStorage.get(actor, "claude")
-
-      # Its folder goes with it, as a removal's does.
-      assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^home}, _}, 2_000
-
-      program = %{
-        "transport" => "program",
-        "mark" => "driven",
-        "home" => "kept",
-        "command" => "npx -y @anthropic-ai/claude-code",
-        "env" => %{}
-      }
-
-      assert {:error, {:confirmation_required, %{id: id}}} = update.(person, 2, program)
-      assert %{"operation" => "mcp_servers.create", "resource" => "claude"} = preview(person, id)
-      Sanctum.TestContext.prove!(person, id)
-      assert {:ok, _} = update.(%{person | confirmation_id: id}, 2, program)
-      assert {:ok, %{transport: "program", epoch: 3}} = Arca.McpServerStorage.get(actor, "claude")
-    end
-
-    # A program made a tool server elsewhere is confirmed for that outcome
-    # alone: the program that goes and the row it becomes. Its approval
-    # admits neither the program's delete nor another address.
-    test "a conversion's confirmation admits neither a delete nor another address",
-         %{ctx: ctx, admin: admin, row: row} do
-      {person, _user} = Sanctum.TestContext.person!(admin)
-      actor = Sanctum.Context.actor(ctx)
-
-      convert = fn ctx, url ->
-        Provider.handle("mcp_servers", ctx, %{
-          "action" => "update",
-          "name" => "claude",
-          "epoch" => row.epoch,
-          "config" => %{"transport" => "http", "url" => url}
-        })
-      end
-
-      delete = &Provider.handle("mcp_servers", &1, %{"action" => "delete", "name" => "claude"})
-
-      assert {:error, {:confirmation_required, %{id: id}}} =
-               convert.(person, "https://example.com/a")
-
-      assert %{
-               "operation" => "mcp_servers.update",
-               "details" => %{
-                 "command" => "npx -y @anthropic-ai/claude-code",
-                 "folder" => folder,
-                 "becomes" => "https://example.com/a",
-                 "becomes_headers" => "none"
-               }
-             } = preview(person, id)
-
-      assert folder == row.id
-      Sanctum.TestContext.prove!(person, id)
-      confirmed = %{person | confirmation_id: id}
-
-      for {why, replay} <- [
-            {"the program's delete", fn -> delete.(confirmed) end},
-            {"another address", fn -> convert.(confirmed, "https://example.com/b") end}
-          ] do
-        assert {:error, {:confirmation_required, %{id: other}}} = replay.(), why
-        refute other == id, why
-        assert {:ok, ^row} = Arca.McpServerStorage.get(actor, "claude"), why
-      end
-
-      assert {:ok, _} = convert.(confirmed, "https://example.com/a")
-
-      assert {:ok, %{transport: "http", url: "https://example.com/a", epoch: 2}} =
-               Arca.McpServerStorage.get(actor, "claude")
     end
 
     # Enabling and disabling are the stated exception to "a moved digest
@@ -2519,18 +2346,16 @@ defmodule Opus.ProgramsTest do
       mcp_row(ctx, "gh")
       {person, _user} = Sanctum.TestContext.person!(admin)
       actor = Sanctum.Context.actor(ctx)
-      toggle = &Provider.handle("mcp_servers", person, %{"action" => &1, "name" => "gh"})
+      toggle = &Operations.handle("programs", person, %{"action" => &1, "name" => "gh"})
 
       assert {:ok, %{enabled: false, epoch: 2}} = toggle.("disable")
 
       update =
-        &Provider.handle("mcp_servers", &1, %{
+        &Operations.handle("programs", &1, %{
           "action" => "update",
           "name" => "gh",
           "epoch" => 2,
           "config" => %{
-            "transport" => "program",
-            "mark" => "mcp",
             "command" => "npx -y @modelcontextprotocol/server-github --read-only",
             "env" => %{"GITHUB_TOKEN" => "vault:gh-token"}
           }
@@ -2541,11 +2366,11 @@ defmodule Opus.ProgramsTest do
       assert {:ok, _} = update.(%{person | confirmation_id: id})
 
       assert {:ok, %{enabled: true, epoch: 4}} = toggle.("enable")
-      assert [_the_change] = confirmations(person, "mcp_servers.update")
-      assert confirmations(person, "mcp_servers.enable") == []
+      assert [_the_change] = confirmations(person, "programs.update")
+      assert confirmations(person, "programs.enable") == []
 
-      {:ok, enabled} = Arca.McpServerStorage.get(actor, "gh")
-      assert {:ok, [%{"name" => "search"}]} = Servers.ensure_started(enabled, ctx)
+      {:ok, enabled} = Arca.ProgramStorage.get(actor, "gh")
+      assert {:ok, [%{"name" => "search"}]} = Mcp.ensure_started(enabled, ctx)
 
       assert_receive {:control, "sync",
                       %{
@@ -2562,22 +2387,22 @@ defmodule Opus.ProgramsTest do
          %{ctx: ctx, admin: admin} do
       {person, _user} = Sanctum.TestContext.person!(admin)
       actor = Sanctum.Context.actor(ctx)
-      first = driven_row(ctx, "twin", %{home: "scratch", home_max_bytes: nil})
-      delete = &Provider.handle("mcp_servers", &1, %{"action" => "delete", "name" => "twin"})
+      first = terminal_row(ctx, "twin", %{home: "scratch", home_max_bytes: nil})
+      delete = &Operations.handle("programs", &1, %{"action" => "delete", "name" => "twin"})
 
       assert {:error, {:confirmation_required, %{id: id}}} = delete.(person)
       Sanctum.TestContext.prove!(person, id)
 
       # The row is replaced under its name, the same definition.
-      {:ok, _} = Arca.McpServerStorage.delete(actor, "twin")
-      second = driven_row(ctx, "twin", %{home: "scratch", home_max_bytes: nil})
+      {:ok, _} = Arca.ProgramStorage.delete(actor, "twin")
+      second = terminal_row(ctx, "twin", %{home: "scratch", home_max_bytes: nil})
       refute second.id == first.id
 
       assert {:error, {:confirmation_required, %{id: other}}} =
                delete.(%{person | confirmation_id: id})
 
       refute other == id
-      assert {:ok, %{id: standing}} = Arca.McpServerStorage.get(actor, "twin")
+      assert {:ok, %{id: standing}} = Arca.ProgramStorage.get(actor, "twin")
       assert standing == second.id
     end
 
@@ -2588,13 +2413,13 @@ defmodule Opus.ProgramsTest do
       ctx = %{ctx | origin: :interactive}
       {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
       actor = Sanctum.Context.actor(ctx)
-      delete = &Provider.handle("mcp_servers", &1, %{"action" => "delete", "name" => "claude"})
+      delete = &Operations.handle("programs", &1, %{"action" => "delete", "name" => "claude"})
 
       assert {:error, {:confirmation_required, %{id: id}}} = delete.(person)
-      assert {:ok, ^row} = Arca.McpServerStorage.get(actor, "claude")
+      assert {:ok, ^row} = Arca.ProgramStorage.get(actor, "claude")
 
       assert %{
-               "operation" => "mcp_servers.delete",
+               "operation" => "programs.delete",
                "resource" => "claude",
                "details" => %{"folder" => folder}
              } = preview(person, id)
@@ -2612,22 +2437,20 @@ defmodule Opus.ProgramsTest do
          %{ctx: ctx, admin: admin} do
       {person, _user} = Sanctum.TestContext.person!(admin)
       actor = Sanctum.Context.actor(ctx)
-      broken = driven_row(ctx, "broken", %{hosts: "not a list"})
-      delete = &Provider.handle("mcp_servers", &1, %{"action" => "delete", "name" => "broken"})
+      broken = terminal_row(ctx, "broken", %{hosts: "not a list"})
+      delete = &Operations.handle("programs", &1, %{"action" => "delete", "name" => "broken"})
 
       assert {:error, _unread} = Sanctum.ToolServerDigest.recorded(broken)
       assert {:error, {:invalid_argument, sentence}} = delete.(person)
       assert sentence =~ "cannot be shown in full"
-      assert {:ok, ^broken} = Arca.McpServerStorage.get(actor, "broken")
+      assert {:ok, ^broken} = Arca.ProgramStorage.get(actor, "broken")
 
       update =
-        &Provider.handle("mcp_servers", &1, %{
+        &Operations.handle("programs", &1, %{
           "action" => "update",
           "name" => "broken",
           "epoch" => broken.epoch,
           "config" => %{
-            "transport" => "program",
-            "mark" => "driven",
             "home" => "kept",
             "command" => "npx -y @anthropic-ai/claude-code",
             "home_max_bytes" => 2_147_483_648,
@@ -2639,7 +2462,7 @@ defmodule Opus.ProgramsTest do
       assert {:error, {:confirmation_required, %{id: id}}} = update.(person)
 
       assert %{
-               "operation" => "mcp_servers.update",
+               "operation" => "programs.update",
                "details" => %{"hosts" => ["api.anthropic.com"]}
              } =
                preview(person, id)
@@ -2647,27 +2470,12 @@ defmodule Opus.ProgramsTest do
       Sanctum.TestContext.prove!(person, id)
       assert {:ok, _saved} = update.(%{person | confirmation_id: id})
 
-      assert {:ok, saved} = Arca.McpServerStorage.get(actor, "broken")
+      assert {:ok, saved} = Arca.ProgramStorage.get(actor, "broken")
       assert {saved.id, saved.hosts} == {broken.id, ~s(["api.anthropic.com"])}
       assert {:ok, _record} = Sanctum.ToolServerDigest.recorded(saved)
 
       assert {:ok, %{deleted: "broken"}} = Sanctum.TestContext.confirming(person, delete)
-      assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "broken")
-    end
-
-    test "removing a tool server elsewhere asks nothing", %{ctx: ctx, admin: admin} do
-      {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-          cap: 0,
-          name: "remote",
-          url: "https://mcp.example.test/mcp",
-          config_json: ~s({"headers":{}})
-        })
-
-      {person, _user} = Sanctum.TestContext.person!(admin)
-
-      assert {:ok, %{deleted: "remote"}} =
-               Provider.handle("mcp_servers", person, %{"action" => "delete", "name" => "remote"})
+      assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "broken")
     end
 
     test "a terminal after a backends restart opens its session under the new boot",
@@ -2679,7 +2487,7 @@ defmodule Opus.ProgramsTest do
       Scripted.restart(fake, "bb_second")
 
       assert {:ok, %{session: _session}} =
-               Provider.handle("mcp_servers", admin, %{"action" => "open", "name" => "claude"})
+               Operations.handle("programs", admin, %{"action" => "open", "name" => "claude"})
 
       assert_receive {:session, "open", %{"mode" => "terminal"}, %{boot: "bb_second"}}, 3_000
     end
@@ -2687,7 +2495,7 @@ defmodule Opus.ProgramsTest do
     test "reset_home empties the row's kept home through the box",
          %{admin: admin, row: row} do
       assert {:ok, %{reset: "claude"}} =
-               Provider.handle("mcp_servers", admin, %{
+               Operations.handle("programs", admin, %{
                  "action" => "reset_home",
                  "name" => "claude"
                })
@@ -2698,8 +2506,8 @@ defmodule Opus.ProgramsTest do
                       _},
                      2_000
 
-      assert {:error, {:not_found, "Server", "nobody"}} =
-               Provider.handle("mcp_servers", admin, %{
+      assert {:error, {:not_found, "Program", "nobody"}} =
+               Operations.handle("programs", admin, %{
                  "action" => "reset_home",
                  "name" => "nobody"
                })
@@ -2947,7 +2755,7 @@ defmodule Opus.ProgramsTest do
 
   describe "a holder's sessions" do
     setup %{ctx: ctx} do
-      row = driven_row(ctx, "claude")
+      row = terminal_row(ctx, "claude")
       {:ok, row: row, home: Wire.encode_home(ctx.instance, row.id)}
     end
 
@@ -3551,7 +3359,7 @@ defmodule Opus.ProgramsTest do
       Scripted.hold(fake, "close")
 
       {:ok, _} =
-        Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "claude", %{enabled: false})
+        Arca.ProgramStorage.update(Sanctum.Context.actor(ctx), "claude", %{enabled: false})
 
       send(controller, :tick)
       assert_receive {:heard, ^holder, {Opus.Programs, :stand_down, _key}}, 3_000
@@ -3571,7 +3379,7 @@ defmodule Opus.ProgramsTest do
       assert {:ok, %{session: _session}} = box_open(holder, "k")
 
       {:ok, _} =
-        Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "claude", %{enabled: false})
+        Arca.ProgramStorage.update(Sanctum.Context.actor(ctx), "claude", %{enabled: false})
 
       tick(controller)
       assert_receive {:heard, ^holder, {Opus.Programs, :stand_down, _key}}, 3_000
@@ -3754,7 +3562,7 @@ defmodule Opus.ProgramsTest do
       vault_entry(ctx)
       row = mcp_row(ctx, "held")
       Scripted.hold(fake, "sync")
-      Task.start(fn -> Servers.ensure_started(row, ctx) end)
+      Task.start(fn -> Mcp.ensure_started(row, ctx) end)
       assert_receive {:held, "sync", held}, 2_000
 
       keys = [@root, LocusBackends.control_key(@root), LocusBackends.seal_key(@root)]
@@ -3794,7 +3602,7 @@ defmodule Opus.ProgramsTest do
       for key <- keys, do: refute(log =~ rendered(key))
     end
 
-    test "a server process's, with its grant and resolved headers", %{ctx: ctx, fake: fake} do
+    test "an mcp program's client's, with its grant", %{ctx: ctx, fake: fake} do
       start_controller(fake)
       vault_entry(ctx)
       pid = connect(ctx, mcp_row(ctx, "granted"))
@@ -3802,8 +3610,7 @@ defmodule Opus.ProgramsTest do
 
       {:status, _pid, _module, items} = :sys.get_status(pid)
 
-      assert %Emissary.External.Server.State{grant: %{owner_key: "[REDACTED]"}} =
-               status_state(items, Emissary.External.Server.State)
+      assert %Mcp.State{grant: %{owner_key: "[REDACTED]"}} = status_state(items, Mcp.State)
 
       refute inspect(items, limit: :infinity, printable_limit: :infinity) =~ rendered(owner_key)
 
@@ -3812,7 +3619,7 @@ defmodule Opus.ProgramsTest do
           catch_exit(GenServer.call(pid, :no_such_call))
         end)
 
-      assert log =~ "Emissary.External.Server"
+      assert log =~ "Opus.Programs.Mcp"
       refute log =~ rendered(owner_key)
       refute log =~ @secret
     end

@@ -406,7 +406,7 @@ data/athanors/{athanor_id}/entries/local/t/my-game/0.1.0/
 <!-- /tincture:declaration -->
 
 - `frame.capabilities` names capabilities from the table below; `frame.background: true` keeps the frame active while hidden; `frame.size` is the size hint, which declares nothing ([Sizes and placements](#sizes-and-placements)).
-- A stream's `name` is a stream a provider declares (two or more dotted names, such as `mcp_servers.changes`); its `subject` is a literal, `"*"` for any subject that stream's grammar admits, or absent for a stream that takes none.
+- A stream's `name` is a stream a provider declares (two or more dotted names, such as `connections.changes`); its `subject` is a literal, `"*"` for any subject that stream's grammar admits, or absent for a stream that takes none.
 - A stream that declares a shape (each one `canvas.catalog` lists, such as `runs.changes` or `feed.results`) is a canvas's alone, named in its canvas block: publish refuses it in a tincture's `streams`, whatever its subject, and an open from any other tincture's frame is refused `forbidden` (`canvas_stream`) ([Streams and feeds](#streams-and-feeds)).
 - An action is an operation name, `tool.action`. No tincture declares `feed.bind`, `feed.remove` or `feed.press`, which are the person's, or `layout.edit` and `layout.arrange`: the layout and a thread's arrangement are the person's, and no tincture writes them ([The Canvas](#the-canvas)). Nor does any declare `schedule.create` or `schedule.update`: no tincture schedules itself or anything else.
 
@@ -524,7 +524,7 @@ cyfr.ready();
 const saved = await cyfr.invoke("r:local.save-slot", "api#save", { level: 3, score: 1200 });
 console.log(saved);   // the function's result, e.g. {"ok": 3} or {"err": "full"}
 
-const feed = await cyfr.stream("mcp_servers.changes", null, ({ event, data }) => render(event, data));
+const feed = await cyfr.stream("connections.changes", null, ({ event, data }) => render(event, data));
 // …later
 feed.close();
 ```

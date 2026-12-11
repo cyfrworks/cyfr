@@ -39,13 +39,12 @@ defmodule Opus.Programs.RoomRefusalTest do
 
   defp row!(%{actor: actor}, name) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: Jason.encode!(%{"command" => "true", "timeout_ms" => 5_000})
+        talk: "mcp",
+        command: "true",
+        timeout_ms: 5_000
       })
 
     row
@@ -87,7 +86,7 @@ defmodule Opus.Programs.RoomRefusalTest do
     mine = row!(ana, "claude-code")
     theirs = row!(ben, "codex")
     gone = row!(ana, "gemini")
-    {:ok, _deleted} = Arca.McpServerStorage.delete(ana.actor, gone.name)
+    {:ok, _deleted} = Arca.ProgramStorage.delete(ana.actor, gone.name)
 
     said =
       sentence(

@@ -159,7 +159,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     tincture!(
       ctx,
       name,
-      %{"actions" => ["system.status"], "streams" => [%{"name" => "mcp_servers.changes"}]},
+      %{"actions" => ["system.status"], "streams" => [%{"name" => "connections.changes"}]},
       [%{"ref" => "r:local.echo", "reason" => "echo"}]
     )
   end
@@ -1052,7 +1052,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
   describe "a canvas" do
     setup %{source: source} do
-      digest = canvas!(source, "home-canvas", %{"data" => ["mcp_servers.changes"]})
+      digest = canvas!(source, "home-canvas", %{"data" => ["connections.changes"]})
       {:ok, digest: digest, mine: frame!(source, "home-canvas", digest)}
     end
 

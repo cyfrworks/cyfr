@@ -59,7 +59,10 @@ defmodule Cyfr.Test.ScriptedBackends do
   `"resources"` and `"prompts"` beside it), `tools/list` (the tools the
   test sets for its server with `tools(fake, server_id, names)`: `search`
   unless set), paged one tool a page under `nextCursor` unless
-  `set(fake, :page_size, n)`, `tools/call` (`found`) and `ping`; for a
+  `set(fake, :page_size, n)`, `tools/call` (`found`, or the answer the
+  test sets for its server with `set(fake, :calls, %{server_id => {:ok,
+  result} | {:error, error}})`, the test then told `{:called, name,
+  arguments}`) and `ping`; for a
   server offering them, `resources/list` (`file:///readme`),
   `resources/templates/list` (`file:///{path}`), `resources/read` of any
   uri (`read <uri>`), `prompts/list` (`greet`, taking `who`) and
@@ -426,7 +429,7 @@ defmodule Cyfr.Test.ScriptedBackends do
     do: %{
       "t" => "hello",
       "v" => Opus.Brain.Wire.version(),
-      "driver" => Arca.McpServerStorage.driver(row),
+      "driver" => Arca.ProgramStorage.driver(row),
       "boot" => "b#{System.unique_integer([:positive])}"
     }
 
@@ -597,9 +600,9 @@ defmodule Cyfr.Test.ScriptedBackends do
         {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(holders),
         do: DynamicSupervisor.terminate_child(holders, pid)
 
-    for {_id, pid, _type, _modules} <-
-          DynamicSupervisor.which_children(Emissary.External.ServerSupervisor) do
-      DynamicSupervisor.terminate_child(Emissary.External.ServerSupervisor, pid)
+    for supervisor <- [Opus.Programs.Mcp.Supervisor, Emissary.External.ServerSupervisor],
+        {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(supervisor) do
+      DynamicSupervisor.terminate_child(supervisor, pid)
     end
 
     for {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(Opus.Programs.Relays) do
@@ -1730,16 +1733,27 @@ defmodule Cyfr.Test.ScriptedBackends do
     end
   end
 
-  defp reply(st, server, _s, "tools/call", %{"name" => name}) do
-    if name in listed(st, server),
-      do: {:ok, %{"content" => [%{"type" => "text", "text" => "found"}]}},
-      else: {:error, %{"code" => -32_602, "message" => "Unknown tool: #{name}"}}
+  defp reply(st, server, _s, "tools/call", %{"name" => name} = params) do
+    case Map.get(st, :calls, %{}) do
+      %{^server => answer} ->
+        send(st.test, {:called, name, params["arguments"]})
+        answer
+
+      _unscripted ->
+        found(st, server, name)
+    end
   end
 
   defp reply(_st, _server, _s, "ping", _params), do: {:ok, %{}}
 
   defp reply(_st, _server, _s, method, _params),
     do: {:error, %{"code" => -32_601, "message" => "Method not found: #{method}"}}
+
+  defp found(st, server, name) do
+    if name in listed(st, server),
+      do: {:ok, %{"content" => [%{"type" => "text", "text" => "found"}]}},
+      else: {:error, %{"code" => -32_602, "message" => "Unknown tool: #{name}"}}
+  end
 
   # The program's tool names: the test's for its server (`search` unless
   # set).

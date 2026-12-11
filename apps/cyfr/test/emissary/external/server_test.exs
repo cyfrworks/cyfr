@@ -490,7 +490,9 @@ defmodule Emissary.External.ServerTest do
       {:ok, ctx: Sanctum.TestContext.local(), stub: stub}
     end
 
-    defp call_answering(name, ctx, stub, headers, text) do
+    # The call's answer, or, answered `:error`, its refusal: the upstream
+    # then answers the call with a JSON-RPC error whose message is `text`.
+    defp call_answering(name, ctx, stub, headers, text, answered \\ :result) do
       HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
         request = Jason.decode!(body)
@@ -502,11 +504,20 @@ defmodule Emissary.External.ServerTest do
             "tools/call" -> %{"echo" => text.(Map.new(conn.req_headers))}
           end
 
+        reply =
+          case {request["method"], answered} do
+            {"tools/call", :error} ->
+              %{"error" => %{"code" => -32_000, "message" => result["echo"]}}
+
+            _result ->
+              %{"result" => result}
+          end
+
         conn
         |> Plug.Conn.put_resp_content_type("application/json")
         |> Plug.Conn.resp(
           200,
-          Jason.encode!(%{"jsonrpc" => "2.0", "id" => request["id"], "result" => result})
+          Jason.encode!(Map.merge(%{"jsonrpc" => "2.0", "id" => request["id"]}, reply))
         )
       end)
 
@@ -524,8 +535,14 @@ defmodule Emissary.External.ServerTest do
         )
       end)
 
-      assert {:ok, %{"echo" => echo}} = Server.call_tool(pid, "echo", %{})
-      echo
+      case answered do
+        :result ->
+          assert {:ok, %{"echo" => echo}} = Server.call_tool(pid, "echo", %{})
+          echo
+
+        :error ->
+          Server.call_tool(pid, "echo", %{})
+      end
     end
 
     test "masks resolved secret header values, and the bare token after its scheme", %{
@@ -556,6 +573,29 @@ defmodule Emissary.External.ServerTest do
         )
 
       assert echo == ["debug: got header [REDACTED] from you", "token was [REDACTED]"]
+    end
+
+    test "masks a resolved header value the server's error quotes, keeping its own words' tag",
+         %{name: name, ctx: ctx, stub: stub} do
+      {:ok, _} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: "mask-error-token",
+          kind: "api_key",
+          fields: %{"token" => "sk-error-secret-token"},
+          destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => stub.port}
+        })
+
+      refused =
+        call_answering(
+          name,
+          ctx,
+          stub,
+          %{"authorization" => "Bearer vault:mask-error-token"},
+          fn headers -> "bad credential #{headers["authorization"]}" end,
+          :error
+        )
+
+      assert refused == {:error, {:outside_error, "bad credential [REDACTED]"}}
     end
 
     test "masks every literal header value it sent, whatever the header is named", %{
@@ -645,15 +685,12 @@ defmodule Emissary.External.ServerTest do
         })
 
       {:ok, row} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "stop-race-srv-#{suffix}",
           url: "https://127.0.0.1:9/mcp",
-          config_json:
-            Jason.encode!(%{
-              "headers" => %{"authorization" => "vault:#{entry_name}"},
-              "timeout_ms" => 1_000
-            })
+          headers: %{"authorization" => "vault:#{entry_name}"},
+          timeout_ms: 1_000
         })
 
       Application.put_env(:cyfr, :external_server_reconciler_enabled, true)
@@ -743,8 +780,8 @@ defmodule Emissary.External.ServerTest do
 
   describe "vault revisions" do
     # A connect reads the revision token of every vault entry the server's
-    # header and env templates name before it resolves any of them,
-    # and refuses when the store cannot answer.
+    # header templates name before it resolves any of them, and refuses
+    # when the store cannot answer.
     setup tags do
       Cyfr.Test.Sandbox.setup!(tags)
       {:ok, ctx: Sanctum.TestContext.local()}
@@ -786,35 +823,6 @@ defmodule Emissary.External.ServerTest do
       assert is_integer(rev) and is_binary(digest)
       assert expected["rev-missing"] == :inactive
       assert state.headers == %{}
-    end
-
-    test "a program connect records every env reference before the backends service resolves it",
-         %{name: name, ctx: ctx} do
-      vault!(ctx, "rev-env")
-      vault!(ctx, "rev-env-other")
-
-      pid =
-        start_server(name, ctx.athanor_id,
-          transport: :program,
-          mark: :mcp,
-          id: "srv_rev_#{System.unique_integer([:positive])}",
-          epoch: 1,
-          command: "npx -y one",
-          env: %{
-            "TOKEN" => "vault:rev-env",
-            "KEY" => "Bearer vault:rev-env-other",
-            "NODE_ENV" => "production"
-          }
-        )
-
-      # No backends service runs here: the sync that would resolve the env is refused.
-      assert {:error, _} = connect(pid)
-
-      {:ok, expected} =
-        Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, ["rev-env", "rev-env-other"])
-
-      assert :sys.get_state(pid).vault_revisions == expected
-      assert map_size(expected) == 2
     end
 
     test "a store that cannot answer refuses the connect as unavailable, resolving nothing", %{

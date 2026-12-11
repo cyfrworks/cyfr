@@ -3,7 +3,7 @@
 
 defmodule Opus.Programs.DiskRemovalTest do
   @moduledoc """
-  `mcp_servers.remove_disk`, a platform administrator's removal of an
+  `programs.remove_disk`, a platform administrator's removal of an
   archived person's disk (`Opus.Programs.remove_disk/2`), against a
   scripted backends service (`Cyfr.Test.ScriptedBackends`): refused,
   sending nothing, to anyone else, for an open athanor before any
@@ -21,7 +21,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
   alias Arca.Test.SuiteBoot
   alias Cyfr.Test.ScriptedBackends, as: Scripted
-  alias Emissary.External.Provider
+  alias Opus.Programs.Operations
   alias Prima.Instance.Wire
   alias Sanctum.Tenancy.Users
 
@@ -92,7 +92,7 @@ defmodule Opus.Programs.DiskRemovalTest do
   end
 
   defp remove(ctx, person),
-    do: Provider.handle("mcp_servers", ctx, %{"action" => "remove_disk", "person" => person})
+    do: Operations.handle("programs", ctx, %{"action" => "remove_disk", "person" => person})
 
   defp confirmed_removal(admin, person),
     do: Sanctum.TestContext.confirming(admin, &remove(&1, person))
@@ -121,18 +121,13 @@ defmodule Opus.Programs.DiskRemovalTest do
       )
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json:
-          Jason.encode!(%{
-            "command" => "cyfr-claude-code claude",
-            "env" => %{}
-          })
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     {:ok, thread} = Arca.Test.Days.thread(actor)
@@ -189,7 +184,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       person = Sanctum.TestContext.session!(nell.id)
 
       assert {:error, refusal} =
-               Sanctum.Gate.call_external("mcp_servers", person, %{
+               Sanctum.Gate.call_external("programs", person, %{
                  "action" => "remove_disk",
                  "person" => mira.id
                })
@@ -222,7 +217,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       deny!(mira)
 
       change = %{
-        operation: "mcp_servers.remove_disk",
+        operation: "programs.remove_disk",
         arguments: %{"person" => mira.id},
         resource: who,
         details: %{"name" => who}
@@ -245,7 +240,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       %{ctx: device} = Sanctum.Test.Devices.paired!(ops.id)
 
       change = %{
-        operation: "mcp_servers.remove_disk",
+        operation: "programs.remove_disk",
         arguments: %{"person" => mira.id},
         resource: who,
         details: %{"name" => who}
@@ -334,12 +329,12 @@ defmodule Opus.Programs.DiskRemovalTest do
       deny!(mira)
       deny!(nell)
 
-      assert {:error, {:confirmation_required, %{operation: "mcp_servers.remove_disk"}}} =
+      assert {:error, {:confirmation_required, %{operation: "programs.remove_disk"}}} =
                remove(admin, mira.id)
 
       nells =
         Sanctum.TestContext.confirmed(admin, :disk_removal, %{
-          operation: "mcp_servers.remove_disk",
+          operation: "programs.remove_disk",
           arguments: %{"person" => nell.id},
           resource: nell.id,
           details: %{"name" => nell.id}
@@ -487,7 +482,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       confirmed =
         Sanctum.TestContext.confirmed(admin, :disk_removal, %{
-          operation: "mcp_servers.remove_disk",
+          operation: "programs.remove_disk",
           arguments: %{"person" => mira.id},
           resource: who,
           details: %{"name" => who, "consequences" => consequences(who)}
@@ -499,7 +494,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       call =
         Task.async(fn ->
           Sanctum.Gate.call_external(
-            "mcp_servers",
+            "programs",
             confirmed,
             %{"action" => "remove_disk", "person" => mira.id},
             runner: :supervised,
@@ -597,7 +592,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       confirmed =
         Sanctum.TestContext.confirmed(admin, :disk_removal, %{
-          operation: "mcp_servers.remove_disk",
+          operation: "programs.remove_disk",
           arguments: %{"person" => mira.id},
           resource: who,
           details: %{"name" => who, "consequences" => consequences(who)}
@@ -609,7 +604,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       call =
         Task.async(fn ->
           Sanctum.Gate.call_external(
-            "mcp_servers",
+            "programs",
             confirmed,
             %{"action" => "remove_disk", "person" => mira.id},
             runner: :supervised,
@@ -691,7 +686,7 @@ defmodule Opus.Programs.DiskRemovalTest do
     test "so after an allow one cleanup tick opens no old program on the new disk",
          %{admin: admin, mira: mira, athanor: athanor, fake: fake} do
       {actor, _thread} = kept_session!(mira, "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")
-      {:ok, row} = Arca.McpServerStorage.get(actor, "claude")
+      {:ok, row} = Arca.ProgramStorage.get(actor, "claude")
 
       # Forgotten as a reset of the program's folder forgets it, which owes
       # its transcript's cleanup.
@@ -708,7 +703,7 @@ defmodule Opus.Programs.DiskRemovalTest do
     test "even while a cleanup run holds the athanor, so no tick after it opens the old program",
          %{admin: admin, mira: mira, athanor: athanor, fake: fake, who: who} do
       {actor, _thread} = kept_session!(mira, "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")
-      {:ok, row} = Arca.McpServerStorage.get(actor, "claude")
+      {:ok, row} = Arca.ProgramStorage.get(actor, "claude")
       assert {:ok, [_owed]} = Arca.ThreadStorage.forget_sessions(actor, row.id)
 
       # A cleanup run holds the athanor while the removal is answered.
@@ -740,7 +735,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       {:ok, _} = Users.allow(SuiteBoot.instance(), mira)
       {actor, _thread} = kept_session!(mira, "2c1d4c2f-3054-4d6f-8e9b-2a7f3b8d0c41", "claude-new")
-      {:ok, row} = Arca.McpServerStorage.get(actor, "claude-new")
+      {:ok, row} = Arca.ProgramStorage.get(actor, "claude-new")
       assert {:ok, [_owed]} = Arca.ThreadStorage.forget_sessions(actor, row.id)
       send(responder, :go)
 
@@ -761,18 +756,13 @@ defmodule Opus.Programs.DiskRemovalTest do
       actor = Arca.Test.Actor.local(athanor_id: athanor, user_id: person.id)
 
       {:ok, row} =
-        Arca.McpServerStorage.insert(actor, %{
+        Arca.ProgramStorage.insert(actor, %{
           cap: 0,
           name: "github",
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "terminal",
           home: "kept",
-          config_json:
-            Jason.encode!(%{
-              "command" => "npx -y @modelcontextprotocol/server-github",
-              "env" => %{}
-            })
+          command: "npx -y @modelcontextprotocol/server-github",
+          env: %{}
         })
 
       {:ok, grant} =

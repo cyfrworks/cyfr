@@ -52,7 +52,11 @@ defmodule Cyfr.RefusalRenderingSeamTest do
       "an external server's reason as its log prints it, the injected header values " <>
         "masked in the term before it is rendered, interpolated only into its four " <>
         "`Logger` calls: a failed connect, a raised tool call, a transport failure " <>
-        "and its own shutdown"
+        "and its own shutdown",
+    {"apps/cyfr/lib/opus/programs/mcp.ex", :log_reason} =>
+      "a program client's reason as its log prints it, a refusal for room as those " <>
+        "words alone, interpolated only into its three `Logger` calls: a failed " <>
+        "initialize, a raised tool call and its own shutdown"
   }
 
   test "no callee's term is inspected into a rendering" do

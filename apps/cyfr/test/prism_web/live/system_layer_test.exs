@@ -1571,8 +1571,8 @@ defmodule PrismWeb.SystemLayerTest do
       name = "titled-#{System.unique_integer([:positive])}"
 
       change = %{
-        operation: "mcp_servers.create",
-        arguments: %{name: name, transport: "program", command: "npx -y some-program"},
+        operation: "programs.create",
+        arguments: %{name: name, talk: "mcp", command: "npx -y some-program"},
         resource: name
       }
 
@@ -1583,7 +1583,7 @@ defmodule PrismWeb.SystemLayerTest do
       wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "the opened fact")
 
       assert has_element?(view, "#system-layer-title", "Add the program #{name}?")
-      refute render(view) =~ "Confirm mcp_servers.create"
+      refute render(view) =~ "Confirm programs.create"
     end
 
     test "opens on every client from the stream, shows the preview in its operation's words before the proof, and is confirmed by its ref",

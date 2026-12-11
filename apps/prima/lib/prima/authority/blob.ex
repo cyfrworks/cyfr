@@ -63,14 +63,12 @@ defmodule Prima.Authority.Blob do
           }
     @typedoc """
     A tool server a grant names: the digest it is pinned to, its name,
-    the patterns granted, an advisory description baseline and the
-    `record` of what it reaches (`Prima.Authority.Blob.server_record?/1`).
+    the patterns granted and the `record` of what it reaches (`Prima.Authority.Blob.server_record?/1`).
     """
     @type tool_server :: %{
             server_digest: String.t(),
             server_name: String.t(),
             tool_patterns: [String.t()],
-            descriptions_digest: String.t() | nil,
             record: map()
           }
 
@@ -278,7 +276,6 @@ defmodule Prima.Authority.Blob do
       "tool_patterns" => server.tool_patterns,
       "record" => server.record
     }
-    |> put_resource("descriptions_digest", server.descriptions_digest)
   end
 
   # ============================================================================
@@ -591,30 +588,25 @@ defmodule Prima.Authority.Blob do
   end
 
   # Match grants by server digest. server_name identifies configuration
-  # drift; descriptions_digest records an advisory description baseline
-  # when the catalog is reachable at commit; record is what the server
-  # reaches as the grant recorded it.
+  # drift; record is what the server reaches as the grant recorded it.
   defp validate_tool_server(raw) when is_map(raw) do
     with :ok <-
            keys_or_reason(raw, [
              "server_digest",
              "server_name",
              "tool_patterns",
-             "descriptions_digest",
              "record"
            ]),
          {:ok, digest} <- required_string(raw, "server_digest"),
          {:ok, name} <- required_string(raw, "server_name"),
          {:ok, patterns} <- required_string_list(raw, "tool_patterns"),
          :ok <- validate_tool_patterns(patterns),
-         {:ok, descriptions} <- optional_string(raw, "descriptions_digest"),
          true <- server_record?(raw["record"]) || {:error, "record is not a server record"} do
       {:ok,
        %{
          server_digest: digest,
          server_name: name,
          tool_patterns: patterns,
-         descriptions_digest: descriptions,
          record: raw["record"]
        }}
     end
@@ -763,14 +755,6 @@ defmodule Prima.Authority.Blob do
     case Map.get(map, key) do
       value when is_binary(value) and value != "" -> {:ok, value}
       _other -> {:error, "#{key} must be a non-empty string"}
-    end
-  end
-
-  defp optional_string(map, key) do
-    case Map.get(map, key) do
-      nil -> {:ok, nil}
-      value when is_binary(value) and value != "" -> {:ok, value}
-      _other -> {:error, "#{key} must be a non-empty string when present"}
     end
   end
 

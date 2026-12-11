@@ -74,7 +74,7 @@ defmodule Emissary.External.ProxyTest do
   describe "resolve/4, then dispatch/5" do
     test "a resolvable name answers the target dispatch speaks to", %{ctx: ctx} do
       {:ok, stored} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "resolvable",
           url: "https://x.com/mcp"
@@ -104,7 +104,7 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "returns error for disabled server", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "disabled-srv",
         url: "https://x.com/mcp",
@@ -116,11 +116,11 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "refuses a tool the server's patterns do not expose, in the table's words", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "narrow",
         url: "https://x.com/mcp",
-        config_json: Jason.encode!(%{"tool_patterns" => ["read_*"]})
+        tool_patterns: ["read_*"]
       })
 
       assert {:error, {:invalid_argument, "Tool 'write_page' is not exposed by server 'narrow'"}} =
@@ -129,7 +129,7 @@ defmodule Emissary.External.ProxyTest do
 
     test "a row handed in is the revision dispatch speaks to, not a second read", %{ctx: ctx} do
       {:ok, stored} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "one-rev",
           url: "https://x.com/mcp",
@@ -159,7 +159,7 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "refuses an external-plane call unless the server opts in", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "chain-only",
         url: "https://x.com/mcp"
@@ -181,11 +181,11 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "console opt-in admits the external plane", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "console-ok",
         url: "https://localhost:9/mcp",
-        config_json: Jason.encode!(%{"console" => true})
+        console: true
       })
 
       # Past the plane gate: the refusal (if any) is the unreachable server,
@@ -203,7 +203,7 @@ defmodule Emissary.External.ProxyTest do
 
     test "the console flag is not part of the server's definition digest", %{ctx: ctx} do
       {:ok, without_flag} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "digest-check",
           url: "https://x.com/mcp",
@@ -213,8 +213,8 @@ defmodule Emissary.External.ProxyTest do
       {:ok, digest_before} = Sanctum.ToolServerDigest.from_server(without_flag)
 
       {:ok, with_flag} =
-        Arca.McpServerStorage.update(Sanctum.Context.actor(ctx), "digest-check", %{
-          config_json: Jason.encode!(%{"console" => true})
+        Arca.ConnectionStorage.update(Sanctum.Context.actor(ctx), "digest-check", %{
+          console: true
         })
 
       {:ok, digest_after} = Sanctum.ToolServerDigest.from_server(with_flag)
@@ -229,7 +229,7 @@ defmodule Emissary.External.ProxyTest do
       # opt-in the refusal is the plane sentence — the gate is enforced at
       # dispatch, not left to the HTTP router's cache wiring. It is the
       # admission's refusal: the call is resolved before it is admitted.
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "plane-pin",
         url: "https://localhost:9/mcp"
@@ -252,7 +252,7 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "auto-starts server process on dispatch", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "autostart",
         url: "https://localhost:9/mcp"
@@ -295,7 +295,7 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "dispatches to running server", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "dispatch-test",
         url: "https://localhost:9/mcp"
@@ -356,11 +356,11 @@ defmodule Emissary.External.ProxyTest do
 
     test "an external call reaches the proxy, and while depleted is refused before it does",
          %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "reserve-console",
         url: "https://localhost:9/mcp",
-        config_json: Jason.encode!(%{"console" => true})
+        console: true
       })
 
       on_exit(fn ->
@@ -389,7 +389,7 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "a chain's call is refused while depleted before its step is taken", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "reserve-chain",
         url: "https://localhost:9/mcp"
@@ -455,7 +455,7 @@ defmodule Emissary.External.ProxyTest do
   describe "an outbound call's own row" do
     test "an in-chain call is admitted as a tool_call under the caller's lineage and closed after",
          %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "rowed",
         url: "https://localhost:9/mcp"
@@ -514,7 +514,7 @@ defmodule Emissary.External.ProxyTest do
       stub = HTTPStub.open()
 
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "turn-rowless",
           url: "http://127.0.0.1:#{stub.port}/mcp"
@@ -576,11 +576,11 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "a console call writes no row", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "console-rowless",
         url: "https://localhost:9/mcp",
-        config_json: Jason.encode!(%{"console" => true})
+        console: true
       })
 
       assert {:error, _unreachable} =
@@ -611,7 +611,7 @@ defmodule Emissary.External.ProxyTest do
       url: url
     } do
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "upstream",
           url: url
@@ -678,7 +678,7 @@ defmodule Emissary.External.ProxyTest do
       standing = HTTPStub.open()
 
       {:ok, row} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "revised",
           url: "http://127.0.0.1:#{admitted.port}/mcp"
@@ -705,7 +705,7 @@ defmodule Emissary.External.ProxyTest do
            "handed the other's process",
          %{ctx: ctx} do
       {:ok, row} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "hashed",
           url: "http://127.0.0.1:9/p0"
@@ -715,10 +715,7 @@ defmodule Emissary.External.ProxyTest do
         &Emissary.External.Servers.server_config(%{row | url: "http://127.0.0.1:9/p#{&1}"}, ctx)
 
       short = fn c ->
-        :erlang.phash2(
-          {c[:id], c[:transport], c[:epoch], c[:url], c[:headers] || %{}, c[:command],
-           c[:env] || %{}, c[:timeout_ms], c[:home_id]}
-        )
+        :erlang.phash2({c[:id], c[:epoch], c[:url], c[:headers] || %{}, c[:timeout_ms]})
       end
 
       {first, second} =
@@ -795,7 +792,7 @@ defmodule Emissary.External.ProxyTest do
 
       for name <- ["gh", "slow"] do
         {:ok, _} =
-          Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
             cap: 0,
             name: name,
             url: "http://127.0.0.1:#{stub.port}/#{name}"
@@ -867,7 +864,7 @@ defmodule Emissary.External.ProxyTest do
       end)
 
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: name,
           url: "http://127.0.0.1:#{stub.port}#{path}"
@@ -932,7 +929,7 @@ defmodule Emissary.External.ProxyTest do
                  "plain" => ["plain:search"]
                }
 
-      {:ok, row} = Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "docs")
+      {:ok, row} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "docs")
       {:ok, digest} = Sanctum.ToolServerDigest.from_server(row)
       assert [%{server_digest: ^digest}] = Enum.filter(listings, &(&1.server_name == "docs"))
 
@@ -1062,7 +1059,7 @@ defmodule Emissary.External.ProxyTest do
     end
 
     test "skips disabled servers", %{ctx: ctx} do
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "disabled",
         url: "https://x.com/mcp",
@@ -1158,7 +1155,7 @@ defmodule Emissary.External.ProxyTest do
       on_exit(fn -> Application.delete_env(:arca, :execution_payload_store) end)
 
       {:ok, server} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "kept",
           url: "https://localhost:9/mcp"

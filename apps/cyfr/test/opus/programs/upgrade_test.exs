@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ProviderUpgradeTest do
+defmodule Opus.Programs.UpgradeTest do
   @moduledoc """
-  `mcp_servers.upgrade` through the external gate, against the scripted
+  `programs.upgrade` through the external gate, against the scripted
   backends service, the test playing the driver: a person's interactive,
   admin act on a brain's row of their own athanor, the row the press
   showed by its id and epoch. An API key, a person without admin, a row
@@ -44,23 +44,22 @@ defmodule Emissary.External.ProviderUpgradeTest do
     {ctx, user}
   end
 
-  defp row!(ctx, name, mark \\ "driven") do
+  defp row!(ctx, name, talk \\ "brain") do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: mark,
-        url: nil,
+        talk: talk,
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row
   end
 
   defp upgrade(ctx, name, id, epoch) do
-    Sanctum.Gate.call_external("mcp_servers", ctx, %{
+    Sanctum.Gate.call_external("programs", ctx, %{
       "action" => "upgrade",
       "name" => name,
       "id" => id,
@@ -69,7 +68,7 @@ defmodule Emissary.External.ProviderUpgradeTest do
   end
 
   defp upgrade_list(ctx),
-    do: Sanctum.Gate.call_external("mcp_servers", ctx, %{"action" => "list"})
+    do: Sanctum.Gate.call_external("programs", ctx, %{"action" => "list"})
 
   # The driver of the press's own process: its session opened in `row`'s
   # folder, its hello written, the one command it is sent read back.
@@ -125,9 +124,9 @@ defmodule Emissary.External.ProviderUpgradeTest do
        %{fake: fake, ctx: ctx} do
     brain = row!(ctx, "claude-code")
     relay = row!(ctx, "relay", "mcp")
-    assert {:ok, %{servers: servers}} = upgrade_list(ctx)
+    assert {:ok, %{programs: listed}} = upgrade_list(ctx)
 
-    assert Map.new(servers, &{&1.name, Map.take(&1, [:id, :epoch, :brain, :version, :account])}) ==
+    assert Map.new(listed, &{&1.name, Map.take(&1, [:id, :epoch, :brain, :version, :account])}) ==
              %{
                "claude-code" => %{
                  id: brain.id,
@@ -144,8 +143,8 @@ defmodule Emissary.External.ProviderUpgradeTest do
     say(fake, brain, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.337"})
     assert {:ok, _updated} = Task.await(task, 10_000)
 
-    assert {:ok, %{servers: servers}} = upgrade_list(ctx)
-    assert %{version: "2.1.337"} = Enum.find(servers, &(&1.name == "claude-code"))
+    assert {:ok, %{programs: listed}} = upgrade_list(ctx)
+    assert %{version: "2.1.337"} = Enum.find(listed, &(&1.name == "claude-code"))
   end
 
   test "a row of the caller's own that is no brain's is refused before any driver runs",
@@ -155,7 +154,7 @@ defmodule Emissary.External.ProviderUpgradeTest do
     assert upgrade(ctx, row.name, row.id, row.epoch) ==
              {:error,
               {:invalid_argument,
-               "'relay' is not a program CYFR drives, so CYFR does not update it."}}
+               "'relay' is not a program a brain drives, so CYFR does not update it."}}
 
     refute_ran()
   end
@@ -209,7 +208,7 @@ defmodule Emissary.External.ProviderUpgradeTest do
     theirs = row!(other, "codex")
 
     assert upgrade(ctx, "codex", theirs.id, theirs.epoch) ==
-             {:error, {:not_found, "Server", "codex"}}
+             {:error, {:not_found, "Program", "codex"}}
 
     refute_ran()
   end
@@ -222,7 +221,7 @@ defmodule Emissary.External.ProviderUpgradeTest do
 
     {1, _} =
       Arca.Repo.update_all(
-        from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+        from(r in Arca.Schemas.Program, where: r.id == ^row.id),
         set: [epoch: shown + 1]
       )
 

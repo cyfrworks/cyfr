@@ -24,7 +24,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     DesktopLive ChatRedirectLive AquaLive FilesLive ActivitiesLive
     EnforcementsLive ExecutionsLive CompendiumLive EntryLive RegistryLive
     MyReportsLive BuildsLive VaultLive ApiKeysLive WebhooksLive
-    SchedulesLive SettingsLive ProgramsLive TipsLive LegalLive
+    SchedulesLive SettingsLive ProgramsLive McpServersLive TipsLive LegalLive
   )
 
   # The sign-in page and the invitation page are what an anonymous caller
@@ -81,6 +81,10 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # A program row's call: adding one, or its Test, Refresh, Restart,
     # hosts, Update or Reset folder.
     "live/programs_live.ex" => {1, [{"live/programs_live.ex", :call}]},
+    # A connection's or an MCP program's call on the MCP servers page:
+    # adding one, or a connection's Edit, Enable, Disable, Test, Refresh
+    # or Remove.
+    "live/mcp_servers_live.ex" => {1, [{"live/mcp_servers_live.ex", :call}]},
     # A person's disk removed, whose answer can take minutes.
     "live/settings_live.ex" => {1, [{"live/settings_live.ex", :disk_removal}]},
     # A program's Close from a page that shows its terminal's frame, which

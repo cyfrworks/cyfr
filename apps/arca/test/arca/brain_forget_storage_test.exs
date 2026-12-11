@@ -36,21 +36,16 @@ defmodule Arca.BrainForgetStorageTest do
 
   defp brain_row!(actor, attrs \\ %{}) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(
+      Arca.ProgramStorage.insert(
         actor,
         Map.merge(
           %{
             cap: 0,
             name: "claude-code-#{System.unique_integer([:positive])}",
-            transport: "program",
-            mark: "driven",
-            url: nil,
+            talk: "brain",
             home: "kept",
-            config_json:
-              Jason.encode!(%{
-                "command" => "cyfr-claude-code claude",
-                "env" => %{}
-              })
+            command: "cyfr-claude-code claude",
+            env: %{}
           },
           attrs
         )
@@ -318,7 +313,7 @@ defmodule Arca.BrainForgetStorageTest do
       held!(actor, gone, vanished, "aqua", "a-session")
 
       {1, _} =
-        Arca.Repo.delete_all(from(r in Arca.Schemas.McpServer, where: r.id == ^vanished.id))
+        Arca.Repo.delete_all(from(r in Arca.Schemas.Program, where: r.id == ^vanished.id))
 
       # The room's session is kept with no row.
       addressed!(actor, room, "aqua")
@@ -469,7 +464,7 @@ defmodule Arca.BrainForgetStorageTest do
       # The row is deleted and replaced under its name; the member's next
       # turn keeps its session with the replacement before the old home's
       # retirement comes.
-      {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.McpServer, where: r.id == ^old.id))
+      {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.Program, where: r.id == ^old.id))
       replacement = brain_row!(actor, %{name: old.name})
       held!(actor, successor, replacement, "coder", "6f1e2d3c-0000-4968-8776-000000000002")
       before = for t <- [successor, other], into: %{}, do: {t.id, whole(actor, t)}
@@ -541,12 +536,12 @@ defmodule Arca.BrainForgetStorageTest do
            "folder's own answer",
          %{actor: actor, room: room, row: row} do
       held!(actor, room, row, "aqua", @session)
-      codex = Jason.encode!(%{"command" => "cyfr-codex codex", "env" => %{}})
+      codex = "cyfr-codex codex"
 
-      assert Arca.McpServerStorage.update(actor, row.name, %{config_json: codex}) ==
+      assert Arca.ProgramStorage.update(actor, row.name, %{command: codex}) ==
                {:error, :driver_fixed}
 
-      assert Arca.McpServerStorage.get_by_id(actor, row.id) == {:ok, row}
+      assert Arca.ProgramStorage.get_by_id(actor, row.id) == {:ok, row}
       turn = running!(actor, room, row)
 
       assert {:ok, 1} =
@@ -559,15 +554,15 @@ defmodule Arca.BrainForgetStorageTest do
            "another driver",
          %{actor: actor, room: room, row: row} do
       held!(actor, room, row, "aqua", @session)
-      codex = Jason.encode!(%{"command" => "cyfr-codex codex", "env" => %{}})
+      codex = "cyfr-codex codex"
 
-      assert Arca.McpServerStorage.update(actor, row.name, %{home: "scratch"}) ==
+      assert Arca.ProgramStorage.update(actor, row.name, %{home: "scratch"}) ==
                {:error, :folder_kept}
 
-      assert Arca.McpServerStorage.update(actor, row.name, %{home: "kept", config_json: codex}) ==
+      assert Arca.ProgramStorage.update(actor, row.name, %{home: "kept", command: codex}) ==
                {:error, :driver_fixed}
 
-      assert Arca.McpServerStorage.get_by_id(actor, row.id) == {:ok, row}
+      assert Arca.ProgramStorage.get_by_id(actor, row.id) == {:ok, row}
     end
 
     test "lost by the brain of the row the session is stored with owes nothing",

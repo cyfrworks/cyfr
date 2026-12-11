@@ -90,20 +90,18 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
 
   # A scratch program row with no vault entry in `ctx`'s athanor.
   defp program_row(ctx, name) do
-    Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+    Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
       cap: 0,
       name: name,
-      transport: "program",
-      mark: "mcp",
-      url: nil,
-      config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+      talk: "mcp",
+      command: "npx -y @modelcontextprotocol/server-github"
     })
   end
 
   defp renumbered!(ctx, row, id) do
     Arca.Instance.bind(ctx.instance, fn ->
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
           set: [id: id]
         )
     end)
@@ -227,7 +225,7 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
     flush_control()
 
     Arca.Instance.bind(b.instance, fn ->
-      Arca.Repo.query!("ALTER TABLE mcp_servers RENAME TO mcp_servers_unread")
+      Arca.Repo.query!("ALTER TABLE programs RENAME TO programs_unread")
     end)
 
     send(controller, :tick)

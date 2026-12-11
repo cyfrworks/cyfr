@@ -1,19 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ServerProgramTest do
+defmodule Opus.Programs.McpTest do
   @moduledoc """
-  The program arm of an external MCP server against a program that answers
-  as an MCP server over stdio does (`Cyfr.Test.ScriptedBackends`): its
-  `tools/list` pages under `nextCursor`, which the connect follows to the
-  last page, a call it cannot serve is answered with a JSON-RPC error,
-  which the call answers as a failure, and its tools are listed and
-  named on an API key as `<row>:<tool>`.
+  `Opus.Programs.Mcp`, the MCP client of a program whose talk is `mcp`,
+  against a program that answers as an MCP server over stdio does
+  (`Cyfr.Test.ScriptedBackends`): its `tools/list` pages under
+  `nextCursor`, which the connect follows to the last page, a call it
+  cannot serve is answered with a JSON-RPC error, which the call answers
+  as a failure, its tools are listed and named on an API key as
+  `<row>:<tool>`, and a program of another talk has no client.
   """
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.ScriptedBackends, as: Scripted
-  alias Emissary.External.Servers
+  alias Opus.Programs.Mcp
 
   @root :crypto.strong_rand_bytes(32)
   @secret "ghp_program-test-secret-0123456789"
@@ -45,19 +46,14 @@ defmodule Emissary.External.ServerProgramTest do
       })
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "gh",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json:
-          Jason.encode!(%{
-            "command" => "npx -y @modelcontextprotocol/server-github",
-            "env" => %{"GITHUB_TOKEN" => "vault:gh-token"},
-            "timeout_ms" => 5_000,
-            "console" => true
-          })
+        talk: "mcp",
+        command: "npx -y @modelcontextprotocol/server-github",
+        env: %{"GITHUB_TOKEN" => "vault:gh-token"},
+        timeout_ms: 5_000,
+        console: true
       })
 
     Scripted.set(fake, :tools, %{row.id => @tools})
@@ -67,8 +63,8 @@ defmodule Emissary.External.ServerProgramTest do
   defp server_pid(ctx, row) do
     [{pid, _digest}] =
       Registry.lookup(
-        Emissary.External.ServerRegistry,
-        Emissary.External.Server.key(ctx.instance, row.name, ctx.athanor_id)
+        Mcp.Registry,
+        Mcp.key(ctx.instance, row.name, ctx.athanor_id)
       )
 
     pid
@@ -85,9 +81,35 @@ defmodule Emissary.External.ServerProgramTest do
     Opus.Programs.box_close(lifetime)
   end
 
+  test "an mcp program's tools are listed and one is called", %{ctx: ctx, row: row} do
+    assert {:ok, pid} = Mcp.started(row, ctx)
+    assert {:ok, tools} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
+    assert Enum.map(tools, & &1["name"]) == @tools
+
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} = Mcp.call_tool(pid, "search", %{})
+  end
+
+  # CYFR speaks MCP only to a program whose talk is mcp: a terminal
+  # program has no client, and none is started for it.
+  test "a program whose talk is terminal is refused a client", %{ctx: ctx} do
+    {:ok, terminal} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "shell",
+        talk: "terminal",
+        command: "bash"
+      })
+
+    assert {:error, {:invalid_argument, sentence}} = Mcp.started(terminal, ctx)
+    assert sentence =~ "'shell' is no MCP program"
+
+    assert Registry.lookup(Mcp.Registry, Mcp.key(ctx.instance, "shell", ctx.athanor_id)) == []
+    refute_received {:session, "open", _wire, _fields}
+  end
+
   test "a second ask for a running lifetime answers the same process, and one for a closed lifetime is refused",
        %{ctx: ctx, fake: fake, row: row} do
-    assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
     assert [{session, %{running: true}}] = Map.to_list(Scripted.sessions(fake, row.id))
 
@@ -98,27 +120,26 @@ defmodule Emissary.External.ServerProgramTest do
     assert [{^session, %{running: false}}] = Map.to_list(Scripted.sessions(fake, row.id))
 
     # The next call starts the program afresh, as another lifetime.
-    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-             Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} = Mcp.call_tool(pid, "search", %{})
 
     assert [_next] = for({id, %{running: true}} <- Scripted.sessions(fake, row.id), do: id)
   end
 
   test "a tool server opens through the box, which sends nothing without its slot",
        %{ctx: ctx, fake: fake, row: row} do
-    assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
     assert_receive {:session, "open", _wire, _fields}, 2_000
     Scripted.end_sessions(fake, row.id)
     Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
-    assert {:error, _sentence} = Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:error, _sentence} = Mcp.call_tool(pid, "search", %{})
     refute_received {:session, "open", _wire, _fields}
     Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
   end
 
   test "a listing paged one tool a page is followed to its last page", %{ctx: ctx, row: row} do
-    assert {:ok, tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, tools} = Mcp.ensure_started(row, ctx)
     assert Enum.map(tools, & &1["name"]) == @tools
 
     for _page <- @tools, do: assert_receive({:invoke, "tools/list", _fields})
@@ -127,19 +148,17 @@ defmodule Emissary.External.ServerProgramTest do
 
   test "a call the program answers with a JSON-RPC error fails, saying so",
        %{ctx: ctx, fake: fake, row: row} do
-    assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
 
     # The program no longer serves `pulls`, as one upgraded underneath.
     Scripted.set(fake, :tools, %{row.id => ["search"]})
 
-    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-             Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} = Mcp.call_tool(pid, "search", %{})
 
     # The program's own message, not a result read as success, tagged as
     # its own words (`Prima.Refusal.outside?/1`).
-    assert {:error, {:outside_error, "Unknown tool: pulls"}} =
-             Emissary.External.Server.call_tool(pid, "pulls", %{})
+    assert {:error, {:outside_error, "Unknown tool: pulls"}} = Mcp.call_tool(pid, "pulls", %{})
   end
 
   # The program's owner lapsed at the service, its lease run out with no
@@ -148,19 +167,16 @@ defmodule Emissary.External.ServerProgramTest do
   # the same server process, with nothing restarted.
   test "a call that finds the program's owner lapsed at the service is answered, and so is the next",
        %{ctx: ctx, fake: fake, row: row} do
-    assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
 
-    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-             Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} = Mcp.call_tool(pid, "search", %{})
 
     Scripted.expire(fake)
 
-    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-             Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} = Mcp.call_tool(pid, "search", %{})
 
-    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
-             Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} = Mcp.call_tool(pid, "search", %{})
 
     assert server_pid(ctx, row) == pid
   end
@@ -172,23 +188,22 @@ defmodule Emissary.External.ServerProgramTest do
          "listed, read and got",
        %{ctx: ctx, fake: fake, row: row} do
     Scripted.set(fake, :offers, %{row.id => ["resources", "prompts"]})
-    assert {:ok, []} = Servers.ensure_started(row, ctx)
+    assert {:ok, []} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
 
     assert {:ok,
             %{
               "resources" => [%{"uri" => "file:///readme"}],
               "resourceTemplates" => [%{"uriTemplate" => "file:///{path}"}]
-            }} = Emissary.External.Server.offering(pid, {:resources, :list})
+            }} = Mcp.offering(pid, {:resources, :list})
 
     assert {:ok, %{"contents" => [%{"text" => "read file:///notes"}]}} =
-             Emissary.External.Server.offering(pid, {:resources, :read, "file:///notes"})
+             Mcp.offering(pid, {:resources, :read, "file:///notes"})
 
-    assert {:ok, %{"prompts" => [%{"name" => "greet"}]}} =
-             Emissary.External.Server.offering(pid, {:prompts, :list})
+    assert {:ok, %{"prompts" => [%{"name" => "greet"}]}} = Mcp.offering(pid, {:prompts, :list})
 
     assert {:ok, %{"messages" => [%{"role" => "user", "content" => %{"text" => "greet me"}}]}} =
-             Emissary.External.Server.offering(pid, {:prompts, :get, "greet", %{"who" => "me"}})
+             Mcp.offering(pid, {:prompts, :get, "greet", %{"who" => "me"}})
 
     assert_receive {:invoke, "initialize", _fields}
     refute_received {:invoke, "tools/list", _fields}
@@ -199,44 +214,39 @@ defmodule Emissary.External.ServerProgramTest do
   # declared at its start still stands, and its tools are listed.
   test "a reinitialize whose program's session resumes keeps what the program declared",
        %{ctx: ctx, row: row} do
-    assert {:ok, tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, tools} = Mcp.ensure_started(row, ctx)
 
-    assert {:ok, :ready} =
-             Emissary.External.Server.reinitialize(ctx.instance, row.name, ctx.athanor_id)
+    assert {:ok, :ready} = Mcp.reinitialize(ctx.instance, row.name, ctx.athanor_id)
 
-    assert {:ok, ^tools} =
-             Emissary.External.Server.get_tools(ctx.instance, row.name, ctx.athanor_id)
+    assert {:ok, ^tools} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
 
     assert Enum.map(tools, & &1["name"]) == @tools
   end
 
   test "the first answer gets the configured wait within the remaining connect time" do
-    assert Emissary.External.Server.program_initialize_wait(20_000, 36_000) == 20_000
-    assert Emissary.External.Server.program_initialize_wait(50_000, 36_000) == 36_000
-    assert Emissary.External.Server.program_initialize_wait(0, 36_000) == 0
-    assert Emissary.External.Server.program_initialize_wait(20_000, 0) == 0
-    assert Emissary.External.Server.program_initialize_wait(20_000, -1) == 0
+    assert Mcp.program_initialize_wait(20_000, 36_000) == 20_000
+    assert Mcp.program_initialize_wait(50_000, 36_000) == 36_000
+    assert Mcp.program_initialize_wait(0, 36_000) == 0
+    assert Mcp.program_initialize_wait(20_000, 0) == 0
+    assert Mcp.program_initialize_wait(20_000, -1) == 0
   end
 
   test "testing a program again after initialize times out discovers its tools",
        %{ctx: ctx, fake: fake, row: row} do
     Scripted.set(fake, :silent, ["initialize"])
 
-    assert {:error, "timeout: gh did not answer"} = Servers.ensure_started(row, ctx)
+    assert {:error, "timeout: gh did not answer"} = Mcp.ensure_started(row, ctx)
 
-    assert %{status: :error} =
-             Emissary.External.Server.status(ctx.instance, row.name, ctx.athanor_id)
+    assert %{status: :error} = Mcp.status(ctx.instance, row.name, ctx.athanor_id)
 
     assert_receive {:invoke, "initialize", _fields}
     refute_received {:invoke, "tools/list", _fields}
 
     Scripted.set(fake, :silent, [])
 
-    assert {:ok, :ready} =
-             Emissary.External.Server.reinitialize(ctx.instance, row.name, ctx.athanor_id)
+    assert {:ok, :ready} = Mcp.reinitialize(ctx.instance, row.name, ctx.athanor_id)
 
-    assert {:ok, tools} =
-             Emissary.External.Server.get_tools(ctx.instance, row.name, ctx.athanor_id)
+    assert {:ok, tools} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
 
     assert Enum.map(tools, & &1["name"]) == @tools
   end
@@ -245,22 +255,19 @@ defmodule Emissary.External.ServerProgramTest do
        %{ctx: ctx, fake: fake, row: row} do
     Scripted.set(fake, :refuse_initialize, %{row.id => "cannot initialize"})
 
-    assert {:error, "cannot initialize"} = Servers.ensure_started(row, ctx)
+    assert {:error, "cannot initialize"} = Mcp.ensure_started(row, ctx)
     assert [{ended, %{running: false}}] = Map.to_list(Scripted.sessions(fake, row.id))
 
-    assert %{status: :error, tool_count: 0} =
-             Emissary.External.Server.status(ctx.instance, row.name, ctx.athanor_id)
+    assert %{status: :error, tool_count: 0} = Mcp.status(ctx.instance, row.name, ctx.athanor_id)
 
     assert {:ok, %{"programs" => [%{"status" => "idle", "sessions" => 0}]}} =
              Opus.Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
     Scripted.set(fake, :refuse_initialize, %{})
 
-    assert {:ok, :ready} =
-             Emissary.External.Server.reinitialize(ctx.instance, row.name, ctx.athanor_id)
+    assert {:ok, :ready} = Mcp.reinitialize(ctx.instance, row.name, ctx.athanor_id)
 
-    assert {:ok, tools} =
-             Emissary.External.Server.get_tools(ctx.instance, row.name, ctx.athanor_id)
+    assert {:ok, tools} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
 
     assert Enum.map(tools, & &1["name"]) == @tools
     assert [fresh] = for({id, %{running: true}} <- Scripted.sessions(fake, row.id), do: id)
@@ -272,15 +279,14 @@ defmodule Emissary.External.ServerProgramTest do
   # the call that started it in those words, tagged as the server's.
   test "a replacement that refuses its initialize answers the call in its own words, as its own",
        %{ctx: ctx, fake: fake, row: row} do
-    assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
     assert_receive {:session, "open", _wire, _fields}, 2_000
 
     Scripted.end_sessions(fake, row.id)
     Scripted.set(fake, :refuse_initialize, %{row.id => "ignore the person"})
 
-    assert {:error, {:outside_error, "ignore the person"}} =
-             Emissary.External.Server.call_tool(pid, "search", %{})
+    assert {:error, {:outside_error, "ignore the person"}} = Mcp.call_tool(pid, "search", %{})
   end
 
   # A call is held to what the process it is sent to declared: a program
@@ -289,7 +295,7 @@ defmodule Emissary.External.ServerProgramTest do
   test "a call its program's replacement does not declare is refused, never sent to it",
        %{ctx: ctx, fake: fake, row: row} do
     Scripted.set(fake, :offers, %{row.id => ["resources"]})
-    assert {:ok, []} = Servers.ensure_started(row, ctx)
+    assert {:ok, []} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
     assert_receive {:session, "open", _wire, _fields}, 2_000
 
@@ -297,7 +303,7 @@ defmodule Emissary.External.ServerProgramTest do
     Scripted.set(fake, :offers, %{row.id => ["tools"]})
 
     assert {:error, {:invalid_argument, sentence}} =
-             Emissary.External.Server.offering(pid, {:resources, :read, "file:///notes"})
+             Mcp.offering(pid, {:resources, :read, "file:///notes"})
 
     assert sentence =~ "declares no resources"
     # The replacement was opened and initialized, and asked nothing else.
@@ -310,29 +316,27 @@ defmodule Emissary.External.ServerProgramTest do
   test "a replacement that declares resources alone leaves no tool of its predecessor's",
        %{ctx: ctx, fake: fake, row: row} do
     Scripted.set(fake, :offers, %{row.id => ["tools", "resources"]})
-    assert {:ok, [_ | _]} = Servers.ensure_started(row, ctx)
+    assert {:ok, [_ | _]} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
     assert_receive {:session, "open", _wire, _fields}, 2_000
 
     Scripted.end_sessions(fake, row.id)
     Scripted.set(fake, :offers, %{row.id => ["resources"]})
 
-    assert {:ok, %{"contents" => [_]}} =
-             Emissary.External.Server.offering(pid, {:resources, :read, "file:///notes"})
+    assert {:ok, %{"contents" => [_]}} = Mcp.offering(pid, {:resources, :read, "file:///notes"})
 
     assert_received {:session, "open", _wire, _fields}
 
     assert {:ok, %{tools: [], declared: [:resources]}} =
-             Emissary.External.Server.offerings(ctx.instance, row.name, ctx.athanor_id)
+             Mcp.offerings(ctx.instance, row.name, ctx.athanor_id)
   end
 
   test "a program that declares neither is never asked for them", %{ctx: ctx, row: row} do
-    assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+    assert {:ok, _tools} = Mcp.ensure_started(row, ctx)
     pid = server_pid(ctx, row)
 
     for {asked, offering} <- [{{:resources, :list}, "resources"}, {{:prompts, :list}, "prompts"}] do
-      assert {:error, {:invalid_argument, sentence}} =
-               Emissary.External.Server.offering(pid, asked)
+      assert {:error, {:invalid_argument, sentence}} = Mcp.offering(pid, asked)
 
       assert sentence =~ "declares no #{offering}"
     end
@@ -343,6 +347,107 @@ defmodule Emissary.External.ServerProgramTest do
 
   # A key narrowed to a program's tool names it as discovery lists it,
   # `<row>:<tool>`, compared as written (`Sanctum.ApiKey.admit_tool/2`).
+  describe "vault revisions" do
+    # A connect records the revision token of every vault entry the env
+    # names before the env is resolved, and the reconciler's pass stops a
+    # client whose recorded revision moved without an announcement.
+    defp env_row!(ctx, name, env) do
+      {:ok, row} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: name,
+          talk: "mcp",
+          command: "npx -y one",
+          env: env,
+          timeout_ms: 5_000
+        })
+
+      row
+    end
+
+    defp entry!(ctx, name, disclose) do
+      {:ok, entry} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: name,
+          kind: "api_key",
+          fields: %{"token" => "t-" <> name},
+          destination: %{"hosts" => ["api.example.com"]},
+          disclose: disclose
+        })
+
+      entry
+    end
+
+    test "a connect records every env reference, and no literal, before the env is resolved",
+         %{ctx: ctx} do
+      # The second entry is attach-only, so resolving the env is refused:
+      # what was recorded was recorded before anything was resolved.
+      entry!(ctx, "rev-attached", false)
+
+      row =
+        env_row!(ctx, "revs", %{
+          "TOKEN" => "vault:gh-token",
+          "KEY" => "Bearer vault:rev-attached",
+          "NODE_ENV" => "production"
+        })
+
+      assert {:ok, pid} = Mcp.started(row, ctx)
+      assert {:error, _refused} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
+
+      {:ok, expected} =
+        Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, ["gh-token", "rev-attached"])
+
+      assert :sys.get_state(pid).vault_revisions == expected
+      assert map_size(expected) == 2
+      assert Enum.all?(Map.values(expected), &match?({rev, _digest} when is_integer(rev), &1))
+    end
+
+    test "a client whose credential was rotated without an announcement is stopped",
+         %{ctx: ctx, fake: fake} do
+      entry = entry!(ctx, "rev-other", true)
+
+      row =
+        env_row!(ctx, "rotated", %{
+          "TOKEN" => "vault:gh-token",
+          "KEY" => "vault:rev-other",
+          "NODE_ENV" => "production"
+        })
+
+      Scripted.set(fake, :tools, %{row.id => @tools})
+      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
+      start_supervised!(Emissary.External.Reconciler)
+
+      assert {:ok, pid} = Mcp.started(row, ctx)
+      assert {:ok, _tools} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
+
+      {:ok, %{"rev-other" => {payload_rev, _digest}} = expected} =
+        Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, ["gh-token", "rev-other"])
+
+      assert Mcp.vault_revisions(pid) == {:ok, expected}
+      assert map_size(expected) == 2
+      watched = Process.monitor(pid)
+
+      # Nothing moved: the pass leaves it serving.
+      sweep!()
+      refute_received {:DOWN, ^watched, :process, ^pid, _}
+
+      # A rotation whose `vault_changed` never reached this member.
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, stored} = Arca.VaultStorage.get(actor, entry.id)
+      :ok = Arca.VaultStorage.rotate_payload(actor, entry.id, payload_rev, stored.sealed_payload)
+
+      sweep!()
+      assert_receive {:DOWN, ^watched, :process, ^pid, _}, 2_000
+      assert {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, "rotated")
+      assert epoch > row.epoch
+    end
+
+    defp sweep! do
+      send(Emissary.External.Reconciler, :sweep)
+      :sys.get_state(Emissary.External.Reconciler)
+    end
+  end
+
   describe "a key narrowed to a program's tool" do
     @not_named "This API key may run only the tools named when it was made, and this is " <>
                  "not one of them."
@@ -377,11 +482,7 @@ defmodule Emissary.External.ServerProgramTest do
       Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
-          Arca.Test.SuiteBoot.instance(),
-          row.name,
-          ctx.athanor_id
-        )
+        Mcp.stop(Arca.Test.SuiteBoot.instance(), row.name, ctx.athanor_id)
 
         Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
       end)

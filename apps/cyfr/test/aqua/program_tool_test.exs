@@ -47,14 +47,13 @@ defmodule Aqua.ProgramToolTest do
 
   defp program!(ctx, name) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "terminal",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => name, "env" => %{}})
+        command: name,
+        env: %{}
       })
 
     row
@@ -102,13 +101,14 @@ defmodule Aqua.ProgramToolTest do
 
       # gh changes after the turn listed it at its first epoch; rg is gone.
       {:ok, changed} =
-        Arca.McpServerStorage.update(actor, "gh", %{
-          config_json: Jason.encode!(%{"command" => "gh", "env" => %{"NO_COLOR" => "1"}})
+        Arca.ProgramStorage.update(actor, "gh", %{
+          command: "gh",
+          env: %{"NO_COLOR" => "1"}
         })
 
       assert changed.epoch == gh.epoch + 1
       gone = program!(ctx, "rg")
-      {:ok, _} = Arca.McpServerStorage.delete(actor, "rg")
+      {:ok, _} = Arca.ProgramStorage.delete(actor, "rg")
 
       turn = accept!(ctx, thread, "@aqua run gh")
       long = String.duplicate("a", 257)

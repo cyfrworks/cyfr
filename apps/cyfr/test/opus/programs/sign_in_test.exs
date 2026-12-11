@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ProviderSignInTest do
+defmodule Opus.Programs.SignInTest do
   @moduledoc """
-  `mcp_servers.sign_in`, `sign_in_code` and `test` of a brain's row
+  `programs.sign_in`, `sign_in_code` and `test` of a brain's row
   through the external gate, against the scripted backends service, the
   test playing the driver whose stand-in login named a page: the page and
   the code the person pastes pass through to the person and to the login,
@@ -46,14 +46,13 @@ defmodule Emissary.External.ProviderSignInTest do
     }
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "claude-code",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     {:ok, fake: fake, ctx: ctx, row: row}
@@ -61,7 +60,7 @@ defmodule Emissary.External.ProviderSignInTest do
 
   defp act(ctx, action, row, args \\ %{}) do
     Sanctum.Gate.call_external(
-      "mcp_servers",
+      "programs",
       ctx,
       Map.merge(
         %{"action" => action, "name" => row.name, "id" => row.id, "epoch" => row.epoch},
@@ -133,7 +132,7 @@ defmodule Emissary.External.ProviderSignInTest do
     assert finished == {:ok, %{name: "claude-code", account: :signed_in, plan: "Max"}}
 
     # The request log holds both acts, each a success.
-    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "mcp_servers")
+    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
 
     assert %{"sign_in" => "success", "sign_in_code" => "success"} =
              Map.new(records, &{&1.action, &1.status})
@@ -185,7 +184,7 @@ defmodule Emissary.External.ProviderSignInTest do
                "claude-code's own account answer does not say it signed in; sign in again."}}
            ]
 
-    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "mcp_servers")
+    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
     assert ["error", "error"] = for(%{action: "sign_in_code"} = r <- records, do: r.status)
     kept_nowhere!([page, pasted], log, records)
     assert ChatFixture.leaks(page, answers: answers) == []
@@ -223,11 +222,10 @@ defmodule Emissary.External.ProviderSignInTest do
     refute_received {:session, "open", _open, _fields}
   end
 
-  test "a test of a brain's row sends its program the check and answers ready or refused, " <>
-         "where it answered that a driven program has no tools",
+  test "a test of a brain's row sends its program the check and answers ready or refused",
        %{fake: fake, ctx: ctx, row: row} do
     test = fn ->
-      Sanctum.Gate.call_external("mcp_servers", ctx, %{"action" => "test", "name" => row.name})
+      Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
     end
 
     task = Task.async(test)
@@ -244,7 +242,7 @@ defmodule Emissary.External.ProviderSignInTest do
     refused = Task.await(task, 10_000)
     assert refused == {:ok, %{name: "claude-code", status: "refused", error: words}}
 
-    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "mcp_servers")
+    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
 
     refused_records =
       for %{action: "test", output: output} <- records,

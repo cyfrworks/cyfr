@@ -48,10 +48,13 @@ defmodule Emissary.MCP.ClientProtocolDriftTest do
   end
 
   describe "outbound legacy support names one revision" do
-    # The one outbound MCP client: Emissary's, which speaks to an http server
-    # and, over a program's session, to a stdio one. Locus carries lines and
-    # speaks no MCP of its own.
-    @legacy_sources ["apps/cyfr/lib/emissary/external/server.ex"]
+    # The two outbound MCP clients: a connection's, which speaks to an http
+    # server, and a program's, which speaks to a stdio one over the program's
+    # session. Locus carries lines and speaks no MCP of its own.
+    @legacy_sources [
+      "apps/cyfr/lib/emissary/external/server.ex",
+      "apps/cyfr/lib/opus/programs/mcp.ex"
+    ]
 
     # The one definition, read by name: the alias spelling and the full one.
     @legacy_call ~r/\A(?:Prima\.MCP\.)?Protocol\.legacy_version\(\)\z/
@@ -91,26 +94,24 @@ defmodule Emissary.MCP.ClientProtocolDriftTest do
     end
 
     test "a hop that spells a revision back into its source is refused" do
-      [path | _] = @legacy_sources
-      source = File.read!(Path.join(@project_root, path))
-      assert legacy_drift(source) == []
+      sources = for path <- @legacy_sources, do: File.read!(Path.join(@project_root, path))
+      for source <- sources, do: assert(legacy_drift(source) == [])
 
-      planted =
-        String.replace(
-          source,
-          "Protocol.legacy_version()",
-          ~s("#{Protocol.legacy_version()}")
-        )
-
-      # Every read spelled back as the date: the client reads it at its
-      # initialize and at its legacy fallback.
+      # Every read spelled back as the date, in each hop: each client reads
+      # it at its initialize.
       date = ~s("#{Protocol.legacy_version()}")
-      drift = legacy_drift(planted)
+
+      drift =
+        for source <- sources,
+            problem <- legacy_drift(String.replace(source, "Protocol.legacy_version()", date)),
+            do: problem
+
       assert length(drift) >= 4
       assert Enum.uniq(drift) == [{:not_legacy_version, date}, {:date_literal, date}]
 
       # One initialize of several sending the current revision is refused,
       # though another still reads the legacy one.
+      source = Enum.join(sources, "\n")
       legacy = ~s|"protocolVersion" => Protocol.legacy_version()|
       assert [head, tail] = String.split(source, legacy, parts: 2)
       one = head <> ~s|"protocolVersion" => Protocol.version()| <> tail

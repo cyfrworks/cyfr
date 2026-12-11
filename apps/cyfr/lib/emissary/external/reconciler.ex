@@ -3,10 +3,11 @@
 
 defmodule Emissary.External.Reconciler do
   @moduledoc """
-  Makes vault mutations and archives bite immediately for external MCP
-  servers.
+  Makes vault mutations and archives bite immediately for connections and
+  programs.
 
-  Server processes cache resolved header credentials for their lifetime,
+  A connection's process caches resolved header credentials for its
+  lifetime, an MCP program's process the entries its env names,
   and the backends service holds a program's resolved env for its
   lease, so a rotate, rebind, revoke, delete or rename of a referenced
   entry would otherwise keep flowing until a restart. This listener watches the global
@@ -16,15 +17,17 @@ defmodule Emissary.External.Reconciler do
     1. in memory first, the backends controller releases every live program
        owner of the athanor whose env templates reference a changed name
        (`Opus.Programs.release_referencing/2`), which needs no store;
-    2. then the tenant's servers whose header or env templates reference one
-       (`Prima.VaultRef.names/1`) have their processes stopped —
-       which ends their calls in flight and releases their programs — and
-       their epochs raised, so no grant issued before the change is honoured
-       again; the tenant caches are dropped. The next call re-resolves
-       fresh, or fails closed if the credential is gone.
+    2. then the tenant's connections whose header templates and programs
+       whose env templates reference one (`Prima.VaultRef.names/1`) have
+       their processes stopped (`Emissary.External.ServerSupervisor.stop/3`,
+       `Opus.Programs.Mcp.stop/3`) — which ends their calls in flight and
+       releases their programs — and their epochs raised, so no grant
+       issued before the change is honoured again; the tenant caches are
+       dropped. The next call re-resolves fresh, or fails closed if the
+       credential is gone.
 
-  Raising an epoch is a host-owned write: `Arca.McpServerStorage.bump_epoch/2`
-  reads the row and publishes the raise under this BEAM's live
+  Raising an epoch is a host-owned write: `Arca.ConnectionStorage.bump_epoch/3`
+  and `Arca.ProgramStorage.bump_epoch/3` read the row and publishes the raise under this BEAM's live
   ownership of its slot and the revision it read
   (`Arca.FencedPublication`). A raise racing another write to the row —
   a second rotation's reconcile, an edit — is refused `:stale` and the
@@ -37,22 +40,17 @@ defmodule Emissary.External.Reconciler do
   a name between entries changes what a live server sends.
 
   An archived athanor (`Cyfr.Bus.athanor_archived_global/0`) has every one
-  of its server processes stopped, and keeps every kept home: an archive
-  can be undone, and the person who comes back finds their programs
-  signed in.
+  of its connections' and MCP programs' processes stopped, and keeps every
+  kept home: an archive can be undone, and the person who comes back
+  finds their programs signed in.
 
-  A kept home goes with its program row, whose id is the home's: a deleted
-  row (`row_deleted/3`, which the row's deletion sends) ends its
-  terminals and brain sessions (`Opus.Programs.end_mounts/2`), then its home is
-  retired (`Opus.Programs.home/4`). The programs controller sends a retire
-  again on every tick until the backends service acknowledges it. That
-  path is not the only one: the periodic sweep asks the backends service
-  which kept homes it holds, each with the athanor whose disk holds it
-  (`Opus.Programs.homes/0`), and retires every one that no kept program
-  row holds any more (`Sanctum.Mount.orphaned_homes/2`) under that
-  athanor, so a deletion whose word was lost
-  delays a home's retirement by a sweep and never loses it, and a store
-  that cannot answer retires nothing. The box's homes are the machine's,
+  A kept home goes with its program row, whose id is the home's. The
+  periodic sweep asks the backends service which kept homes it holds,
+  each with the athanor whose disk holds it (`Opus.Programs.homes/0`), and
+  retires every one that no kept program row holds any more
+  (`Opus.Programs.orphaned_homes/2`) under that athanor, so a deletion
+  whose word was lost delays a home's retirement by a sweep and never
+  loses it, and a store that cannot answer retires nothing. The box's homes are the machine's,
   each naming its CYFR (`Prima.Instance.Wire`): each open CYFR judges its
   own, so one CYFR's sweep never retires a home another CYFR's row keeps.
 
@@ -61,8 +59,7 @@ defmodule Emissary.External.Reconciler do
   and is dropped once that opening ends, and the sweep walks every open
   CYFR (`Cyfr.Instances.open_instances/0`). The reconciler hears the host's
   `instances` topic and holds each open CYFR's vault and archive topics
-  while it is open. A reconcile, a deleted row's work, a home's retirement
-  and each CYFR's part of the sweep run under a ticket of the CYFR's
+  while it is open. A reconcile, a home's retirement and each CYFR's part of the sweep run under a ticket of the CYFR's
   opening (`Cyfr.Instances.Gate.held/2`): refused, while the CYFR closes
   or once it has, a reconcile stays pending and the rest waits for a
   later sweep.
@@ -74,12 +71,12 @@ defmodule Emissary.External.Reconciler do
 
   A signal can also be lost — delivered to a BEAM that was restarting,
   or dropped by the PubSub itself. The periodic sweep therefore also walks
-  every live server process on this BEAM
-  (`Emissary.External.ServerSupervisor.live/1`), rereads the revision
-  tokens of the entries it resolved against
+  every live connection's and MCP program's process on this BEAM
+  (`Emissary.External.ServerSupervisor.live/1`, `Opus.Programs.Mcp.live/1`),
+  rereads the revision tokens of the entries it resolved against
   (`Emissary.External.Server.vault_revisions/1`,
-  `Sanctum.VaultReader.revisions/3`: the payload revision and the binding
-  digest) and restarts, as above, any whose token moved — a rotation or a
+  `Opus.Programs.Mcp.vault_revisions/1`, `Sanctum.VaultReader.revisions/3`:
+  the payload revision and the binding digest) and restarts, as above, any whose token moved — a rotation or a
   rebind — or whose entry is no longer active. A lost signal of any
   relevant verb costs at most one sweep interval.
   """
@@ -123,29 +120,6 @@ defmodule Emissary.External.Reconciler do
     {:ok, %{pending: %{}}}
   end
 
-  @doc """
-  The program row `row` (as it was deleted) of `instance`'s `athanor_id`
-  is gone: its terminals and brain sessions end, then its kept home, when
-  it kept one, is retired. Answers at once; with no reconciler running,
-  the sweep retires the home.
-  """
-  @spec row_deleted(Prima.Instance.t(), String.t(), map()) :: :ok
-  def row_deleted(%Prima.Instance{} = instance, athanor_id, %{id: row_id} = row)
-      when is_binary(athanor_id) do
-    kept? = Map.get(row, :transport) == "program" and Map.get(row, :home) == "kept"
-    GenServer.cast(__MODULE__, {:row_deleted, instance, athanor_id, row_id, kept?})
-  end
-
-  @impl GenServer
-  def handle_cast({:row_deleted, instance, athanor_id, row_id, kept?}, state) do
-    Gate.held(instance, fn ->
-      Opus.Programs.end_mounts(instance, athanor_id, row_id)
-      if kept?, do: retire_homes(instance, athanor_id, [row_id])
-    end)
-
-    {:noreply, state}
-  end
-
   @impl GenServer
   def handle_info(%InstanceEvent{kind: :opened, instance: instance}, state) do
     hear(instance)
@@ -170,6 +144,7 @@ defmodule Emissary.External.Reconciler do
 
   def handle_info(%AthanorArchived{instance: %Prima.Instance{} = instance} = archived, state) do
     Emissary.External.ServerSupervisor.stop_athanor(instance, archived.athanor_id)
+    Opus.Programs.Mcp.stop_athanor(instance, archived.athanor_id)
 
     Emissary.External.Proxy.invalidate_external_tools_cache(
       Sanctum.Context.internal(instance, athanor_id: archived.athanor_id, scope: :athanor)
@@ -310,8 +285,8 @@ defmodule Emissary.External.Reconciler do
 
     _released = Opus.Programs.release_referencing(instance, athanor_id, names)
 
-    with {:ok, servers} <- Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
-      servers
+    with {:ok, rows} <- rows(ctx) do
+      rows
       |> Enum.filter(&references?(&1, names))
       |> stop_servers(athanor_id, entry_id, ctx)
     end
@@ -330,18 +305,29 @@ defmodule Emissary.External.Reconciler do
     end
   end
 
-  # A server whose epoch could not be raised is retried whole: stopping a
+  # The athanor's rows of both tables, each tagged with its kind: a name is
+  # held once across them.
+  defp rows(ctx) do
+    actor = Sanctum.Context.actor(ctx)
+
+    with {:ok, connections} <- Arca.ConnectionStorage.list(actor),
+         {:ok, programs} <- Arca.ProgramStorage.list(actor) do
+      {:ok, Enum.map(connections, &{:connection, &1}) ++ Enum.map(programs, &{:program, &1})}
+    end
+  end
+
+  # A row whose epoch could not be raised is retried whole: stopping a
   # process and raising an epoch again are both harmless.
   defp stop_servers(affected, athanor_id, entry_id, ctx) do
     results =
-      Enum.map(affected, fn server ->
+      Enum.map(affected, fn {kind, server} ->
         Logger.info(
           "[Emissary.External.Reconciler] restarting '#{server.name}' — " <>
             "a referenced vault entry changed"
         )
 
-        Emissary.External.ServerSupervisor.stop(ctx.instance, server.name, athanor_id)
-        bumped = Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server.id)
+        stop(kind, ctx.instance, server.name, athanor_id)
+        bumped = bump_epoch(kind, Sanctum.Context.actor(ctx), server.id)
 
         # Reconciled once the raise landed, or once the row is gone; a
         # refused raise is retried, not reported done.
@@ -372,6 +358,15 @@ defmodule Emissary.External.Reconciler do
     end
   end
 
+  defp stop(:connection, instance, name, athanor_id),
+    do: Emissary.External.ServerSupervisor.stop(instance, name, athanor_id)
+
+  defp stop(:program, instance, name, athanor_id),
+    do: Opus.Programs.Mcp.stop(instance, name, athanor_id)
+
+  defp bump_epoch(:connection, actor, id), do: Arca.ConnectionStorage.bump_epoch(actor, id)
+  defp bump_epoch(:program, actor, id), do: Arca.ProgramStorage.bump_epoch(actor, id)
+
   defp schedule_sweep, do: Process.send_after(self(), :sweep, @sweep_interval_ms)
 
   # Each open CYFR that acts judges the kept homes the box holds whose id
@@ -393,7 +388,7 @@ defmodule Emissary.External.Reconciler do
 
   defp sweep_homes(instance, homes) do
     with own when map_size(own) > 0 <- own_homes(instance, homes),
-         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, Map.keys(own)) do
+         {:ok, orphans} <- Opus.Programs.orphaned_homes(instance, Map.keys(own)) do
       own
       |> Map.take(orphans)
       |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
@@ -414,19 +409,27 @@ defmodule Emissary.External.Reconciler do
             do: {local, athanor_id}
       )
 
-  # The revision pass over `instance`'s servers, one athanor at a time. A
-  # server that is not connected resolved nothing and is skipped; an
-  # athanor whose revisions or rows cannot be read is left for the next
-  # pass, counted.
+  # The revision pass over `instance`'s connections and MCP programs, one
+  # athanor at a time. A process that is not connected resolved nothing
+  # and is skipped; an athanor whose revisions or rows cannot be read is
+  # left for the next pass, counted.
   @spec sweep_revisions(Prima.Instance.t()) :: :ok
   defp sweep_revisions(instance) do
-    instance
-    |> Emissary.External.ServerSupervisor.live()
-    |> Enum.flat_map(fn {name, athanor_id, pid} ->
-      case Emissary.External.Server.vault_revisions(pid) do
-        {:ok, recorded} when map_size(recorded) > 0 -> [{athanor_id, name, recorded}]
-        _ -> []
-      end
+    connections =
+      for {name, athanor_id, pid} <- Emissary.External.ServerSupervisor.live(instance),
+          do: {name, athanor_id, Emissary.External.Server.vault_revisions(pid)}
+
+    programs =
+      for {name, athanor_id, pid} <- Opus.Programs.Mcp.live(instance),
+          do: {name, athanor_id, Opus.Programs.Mcp.vault_revisions(pid)}
+
+    (connections ++ programs)
+    |> Enum.flat_map(fn
+      {name, athanor_id, {:ok, recorded}} when map_size(recorded) > 0 ->
+        [{athanor_id, name, recorded}]
+
+      _ ->
+        []
     end)
     |> Enum.group_by(&elem(&1, 0))
     |> Enum.each(fn {athanor_id, held} -> sweep_athanor(instance, athanor_id, held) end)
@@ -441,9 +444,12 @@ defmodule Emissary.External.Reconciler do
       moved_names = moved |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()
       _released = Opus.Programs.release_referencing(instance, athanor_id, moved_names)
 
-      with {:ok, servers} <- Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
+      with {:ok, rows} <- rows(ctx) do
         server_names = MapSet.new(moved, &elem(&1, 0))
-        affected = Enum.filter(servers, &MapSet.member?(server_names, &1.name))
+
+        affected =
+          Enum.filter(rows, fn {_kind, row} -> MapSet.member?(server_names, row.name) end)
+
         stop_servers(affected, athanor_id, nil, ctx)
       end
     end
@@ -476,16 +482,10 @@ defmodule Emissary.External.Reconciler do
         do: {name, stale}
   end
 
-  defp references?(server, names) do
-    config = Arca.McpServerStorage.config(server)
-
-    headers =
-      case config["headers"] do
-        %{} = headers -> Prima.VaultRef.names(headers)
-        _ -> []
-      end
-
-    referenced = headers ++ Opus.Programs.Definition.entry_names(config)
+  # The entries a connection's headers or a program's env name.
+  defp references?({kind, row}, names) do
+    templates = if kind == :connection, do: row.headers, else: row.env
+    referenced = Prima.VaultRef.names(templates || %{})
 
     case names do
       :any -> referenced != []

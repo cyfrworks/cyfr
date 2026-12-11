@@ -3,9 +3,9 @@
 
 defmodule Emissary.External.ServerSupervisor do
   @moduledoc """
-  DynamicSupervisor for external MCP server connections.
-
-  Manages `Emissary.External.Server` GenServer processes. Servers are started
+  DynamicSupervisor for the connections' processes: one
+  `Emissary.External.Server` per `connections` row in use (a program
+  whose `talk` is `mcp` has its own, `Opus.Programs.Mcp`). Servers are started
   on-demand when `tools/list` is called or a tool is invoked — no
   eager startup loading — and are never restarted by this supervisor: one
   that stops is started again by its next use, so no server's failures
@@ -22,28 +22,17 @@ defmodule Emissary.External.ServerSupervisor do
   when its stored configuration has changed.
 
   Registers each server under its opening and its configuration digest
-  (`registration/1`). A changed transport, URL, header template, command,
-  env, epoch or timeout, or a later opening of its CYFR, replaces the
-  process before the next call.
+  (`registration/1`). A changed URL, header template, epoch or timeout,
+  or a later opening of its CYFR, replaces the process before the next
+  call.
 
   Returns `{:ok, pid}` if started, already running, or restarted. A
   start that meets a process another start of the name put up meanwhile,
   serving another configuration, is refused (`{:error,
   :configuration_moved}`): its caller read a revision that process does
-  not serve, and is never handed it. A `driven` program is run by a person
-  or a brain and has no MCP server process: it is refused with a sentence
-  that says so.
+  not serve, and is never handed it.
   """
   def ensure_started(config) do
-    if config[:mark] == :driven,
-      do:
-        {:error,
-         {:invalid_argument,
-          "'#{config[:name]}' is a driven program: a person or a crew member runs it, not MCP"}},
-      else: ensure_mcp_started(config)
-  end
-
-  defp ensure_mcp_started(config) do
     value = registration(config)
 
     case Registry.lookup(Emissary.External.ServerRegistry, key(config)) do
@@ -92,12 +81,10 @@ defmodule Emissary.External.ServerSupervisor do
 
   @doc """
   Digest over the config a server process serves — the row it serves, its
-  transport and epoch, the raw header and env TEMPLATES (names and vault
-  references, never resolved values), a program's command and kept home,
-  url and timeout.
-  Every write to a row raises its epoch, so any change to the row, a row
-  deleted and recreated under the same name, or a program restarted
-  changes the digest. It is a SHA-256 of those fields, so two unequal
+  epoch, the raw header TEMPLATES (names and vault references, never
+  resolved values), url and timeout.
+  Every write to a row raises its epoch, so any change to the row, or a
+  row deleted and recreated under the same name, changes the digest. It is a SHA-256 of those fields, so two unequal
   configurations are never taken for one. It is the process's identity,
   not the consent's (`Sanctum.ToolServerDigest`), which leaves out the
   epoch and the timeout a process is replaced for. It names no CYFR and
@@ -107,8 +94,7 @@ defmodule Emissary.External.ServerSupervisor do
   """
   def config_digest(config) do
     fields =
-      {config[:id], config[:transport], config[:epoch], config[:url], config[:headers] || %{},
-       config[:command], config[:env] || %{}, config[:timeout_ms], config[:home_id]}
+      {config[:id], config[:epoch], config[:url], config[:headers] || %{}, config[:timeout_ms]}
 
     :crypto.hash(:sha256, :erlang.term_to_binary(fields, [:deterministic]))
   end
@@ -155,12 +141,11 @@ defmodule Emissary.External.ServerSupervisor do
   end
 
   @doc """
-  At an operator's close of `instance`'s opening, stop every external
-  server process that opening started, side by side
-  (`Opus.Programs.stop_holders/2`): a program's server releases its owner
-  and returns its ticket as it ends, and the next use after the opening
-  starts it again. Another opening's of the CYFR, and another CYFR's,
-  run on.
+  At an operator's close of `instance`'s opening, stop every connection's
+  process that opening started, side by side
+  (`Opus.Programs.stop_holders/2`), and answer once each has ended; the
+  next use after the opening starts it again. Another opening's of the
+  CYFR, and another CYFR's, run on.
   """
   @impl Prima.InstanceParticipant
   def quiesce(%Prima.Instance{} = instance), do: Opus.Programs.stop_holders(of_opening(instance))

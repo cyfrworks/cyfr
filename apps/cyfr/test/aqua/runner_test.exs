@@ -2902,18 +2902,17 @@ defmodule Aqua.RunnerTest do
     assert {:error, :execution_unavailable} = Opus.Dispatch.worker()
   end
 
-  # The person's `claude` program, driven, as the Programs page adds it:
+  # The person's `claude` program, whose talk is brain, as the Programs page adds it:
   # the row a crew member's `program: claude` names.
   defp program_row!(ctx) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "claude",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row

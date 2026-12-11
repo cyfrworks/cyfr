@@ -618,7 +618,7 @@ defmodule Aqua.ProgramTest do
       assert owed(ctx) == [forget_record(ctx, thread, row, @session, 0)]
       assert Arca.ThreadStorage.get(actor, child.id) == {:ok, kept}
       assert {:ok, %{session: ^worker}} = Tape.brain(ctx, child.id)
-      assert {:ok, _row} = Arca.McpServerStorage.get_by_id(actor, row.id)
+      assert {:ok, _row} = Arca.ProgramStorage.get_by_id(actor, row.id)
       refute_received {:control, "home", _wire, _fields}
     end
   end
@@ -4361,7 +4361,7 @@ defmodule Aqua.ProgramTest do
            "saying so",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       %{first: first, other: other, kept: kept} = first_turn!(ctx, thread, row, fake)
-      assert {:ok, _} = Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), row.name)
+      assert {:ok, _} = Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), row.name)
       :ok = Opus.Programs.end_mounts(Instances.a(), ctx.athanor_id, row.id)
 
       moved = brain_row!(ctx, "claude-next")
@@ -6305,7 +6305,7 @@ defmodule Aqua.ProgramTest do
       missing = brain_row!(ctx, "claude-gone")
       first = accept!(ctx, thread, missing, "first")
       next = accept!(ctx, thread, row, "second")
-      assert {:ok, _} = Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), missing.name)
+      assert {:ok, _} = Arca.ProgramStorage.delete(Sanctum.Context.actor(ctx), missing.name)
       refuse_end!(first.id)
 
       {:ok, runner} = Aqua.Runner.ensure(Instances.a(), thread.id, ctx.athanor_id)
@@ -6385,7 +6385,7 @@ defmodule Aqua.ProgramTest do
       # Its server stands and lists nothing: the list names it, and the
       # turn reaches none of it.
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "github",
           url: "https://127.0.0.1:9/mcp"
@@ -8079,7 +8079,7 @@ defmodule Aqua.ProgramTest do
 
       # gh serves revision B, and slow is read again, its answer held.
       {:ok, _} =
-        Arca.McpServerStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/b"})
+        Arca.ConnectionStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/b"})
 
       :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "slow", ctx.athanor_id)
       Agent.update(hold, fn _ -> true end)
@@ -8089,7 +8089,7 @@ defmodule Aqua.ProgramTest do
 
       # Revision A again, the authority's, before the turn compares.
       {:ok, _} =
-        Arca.McpServerStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/a"})
+        Arca.ConnectionStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/a"})
 
       send(slow, :go)
 
@@ -8457,12 +8457,13 @@ defmodule Aqua.ProgramTest do
     route!(stub, path, tools, Keyword.get(opts, :hold), Keyword.take(opts, [:says, :fails]))
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: name,
-        url: "http://127.0.0.1:#{stub.port}#{path}",
-        config_json: Jason.encode!(Keyword.get(opts, :config, %{}))
-      })
+      Arca.ConnectionStorage.insert(
+        Sanctum.Context.actor(ctx),
+        Map.merge(
+          %{cap: 0, name: name, url: "http://127.0.0.1:#{stub.port}#{path}"},
+          Keyword.get(opts, :config, %{})
+        )
+      )
 
     on_exit(fn ->
       Emissary.External.ServerSupervisor.stop(Instances.a(), name, ctx.athanor_id)
@@ -8527,7 +8528,7 @@ defmodule Aqua.ProgramTest do
     stub = HTTPStub.open()
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "unasked",
         url: "http://127.0.0.1:#{stub.port}/unasked"
@@ -8580,12 +8581,13 @@ defmodule Aqua.ProgramTest do
     end)
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: "docs",
-        url: "http://127.0.0.1:#{stub.port}/docs",
-        config_json: Jason.encode!(if(silent, do: %{"timeout_ms" => 500}, else: %{}))
-      })
+      Arca.ConnectionStorage.insert(
+        Sanctum.Context.actor(ctx),
+        Map.merge(
+          %{cap: 0, name: "docs", url: "http://127.0.0.1:#{stub.port}/docs"},
+          if(silent, do: %{timeout_ms: 500}, else: %{})
+        )
+      )
 
     on_exit(fn ->
       Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
@@ -8774,9 +8776,7 @@ defmodule Aqua.ProgramTest do
     stub = HTTPStub.open()
     other = %{search_tool() | "name" => "other"}
 
-    served!(ctx, stub, "gh", [search_tool(), other],
-      config: %{"tool_patterns" => ~w(search other)}
-    )
+    served!(ctx, stub, "gh", [search_tool(), other], config: %{tool_patterns: ~w(search other)})
 
     offer!(ctx, ["gh:gone"])
   end
@@ -8940,14 +8940,13 @@ defmodule Aqua.ProgramTest do
          command \\ "cyfr-claude-code claude"
        ) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+        command: command,
+        env: %{}
       })
 
     row
@@ -8956,14 +8955,13 @@ defmodule Aqua.ProgramTest do
   # A program row with no driver, run only on a terminal.
   defp terminal_row!(ctx) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "notes-cli",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "terminal",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "npx -y notes-cli@1.0.0", "env" => %{}})
+        command: "npx -y notes-cli@1.0.0",
+        env: %{}
       })
 
     row

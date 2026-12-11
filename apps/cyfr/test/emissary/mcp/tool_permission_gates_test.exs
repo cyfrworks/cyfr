@@ -22,17 +22,17 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
     )
   end
 
-  describe "mcp_servers management requires :admin" do
+  describe "connections management requires :admin" do
     # Denials are asserted through the dispatcher — the permission gate lives
     # in the action annotations, enforced by the catalog, not in the handler.
-    test "mutating actions, and reading a server's config, are denied for an execute-only context" do
+    test "mutating actions, and reading a connection's config, are denied for an execute-only context" do
       ctx = execute_only_ctx()
 
       for action <- ~w(create delete enable disable test refresh get) do
         assert {:error, %Prima.Refusal{stage: :admission, reason: reason}} =
-                 Sanctum.Gate.call_external("mcp_servers", ctx, %{
+                 Sanctum.Gate.call_external("connections", ctx, %{
                    "action" => action,
-                   "name" => "some-server"
+                   "name" => "some-connection"
                  })
 
         assert reason == {:missing_permission, :admin},
@@ -43,12 +43,41 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
     test "the listing stays open to authenticated callers" do
       ctx = execute_only_ctx()
 
-      assert {:ok, %{servers: _}} =
+      assert {:ok, %{connections: _}} =
                Emissary.External.Provider.handle(
-                 "mcp_servers",
+                 "connections",
                  ctx,
                  %{"action" => "list"}
                )
+    end
+  end
+
+  describe "programs management requires :admin" do
+    # A program's definition binds vault entries to its env, and its
+    # operating actions run it, sign it in, open it or reset its home.
+    # (`remove_disk` is the platform's, refused before any permission.)
+    test "every action of an athanor's program but the listing is denied for an execute-only context" do
+      ctx = execute_only_ctx()
+
+      for action <-
+            ~w(create update delete get test refresh enable disable restart open reset_home
+               upgrade sign_in sign_in_code) do
+        assert {:error, %Prima.Refusal{stage: :admission, reason: reason}} =
+                 Sanctum.Gate.call_external("programs", ctx, %{
+                   "action" => action,
+                   "name" => "some-program"
+                 })
+
+        assert reason == {:missing_permission, :admin},
+               "expected admin denial for #{action}, got: #{inspect(reason)}"
+      end
+    end
+
+    test "the listing stays open to authenticated callers" do
+      ctx = execute_only_ctx()
+
+      assert {:ok, %{programs: _}} =
+               Opus.Programs.Operations.handle("programs", ctx, %{"action" => "list"})
     end
   end
 
@@ -75,7 +104,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
     end
   end
 
-  describe "mcp_servers.create rejects plaintext credential headers" do
+  describe "connections.create rejects plaintext credential headers" do
     defp create_args(headers) do
       %{
         "action" => "create",
@@ -89,7 +118,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
 
       assert {:error, message} =
                Emissary.External.Provider.handle(
-                 "mcp_servers",
+                 "connections",
                  ctx,
                  create_args(%{"Authorization" => "Bearer sk-live-plaintext"})
                )
@@ -104,7 +133,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
       for header <- ["X-Api-Key", "X-Access-Token", "My-Secret"] do
         assert {:error, _} =
                  Emissary.External.Provider.handle(
-                   "mcp_servers",
+                   "connections",
                    ctx,
                    create_args(%{header => "literal-value"})
                  )
@@ -114,7 +143,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
     test "vault references and innocuous literals are accepted; secret: refs are not" do
       ctx = Sanctum.TestContext.local()
 
-      # The entry the header names, bound to where the server is.
+      # The entry the header names, bound to where the connection is.
       {:ok, _} =
         Sanctum.TestContext.create_vault(ctx, %{
           name: "my-token",
@@ -125,7 +154,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
 
       assert {:ok, _} =
                Emissary.External.Provider.handle(
-                 "mcp_servers",
+                 "connections",
                  ctx,
                  create_args(%{
                    "Authorization" => "vault:my-token",
@@ -137,7 +166,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
       for unresolved <- ["secret:my-token", "Token secret:my-token", "Bearer vault:"] do
         assert {:error, message} =
                  Emissary.External.Provider.handle(
-                   "mcp_servers",
+                   "connections",
                    ctx,
                    create_args(%{"X-Client-Version" => unresolved})
                  )

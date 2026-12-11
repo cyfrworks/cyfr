@@ -59,7 +59,6 @@ defmodule Sanctum do
       IdentityFreshness,
       Invitations,
       Link,
-      Mount,
       Namespace,
       Network,
       Newcomer,

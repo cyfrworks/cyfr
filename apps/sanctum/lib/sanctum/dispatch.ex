@@ -520,77 +520,6 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  # Within granted patterns an upstream server can rewrite tool
-  # descriptions at will, and agents feed those strings to a model holding
-  # the profile's authority. The config digest defends the transport;
-  # this defends nothing — it NAMES the residual: warn on drift from the
-  # consent-time baseline, never block (a legitimate server adds tools).
-  # Best-effort by design; a check failure must never affect dispatch.
-  defp warn_on_description_drift(ctx, authority, {:tool_server, digest}) do
-    with %{tool_servers: servers} <- authority.resources,
-         %{descriptions_digest: baseline} = grant when is_binary(baseline) <-
-           Enum.find(servers, &(&1.server_digest == digest)),
-         {:ok, tools} <- Sanctum.Proxy.impl!().server_tools(ctx, grant.server_name),
-         {:ok, live} <-
-           Sanctum.ToolServerDigest.descriptions_digest(tools, grant.tool_patterns) do
-      unless Plug.Crypto.secure_compare(live, baseline) do
-        Logger.warning(
-          "[Sanctum.Dispatch] tool descriptions for server '#{grant.server_name}' drifted " <>
-            "from their consent-time baseline — treat upstream descriptions as untrusted"
-        )
-
-        :telemetry.execute(
-          [:cyfr, :sanctum, :tool_server, :description_drift],
-          %{count: 1},
-          %{server: grant.server_name}
-        )
-      end
-
-      :ok
-    else
-      # Without a pinned baseline or tool server, skip the drift check.
-      nil ->
-        :ok
-
-      %{} ->
-        :ok
-
-      # The upstream could not be reached, or its tool list would not digest.
-      # That is a check that did not happen, and the whole point of the
-      # `rescue` below is that a check which never runs must not read like
-      # "no drift" — the same is true when the failure arrives as a value.
-      {:error, reason} ->
-        Logger.warning(
-          "[Sanctum.Dispatch] description-drift check could not run: #{inspect(reason)}"
-        )
-
-        :telemetry.execute(
-          [:cyfr, :sanctum, :tool_server, :description_drift_check_failed],
-          %{count: 1},
-          %{}
-        )
-
-        :ok
-    end
-  rescue
-    # Log drift-check failures; the check remains best-effort.
-    e ->
-      Logger.warning(
-        "[Sanctum.Dispatch] description-drift check failed: " <>
-          Prima.LogFilter.format_exception(:error, e, __STACKTRACE__)
-      )
-
-      :telemetry.execute(
-        [:cyfr, :sanctum, :tool_server, :description_drift_check_failed],
-        %{count: 1},
-        %{}
-      )
-
-      :ok
-  end
-
-  defp warn_on_description_drift(_ctx, _authority, _resource), do: :ok
-
   # The named server's row and its consent identity, derived from the
   # row's stored configuration at every read: a cached digest is the copy
   # someone forgets to drop when the row changes, and the row itself is
@@ -600,7 +529,7 @@ defmodule Sanctum.Dispatch do
   # so a chain reaches only a server its own athanor holds, and it is read
   # before the authority's step and any handler.
   defp resolve_server(ctx, server_name) do
-    with {:ok, server} <- Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), server_name),
+    with {:ok, server} <- Sanctum.Proxy.impl!().server_row(ctx, server_name),
          {:ok, digest} <- Sanctum.ToolServerDigest.from_server(server) do
       {server, digest}
     else
@@ -844,10 +773,8 @@ defmodule Sanctum.Dispatch do
          {:ok, cast} <- validate_chain_arguments(name, args),
          {:ok, target, server} <- in_chain_target(ctx, name, cast),
          :ok <- asked_first(ctx, authority, Keyword.get(opts, :lineage), {name, target}),
-         {:ok, resource} <-
+         {:ok, _resource} <-
            authority_step(ctx.instance, authority, target, hold(ctx, authority, opts)) do
-      warn_on_description_drift(ctx, authority, resource)
-
       # The server row the transition was judged on is the one dispatch
       # speaks to — one revision per call, never a second read that a
       # change in between could answer.

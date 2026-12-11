@@ -138,7 +138,7 @@ defmodule Aqua.Providers.Aqua do
             ),
             Arg.new("program", :string,
               description:
-                "The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
+                "The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
             ),
             Arg.new("model", :string,
               description: "Model identifier (for create/update actions)"
@@ -184,7 +184,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("program", :string,
               nullable: true,
               description:
-                "The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
+                "The name of the program on the Programs page this agent's brain runs in, a program whose talk is brain, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
             ),
             Arg.new("model", :string,
               nullable: true,

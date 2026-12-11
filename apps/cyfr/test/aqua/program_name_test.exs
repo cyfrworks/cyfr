@@ -15,7 +15,7 @@ defmodule Aqua.ProgramNameTest do
   use PrismWeb.ConnCase, async: false
 
   alias Aqua.Tape
-  alias Arca.McpServerStorage
+  alias Arca.ProgramStorage
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.Instances
   alias Cyfr.Test.ScriptedBackends, as: Scripted
@@ -74,7 +74,7 @@ defmodule Aqua.ProgramNameTest do
              not session.running
            end)
 
-    assert {:ok, _} = McpServerStorage.delete(Sanctum.Context.actor(ctx), "claude")
+    assert {:ok, _} = ProgramStorage.delete(Sanctum.Context.actor(ctx), "claude")
     :ok = Opus.Programs.end_mounts(Instances.a(), ctx.athanor_id, first.id)
 
     second = row!(ctx)
@@ -93,7 +93,7 @@ defmodule Aqua.ProgramNameTest do
     assert {:ok, %{program: ^second_id}} = Tape.turn(ctx, next.id)
     assert {:ok, %{program: %{row: ^second_id, epoch: epoch, driver: driver}}} = build(ctx, next)
     assert epoch == second.epoch
-    assert driver == Arca.McpServerStorage.driver(second)
+    assert driver == Arca.ProgramStorage.driver(second)
     assert Scripted.sessions(fake, theirs.id) == %{}
   end
 
@@ -102,18 +102,13 @@ defmodule Aqua.ProgramNameTest do
 
   defp row!(ctx) do
     {:ok, row} =
-      McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "claude",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json:
-          Jason.encode!(%{
-            "command" => "cyfr-claude-code claude",
-            "env" => %{}
-          })
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row

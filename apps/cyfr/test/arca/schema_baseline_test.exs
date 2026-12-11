@@ -320,32 +320,38 @@ defmodule Arca.SchemaBaselineTest do
     assert insert_row("threads", Map.put(thread_row(), :canvas, canvas)) == :refused
   end
 
-  test "an MCP server row is a tool server with a url or a marked program without one" do
-    columns = Map.new(columns("mcp_servers"), &{&1.name, &1})
+  test "a program row is talked to one of four ways, and a connection row has a url" do
+    programs = Map.new(columns("programs"), &{&1.name, &1})
 
-    assert columns["transport"].not_null?
-    assert columns["epoch"].not_null?
-    assert columns["created_by"].not_null?
-    refute columns["url"].not_null?
-    refute columns["mark"].not_null?
+    for column <- ~w(talk home console epoch created_by athanor_id),
+        do: assert(programs[column].not_null?, "programs.#{column} may be null")
 
-    assert :ok = insert_server("program", "mcp", nil)
-    assert :ok = insert_server("program", "driven", nil)
-    assert :ok = insert_server("http", nil, "https://example.test/mcp")
+    for column <- ~w(command env timeout_ms tool_patterns hosts),
+        do: refute(programs[column].not_null?, "programs.#{column} may not be null")
 
-    for {transport, mark, url} <- [
-          {"http", nil, nil},
-          {"http", "mcp", "https://example.test/mcp"},
-          {"program", "mcp", "https://example.test/mcp"},
-          {"program", nil, nil},
-          {"program", "pipe", nil},
-          {"stdio", nil, nil},
-          {"pipe", nil, nil},
-          {"sse", nil, nil}
-        ] do
-      assert :refused = insert_server(transport, mark, url),
-             "#{transport} marked #{inspect(mark)} with url #{inspect(url)} was accepted"
+    refute Map.has_key?(programs, "url")
+    refute Map.has_key?(programs, "headers")
+
+    for talk <- ~w(terminal mcp brain browser), do: assert(:ok = insert_program(talk))
+
+    for talk <- [nil, "driven", "http", "program", "stdio"] do
+      assert :refused = insert_program(talk),
+             "a program talked to as #{inspect(talk)} was accepted"
     end
+
+    connections = Map.new(columns("connections"), &{&1.name, &1})
+
+    for column <- ~w(url console epoch created_by athanor_id),
+        do: assert(connections[column].not_null?, "connections.#{column} may be null")
+
+    for column <- ~w(headers timeout_ms tool_patterns),
+        do: refute(connections[column].not_null?, "connections.#{column} may not be null")
+
+    for column <- ~w(command env talk home hosts),
+        do: refute(Map.has_key?(connections, column), "connections carries #{column}")
+
+    assert :ok = insert_connection("https://example.test/mcp")
+    assert :refused = insert_connection(nil)
   end
 
   test "a storage unit is one pointer per athanor, root and key, published only by a commit" do
@@ -490,7 +496,8 @@ defmodule Arca.SchemaBaselineTest do
           Arca.Schemas.Lease,
           Arca.Schemas.JobClaim,
           Arca.Schemas.RateWindow,
-          Arca.Schemas.McpServer,
+          Arca.Schemas.Program,
+          Arca.Schemas.Connection,
           Arca.Schemas.Thread,
           Arca.Schemas.Turn,
           Arca.Schemas.Message
@@ -699,16 +706,28 @@ defmodule Arca.SchemaBaselineTest do
     end)
   end
 
-  defp insert_server(transport, mark, url) do
+  defp insert_program(talk) do
     now = NaiveDateTime.utc_now()
 
-    insert_row("mcp_servers", %{
+    insert_row("programs", %{
       id: "mcp_#{System.unique_integer([:positive])}",
-      name: "server-#{System.unique_integer([:positive])}",
-      transport: transport,
-      mark: mark,
+      name: "program-#{System.unique_integer([:positive])}",
+      talk: talk,
+      epoch: 1,
+      created_by: "usr_schema",
+      athanor_id: "ath_schema",
+      inserted_at: now,
+      updated_at: now
+    })
+  end
+
+  defp insert_connection(url) do
+    now = NaiveDateTime.utc_now()
+
+    insert_row("connections", %{
+      id: "mcp_#{System.unique_integer([:positive])}",
+      name: "connection-#{System.unique_integer([:positive])}",
       url: url,
-      config_json: "{}",
       epoch: 1,
       created_by: "usr_schema",
       athanor_id: "ath_schema",

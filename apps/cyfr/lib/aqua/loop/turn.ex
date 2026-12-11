@@ -62,7 +62,7 @@ defmodule Aqua.Loop.Turn do
     :brain_ref,
     # The program row a program brain runs on, `%{row, epoch, name,
     # driver}`, the driver its command names
-    # (`Arca.McpServerStorage.driver/1`), or nil for a reagent brain.
+    # (`Arca.ProgramStorage.driver/1`), or nil for a reagent brain.
     :program,
     :model,
     :capabilities,
@@ -207,7 +207,6 @@ defmodule Aqua.Loop.Turn do
             server_digest: listing.server_digest,
             server_name: server,
             tool_patterns: exposed(listing.tool_patterns, named),
-            descriptions_digest: nil,
             record: %{}
           }
 

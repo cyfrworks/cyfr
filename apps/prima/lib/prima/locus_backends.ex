@@ -4,9 +4,9 @@
 defmodule Prima.LocusBackends do
   @moduledoc """
   The wire between CYFR's programs controller (`Opus.Programs`, and the
-  owners that speak over its sessions, such as `Emissary.External.Server`)
+  holders that speak over its sessions, such as `Opus.Programs.Mcp`)
   and the backends service Locus serves: the programs CYFR registers, one
-  owner per athanor and `mcp_servers` row. The second service of the
+  owner per athanor and `programs` row. The second service of the
   `cyfr-locus/v1` domain beside `Prima.BuilderProtocol`. Data and codec
   only — no process and no HTTP live here.
   `tests/fixtures/locus_backends.json` holds the vectors every end
@@ -16,7 +16,7 @@ defmodule Prima.LocusBackends do
   session is opened in one of two modes. In mode `run` a program is a
   process whose lines go to and from one owner, which speaks whatever
   protocol it speaks over them (Emissary MCP to an `mcp` program, the
-  brain wire, `Opus.Brain.Wire`, to a `driven` one). In mode `terminal` it
+  brain wire, `Opus.Brain.Wire`, to a `brain` one). In mode `terminal` it
   is a process on a pseudo-terminal of a size the owner sets, whose raw
   bytes go both ways, for a person at a terminal.
 

@@ -114,14 +114,13 @@ defmodule Aqua.PageCallsTest do
 
   defp browser_row!(ctx, chrome \\ :person) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: Programs.Definition.browser_name(chrome),
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "browser",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-browser", "env" => %{}})
+        command: "cyfr-browser",
+        env: %{}
       })
 
     row

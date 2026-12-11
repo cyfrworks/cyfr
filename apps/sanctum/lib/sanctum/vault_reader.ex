@@ -264,13 +264,13 @@ defmodule Sanctum.VaultReader do
   end
 
   @doc """
-  Unseal by name the entry an http server's header sends to `url`,
+  Unseal by name the entry a connection's header sends to `url`,
   returning `%{field => value}`.
 
-  For the external MCP servers' credentials: a `vault:<name>` template in
-  an http server's headers maps to a single-field entry, and the binding
-  is the server definition itself, which only an interactive session
-  writes (`mcp_servers.create` and `update` declare `consent:
+  For the connections' credentials: a `vault:<name>` template in a
+  connection's headers maps to a single-field entry, and the binding is
+  the connection's definition itself, which only an interactive session
+  writes (`connections.create` and `update` declare `consent:
   :interactive`). No binding-digest check and no projection; the caller
   enforces its own single-value policy. This is host code, not guest code.
 

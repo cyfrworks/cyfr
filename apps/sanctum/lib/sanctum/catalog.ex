@@ -839,7 +839,7 @@ defmodule Sanctum.Catalog do
   finding.
 
   Proxied `server:tool` tools are not audited: they are no provider's
-  declarations (the `mcp_servers` tool that manages the servers is, and
+  declarations (the `connections` tool that manages the servers is, and
   is audited). They are classified as `:external` by
   `tool_kind/2` via namespacing, and get their plane from
   `Sanctum.Proxy`.

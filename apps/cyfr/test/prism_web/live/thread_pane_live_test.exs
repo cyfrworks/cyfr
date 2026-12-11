@@ -2103,14 +2103,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       {:ok, _} = Aqua.Files.Index.sync(here)
 
       {:ok, _row} =
-        Arca.McpServerStorage.insert(actor, %{
+        Arca.ProgramStorage.insert(actor, %{
           cap: 0,
           name: "claude",
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "brain",
           home: "kept",
-          config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+          command: "cyfr-claude-code claude",
+          env: %{}
         })
 
       pane = empty_pane(conn, athanor)
@@ -2151,22 +2150,21 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       row! = fn command, enabled ->
         {:ok, _row} =
-          Arca.McpServerStorage.insert(actor, %{
+          Arca.ProgramStorage.insert(actor, %{
             cap: 0,
             name: "claude",
-            transport: "program",
-            mark: "driven",
-            url: nil,
+            talk: "brain",
             home: "kept",
             enabled: enabled,
-            config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+            command: command,
+            env: %{}
           })
       end
 
       missing = said.()
       _off = row!.("cyfr-claude-code claude", false)
       disabled = said.()
-      {:ok, _} = Arca.McpServerStorage.delete(actor, "claude")
+      {:ok, _} = Arca.ProgramStorage.delete(actor, "claude")
       _bare = row!.("npx -y claude", true)
       unfit = said.()
 
@@ -2176,8 +2174,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                "Coder's program is not installed here — install it from its card on the " <>
                  "Aqua page",
                "Coder's program is disabled — enable it on the Programs page",
-               "Coder's program is not one a crew member can run on — on the Programs page, make " <>
-                 "it a driven program with a kept folder whose command starts with its driver"
+               "Coder's program is not one a crew member can run on — on the Programs page, choose " <>
+                 "or add a program whose talk is brain, with a kept folder and a command that starts " <>
+                 "with its driver"
              ]
 
       assert [missing, disabled, unfit] ==
@@ -2785,7 +2784,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       held!(mine, row, "session-mine")
       held!(other, row, "session-other")
       {:ok, other_before} = Threads.get(actor, other.id)
-      {:ok, row_before} = Arca.McpServerStorage.get(actor, row.name)
+      {:ok, row_before} = Arca.ProgramStorage.get(actor, row.name)
       {:ok, mine_before} = Threads.get(actor, mine.id)
       pane = open_pane(conn, athanor, mine)
 
@@ -2807,7 +2806,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                })
 
       assert {:ok, ^other_before} = Threads.get(actor, other.id)
-      assert {:ok, ^row_before} = Arca.McpServerStorage.get(actor, row.name)
+      assert {:ok, ^row_before} = Arca.ProgramStorage.get(actor, row.name)
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2832,21 +2831,16 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
-  # A program row a brain runs on, driven in a kept folder.
+  # A program row a brain runs on: its talk is brain, its folder kept.
   defp program_row!(actor) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: "claude-code",
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json:
-          Jason.encode!(%{
-            "command" => "cyfr-claude-code claude",
-            "env" => %{}
-          })
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     row

@@ -26,7 +26,8 @@ defmodule Cyfr.BusTest do
     :enforcement,
     :webhooks,
     :api_keys,
-    :mcp_servers,
+    :program_rows,
+    :connections,
     :schedules,
     :feeds,
     :vault_changed,
@@ -576,8 +577,11 @@ defmodule Cyfr.BusTest do
 
   describe "a stream grant's topic" do
     test "is the key under the holder's tenant prefix" do
-      assert Bus.granted_topic(actor("ath_1"), grant(:mcp_servers, nil)) ==
-               Bus.mcp_servers(actor("ath_1"))
+      assert Bus.granted_topic(actor("ath_1"), grant(:connections, nil)) ==
+               Bus.connections(actor("ath_1"))
+
+      assert Bus.granted_topic(actor("ath_1"), grant(:program_rows, nil)) ==
+               Bus.program_rows(actor("ath_1"))
 
       assert Bus.granted_topic(actor("ath_1"), grant(:execution_events, "exec_1")) ==
                Bus.execution_events(actor("ath_1"), "exec_1")
@@ -592,7 +596,7 @@ defmodule Cyfr.BusTest do
     end
 
     test "is the holder's own, so the bus's tenant check admits it and no other's" do
-      topic = Bus.granted_topic(actor("ath_1"), grant(:mcp_servers, nil))
+      topic = Bus.granted_topic(actor("ath_1"), grant(:connections, nil))
       assert :ok = Bus.subscribe(actor("ath_1"), topic)
       assert {:error, :cross_tenant} = Bus.subscribe(actor("ath_2"), topic)
     end
@@ -602,7 +606,8 @@ defmodule Cyfr.BusTest do
             {:sessions, nil},
             {:aqua_ask, "x"},
             {:no_such_topic, nil},
-            {:mcp_servers, "x"},
+            {:connections, "x"},
+            {:program_rows, "x"},
             {:execution_events, nil},
             {:execution_events, ""}
           ] do
@@ -625,8 +630,10 @@ defmodule Cyfr.BusTest do
     end
 
     test "grantable?/2 answers the same shapes" do
-      assert Bus.grantable?(:mcp_servers, false)
-      refute Bus.grantable?(:mcp_servers, true)
+      assert Bus.grantable?(:connections, false)
+      refute Bus.grantable?(:connections, true)
+      assert Bus.grantable?(:program_rows, false)
+      refute Bus.grantable?(:program_rows, true)
       assert Bus.grantable?(:execution_events, true)
       refute Bus.grantable?(:execution_events, false)
       refute Bus.grantable?(:sessions, false)
@@ -642,7 +649,7 @@ defmodule Cyfr.BusTest do
 
     test "refuses a stream naming no rostered topic, naming the provider, stream and topic" do
       entries = [
-        {Emissary.External.Provider, stream("mcp_servers.changes", :mcp_servers)},
+        {Emissary.External.Provider, stream("connections.changes", :connections)},
         {Some.Provider, stream("some.stream", :no_such_topic)}
       ]
 
@@ -651,7 +658,7 @@ defmodule Cyfr.BusTest do
 
       assert error.message =~ "refusing to boot"
       assert error.message =~ "Some.Provider declares some.stream on :no_such_topic"
-      refute error.message =~ "mcp_servers.changes"
+      refute error.message =~ "connections.changes"
     end
 
     test "refuses a stream on a topic no grant can scope" do
@@ -664,7 +671,7 @@ defmodule Cyfr.BusTest do
 
       assert [_subject_shape] =
                Cyfr.Application.stream_topic_findings([
-                 {Some.Provider, stream("some.servers", :mcp_servers, ~S"\A[a-z]+\z")}
+                 {Some.Provider, stream("some.servers", :connections, ~S"\A[a-z]+\z")}
                ])
     end
 
@@ -688,7 +695,7 @@ defmodule Cyfr.BusTest do
     end
 
     test "refuses a stream whose refresh is not an exported function of arity 2" do
-      exported = %{stream("some.servers", :mcp_servers) | refresh: {Opus.Feeds, :latest}}
+      exported = %{stream("some.servers", :connections) | refresh: {Opus.Feeds, :latest}}
       assert Cyfr.Application.stream_topic_findings([{Some.Provider, exported}]) == []
 
       for refresh <- [
@@ -696,16 +703,16 @@ defmodule Cyfr.BusTest do
             {Opus.Feeds, :no_such},
             {Opus.Feeds, :list}
           ] do
-        missing = %{stream("some.servers", :mcp_servers) | refresh: refresh}
+        missing = %{stream("some.servers", :connections) | refresh: refresh}
         assert [finding] = Cyfr.Application.stream_topic_findings([{Some.Provider, missing}])
-        assert finding =~ "Some.Provider declares some.servers on :mcp_servers"
+        assert finding =~ "Some.Provider declares some.servers on :connections"
         assert finding =~ "refresh is not a function of arity 2"
       end
 
       error =
         assert_raise RuntimeError, fn ->
           Cyfr.Application.check_stream_topics!([
-            {Some.Provider, %{stream("some.servers", :mcp_servers) | refresh: {Some.Missing, :x}}}
+            {Some.Provider, %{stream("some.servers", :connections) | refresh: {Some.Missing, :x}}}
           ])
         end
 

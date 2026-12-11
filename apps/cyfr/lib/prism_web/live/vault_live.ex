@@ -42,7 +42,7 @@ defmodule PrismWeb.VaultLive do
   any other active entry naming a provider offers Make default
   (`vault.set_default`), which moves no consent. Rename (`vault.rename`),
   offered on every entry but a revoked one, changes an entry's name
-  alone. A program or tool server that reads the entry by its name finds
+  alone. A program or connection that reads the entry by its name finds
   it by that name, so the rename form names each, read when the form
   opens and again at save: a list that changed meanwhile is shown in the
   form again, and nothing is renamed until the person saves over the
@@ -54,7 +54,7 @@ defmodule PrismWeb.VaultLive do
   for when it is not every caller, named as a question's card names it
   (`PrismWeb.SystemLayer.Question.caller_words/1`), or `Nothing uses it
   yet.`; when those answers cannot be read the page says so once above
-  the rows and says neither. The programs and tool servers that read an entry by its name
+  the rows and says neither. The programs and connections that read an entry by its name
   (a `vault:` header or environment value) are named on its row too, each
   as the Programs page names its kind.
 
@@ -375,7 +375,7 @@ defmodule PrismWeb.VaultLive do
   end
 
   # The readers named in the form are read as it opens, so a program or
-  # tool server made since the page loaded is named.
+  # connection made since the page loaded is named.
   def handle_event("show_rename", %{"id" => id}, socket) do
     case socket.assigns.renaming do
       %{id: ^id} ->
@@ -828,32 +828,20 @@ defmodule PrismWeb.VaultLive do
 
   defp form_kinds, do: @form_kinds
 
-  # Which programs and tool servers draw on each entry by its name (a
-  # tool server's headers, a program's environment), each with its kind
-  # as the Programs page says it — shown on the row, so revoking one is
-  # done knowing what it breaks.
+  # Which programs and connections draw on each entry by its name (a
+  # connection's headers, a program's env), each with its kind as the
+  # Programs and MCP servers pages say it — shown on the row, so revoking
+  # one is done knowing what it breaks. Either list unread leaves the
+  # readers unread.
   defp fetch_used_by(socket) do
     used_by =
-      case call_tool(socket, "mcp_servers/list", %{}) do
-        {:ok, %{servers: servers}} when is_list(servers) ->
-          Enum.reduce(servers, %{}, fn server, acc ->
-            reader = %{name: server[:name], kind: reader_kind(server[:transport])}
-
-            Enum.reduce(server[:vault_refs] || [], acc, fn ref, acc ->
-              Map.update(acc, ref, [reader], &[reader | &1])
-            end)
+      with {:ok, connections} <- readers(socket, "connections/list", :connections, :connection),
+           {:ok, programs} <- readers(socket, "programs/list", :programs, :program) do
+        Enum.reduce(connections ++ programs, %{}, fn {reader, refs}, acc ->
+          Enum.reduce(refs, acc, fn ref, acc ->
+            Map.update(acc, ref, [reader], &[reader | &1])
           end)
-
-        {:ok, other} ->
-          Logger.warning(
-            "[VaultLive] mcp_servers/list failed: #{fmt({:unexpected_shape, other})}"
-          )
-
-          :unread
-
-        {:error, reason} ->
-          Logger.warning("[VaultLive] mcp_servers/list failed: #{fmt(reason)}")
-          :unread
+        end)
       end
 
     assign(socket, :used_by, sorted_readers(used_by))
@@ -871,8 +859,22 @@ defmodule PrismWeb.VaultLive do
   defp readers_named(:unread, _name), do: :unread
   defp readers_named(used_by, name), do: Map.get(used_by, name, [])
 
-  defp reader_kind("program"), do: :program
-  defp reader_kind(_http), do: :tool_server
+  # Each row of one list as a reader of the kind it names, with the vault
+  # entries it draws on; `:unread` when the list fails.
+  defp readers(socket, tool, key, kind) do
+    case call_tool(socket, tool, %{}) do
+      {:ok, %{^key => rows}} when is_list(rows) ->
+        {:ok, for(row <- rows, do: {%{name: row[:name], kind: kind}, row[:vault_refs] || []})}
+
+      {:ok, other} ->
+        Logger.warning("[VaultLive] #{tool} failed: #{fmt({:unexpected_shape, other})}")
+        :unread
+
+      {:error, reason} ->
+        Logger.warning("[VaultLive] #{tool} failed: #{fmt(reason)}")
+        :unread
+    end
+  end
 
   # The readers of the entry `id` names, by the name it holds now, or
   # `:unread` when the listing failed.
@@ -1763,16 +1765,16 @@ defmodule PrismWeb.VaultLive do
   defp readers_unread, do: @readers_unread
 
   defp readers_unknown,
-    do: "Which programs and tool servers read this entry by its name could not be read."
+    do: "Which programs and connections read this entry by its name could not be read."
 
   defp renaming?(%{id: id}, %{id: id}), do: true
   defp renaming?(_renaming, _entry), do: false
 
-  # Each reader in the Programs page's words: a program, a tool server.
+  # Each reader by what it is: a program, a connection.
   defp readers_words(readers), do: readers |> Enum.map(&reader_words/1) |> join_words()
 
   defp reader_words(%{kind: :program, name: name}), do: "the program #{name}"
-  defp reader_words(%{kind: :tool_server, name: name}), do: "the tool server #{name}"
+  defp reader_words(%{kind: :connection, name: name}), do: "the connection #{name}"
 
   defp join_words([one]), do: one
   defp join_words(words), do: Enum.join(Enum.drop(words, -1), ", ") <> " and " <> List.last(words)

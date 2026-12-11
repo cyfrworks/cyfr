@@ -401,6 +401,15 @@
         },
         %{
           verb: "GET",
+          path: "/a/:athanor/mcp-servers",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.McpServersLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
           path: "/a/:athanor/programs",
           plug: "Phoenix.LiveView.Plug",
           plug_opts: ":index",

@@ -59,18 +59,17 @@ defmodule Opus.Programs.TurnSessionTest do
 
   defp program_row(ctx, name, over \\ %{}) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(
+      Arca.ProgramStorage.insert(
         Sanctum.Context.actor(ctx),
         Map.merge(
           %{
             cap: 0,
             name: name,
-            transport: "program",
-            mark: "driven",
-            url: nil,
+            talk: "terminal",
             home: "kept",
             home_max_bytes: 2_147_483_648,
-            config_json: Jason.encode!(%{"command" => name, "env" => %{}})
+            command: name,
+            env: %{}
           },
           over
         )
@@ -298,11 +297,11 @@ defmodule Opus.Programs.TurnSessionTest do
       _off = program_row(ctx, "off", %{enabled: false})
 
       {:ok, _remote} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "remote",
           url: "https://mcp.example.test/mcp",
-          config_json: ~s({"headers":{}})
+          headers: %{}
         })
 
       assert {:ok, %{programs: [listed]}} = call(ctx, lineage, "list", %{})
@@ -798,14 +797,13 @@ defmodule Opus.Programs.TurnSessionTest do
     test "is nothing of a turn's: it lists it not, may not start its row, reads nothing of it, and no turn's end ends it",
          %{ctx: ctx, turn: turn, lineage: lineage} do
       {:ok, browser} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: Programs.Definition.browser_name(),
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "browser",
           home: "kept",
-          config_json: Jason.encode!(%{"command" => "cyfr-browser", "env" => %{}})
+          command: "cyfr-browser",
+          env: %{}
         })
 
       assert {:ok, id} =

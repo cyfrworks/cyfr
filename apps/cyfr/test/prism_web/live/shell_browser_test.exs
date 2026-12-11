@@ -130,14 +130,13 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       Scripted.set(fake, :terminal, driver)
 
       {:ok, _row} =
-        Arca.McpServerStorage.insert(actor(me), %{
+        Arca.ProgramStorage.insert(actor(me), %{
           cap: 0,
           name: Opus.Programs.Definition.browser_name(),
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "browser",
           home: "kept",
-          config_json: Jason.encode!(%{"command" => "cyfr-browser", "env" => %{}})
+          command: "cyfr-browser",
+          env: %{}
         })
 
       {:ok, driver: driver, answers: answers}

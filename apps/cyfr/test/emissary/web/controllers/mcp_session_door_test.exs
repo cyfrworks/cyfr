@@ -152,7 +152,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
       for url <- [@loopback, @private] do
         text =
           as_person
-          |> call("mcp_servers", %{
+          |> call("connections", %{
             "action" => "create",
             "name" => "relay",
             "config" => %{"url" => url}
@@ -162,7 +162,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
         assert text =~ "Invalid URL: private IP"
       end
 
-      assert {:error, :not_found} = Arca.McpServerStorage.get(Context.actor(ctx), "relay")
+      assert {:error, :not_found} = Arca.ConnectionStorage.get(Context.actor(ctx), "relay")
     end
 
     test "each form of a loopback or private destination is refused at create, update and saved connect",
@@ -180,7 +180,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
 
         text =
           as_person
-          |> call("mcp_servers", %{
+          |> call("connections", %{
             "action" => "create",
             "name" => name,
             "config" => %{"url" => url}
@@ -192,7 +192,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
 
         assert %{"epoch" => 1} =
                  as_person
-                 |> call("mcp_servers", %{
+                 |> call("connections", %{
                    "action" => "create",
                    "name" => name,
                    "config" => %{"url" => url}
@@ -203,7 +203,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
 
         text =
           as_person
-          |> call("mcp_servers", %{
+          |> call("connections", %{
             "action" => "update",
             "name" => name,
             "epoch" => 1,
@@ -215,7 +215,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
 
         assert %{"status" => "error", "error" => error} =
                  as_person
-                 |> call("mcp_servers", %{"action" => "test", "name" => name})
+                 |> call("connections", %{"action" => "test", "name" => name})
                  |> result!()
 
         assert error =~ "private IP", error
@@ -229,7 +229,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
 
       assert %{"epoch" => 1, "url" => @loopback} =
                as_person
-               |> call("mcp_servers", %{
+               |> call("connections", %{
                  "action" => "create",
                  "name" => "relay",
                  "config" => %{"url" => @loopback}
@@ -241,7 +241,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
       for url <- [@loopback, @private] do
         text =
           as_person
-          |> call("mcp_servers", %{
+          |> call("connections", %{
             "action" => "update",
             "name" => "relay",
             "epoch" => 1,
@@ -253,7 +253,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
       end
 
       assert {:ok, %{epoch: 1, url: @loopback}} =
-               Arca.McpServerStorage.get(Context.actor(ctx), "relay")
+               Arca.ConnectionStorage.get(Context.actor(ctx), "relay")
 
       # Its connect validates the saved address again, under today's policy.
       # Two checks hold this refusal: the connect's own validation and the
@@ -262,7 +262,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
       # the pair, not the first check by itself.
       assert %{"status" => "error", "error" => error} =
                as_person
-               |> call("mcp_servers", %{"action" => "test", "name" => "relay"})
+               |> call("connections", %{"action" => "test", "name" => "relay"})
                |> result!()
 
       assert error == "private IP 127.0.0.1 blocked (resolved from 127.0.0.1)"

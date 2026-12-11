@@ -222,7 +222,7 @@ defmodule Compendium.CanvasTest do
         {write_args(data: "runs.changes"), "tincture.canvas.data"},
         {write_args(data: [7]), "tincture.canvas.data"},
         {write_args(data: ["vault.entries"]), "vault.entries"},
-        {write_args(data: ["mcp_servers.changes"]), "mcp_servers.changes"},
+        {write_args(data: ["connections.changes"]), "connections.changes"},
         {write_args(feeds: ["BTC"]), "tincture.canvas.feeds"},
         {write_args(
            prefs: %{"widgets" => %{"w" => %{"fields" => %{"on" => %{"type" => "boolean"}}}}}
@@ -249,9 +249,9 @@ defmodule Compendium.CanvasTest do
       end
 
       assert {:error, {:invalid_argument, sentence}} =
-               Canvas.write(ctx, write_args(data: ["mcp_servers.changes"]))
+               Canvas.write(ctx, write_args(data: ["connections.changes"]))
 
-      assert sentence =~ "mcp_servers.changes, which a canvas cannot read"
+      assert sentence =~ "connections.changes, which a canvas cannot read"
 
       assert {:error, {:invalid_argument, _}} =
                Canvas.write(ctx, Map.delete(write_args(), "files"))

@@ -882,8 +882,9 @@ defmodule Prima.Refusal do
   defp row({:crew_unready, member, :program_unfit}) when is_binary(member),
     do:
       {:setup_required,
-       "#{member}'s program is not one a crew member can run on — on the Programs page, make " <>
-         "it a driven program with a kept folder whose command starts with its driver"}
+       "#{member}'s program is not one a crew member can run on — on the Programs page, choose " <>
+         "or add a program whose talk is brain, with a kept folder and a command that starts " <>
+         "with its driver"}
 
   defp row({:crew_unready, member, :signed_out}) when is_binary(member),
     do:

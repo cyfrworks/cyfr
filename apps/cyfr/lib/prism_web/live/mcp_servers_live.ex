@@ -1,0 +1,927 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule PrismWeb.McpServersLive do
+  @moduledoc """
+  The athanor's MCP servers: every connection, a remote MCP server reached
+  at its URL (`connections.list`), and every program whose talk is mcp
+  (`programs.list`), one list by name, each with its state and its tools.
+
+  Its one add form takes a name and a URL or a command. A URL
+  (`http://` or `https://`) makes a connection (`connections.create`);
+  anything else makes a program whose talk is mcp (`programs.create`).
+  Either is confirmed by the person in the page's system layer, as any
+  definition is, and the page repeats it once confirmed
+  (`system_layer_repeat/4`).
+
+  A row's Settings read it (`connections.get` or `programs.get`) and show
+  its tools. A connection's offer Edit, Enable or Disable, Test, Refresh
+  and Remove. **Edit** opens its address and its headers, one
+  `Name: value` per line: a header whose stored value is a literal shows
+  as `[set]`, which `connections.get` answers in its place, and a line
+  left at `[set]` keeps that value (`keep_headers`), so no stored value
+  reaches the page. Remove is asked on the card first. A program's offer
+  no form for its command: they link to its row on the Programs page
+  (`/programs?name=`), where its settings are edited.
+
+  `?name=` (the `ui.mcp_server.focus` intent) opens one row's Settings.
+  The page hears `Cyfr.Bus.program_rows/1` and `Cyfr.Bus.connections/1`
+  and reads its list again on each. After every read of the list the open
+  row is checked against it: details at another revision are read again,
+  and an Edit opened at another epoch is closed, saying the row changed.
+  An answer read before what is shown is not applied.
+
+  A row added or saved whose connect is refused, and a Test whose connect
+  is refused, say why in the flash.
+
+  Each change calls off the page's process and runs to its end if the
+  person leaves (`PrismWeb.Ops.run_to_end/2`); the page says what it is
+  doing until the answer comes and takes no other change meanwhile.
+  """
+
+  use PrismWeb, :live_view
+
+  @behaviour PrismWeb.SystemLayer.Hook
+  on_mount PrismWeb.SystemLayer.Hook
+
+  alias PrismWeb.SystemLayer
+
+  # The events that call off the page's process, one at a time. While one
+  # runs, every control that sends one is drawn disabled.
+  @calls ~w(add save_connection delete toggle_enabled test refresh)
+
+  # What a connection's Edit shows for a header whose stored value is a
+  # literal: `connections.get` never answers it, and saving the line as it
+  # stands keeps the stored value (`keep_headers`).
+  @kept "[set]"
+
+  @impl true
+  def mount(_params, _session, socket) do
+    # Subscribe once, at mount: handle_params re-fires on every patch.
+    if connected?(socket) do
+      actor = Sanctum.Context.actor(socket.assigns[:context])
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.connections(actor))
+    end
+
+    {:ok,
+     socket
+     |> assign(:page_title, "MCP servers")
+     |> assign(:active_nav, "mcp_servers")
+     |> assign(:rows, [])
+     # Whether the last read of either list failed.
+     |> assign(:unread, false)
+     |> assign(:loading, true)
+     |> assign(:show_add, false)
+     |> assign(:expanded_name, nil)
+     |> assign(:detail, nil)
+     |> assign(:form_error, nil)
+     |> assign(:prefill, %{})
+     # The connection an open Edit replaces: %{name, epoch, config}, its
+     # config as `connections.get` answered it.
+     |> assign(:editing, nil)
+     # What the page is doing until a call's answer comes; nil when idle.
+     |> assign(:working, nil)}
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    if connected?(socket) do
+      send(self(), :load)
+
+      case params["name"] do
+        name when is_binary(name) and name != "" -> send(self(), {:focus, name})
+        _none -> :ok
+      end
+    end
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event(event, _params, %{assigns: %{working: working}} = socket)
+      when event in @calls and is_binary(working),
+      do: {:noreply, socket}
+
+  def handle_event("toggle_add", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:show_add, !socket.assigns.show_add)
+     |> assign(:form_error, nil)
+     |> assign(:editing, nil)}
+  end
+
+  # A URL makes a connection; anything else a program whose talk is mcp.
+  def handle_event("add", params, socket) do
+    name = trimmed(params, "name")
+    target = trimmed(params, "target")
+
+    if name == "" or target == "" do
+      {:noreply, assign(socket, :form_error, "Name and a URL or a command are required.")}
+    else
+      {tool, config} = added(target)
+      args = %{"name" => name, "config" => config}
+      {:noreply, call(socket, working({:create, name}), {:create, name}, tool, args)}
+    end
+  end
+
+  def handle_event("toggle_expand", %{"name" => name}, socket) do
+    if socket.assigns.expanded_name == name,
+      do: {:noreply, assign(socket, expanded_name: nil, detail: nil, editing: nil)},
+      else: {:noreply, expand(socket, name)}
+  end
+
+  # A connection's whole definition: its address and its headers.
+  def handle_event("edit", %{"name" => name}, socket) do
+    case socket.assigns.detail do
+      %{name: ^name, epoch: epoch} = detail ->
+        config = Map.put(config(detail), "url", detail[:url] || config(detail)["url"])
+
+        {:noreply,
+         socket
+         |> assign(:form_error, nil)
+         |> assign(:editing, %{name: name, epoch: epoch, config: config})
+         |> assign(
+           :prefill,
+           Map.merge(reach_prefill(config), %{
+             "url" => config["url"],
+             "headers" =>
+               Enum.map_join(Enum.sort(config["headers"] || %{}), "\n", fn {k, v} ->
+                 "#{k}: #{v}"
+               end)
+           })
+         )}
+
+      _not_read ->
+        {:noreply, put_flash(socket, :error, "Open the row first, then edit it.")}
+    end
+  end
+
+  # Every member the form does not show is kept as it was read, and so is
+  # a reach field left as shown; a header line left at [set] keeps its
+  # stored value.
+  def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
+    %{name: name, epoch: epoch, config: read} = socket.assigns.editing
+
+    with {:ok, headers} <- parse_headers(text),
+         {:ok, reach} <- reach(params, read) do
+      {kept, given} = Enum.split_with(headers, fn {_name, value} -> value == @kept end)
+
+      config =
+        read
+        |> Map.merge(%{"url" => String.trim(url), "headers" => Map.new(given)})
+        |> with_reach(reach)
+
+      if Map.put(config, "headers", Map.new(headers)) == read do
+        {:noreply,
+         socket
+         |> assign(:editing, nil)
+         |> put_flash(:info, "Nothing changed in '#{name}'.")}
+      else
+        args = %{
+          "name" => name,
+          "epoch" => epoch,
+          "config" => config,
+          "keep_headers" => Enum.map(kept, &elem(&1, 0))
+        }
+
+        {:noreply,
+         call(socket, working({:update, name}), {:update, name}, "connections/update", args)}
+      end
+    else
+      {:error, message} -> {:noreply, assign(socket, :form_error, message)}
+    end
+  end
+
+  def handle_event("toggle_enabled", %{"name" => name, "enabled" => enabled}, socket) do
+    {action, working} =
+      if enabled == "true",
+        do: {"disable", "Disabling #{name}…"},
+        else: {"enable", "Enabling #{name}…"}
+
+    {:noreply, call(socket, working, {:toggle, name}, "connections/#{action}", %{"name" => name})}
+  end
+
+  def handle_event("test", %{"name" => name}, socket),
+    do:
+      {:noreply,
+       call(socket, "Testing #{name}…", {:test, name}, "connections/test", %{"name" => name})}
+
+  def handle_event("refresh", %{"name" => name}, socket),
+    do:
+      {:noreply,
+       call(socket, "Refreshing #{name}…", {:refresh, name}, "connections/refresh", %{
+         "name" => name
+       })}
+
+  def handle_event("ask_delete", %{"name" => name}, socket) do
+    {:noreply,
+     SystemLayer.ask(socket, %{
+       title: "Remove the MCP server #{name}?",
+       sentence: "It is removed from this athanor.",
+       label: "Remove",
+       event: "delete",
+       params: %{"name" => name}
+     })}
+  end
+
+  def handle_event("delete", %{"name" => name}, socket) do
+    {:noreply,
+     call(socket, working({:delete, name}), {:delete, name}, "connections/delete", %{
+       "name" => name
+     })}
+  end
+
+  @impl true
+  def handle_info(:load, socket) do
+    {rows, unread} = rows(socket)
+    {:noreply, socket |> assign(rows: rows, unread: unread, loading: false) |> open_row()}
+  end
+
+  def handle_info({:focus, name}, socket) do
+    if socket.assigns.expanded_name == name,
+      do: {:noreply, socket},
+      else: {:noreply, expand(socket, name)}
+  end
+
+  # A change elsewhere reads the list again, and the open row is checked
+  # against it.
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: {:noreply, moved(socket)}
+  def handle_info(%Cyfr.Bus.Connections{}, socket), do: {:noreply, moved(socket)}
+
+  def handle_info(msg, socket) do
+    Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async(:call, {:ok, {tag, call, outcome}}, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        assign(socket, :working, nil),
+        tag,
+        &{:noreply, called(&1, call, outcome)}
+      )
+
+  # Only the node's shutdown stops a call (`run_to_end/2`).
+  def handle_async(:call, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  # The person confirmed a change the page asked for: it is made again,
+  # once, naming the confirmation.
+  @impl PrismWeb.SystemLayer.Hook
+  def system_layer_repeat(answer, tool, args, socket),
+    do: {:noreply, call(socket, working(answer), answer, tool, args)}
+
+  # ————— a row's call —————
+
+  # The call, off the event and run to its end, then the list read again,
+  # and the expanded row read again. A definition's change carries the ask
+  # the page holds for it, and its answer is the layer's to settle.
+  defp call(socket, working, answer, tool, args) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    expanded = socket.assigns.expanded_name
+    repeat = if confirmed?(answer), do: SystemLayer.repeating(socket, answer), else: []
+
+    socket
+    |> assign(:working, working)
+    |> start_async(
+      :call,
+      fn ->
+        outcome =
+          run_to_end(ctx.instance, fn ->
+            result = call_tool(ctx, tool, args, repeat)
+            {rows, unread} = rows(ctx)
+            {result, {rows, unread}, {expanded, expanded && detail(ctx, rows, expanded)}}
+          end)
+
+        {tag, {answer, tool, args}, outcome}
+      end,
+      supervisor: Prism.TaskSupervisor
+    )
+  end
+
+  defp confirmed?({kind, _name}) when kind in [:create, :update, :delete], do: true
+  defp confirmed?(_answer), do: false
+
+  defp working({:create, name}), do: "Adding #{name}…"
+  defp working({:update, name}), do: "Saving #{name}…"
+  defp working({:delete, name}), do: "Removing #{name}…"
+
+  defp called(socket, call, {:error, _crashed} = result), do: settle(socket, call, result)
+
+  # What the call read applies only where it is not older than what is
+  # shown: the list unless it holds a row at an earlier epoch than the
+  # list shown, the details only while the row they were read for is the
+  # open one and not at an earlier epoch than the details shown.
+  defp called(socket, call, {result, {rows, unread}, {read_for, detail}}) do
+    %{rows: shown, detail: shown_detail, expanded_name: open} = socket.assigns
+
+    socket =
+      if older?(rows, shown), do: socket, else: assign(socket, rows: rows, unread: unread)
+
+    socket =
+      if open == read_for and not older?(detail, shown_detail),
+        do: assign(socket, :detail, detail),
+        else: socket
+
+    socket |> settle(call, result) |> open_row()
+  end
+
+  defp settle(socket, {answer, tool, args}, result) do
+    if confirmed?(answer) do
+      case SystemLayer.answer(socket, answer, tool, args, result) do
+        {:ok, value, socket} -> answered(socket, answer, {:ok, value})
+        {:error, reason, socket} -> answered(socket, answer, {:error, reason})
+        {:asked, socket} -> assign(socket, :form_error, nil)
+      end
+    else
+      answered(socket, answer, result)
+    end
+  end
+
+  # An Add's form is closed; an Edit opened while it ran keeps its own.
+  defp answered(socket, {:create, name}, {:ok, result}) do
+    socket
+    |> assign(:show_add, false)
+    |> add_cleared()
+    |> done_flash(name, "added", result)
+    |> warnings_flash(result)
+  end
+
+  defp answered(socket, {:create, _name}, {:error, reason}),
+    do: assign(socket, :form_error, "Failed to add: #{error_message(reason)}")
+
+  defp answered(socket, {:update, name}, {:ok, result}) do
+    socket
+    |> assign(editing: nil, form_error: nil, prefill: %{})
+    |> done_flash(name, "saved", result)
+    |> warnings_flash(result)
+  end
+
+  defp answered(socket, {:update, _name}, {:error, reason}),
+    do: assign(socket, :form_error, "Failed to save: #{error_message(reason)}")
+
+  defp answered(socket, {:delete, name}, {:ok, _}) do
+    socket
+    |> assign(expanded_name: nil, detail: nil, editing: nil)
+    |> put_flash(:info, "'#{name}' removed.")
+  end
+
+  defp answered(socket, {:delete, _name}, {:error, reason}),
+    do: put_flash(socket, :error, "Failed to remove: #{error_message(reason)}")
+
+  defp answered(socket, {:toggle, _name}, {:ok, _}), do: socket
+
+  defp answered(socket, {:toggle, _name}, {:error, reason}),
+    do: put_flash(socket, :error, "Failed: #{error_message(reason)}")
+
+  defp answered(socket, {:test, name}, {:ok, %{error: sentence}}) when is_binary(sentence),
+    do: put_flash(socket, :error, "Test #{name}: #{sentence}")
+
+  defp answered(socket, {:test, name}, {:ok, result}),
+    do: put_flash(socket, :info, "Test #{name}: #{result[:status] || "unknown"}")
+
+  defp answered(socket, {:test, _name}, {:error, reason}),
+    do: put_flash(socket, :error, "Test failed: #{error_message(reason)}")
+
+  defp answered(socket, {:refresh, name}, {:ok, _}),
+    do: put_flash(socket, :info, "Refreshed #{name}.")
+
+  defp answered(socket, {:refresh, _name}, {:error, reason}),
+    do: put_flash(socket, :error, "Refresh failed: #{error_message(reason)}")
+
+  defp add_cleared(%{assigns: %{editing: %{}}} = socket), do: socket
+  defp add_cleared(socket), do: assign(socket, form_error: nil, prefill: %{})
+
+  # A row saved whose connect was refused says why.
+  defp done_flash(socket, name, done, %{error: sentence}) when is_binary(sentence),
+    do: put_flash(socket, :error, "'#{name}' #{done} — #{sentence}")
+
+  defp done_flash(socket, name, done, result),
+    do: put_flash(socket, :info, "'#{name}' #{done} (#{result[:status] || "saved"}).")
+
+  defp warnings_flash(socket, %{warnings: [_ | _] = warnings}),
+    do: put_flash(socket, :warning, Enum.join(warnings, " "))
+
+  defp warnings_flash(socket, _result), do: socket
+
+  # ————— reading —————
+
+  # What the add form makes of what was typed: a connection at a URL, or
+  # a program whose talk is mcp run from a command.
+  defp added(target) do
+    if String.match?(target, ~r{\Ahttps?://}i),
+      do: {"connections/create", %{"url" => target}},
+      else: {"programs/create", %{"talk" => "mcp", "command" => target}}
+  end
+
+  # Every connection and every program whose talk is mcp, by name, and
+  # whether either list could not be read: the rows of a list that could
+  # not be read are not shown, and the page says so.
+  defp rows(socket_or_ctx) do
+    {connections, connections_unread} =
+      case call_tool(socket_or_ctx, "connections/list", %{}) do
+        {:ok, %{connections: list}} -> {Enum.map(list, &Map.put(&1, :kind, :connection)), false}
+        _unread -> {[], true}
+      end
+
+    {programs, programs_unread} =
+      case call_tool(socket_or_ctx, "programs/list", %{}) do
+        {:ok, %{programs: list}} ->
+          {for(%{talk: "mcp"} = row <- list, do: Map.put(row, :kind, :program)), false}
+
+        _unread ->
+          {[], true}
+      end
+
+    {Enum.sort_by(connections ++ programs, & &1[:name]), connections_unread or programs_unread}
+  end
+
+  defp expand(socket, name) do
+    socket
+    |> assign(expanded_name: name, editing: nil, form_error: nil)
+    |> assign(:detail, detail(socket, socket.assigns.rows, name))
+  end
+
+  # A row's details by its own kind's `get`; nil for a row not listed or
+  # not read.
+  defp detail(socket_or_ctx, rows, name) do
+    tool =
+      case Enum.find(rows, &(&1[:name] == name)) do
+        %{kind: :connection} -> "connections/get"
+        %{kind: :program} -> "programs/get"
+        nil -> nil
+      end
+
+    with tool when is_binary(tool) <- tool,
+         {:ok, detail} <- call_tool(socket_or_ctx, tool, %{"name" => name}) do
+      detail
+    else
+      _unread -> nil
+    end
+  end
+
+  defp moved(socket) do
+    {rows, unread} = rows(socket)
+    socket |> assign(rows: rows, unread: unread) |> open_row()
+  end
+
+  # The one check of the open row against the list shown, after every
+  # read of the list: details read at another revision than the row's
+  # listed one are read again, and an Edit opened at another epoch is
+  # closed, saying the row changed, so nothing is saved over a change not
+  # seen. A change to another row leaves both as they are. While the
+  # page's own call runs, the Edit waits for its answer, which closes it;
+  # a list that could not be read checks nothing.
+  defp open_row(%{assigns: %{expanded_name: nil}} = socket), do: socket
+  defp open_row(%{assigns: %{unread: true}} = socket), do: socket
+
+  defp open_row(socket) do
+    %{expanded_name: name, rows: rows, detail: detail} = socket.assigns
+    listed = Enum.find(rows, &(&1[:name] == name))
+    listed_epoch = listed[:epoch]
+
+    socket =
+      if revision(listed) == revision(detail),
+        do: socket,
+        else: assign(socket, :detail, detail(socket, rows, name))
+
+    case socket.assigns do
+      %{editing: %{name: ^name, epoch: epoch}, working: nil} when epoch != listed_epoch ->
+        socket
+        |> assign(editing: nil, form_error: nil, prefill: %{})
+        |> put_flash(:info, "'#{name}' changed, so its Edit is closed.")
+
+      _same_or_settling ->
+        socket
+    end
+  end
+
+  defp revision(nil), do: nil
+  defp revision(row), do: {row[:id], row[:epoch]}
+
+  # Whether a read holds a row at an earlier epoch than the same row (by
+  # id) shown: every write raises a row's epoch.
+  defp older?(read, shown) when is_list(read), do: Enum.any?(read, &older?(&1, shown))
+
+  defp older?(%{id: id, epoch: epoch}, shown) when is_list(shown),
+    do: Enum.any?(shown, &match?(%{id: ^id, epoch: later} when later > epoch, &1))
+
+  defp older?(%{id: id, epoch: epoch}, %{id: id, epoch: shown}), do: epoch < shown
+  defp older?(_read, _shown), do: false
+
+  # One `Name: value` per line; blank lines are skipped.
+  defp parse_headers(text) do
+    text
+    |> String.split(~r/\R/)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.reduce_while({:ok, []}, fn line, {:ok, headers} ->
+      case String.split(line, ":", parts: 2) do
+        [name, value] when name != "" ->
+          {:cont, {:ok, headers ++ [{String.trim(name), String.trim(value)}]}}
+
+        _ ->
+          {:halt, {:error, "Each header line is Name: value — #{inspect(line)} is not."}}
+      end
+    end)
+  end
+
+  defp config(%{config: %{} = config}), do: config
+  defp config(_detail), do: %{}
+
+  defp trimmed(params, key), do: String.trim(params[key] || "")
+
+  # ————— how an MCP server is reached —————
+
+  @reach ~w(console tool_patterns timeout_ms)
+
+  @doc """
+  How an MCP server's tools are reached, from a form `reach_fields/1`
+  drew for `read`, the stored config (`%{}` for a new one): `console`,
+  true when it may be called from the command line; `tool_patterns`, the
+  tool names or patterns it offers, one per line; `timeout_ms`, its
+  request timeout. A field left as `reach_prefill(read)` showed it is
+  `read`'s own, exactly (an empty filter stays empty, an absent one
+  absent); a changed one left empty is left out, which is the stored
+  default: not callable, every tool, the default timeout. Used by this
+  page's connection Edit and the Programs page's form for a program whose
+  talk is mcp.
+  """
+  @spec reach(map(), map()) :: {:ok, map()} | {:error, String.t()}
+  def reach(params, read) do
+    shown = reach_prefill(read)
+
+    Enum.reduce_while(@reach, {:ok, %{}}, fn key, {:ok, reach} ->
+      typed = lines(params[key])
+
+      if typed == lines(shown[key]) do
+        {:cont, {:ok, kept(reach, key, read)}}
+      else
+        case setting(key, typed) do
+          {:ok, nil} -> {:cont, {:ok, reach}}
+          {:ok, value} -> {:cont, {:ok, Map.put(reach, key, value)}}
+          {:error, message} -> {:halt, {:error, message}}
+        end
+      end
+    end)
+  end
+
+  defp lines(text) do
+    (text || "")
+    |> String.split(~r/\R/)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp kept(reach, key, read) do
+    case Map.fetch(read, key) do
+      {:ok, value} -> Map.put(reach, key, value)
+      :error -> reach
+    end
+  end
+
+  defp setting("console", typed), do: {:ok, if(typed == ["true"], do: true)}
+  defp setting("tool_patterns", []), do: {:ok, nil}
+  defp setting("tool_patterns", patterns), do: {:ok, patterns}
+  defp setting("timeout_ms", []), do: {:ok, nil}
+
+  defp setting("timeout_ms", typed) do
+    case Integer.parse(Enum.join(typed)) do
+      {ms, ""} when ms > 0 -> {:ok, ms}
+      _other -> {:error, "Timeout is a whole number of milliseconds, or empty for the default."}
+    end
+  end
+
+  @doc "`config` with `reach/2`'s answer in place of its own reach."
+  @spec with_reach(map(), map()) :: map()
+  def with_reach(config, reach), do: config |> Map.drop(@reach) |> Map.merge(reach)
+
+  @doc "A stored config's reach as `reach_fields/1` shows it."
+  @spec reach_prefill(map()) :: map()
+  def reach_prefill(config) do
+    %{
+      "console" => to_string(config["console"] == true),
+      "tool_patterns" => Enum.join(config["tool_patterns"] || [], "\n"),
+      "timeout_ms" => config["timeout_ms"] && Integer.to_string(config["timeout_ms"])
+    }
+  end
+
+  attr :prefill, :map, required: true
+
+  @doc "The form's fields for `reach/1`."
+  def reach_fields(assigns) do
+    ~H"""
+    <div class="space-y-3" data-test="reach">
+      <label class="flex items-center gap-2 text-sm text-gray-300">
+        <input type="hidden" name="console" value="false" />
+        <input
+          type="checkbox"
+          name="console"
+          value="true"
+          checked={@prefill["console"] == "true"}
+          class="rounded border-gray-700 bg-gray-800"
+        />
+        Its tools may be called from the command line (<code class="text-gray-400">cyfr call</code>)
+      </label>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">
+          Tools it offers (one name or pattern per line; empty, every tool)
+        </label>
+        <textarea
+          name="tool_patterns"
+          rows="3"
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+        >{@prefill["tool_patterns"]}</textarea>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">
+          Timeout (milliseconds; empty, the default)
+        </label>
+        <.input
+          name="timeout_ms"
+          value={@prefill["timeout_ms"]}
+          placeholder="30000"
+          class="max-w-xs font-mono"
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # ————— the page —————
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div id="mcp-servers-page" class="space-y-6">
+      <.page_header title="MCP servers">
+        <:actions>
+          <.button phx-click="toggle_add" data-test="add-mcp-server">
+            {if @show_add, do: "Close", else: "Add an MCP server"}
+          </.button>
+        </:actions>
+      </.page_header>
+
+      <p :if={@working} role="status" data-test="mcp-working" class="text-sm text-gray-300">
+        {@working}
+      </p>
+
+      <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
+
+      <.card :if={@show_add}>
+        <form
+          id="add-mcp-server"
+          phx-submit="add"
+          class="space-y-4"
+          phx-mounted={Phoenix.LiveView.JS.focus_first()}
+        >
+          <div>
+            <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
+            <.input
+              name="name"
+              required
+              value={@prefill["name"]}
+              placeholder="notion"
+              class="max-w-xs font-mono"
+            />
+          </div>
+          <div>
+            <label class="block text-xs text-gray-500 uppercase mb-1">URL or command</label>
+            <.input
+              name="target"
+              required
+              value={@prefill["target"]}
+              placeholder="https://mcp.example.com/mcp, or npx -y @modelcontextprotocol/server-github"
+              class="font-mono"
+            />
+            <p class="text-xs text-gray-600 mt-1">
+              An address that starts with <code class="text-gray-500">http://</code>
+              or <code class="text-gray-500">https://</code>
+              is a server elsewhere; its headers are set with Edit once it is added. Anything else is a command CYFR runs as a program, whose settings are on the Programs page.
+            </p>
+          </div>
+          <div :if={@form_error && !@editing} class="text-sm text-red-400">{@form_error}</div>
+          <.button type="submit" disabled={@working != nil}>Add</.button>
+        </form>
+      </.card>
+
+      <.card>
+        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
+        <p :if={!@loading && @unread} class="py-4 text-sm text-gray-300" data-test="unread">
+          The MCP servers could not all be read. Try again shortly.
+        </p>
+        <div :if={!@loading && !@unread && @rows == []} class="py-8">
+          <.empty_state message="No MCP servers yet" />
+        </div>
+        <div :if={!@loading && @rows != []} class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-gray-800" id="mcp-servers">
+            <thead>
+              <tr>
+                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">MCP server</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">State</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">Tools</th>
+                <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-800">
+              <%= for row <- @rows do %>
+                <tr data-test="mcp-row" data-name={row[:name]} data-kind={row[:kind]}>
+                  <td class="px-4 py-3 text-sm">
+                    <span class="font-medium text-gray-100 break-words">{row[:name]}</span>
+                    <span class="block text-xs text-gray-500 break-all" data-test="where">
+                      {where(row)}
+                    </span>
+                  </td>
+                  <td class="px-4 py-3 text-sm" data-test="status">
+                    <.badge :if={row[:enabled] == false} color="gray">disabled</.badge>
+                    <.badge :if={row[:enabled] != false} color={status_color(row[:status])}>
+                      {row[:status] || "unknown"}
+                    </.badge>
+                  </td>
+                  <td class="px-4 py-3 text-sm text-gray-400" data-test="tool-count">
+                    {row[:tool_count] || "—"}
+                  </td>
+                  <td class="px-4 py-3 text-right">
+                    <.button
+                      variant="ghost"
+                      size="sm"
+                      phx-click="toggle_expand"
+                      phx-value-name={row[:name]}
+                      aria-expanded={to_string(@expanded_name == row[:name])}
+                      data-test="settings"
+                    >
+                      Settings
+                    </.button>
+                  </td>
+                </tr>
+                <tr
+                  :if={@expanded_name == row[:name]}
+                  class="bg-gray-900/60"
+                  data-settings={row[:name]}
+                >
+                  <td colspan="4" class="px-4 py-4">
+                    <.row_settings
+                      row={row}
+                      detail={@detail}
+                      editing={@editing}
+                      prefill={@prefill}
+                      form_error={@form_error}
+                      working={@working}
+                      athanor_route={@athanor_route}
+                    />
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </.card>
+    </div>
+    """
+  end
+
+  attr :row, :map, required: true
+  attr :detail, :any, required: true
+  attr :editing, :any, required: true
+  attr :prefill, :map, required: true
+  attr :form_error, :any, required: true
+  attr :working, :any, required: true
+  attr :athanor_route, :any, required: true
+
+  # A row's Settings: its tools, and a connection's changes or a program's
+  # way to its row on the Programs page.
+  defp row_settings(assigns) do
+    ~H"""
+    <div class="space-y-4">
+      <div :for={warning <- (@detail && @detail[:warnings]) || []} class="text-sm text-yellow-300">
+        {warning}
+      </div>
+      <div :if={@detail && (@detail[:tools] || []) != []} class="space-y-2" data-test="tools">
+        <h4 class="text-sm font-medium text-gray-400 mb-2">
+          Tools ({length(@detail[:tools] || [])})
+        </h4>
+        <div class="space-y-1">
+          <div
+            :for={tool <- @detail[:tools] || []}
+            class="flex items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
+          >
+            <span class="font-mono text-blue-400">{tool["name"]}</span>
+            <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
+          </div>
+        </div>
+      </div>
+      <p :if={@row[:kind] == :program} class="text-sm text-gray-300">
+        A program CYFR runs from a command. Its command, folder, hosts and environment are set on the Programs page.
+        <.link
+          navigate={
+            PrismWeb.Focus.path(@athanor_route, "/programs?name=" <> URI.encode_www_form(@row[:name]))
+          }
+          class="text-blue-400 hover:text-blue-300"
+          data-test="programs-link"
+        >
+          Open it on the Programs page
+        </.link>
+      </p>
+      <form
+        :if={@row[:kind] == :connection && @editing && @editing.name == @row[:name]}
+        id="edit-connection"
+        phx-submit="save_connection"
+        class="space-y-4"
+      >
+        <p class="text-sm text-gray-300" data-test="editing">
+          Replace the address and headers of <span class="font-mono">{@editing.name}</span>. A header shown as
+          <code class="text-gray-400">[set]</code>
+          keeps its stored value unless you type a new one.
+        </p>
+        <div>
+          <label class="block text-xs text-gray-500 uppercase mb-1">Address</label>
+          <.input name="url" required value={@prefill["url"]} class="font-mono" />
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 uppercase mb-1">
+            Headers (Name: value per line)
+          </label>
+          <textarea
+            name="headers"
+            rows="4"
+            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+          >{@prefill["headers"]}</textarea>
+          <p class="text-xs text-gray-600 mt-1">
+            A value may be <code class="text-gray-500">vault:ENTRY</code>
+            or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
+            whose destination covers this address (create one on the Vault page).
+          </p>
+        </div>
+        <.reach_fields prefill={@prefill} />
+        <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
+        <.button type="submit" disabled={@working != nil}>Save</.button>
+      </form>
+      <div
+        :if={@row[:kind] == :connection}
+        class="flex flex-wrap gap-2 pt-2 border-t border-gray-800"
+      >
+        <.button
+          variant="ghost"
+          phx-click="toggle_enabled"
+          phx-value-name={@row[:name]}
+          phx-value-enabled={to_string(@row[:enabled])}
+          disabled={@working != nil}
+          data-test="toggle-enabled"
+        >
+          {if @row[:enabled] == true, do: "Disable", else: "Enable"}
+        </.button>
+        <.button
+          :if={@detail}
+          variant="ghost"
+          phx-click="edit"
+          phx-value-name={@row[:name]}
+          data-test="edit"
+        >
+          Edit
+        </.button>
+        <.button
+          variant="ghost"
+          phx-click="test"
+          phx-value-name={@row[:name]}
+          disabled={@working != nil}
+        >
+          Test
+        </.button>
+        <.button
+          variant="ghost"
+          phx-click="refresh"
+          phx-value-name={@row[:name]}
+          disabled={@working != nil}
+        >
+          Refresh
+        </.button>
+        <.button
+          variant="ghost"
+          phx-click="ask_delete"
+          phx-value-name={@row[:name]}
+          disabled={@working != nil}
+          data-test="remove-connection"
+        >
+          Remove
+        </.button>
+      </div>
+    </div>
+    """
+  end
+
+  # Where a row is reached: a connection's address, or that a program runs
+  # from a command.
+  defp where(%{kind: :connection} = row), do: row[:url]
+  defp where(%{kind: :program}), do: "a program CYFR runs"
+
+  defp status_color(status) when status in ["ready", "connected", "running"], do: "green"
+  defp status_color(status) when status in ["error", "crashed", "failed"], do: "red"
+
+  defp status_color(status)
+       when status in ["disconnected", "connecting", "starting", "idle", "stopped"],
+       do: "yellow"
+
+  defp status_color(_), do: "gray"
+end

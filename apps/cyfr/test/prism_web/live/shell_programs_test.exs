@@ -122,14 +122,13 @@ defmodule PrismWeb.ShellProgramsTest do
       )
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(ctx, %{
+      Arca.ProgramStorage.insert(ctx, %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "terminal",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "npx -y @anthropic-ai/#{name}", "env" => %{}})
+        command: "npx -y @anthropic-ai/#{name}",
+        env: %{}
       })
 
     row
@@ -375,14 +374,13 @@ defmodule PrismWeb.ShellProgramsTest do
     session = start!(user, athanor, row)
 
     {:ok, _browser} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(me), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(me), %{
         cap: 0,
         name: Opus.Programs.Definition.browser_name(),
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "browser",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-browser", "env" => %{}})
+        command: "cyfr-browser",
+        env: %{}
       })
 
     answer = fn _request -> {:ok, %{"url" => "https://example.com/", "title" => "Example"}} end

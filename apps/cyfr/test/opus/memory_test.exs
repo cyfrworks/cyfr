@@ -41,15 +41,14 @@ defmodule Opus.MemoryTest do
     {:ok, terry: terry, alice: alice, admin: %{admin.ctx | platform_admin: true}, claim: claim}
   end
 
-  defp row!(person, name, mark) do
+  defp row!(person, name, talk) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(person.actor, %{
+      Arca.ProgramStorage.insert(person.actor, %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: mark,
-        url: nil,
-        config_json: Jason.encode!(%{"command" => "npx -y some-server", "timeout_ms" => 5_000})
+        talk: talk,
+        command: "npx -y some-server",
+        timeout_ms: 5_000
       })
 
     row
@@ -109,7 +108,7 @@ defmodule Opus.MemoryTest do
     test "stores what each endpoint reports, each program named from its own athanor's row",
          %{terry: terry, alice: alice, claim: claim} do
       tool = row!(alice, "github", "mcp")
-      program = row!(terry, "claude", "driven")
+      program = row!(terry, "claude", "terminal")
 
       runtime =
         endpoint(
@@ -294,7 +293,7 @@ defmodule Opus.MemoryTest do
         :none
       )
 
-      {:ok, _gone} = Arca.McpServerStorage.delete(alice.actor, "github")
+      {:ok, _gone} = Arca.ProgramStorage.delete(alice.actor, "github")
 
       Opus.Memory.poll(
         SuiteBoot.instance(),

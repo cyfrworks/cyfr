@@ -476,8 +476,8 @@ PROGRAM_UID="" PROGRAM_HOME=""
 program_make() {
   local args made said why
   fill_ready
-  args="$(python3 -I -c 'import json, sys; print(json.dumps({"action": "create", "name": "update-proof-kept", "config": {"transport": "program", "mark": "mcp", "home": "kept", "console": True, "command": sys.argv[1], "env": {}}}))' "$PROGRAM_COMMAND")"
-  made="$(until_ok 60 "$OLD_TREE" confirmed "$TOKEN" mcp_servers "$args")" || exit 1
+  args="$(python3 -I -c 'import json, sys; print(json.dumps({"action": "create", "name": "update-proof-kept", "config": {"talk": "mcp", "home": "kept", "console": True, "command": sys.argv[1], "env": {}}}))' "$PROGRAM_COMMAND")"
+  made="$(until_ok 60 "$OLD_TREE" confirmed "$TOKEN" programs "$args")" || exit 1
   [ "$(jget "$made" ok home)" = kept ] || fail "the program was not made with its home kept: $made"
   said="$(program_call write "$OLD_TREE" "{\"mark\":\"$MARK\"}")" || exit 1
   PROGRAM_UID="$(jget "$said" uid)" PROGRAM_HOME="$(jget "$said" home)"

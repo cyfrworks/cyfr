@@ -228,14 +228,6 @@ defmodule Cyfr.Telemetry.Catalog do
     # ——— consent, policy, credentials ———
     [:cyfr, :sanctum, :consent, :integrity_alarm] => %{consumers: [:audit]},
     [:cyfr, :sanctum, :policy, :decision] => %{consumers: [:bridge, :metrics]},
-    [:cyfr, :sanctum, :tool_server, :description_drift] => %{
-      consumers: [:audit],
-      note: "an external tool's description changed under a standing consent (rug-pull signal)"
-    },
-    [:cyfr, :sanctum, :tool_server, :description_drift_check_failed] => %{
-      consumers: [:audit],
-      note: "the drift check itself failed — a broken check must be distinguishable from no drift"
-    },
     [:cyfr, :sanctum, :provider_credentials, :fetch] => %{
       consumers: [:audit],
       note: "a stored provider credential was unsealed for use"

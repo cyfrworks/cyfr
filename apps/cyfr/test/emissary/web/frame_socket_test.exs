@@ -352,18 +352,18 @@ defmodule Emissary.Web.FrameSocketTest do
     %{bearer: bearer, id: id, frame_id: frame_id}
   end
 
-  defp canvas_frame!(source, desktop \\ %{"data" => ["mcp_servers.changes"]}) do
+  defp canvas_frame!(source, desktop \\ %{"data" => ["connections.changes"]}) do
     name = "sock-canvas-#{System.unique_integer([:positive])}"
     frame!(source, name, canvas!(source, name, desktop))
   end
 
-  defp topic(source), do: Cyfr.Bus.mcp_servers(Sanctum.Context.actor(source))
+  defp topic(source), do: Cyfr.Bus.connections(Sanctum.Context.actor(source))
 
   defp listeners(source), do: length(Registry.lookup(Cyfr.PubSub, topic(source)))
 
   defp changed(source) do
     actor = Sanctum.Context.actor(source)
-    :ok = Cyfr.Bus.broadcast(actor, topic(source), Cyfr.Bus.McpServers.new(actor, :changed))
+    :ok = Cyfr.Bus.broadcast(actor, topic(source), Cyfr.Bus.Connections.new(actor, :changed))
   end
 
   # The wire's vector of the rejection `why` names (`stream_rejections`):
@@ -401,7 +401,7 @@ defmodule Emissary.Web.FrameSocketTest do
     frame = canvas_frame!(source)
     socket = Socket.connect({:canvas, frame.frame_id})
 
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = subscribed = answer(socket, 1)
     wait_until(fn -> listeners(source) == 1 end, @answer_ms)
 
@@ -409,7 +409,7 @@ defmodule Emissary.Web.FrameSocketTest do
 
     assert %{
              "type" => "event",
-             "stream" => "mcp_servers.changes",
+             "stream" => "connections.changes",
              "subject" => nil,
              "id" => nil,
              "data" => %{"kind" => "changed"} = data
@@ -422,7 +422,7 @@ defmodule Emissary.Web.FrameSocketTest do
 
     assert Arca.Repo.exists?(
              from(d in Arca.Schemas.DecisionLog,
-               where: d.tool == "stream:mcp_servers.changes" and d.admission == "admitted"
+               where: d.tool == "stream:connections.changes" and d.admission == "admitted"
              )
            )
   end
@@ -434,13 +434,13 @@ defmodule Emissary.Web.FrameSocketTest do
     max = TinctureWire.max_subscriptions()
 
     for sub <- 1..max do
-      Socket.subscribe(socket, sub, frame.bearer, "mcp_servers.changes")
+      Socket.subscribe(socket, sub, frame.bearer, "connections.changes")
       assert %{"type" => "subscribed"} = answer(socket, sub)
     end
 
     wait_until(fn -> listeners(source) == max end, @answer_ms)
 
-    Socket.subscribe(socket, max + 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, max + 1, frame.bearer, "connections.changes")
 
     assert %{"type" => "ended", "error" => over} = answer(socket, max + 1)
     assert over == vector_error("the connection carries max_subscriptions subscriptions already")
@@ -448,7 +448,7 @@ defmodule Emissary.Web.FrameSocketTest do
     # A closed stream's place is free for the very next subscribe: no
     # timeout, and its forwarder gone with it.
     Socket.unsubscribe(socket, 1)
-    Socket.subscribe(socket, max + 2, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, max + 2, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, max + 2)
     assert map_size(Socket.state(socket).subs) == max
     wait_until(fn -> listeners(source) == max end, @answer_ms)
@@ -474,7 +474,7 @@ defmodule Emissary.Web.FrameSocketTest do
       socket = Socket.connect({:canvas, frame.frame_id})
 
       for sub <- [1, 2] do
-        Socket.subscribe(socket, sub, frame.bearer, "mcp_servers.changes")
+        Socket.subscribe(socket, sub, frame.bearer, "connections.changes")
         assert %{"type" => "subscribed"} = answer(socket, sub)
       end
 
@@ -519,7 +519,7 @@ defmodule Emissary.Web.FrameSocketTest do
       socket = Socket.connect({:canvas, frame.frame_id})
 
       for sub <- [1, 2] do
-        Socket.subscribe(socket, sub, frame.bearer, "mcp_servers.changes")
+        Socket.subscribe(socket, sub, frame.bearer, "connections.changes")
         assert %{"type" => "subscribed"} = answer(socket, sub)
       end
 
@@ -544,7 +544,7 @@ defmodule Emissary.Web.FrameSocketTest do
        %{source: source} do
     frame = canvas_frame!(source)
     socket = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 1)
 
     # The row revoked behind the shell's back: no announcement is made, and
@@ -565,7 +565,7 @@ defmodule Emissary.Web.FrameSocketTest do
     socket = Socket.connect({:canvas, frame.frame_id})
 
     for sub <- [1, 2] do
-      Socket.subscribe(socket, sub, frame.bearer, "mcp_servers.changes")
+      Socket.subscribe(socket, sub, frame.bearer, "connections.changes")
       assert %{"type" => "subscribed"} = answer(socket, sub)
     end
 
@@ -622,7 +622,7 @@ defmodule Emissary.Web.FrameSocketTest do
 
     defp pictured(source, stream, fun) do
       Sanctum.Catalog.with_providers([Pictured], fn ->
-        frame = canvas_frame!(source, %{"data" => [stream, "mcp_servers.changes"]})
+        frame = canvas_frame!(source, %{"data" => [stream, "connections.changes"]})
         socket = Socket.connect({:canvas, frame.frame_id})
         fun.(socket, frame)
       end)
@@ -741,7 +741,7 @@ defmodule Emissary.Web.FrameSocketTest do
           assert at == DateTime.to_iso8601(first)
 
           # Meanwhile the connection takes another subscription and its end.
-          Socket.subscribe(socket, 2, frame.bearer, "mcp_servers.changes")
+          Socket.subscribe(socket, 2, frame.bearer, "connections.changes")
           assert %{"type" => "subscribed"} = answer(socket, 2)
           Socket.unsubscribe(socket, 2)
           wait_until(fn -> Map.keys(Socket.state(socket).subs) == [1] end, @answer_ms)
@@ -832,7 +832,7 @@ defmodule Emissary.Web.FrameSocketTest do
         Socket.subscribe(socket, 1, frame.bearer, "pictured.changes")
         assert %{"type" => "subscribed"} = answer(socket, 1)
         {[_], _at} = picture!(socket, 1, 1)
-        Socket.subscribe(socket, 2, frame.bearer, "mcp_servers.changes")
+        Socket.subscribe(socket, 2, frame.bearer, "connections.changes")
         assert %{"type" => "subscribed"} = answer(socket, 2)
 
         :erlang.suspend_process(socket)
@@ -897,13 +897,13 @@ defmodule Emissary.Web.FrameSocketTest do
     other = canvas_frame!(source)
     socket = Socket.connect(:shared)
     app = "sock-app-#{System.unique_integer([:positive])}"
-    first = frame!(source, app, app!(source, app, [%{"name" => "mcp_servers.changes"}]))
+    first = frame!(source, app, app!(source, app, [%{"name" => "connections.changes"}]))
 
-    Socket.subscribe(socket, 1, first.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, first.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 1)
 
-    second = frame!(source, app, app!(source, app, [%{"name" => "mcp_servers.changes"}]))
-    Socket.subscribe(socket, 2, second.bearer, "mcp_servers.changes")
+    second = frame!(source, app, app!(source, app, [%{"name" => "connections.changes"}]))
+    Socket.subscribe(socket, 2, second.bearer, "connections.changes")
 
     assert %{"type" => "ended", "error" => mismatch} = answer(socket, 2)
 
@@ -912,13 +912,13 @@ defmodule Emissary.Web.FrameSocketTest do
 
     # A canvas's credential on the shared connection, and another person's
     # frame, open nothing either.
-    Socket.subscribe(socket, 3, mine.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 3, mine.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => %{"message" => shared}} = answer(socket, 3)
     assert shared =~ "canvas_path_required"
 
     person = person!("sock-bystander")
     theirs = canvas_frame!(person)
-    Socket.subscribe(socket, 4, theirs.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 4, theirs.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => %{"class" => "forbidden"}} = answer(socket, 4)
 
     assert Map.keys(Socket.state(socket).subs) == [1]
@@ -933,12 +933,12 @@ defmodule Emissary.Web.FrameSocketTest do
     socket = Socket.connect({:canvas, frame.frame_id})
     Socket.update(socket, &%{&1 | entry: :proxy})
 
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
     assert %{"type" => "ended"} = answer(socket, 1)
     assert Socket.state(socket).subs == %{}
 
     other = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(other, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(other, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(other, 1)
   end
 
@@ -947,22 +947,22 @@ defmodule Emissary.Web.FrameSocketTest do
     mine = canvas_frame!(source)
     other = canvas_frame!(source)
     app = "sock-app-#{System.unique_integer([:positive])}"
-    an_app = frame!(source, app, app!(source, app, [%{"name" => "mcp_servers.changes"}]))
+    an_app = frame!(source, app, app!(source, app, [%{"name" => "connections.changes"}]))
 
     socket = Socket.connect({:canvas, mine.frame_id})
-    Socket.subscribe(socket, 1, other.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, other.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => mismatch} = answer(socket, 1)
 
     assert mismatch ==
              vector_error("a canvas's connection presented another frame's credential")
 
     socket = Socket.connect({:canvas, an_app.frame_id})
-    Socket.subscribe(socket, 1, an_app.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, an_app.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => %{"message" => message}} = answer(socket, 1)
     assert message =~ "not_a_canvas"
 
     socket = Socket.connect({:canvas, mine.frame_id})
-    Socket.subscribe(socket, 1, mine.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, mine.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 1)
   end
 
@@ -971,13 +971,13 @@ defmodule Emissary.Web.FrameSocketTest do
     Cyfr.Test.Settings.put("frame_invocation_max", 1)
     Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
     name = "sock-path-#{System.unique_integer([:positive])}"
-    digest = canvas!(source, name, %{"data" => ["mcp_servers.changes"]})
+    digest = canvas!(source, name, %{"data" => ["connections.changes"]})
     mine = frame!(source, name, digest)
     other = frame!(source, name, digest)
     socket = Socket.connect({:canvas, mine.frame_id})
 
     for sub <- [1, 2] do
-      Socket.subscribe(socket, sub, other.bearer, "mcp_servers.changes")
+      Socket.subscribe(socket, sub, other.bearer, "connections.changes")
 
       assert %{"type" => "ended", "error" => %{"class" => "forbidden", "message" => message}} =
                answer(socket, sub)
@@ -999,11 +999,11 @@ defmodule Emissary.Web.FrameSocketTest do
     # Nothing was charged: the other open's one request in the window binds
     # its own connection, and the charge then holds.
     theirs = Socket.connect({:canvas, other.frame_id})
-    Socket.subscribe(theirs, 1, other.bearer, "mcp_servers.changes")
+    Socket.subscribe(theirs, 1, other.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(theirs, 1)
 
     over = Socket.connect({:canvas, other.frame_id})
-    Socket.subscribe(over, 1, other.bearer, "mcp_servers.changes")
+    Socket.subscribe(over, 1, other.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => rated} = answer(over, 1)
 
     # The vector's sentence, its retry seconds this window's.
@@ -1021,11 +1021,11 @@ defmodule Emissary.Web.FrameSocketTest do
       )
 
     elsewhere = Socket.connect({:canvas, other.frame_id})
-    Socket.subscribe(elsewhere, 1, mine.bearer, "mcp_servers.changes")
+    Socket.subscribe(elsewhere, 1, mine.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => %{"message" => message}} = answer(elsewhere, 1)
     assert message =~ "(frame_path_mismatch)"
 
-    Socket.subscribe(socket, 3, mine.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 3, mine.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => %{"message" => message}} = answer(socket, 3)
     assert message =~ "changed since its frame opened"
   end
@@ -1037,7 +1037,7 @@ defmodule Emissary.Web.FrameSocketTest do
 
     for {sub, stream, subject} <- [
           {1, "prompt.changes", nil},
-          {2, "mcp_servers.changes", "x"}
+          {2, "connections.changes", "x"}
         ] do
       Socket.subscribe(socket, sub, frame.bearer, stream, subject)
 
@@ -1082,11 +1082,11 @@ defmodule Emissary.Web.FrameSocketTest do
   test "a newer connection of the frame closes the older", %{source: source} do
     frame = canvas_frame!(source)
     older = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(older, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(older, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(older, 1)
 
     newer = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(newer, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(newer, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(newer, 1)
 
     replaced = TinctureWire.close_code(:replaced)
@@ -1097,7 +1097,7 @@ defmodule Emissary.Web.FrameSocketTest do
   test "a connection that holds no subscription closes as idle", %{source: source} do
     frame = canvas_frame!(source)
     socket = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 1)
     assert Socket.state(socket).idle == nil
 
@@ -1131,10 +1131,10 @@ defmodule Emissary.Web.FrameSocketTest do
     )
 
     socket = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
     assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} = answer(socket, 1)
 
-    Socket.subscribe(socket, 2, renewed, "mcp_servers.changes")
+    Socket.subscribe(socket, 2, renewed, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 2)
   end
 
@@ -1143,7 +1143,7 @@ defmodule Emissary.Web.FrameSocketTest do
     Cyfr.Test.Settings.put("frame_credential_deadline_s", 2)
     frame = canvas_frame!(source)
     socket = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 1)
     %{grant: %{deadline: first}} = Socket.state(socket).subs[1]
 
@@ -1167,7 +1167,7 @@ defmodule Emissary.Web.FrameSocketTest do
   test "no renewal keeps a subscription past its own bound from the open", %{source: source} do
     frame = canvas_frame!(source)
     socket = Socket.connect({:canvas, frame.frame_id})
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 1)
 
     # The subscription's bound is near, and its deadline nearer: the row
@@ -1431,13 +1431,13 @@ defmodule Emissary.Web.FrameSocketTest do
   test "an app's stream it declares is kept when its frame is established again",
        %{source: source} do
     name = "sock-again-#{System.unique_integer([:positive])}"
-    digest = app!(source, name, [%{"name" => "mcp_servers.changes"}])
+    digest = app!(source, name, [%{"name" => "connections.changes"}])
     frame = frame!(source, name, digest)
     socket = Socket.connect(:shared)
-    Socket.subscribe(socket, 1, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
 
     assert answer(socket, 1) == TinctureWire.subscribed(1)
-    assert [%{tool: "stream:mcp_servers.changes", admission: "admitted"}] = stream_decisions()
+    assert [%{tool: "stream:connections.changes", admission: "admitted"}] = stream_decisions()
     wait_until(fn -> listeners(source) == 1 end, @answer_ms)
 
     # Every connection holding a subscription reads its frame again on
@@ -1459,7 +1459,7 @@ defmodule Emissary.Web.FrameSocketTest do
     assert %{
              "type" => "event",
              "sub" => 1,
-             "stream" => "mcp_servers.changes",
+             "stream" => "connections.changes",
              "data" => %{"kind" => "changed"}
            } = answer(socket, 1)
   end
@@ -1472,7 +1472,7 @@ defmodule Emissary.Web.FrameSocketTest do
        %{source: source} do
     [%Prima.Provider.Stream{name: shaped, shape: shape} | _] = shaped_streams()
     name = "sock-trial-#{System.unique_integer([:positive])}"
-    digest = canvas!(source, name, %{"data" => [shaped, "mcp_servers.changes"]})
+    digest = canvas!(source, name, %{"data" => [shaped, "connections.changes"]})
     frame = frame!(source, name, digest, validation: true)
     socket = Socket.connect({:canvas, frame.frame_id})
 
@@ -1485,7 +1485,7 @@ defmodule Emissary.Web.FrameSocketTest do
     assert answer(socket, 1) == TinctureWire.snapshot(1, ~U[1970-01-01 00:00:00Z])
     assert %{"type" => "ended"} = answer(socket, 1)
 
-    Socket.subscribe(socket, 2, frame.bearer, "mcp_servers.changes")
+    Socket.subscribe(socket, 2, frame.bearer, "connections.changes")
     assert %{"type" => "subscribed"} = answer(socket, 2)
     assert %{"type" => "ended"} = answer(socket, 2)
 
@@ -1644,7 +1644,7 @@ defmodule Emissary.Web.FrameSocketTest do
     # A valid subscription of exactly `bytes` bytes: its JSON, padded with
     # the whitespace JSON allows after a value.
     defp padded_subscribe(frame, bytes) do
-      body = Jason.encode!(TinctureWire.subscribe(1, frame.bearer, "mcp_servers.changes", nil))
+      body = Jason.encode!(TinctureWire.subscribe(1, frame.bearer, "connections.changes", nil))
       body <> String.duplicate(" ", bytes - byte_size(body))
     end
 

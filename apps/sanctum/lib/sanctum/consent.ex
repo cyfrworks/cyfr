@@ -66,15 +66,15 @@ defmodule Sanctum.Consent do
   (`program_definition`, `Sanctum.Pairing`): its operation, its exact
   arguments and its preview (`Sanctum.Consent.Authz.confirm/3`). Every
   other confirmed change is decided inside the Sanctum module that owns
-  its data; a program row is written by `Emissary.External.Provider`
+  its data; a program row is written by `Opus.Programs.Operations`
   through Arca, so it asks for and consumes this one action here, for
-  the program operations alone (`mcp_servers.create`, `update` and
+  the program operations alone (`programs.create`, `update` and
   `delete`); any other operation is `{:error, :invalid_request}`.
   """
   @spec confirm_program_definition(Sanctum.Context.t(), Sanctum.Consent.Authz.change()) ::
           :ok | {:error, term()}
   def confirm_program_definition(%Sanctum.Context{} = ctx, %{operation: operation} = change)
-      when operation in ["mcp_servers.create", "mcp_servers.update", "mcp_servers.delete"],
+      when operation in ["programs.create", "programs.update", "programs.delete"],
       do: Sanctum.Consent.Authz.confirm(ctx, :program_definition, change)
 
   def confirm_program_definition(%Sanctum.Context{}, _change), do: {:error, :invalid_request}
@@ -86,14 +86,14 @@ defmodule Sanctum.Consent do
   (`Sanctum.Consent.Authz.confirm/3`). The removal is decided by
   `Opus.Programs.remove_disk/2`, which no Sanctum module may name, so it
   asks for and consumes this one action here, for
-  `mcp_servers.remove_disk` alone; any other operation is
+  `programs.remove_disk` alone; any other operation is
   `{:error, :invalid_request}`.
   """
   @spec confirm_disk_removal(Sanctum.Context.t(), Sanctum.Consent.Authz.change()) ::
           :ok | {:error, term()}
   def confirm_disk_removal(
         %Sanctum.Context{} = ctx,
-        %{operation: "mcp_servers.remove_disk"} = change
+        %{operation: "programs.remove_disk"} = change
       ),
       do: Sanctum.Consent.Authz.confirm(ctx, :disk_removal, change)
 

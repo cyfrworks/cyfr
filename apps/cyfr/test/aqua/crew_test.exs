@@ -402,8 +402,8 @@ defmodule Aqua.CrewTest do
 
   # A brain that is a program is admitted per turn by its program.start
   # step, so its readiness is the row of its name's alone: the athanor's
-  # own, a driven program with a kept folder whose command starts with a
-  # brain's driver, enabled. Each state names the program as the member
+  # own, a program whose talk is brain, with a kept folder and a command
+  # that starts with a brain's driver, enabled. Each state names the program as the member
   # does, and a row of that name that stands unfit or disabled is never
   # one that is not installed. Aqua's browser's rows the holder refuses
   # as it writes too (`Opus.Brain`).
@@ -411,17 +411,16 @@ defmodule Aqua.CrewTest do
        %{ctx: ctx, room: room} do
     row! = fn actor, name, over ->
       {:ok, row} =
-        Arca.McpServerStorage.insert(
+        Arca.ProgramStorage.insert(
           actor,
           Map.merge(
             %{
               cap: 0,
               name: name,
-              transport: "program",
-              mark: "driven",
-              url: nil,
+              talk: "brain",
               home: "kept",
-              config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+              command: "cyfr-claude-code claude",
+              env: %{}
             },
             over
           )
@@ -430,14 +429,14 @@ defmodule Aqua.CrewTest do
       row
     end
 
-    bare = Jason.encode!(%{"command" => "npx -y @anthropic-ai/claude-code", "env" => %{}})
+    bare = "npx -y @anthropic-ai/claude-code"
 
     rows = %{
       "coder" => row!.(actor(ctx), "claude", %{}),
       "idle" => row!.(actor(ctx), "idle-claude", %{enabled: false}),
       "scratchy" => row!.(actor(ctx), "scratch-claude", %{home: "scratch"}),
-      "served" => row!.(actor(ctx), "served-claude", %{mark: "mcp"}),
-      "bare" => row!.(actor(ctx), "bare-claude", %{config_json: bare})
+      "served" => row!.(actor(ctx), "served-claude", %{talk: "mcp"}),
+      "bare" => row!.(actor(ctx), "bare-claude", %{command: bare})
     }
 
     # Another athanor's row of a name this one has none of: the same name
@@ -479,9 +478,9 @@ defmodule Aqua.CrewTest do
 
     unready = %{
       "idle" => {:program_disabled, "enable it on the Programs page"},
-      "scratchy" => {:program_unfit, "a driven program with a kept folder"},
-      "served" => {:program_unfit, "a driven program with a kept folder"},
-      "bare" => {:program_unfit, "whose command starts with its driver"},
+      "scratchy" => {:program_unfit, "a program whose talk is brain, with a kept folder"},
+      "served" => {:program_unfit, "a program whose talk is brain, with a kept folder"},
+      "bare" => {:program_unfit, "a command that starts with its driver"},
       "orphan" => {:program_missing, "install it from its card on the Aqua page"},
       "stranger" => {:program_missing, "install it from its card on the Aqua page"}
     }

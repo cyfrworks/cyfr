@@ -89,7 +89,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
   end
 
   defp asked(%{admin: admin, ops: ops}) do
-    assert {:ok, [%{ref: ref, operation: "mcp_servers.remove_disk"}]} =
+    assert {:ok, [%{ref: ref, operation: "programs.remove_disk"}]} =
              Arca.PendingConfirmations.list_open(Sanctum.Context.actor(admin), ops.user_id)
 
     ref
@@ -218,7 +218,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
       hook,
       [:cyfr, :sanctum, :confirmation, :opened],
       fn _event, _measurements, meta, _config ->
-        if meta.operation == "mcp_servers.remove_disk" do
+        if meta.operation == "programs.remove_disk" do
           send(test, {:asking, self()})
 
           receive do

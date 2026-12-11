@@ -40,7 +40,7 @@ defmodule PrismWeb.AquaLive do
   stands, which the person confirms in the page's system layer
   (`PrismWeb.SystemLayer`); a key's Add key or Change key leads to the
   Vault page, where the key is made or replaced. Check again checks
-  every installed program once (`mcp_servers.test`), and the panel says
+  every installed program once (`programs.test`), and the panel says
   when the last check was. Which crew member Aqua runs on is a mark on
   that member's row, and each other member's row offers Run Aqua on it
   (`AgentsComponent`), which asks nothing. A notice is said beside the
@@ -208,7 +208,7 @@ defmodule PrismWeb.AquaLive do
      |> start_async(:check_all, fn ->
        {tag,
         for name <- names do
-          {name, PrismWeb.Ops.call_tool(ctx, "mcp_servers/test", %{"name" => name})}
+          {name, PrismWeb.Ops.call_tool(ctx, "programs/test", %{"name" => name})}
         end}
      end)}
   end
@@ -576,7 +576,7 @@ defmodule PrismWeb.AquaLive do
       opened =
         running_terminal(ctx, program) ||
           run_to_end(ctx.instance, fn ->
-            PrismWeb.Ops.call_tool(ctx, "mcp_servers/open", %{
+            PrismWeb.Ops.call_tool(ctx, "programs/open", %{
               "name" => program,
               "rows" => 24,
               "cols" => 80
@@ -1135,7 +1135,7 @@ defmodule PrismWeb.AquaLive do
 
   defp plan_line(:program_unfit),
     do:
-      "Not one Aqua can run on: a driven program with a kept folder whose command starts with its driver"
+      "Not one Aqua can run on: a program whose talk is brain, with a kept folder and a command that starts with its driver"
 
   defp shared_line(%{owner: owner, person_daily: cap}) when is_integer(cap),
     do: "#{owner}'s key, shared with you, up to #{cap} requests a day"

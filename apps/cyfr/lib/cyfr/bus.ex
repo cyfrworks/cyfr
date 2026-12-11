@@ -75,6 +75,7 @@ defmodule Cyfr.Bus do
     CallerInvalidated,
     Cards,
     Attention,
+    Connections,
     Entries,
     CrewActivity,
     CrewPending,
@@ -87,12 +88,12 @@ defmodule Cyfr.Bus do
     FrameCredential,
     InstanceEvent,
     LayoutPublished,
-    McpServers,
     Notify,
     PageCall,
     Ping,
     PolicyDecision,
     Program,
+    ProgramRows,
     Progress,
     Prompt,
     Request,
@@ -246,14 +247,28 @@ defmodule Cyfr.Bus do
       reason: "the athanor's API key rows changed"
     },
     %{
-      key: :mcp_servers,
+      key: :program_rows,
       scope: :tenant,
-      struct: McpServers,
-      match: {:exact, "bus:mcp_servers"},
-      template: "tenant:<athanor_id>:bus:mcp_servers",
-      producers: ["Emissary.External.Provider", "Emissary.External.Server"],
-      consumers: ["PrismWeb.ProgramsLive", "Emissary.MCP.Subscriptions"],
-      reason: "the athanor's external MCP servers or their tool lists changed"
+      struct: ProgramRows,
+      match: {:exact, "bus:program_rows"},
+      template: "tenant:<athanor_id>:bus:program_rows",
+      producers: ["Opus.Programs.Operations", "Opus.Programs.Mcp"],
+      consumers: [
+        "PrismWeb.ProgramsLive",
+        "PrismWeb.McpServersLive",
+        "Emissary.MCP.Subscriptions"
+      ],
+      reason: "the athanor's programs, or the tool lists of those CYFR talks MCP to, changed"
+    },
+    %{
+      key: :connections,
+      scope: :tenant,
+      struct: Connections,
+      match: {:exact, "bus:connections"},
+      template: "tenant:<athanor_id>:bus:connections",
+      producers: ["Emissary.External.Provider"],
+      consumers: ["PrismWeb.McpServersLive", "Emissary.MCP.Subscriptions"],
+      reason: "the athanor's connections changed"
     },
     %{
       key: :schedules,
@@ -851,9 +866,13 @@ defmodule Cyfr.Bus do
   @spec api_keys(Actor.t()) :: String.t()
   def api_keys(actor), do: prefix(actor) <> "bus:api_keys"
 
-  @doc "External MCP servers (`Cyfr.Bus.McpServers`)."
-  @spec mcp_servers(Actor.t()) :: String.t()
-  def mcp_servers(actor), do: prefix(actor) <> "bus:mcp_servers"
+  @doc "Program rows (`Cyfr.Bus.ProgramRows`)."
+  @spec program_rows(Actor.t()) :: String.t()
+  def program_rows(actor), do: prefix(actor) <> "bus:program_rows"
+
+  @doc "Connections, the remote MCP servers (`Cyfr.Bus.Connections`)."
+  @spec connections(Actor.t()) :: String.t()
+  def connections(actor), do: prefix(actor) <> "bus:connections"
 
   @doc "Schedule rows as their committed writes left them (`Cyfr.Bus.Schedules`)."
   @spec schedules(Actor.t()) :: String.t()

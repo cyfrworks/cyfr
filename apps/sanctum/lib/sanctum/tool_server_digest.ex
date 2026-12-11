@@ -8,10 +8,11 @@ defmodule Sanctum.ToolServerDigest do
   grant and a preview show and the digest a use is checked against cannot
   drift.
 
-  `recorded/1` is what is recorded of a row, everything that decides what
-  it is and reaches but a literal's value, nothing a person may not read:
-  its address (an http row's url, a program's command) and each header
-  (http) or environment variable (program) by its name with the vault
+  `recorded/1` is what is recorded of a row, a connection's
+  (`connections`) or a program's (`programs`), everything that decides
+  what it is and reaches but a literal's value, nothing a person may not
+  read: its address (a connection's url, a program's command) and each
+  header (connection) or environment variable (program) by its name with the vault
   entry it names, a literal by its name alone, marked literal; and a
   program's settings: its `folder` (`"kept"`, the row's own folder kept
   between runs, or `"scratch"`), its `hosts` (the set of names it
@@ -32,9 +33,10 @@ defmodule Sanctum.ToolServerDigest do
 
   A literal's value is never recorded: it is a secret the page never sees.
 
-  The digest is `JCS({id, transport, enabled, mark, record, literals})`:
-  the record, each literal's value by its name beside it (`literals`),
-  and the row's identity, never resolved values. Rotating a referenced
+  The digest is `JCS({id, talk, enabled, record, literals})`: the
+  record, each literal's value by its name beside it (`literals`), and
+  the row's identity, a program's `talk` among it (a connection has
+  none), never resolved values. Rotating a referenced
   vault entry must not move the digest, while each of these must, so a
   definition that reaches more no longer matches a grant made for the
   old one and the person is asked again at use:
@@ -55,15 +57,14 @@ defmodule Sanctum.ToolServerDigest do
 
   The server's tool patterns and its timeout are left out: a grant
   carries its own patterns and only ever reaches their intersection with
-  the server's (`tool_patterns/1`). An http row has no mark, command, env
-  or program settings; a program has no url.
+  the server's (`tool_patterns/1`). A connection has no talk, command,
+  env or program settings; a program has no url or headers.
 
   Every row has this digest (`definition/1`), and it is the one answer to
   whether a row's definition changed: a program's change asks its
-  confirmation exactly when it moves the digest
-  (`Emissary.External.Provider`). A grant's tool_server resource pins
-  it only of a tool server (`from_server/1`): an `http` row or a program
-  marked `mcp`; a `driven` program offers no tools.
+  confirmation exactly when it moves the digest. A grant's tool_server
+  resource pins it only of a tool server (`from_server/1`): a connection,
+  or a program whose `talk` is `mcp`; any other program offers no tools.
 
   There is deliberately no stored digest column — a stored digest is a cache someone
   forgets to recompute; deriving at read makes "changed config ⇒ mismatch ⇒
@@ -92,18 +93,17 @@ defmodule Sanctum.ToolServerDigest do
     with {:ok, record, literals} <- record_of(server) do
       %{
         "id" => server.id,
-        "transport" => server.transport,
         "enabled" => server.enabled,
         "record" => record,
         "literals" => literals
       }
-      |> put_present("mark", server.mark)
+      |> put_present("talk", server.talk)
       |> JCS.hash()
     end
   end
 
   @doc """
-  What is recorded of a stored server row (`Arca.McpServerStorage`) as
+  What is recorded of a stored row, a connection's or a program's, as
   the moduledoc shows it, `{:error, {:invalid_server_config, _}}` for one
   that is no tool server or does not read.
   """
@@ -117,8 +117,7 @@ defmodule Sanctum.ToolServerDigest do
   defp record_of(
          %{
            id: id,
-           transport: transport,
-           mark: mark,
+           talk: talk,
            url: url,
            enabled: enabled,
            headers: headers,
@@ -128,12 +127,12 @@ defmodule Sanctum.ToolServerDigest do
          } = server
        )
        when is_binary(id) and
-              ((transport == "http" and is_binary(url) and is_nil(mark) and is_nil(command) and
+              ((is_nil(talk) and is_binary(url) and is_map(headers) and is_nil(command) and
                   is_nil(env) and is_nil(program)) or
-                 (transport == "program" and is_nil(url) and mark in ["mcp", "driven"] and
-                    is_binary(command) and is_map(env) and is_map(program))) and
-              is_boolean(enabled) and is_map(headers) do
-    if transport == "http" do
+                 (is_binary(talk) and is_nil(url) and is_nil(headers) and is_binary(command) and
+                    is_map(env) and is_map(program))) and
+              is_boolean(enabled) do
+    if is_nil(talk) do
       {:ok, %{"address" => url, "headers" => named(headers)}, literals(headers)}
     else
       case settings(program) do
@@ -213,19 +212,17 @@ defmodule Sanctum.ToolServerDigest do
   @doc """
   The ONE place a peer's schema spelling is normalized on the way in.
 
-  Some upstream servers publish `parameters` instead of `inputSchema`; both
-  the descriptions digest (here) and the exposed tool definition
-  (`Emissary.External.Proxy`) must apply the identical mapping, or the
-  digest silently stops covering the schema it is supposed to pin.
+  Some upstream servers publish `parameters` instead of `inputSchema`; the
+  exposed tool definition (`Emissary.External.Proxy`) reads it here.
   """
   def normalize_input_schema(tool) when is_map(tool) do
     tool["inputSchema"] || tool["parameters"] || %{}
   end
 
   @doc """
-  The digest of a stored row's definition (`Arca.McpServerStorage`), of
-  any transport and mark, `{:error, {:invalid_server_config, _}}` for one
-  whose record does not read. A row an add or an update would store reads
+  The digest of a stored row's definition, a connection's or a program's
+  of any talk, `{:error, {:invalid_server_config, _}}` for one whose
+  record does not read. A row an add or an update would store reads
   the same way, its `id` the stored row's.
   """
   @spec definition(map()) :: {:ok, String.t()} | {:error, term()}
@@ -233,43 +230,49 @@ defmodule Sanctum.ToolServerDigest do
 
   @doc """
   The digest a grant's tool_server resource pins of a stored tool server:
-  its `definition/1`. A `driven` program is no tool server and has none.
+  its `definition/1`. A program whose `talk` is not `mcp` is no tool
+  server and has none.
   """
   @spec from_server(map()) :: {:ok, String.t()} | {:error, term()}
-  def from_server(%{transport: "program", mark: "driven"} = server),
+  def from_server(%{talk: talk} = server) when talk != "mcp",
     do: {:error, {:invalid_server_config, server}}
 
   def from_server(server), do: definition(server)
 
-  # A stored row as `compute/1` and `recorded/1` read it.
-  defp fields(server) do
-    config = Arca.McpServerStorage.config(server)
-
+  # A stored row as `compute/1` and `recorded/1` read it, from its
+  # columns: a program's (it has a `talk`) or a connection's. A program's
+  # settings are as its row stores them (`settings/1` records them); a
+  # stored host list that does not read leaves the row without a record,
+  # never with one that reads it as no restriction.
+  defp fields(%{talk: talk} = server) do
     %{
       id: server.id,
-      transport: server.transport,
-      mark: Map.get(server, :mark),
+      talk: talk,
+      url: nil,
+      enabled: server.enabled == true,
+      headers: nil,
+      command: Map.get(server, :command),
+      env: Map.get(server, :env) || %{},
+      program: %{
+        "hosts" => stored_hosts(Map.get(server, :hosts)),
+        "home" => Map.get(server, :home),
+        "home_max_bytes" => Map.get(server, :home_max_bytes)
+      }
+    }
+  end
+
+  defp fields(server) do
+    %{
+      id: server.id,
+      talk: nil,
       url: server.url,
       enabled: server.enabled == true,
-      headers: config["headers"] || %{},
-      command: if(server.transport == "program", do: config["command"]),
-      env: if(server.transport == "program", do: config["env"] || %{}),
-      program: program(server)
+      headers: Map.get(server, :headers) || %{},
+      command: nil,
+      env: nil,
+      program: nil
     }
   end
-
-  # A program's settings as its row stores them (`settings/1` records
-  # them). A stored host list that does not read leaves the row without a
-  # record, never with one that reads it as no restriction.
-  defp program(%{transport: "program"} = server) do
-    %{
-      "hosts" => stored_hosts(Map.get(server, :hosts)),
-      "home" => Map.get(server, :home),
-      "home_max_bytes" => Map.get(server, :home_max_bytes)
-    }
-  end
-
-  defp program(_server), do: nil
 
   defp stored_hosts(nil), do: nil
 
@@ -291,48 +294,9 @@ defmodule Sanctum.ToolServerDigest do
   """
   @spec tool_patterns(map()) :: [String.t()]
   def tool_patterns(server) do
-    config = Arca.McpServerStorage.config(server)
-
-    case config["tool_patterns"] do
+    case Map.get(server, :tool_patterns) do
       list when is_list(list) -> Enum.filter(list, &ToolPattern.valid?/1)
       _ -> ["*"]
-    end
-  end
-
-  @doc """
-  Digests descriptions and input schemas for tools matched by `patterns`.
-  Returns `:unavailable` if a matched schema is outside the JCS domain;
-  without a baseline, description drift cannot be checked.
-  """
-  @spec descriptions_digest([map()], [String.t()]) :: {:ok, String.t()} | :unavailable
-  def descriptions_digest(tools, patterns) when is_list(tools) and is_list(patterns) do
-    matched =
-      Enum.filter(tools, fn tool ->
-        name = tool["name"] || ""
-        Enum.any?(patterns, &ToolPattern.matches?(&1, name))
-      end)
-
-    matched
-    |> Enum.reduce_while({:ok, %{}}, fn tool, {:ok, acc} ->
-      input = %{
-        "description" => tool["description"] || "",
-        "inputSchema" => normalize_input_schema(tool)
-      }
-
-      case JCS.hash(input) do
-        {:ok, hash} -> {:cont, {:ok, Map.put(acc, tool["name"] || "", hash)}}
-        {:error, _} -> {:halt, :unavailable}
-      end
-    end)
-    |> case do
-      {:ok, entries} ->
-        case JCS.hash(entries) do
-          {:ok, digest} -> {:ok, digest}
-          {:error, _} -> :unavailable
-        end
-
-      :unavailable ->
-        :unavailable
     end
   end
 end

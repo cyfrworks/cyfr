@@ -361,12 +361,12 @@ defmodule Cyfr.AdmissionOriginTest do
     name = "origin-socket-#{System.unique_integer([:positive])}"
     frame = frame!(source, name, declared!(source, name))
     socket = Cyfr.Test.FrameSocket.connect(:shared)
-    named = TinctureWire.subscribe(1, frame.bearer, "mcp_servers.changes", nil)
+    named = TinctureWire.subscribe(1, frame.bearer, "connections.changes", nil)
     Cyfr.Test.FrameSocket.send_text(socket, Map.put(named, "origin", "programmatic"))
     assert_receive {:socket, ^socket, %{"sub" => 1, "type" => "ended"}}, 10_000
     assert Cyfr.Test.FrameSocket.state(socket).caller == nil
 
-    Cyfr.Test.FrameSocket.subscribe(socket, 2, frame.bearer, "mcp_servers.changes")
+    Cyfr.Test.FrameSocket.subscribe(socket, 2, frame.bearer, "connections.changes")
     assert_receive {:socket, ^socket, %{"sub" => 2, "type" => "subscribed"}}, 10_000
     [Cyfr.Test.FrameSocket.state(socket).caller.ctx.origin]
   end
@@ -1080,7 +1080,7 @@ defmodule Cyfr.AdmissionOriginTest do
     tincture!(
       ctx,
       name,
-      %{"actions" => ["system.status"], "streams" => [%{"name" => "mcp_servers.changes"}]},
+      %{"actions" => ["system.status"], "streams" => [%{"name" => "connections.changes"}]},
       [%{"ref" => "r:local.echo", "reason" => "echo"}]
     )
 

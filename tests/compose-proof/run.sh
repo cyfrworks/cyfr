@@ -2434,17 +2434,17 @@ print(f"{sum(float(n) * units[u] for n, u in parts):g}")')"
     fail "the stream was not acknowledged: $(head -c 600 "$WORK/stream.out" 2>/dev/null) $(cat "$WORK/stream.err" 2>/dev/null)"
   ok "the stream is open and acknowledged"
 
-  step "the person adds the upstream as an HTTP MCP server, over /mcp"
-  answer="$(mcp_post "$base" tools/call "$(mcp_body tools/call "{\"name\": \"mcp_servers\", \"arguments\": {
-      \"action\": \"create\", \"name\": \"$UPSTREAM_SERVER\", \"config\": {\"transport\": \"http\",
+  step "the person adds the upstream as a connection, over /mcp"
+  answer="$(mcp_post "$base" tools/call "$(mcp_body tools/call "{\"name\": \"connections\", \"arguments\": {
+      \"action\": \"create\", \"name\": \"$UPSTREAM_SERVER\", \"config\": {
       \"url\": \"http://$UPSTREAM_HOST:8080/mcp\", \"console\": true, \"timeout_ms\": 110000}}}" "$MCP_VERSION")" \
-    mcp_servers --max-time 60)"
+    connections --max-time 60)"
   printf '%s' "$answer" | python3 -I -c '
 import json, sys
 text = json.load(sys.stdin)["result"]["content"][0]["text"]
 created = json.loads(text)
 assert created["status"] == "ready" and created["tool_names"] == ["hold"], created' ||
-    fail "mcp_servers create did not answer a ready server with the tool hold: ${answer:0:600}"
+    fail "connections create did not answer a ready connection with the tool hold: ${answer:0:600}"
   ok "the server $UPSTREAM_SERVER is ready with its one tool, hold"
 
   step "a running task: the console's call of $UPSTREAM_SERVER:hold, which the upstream holds"

@@ -8,7 +8,7 @@ defmodule Sanctum.Gate.ProxyTest.Stub do
   @behaviour Sanctum.Proxy
 
   @impl true
-  def server_tools(_ctx, name), do: {:ok, [%{"name" => "#{name}-tool"}]}
+  def server_row(_ctx, _name), do: {:error, :not_found}
 
   @impl true
   def resolve("stub:closed", _ctx, _plane, _opts),
@@ -53,6 +53,8 @@ defmodule Sanctum.Gate.ProxyTest do
   """
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.HTTPStub
+  alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Sanctum.Proxy
   alias Sanctum.Gate.ProxyTest.{Partial, Stub}
 
@@ -146,6 +148,291 @@ defmodule Sanctum.Gate.ProxyTest do
                Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})
 
       assert Enum.any?(tools, &(&1["name"] == "stub:echo"))
+    end
+  end
+
+  # The installed port lists the tools of both tables a server lives in:
+  # a connection's, reached at its URL, and a program's whose `talk` is
+  # `mcp`, run on the scripted backends service. A program that talks
+  # another way serves no tools, though its command would answer as an
+  # MCP server if spoken to as one.
+  describe "the installed port's listing" do
+    @root :crypto.strong_rand_bytes(32)
+
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+      Arca.Cache.init()
+
+      ctx = Sanctum.TestContext.local()
+      fake = Scripted.start(self(), @root)
+
+      on_exit(fn ->
+        Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+      end)
+
+      Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
+      assert_receive {:control, "hello", %{"g" => 1}, _fields}, 2_000
+      assert_receive {:control, "reconcile", %{"keep" => []}, _fields}, 2_000
+
+      Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+      on_exit(fn -> Emissary.External.Proxy.invalidate_external_tools_cache(ctx) end)
+
+      {:ok, ctx: ctx, fake: fake}
+    end
+
+    test "names a connection's tools and an mcp program's, and none of a terminal program's",
+         %{ctx: ctx, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+      stub = HTTPStub.open()
+
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        {:ok, raw, conn} = Plug.Conn.read_body(conn)
+        body = Jason.decode!(raw)
+
+        result =
+          case body["method"] do
+            "server/discover" ->
+              %{"capabilities" => %{"tools" => %{}}}
+
+            "tools/list" ->
+              %{"tools" => [%{"name" => "probe", "inputSchema" => %{"type" => "object"}}]}
+          end
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.resp(
+          200,
+          Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
+        )
+      end)
+
+      {:ok, _connection} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: "upstream",
+          url: "http://127.0.0.1:#{stub.port}/mcp",
+          console: true
+        })
+
+      {:ok, mcp} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: "gh",
+          talk: "mcp",
+          command: "npx -y @modelcontextprotocol/server-github",
+          timeout_ms: 5_000,
+          console: true
+        })
+
+      {:ok, terminal} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: "term",
+          talk: "terminal",
+          command: "npx -y @modelcontextprotocol/server-github",
+          timeout_ms: 5_000,
+          console: true
+        })
+
+      Scripted.tools(fake, mcp.id, ["search", "issues"])
+      Scripted.tools(fake, terminal.id, ["shell"])
+
+      assert {:ok, %{tools: tools}} =
+               Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})
+
+      outside = for %{"name" => name} <- tools, String.contains?(name, ":"), do: name
+      assert Enum.sort(outside) == ["gh:issues", "gh:search", "upstream:probe"]
+
+      # Discovery started no client for the terminal program: the listing
+      # alone cannot say, since the gate resolves every listed name again.
+      assert Registry.lookup(
+               Opus.Programs.Mcp.Registry,
+               Opus.Programs.Mcp.key(ctx.instance, terminal.name, ctx.athanor_id)
+             ) == []
+
+      # The box's teardown waits for every owner to be released, and a
+      # program's MCP process holds one while it runs.
+      Opus.Programs.Mcp.stop(ctx.instance, mcp.name, ctx.athanor_id)
+    end
+
+    # The two tables are read one after the other: a connection replaced
+    # by a program of its name between the reads is in the first read and
+    # its successor in the second. The name lists one server, the one it
+    # resolves to, and the replaced connection's client is never started.
+    test "a name replaced between the two reads lists its one server and starts no other",
+         %{ctx: ctx, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+      stub = HTTPStub.open()
+      test = self()
+
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        send(test, :replaced_connection_asked)
+        Plug.Conn.resp(conn, 500, "")
+      end)
+
+      {:ok, _connection} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: "dup",
+          url: "http://127.0.0.1:#{stub.port}/mcp"
+        })
+
+      # Right after the connections are read, in the reading process.
+      handler = "proxy-test-replace-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measures, meta, _config ->
+          if meta.source == "connections" and Process.delete(:replace_armed) do
+            {:ok, _gone} = Arca.ConnectionStorage.delete(actor, "dup")
+
+            {:ok, program} =
+              Arca.ProgramStorage.insert(actor, %{
+                cap: 0,
+                name: "dup",
+                talk: "mcp",
+                command: "npx -y @modelcontextprotocol/server-github",
+                timeout_ms: 5_000
+              })
+
+            Scripted.tools(fake, program.id, ["search"])
+            Process.put(:replacement, program)
+          end
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      Process.put(:replace_armed, true)
+      listings = Emissary.External.Proxy.list_external_tools(ctx, ["dup"])
+      program = Process.get(:replacement)
+      assert %{id: _} = program
+
+      assert [%{server_name: "dup", tools: tools}] = listings
+      assert Enum.map(tools, & &1["name"]) == ["dup:search"]
+
+      refute_received :replaced_connection_asked
+
+      assert Registry.lookup(
+               Emissary.External.ServerRegistry,
+               Emissary.External.Server.key(ctx.instance, "dup", ctx.athanor_id)
+             ) == []
+
+      Opus.Programs.Mcp.stop(ctx.instance, "dup", ctx.athanor_id)
+    end
+
+    # A connection deleted, or replaced by a program of its name, right
+    # after the read that resolves its name and before its server starts:
+    # the read after the start sees the row gone and stops what the start
+    # put up, so no server of it runs, nothing is asked of its URL, and the
+    # listing does not name it.
+    for replaced_by <- [:nothing, :program] do
+      test "a connection gone between its read and its start leaves no server of it (#{replaced_by})",
+           %{ctx: ctx} do
+        actor = Sanctum.Context.actor(ctx)
+        name = "gone-#{System.unique_integer([:positive])}"
+        stub = HTTPStub.open()
+        test = self()
+
+        HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+          send(test, :gone_connection_asked)
+          Plug.Conn.resp(conn, 503, "")
+        end)
+
+        {:ok, _connection} =
+          Arca.ConnectionStorage.insert(actor, %{
+            cap: 0,
+            name: name,
+            url: "http://127.0.0.1:#{stub.port}/mcp"
+          })
+
+        # At the first read of the row by its name, which resolves it.
+        armed = :atomics.new(1, [])
+        handler = "proxy-test-gone-#{name}"
+
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measures, meta, _config ->
+            if meta.source == "connections" and name in (meta[:params] || []) and
+                 :atomics.compare_exchange(armed, 1, 0, 1) == :ok do
+              {:ok, _gone} = Arca.ConnectionStorage.delete(actor, name)
+
+              if unquote(replaced_by) == :program do
+                {:ok, _program} =
+                  Arca.ProgramStorage.insert(actor, %{
+                    cap: 0,
+                    name: name,
+                    talk: "mcp",
+                    command: "npx -y @modelcontextprotocol/server-github"
+                  })
+              end
+            end
+          end,
+          nil
+        )
+
+        on_exit(fn -> :telemetry.detach(handler) end)
+
+        assert Emissary.External.Proxy.list_external_tools(ctx, [name]) == []
+        assert :atomics.get(armed, 1) == 1
+
+        for {pid, _registration} <-
+              Registry.lookup(
+                Emissary.External.ServerRegistry,
+                Emissary.External.Server.key(ctx.instance, name, ctx.athanor_id)
+              ),
+            do: refute(Process.alive?(pid))
+
+        refute_received :gone_connection_asked
+      end
+    end
+
+    # A program that talks mcp, deleted right after the read that resolves
+    # its name and before its client starts: the read after the start sees
+    # the row gone and stops the client the start put up.
+    test "a program gone between its read and its start leaves no client of it", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      name = "gone-#{System.unique_integer([:positive])}"
+
+      {:ok, _program} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: name,
+          talk: "mcp",
+          command: "npx -y @modelcontextprotocol/server-github"
+        })
+
+      # At the first read of the row by its name, which resolves it.
+      armed = :atomics.new(1, [])
+      handler = "proxy-test-gone-#{name}"
+
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measures, meta, _config ->
+          if meta.source == "programs" and name in (meta[:params] || []) and
+               :atomics.compare_exchange(armed, 1, 0, 1) == :ok do
+            {:ok, _gone} = Arca.ProgramStorage.delete(actor, name)
+          end
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert Emissary.External.Proxy.list_external_tools(ctx, [name]) == []
+      assert :atomics.get(armed, 1) == 1
+
+      for {pid, _registration} <-
+            Registry.lookup(
+              Opus.Programs.Mcp.Registry,
+              Opus.Programs.Mcp.key(ctx.instance, name, ctx.athanor_id)
+            ),
+          do: refute(Process.alive?(pid))
     end
   end
 end
