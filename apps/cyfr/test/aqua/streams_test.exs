@@ -214,7 +214,8 @@ defmodule Aqua.StreamsTest do
           canvas: Prima.EntryRef.build("t", "local", "canvas", "0.11.0"),
           acts: [%{"card" => card.id, "act" => "dismiss"}],
           person_id: ada.user.id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(ada.actor, id).id
         })
 
       refute match?({:ok, %{workspace_state: "needs_you"}}, Threads.get(ada.actor, id))
@@ -242,7 +243,8 @@ defmodule Aqua.StreamsTest do
           canvas: Prima.EntryRef.build("t", "local", "canvas", "0.11.0"),
           acts: [%{"card" => card.id, "act" => "dismiss"}],
           person_id: ada.user.id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(ada.actor, id).id
         })
 
       refute match?({:ok, %{workspace_state: "needs_you"}}, Threads.get(ada.actor, id))
