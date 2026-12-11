@@ -1353,6 +1353,13 @@ defmodule PrismWeb.ShellDesktopTest do
       picked!(view, theirs.id)
       assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
 
+      # A shared pick draws the thread's own canvas and hides the daily
+      # thread's, whose verbs then move nothing: the daily thread is shown
+      # again (`{:show_thread, subject}`, the panel's ask) before its canvas
+      # asks for the chat.
+      send(view.pid, {:show_thread, "daily"})
+      picked!(view, "daily")
+
       verb!(view, main, :settings, %{"page" => "chat", "ref" => theirs.id})
       _ = render(view)
 

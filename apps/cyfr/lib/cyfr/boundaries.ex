@@ -2775,7 +2775,8 @@ defmodule Cyfr.Boundaries do
     %{
       behaviour: "Sanctum.Consent.Entries",
       what:
-        "entry facts for the gate's stream admission and a tincture's kind, " <>
+        "entry facts for the gate's stream admission (the kind of the release a frame runs), " <>
+          "a person's default canvas for a new shared thread's first page, " <>
           "and filling an athanor with its entries",
       declared_by: :sanctum,
       implemented_by: "Compendium.ConsentFacts",

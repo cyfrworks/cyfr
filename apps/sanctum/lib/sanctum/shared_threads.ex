@@ -1028,16 +1028,17 @@ defmodule Sanctum.SharedThreads do
     :ok
   end
 
-  # The maker in their own athanor, holding no permission: a reader of
-  # what it holds for the making's copy, and nothing else.
+  # The maker in their own athanor, holding no permission and no
+  # authentication (no credential stands behind it: only
+  # `Sanctum.Caller.establish/3` makes an authenticated context of one):
+  # a reader of what it holds for the making's copy, and nothing else.
   defp maker(instance, user_id, athanor_id),
     do:
       Sanctum.Context.build(
         instance: instance,
         user_id: user_id,
         athanor_id: athanor_id,
-        scope: :athanor,
-        authenticated: true
+        scope: :athanor
       )
 
   defp a_canvas(%{declaration: %Prima.Manifest.Tincture{} = declaration}) do
